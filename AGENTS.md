@@ -1,5 +1,7 @@
 # Codebase Guidelines
 
+This checkout is the BB Studio fork. Read [AGENTS.fork.md](AGENTS.fork.md) first; its rules come before the ones below.
+
 Lints, tests and CI enforce most conventions; their failure messages say what to do. This file holds only what they cannot check.
 
 ## Code And Contracts
