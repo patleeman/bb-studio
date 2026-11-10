@@ -1,3 +1,4 @@
+import { formatUnknownModelLabel, triggerReasoningLabel as forkTriggerReasoningLabel } from "./unknownModelLabel.fork";
 import {
   useCallback,
   useEffect,
@@ -306,7 +307,7 @@ export function ModelReasoningPicker({
     selectedModelOption?.label ??
     (modelIsLoading
       ? (formatModelLabel ?? formatFallbackModelLabel)(modelValue)
-      : modelValue);
+      : formatUnknownModelLabel(modelValue));
   const hasSelectedModel = selectedModelLabel.trim().length > 0;
   const showLoadingTrigger = modelIsLoading && !hasSelectedModel;
   const selectedProviderLabel = selectedProvider?.label ?? selectedProviderId;
@@ -364,13 +365,7 @@ export function ModelReasoningPicker({
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel =
-    !hasSelectedModel || mixed
-      ? null
-      : (selectedReasoningOption?.label ??
-        (modelIsLoading
-          ? reasoningLevelLabel(reasoningValue, undefined)
-          : null));
+  const triggerReasoningLabel = forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
 
   const isPreviewing =
     previewProviderId !== null && previewProviderId !== selectedProviderId;
