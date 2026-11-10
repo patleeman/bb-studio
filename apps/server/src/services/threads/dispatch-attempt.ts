@@ -1,3 +1,4 @@
+import { startsNoTurn } from "./turnless-dispatch.fork.js";
 import {
   requestQueuedMachineReadiness,
   requestQueuedMessageDispatch,
@@ -501,6 +502,7 @@ async function runDispatchAttempt(
     waitingOn: QueuedMessageWaitingOn,
     recheckAt: number | null = null,
   ): DispatchAttemptOutcome => {
+    if (startsNoTurn(thread, queuedMessage.input)) return { kind: "dispatched" };
     const entry = recordQueuedMessageWait(deps, {
       thread,
       message: {
@@ -712,7 +714,7 @@ async function runDispatchAttempt(
     }
   };
 
-  if (!sendNow && hasMessageDispatchHooks()) {
+  if (!sendNow && !startsNoTurn(thread, payload.input) && hasMessageDispatchHooks()) {
     const outcome = await runMessageDispatchHookPass(deps, {
       thread,
       threadResponse: toThreadResponseFromThread(deps, { thread }),
