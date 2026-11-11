@@ -30,6 +30,7 @@ import { ProvenancePill } from "./ProvenancePill";
 import { SkillDetailView } from "./SkillDetailView";
 import { skillScopeLabel } from "./skill-taxonomy";
 import type { ProviderInfo } from "@bb/domain";
+import { useForkSkillSources } from "@/components/tools/ForkSkillSources";
 import {
   experimental_ProviderIcon as ProviderIcon,
   type MarkdownProps,
@@ -546,6 +547,7 @@ export function SkillsOverview({
     sortMode,
     sourceFilters,
   ]);
+  const forkSkills = useForkSkillSources(normalizedQuery, sourceFilters.length + providerFilters.length > 0, visibleSkills.length > 0 || isLoading || hasError);
   const libraryList = useResourceInfiniteItems(visibleSkills, {
     pageSize: libraryPageSize,
     resetKey: libraryResetKey,
@@ -653,6 +655,7 @@ export function SkillsOverview({
                             values.filter(isResourceProviderFilter),
                           ),
                       },
+                      ...forkSkills.filterGroups,
                     ]}
                   />
                   <ResourceSortMenu
@@ -674,7 +677,7 @@ export function SkillsOverview({
             />
           }
         >
-          <div className={TOOLS_PAGE_BAND_CLASSES}>{libraryBody}</div>
+          {forkSkills.body(libraryBody)}
         </ResourceCollectionViewport>
       )}
     </ResourceCollectionPage>
