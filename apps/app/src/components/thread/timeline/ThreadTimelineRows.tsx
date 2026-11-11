@@ -9,6 +9,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { useQuietReply } from "@/lib/fork-reply-classifiers";
+import { QuietTurnMarker } from "./ForkQuietTurnMarker.js";
 import type { ComponentProps, CSSProperties } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { TimelineImageGallery } from "./TimelineImageGallery";
@@ -716,6 +718,13 @@ function ConversationRow({
   row,
   showAssistantMessageActions,
 }: ConversationRowStateProps) {
+  if (
+    useQuietReply(row.text) &&
+    row.role === "assistant" &&
+    !isStreamingMessage
+  ) {
+    return <QuietTurnMarker />;
+  }
   return (
     <ConversationRowContent
       row={row}
