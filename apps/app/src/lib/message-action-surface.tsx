@@ -1,3 +1,4 @@
+import { useForkMessageActionSlots } from "@/components/thread/timeline/forkMessageActions";
 import { createContext, useContext, useMemo } from "react";
 import type { ExperimentalMessageActionSurface } from "@get-bb/plugin-sdk";
 import coreMessageActions from "@/core-contributions/message-actions";
@@ -19,11 +20,12 @@ export const MessageActionSurfaceProvider =
 export function useSurfaceMessageActionSlots(): readonly PluginMessageActionSlot[] {
   const surface = useContext(MessageActionSurfaceContext);
   const pluginSlots = usePluginSlotKind("messageActions");
+  const slots = useForkMessageActionSlots(CORE_MESSAGE_ACTION_SLOTS, pluginSlots);
   return useMemo(
     () =>
-      [...CORE_MESSAGE_ACTION_SLOTS, ...pluginSlots].filter((slot) =>
+      slots.filter((slot) =>
         slot.experimental_surfaces.includes(surface),
       ),
-    [pluginSlots, surface],
+    [slots, surface],
   );
 }
