@@ -5,6 +5,8 @@ import {
   restoreServerAccessOrigins,
 } from "./services/machines/server-access.js";
 import { createPluginUpdateJobs } from "./services/plugins/plugin-update-jobs.js";
+import { registerForkApprovalRoutes } from "./services/fork-approvals/index.js";
+import { registerForkImportRoutes } from "./services/fork-import/index.js";
 import { registerPluginUpdateJobRoutes } from "./routes/plugin-update-jobs.js";
 import {
   recheckEnvironmentProvisioning,
@@ -985,6 +987,8 @@ export function createApp(
   registerServerMoveRoutes(publicApi, deps, serverMove);
   registerServerSweepRoutes(publicApi, deps);
   registerAccessRoutes(publicApi, deps);
+  registerForkImportRoutes(publicApi, deps);
+  registerForkApprovalRoutes(publicApi);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
     throw new ApiError(404, "not_found", "Not found");
