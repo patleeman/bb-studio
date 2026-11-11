@@ -1,3 +1,4 @@
+import { ForkCommandPalette, forkCommandPaletteActive, forkCommandPaletteEscape } from "./ForkCommandPalette";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { defineSplit } from "@/lib/define-split";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -262,7 +263,8 @@ export function CommandPaletteDialog({
           if (action) chooseAction(action);
         }}
         onEscapeKeyDown={(event) => {
-          if (searchingThreads) {
+          if (forkCommandPaletteEscape(event)) return;
+          if (searchingThreads && !forkCommandPaletteActive()) {
             event.preventDefault();
             exitMode();
           }
@@ -270,6 +272,7 @@ export function CommandPaletteDialog({
         data-testid="command-palette"
       >
         <DialogTitle className="sr-only">Quick palette</DialogTitle>
+        <ForkCommandPalette openCount={openCount} searching={searchingThreads} actions={actions} installedPlugins={installedPlugins} onChoose={chooseAction} runAfterClose={runAfterClose}>
         {!searchingThreads ? (
           <LazyCommandPaletteBody
             key={openCount}
@@ -288,6 +291,7 @@ export function CommandPaletteDialog({
             runAfterClose={runAfterClose}
           />
         )}
+        </ForkCommandPalette>
       </DialogContent>
     </Dialog>
   );
