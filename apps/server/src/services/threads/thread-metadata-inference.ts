@@ -1,3 +1,4 @@
+import { noteTitleOutcome } from "./title-retry.fork.js";
 import { getEnvironment, getThread } from "@bb/db";
 import type { PromptInput } from "@bb/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
@@ -26,6 +27,7 @@ async function inferThreadTitle(
     input: await readTitleInput(deps, args),
     threadId: args.threadId,
   });
+  noteTitleOutcome(deps, args, outcome);
   const title = outcome.metadata?.title;
   if (
     !title ||
