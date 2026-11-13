@@ -1,3 +1,4 @@
+import { previewPick, type ProviderModelPickHandler } from "./previewPick.fork";
 import { forkModelPickerGate } from "@/components/fork/ForkModelPickerGate";
 import { formatUnknownModelLabel, triggerReasoningLabel as forkTriggerReasoningLabel } from "./unknownModelLabel.fork";
 import {
@@ -187,6 +188,7 @@ interface ModelReasoningPickerProps {
   selectedProviderId: string;
   onSelectedProviderChange?: (value: string) => void;
   onProviderPreviewResolved?: (value: ResolvedProviderPreview) => void;
+  onProviderModelChange?: ProviderModelPickHandler;
   requireVerifiedProviderPreview?: boolean;
   hasMultipleProviders: boolean;
   modelValue: string;
@@ -223,6 +225,7 @@ export function ModelReasoningPicker({
   selectedProviderId,
   onSelectedProviderChange,
   onProviderPreviewResolved,
+  onProviderModelChange,
   requireVerifiedProviderPreview = false,
   hasMultipleProviders,
   modelValue,
@@ -616,11 +619,16 @@ export function ModelReasoningPicker({
         setMoreModelsOpenedBy(null);
         return;
       }
-      onModelChange(model);
+      if (isPreviewing && onProviderModelChange) onProviderModelChange(previewPick({ providerId: activeProviderId, model, preferredReasoningLevel: reasoningValue, catalog: previewQuery.data }));
+      else if (isPreviewing) onSelectedProviderChange?.(activeProviderId);
+      if (!isPreviewing || !onProviderModelChange) onModelChange(model);
       setMoreModelsOpenedBy(null);
       setPreviewProviderId(null);
     },
     [
+      onProviderModelChange,
+      previewQuery.data,
+      onSelectedProviderChange,
       activeProviderId,
       handoff,
       handoffMode,
@@ -648,7 +656,7 @@ export function ModelReasoningPicker({
     [selectedProviderId],
   );
   const handleProviderSelect = useCallback(
-    (providerId: string) => {
+    (providerId: string, commit = true) => {
       if (
         open &&
         handoff !== undefined &&
@@ -657,7 +665,7 @@ export function ModelReasoningPicker({
         handleHandoffProviderSelect(providerId);
         return;
       }
-      onSelectedProviderChange?.(providerId);
+      if (commit) onSelectedProviderChange?.(providerId);
       const nextPreviewProviderId =
         open && providerId !== selectedProviderId ? providerId : null;
       setPreviewProviderId(nextPreviewProviderId);
@@ -695,14 +703,22 @@ export function ModelReasoningPicker({
         }
         return;
       }
-      if (isPreviewing && previewSelection?.selectedModel) {
+      if (isPreviewing && previewSelection?.selectedModel && onProviderModelChange) {
+        onProviderModelChange(previewPick({ providerId: activeProviderId, model: previewSelection.selectedModel, reasoningLevel: level, preferredReasoningLevel: reasoningValue, catalog: previewQuery.data }));
+      } else if (isPreviewing && previewSelection?.selectedModel) {
+        onSelectedProviderChange?.(activeProviderId);
         onModelChange(previewSelection.selectedModel);
       }
-      onReasoningChange(level);
+      if (!isPreviewing || !onProviderModelChange) onReasoningChange(level);
       setPreviewProviderId(null);
       setMoreModelsOpenedBy(null);
     },
     [
+      activeProviderId,
+      onProviderModelChange,
+      onSelectedProviderChange,
+      previewQuery.data,
+      reasoningValue,
       handoffMode,
       isPreviewing,
       previewSelection,
@@ -1123,7 +1139,7 @@ export function ModelReasoningPicker({
                     if (provider.value === activeProviderId) {
                       return;
                     }
-                    handleProviderSelect(provider.value);
+                    handleProviderSelect(provider.value, false);
                   }}
                   className={cn(
                     "flex items-center justify-center border-b-2 focus-visible:outline-none",
