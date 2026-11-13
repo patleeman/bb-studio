@@ -1,3 +1,4 @@
+import { useForkNewConversation } from "@/components/fork/ForkNewConversation";
 import { ForkLayoutHosts, isBareWindow, useForkLayoutBridge } from "@/components/fork/ForkLayout";
 import { useChildThreads } from "@/hooks/queries/thread-queries";
 import { useCorePageTitle } from "./core-page-title";
@@ -541,7 +542,9 @@ function AppLayoutContent({ children }: AppLayoutProps) {
     [isCompactViewport, navigateRoute, store],
   );
   const openNewThread = useOpenNewThread();
+  const forkNewConversation = useForkNewConversation();
   useAppCommandHandler("thread.new", () => {
+    if (forkNewConversation()) return true;
     openNewThread({
       ...(projectId !== undefined ? { projectId } : {}),
       focusPrompt: true,
