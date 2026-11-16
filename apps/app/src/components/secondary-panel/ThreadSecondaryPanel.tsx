@@ -424,6 +424,7 @@ export function ThreadSecondaryPanel({
     onSurfaceTabReorder: SecondaryPanelTabReorderHandler;
     reserveNewTabButton: boolean;
     showNewTabButton: boolean;
+    isFocused: boolean;
   }
 
   const renderHidePanelButton = () => (
@@ -546,6 +547,7 @@ export function ThreadSecondaryPanel({
     onSurfaceTabReorder,
     reserveNewTabButton,
     showNewTabButton: showGroupNewTabButton,
+    isFocused,
   }: PanelTabGroupArgs) => {
     const activeSurfaceTab = surfaceTabs.find(
       (tab) => tab.tab.id === activeSurfaceTabId,
@@ -602,7 +604,7 @@ export function ThreadSecondaryPanel({
     }
 
     return (
-      <WorkbenchPanelScope panelStateId={splitPanelStateId}>
+      <WorkbenchPanelScope panelStateId={splitPanelStateId} isFocused={isFocused}>
         {fixedSurfaceTabs.map((fixedTab) => (
           <PinnedIconTab
             key={fixedTab.tab.id}
@@ -756,6 +758,7 @@ export function ThreadSecondaryPanel({
                 onSurfaceTabReorder,
                 reserveNewTabButton: reserveNewTabControl,
                 showNewTabButton: showNewTabControl,
+                isFocused,
               })}
             </div>
             {showOuterControls ||
