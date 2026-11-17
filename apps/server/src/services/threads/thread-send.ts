@@ -1,3 +1,4 @@
+import { escalationInitiator } from "./automation-notice.fork.js";
 import { ensureForkThreadWritable } from "./thread-write-guards.fork.js";
 import { throwArchivedThread } from "./thread-successor.fork.js";
 import { getEnvironment, getThread } from "@bb/db";
@@ -639,7 +640,7 @@ async function sendThreadMessageWithoutContextClear(
   });
 
   const permissionEscalation = resolvePermissionEscalation({
-    initiator,
+    initiator: escalationInitiator(initiator, args.systemNotice),
   });
 
   const countUserMessageSent = () => {
