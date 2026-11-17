@@ -521,9 +521,9 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
     });
   });
 
-  post(routes.compact, async (context) => {
+  post(routes.compact, async (context, query) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    await compactThreadContext(deps, thread, getRequestUser(context));
+    await compactThreadContext(deps, thread, getRequestUser(context), query.reason ?? null);
     return context.json(operationInProgress());
   });
 
