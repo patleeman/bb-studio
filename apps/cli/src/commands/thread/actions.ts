@@ -1,3 +1,4 @@
+import { FOLLOW_SUCCESSOR_HELP, sendToLiveThread, sentToJson } from "./tell-successor.fork.js";
 import { Command } from "commander";
 import { randomUUID } from "node:crypto";
 import {
@@ -101,6 +102,7 @@ interface ThreadTellCommandOptions {
   image?: string[];
   sendAt?: string;
   compactFirst?: boolean;
+  followSuccessor?: boolean;
 }
 
 interface ThreadActionOptions {
@@ -581,6 +583,7 @@ export function registerActionsCommands(
       collectOption,
       [],
     )
+    .option("--follow-successor", FOLLOW_SUCCESSOR_HELP)
     .action(
       action(
         async (
@@ -594,10 +597,11 @@ export function registerActionsCommands(
             inline: inlineMessage,
             inlineLabel: "<message>",
           });
-          const senderThreadId = resolveSenderThreadId(id);
-          const response = await postThreadMessage({
+          const sent = await sendToLiveThread({ threadId: id, follow: opts.followSuccessor === true, getUrl }, (threadId) => {
+            const senderThreadId = resolveSenderThreadId(threadId);
+            return postThreadMessage({
             getUrl,
-            threadId: id,
+            threadId,
             message,
             mode: resolveThreadMessageMode(opts.mode, senderThreadId),
             model: opts.model,
@@ -613,13 +617,15 @@ export function registerActionsCommands(
               : { sendAt: parseSendAt(opts.sendAt) }),
             compactFirst: opts.compactFirst === true,
           });
-          if (outputJson(opts, { threadId: id, ...response })) return;
+          });
+          const { response, threadId: sentTo } = sent;
+          if (outputJson(opts, { ...sentToJson(sent), ...response })) return;
           console.log(
             opts.compactFirst === true &&
               response.delivery === "queued" &&
               response.queuedMessage.waitingOn?.kind === "thread-busy"
-              ? `Thread ${id} compacting; the message sends when compaction finishes`
-              : describeThreadTellOutcome(id, response),
+              ? `Thread ${sentTo} compacting; the message sends when compaction finishes`
+              : describeThreadTellOutcome(sentTo, response),
           );
         },
       ),
