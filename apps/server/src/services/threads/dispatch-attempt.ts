@@ -1,3 +1,4 @@
+import { systemCompactionNotice } from "./system-compaction.fork.js";
 import { startsNoTurn } from "./turnless-dispatch.fork.js";
 import {
   requestQueuedMachineReadiness,
@@ -360,6 +361,7 @@ async function runOperationDispatch(
     senderUserId: args.senderUserId,
     thread: args.thread,
     trigger: args.trigger,
+    ...(args.systemNotice !== null ? { systemNotice: args.systemNotice } : {}),
     ...(source.beforeAppendInTransaction !== undefined
       ? { beforeAppendInTransaction: source.beforeAppendInTransaction }
       : {}),
@@ -1185,6 +1187,7 @@ export async function compactThreadContext(
   deps: LoggedPendingInteractionWorkSessionDeps,
   thread: Thread,
   senderUserId: string | null,
+  reason: string | null = null,
 ): Promise<void> {
   assertThreadCanCompact(deps, thread);
   if (isServerPlacedProvider(deps, thread.providerId)) {
@@ -1220,7 +1223,7 @@ export async function compactThreadContext(
     source: { kind: "operation", environment },
     queuePayload: { kind: "inline" },
     pluginSubmission: null,
-    systemNotice: null,
+    systemNotice: systemCompactionNotice(reason),
     origin: null,
     originPluginId: null,
     senderUserId,
