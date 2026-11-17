@@ -1089,7 +1089,6 @@ const entry = definePlugin({
       icon: "Workflow",
       component: WorkflowRunPanel,
       layout: "flush",
-      experimental_openableByPlugins: true,
     });
   },
 });
