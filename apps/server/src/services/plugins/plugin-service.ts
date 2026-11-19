@@ -1,4 +1,4 @@
-import { withForkBundledPlugins } from "./builtin-registry.fork.js";
+import { forkReplacedInstallNote, releaseDeadBundledInstalls, withForkBundledPlugins } from "./builtin-registry.fork.js";
 import {
   capturePluginUse,
   forgetPluginRecommendation,
@@ -1189,7 +1189,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       icon: manifest?.branding.icon ?? null,
       iconUrl: brandingSet?.compactIcon?.url ?? null,
       status: runtime.status,
-      statusDetail: runtime.detail,
+      statusDetail: runtime.detail ?? forkReplacedInstallNote(row.id),
       hasSettings:
         loadedPlugin !== undefined &&
         Object.keys(loadedPlugin.handle.settings.descriptors).length > 0,
@@ -1749,6 +1749,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           }
           await recoverIncompletePluginRollbacks();
         });
+        await releaseDeadBundledInstalls({ db: deps.db, bundledPlugins, logger });
         await reconcileBuiltinPlugins();
         await loadAll();
       } finally {
