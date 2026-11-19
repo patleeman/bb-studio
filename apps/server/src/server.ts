@@ -1048,7 +1048,7 @@ export function createApp(
   registerServerMoveRoutes(publicApi, deps, serverMove);
   registerServerSweepRoutes(publicApi, deps);
   registerAccessRoutes(publicApi, deps);
-  registerForkImportRoutes(publicApi, deps);
+  registerForkImportRoutes(publicApi, deps, pluginService);
   registerForkApprovalRoutes(publicApi);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
