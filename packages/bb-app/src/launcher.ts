@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { withoutForkUiTokenHash } from "./fork-ui-token-env.js";
+import { guardStudioCliEnv } from "@bb/config/cli-command";
 import { readLocalAccessTokenSync } from "@bb/config/local-access-token";
 import {
   hostToolchain,
@@ -2860,6 +2861,7 @@ export async function resolveBbCliRuntime(
 export async function runBbCli(
   cliArgs: string[] = process.argv.slice(2),
 ): Promise<void> {
+  guardStudioCliEnv(process.env, homedir());
   const runtime = await resolveBbCliRuntime({
     entrypointUrl: import.meta.url,
     env: process.env,
