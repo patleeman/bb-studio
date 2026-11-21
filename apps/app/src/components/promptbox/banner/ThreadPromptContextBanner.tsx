@@ -1,3 +1,4 @@
+import { useForkChildThreads } from "@/components/fork/ForkPromptStack";
 import type { ExperimentalThreadContextSegmentInput } from "@get-bb/plugin-sdk";
 import {
   ThreadContextSegmentMount,
@@ -713,7 +714,7 @@ function ActiveChildThreadsCard({
 }
 
 export function ThreadChildThreadsBanner({
-  childThreads,
+  childThreads: hostChildThreads,
   isExpanded,
   onExpandedChange,
 }: {
@@ -721,6 +722,7 @@ export function ThreadChildThreadsBanner({
   isExpanded: boolean;
   onExpandedChange: (isExpanded: boolean) => void;
 }) {
+  const childThreads = useForkChildThreads(hostChildThreads);
   const items = childThreads?.items ?? NO_CHILD_THREAD_ITEMS;
   useExpandForNewNeedsInput(items, isExpanded, () => onExpandedChange(true));
   if (childThreads === null || items.length === 0) return null;
