@@ -1,3 +1,4 @@
+import { useForkThreadContextRowHidden } from "@/components/fork/ForkPromptStack";
 import { useForkChildThreads } from "@/components/fork/ForkPromptStack";
 import type { ExperimentalThreadContextSegmentInput } from "@get-bb/plugin-sdk";
 import {
@@ -706,7 +707,7 @@ function ActiveChildThreadsCard({
 }
 
 export function ThreadChildThreadsBanner({
-  childThreads: hostChildThreads,
+  childThreads,
   isExpanded,
   onExpandedChange,
 }: {
@@ -714,7 +715,6 @@ export function ThreadChildThreadsBanner({
   isExpanded: boolean;
   onExpandedChange: (isExpanded: boolean) => void;
 }) {
-  const childThreads = useForkChildThreads(hostChildThreads);
   const items = childThreads?.items ?? NO_CHILD_THREAD_ITEMS;
   useExpandForNewNeedsInput(items, isExpanded, () => onExpandedChange(true));
   if (childThreads === null || items.length === 0) return null;
@@ -926,6 +926,7 @@ export function ThreadPromptContextBanner({
 }: ThreadPromptContextBannerProps) {
   const isReadOnly =
     archivedSection !== null || environmentGoneSection !== null;
+  const forkRowHidden = useForkThreadContextRowHidden(input.threadId);
   if (isReadOnly) {
     const environmentGoneCopy = environmentGoneSection
       ? ENVIRONMENT_GONE_STATUS_COPY[environmentGoneSection.status]
@@ -958,6 +959,7 @@ export function ThreadPromptContextBanner({
       />
     );
   }
+  if (forkRowHidden) return null;
   return (
     <WritableContextBanner
       input={input}
