@@ -246,6 +246,8 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 - `bb thread interactions`
 - `bb thread interactions list`
 - `bb thread interactions show`
+- `bb thread move-provider`
+- `bb thread move-provider status`
 - `bb thread interactions approve`
 - `bb thread interactions grant`
 - `bb thread interactions answer`
