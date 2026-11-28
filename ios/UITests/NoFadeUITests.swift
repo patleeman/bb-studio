@@ -21,7 +21,8 @@ final class NoFadeUITests: ServerIsolatedUITestCase {
         let name = layout
         app.launchArguments = ["-skipPushPrompt", "YES", "-qaBotDemo", layout == "split" ? "duo" : "chat",
             "-qaDark", "-openURL", "bbstudio://bot"]
-            + (layout == "split" ? ["-qaDuoPhone", "-qaDuoColdWide", "-qaDuoWideTitles"] : [])
+            // The phone's own demo chat is about a screen; the served one is 300 messages long.
+            + (layout == "split" ? ["-qaDuoPhone", "-qaDuoColdWide", "-qaDuoWideTitles"] : ["-qaDemoLatency", "0"])
         app.launchOffline()
         XCTAssertTrue(composer.waitForExistence(timeout: 30), "\(name): composer")
         if layout == "split" {
@@ -33,15 +34,10 @@ final class NoFadeUITests: ServerIsolatedUITestCase {
         command("draft?0")
         for _ in 0..<3 where app.buttons["Remove attachment"].firstMatch.exists { app.buttons["Remove attachment"].firstMatch.tap() }
         Thread.sleep(forTimeInterval: 1)
-        command("mid")
-        _ = jump.waitForExistence(timeout: 5)
-        // The phone's demo chat is short: "mid" can stop near the end.
-        for _ in 0..<4 where !jump.exists {
-            let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: composer.frame.midX, dy: composer.frame.minY - 300))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 200)),
-                        withVelocity: .slow, thenHoldForDuration: 0.3)
-            _ = jump.waitForExistence(timeout: 3)
+        // "mid" lands a quarter of the way in, far from the end; again if it came before the rows.
+        for _ in 0..<3 where !jump.exists {
+            command("mid")
+            _ = jump.waitForExistence(timeout: 5)
         }
         guard jump.exists else { return XCTFail("\(name): jump button shows up in the history") }
         Thread.sleep(forTimeInterval: 1)
