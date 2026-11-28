@@ -186,7 +186,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertFalse(element("memory-page").exists)
 
         app.openBotMenu()
-        let item = app.buttons["homeMenuMemory"]
+        // A menu's items show by label (the row under the Bot has its own identifier).
+        let item = app.buttons.matching(NSPredicate(format: "label == 'Memory' AND identifier != 'homeMemory'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), "Memory in the Bot menu")
         item.tap()
         XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "the same page from the menu")
