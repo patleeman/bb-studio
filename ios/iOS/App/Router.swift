@@ -25,9 +25,10 @@ enum Destination: Hashable {
     case sheet(Sheet)
 }
 
-/// The app's top-level places: the tab bar's tabs (round 8). Each has its own stack.
+/// The app's top-level places: the tab bar's tabs (round 8). Each has its
+/// own stack. Memory is a place inside Home, as on the desktop.
 enum ShellTab: String, Hashable, CaseIterable {
-    case home, library, memory, search
+    case home, library, search
 }
 
 /// All of the app's navigation in one place (round 8, as Kensico's
@@ -46,7 +47,6 @@ final class Router: ObservableObject {
         didSet { if !path.isEmpty, homePane.overlaid { homePane.pushed() } }
     }
     @Published var libraryPath: [Route] = []
-    @Published var memoryPath: [Route] = []
     @Published var searchPath: [Route] = []
     /// The conversation on screen (or last on screen): the conversation
     /// column beside two pages, and where Home's "You're here" points.
@@ -87,7 +87,6 @@ final class Router: ObservableObject {
         switch tab {
         case .home: Self.push(route, on: &path)
         case .library: Self.push(route, on: &libraryPath)
-        case .memory: Self.push(route, on: &memoryPath)
         case .search: Self.push(route, on: &searchPath)
         }
     }
@@ -96,16 +95,13 @@ final class Router: ObservableObject {
         if stack.last != route { stack.append(route) }
     }
 
-    /// One of the Bot's places: Memory and Library are tabs, the rest open on Home.
+    /// One of the Bot's places: Library is a tab; Memory, Schedules and Archive open on Home.
     func show(_ page: BotPage) {
         switch page {
-        case .memory:
-            tab = .memory
-            memoryPath = []
         case .library:
             tab = .library
             libraryPath = []
-        case .automations, .archive:
+        case .memory, .automations, .archive:
             home([.place(page)])
         }
     }
@@ -133,6 +129,8 @@ final class Router: ObservableObject {
         case .worker(let id):
             home([.thread(id: id)])
         case .place(let page, let botId):
+            // Every place is a Bot's: with none, a link to one has nothing to open.
+            guard store.spaces?.bots.isEmpty == false else { return }
             if let botId, store.spaces?.bots.contains(where: { $0.id == botId }) == true { show(botId, store: store) }
             show(page)
         case .route(let route):
@@ -207,7 +205,6 @@ final class Router: ObservableObject {
         conversation = nil
         path = []
         libraryPath = []
-        memoryPath = []
         searchPath = []
     }
 
@@ -232,7 +229,6 @@ final class Router: ObservableObject {
         tab = .home
         path = []
         libraryPath = []
-        memoryPath = []
         searchPath = []
         landed = false
         homePane = ShellHomePane()

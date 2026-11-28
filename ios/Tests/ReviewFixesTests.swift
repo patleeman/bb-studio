@@ -26,14 +26,26 @@ final class ReviewFixesTests: XCTestCase {
         let store = try seeded()
         shell.land(store) { _, main in main }
         XCTAssertTrue(shell.consume(store))
-        XCTAssertEqual(shell.tab, .memory, "the link opens Memory's tab")
+        XCTAssertEqual(shell.path, [.place(.memory)], "the link opens Memory on Home")
         XCTAssertNil(shell.pending, "followed once")
 
         shell.openConversation("thr_main")
         XCTAssertEqual(shell.tab, .home)
         shell.open(.place(.memory, botId: nil))
         XCTAssertTrue(shell.consume(store), "the same link works a second time")
-        XCTAssertEqual(shell.tab, .memory)
+        XCTAssertEqual(shell.path, [.place(.memory)])
+    }
+
+    /// Neon: a Memory link on a server with no Bot pushes nothing (it had a blank page).
+    func testAPlaceLinkWithNoBotStaysOnHome() throws {
+        let store = BotSpacesStore(serverURL: URL(string: "https://review.invalid")!)
+        let spaces = BotSpaces(try JSONDecoder().decode(Studio.BotSpacesOutput.self, from: Data(#"{"bots":[]}"#.utf8)))
+        store.seedForDemo(spaces, views: [:])
+        let shell = Router()
+        shell.open(.place(.memory, botId: nil))
+        XCTAssertTrue(shell.consume(store), "taken")
+        XCTAssertEqual(shell.path, [], "Home stays as it is")
+        XCTAssertEqual(shell.tab, .home)
     }
 
     func testOnlyBotThreadsOpenInTheShell() throws {

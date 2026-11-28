@@ -55,6 +55,15 @@ final class MemoryStore {
         learning.run(key: scope) { try await client.memoryLearning(botId: botId) }
     }
 
+    /// What Home's Memory row says (Core's budget, the skill count): asked
+    /// once per Bot and server, failed or not (the page's own loads and edits
+    /// keep it current, Home's pull to refresh asks again). Not Auto-learn's state.
+    func loadSummary(force: Bool = false) {
+        let (client, botId) = (client, botId)
+        if force || core.key != scope { core.run(key: scope) { try await client.memoryCore(botId: botId) } }
+        if force || skills.key != scope { skills.run(key: scope) { try await client.memorySkills(botId: botId) } }
+    }
+
     func loadHistory(force: Bool = false) {
         let (client, botId) = (client, botId)
         if force, summaries.key == scope { summaries.retry(); conversations.retry(); return }

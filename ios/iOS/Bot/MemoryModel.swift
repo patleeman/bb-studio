@@ -188,6 +188,15 @@ enum MemoryBudget {
         "\(chars.formatted()) / \(cap.formatted()) chars"
     }
 
+    /// Home's Memory row, quietly: "1,420 / 2,000 · 12 skills", from what has
+    /// loaded (the skills the Skills layer lists); nil before either.
+    static func summary(core: MemoryCore?, skills: [MemorySkill]?) -> String? {
+        let skillCount = skills?.filter(\.listed).count
+        let parts = [core.map { "\($0.chars.formatted()) / \($0.cap.formatted())" },
+                     skillCount.map { $0 == 1 ? "1 skill" : "\($0.formatted()) skills" }].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     static func fraction(chars: Int, cap: Int) -> Double {
         cap > 0 ? min(1, Double(chars) / Double(cap)) : 0
     }

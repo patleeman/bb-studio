@@ -146,15 +146,12 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
         XCTAssertTrue(app.navigationBars["Home"].exists, "a native bar titled Home")
         XCTAssertTrue(app.buttons["homeNew"].exists, "New in the bar")
-        for title in ["Home", "Library", "Memory", "Search"] { XCTAssertTrue(app.tab(title).exists, "the \(title) tab") }
+        for title in ["Home", "Library", "Search"] { XCTAssertTrue(app.tab(title).exists, "the \(title) tab") }
+        XCTAssertFalse(app.tab("Memory").exists, "Memory is in Home, not a tab")
         XCTAssertTrue(element("homeConversation-thr_botdemo01").exists, "the conversations")
         XCTAssertFalse(element("strands-toggle").exists, "no strands")
         capture("iphone-home")
 
-        app.tab("Memory").tap()
-        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory is a tab")
-        XCTAssertTrue(app.navigationBars["Memory"].exists, "under its own bar")
-        capture("iphone-memory")
         app.tab("Library").tap()
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10), "Library is a tab")
         capture("iphone-library")
@@ -164,6 +161,51 @@ final class ShellUITests: ServerIsolatedUITestCase {
         element("homeConversation-thr_botdemo01").tap()
         app.goBack()
         XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "the system's Back returns to Home")
+    }
+
+    /// Memory is a place inside Home, under the Bot as in the desktop's
+    /// sidebar: its row (with Core's budget and the skills) pushes the page,
+    /// Back returns to Home; the Bot menu opens it too.
+    func testHomesMemoryRowPushesMemory() throws {
+        try XCTSkipIf(isDuo, "the iPhone")
+        launch()
+        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
+        let row = app.buttons["homeMemory"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "Memory under the Bot")
+        let line = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "/ 2,000", "skill")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: line, object: row)], timeout: 15), .completed,
+                       "its quiet line: \(row.label)")
+        capture("iphone-home-memory-row")
+        row.tap()
+        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory, pushed")
+        XCTAssertTrue(app.navigationBars["Memory"].exists, "under its own bar")
+        XCTAssertTrue(app.backButton.exists, "with Back to Home")
+        capture("iphone-memory")
+        app.goBack()
+        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back returns to Home")
+        XCTAssertFalse(element("memory-page").exists)
+
+        app.openBotMenu()
+        let item = app.buttons["homeMenuMemory"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Memory in the Bot menu")
+        item.tap()
+        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "the same page from the menu")
+        app.goBack()
+        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10))
+    }
+
+    /// `bbstudio://memory` (and `bb://memory` in a reply) lands on Memory inside Home, from another tab.
+    func testAMemoryLinkLandsOnMemoryInsideHome() throws {
+        try XCTSkipIf(isDuo, "the iPhone")
+        launch()
+        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30))
+        app.tab("Library").tap()
+        XCTAssertTrue(element("library-page").waitForExistence(timeout: 10))
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://memory")!)
+        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 15), "Memory")
+        XCTAssertTrue(app.tab("Home").isSelected, "on Home's tab")
+        app.goBack()
+        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
     }
 
     func testSearchIsATab() throws {
@@ -293,7 +335,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(back.exists && workbench.exists && more.exists, "Back, Workbench and ⋯ in the native bar")
         XCTAssertEqual(workbench.label, "Workbench, 3 tabs")
         XCTAssertGreaterThan(workbench.frame.minX, 466 - 100, "the system puts them in the right column")
-        XCTAssertTrue(app.tab("Home").exists && app.tab("Memory").exists, "the tab bar")
+        XCTAssertTrue(app.tab("Home").exists && app.tab("Library").exists, "the tab bar")
+        XCTAssertFalse(app.tab("Memory").exists, "Memory is in Home, not a tab")
         XCTAssertGreaterThan(app.tab("Home").frame.minX, 466 - 100, "in the right column too")
         capture("duo-folded-chat")
 
@@ -311,10 +354,13 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
         XCTAssertTrue(app.navigationBars["Home"].exists, "Home's large title")
         capture("duo-folded-home")
-        app.tab("Memory").tap()
-        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory's tab")
+        app.press(element("homeMemory"), id: "homeMemory")
+        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory, pushed on Home")
         XCTAssertTrue(app.buttons["memorySearch"].exists, "its Search in its bar")
+        XCTAssertTrue(app.segmentedControls["memoryLayer"].buttons["Core"].exists, "one page: all three layers")
         capture("duo-folded-memory")
+        app.goBack()
+        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
         app.tab("Library").tap()
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10), "Library's tab")
         capture("duo-folded-library")
@@ -381,7 +427,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         command("outer")
     }
 
-    /// Flat: as book; Memory's tab is two pages, Core and Skills | History.
+    /// Flat: as book; Memory, pushed on Home's stack, is two pages: Core and
+    /// Skills | History, with Home beside them where it fits and no empty pane.
     func testFlatShowsTheConversationAndItsWorkbench() throws {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
         launchConversation(["-qaPosture", "flat"])
@@ -390,14 +437,24 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(element("workbenchPage").exists, "the Workbench")
         XCTAssertTrue(element("conversationMore").exists, "⋯ in the conversation's bar")
         capture("duo-flat")
-        command("tab?memory")
-        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory's tab")
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://memory")!)
+        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory, by its link")
         XCTAssertTrue(element("memory-browse").exists, "Skills | History on page two")
+        XCTAssertFalse(element("workbenchPage").exists, "Memory's page two, not the conversation's Workbench")
         XCTAssertGreaterThan(element("memory-browse").frame.minX, element("memory-page").frame.minX, "beside Core")
+        // Element frames can't measure the stretched window's panes: the app's own report can.
+        let pages = app.pages()
+        XCTAssertGreaterThan(pages.side, 0, "page two has the side pane's room: \(pages)")
+        XCTAssertGreaterThan(pages.conversation, pages.side, "Core is page one, the larger")
+        XCTAssertTrue(app.buttons["memorySkill-weekly-review"].waitForExistence(timeout: 15), "Skills first")
+        XCTAssertFalse(app.segmentedControls["memoryLayer"].buttons["Core"].exists, "no Core in page two's switch")
         // Review: Search across the layers on two pages too, in page two's bar.
         app.press(element("memorySearch"), id: "memorySearch")
         XCTAssertTrue(element("memorySearchField").waitForExistence(timeout: 10), "Memory's search")
         capture("duo-flat-memory")
+        app.goBack()
+        XCTAssertTrue(element("memory-page").waitForNonExistence(timeout: 10), "Back closes Memory")
+        XCTAssertTrue(element("workbenchPage").waitForExistence(timeout: 10), "the conversation and its Workbench again")
         command("tab?library")
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10), "Library's tab")
         capture("duo-flat-library")
@@ -421,8 +478,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         activate("BackButton")
         XCTAssertTrue(app.homeList.waitForExistence(timeout: 10), "the system's Back is Home")
         capture("duo-vertical-home")
-        command("tab?memory")
-        XCTAssertTrue(element("memoryLayer").waitForExistence(timeout: 10), "Memory's tab, one page with its layers")
+        activate("homeMemory")
+        XCTAssertTrue(element("memoryLayer").waitForExistence(timeout: 10), "Memory pushed on Home, one page with its layers")
         capture("duo-vertical-memory")
         command("outer")
     }

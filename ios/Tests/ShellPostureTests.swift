@@ -52,19 +52,24 @@ final class ShellPostureTests: XCTestCase {
         XCTAssertTrue(router.homePane.shown(fits: false), "back to Home keeps Home")
     }
 
-    /// Round 8: Memory and Library are tabs; a push goes on the shown tab's
-    /// stack (one Memory stack, folded or not), never twice in a row.
-    @MainActor func testPlacesAreTabsAndPushesGoOnTheShownTab() {
+    /// Library is a tab; Memory is a place inside Home, as on the desktop: it
+    /// pushes on Home's stack, and what it opens pushes over it, never twice in a row.
+    @MainActor func testMemoryPushesOnHomeAndLibraryIsATab() {
+        XCTAssertEqual(ShellTab.allCases, [.home, .library, .search], "no Memory tab")
         let router = Router()
+        router.tab = .search
         router.open(item: .page(.memory))
-        XCTAssertEqual(router.tab, .memory)
+        XCTAssertEqual(router.tab, .home)
+        XCTAssertEqual(router.path, [.place(.memory)], "pushed over Home")
+        router.push(.memorySkill(botId: "b", name: "s"))
+        XCTAssertEqual(router.path, [.place(.memory), .memorySkill(botId: "b", name: "s")])
+        router.push(.memorySkill(botId: "b", name: "s"))
+        XCTAssertEqual(router.path.count, 2, "a double tap pushes once")
+        router.path.removeLast(2)
+        XCTAssertEqual(router.path, [], "Back twice returns to Home")
+        router.open(item: .page(.library))
+        XCTAssertEqual(router.tab, .library)
         XCTAssertEqual(router.path, [], "not pushed over Home")
-        router.push(.memorySkill(botId: "b", name: "s"))
-        XCTAssertEqual(router.memoryPath, [.memorySkill(botId: "b", name: "s")])
-        router.push(.memorySkill(botId: "b", name: "s"))
-        XCTAssertEqual(router.memoryPath.count, 1, "a double tap pushes once")
-        router.push(.memoryNewSkill(botId: "b"))
-        XCTAssertEqual(router.memoryPath, [.memorySkill(botId: "b", name: "s"), .memoryNewSkill(botId: "b")])
         router.open(item: .page(.archive))
         XCTAssertEqual(router.tab, .home)
         XCTAssertEqual(router.path, [.place(.archive)], "Archive opens on Home")
@@ -72,6 +77,18 @@ final class ShellPostureTests: XCTestCase {
         router.openConversation("thr_c")
         XCTAssertEqual(router.tab, .home, "a conversation opens on Home's tab")
         XCTAssertEqual(router.path, [.conversation(id: "thr_c")])
+    }
+
+    /// Home's Memory row: Core's budget and the skills Memory has, quietly.
+    func testHomesMemoryLine() {
+        let core = MemoryCore(skills: [], chars: 1420, cap: 2000, over: false)
+        let skill = { (name: String, state: String?) in MemorySkill(name: name, description: "", updatedAt: 0, state: state) }
+        let core1 = MemorySkill(name: "core", description: "", updatedAt: 0, alwaysOn: true)
+        let skills = (0..<12).map { skill("s\($0)", nil) } + [skill("old", "archived"), core1]
+        XCTAssertEqual(MemoryBudget.summary(core: core, skills: skills), "1,420 / 2,000 · 12 skills")
+        XCTAssertEqual(MemoryBudget.summary(core: nil, skills: [skill("one", "stale")]), "1 skill")
+        XCTAssertEqual(MemoryBudget.summary(core: core, skills: nil), "1,420 / 2,000")
+        XCTAssertNil(MemoryBudget.summary(core: nil, skills: nil), "nothing loaded yet: the name alone")
     }
 
     func testHomeBesideOrOverTheConversation() {
