@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Home (8a): the Home tab's root, the desktop's sidebar on one screen. The
 /// Bot, then its conversations with their workers nested under them, BB's
-/// other threads by project, and Archive. Everything opens pushed over it;
-/// Memory and Library are tabs of their own, and Search is the Search tab.
+/// other threads by project, and Archive. Memory sits under the Bot, as in
+/// the desktop's sidebar. Everything opens pushed over it; Library is a tab
+/// of its own, and Search is the Search tab.
 struct HomeView: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -14,7 +15,6 @@ struct HomeView: View {
     @State private var removed: Set<String> = []
     @StateObject private var projects = HomeProjects()
     @State private var projectsOpen = false
-    @Environment(\.look) private var look
 
     private var view: BotThreadsView? { store.view(for: bot.id) }
 
@@ -22,16 +22,18 @@ struct HomeView: View {
         List {
             Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
                 .listRowBackground(Color.clear)
+            Section { HomeMemoryRow(botId: bot.id) }
             conversations
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
             Section {
-                row("Archive", "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
+                HomePlaceRow(title: "Archive", symbol: "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
             }
         }
         .modifier(HomeListStyle(column: column))
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 44)
         .refreshable {
+            MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)
             await store.refresh()
             if projects.loaded { await loadProjects() }
         }
@@ -58,24 +60,6 @@ struct HomeView: View {
         } header: {
             Text("Conversations").accessibilityIdentifier("homeConversations")
         }
-    }
-
-    private func row(_ title: String, _ symbol: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(look.accent)
-                    .frame(width: 30, height: 30)
-                    .background(look.accent.opacity(0.14), in: .rect(cornerRadius: 7))
-                Text(title)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(.rect)
-        }
-        .tint(.primary)
-        .accessibilityIdentifier(id)
     }
 
     private func open(_ item: BotShellItem) {
@@ -111,6 +95,55 @@ struct HomeView: View {
     }
 }
 
+/// A place of the Bot's on Home (Memory, Archive): its glyph, its name, a
+/// quiet line under it if it has one, and a chevron: it pushes.
+struct HomePlaceRow: View {
+    let title: String
+    let symbol: String
+    var detail: String?
+    let id: String
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(look.accent)
+                    .frame(width: 30, height: 30)
+                    .background(look.accent.opacity(0.14), in: .rect(cornerRadius: 7))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    if let detail {
+                        Text(detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .tint(.primary)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Memory under the Bot, as in the desktop's sidebar: Core's budget and the
+/// skills, at a glance. It pushes the Memory page on Home.
+private struct HomeMemoryRow: View {
+    let botId: String
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        let memory = MemoryStore.shared(botId: botId, client: app.client)
+        HomePlaceRow(title: BotPage.memory.title, symbol: BotPage.memory.symbol,
+                     detail: MemoryBudget.summary(core: memory.core.value, skills: memory.skills.value),
+                     id: "homeMemory") { Router.shared.show(.memory) }
+            .task(id: botId) { memory.loadSummary() }
+    }
+}
+
 /// Home is an inset list on its own page and a plain one as the open Duo's
 /// column. There a plain list's rows get no trailing margin (its stack is
 /// handed the window's trailing inset, a screen away, and the column
@@ -127,8 +160,8 @@ private struct HomeListStyle: ViewModifier {
     }
 }
 
-/// The Bot (8a): its still, its name (a menu: switch Bot, Schedules, Theme,
-/// Settings) and the one status line.
+/// The Bot (8a): its still, its name (a menu: switch Bot, Memory, Schedules,
+/// Theme, Settings) and the one status line.
 struct HomeBotHeader: View {
     let bot: BotSpace
     let view: BotThreadsView?
@@ -179,6 +212,8 @@ struct HomeBotHeader: View {
             .pickerStyle(.inline)
         }
         Section {
+            Button { router.show(.memory) } label: { Label(BotPage.memory.title, systemImage: BotPage.memory.symbol) }
+                .accessibilityIdentifier("homeMenuMemory")
             Button { router.path = [.place(.automations)] } label: { Label("Schedules", systemImage: BotPage.automations.symbol) }
                 .accessibilityIdentifier("homeSchedules")
             Button { router.path = [.theme] } label: { Label("Theme", systemImage: "paintpalette") }

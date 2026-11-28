@@ -64,12 +64,7 @@ enum BotSpacesDemo {
         var cachedViews = views
         cachedViews["bot_cached_before_cutover"] = views["bot_juniper"]
         store.seedForDemo(BotSpaces(cached), views: cachedViews)
-        pages.firstPage = {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(300))
-                store.seedForDemo(BotSpaces(spaces), views: views)
-            }
-        }
+        pages.cutover = { store.seedForDemo(BotSpaces(spaces), views: views) }
     }
 
     static func themed(_ json: String, chosen: String? = nil) -> String {
@@ -79,14 +74,18 @@ enum BotSpacesDemo {
         return json.replacingOccurrences(of: #""id":"bot_juniper","#, with: #""id":"bot_juniper","appearance":{"themeId":"\#(theme)"},"#)
     }
 
+    /// The pages' network, for the UI tests: `-qaDemoPageLatency <ms>` slows
+    /// Memory's, the Library's and Archive's calls; `-qaDemoPageFail
+    /// memory,library` fails them until `qa-duo/pages?recover-<page>`; with
+    /// `-qaDemoCachedBot`, `qa-duo/pages?cutover` swaps in the loaded Bot list.
+    /// By command, not on the first call: Home's Memory row asks first.
     final class PageQA: @unchecked Sendable {
         static let shared = PageQA()
         let latency: Int?
-        private let failing: Set<String>
+        private var failing: Set<String>
         private let lock = NSLock()
-        private var failed: Set<String> = []
-        private var started = false
-        var firstPage: (() -> Void)?
+        /// The Bot list's cutover (`-qaDemoCachedBot`).
+        @MainActor var cutover: (() -> Void)?
 
         init(arguments: [String] = ProcessInfo.processInfo.arguments) {
             func value(_ flag: String) -> String? {
@@ -105,14 +104,13 @@ enum BotSpacesDemo {
 
         func delay(_ path: String) async throws {
             guard let page = Self.page(path) else { return }
-            let first = lock.withLock { () -> (() -> Void)? in
-                defer { started = true }
-                return started ? nil : firstPage
-            }
-            first?()
             if let latency { try await Task.sleep(for: .milliseconds(latency)) }
-            let fail = lock.withLock { failing.contains(page) && failed.insert(path).inserted }
-            if fail { throw URLError(.timedOut) }
+            if lock.withLock({ failing.contains(page) }) { throw URLError(.timedOut) }
+        }
+
+        /// A failing page ("memory", "library") answers again.
+        func recover(_ page: String) {
+            _ = lock.withLock { failing.remove(page) }
         }
     }
 

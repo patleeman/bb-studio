@@ -180,7 +180,6 @@ enum DuoDemo {
             case "settings": Router.shared.home([.settings])
             case "home": Router.shared.tab = .home
             case "library": Router.shared.tab = .library
-            case "memory": Router.shared.tab = .memory
             case "search": Router.shared.tab = .search
             default: return false
             }
@@ -231,6 +230,17 @@ enum DuoDemo {
             return true
         case "dismiss":
             window.endEditing(true)
+            return true
+        case "pages":
+            // The pages' network (`BotSpacesDemo.PageQA`): `?recover-<page>` ends its failures, `?cutover` swaps the Bot list.
+            guard let query = url.query() else { return false }
+            if query == "cutover" {
+                BotSpacesDemo.PageQA.shared.cutover?()
+            } else if query.hasPrefix("recover-") {
+                BotSpacesDemo.PageQA.shared.recover(String(query.dropFirst("recover-".count)))
+            } else {
+                return false
+            }
             return true
         case "counts":
             // `?reset` starts over; otherwise the counts since then, as JSON.

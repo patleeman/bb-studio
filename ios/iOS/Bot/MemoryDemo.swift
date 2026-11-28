@@ -6,9 +6,10 @@ import Foundation
 /// conversations. Writes keep Studio's compare-and-swap (`ifBody`).
 ///
 /// `-qaMemoryBotEdit <section>` has the Bot edit that core section (or
-/// "Check-in") right after the page first loads, to test that a save never
-/// overwrites the Bot's edit: the same section comes back as a conflict,
-/// another section is kept.
+/// "Check-in") just before the page's first save lands, to test that a save
+/// never overwrites the Bot's edit: the same section comes back as a
+/// conflict, another section is kept. At the write, not on a count of reads:
+/// Home's Memory row reads Core too.
 final class MemoryDemo: @unchecked Sendable {
     static let shared = MemoryDemo()
     static let methods: Set<String> = [
@@ -44,7 +45,7 @@ final class MemoryDemo: @unchecked Sendable {
     private var versions: [[String: Any]] = []
     private var learningEnabled = true
     private var lastReview: (at: Double, result: String)
-    private var coreReads = 0
+    private var botEdited = false
     private let botEdit: String?
 
     private static var now: Double { Date().timeIntervalSince1970 * 1000 }
@@ -133,14 +134,6 @@ final class MemoryDemo: @unchecked Sendable {
     // MARK: Answers (under the lock)
 
     private func core() -> (Int, Data) {
-        coreReads += 1
-        // The Bot's edit lands between the page's first read and its save.
-        if coreReads == 2, let section = botEdit, var core = skills[Self.coreName] {
-            let current = CoreText.sectionText(core.body, section) ?? ""
-            core.body = CoreText.withSection(core.body, section, current + "\n" + Self.botEditLine)
-            skills[Self.coreName] = core
-            record(Self.coreName, core, at: Self.now)
-        }
         let always = skills.filter { $0.value.alwaysOn }.sorted { a, b in
             a.key == Self.coreName ? b.key != Self.coreName : b.key == Self.coreName ? false : a.key < b.key
         }
@@ -152,6 +145,7 @@ final class MemoryDemo: @unchecked Sendable {
 
     private func skillWrite(_ input: [String: Any]) -> (Int, Data) {
         guard let name = input["name"] as? String, let body = input["body"] as? String else { return failure("A skill needs a name and a body.") }
+        if name == Self.coreName { botEditsCore() }
         if input.keys.contains("ifBody") {
             let expected = input["ifBody"] as? String
             if skills[name]?.body != expected { return failure("This skill changed since you opened it. Nothing was saved: read it again and redo the edit.") }
@@ -159,6 +153,16 @@ final class MemoryDemo: @unchecked Sendable {
         write(name, input["description"] as? String ?? skills[name]?.description ?? name, body, at: Self.now, used: Self.now,
               alwaysOn: skills[name]?.alwaysOn ?? false)
         return ok(view(name))
+    }
+
+    /// The Bot's edit (`-qaMemoryBotEdit`), once, as the page's save arrives.
+    private func botEditsCore() {
+        guard !botEdited, let section = botEdit, var core = skills[Self.coreName] else { return }
+        botEdited = true
+        let current = CoreText.sectionText(core.body, section) ?? ""
+        core.body = CoreText.withSection(core.body, section, current + "\n" + Self.botEditLine)
+        skills[Self.coreName] = core
+        record(Self.coreName, core, at: Self.now)
     }
 
     private func revert(_ id: Int) -> (Int, Data) {
