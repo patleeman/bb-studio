@@ -24,7 +24,7 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
 
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    /// Back to Home: its tab.
+    /// Back to Home.
     private func closeMemory() {
         app.goHome()
     }
@@ -67,16 +67,20 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(reopened.waitForExistence(timeout: 15), "back in Conversations")
     }
 
-    /// Memory and Library are tabs that load when first shown, not with the
-    /// app (`memory.open`, `library.open`). The answer is slower than a tab
-    /// switch takes (XCUITest's tap waits out the tab bar's transition, about 2.3 s).
+    /// Memory's page and Library's tab load when first shown, not with the
+    /// app (`memory.open`, `library.open`). The Bot list's cutover comes while
+    /// Memory is open, and the answer is slower than opening takes. Memory's
+    /// summary may already be in from Home's row, so only the Library is
+    /// checked mid-load; both must end loaded, no spinner left.
     func testSlowMemoryAndLibraryLoadThroughTheBotFlip() {
         launch(["-qaDemoPageLatency", ProcessInfo.processInfo.environment["PAGE_LATENCY"] ?? "6000", "-qaDemoCachedBot"])
         XCTAssertNil(counts()["memory.open"], "Memory doesn't load with the app")
         XCTAssertNil(counts()["library.open"], "nor Library")
         openPage("memory")
         XCTAssertTrue(any("memory-page").waitForExistence(timeout: 5))
-        XCTAssertFalse(any("memoryBudget").exists, "still loading while the answer is slow")
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/pages?cutover")!)
+        sleep(2)
+        XCTAssertTrue(any("memory-page").exists, "Memory stays open as the Bot's id changes under it")
         shot("slow-memory-loading")
         XCTAssertTrue(any("memoryBudget").waitForExistence(timeout: 20), "Memory loads after the Bot's id changes under it")
         XCTAssertTrue(any("memorySection-Preferences").waitForExistence(timeout: 20), "and its Core")
@@ -101,6 +105,8 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(retry.waitForExistence(timeout: 15), "an error with Retry, not a spinner")
         XCTAssertTrue(app.staticTexts["Memory didn't load"].exists)
         shot("memory-error-retry")
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/pages?recover-memory")!)
+        sleep(1)
         retry.tap()
         XCTAssertTrue(any("memoryBudget").waitForExistence(timeout: 15), "Retry loads Memory")
         closeMemory()
@@ -109,6 +115,8 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(libraryRetry.waitForExistence(timeout: 15), "an error with Retry, not a spinner")
         XCTAssertTrue(app.staticTexts["The library didn't load"].exists)
         shot("library-error-retry")
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/pages?recover-library")!)
+        sleep(1)
         libraryRetry.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'library-row-'")).firstMatch
             .waitForExistence(timeout: 15), "Retry loads the Library")

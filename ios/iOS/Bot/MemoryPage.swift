@@ -6,10 +6,9 @@ enum MemoryLayer: String, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
 }
 
-/// Memory on one page, the Memory tab's root (designs 8d, 8g, 9g):
-/// Core | Skills | History, its large title, the layer switch under the bar,
-/// and Search in the bar. Beside two pages (the open Duo) the tab lays out
-/// Core and `MemoryBrowsePane` itself.
+/// Memory on one page, pushed on Home (designs 8d, 8g, 9g): Core | Skills |
+/// History, its large title, the layer switch under the bar, and Search in
+/// the bar. Where the open Duo's stack fits two pages, `MemoryPages` instead.
 struct MemoryPageView: View {
     let botId: String?
     var open: (BotShellItem) -> Void
@@ -104,14 +103,84 @@ private struct MemorySearchButton: View {
     }
 }
 
-/// Skills | History, page two beside Core on the open Duo, and the Memory
-/// tab's stack there: the layer switch, Search (across all three layers) and,
-/// on Skills, + New skill in its bar. What they open pushes on this page.
-struct MemoryBrowsePane: View {
-    let store: MemoryStore
+/// Memory on the open Duo's stack (9g), pushed over Home's conversation
+/// column: Core on page one, Skills | History on page two, under the
+/// stack's one bar ("Memory" over Core, the layer switch over page two;
+/// Search across all three layers and, on Skills, + New skill). What they
+/// open pushes on the stack, over both pages. Where the stack has no room
+/// for two pages, the one-page Memory: the same view either way, so page
+/// two's layer and search outlast a pass through one page.
+struct MemoryPages: View {
+    let botId: String?
+    /// The stack's room as `ShellPanes` splits it: Core's width, then page two's.
+    let split: ShellSplit
     var open: (BotShellItem) -> Void
+    @EnvironmentObject private var app: AppModel
     @State private var layer: MemoryLayer = .skills
     @State private var searching = false
+
+    var body: some View {
+        if split.side > 0 {
+            pages
+        } else {
+            MemoryPageView(botId: botId, open: open)
+        }
+    }
+
+    private var pages: some View {
+        let store = MemoryStore.shared(botId: botId, client: app.client)
+        return HStack(spacing: 0) {
+            CoreLayerView(store: store)
+                .frame(width: split.conversation)
+                // A page left of another: SwiftUI hands it the window's trailing inset, a page away.
+                .ignoresSafeArea(.container, edges: .trailing)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("memory-page")
+            MemoryBrowsePage(store: store, layer: $layer, searching: $searching, open: open)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
+        }
+        .navigationTitle("Memory")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { MemoryPagesTitle(layer: $layer, split: split) }
+            ToolbarItem(placement: .primaryAction) { MemorySearchButton(searching: $searching) }
+            if layer == .skills, !searching {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { Router.shared.push(.memoryNewSkill(botId: botId)) } label: { Label("New skill", systemImage: "plus") }
+                        .accessibilityIdentifier("memorySkillNew")
+                }
+            }
+        }
+        .onChange(of: layer) { _, _ in searching = false }
+        .sensoryFeedback(.selection, trigger: layer)
+    }
+}
+
+/// The bar's title over the two pages: "Memory" over Core, Skills | History over page two.
+private struct MemoryPagesTitle: View {
+    @Binding var layer: MemoryLayer
+    let split: ShellSplit
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text("Memory").font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 16)
+                .frame(width: split.conversation)
+            MemoryLayerPicker(layer: $layer, layers: [.skills, .history])
+                .frame(maxWidth: 240)
+                .padding(.horizontal, 16)
+                .frame(width: split.side)
+        }
+    }
+}
+
+/// Page two beside Core: Skills or History, or the search across all three.
+private struct MemoryBrowsePage: View {
+    let store: MemoryStore
+    @Binding var layer: MemoryLayer
+    @Binding var searching: Bool
+    var open: (BotShellItem) -> Void
 
     var body: some View {
         Group {
@@ -127,22 +196,6 @@ struct MemoryBrowsePane: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .navigationTitle(layer.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                MemoryLayerPicker(layer: $layer, layers: [.skills, .history]).frame(maxWidth: 240)
-            }
-            ToolbarItem(placement: .primaryAction) { MemorySearchButton(searching: $searching) }
-            if layer == .skills, !searching {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { Router.shared.push(.memoryNewSkill(botId: store.botId)) } label: { Label("New skill", systemImage: "plus") }
-                        .accessibilityIdentifier("memorySkillNew")
-                }
-            }
-        }
-        .onChange(of: layer) { _, _ in searching = false }
-        .sensoryFeedback(.selection, trigger: layer)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("memory-browse")
     }

@@ -23,7 +23,7 @@ final class MemoryLibraryUITests: ServerIsolatedUITestCase {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", contains)).firstMatch
     }
 
-    /// A place's tab (Memory and Library are tabs).
+    /// A place: Memory from Home's row, Library's tab.
     private func open(_ place: String, shows id: String) {
         app.openRoomPlace(place)
         XCTAssertTrue(any(id).waitForExistence(timeout: 15), place)
@@ -202,8 +202,8 @@ final class MemoryLibraryUITests: ServerIsolatedUITestCase {
         launch(["-qaPosture", "flat"])
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/landscape")!)
         sleep(3)
-        // The tab bar may run past the simulator's screen: switch tabs by command.
-        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?memory")!)
+        // Home's row may run past the simulator's screen: open Memory by its link.
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://memory")!)
         XCTAssertTrue(any("memoryBudget").waitForExistence(timeout: 15), "Core on the left page")
         XCTAssertTrue(any("memory-browse").waitForExistence(timeout: 15), "Skills | History on the right")
         XCTAssertTrue(app.buttons["memorySkill-weekly-review"].waitForExistence(timeout: 15), "Skills first")

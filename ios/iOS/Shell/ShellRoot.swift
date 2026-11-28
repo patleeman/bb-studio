@@ -16,7 +16,7 @@ enum ShellBotState: Equatable {
 }
 
 /// The app once Studio's Bots answer (round 8, native as Kensico): the
-/// system's tab bar (Home, Library, Memory, Search), one stack per tab with
+/// system's tab bar (Home, Library, Search), one stack per tab with
 /// native bars. Home's tab is laid out by the posture: one column on the
 /// iPhone and the folded or vertical Duo; panes side by side on the open
 /// Duo, by width and text size (`ShellPanes`).
@@ -123,8 +123,9 @@ enum ShellMemory {
 
 /// The tabs, as Kensico's: SwiftUI's TabView with the tab bar only. The
 /// system draws it (on the folded Duo, as the capsule in the reserved right
-/// column). Home holds the conversations; Library and Memory are the Bot's
-/// places; Search finds across them. As UIKit's tab bar controller, a
+/// column). Home holds the conversations and the Bot's places pushed over
+/// it (Memory among them, as on the desktop); Library is a tab of its own;
+/// Search finds across them. As UIKit's tab bar controller, a
 /// visited tab stays mounted while another shows (its stack, a conversation
 /// still listening), so going back is instant and nothing is missed; the
 /// cost is memory for what's pushed in tabs out of sight.
@@ -141,9 +142,6 @@ private struct ShellTabs: View {
             }
             Tab("Library", systemImage: BotPage.library.symbol, value: ShellTab.library) {
                 ShellStack(path: $router.libraryPath, bot: bot, store: store) { LibraryPageView(botId: bot.id) }
-            }
-            Tab("Memory", systemImage: BotPage.memory.symbol, value: ShellTab.memory) {
-                MemoryTab(bot: bot, store: store, width: width)
             }
             Tab(value: ShellTab.search, role: .search) {
                 ShellStack(path: $router.searchPath, bot: bot, store: store) { HomeSearchView(bot: bot, store: store) }
@@ -183,43 +181,6 @@ private struct HomeTab: View {
             ShellPages(bot: bot, store: store, width: width)
         } else {
             ShellStack(path: $router.path, bot: bot, store: store) { HomeScreen(bot: bot, store: store) }
-        }
-    }
-}
-
-/// Memory's tab: one stack. Beside two pages, Core is page one, with a
-/// title of its own, and Skills | History page two, the tab's stack: its bar
-/// (the layer switch, Search, + New skill) and what they open. The one
-/// `memoryPath` either way, so folding or unfolding keeps what's pushed.
-private struct MemoryTab: View {
-    let bot: BotSpace
-    @ObservedObject var store: BotSpacesStore
-    /// The room between the safe areas; page one takes half.
-    let width: CGFloat
-    @ObservedObject private var router = Router.shared
-    @EnvironmentObject private var app: AppModel
-    @Environment(\.shellPosture) private var posture
-
-    var body: some View {
-        if posture.splitsWorkbench {
-            let memory = MemoryStore.shared(botId: bot.id, client: app.client)
-            HStack(spacing: 0) {
-                CoreLayerView(store: memory)
-                    .paneBar { Text("Memory").font(.headline).accessibilityAddTraits(.isHeader) }
-                    .frame(width: (width / 2).rounded())
-                    // A page left of another: SwiftUI hands it the window's trailing inset, a page away.
-                    .ignoresSafeArea(.container, edges: .trailing)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("memory-page")
-                ShellStack(path: $router.memoryPath, bot: bot, store: store) {
-                    MemoryBrowsePane(store: memory, open: router.open(item:))
-                }
-                .overlay(alignment: .leading) { Divider() }
-            }
-        } else {
-            ShellStack(path: $router.memoryPath, bot: bot, store: store) {
-                MemoryPageView(botId: bot.id, open: router.open(item:))
-            }
         }
     }
 }
@@ -366,7 +327,7 @@ extension ShellDestination {
     }
 }
 
-/// One of the Bot's places, pushed: Schedules, Archive (Memory and Library are tabs).
+/// One of the Bot's places, pushed on Home: Memory, Schedules, Archive (Library is a tab).
 struct ShellPlace: View {
     let page: BotPage
     let bot: BotSpace
@@ -438,7 +399,7 @@ private struct ShellPages: View {
     private var top: Route { panePath.wrappedValue.last ?? .conversation(id: conversation) }
 
     private var panes: ShellPanes {
-        ShellPanes.make(width: width, body: bodySize, side: PaneSplit.showsSide(top, workbench: workbench, choice: choice),
+        ShellPanes.make(width: width, body: bodySize, side: PaneSplit.side(top, workbench: workbench, choice: choice) != nil,
                         home: !router.homePane.hidden)
     }
 
@@ -531,9 +492,9 @@ private struct ShellPages: View {
 
 /// A screen on the open Duo's stack, as wide as the stack: a conversation or
 /// a worker with its Workbench beside it (when it has a tab the phone can
-/// show and isn't hidden by hand), anything else alone. The stack's bar
-/// spans both: the conversation's title is two, its own over its page and
-/// the Workbench's tab menu over the pane (`shellSplit`).
+/// show and isn't hidden by hand), Memory as two pages (Core | Skills and
+/// History), anything else alone. The stack's bar spans both: the title is
+/// two, the page's own over it and the side pane's over the pane (`shellSplit`).
 private struct PaneSplit: View {
     let route: Route
     let bot: BotSpace
@@ -552,21 +513,33 @@ private struct PaneSplit: View {
         }
     }
 
-    @MainActor static func showsSide(_ route: Route, workbench: WorkbenchStore, choice: WorkbenchPaneChoice) -> Bool {
-        guard let id = thread(route) else { return false }
-        return workbench.selected(id) != nil && choice.shown(id)
+    /// What a screen shows beside it, if anything: Memory's second page, or the thread's Workbench.
+    @MainActor static func side(_ route: Route, workbench: WorkbenchStore, choice: WorkbenchPaneChoice) -> PaneSide? {
+        if route == .place(.memory) { return .memory }
+        guard let id = thread(route), workbench.selected(id) != nil, choice.shown(id) else { return nil }
+        return .workbench(id)
     }
 
     var body: some View {
-        let side = Self.showsSide(route, workbench: workbench, choice: choice) ? Self.thread(route) : nil
+        let side = Self.side(route, workbench: workbench, choice: choice)
         let split = ShellPanes.split(stack: stack, body: bodySize, side: side != nil)
+        // Memory keeps one identity as the stack's room changes (a skill pushed
+        // over it lets Home in beside): its layer and search survive Back.
+        if side == .memory {
+            MemoryPages(botId: bot.id, split: ShellSplit(conversation: split.conversation, side: split.side), open: Router.shared.open(item:))
+        } else {
+            pages(side, split: split)
+        }
+    }
+
+    private func pages(_ side: PaneSide?, split: (conversation: CGFloat, side: CGFloat)) -> some View {
         HStack(spacing: 0) {
             // The page fills what the Workbench leaves: the stack's room, whatever its insets.
             ShellDestination(route: route, bot: bot, store: store, pane: true)
                 .frame(maxWidth: .infinity)
                 .environment(\.shellPaneAtEdge, split.side == 0)
                 .environment(\.shellSplit, ShellSplit(conversation: split.conversation, side: split.side))
-            if let side, split.side > 0 {
+            if case .workbench(let side)? = side, split.side > 0 {
                 ShellSidePane(threadId: side)
                     .id(side)
                     .frame(width: split.side)
@@ -576,6 +549,14 @@ private struct PaneSplit: View {
         }
         .animation(.snappy(duration: 0.25), value: split.side)
     }
+}
+
+/// What shows beside a screen on the open Duo's stack.
+enum PaneSide: Equatable {
+    /// The thread's Workbench.
+    case workbench(String)
+    /// Memory's second page, Skills | History, beside Core.
+    case memory
 }
 
 /// Home's column shown or hidden beside the conversation, or brought over it where it doesn't fit.
@@ -727,7 +708,7 @@ private struct ShellSidePane: View {
     }
 }
 
-/// The top of a page beside the stack on the open Duo (Home, Memory's Core):
+/// The top of a page beside the stack on the open Duo (Home):
 /// its title at a bar's height. Such a page has no stack of its own: the
 /// control strip takes one stack's bar buttons, the one at the trailing edge.
 private struct PaneBar<Title: View>: ViewModifier {

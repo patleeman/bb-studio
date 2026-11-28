@@ -1,6 +1,6 @@
 import XCTest
 
-/// Round 8: the native tab bar (Home, Library, Memory, Search) and one
+/// Round 8: the native tab bar (Home, Library, Search) and one
 /// stack per tab with native bars, in every posture. Helpers to reach Home,
 /// its places and a conversation.
 extension XCUIApplication {
@@ -41,7 +41,7 @@ extension XCUIApplication {
     /// A list never counts as hittable, so not that.
     var homeOnTop: Bool { home.exists && homeNew.exists }
 
-    /// A tab, by its title (Home, Library, Memory, Search): in the tab bar, or
+    /// A tab, by its title (Home, Library, Search): in the tab bar, or
     /// on the folded Duo, in the system's right column (a toolbar to XCUITest).
     func tab(_ title: String) -> XCUIElement {
         tabBars.buttons[title].exists ? tabBars.buttons[title].firstMatch : toolbars.buttons[title].firstMatch
@@ -60,11 +60,11 @@ extension XCUIApplication {
         XCTAssertTrue(homeOnTop, "Home", file: file, line: line)
     }
 
-    /// One of the Bot's places: Memory and Library are tabs, Archive is
-    /// Home's last row, and Schedules, Theme and Settings are in its Bot menu.
-    /// "conversations" is Home itself.
+    /// One of the Bot's places: Library is a tab, Memory is Home's row under
+    /// the Bot, Archive is Home's last row, and Schedules, Theme and Settings
+    /// are in its Bot menu. "conversations" is Home itself.
     func openRoomPlace(_ place: String, file: StaticString = #filePath, line: UInt = #line) {
-        if place == "memory" || place == "library" {
+        if place == "library" {
             let tab = tab(place.capitalized)
             XCTAssertTrue(tab.waitForExistence(timeout: 10), "the \(place) tab", file: file, line: line)
             tab.tap()
@@ -82,12 +82,13 @@ extension XCUIApplication {
 
     /// A place on Home or in its Bot menu, by id or by its title.
     func botMenuItem(_ place: String) -> XCUIElement {
-        let ids = ["archive": "homeArchive", "schedules": "homeSchedules", "theme": "homeTheme", "settings": "homeSettings"]
-        let titles = ["schedules": "Schedules", "theme": "Theme", "archive": "Archive", "settings": "Settings"]
+        let ids = ["memory": "homeMemory", "archive": "homeArchive", "schedules": "homeSchedules", "theme": "homeTheme",
+                   "settings": "homeSettings"]
+        let titles = ["memory": "Memory", "schedules": "Schedules", "theme": "Theme", "archive": "Archive", "settings": "Settings"]
         return buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", ids[place] ?? place, titles[place] ?? place)).firstMatch
     }
 
-    /// Home's Bot menu (switch Bot, Schedules, Theme, Settings), open.
+    /// Home's Bot menu (switch Bot, Memory, Schedules, Theme, Settings), open.
     func openBotMenu(file: StaticString = #filePath, line: UInt = #line) {
         let menu = buttons["botSwitcher"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 10), "the Bot menu", file: file, line: line)
