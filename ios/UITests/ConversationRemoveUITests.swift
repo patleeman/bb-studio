@@ -26,11 +26,32 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: url.appendingPathComponent("\(name).png"))
     }
 
-    /// Home's row, scrolled to: the list is lazy and the folded Duo short.
+    /// Home's row, scrolled to and clear of the floating tab bar: the list is
+    /// lazy and the folded Duo short, and a row under the bar "exists" but
+    /// takes no swipe.
     private func row(_ id: String) -> XCUIElement {
         let row = app.buttons["homeConversation-\(id)"]
-        if !row.exists, app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "home")).firstMatch.exists { app.scrollHome(to: row) }
+        guard home.exists else { return row }
+        if !row.exists { app.scrollHome(to: row) }
+        for _ in 0..<4 where row.exists && !clearOfTabBar(row) {
+            // A slow drag, no fling: just far enough to lift the row above the bar.
+            let lift = max(60, row.frame.maxY - bottomEdge + 24)
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.midX, dy: bottomEdge - 30))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -lift)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
         return row
+    }
+
+    /// Where the list stops being usable: the tab bar's top, or the screen's bottom.
+    private var bottomEdge: CGFloat {
+        let bar = app.tabBars.firstMatch
+        return bar.exists && !bar.frame.isEmpty ? bar.frame.minY : app.frame.maxY
+    }
+
+    private func clearOfTabBar(_ row: XCUIElement) -> Bool {
+        row.isHittable && row.frame.maxY <= bottomEdge
     }
 
     private func openConversations() {
