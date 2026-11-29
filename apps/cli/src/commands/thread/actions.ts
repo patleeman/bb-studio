@@ -1,4 +1,4 @@
-import { deletePrompt, deletedLine, deleteFailure, readDeleteKeepDays } from "./delete.fork.js";
+import { deletePermanentFlag, deletePrompt, deletedLine, deleteFailure, readDeleteKeepDays } from "./delete.fork.js";
 import { FOLLOW_SUCCESSOR_HELP, sendToLiveThread, sentToJson } from "./tell-successor.fork.js";
 import { Command } from "commander";
 import { randomUUID } from "node:crypto";
@@ -463,12 +463,14 @@ export function registerActionsCommands(
       action(async (id: string, opts: ThreadDeleteCommandOptions) => {
         const sdk = createCliBbSdk(getUrl());
         let kept: { keepDays: number } | undefined;
+        let promised: number | null = null;
         try {
           const thread = await sdk.threads.get({ threadId: id });
 
           if (!opts.yes) {
+            promised = opts.permanent ? null : await readDeleteKeepDays(getUrl, id);
             const confirmed = await confirmDestructiveAction(
-              deletePrompt(thread.title ?? thread.titleFallback ?? thread.id, opts.permanent ? null : await readDeleteKeepDays(getUrl, id)),
+              deletePrompt(thread.title ?? thread.titleFallback ?? thread.id, promised),
             );
             if (!confirmed) {
               console.log(`Thread ${id} deletion cancelled`);
@@ -479,7 +481,7 @@ export function registerActionsCommands(
           ({ recentlyDeleted: kept } = await sdk.threads.delete({
             threadId: id,
             childThreadsConfirmed: opts.confirmChildThreads === true,
-            permanent: opts.permanent === true,
+            ...deletePermanentFlag(opts.permanent === true, promised),
           }));
         } catch (err: unknown) {
           throw prependErrorContext(`Failed to delete thread ${id}`, deleteFailure(id, err));
