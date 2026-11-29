@@ -1,4 +1,5 @@
 import { threadCompactQuerySchema, type ThreadCompactQuery } from "./api/thread-compact.fork.js";
+import type { DeleteThreadResponse } from "./api/thread-delete.fork.js";
 import {
   machineEnvironmentSetSchema,
   machineEnvironmentDeleteSchema,
@@ -1640,7 +1641,7 @@ export const publicApiRoutes = {
       request: jsonRequest<PathId, DeleteThreadRequest>(
         deleteThreadRequestSchema,
       ),
-      response: jsonResponse<OperationResponse>(),
+      response: jsonResponse<DeleteThreadResponse>(),
     }),
     childSummary: defineRoute({
       path: "/threads/:id/child-summary",
