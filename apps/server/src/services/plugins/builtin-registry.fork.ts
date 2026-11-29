@@ -78,3 +78,23 @@ export function forkReplacedInstallNote(id: string): string | null {
 export function forgetReplacedInstallNotes(): void {
   replacedInstalls.clear();
 }
+
+/**
+ * The fork's bundled plugin ids (studio, …) are reserved like bb's own: an
+ * install from git, npm or a catalog can't claim one (Studio alone may keep
+ * deleted threads, by id). A path install still may: that is how a local
+ * Studio checkout replaces the bundled copy (see releaseDeadBundledInstalls).
+ */
+export function refuseForkBundledShadow(
+  pluginId: string,
+  sourceKind: string | undefined,
+): void {
+  if (sourceKind === "path") return;
+  const bundled = FORK_BUNDLED_PLUGINS.find(
+    (plugin) => plugin.pluginId === pluginId,
+  );
+  if (bundled === undefined) return;
+  throw new Error(
+    `install refused: plugin id "${pluginId}" is reserved by the bundled plugin "${bundled.name}"; install "builtin:${bundled.name}" instead`,
+  );
+}
