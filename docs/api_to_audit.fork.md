@@ -406,6 +406,31 @@ Docs: `frontend-hooks-and-ui.md`.
 4. Through the plugin API, changing focus while a pane is maximized skips
    the scroll-position capture that `SplitThreadArea` does.
 
+## Keep deleted threads (`experimental_recoverableThreadDelete`)
+
+A plugin registers one provider `{ plan, delete, restore }` on
+`bb.experimental_hooks`. The thread delete route asks `delete({ threadId,
+source })` before anything else (after the child-threads confirmation)
+unless the request has `permanent: true`; an answer `{ keepDays, purgeAt }`
+means the plugin kept the thread (Studio archives it into Recently deleted)
+and bb deletes and exports nothing. Null: bb deletes it for good. A throw or
+no answer in 30 s refuses with 409 `recoverable_delete_failed`; nothing is
+deleted, and callers must ask again before sending `permanent`.
+`POST /fork/threads/delete-plan` and `POST /fork/threads/:id/restore-deleted`
+call `plan` and `restore`.
+
+**Core callers.** `services/threads/thread-recently-deleted.fork.ts` is the
+registry and the routes; `routes/threads/base.ts` asks it. The desktop's
+delete confirm and `bb thread delete` read the plan.
+
+**Audit before stabilizing.**
+
+1. `source` comes from the request headers; a plugin's own deletes are
+   `{ kind: "plugin" }`, and the provider decides whether to keep them.
+2. Project deletion and the purge of already-deleted threads do not ask.
+3. A kept thread is archived in bb, so bb's own archived lists still show
+   it until the provider hides it or it is purged.
+
 ## Before a thread is deleted (`experimental_beforeThreadDelete`)
 
 A plugin registers one handler on `bb.experimental_hooks`. The thread delete
