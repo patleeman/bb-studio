@@ -1,4 +1,6 @@
 import type { Thread } from "@bb/domain";
+import type { QueryClient } from "@tanstack/react-query";
+import { settleThreadListMembershipMutation } from "@/hooks/cache-owners/thread-state-cache-owner";
 import { appToast } from "@/components/ui/app-toast";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
@@ -78,6 +80,33 @@ export function forkDeleteCopy(
   return null;
 }
 
+/**
+ * The delete request's `permanent`: true for a confirm that said "permanently"
+ * after keeping failed; false when the confirm promised Recently deleted (the
+ * server then refuses rather than delete it for good); absent otherwise.
+ */
+export function forkDeleteFlag(target: ForkDeleteTarget): {
+  permanent?: boolean;
+} {
+  if (target.permanentBecause !== undefined) return { permanent: true };
+  return target.keepDays !== undefined ? { permanent: false } : {};
+}
+
+/** The delete mutation's meta: its error toast is shown by showForkDeleteError. */
+export const forkDeleteMutationMeta = {
+  errorMessage: "Failed to delete thread.",
+  showErrorToast: false,
+} as const;
+
+/** The delete's error toast, except when keeping failed: the confirm opens again instead. */
+export function showForkDeleteError(error: unknown): void {
+  if (errorCode(error) === RECOVERABLE_DELETE_FAILED) return;
+  showMutationErrorToast({
+    error,
+    fallbackMessage: "Failed to delete thread.",
+  });
+}
+
 function errorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
   const code = (error as { code?: unknown }).code;
@@ -112,6 +141,7 @@ type DeleteResult = PromiseSettledResult<
 export function settleForkDeletes(
   roots: readonly Thread[],
   results: readonly DeleteResult[],
+  queryClient?: QueryClient,
 ): { retry: Thread[]; because: string | null } {
   const kept: Thread[] = [];
   const retry: Thread[] = [];
@@ -138,13 +168,26 @@ export function settleForkDeletes(
       cancel: {
         label: "Undo",
         onClick: () => {
-          void Promise.all(kept.map((root) => restoreDeleted(root.id))).catch(
-            (error: unknown) =>
+          void Promise.allSettled(
+            kept.map((root) => restoreDeleted(root.id)),
+          ).then((restored) => {
+            // Back in the lists now, not at the next read.
+            if (queryClient)
+              for (const root of kept)
+                settleThreadListMembershipMutation({
+                  queryClient,
+                  threadId: root.id,
+                });
+            const failure = restored.find(
+              (each): each is PromiseRejectedResult =>
+                each.status === "rejected",
+            );
+            if (failure)
               showMutationErrorToast({
-                error,
+                error: failure.reason,
                 fallbackMessage: "Failed to restore.",
-              }),
-          );
+              });
+          });
         },
       },
       duration: UNDO_TOAST_MS,
