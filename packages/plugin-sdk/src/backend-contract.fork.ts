@@ -49,6 +49,41 @@ export type ExperimentalBeforeThreadDeleteHandler = (context: {
   threadId: string;
 }) => void | Promise<void>;
 
+/** Who asked bb to delete a thread. */
+export type ExperimentalDeleteSource =
+  | { kind: "app" | "cli" | "api" }
+  | { kind: "plugin"; pluginId: string };
+
+/** A delete a provider kept instead: bb deletes it for good at `purgeAt` (ms). */
+export interface ExperimentalKeptDelete {
+  keepDays: number;
+  purgeAt: number;
+}
+
+/**
+ * Keeps deleted threads for a while instead of bb deleting them for good
+ * (Recently deleted). bb asks `delete` before every thread delete that is not
+ * `permanent`; it answers what it kept, or null to let bb delete the thread
+ * for good. If it throws, bb deletes nothing and answers 409
+ * `recoverable_delete_failed`. `plan` answers what a delete would do, for the
+ * confirm. `restore` brings a kept thread back (false: it isn't kept). One
+ * provider per plugin; a second call replaces the first. Experimental: see
+ * docs/api_to_audit.fork.md.
+ */
+export interface ExperimentalRecoverableThreadDelete {
+  plan(context: {
+    threadIds: readonly string[];
+    source: ExperimentalDeleteSource;
+  }):
+    | readonly { threadId: string; keepDays: number | null }[]
+    | Promise<readonly { threadId: string; keepDays: number | null }[]>;
+  delete(context: {
+    threadId: string;
+    source: ExperimentalDeleteSource;
+  }): ExperimentalKeptDelete | null | Promise<ExperimentalKeptDelete | null>;
+  restore(context: { threadId: string }): boolean | Promise<boolean>;
+}
+
 /**
  * What a plugin asks a person to approve. bb shows it in a dialog the plugin
  * does not draw: a native dialog in the desktop app, or bb's own dialog in a
@@ -238,6 +273,14 @@ export interface ForkPluginHooks {
    */
   experimental_beforeThreadDelete(
     handler: ExperimentalBeforeThreadDeleteHandler,
+  ): void;
+  /**
+   * Keep deleted threads for a while instead of deleting them for good (see
+   * {@link ExperimentalRecoverableThreadDelete}). One provider per plugin.
+   * Experimental: see docs/api_to_audit.fork.md.
+   */
+  experimental_recoverableThreadDelete(
+    provider: ExperimentalRecoverableThreadDelete,
   ): void;
   /**
    * Ask a person to approve something, and wait for the answer. Only a
