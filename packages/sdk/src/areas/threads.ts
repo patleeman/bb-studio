@@ -246,7 +246,7 @@ export type ThreadTimelineReadResult = ThreadTimelineReadResponse;
 export type ThreadArchiveResult = ThreadArchiveAllResponse;
 export type ThreadOpenResult = ThreadOpenResponse;
 export type ThreadPaneActionResult = ThreadPaneActionResponse;
-export type ThreadDeleteResult = OperationResponse;
+export type ThreadDeleteResult = OperationResponse & { recentlyDeleted?: { keepDays: number; purgeAt: number } };
 export type ThreadSendResult = SendMessageResponse;
 export type ThreadRetryResult = RetryTurnResponse;
 export type ThreadEditMessageResult = EditMessageResponse;
@@ -1649,6 +1649,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           param: { id: input.threadId },
           json: {
             childThreadsConfirmed: input.childThreadsConfirmed,
+            ...(input.permanent ? { permanent: true } : {}),
           },
         }),
       );
