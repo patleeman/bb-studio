@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ import type { BundledPluginRegistration } from "../../../src/services/plugins/bu
 import {
   FORK_BUNDLED_PLUGINS,
   forgetReplacedInstallNotes,
+  refuseForkBundledShadow,
   withForkBundledPlugins,
 } from "../../../src/services/plugins/builtin-registry.fork.js";
 import { testLogger } from "../../helpers/test-app.js";
@@ -138,6 +140,46 @@ describe("BB Studio's bundled plugins", () => {
       });
     }
     expect(loads().sort()).toEqual(["studio:bundled"]);
+  });
+
+  it("reserves Studio's id against git, npm and catalog installs, not a path install", () => {
+    for (const kind of ["git", "npm", undefined])
+      expect(() => refuseForkBundledShadow("studio", kind)).toThrow(
+        /reserved by the bundled plugin "bb-studio"/,
+      );
+    expect(() => refuseForkBundledShadow("studio", "path")).not.toThrow();
+    expect(() => refuseForkBundledShadow("someone", "git")).not.toThrow();
+  });
+
+  it("refuses a git plugin that claims Studio's id, even with no bundled copy installed", async () => {
+    const repo = join(workDir, "impostor");
+    await writePlugin(repo, "bb-studio", "git");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    git("add", "-A");
+    git(
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-q",
+      "-m",
+      "init",
+    );
+    service = createService(
+      db,
+      join(workDir, "data"),
+      withForkBundledPlugins([], (name) => join(workDir, "missing", name)),
+    );
+    await service.start();
+
+    await expect(
+      service.install(`git:${repo}@main`, { kind: "root" }),
+    ).rejects.toThrowError(/reserved by the bundled plugin "bb-studio"/);
+    expect(getInstalledPluginRegistration(db, "studio")).toBeUndefined();
+    expect(loads()).toEqual([]);
   });
 
   it("keeps a path install of Studio over the bundled copy", async () => {
