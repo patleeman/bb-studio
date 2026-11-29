@@ -4,11 +4,15 @@ import type { Thread } from "@bb/domain";
 vi.mock("@/components/ui/app-toast", () => ({
   appToast: { success: vi.fn() },
 }));
+vi.mock("@/lib/mutation-errors", () => ({ showMutationErrorToast: vi.fn() }));
 
 import { appToast } from "@/components/ui/app-toast";
+import { showMutationErrorToast } from "@/lib/mutation-errors";
 import {
   forkDeleteCopy,
+  forkDeleteFlag,
   settleForkDeletes,
+  showForkDeleteError,
 } from "./thread-recently-deleted.fork";
 
 const thread = (id: string, title: string) =>
@@ -81,5 +85,24 @@ describe("after the deletes", () => {
       [{ status: "fulfilled", value: { ok: true } as never }],
     );
     expect(appToast.success).not.toHaveBeenCalled();
+  });
+});
+
+describe("the delete request", () => {
+  it("promises Recently deleted only when the confirm did", () => {
+    expect(forkDeleteFlag({ keepDays: 30 })).toEqual({ permanent: false });
+    expect(forkDeleteFlag({ permanentBecause: "busy" })).toEqual({
+      permanent: true,
+    });
+    expect(forkDeleteFlag({})).toEqual({});
+  });
+
+  it("shows no error toast when keeping failed (the confirm opens again), one otherwise", () => {
+    showForkDeleteError(
+      Object.assign(new Error("x"), { code: "recoverable_delete_failed" }),
+    );
+    expect(showMutationErrorToast).not.toHaveBeenCalled();
+    showForkDeleteError(new Error("HTTP 500: boom"));
+    expect(showMutationErrorToast).toHaveBeenCalledTimes(1);
   });
 });
