@@ -1433,7 +1433,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           param: { id: input.threadId },
           json: {
             childThreadsConfirmed: input.childThreadsConfirmed,
-            ...(input.permanent ? { permanent: true } : {}),
+            ...(input.permanent !== undefined ? { permanent: input.permanent } : {}),
           },
         }),
       );
