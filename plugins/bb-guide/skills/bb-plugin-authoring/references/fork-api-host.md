@@ -82,6 +82,15 @@ threadId }) => { ... })`. bb awaits it for the thread and for each thread
   deleted with it, before anything is marked deleted. Throw to refuse the
   deletion; the message is shown to whoever asked. One handler per plugin.
 
+## Keep deleted threads (Recently deleted)
+
+- Backend: `bb.experimental_hooks.experimental_recoverableThreadDelete({
+plan, delete, restore })`. bb asks `delete({ threadId, source })` before a
+  thread delete that is not `permanent`; answer `{ keepDays, purgeAt }` to
+  keep it (bb deletes nothing), null to let bb delete it for good. Throwing
+  refuses with 409 `recoverable_delete_failed`. Delete with `permanent: true`
+  yourself when you purge.
+
 ## Context at the start of each turn
 
 - Backend: `bb.experimental_hooks.experimental_turnContext(({ threadId }) =>
