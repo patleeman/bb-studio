@@ -1,3 +1,4 @@
+import { forkDeleteMutationMeta, showForkDeleteError } from "@/components/thread/thread-recently-deleted.fork";
 import { useMemo } from "react";
 import {
   mutationOptions,
@@ -238,9 +239,7 @@ export function useDeleteThread() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    meta: {
-      errorMessage: "Failed to delete thread.",
-    },
+    meta: forkDeleteMutationMeta,
     mutationFn: ({
       childThreadsConfirmed,
       id,
@@ -249,7 +248,9 @@ export function useDeleteThread() {
       sdk.threads.delete({ childThreadsConfirmed, threadId: id, permanent }),
     onMutate: async ({ id }): Promise<DeleteThreadTransaction> =>
       beginDeleteThreadTransaction({ queryClient, threadId: id }),
-    onError: (_error, _variables, context) => {
+    onSuccess: (_data, _variables, context) => context?.prediction.succeed(),
+    onError: (error, _variables, context) => {
+      showForkDeleteError(error);
       rollbackDeleteThreadTransaction({
         queryClient,
         transaction: context,
