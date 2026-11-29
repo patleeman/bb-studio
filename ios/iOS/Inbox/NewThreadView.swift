@@ -38,7 +38,8 @@ struct NewThreadView: View {
     @StateObject private var talk = HoldToTalk(threadId: nil)
     @State private var talkTyped: String?
     @State private var focused = false
-    @State private var creating = false
+    /// The one start: Send starts nothing more while it runs, or once it started a conversation.
+    @StateObject private var starter = StartOnce()
     @State private var error: String?
     /// A Bot's conversation from its list: the room opens it there. Else the app opens what started.
     private let started: ((String, String?) -> Void)?
@@ -234,7 +235,7 @@ struct NewThreadView: View {
             } send: {
                 Button(action: start) {
                     Group {
-                        if creating { ProgressView() } else { Image(systemName: "arrow.up.circle.fill").font(.title) }
+                        if starter.busy { ProgressView() } else { Image(systemName: "arrow.up.circle.fill").font(.title) }
                     }
                     .frame(width: ComposerRow.button, height: ComposerRow.button).contentShape(.rect)
                 }
@@ -255,7 +256,7 @@ struct NewThreadView: View {
     /// A message, a project and a model: a provider's models still loading
     /// (or failed) leave none to name, and BB takes no empty model.
     private var canStart: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !projectId.isEmpty && !creating
+        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !projectId.isEmpty && !starter.busy
             && !dictation.blocksSend && choice.model != nil
     }
 
@@ -477,18 +478,15 @@ struct NewThreadView: View {
 
     private func permissionLabel(_ mode: String) -> String { PermissionMode.label(mode) }
 
-    /// Send, once: `creating` is set before the work starts, so a second tap
-    /// or ⌘↩ in the meantime finds Send disabled and this guard closed.
+    /// Send, once (`StartOnce`): a second tap or ⌘↩, while it runs or after
+    /// it started a conversation (the screen is still going), starts nothing.
     private func start() {
         guard canStart else { return }
-        creating = true
-        Task {
-            await create()
-            creating = false
-        }
+        starter.run { await create() }
     }
 
-    private func create() async {
+    /// Whether the conversation started; a failure leaves Send to try again.
+    private func create() async -> Bool {
         let botId = bot?.id
         if botId == nil { savedProjectId = projectId }
         do {
@@ -516,8 +514,10 @@ struct NewThreadView: View {
                 dismiss()
                 if let started { started(threadId, botId) } else { app.open(.conversation(threadId)) }
             })
+            return true
         } catch {
             self.error = BBClient.describe(error, server: client.baseURL)
+            return false
         }
     }
 
@@ -539,6 +539,26 @@ struct NewThreadView: View {
 
     private var worktreeHostId: String? {
         environments.first { $0.status == "ready" && $0.isGitRepo == true && $0.environmentProviderId == "project-checkout" }?.hostId
+    }
+}
+
+/// One start at a time, and none after one that worked: the Task is set
+/// before it runs (in the tap's own transaction, so Send is disabled at
+/// once) and cleared only when its work says it didn't start anything.
+@MainActor
+final class StartOnce: ObservableObject {
+    @Published private(set) var task: Task<Void, Never>?
+
+    var busy: Bool { task != nil }
+
+    /// Runs `work` unless a start is running or done; false when it didn't.
+    @discardableResult
+    func run(_ work: @escaping @MainActor () async -> Bool) -> Bool {
+        guard task == nil else { return false }
+        task = Task { [weak self] in
+            if await !work() { self?.task = nil }
+        }
+        return true
     }
 }
 
