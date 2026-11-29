@@ -1,6 +1,7 @@
 import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { askBeforeThreadDelete } from "../../services/threads/thread-delete-hooks.fork.js";
+import { keepDeletedThread } from "../../services/threads/thread-recently-deleted.fork.js";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
 import {
@@ -526,6 +527,8 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
       deps,
       thread,
     });
+    const kept = await keepDeletedThread(thread.id, { permanent: payload.permanent, context });
+    if (kept) return context.json({ ...operationComplete(), recentlyDeleted: kept });
     const dependents = listThreadDeletionTree(deps.db, thread.id);
     await askBeforeThreadDelete(dependents.map((dependent) => dependent.id));
     markThreadDeleted(deps.db, deps.hub, { threadId: thread.id });
