@@ -377,6 +377,24 @@ public struct ExecutionOptions: Decodable, Sendable {
     public var permissionCeiling: String?
 }
 
+/// BB's reasoning ladder, the only levels Studio's requests take
+/// (`kit/reasoning.ts`). Providers name their efforts as they like.
+public enum ReasoningLevel {
+    public static let ladder = ["none", "low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]
+
+    /// Other names providers use, by the nearest rung (`toReasoningLevel`'s aliases).
+    private static let aliases = [
+        "off": "none", "minimal": "low", "min": "low", "normal": "medium", "default": "medium",
+        "extra-high": "xhigh", "extra_high": "xhigh", "x-high": "xhigh", "maximum": "max",
+    ]
+
+    /// `value` on the ladder: as is, by alias, else nil (no rung: the provider's own default).
+    public static func onLadder(_ value: String) -> String? {
+        let key = value.trimmingCharacters(in: .whitespaces).lowercased()
+        return ladder.contains(key) ? key : aliases[key]
+    }
+}
+
 /// How much an agent may do without asking: accept-edits, auto or full.
 public enum PermissionMode {
     public static let all = ["accept-edits", "auto", "full"]

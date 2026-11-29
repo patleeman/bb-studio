@@ -8,7 +8,7 @@ import SwiftUI
 /// model (Auto when that is its default) in its Main's project; a plain
 /// thread on the project's defaults. A screen of its own: Home pushes it
 /// (`Route.newConversation`), and `NewThreadSheet` holds it for the sheets.
-/// With `keepsDraft`, its message and picks are kept under the Bot it's with (`NewConversationDraft`).
+/// With `keepsDraft`, its message and setup are kept under the Bot it's with (`NewConversationDraft`).
 struct NewThreadView: View {
     @EnvironmentObject private var app: AppModel
     private let operation = ServerOperation()
@@ -27,6 +27,10 @@ struct NewThreadView: View {
     @State private var environments: [ThreadEnvironment] = []
     @State private var workspace = "default"
     @State private var baseBranch = ""
+    /// The Bot ("" for none) the project chip was set for: the screen coming back doesn't set it again.
+    @State private var seededFor: String?
+    /// The project the workspace chip is for: only another project resets it.
+    @State private var workspaceProject: String?
     @State private var text: String
     @State private var attachments: [PendingAttachment] = []
     @StateObject private var dictation = DictationGate()
@@ -44,7 +48,7 @@ struct NewThreadView: View {
     /// Sent: nothing is kept any more, even a save still waiting.
     @State private var sent = false
 
-    // The picks. Empty means the default (the Bot's, else the project's).
+    // The picks. Empty means the default (the Bot's, else the project's); a model is named by its model id.
     /// The options of `loadedProvider`, which may still be another than the picker's (`models`).
     @State private var options: ExecutionOptions?
     @State private var loadedProvider: String?
@@ -86,8 +90,8 @@ struct NewThreadView: View {
                 talk.insert = insert
                 talk.send = insert
             }
-            .modifier(NewThreadDraftSaving(text: text, attachments: attachments.map(\.id), picks: picks, botId: botId,
-                                           saveText: saveDraftText, saveAttachments: saveDraftAttachments, savePicks: saveDraftPicks,
+            .modifier(NewThreadDraftSaving(text: text, attachments: attachments.map(\.id), setup: setup, botId: botId,
+                                           saveText: saveDraftText, saveAttachments: saveDraftAttachments, saveSetup: saveDraftSetup,
                                            switchBot: switchBot))
             .modifier(TalkDraft(talk: talk, draft: $text, typed: $talkTyped))
             .modifier(TalkLifecycle(talk: talk))
@@ -104,7 +108,8 @@ struct NewThreadView: View {
                 bot: { await choseBot() },
                 project: {
                     guard !projectId.isEmpty else { return }
-                    workspace = "default"
+                    if let shown = workspaceProject, shown != projectId { workspace = "default" }
+                    workspaceProject = projectId
                     environments = (try? await client.threadEnvironments(projectId: projectId)) ?? []
                     projectDefaults = (try? await client.projectDefaults(projectId)) ?? nil
                 },
@@ -112,7 +117,8 @@ struct NewThreadView: View {
     }
 
     /// Once: the kept draft, with any text this screen was opened with after
-    /// it, and the picks kept with its message (none without one).
+    /// it, and the setup kept with its message. Without a message, a setup
+    /// left from an earlier visit is dropped, not saved for a later one.
     private func restoreDraft() {
         guard !restored else { return }
         restored = true
@@ -121,7 +127,18 @@ struct NewThreadView: View {
         let hasMessage = !(saved.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !saved.attachments.isEmpty
         text = NewConversationDraft.opening(saved: saved.text, prefill: text)
         if attachments.isEmpty { attachments = saved.attachments }
-        if hasMessage, let kept = NewConversationDraft.choice(botId: botId, serverURL: client.baseURL) { picks = kept }
+        guard hasMessage, let kept = NewConversationDraft.setup(botId: botId, serverURL: client.baseURL) else {
+            NewConversationDraft.save(setup: .init(), botId: botId, serverURL: client.baseURL)
+            return
+        }
+        picks = kept.picks
+        if let project = kept.projectId {
+            projectId = project
+            seededFor = botId
+            workspaceProject = project
+        }
+        workspace = kept.workspace ?? "default"
+        baseBranch = kept.baseBranch ?? ""
     }
 
     private var keepingDraft: Bool { keepsDraft && restored && !sent }
@@ -136,13 +153,19 @@ struct NewThreadView: View {
         NewConversationDraft.save(attachments: attachments, botId: botId, serverURL: client.baseURL)
     }
 
-    private func saveDraftPicks() {
+    private func saveDraftSetup() {
         guard keepingDraft else { return }
-        NewConversationDraft.save(choice: picks, botId: botId, serverURL: client.baseURL)
+        NewConversationDraft.save(setup: setup, botId: botId, serverURL: client.baseURL)
+    }
+
+    private var setup: NewConversationDraft.Setup {
+        .init(picks: picks, projectId: projectId.isEmpty ? nil : projectId,
+              workspace: workspace == "default" ? nil : workspace, baseBranch: baseBranch.isEmpty ? nil : baseBranch)
     }
 
     /// The With chip picked another Bot: the picks start over on its default,
-    /// and the message goes with it (`NewConversationDraft.switched`).
+    /// the project on its own (`choseBot`), and the message goes with it
+    /// (`NewConversationDraft.switched`).
     private func switchBot(from old: String, to new: String) {
         picks = ExecutionChoice()
         guard keepingDraft else { return }
@@ -152,18 +175,26 @@ struct NewThreadView: View {
     }
 
     /// A Bot: its default model and its Main's project, as the desktop's New
-    /// conversation seeds its composer. No Bot: the project last used. The
-    /// picks stay: this runs again whenever the screen comes back.
+    /// conversation seeds its composer. No Bot: the project last used. This
+    /// runs again whenever the screen comes back: the picks stay, and the
+    /// project is set once per Bot (`seededFor`), not over the user's.
     private func choseBot() async {
+        let id = botId
         guard let bot else {
             botPreset = nil
-            projectId = NewThreadProject.resolve(saved: savedProjectId, projects: projects)
+            if seededFor != id {
+                projectId = NewThreadProject.resolve(saved: savedProjectId, projects: projects)
+                seededFor = id
+            }
             return
         }
-        let id = bot.id
-        if let project = await botProject(bot), botId == id { projectId = project }
+        if seededFor != id, let project = await botProject(bot), !Task.isCancelled, botId == id {
+            projectId = project
+            seededFor = id
+        }
         let preset = try? await client.botDefaultModel(botId: id)
-        if botId == id { botPreset = preset ?? nil }
+        guard !Task.isCancelled, botId == id else { return }
+        botPreset = preset ?? nil
     }
 
     private func botProject(_ bot: BotSpace) async -> String? {
@@ -221,9 +252,11 @@ struct NewThreadView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// A message, a project and a model: a provider's models still loading
+    /// (or failed) leave none to name, and BB takes no empty model.
     private var canStart: Bool {
         (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !projectId.isEmpty && !creating
-            && !dictation.blocksSend
+            && !dictation.blocksSend && choice.model != nil
     }
 
     /// Who the conversation is with: any of the Bots, or none (a plain thread in a project).
@@ -304,9 +337,9 @@ struct NewThreadView: View {
                 }
             } label: { Label("Provider", systemImage: "server.rack") }
             .pickerStyle(.menu)
-            Picker(selection: $modelId) {
+            Picker(selection: pickedModel) {
                 Text(defaultLabel(resolved(model: "").model.map(modelName))).tag("")
-                ForEach(models) { Text($0.displayName).tag($0.id) }
+                ForEach(models) { Text($0.displayName).tag($0.model) }
             } label: { Label("Model", systemImage: "cpu") }
             .pickerStyle(.menu)
             if !reasoningLevels.isEmpty {
@@ -334,6 +367,15 @@ struct NewThreadView: View {
             providerId = picked
             modelId = ""
             reasoning = ""
+        })
+    }
+
+    /// Another model: an effort it doesn't take goes back to its default.
+    private var pickedModel: Binding<String> {
+        Binding(get: { modelId }, set: { picked in
+            modelId = picked
+            let model = resolved(model: picked).model.flatMap { NewConversationChoice.option($0, in: models) }
+            if !NewConversationChoice.reasoningLevels(model).contains(reasoning) { reasoning = "" }
         })
     }
 
@@ -365,10 +407,15 @@ struct NewThreadView: View {
     /// it, so a slow answer for the last provider never lands over this one's.
     private func loadOptions() async {
         let provider = optionsProvider
-        let loaded = try? await client.executionOptions(providerId: provider.isEmpty ? nil : provider)
-        guard !Task.isCancelled, let loaded else { return }
-        options = loaded
-        loadedProvider = provider
+        do {
+            let loaded = try await client.executionOptions(providerId: provider.isEmpty ? nil : provider)
+            guard !Task.isCancelled else { return }
+            options = loaded
+            loadedProvider = provider
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = BBClient.describe(error, server: client.baseURL)
+        }
     }
 
     /// The models of the provider the pickers show; none while they load.
@@ -402,8 +449,9 @@ struct NewThreadView: View {
         NewConversationChoice.option(id, in: models)?.displayName ?? id
     }
 
+    /// The model's efforts on BB's ladder: what Studio's request takes.
     private var reasoningLevels: [String] {
-        choice.model.flatMap { NewConversationChoice.option($0, in: models) }?.supportedReasoningEfforts?.map(\.reasoningEffort) ?? []
+        NewConversationChoice.reasoningLevels(choice.model.flatMap { NewConversationChoice.option($0, in: models) })
     }
 
     private var permissionModes: [String] {
@@ -535,15 +583,15 @@ private struct NewThreadChips<Content: View>: View {
 /// Keeps the draft as it changes, off the keystroke: the text half a
 /// second after typing stops (as `ThreadView`'s `DraftText`), at once when
 /// the screen goes or the app leaves the foreground; photos and files when
-/// they change, and the picks; and the message moves with a change of Bot.
+/// they change, and its setup; and the message moves with a change of Bot.
 private struct NewThreadDraftSaving: ViewModifier {
     let text: String
     let attachments: [UUID]
-    let picks: ExecutionChoice
+    let setup: NewConversationDraft.Setup
     let botId: String
     let saveText: () -> Void
     let saveAttachments: () -> Void
-    let savePicks: () -> Void
+    let saveSetup: () -> Void
     let switchBot: (String, String) -> Void
     @State private var pending: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
@@ -559,7 +607,7 @@ private struct NewThreadDraftSaving: ViewModifier {
                 }
             }
             .onChange(of: attachments) { _, _ in saveAttachments() }
-            .onChange(of: picks) { _, _ in savePicks() }
+            .onChange(of: setup) { _, _ in saveSetup() }
             .onChange(of: botId) { old, new in
                 // Not saved first: `botId` is the new Bot's already, and the switch saves the message there.
                 pending?.cancel()

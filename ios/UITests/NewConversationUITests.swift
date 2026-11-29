@@ -69,7 +69,8 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
 
     /// The settings label is what the conversation starts on: each pick of
     /// provider, model and reasoning shows at once, stays through Back with
-    /// the draft, and is what the new conversation's Model sheet shows.
+    /// the draft (with the project), and is what the new conversation's Model
+    /// sheet shows. `NewConversationStagedUITests` checks it on a real server.
     /// The phone's, and the folded Duo's.
     func testTheSettingsLabelFollowsEachPickAndTheConversationStartsOnIt() throws {
         launch()
@@ -87,12 +88,18 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(waitFor(agent, label: "Sonnet 5.5 · low"), "another reasoning: \(agent.label)")
         shot("8-picked")
 
+        app.buttons["newThreadProject"].tap()
+        XCTAssertTrue(app.buttons["Website"].waitForExistence(timeout: 5), "the projects")
+        app.buttons["Website"].tap()
+        XCTAssertTrue(waitFor(app.buttons["newThreadProject"], label: "Website"))
+
         // Kept with the draft through Back.
         type("Sketch the porch", in: "Message Juniper")
         app.goHome()
         app.homeNew.tap()
         XCTAssertTrue(app.textViews["Message Juniper"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitFor(agent, label: "Sonnet 5.5 · low"), "the picks came back with the draft: \(agent.label)")
+        XCTAssertTrue(waitFor(app.buttons["newThreadProject"], label: "Website"), "and the project: \(app.buttons["newThreadProject"].label)")
 
         app.buttons["newConversationStart"].tap()
         XCTAssertTrue(app.staticTexts["Sketch the porch"].waitForExistence(timeout: 15), "the new conversation opens")

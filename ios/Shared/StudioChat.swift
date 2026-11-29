@@ -29,16 +29,27 @@ extension BBClient {
         return StudioChatStart(threadId: result.threadId, usedStandardSettings: standard)
     }
 
-    /// The execution options shared by item chats and page work.
+    /// The execution options shared by item chats and page work. Studio's
+    /// request names every field; BB takes only those marked explicit and the
+    /// project's defaults for the rest, so each one the choice names is
+    /// explicit. A reasoning effort off BB's ladder is left to the provider.
     static func studioExecutionRequest(projectId: String, text: String, mentions: [Mention], choice: ExecutionChoice) -> JSONValue {
-        let permission = choice.permissionMode.flatMap { PermissionMode.all.contains($0) ? $0 : nil } ?? "auto"
+        let provider = choice.providerId.flatMap { $0.isEmpty ? nil : $0 }
+        let model = choice.model.flatMap { $0.isEmpty ? nil : $0 }
+        let reasoning = choice.reasoningLevel.flatMap(ReasoningLevel.onLadder)
+        let permission = choice.permissionMode.flatMap { PermissionMode.all.contains($0) ? $0 : nil }
+        var sources: [String: JSONValue] = [:]
+        if provider != nil { sources["providerId"] = "explicit" }
+        if model != nil { sources["model"] = "explicit" }
+        if reasoning != nil { sources["reasoningLevel"] = "explicit" }
+        if permission != nil { sources["permissionMode"] = "explicit" }
         return [
             "projectId": .string(projectId),
-            "providerId": .string(choice.providerId ?? "claude-code"),
-            "model": .string(choice.model ?? ""),
-            "reasoningLevel": .string(choice.reasoningLevel ?? "medium"),
-            "permissionMode": .string(permission),
-            "executionInputSources": [:],
+            "providerId": .string(provider ?? "claude-code"),
+            "model": .string(model ?? ""),
+            "reasoningLevel": .string(reasoning ?? "medium"),
+            "permissionMode": .string(permission ?? "auto"),
+            "executionInputSources": .object(sources),
             "environment": ["type": "project-default"],
             "input": [["type": "text", "text": .string(text), "mentions": .array(Mention.ranges(in: text, mentions))]],
         ]
