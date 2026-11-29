@@ -162,9 +162,9 @@
       "budget": 2
     },
     "apps/server/src/server.ts": {
-      "seam": "import-sync, approvals, skills-registry-policy, thread-successor, text-completion, list-quiet, provider-move",
-      "intent": "Registers the fork's import routes (/api/v1/fork/import/* and /api/v1/fork/bring-over/*, given the plugin service so a plugin from bb can be added) and approval routes (/api/v1/fork/approvals/*) beside the server-move routes. registerForkImportRoutes also starts the import jobs on their own timer (fork-import/sweeps.ts) when forkBeforeDatabase named a data dir, so it must stay called from createApp. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and registerForkTextCompletion(deps) right after it, so plugins' experimental_completeText can run bb's title task (services/ai/plugin-text-completion.fork.ts). One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam.",
-      "budget": 18
+      "seam": "import-sync, approvals, skills-registry-policy, thread-successor, text-completion, list-quiet, provider-move, recently-deleted",
+      "intent": "Registers the fork's import routes (/api/v1/fork/import/* and /api/v1/fork/bring-over/*, given the plugin service so a plugin from bb can be added) and approval routes (/api/v1/fork/approvals/*) beside the server-move routes. registerForkImportRoutes also starts the import jobs on their own timer (fork-import/sweeps.ts) when forkBeforeDatabase named a data dir, so it must stay called from createApp. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and registerForkTextCompletion(deps) right after it, so plugins' experimental_completeText can run bb's title task (services/ai/plugin-text-completion.fork.ts). One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. registerForkRecentlyDeletedRoutes (services/threads/thread-recently-deleted.fork.ts, given the plugin service to name the caller) adds /api/v1/fork/threads/delete-plan and /api/v1/fork/threads/:id/restore-deleted.",
+      "budget": 20
     },
     "apps/server/src/services/plugins/plugin-service.ts": {
       "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
@@ -302,9 +302,9 @@
       "budget": 8
     },
     "apps/server/src/routes/threads/base.ts": {
-      "seam": "thread-delete-hook",
-      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409.",
-      "budget": 2
+      "seam": "thread-delete-hook, recently-deleted",
+      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409. Before that, unless the request says permanent, it awaits keepDeletedThread (services/threads/thread-recently-deleted.fork.ts); a provider that kept the thread answers operationComplete plus recentlyDeleted and nothing is deleted or exported.",
+      "budget": 5
     },
     "apps/demo-server/src/demo-world.ts": {
       "seam": "workbench-global-tabs",
@@ -472,9 +472,9 @@
       "budget": 3
     },
     "packages/server-contract/src/api/threads.ts": {
-      "seam": "idle-thread, thread-notices",
-      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it.",
-      "budget": 5
+      "seam": "idle-thread, thread-notices, recently-deleted",
+      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it. deleteThreadRequestSchema takes an optional permanent flag (Recently deleted is skipped).",
+      "budget": 6
     },
     "apps/app/src/components/sidebar/SidebarNavigationModel.tsx": {
       "seam": "host-entries",
@@ -687,14 +687,14 @@
       "budget": 2
     },
     "packages/server-contract/src/public-api.ts": {
-      "seam": "system-compaction",
-      "intent": "The compact route takes an optional query, threadCompactQuerySchema (api/thread-compact.fork.ts, imported at the top of the file): { reason? }.",
-      "budget": 3
+      "seam": "system-compaction, recently-deleted",
+      "intent": "The compact route takes an optional query, threadCompactQuerySchema (api/thread-compact.fork.ts, imported at the top of the file): { reason? }. The thread delete route answers DeleteThreadResponse (api/thread-delete.fork.ts, imported at the top): OperationResponse plus an optional recentlyDeleted { keepDays, purgeAt }.",
+      "budget": 6
     },
     "packages/sdk/src/areas/threads.ts": {
-      "seam": "system-compaction, thread-notices",
-      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice.",
-      "budget": 4
+      "seam": "system-compaction, thread-notices, recently-deleted",
+      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice. threads.delete sends permanent only when true, and ThreadDeleteResult carries the optional recentlyDeleted.",
+      "budget": 7
     },
     "apps/server/src/services/threads/turn-retry.ts": {
       "seam": "system-compaction, provider-move",
@@ -712,9 +712,9 @@
       "budget": 8
     },
     "apps/cli/src/commands/thread/actions.ts": {
-      "seam": "thread-successor",
-      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom).",
-      "budget": 18
+      "seam": "thread-successor, recently-deleted",
+      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom). `bb thread delete` takes --permanent; its prompt and output say whether the thread goes to Recently deleted (commands/thread/delete.fork.ts reads the delete plan), and a recoverable_delete_failed error names --permanent.",
+      "budget": 37
     },
     "apps/server/src/services/threads/thread-send-request.ts": {
       "seam": "thread-notices",
@@ -855,6 +855,21 @@
       "seam": "plugin-chunk-names",
       "intent": "PLUGIN_APP_CHUNK_FILE_PATTERN accepts dots after the first character of a chunk name (chunks/subset-shared.chunk-<hash>.js, as esbuild names a chunk after a dependency's dotted file name), still one path segment under chunks/. Without it a Studio bundle built with the 0.6.204 CLI is refused at load and reload.",
       "budget": 2
+    },
+    "apps/app/src/components/dialogs/ThreadDeleteDialog.tsx": {
+      "seam": "recently-deleted",
+      "intent": "The delete target extends ForkDeleteTarget (components/thread/thread-recently-deleted.fork.ts, imported at the top); when forkDeleteCopy answers, the confirm uses its title, description and label: moves to Recently deleted for N days, or Delete permanently with the reason keeping failed. Otherwise core copy.",
+      "budget": 13
+    },
+    "apps/app/src/components/thread/ThreadActionsProvider.tsx": {
+      "seam": "recently-deleted",
+      "intent": "The delete flow reads readForkDeleteKeep for the roots before opening the confirm, sends permanent only for a fallen-back confirm, and passes the results to settleForkDeletes (thread-recently-deleted.fork.ts): the Moved to Recently deleted toast with Undo, and roots whose keeping failed reopen the confirm as a permanent delete.",
+      "budget": 12
+    },
+    "apps/app/src/hooks/mutations/thread-state-mutations.ts": {
+      "seam": "recently-deleted",
+      "intent": "useDeleteThread takes an optional permanent and returns the delete response (recentlyDeleted).",
+      "budget": 9
     }
   }
 }
