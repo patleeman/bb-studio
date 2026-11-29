@@ -433,7 +433,10 @@ delete confirm and `bb thread delete` read the plan.
 1. `source` comes from the request headers (the plugin caller token is
    verified); a plugin's own deletes are `{ kind: "plugin" }` and bypass
    the provider in core. The provider runs in-process with the same trust
-   as `experimental_beforeThreadDelete`; it is limited to `studio` by id.
+   as `experimental_beforeThreadDelete`; it is limited to `studio` by id,
+   and no git, npm or catalog install may take that id
+   (`refuseForkBundledShadow`). A path install still may: a local Studio
+   checkout replaces the bundled copy on purpose.
 2. After a timeout the provider may still finish keeping the thread: the
    409 says it may still appear in Recently deleted.
 3. Project deletion and the purge of already-deleted threads do not ask.
