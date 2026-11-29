@@ -9,6 +9,7 @@ import {
 } from "./services/machines/server-access.js";
 import { createPluginUpdateJobs } from "./services/plugins/plugin-update-jobs.js";
 import { registerForkProviderMoveRoutes } from "./services/threads/thread-provider-move-routes.fork.js";
+import { registerForkRecentlyDeletedRoutes } from "./services/threads/thread-recently-deleted.fork.js";
 import { registerForkApprovalRoutes } from "./services/fork-approvals/index.js";
 import { registerForkImportRoutes } from "./services/fork-import/index.js";
 import { registerSkillsRegistryGate } from "./services/skills/registry-policy.fork.js";
@@ -1026,6 +1027,7 @@ export function createApp(
   registerForkImportRoutes(publicApi, deps, pluginService);
   registerForkApprovalRoutes(publicApi);
   registerForkProviderMoveRoutes(publicApi, deps, pluginService);
+  registerForkRecentlyDeletedRoutes(publicApi, deps, pluginService);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
     throw new ApiError(404, "not_found", "Not found");
