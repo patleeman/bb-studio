@@ -377,6 +377,14 @@ public struct ExecutionOptions: Decodable, Sendable {
     public var permissionCeiling: String?
 }
 
+/// A field of a new thread's execution. BB takes the ones a request marks
+/// explicit as asked and resolves the rest from the project's defaults
+/// (falling back when a stored one is gone), so only what was chosen, by the
+/// user or as a Bot's default model, is marked.
+public enum ExecutionField: String, CaseIterable, Sendable {
+    case providerId, model, reasoningLevel, permissionMode
+}
+
 /// BB's reasoning ladder, the only levels Studio's requests take
 /// (`kit/reasoning.ts`). Providers name their efforts as they like.
 public enum ReasoningLevel {

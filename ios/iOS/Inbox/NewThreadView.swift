@@ -439,6 +439,14 @@ struct NewThreadView: View {
     /// What Start creates the conversation with, and the settings label shows.
     private var choice: ExecutionChoice { resolved() }
 
+    /// The fields of `choice` BB takes as asked; it resolves the project's defaults itself.
+    private var explicit: Set<ExecutionField> {
+        let preset = botId.isEmpty ? nil : botPreset?.providerId.flatMap { $0.isEmpty ? nil : $0 }
+        let fromBot = preset != nil && (providerId.isEmpty || providerId == preset)
+        return NewConversationChoice.explicit(provider: providerId, model: modelId, reasoning: reasoning, permission: permissionMode,
+                                              fromBot: fromBot, resolved: choice)
+    }
+
     private func resolved(model: String? = nil, reasoning: String? = nil) -> ExecutionChoice {
         NewConversationChoice.resolve(
             provider: providerId, model: model ?? modelId, reasoning: reasoning ?? self.reasoning, permission: permissionMode,
@@ -491,13 +499,15 @@ struct NewThreadView: View {
                 let selectedWorkspace = self.selectedWorkspace
                 // What the settings label shows, taken before the upload's wait.
                 let choice = self.choice
+                let explicit = self.explicit
                 let inputs = try await PendingAttachment.upload(attachments, projectId: projectId, client: client)
                 if let botId {
                     return try await client.startConversation(botId: botId, projectId: projectId, text: text, choice: choice,
-                                                              attachments: inputs, workspace: selectedWorkspace)
+                                                              explicit: explicit, attachments: inputs, workspace: selectedWorkspace)
                 }
+                // BB's own create takes every field it's sent as asked: only the chosen ones go.
                 return try await client.createThread(
-                    projectId: projectId, text: text, attachments: inputs, options: choice, workspace: selectedWorkspace).id
+                    projectId: projectId, text: text, attachments: inputs, options: choice.only(explicit), workspace: selectedWorkspace).id
             }, completion: { threadId in
                 if keepsDraft {
                     sent = true

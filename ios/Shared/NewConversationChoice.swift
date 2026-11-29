@@ -38,6 +38,20 @@ public enum NewConversationChoice {
         return ExecutionChoice(providerId: providerId, model: modelId, reasoningLevel: reasoningLevel, permissionMode: permissionMode)
     }
 
+    /// The fields of `resolved` BB is to take as asked: each pick; with a
+    /// picked provider or model, the provider, model and reasoning the label
+    /// shows with it; and a Bot's default model, as `bot_conversation_start`
+    /// and the desktop send it. What the project's defaults give stays BB's to
+    /// resolve, so it can fall back when a stored default is gone.
+    public static func explicit(provider: String, model: String, reasoning: String, permission: String,
+                                fromBot: Bool, resolved: ExecutionChoice) -> Set<ExecutionField> {
+        var fields: Set<ExecutionField> = []
+        if !provider.isEmpty || !model.isEmpty || fromBot { fields.formUnion([.providerId, .model, .reasoningLevel]) }
+        if !reasoning.isEmpty { fields.insert(.reasoningLevel) }
+        if !permission.isEmpty { fields.insert(.permissionMode) }
+        return fields.filter { resolved.value(of: $0) != nil }
+    }
+
     /// The option a model names, by option id or model id.
     public static func option(_ id: String, in models: [ExecutionOptions.Model]) -> ExecutionOptions.Model? {
         models.first { $0.id == id || $0.model == id }
@@ -58,5 +72,23 @@ public enum NewConversationChoice {
         guard let level = level.flatMap(ReasoningLevel.onLadder) else { return nil }
         guard let model else { return level }
         return reasoningLevels(model).contains(level) ? level : nil
+    }
+}
+
+extension ExecutionChoice {
+    public func value(of field: ExecutionField) -> String? {
+        switch field {
+        case .providerId: providerId
+        case .model: model
+        case .reasoningLevel: reasoningLevel
+        case .permissionMode: permissionMode
+        }
+    }
+
+    /// Only `fields`: what a request that marks nothing sends, so BB resolves the rest.
+    public func only(_ fields: Set<ExecutionField>) -> ExecutionChoice {
+        ExecutionChoice(providerId: fields.contains(.providerId) ? providerId : nil, model: fields.contains(.model) ? model : nil,
+                        reasoningLevel: fields.contains(.reasoningLevel) ? reasoningLevel : nil,
+                        permissionMode: fields.contains(.permissionMode) ? permissionMode : nil)
     }
 }

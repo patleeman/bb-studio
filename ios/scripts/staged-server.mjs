@@ -33,7 +33,8 @@ const releaseFeedUrl = "https://github.com/get-bb/bb/releases/download/desktop-l
   }
 }
 
-const INHERITED = /^(BB_|CLAUDE_|_CLAUDE_|ANTHROPIC_|CLAUDECODE$)/;
+// Nothing of the caller's BB, and no provider sign-in or API key (Codex, Claude, OpenAI, Anthropic).
+const INHERITED = /^(BB_|CLAUDE_|_CLAUDE_|CLAUDECODE$|ANTHROPIC_|CODEX_|OPENAI_)/;
 const binDir = join(binCacheDir, "node_modules", ".bin");
 const dataDir = join(stagedDir, "data");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,7 +42,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Empty provider homes of its own: a staged turn never runs on the owner's Codex or Claude sign-in or lands in their history.
 const providerHomes = { CODEX_HOME: join(stagedDir, "codex-home"), CLAUDE_CONFIG_DIR: join(stagedDir, "claude-home") };
 function stagedEnv(extra = {}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !INHERITED.test(k) && !(k in providerHomes)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !INHERITED.test(k)));
   return {
     ...env,
     PATH: `${binDir}:${process.env.PATH}`,

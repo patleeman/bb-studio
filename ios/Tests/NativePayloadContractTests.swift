@@ -29,7 +29,7 @@ final class NativePayloadContractTests: XCTestCase {
         client.transport = { method, path, body in
             // Host project defaults are a separate boundary; this case tests the plugin request.
             if path == "/api/v1/projects/proj_contract/default-execution-options" {
-                return (200, Data("null".utf8))
+                return (200, Data(#"{"model":"claude-opus-5-5"}"#.utf8))
             }
             XCTAssertEqual(method, "POST")
             XCTAssertEqual(path, "/api/v1/plugins/\(fixture.plugin)/rpc/\(rpcMethod)")
@@ -55,9 +55,8 @@ final class NativePayloadContractTests: XCTestCase {
 
     func testChatStartEnvelope() async throws {
         let chatClient = try client("chat-start")
-        let thread = try await chatClient.startStudioChat(pluginId: "pages", itemId: "pg_contract", projectId: "proj_contract", text: "Discuss")
-        XCTAssertEqual(thread.threadId, "thr_chat")
-        XCTAssertFalse(thread.usedStandardSettings)
+        let threadId = try await chatClient.startStudioChat(pluginId: "pages", itemId: "pg_contract", projectId: "proj_contract", text: "Discuss")
+        XCTAssertEqual(threadId, "thr_chat")
     }
 
     func testBotSpacesPayload() async throws {

@@ -126,14 +126,15 @@ extension BBClient {
     }
 
     /// Starts an agent thread about the page.
-    public func workWithPage(_ id: String, projectId: String, text: String, mentions: [Mention] = [], choice: ExecutionChoice)
+    public func workWithPage(_ id: String, projectId: String, text: String, mentions: [Mention] = [], choice: ExecutionChoice,
+                             explicit: Set<ExecutionField> = [])
         async throws -> (threadId: String, botName: String?)
     {
         struct Result: Decodable {
             var threadId: String
             var botName: String?
         }
-        let request = Self.studioExecutionRequest(projectId: projectId, text: text, mentions: mentions, choice: choice)
+        let request = try Self.studioExecutionRequest(projectId: projectId, text: text, mentions: mentions, choice: choice, explicit: explicit)
         let result: Result = try await self.rpc("studio", Studio.Method.pages_work, ["id": .string(id), "request": request])
         return (result.threadId, result.botName)
     }

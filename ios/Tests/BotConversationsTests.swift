@@ -11,7 +11,9 @@ final class BotConversationsTests: XCTestCase {
             let method = String(path.split(separator: "/").last ?? "")
             let input = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             lock.withLock { calls.append((method, input)) }
-            return (200, try JSONSerialization.data(withJSONObject: ["ok": true, "result": answer(method, input)]))
+            // A plugin RPC answers in its envelope; BB's own routes answer bare.
+            let result = answer(method, input)
+            return (200, try JSONSerialization.data(withJSONObject: path.contains("/rpc/") ? ["ok": true, "result": result] : result))
         }
         return (client, { lock.withLock { calls } })
     }
@@ -195,6 +197,7 @@ final class BotConversationsTests: XCTestCase {
         let (client, calls) = makeClient { _, _ in ["threadId": "thr_new", "projectId": "proj"] }
         let choice = ExecutionChoice(providerId: "auto", model: "auto", permissionMode: "full")
         _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Plan the trip", choice: choice,
+                                               explicit: [.providerId, .model, .permissionMode],
                                                workspace: .worktree(hostId: "host_1", baseBranch: "main"))
         let request = try XCTUnwrap(calls().first { $0.0 == "bot_conversation_start" }?.1["request"] as? [String: Any])
         XCTAssertEqual(request["providerId"] as? String, "auto")
@@ -207,20 +210,95 @@ final class BotConversationsTests: XCTestCase {
 
     /// BB takes only the fields marked explicit (the project's defaults for
     /// the rest), and Studio only rungs of BB's reasoning ladder.
-    func testTheRequestMarksEachChosenFieldExplicitAndPutsReasoningOnTheLadder() async throws {
+    func testTheRequestMarksOnlyTheExplicitFieldsAndPutsReasoningOnTheLadder() async throws {
         let (client, calls) = makeClient { _, _ in ["threadId": "thr_new", "projectId": "proj"] }
         let choice = ExecutionChoice(providerId: "claude-code", model: "claude-sonnet-5-5", reasoningLevel: "Minimal", permissionMode: "full")
-        _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Plan the trip", choice: choice)
+        _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Plan the trip", choice: choice,
+                                               explicit: Set(ExecutionField.allCases))
         let request = try XCTUnwrap(calls().first { $0.0 == "bot_conversation_start" }?.1["request"] as? [String: Any])
         XCTAssertEqual(request["reasoningLevel"] as? String, "low", "an alias goes onto its rung")
         XCTAssertEqual(request["executionInputSources"] as? [String: String],
                        ["providerId": "explicit", "model": "explicit", "reasoningLevel": "explicit", "permissionMode": "explicit"])
 
         _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Plan the trip",
-                                               choice: ExecutionChoice(providerId: "codex", model: "gpt-6", reasoningLevel: "smart"))
+                                               choice: ExecutionChoice(providerId: "codex", model: "gpt-6", reasoningLevel: "smart"),
+                                               explicit: [.model, .reasoningLevel])
         let second = try XCTUnwrap(calls().last { $0.0 == "bot_conversation_start" }?.1["request"] as? [String: Any])
-        XCTAssertEqual(second["executionInputSources"] as? [String: String], ["providerId": "explicit", "model": "explicit"],
-                       "no rung and no permission: the provider's and project's own, not the placeholders")
+        XCTAssertEqual(second["executionInputSources"] as? [String: String], ["model": "explicit"],
+                       "only what's asked, and no reasoning off the ladder")
+    }
+
+    func testWithoutAModelNothingIsSent() async throws {
+        let (client, calls) = makeClient { _, _ in ["threadId": "thr_new", "projectId": "proj"] }
+        do {
+            _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Plan the trip",
+                                                   choice: ExecutionChoice(providerId: "codex"), explicit: [.providerId])
+            XCTFail("BB takes no empty model")
+        } catch {}
+        XCTAssertFalse(calls().contains { $0.0 == "bot_conversation_start" })
+    }
+
+    /// A Bot's default model is asked for as is; a project's defaults are BB's to resolve.
+    func testShareMarksOnlyTheBotsDefaultModel() async throws {
+        let (client, calls) = makeClient { method, _ in
+            switch method {
+            case "bot_get": ["bot": ["defaultModel": ["providerId": "codex", "model": "gpt-6", "reasoningLevel": "low"]]] as [String: Any]
+            default: ["threadId": "thr_new", "projectId": "proj"]
+            }
+        }
+        _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Shared link")
+        let request = try XCTUnwrap(calls().first { $0.0 == "bot_conversation_start" }?.1["request"] as? [String: Any])
+        XCTAssertEqual(request["executionInputSources"] as? [String: String],
+                       ["providerId": "explicit", "model": "explicit", "reasoningLevel": "explicit"])
+
+        let (plain, plainCalls) = makeClient { method, _ in
+            switch method {
+            case "bot_get": ["bot": [String: Any]()] as [String: Any]
+            case "default-execution-options": ["providerId": "claude-code", "model": "claude-opus-5-5", "reasoningLevel": "high", "permissionMode": "auto"]
+            default: ["threadId": "thr_new", "projectId": "proj"]
+            }
+        }
+        _ = try await plain.startConversation(botId: "bot_a", projectId: "proj", text: "Shared link")
+        let fallback = try XCTUnwrap(plainCalls().first { $0.0 == "bot_conversation_start" }?.1["request"] as? [String: Any])
+        XCTAssertEqual(fallback["model"] as? String, "claude-opus-5-5", "the project's model, for Studio's required field")
+        XCTAssertEqual(fallback["executionInputSources"] as? [String: String], [:], "and nothing explicit")
+    }
+
+    /// Item chats and page work have no pickers: BB resolves the project's defaults itself.
+    func testItemChatsAndPageWorkMarkNothing() async throws {
+        let (client, calls) = makeClient { method, _ in
+            switch method {
+            case "default-execution-options": ["providerId": "codex", "model": "gpt-6", "reasoningLevel": "medium", "permissionMode": "auto"] as [String: Any]
+            default: ["threadId": "thr_new", "projectId": "proj"]
+            }
+        }
+        _ = try await client.startStudioChat(pluginId: "studio", itemId: "pg_1", projectId: "proj", text: "About this")
+        _ = try await client.workWithPage("pg_1", projectId: "proj", text: "Tidy it",
+                                          choice: ExecutionChoice(providerId: "codex", model: "gpt-6"))
+        for method in ["chat.start", "pages.work"] {
+            let request = try XCTUnwrap(calls().first { $0.0 == method }?.1["request"] as? [String: Any], method)
+            XCTAssertEqual(request["model"] as? String, "gpt-6", method)
+            XCTAssertEqual(request["executionInputSources"] as? [String: String], [:], method)
+        }
+    }
+
+    /// New conversation: each pick, what a picked provider or model brings
+    /// with it, and a Bot's default model; never the project's own defaults.
+    func testNewConversationMarksThePicksAndTheBotsDefault() {
+        let resolved = ExecutionChoice(providerId: "codex", model: "gpt-6", reasoningLevel: "low", permissionMode: "auto")
+        func explicit(provider: String = "", model: String = "", reasoning: String = "", permission: String = "", fromBot: Bool = false) -> Set<ExecutionField> {
+            NewConversationChoice.explicit(provider: provider, model: model, reasoning: reasoning, permission: permission, fromBot: fromBot, resolved: resolved)
+        }
+        XCTAssertEqual(explicit(), [], "the project's defaults: BB's to resolve")
+        XCTAssertEqual(explicit(fromBot: true), [.providerId, .model, .reasoningLevel], "a Bot's default model")
+        XCTAssertEqual(explicit(provider: "codex"), [.providerId, .model, .reasoningLevel], "a provider, with the model the label shows")
+        XCTAssertEqual(explicit(model: "gpt-6"), [.providerId, .model, .reasoningLevel])
+        XCTAssertEqual(explicit(reasoning: "low"), [.reasoningLevel])
+        XCTAssertEqual(explicit(permission: "auto"), [.permissionMode])
+        XCTAssertEqual(NewConversationChoice.explicit(provider: "auto", model: "", reasoning: "", permission: "", fromBot: false,
+                                                      resolved: ExecutionChoice(providerId: "auto", model: "auto")),
+                       [.providerId, .model], "no reasoning to mark")
+        XCTAssertEqual(resolved.only([.model]), ExecutionChoice(model: "gpt-6"), "a plain thread sends only those")
     }
 
     func testTheReasoningLadderTakesAliasesAndDropsTheRest() {
