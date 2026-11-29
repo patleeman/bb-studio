@@ -538,7 +538,10 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
                     evaluatedWith: nil)
         waitForExpectations(timeout: 6) { _ in }
         let visible = pill.exists && pill.isHittable
-        if visible != shown { failures.append("\(step): the pill is \(visible ? "shown" : "hidden")") }
+        if visible != shown {
+            failures.append("\(step): the pill is \(visible ? "shown" : "hidden") (\(pill.exists ? "\(pill.frame)" : "none"))")
+            shot("pill-" + step.replacingOccurrences(of: " ", with: "-"))
+        }
     }
 
     /// The composer's resting gap: on the home indicator's inset (phone, outer

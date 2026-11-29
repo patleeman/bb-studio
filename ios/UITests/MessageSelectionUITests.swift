@@ -116,8 +116,14 @@ final class MessageSelectionUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 10), "the long message is clamped")
         Thread.sleep(forTimeInterval: 4)  // the demo's reply streams in after it
         command("bottom")
-        // Above the reply: bring the button on screen, then expand.
-        for _ in 0..<4 where !more.isHittable { app.swipeDown(velocity: .slow) }
+        // Above the reply: bring the button to the middle of the screen (clear
+        // of the floating jump button at the bottom's trailing end), then expand.
+        let middle = app.windows.firstMatch.frame.midY
+        for _ in 0..<8 where abs(more.frame.midY - middle) > 120 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: more.frame.midY > middle ? -140 : 140)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         more.tap()
         let less = app.buttons["Show less"].firstMatch
         XCTAssertTrue(less.waitForExistence(timeout: 5), "expanded")

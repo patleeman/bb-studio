@@ -2,7 +2,8 @@ import XCTest
 
 /// The Duo inner screen (951×669, phone idiom), book posture: in the
 /// conversation's page (beside Home, or the Workbench), the
-/// composer has the transcript's margins, the jump button sits beside it, and
+/// composer has the transcript's margins and its full width, the jump button
+/// floats over the rows above its trailing end, and
 /// the composer sits as close to the bottom edge as a phone's does above its
 /// home indicator. Run on an owned iPhone Duo simulator.
 @MainActor
@@ -50,7 +51,7 @@ final class DuoSplitComposerUITests: ServerIsolatedUITestCase {
     /// One page (the Duo's outer screen, or any iPhone): the composer keeps
     /// its 12-point margins inside the safe area, rests on the home
     /// indicator's inset (8 points above a tab bar where one shows), and the
-    /// jump button sits in the corner beside it.
+    /// jump button floats above its trailing end.
     func testNarrowWindowKeepsItsComposerAndJumpButton() throws {
         app.launchArguments = ["-skipPushPrompt", "YES",
             "-qaBotDemo", "duo", "-qaDuoPhone", "-qaDark", "-openURL", "bbstudio://bot"]
@@ -70,16 +71,19 @@ final class DuoSplitComposerUITests: ServerIsolatedUITestCase {
         XCTAssertLessThan(layout.width, 900)
         XCTAssertGreaterThan(layout.safeBottom, 0, "A home indicator")
         assertResting(layout.height - layout.safeBottom - composer.frame.maxY, layout: layout, "narrow")
-        if app.isFoldedDuo {
-            // The folded Duo's side column holds it, right of the composer.
-            XCTAssertGreaterThanOrEqual(jump.frame.minX, composer.frame.maxX, "in the side column, clear of the composer")
-            XCTAssertLessThanOrEqual(jump.frame.maxX, layout.width, "on screen")
-        } else {
-            XCTAssertEqual(jump.frame.minX - 8, composer.frame.maxX, accuracy: 1, "the composer makes room for the jump button beside it")
-            XCTAssertEqual(jump.frame.maxX, layout.width - layout.safeRight - 12, accuracy: 2, "In the corner, as before")
-            XCTAssertEqual(jump.frame.midY, composer.frame.midY, accuracy: 4, "on the composer's row: it adds no height and covers no row")
-        }
+        assertFloatsAbove(jump, composer: composer.frame, trailing: layout.width - layout.safeRight, "narrow")
         command("capture?split-composer-narrow-\(Int(layout.width))")
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "a tap takes the reader to the end")
+    }
+
+    /// The jump button over the rows, just above the composer at its
+    /// trailing end (as in Messages): it takes none of the composer's width.
+    private func assertFloatsAbove(_ jump: XCUIElement, composer: CGRect, trailing: CGFloat, _ name: String) {
+        XCTAssertEqual(composer.maxX, trailing - 12, accuracy: 2, "\(name): the composer runs to its margin")
+        XCTAssertLessThanOrEqual(jump.frame.maxY, composer.minY, "\(name): the jump button is above the composer, not on it")
+        XCTAssertEqual(jump.frame.maxY, composer.minY - 18, accuracy: 4, "\(name): just above it")
+        XCTAssertEqual(jump.frame.maxX, composer.maxX - 2, accuracy: 4, "\(name): at its trailing end")
     }
 
     /// The gap under the composer in every layout of the Duo, with the
@@ -200,8 +204,8 @@ final class DuoSplitComposerUITests: ServerIsolatedUITestCase {
                        "\(name): the gap under the composer, with a \(layout.safeBottom)-point bottom safe area")
 
         guard history else { return command("capture?split-composer-" + name) }
-        // 2. Up in the history, the jump button sits beside the composer:
-        // no row of its own, and over no row.
+        // 2. Up in the history, the jump button floats over the rows above
+        // the composer's trailing end; the composer keeps its full width.
         let jump = app.buttons["Jump to latest"]
         for _ in 0..<3 where !jump.exists {
             command("mid")
@@ -215,14 +219,7 @@ final class DuoSplitComposerUITests: ServerIsolatedUITestCase {
         let visibleBottom = scroll.y + scroll.height - scroll.adjustedBottom
         print("SPLIT JUMP \(name) jump=\(jump.frame) composer=\(composerFrame) visibleBottom=\(visibleBottom)")
         XCTAssertLessThanOrEqual(jump.frame.maxX, page.maxX + 1, "\(name): jump button stays on the page")
-        XCTAssertGreaterThanOrEqual(jump.frame.minX, composerFrame.maxX + 7, "\(name): jump button is beside the composer")
-        // Level with the composer's bottom row (it can be taller: an attachment).
-        XCTAssertGreaterThanOrEqual(jump.frame.minY, composerFrame.minY, "\(name): on the composer's row, not a row of its own")
-        XCTAssertEqual(jump.frame.maxY, composerFrame.maxY - 4, accuracy: 4, "\(name): level with the composer's last row")
-        XCTAssertGreaterThanOrEqual(jump.frame.minY, visibleBottom - 1, "\(name): below the transcript's visible rows")
-        let rows = transcriptTexts().filter { $0.maxY <= visibleBottom + 1 }
-        let lastRow = try XCTUnwrap(rows.max { $0.maxY < $1.maxY }, "\(name): a visible transcript row")
-        XCTAssertFalse(lastRow.intersects(jump.frame), "\(name): jump button covers the last row's text \(lastRow)")
+        assertFloatsAbove(jump, composer: composerFrame, trailing: composerFrame.maxX + 12, name)
         XCTAssertEqual(layout.height - composerFrame.maxY, composerGap, accuracy: 2, "\(name): the gap under the composer in history")
         command("capture?split-composer-" + name + "-history")
 
@@ -244,17 +241,6 @@ final class DuoSplitComposerUITests: ServerIsolatedUITestCase {
         print("SPLIT END \(name) last=\(last) composer=\(composerFrame)")
         XCTAssertLessThanOrEqual(last.maxY, top + 1, "\(name): the last row is whole above the composer at the end")
         command("capture?split-composer-" + name + "-end")
-    }
-
-    /// Text of the conversation page's transcript: not the bar, composer or Workbench.
-    private func transcriptTexts() -> [CGRect] {
-        let composer = app.otherElements["threadComposer"].firstMatch.frame
-        let minX: CGFloat = pageMinX - 1, maxX: CGFloat = pageMaxX + 1
-        let frames: [CGRect] = app.staticTexts.allElementsBoundByIndex.map { $0.frame }
-        return frames.filter { (frame: CGRect) -> Bool in
-            guard frame.width > 0, frame.height > 0, frame.minX >= minX, frame.maxX <= maxX, frame.maxY > 0, frame.minY < 669 else { return false }
-            return !frame.intersects(composer) && frame.minY >= 58
-        }
     }
 
     /// Over a home indicator alone the card rests on its inset (its own
