@@ -260,9 +260,10 @@ extension BBClient {
         return output.bot?.defaultModel.map { ExecutionChoice(providerId: $0.providerId, model: $0.model, reasoningLevel: $0.reasoningLevel) }
     }
 
-    public func startConversation(botId: String, projectId: String, text: String, choice: ExecutionChoice,
+    /// `explicit`: the fields of `choice` BB is to take as asked (`studioExecutionRequest`).
+    public func startConversation(botId: String, projectId: String, text: String, choice: ExecutionChoice, explicit: Set<ExecutionField>,
                                   attachments: [JSONValue] = [], workspace: NewThreadWorkspace = .projectDefault) async throws -> String {
-        var request = Self.studioExecutionRequest(projectId: projectId, text: text, mentions: [], choice: choice)
+        var request = try Self.studioExecutionRequest(projectId: projectId, text: text, mentions: [], choice: choice, explicit: explicit)
         if case .object(var fields) = request {
             if !attachments.isEmpty { fields["input"] = Self.input(text, attachments) }
             fields["environment"] = workspace.request
@@ -275,11 +276,15 @@ extension BBClient {
         return id
     }
 
+    /// On the Bot's default model, which BB takes as asked; else on the
+    /// project's defaults, which BB resolves itself.
     public func startConversation(botId: String, projectId: String, text: String, attachments: [JSONValue] = []) async throws -> String {
-        let preset = try? await botDefaultModel(botId: botId)
-        let defaults = preset == nil ? (try? await projectDefaults(projectId)) ?? nil : nil
-        var choice = preset ?? defaults ?? ExecutionChoice()
-        if choice.permissionMode == nil { choice.permissionMode = defaults?.permissionMode }
-        return try await startConversation(botId: botId, projectId: projectId, text: text, choice: choice, attachments: attachments)
+        if let preset = try? await botDefaultModel(botId: botId), preset.model?.isEmpty == false {
+            return try await startConversation(botId: botId, projectId: projectId, text: text, choice: preset,
+                                               explicit: [.providerId, .model, .reasoningLevel], attachments: attachments)
+        }
+        let defaults = (try? await projectDefaults(projectId)) ?? nil
+        return try await startConversation(botId: botId, projectId: projectId, text: text, choice: defaults ?? ExecutionChoice(),
+                                           explicit: [], attachments: attachments)
     }
 }

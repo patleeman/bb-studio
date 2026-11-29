@@ -5,9 +5,13 @@ final class ComposerUITests: ServerIsolatedUITestCase {
     /// server that has Studio (`TEST_RUNNER_BBGO_QA_SERVER`; nothing is sent):
     /// no sheet, the mic turns active, Listening with ✓ and ✕ over the
     /// composer. ✕ puts back what was typed; ✓ transcribes into the field.
+    /// Skipped on a server that can't transcribe: the staged BB signs in to no
+    /// provider (`staged-server.mjs`), and a test never uses a real sign-in.
     func testMicTapDictatesInline() throws {
         try requireQAServer()
         let server = qaServer
+        let transcribes = try XCTUnwrap(voiceTranscriptionEnabled(), "the server's config")
+        try XCTSkipUnless(transcribes, "The server has no transcription provider (voiceTranscriptionEnabled is false): ✓ would never finish.")
         let app = XCUIApplication()
         app.launchArguments += ["-skipPushPrompt", "YES", "-serverURL", server, "-openURL", "bbstudio://new"]
         app.launchStaged(server: qaServer)
@@ -112,6 +116,19 @@ final class ComposerUITests: ServerIsolatedUITestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// `voiceTranscriptionEnabled` from the server's config, nil if it can't be read.
+    private func voiceTranscriptionEnabled() -> Bool? {
+        let done = expectation(description: "config")
+        var enabled: Bool?
+        URLSession.shared.dataTask(with: URL(string: "\(qaServer)/api/v1/system/config")!) { data, _, _ in
+            let config = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            enabled = config?["voiceTranscriptionEnabled"] as? Bool
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        return enabled
     }
 
     private func firstProjectId() -> String? {
