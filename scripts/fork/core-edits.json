@@ -693,7 +693,7 @@
     },
     "packages/sdk/src/areas/threads.ts": {
       "seam": "system-compaction, thread-notices, recently-deleted",
-      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice. threads.delete sends permanent only when true, and ThreadDeleteResult carries the optional recentlyDeleted.",
+      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice. threads.delete sends permanent whenever it is given (true or false), and ThreadDeleteResult carries the optional recentlyDeleted.",
       "budget": 7
     },
     "apps/server/src/services/threads/turn-retry.ts": {
@@ -713,8 +713,8 @@
     },
     "apps/cli/src/commands/thread/actions.ts": {
       "seam": "thread-successor, recently-deleted",
-      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom). `bb thread delete` takes --permanent; its prompt and output say whether the thread goes to Recently deleted (commands/thread/delete.fork.ts reads the delete plan), and a recoverable_delete_failed error names --permanent.",
-      "budget": 37
+      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom). `bb thread delete` takes --permanent; its prompt and output say whether the thread goes to Recently deleted (commands/thread/delete.fork.ts reads the delete plan), and a recoverable_delete_failed error names --permanent. It sends permanent: false when its prompt promised Recently deleted (deletePermanentFlag).",
+      "budget": 39
     },
     "apps/server/src/services/threads/thread-send-request.ts": {
       "seam": "thread-notices",
@@ -863,13 +863,13 @@
     },
     "apps/app/src/components/thread/ThreadActionsProvider.tsx": {
       "seam": "recently-deleted",
-      "intent": "The delete flow reads readForkDeleteKeep for the roots before opening the confirm, sends permanent only for a fallen-back confirm, and passes the results to settleForkDeletes (thread-recently-deleted.fork.ts): the Moved to Recently deleted toast with Undo, and roots whose keeping failed reopen the confirm as a permanent delete.",
-      "budget": 12
+      "intent": "The delete flow reads readForkDeleteKeep for the roots before opening the confirm, sends permanent only for a fallen-back confirm, and passes the results to settleForkDeletes (thread-recently-deleted.fork.ts): the Moved to Recently deleted toast with Undo, and roots whose keeping failed reopen the confirm as a permanent delete. The request's permanent comes from forkDeleteFlag: false when the confirm promised Recently deleted, true after a failed keep; settleForkDeletes gets the query client so Undo refreshes the lists.",
+      "budget": 13
     },
     "apps/app/src/hooks/mutations/thread-state-mutations.ts": {
       "seam": "recently-deleted",
-      "intent": "useDeleteThread takes an optional permanent and returns the delete response (recentlyDeleted).",
-      "budget": 9
+      "intent": "useDeleteThread takes an optional permanent and returns the delete response (recentlyDeleted). Its meta (forkDeleteMutationMeta) shows the error toast through showForkDeleteError, which skips recoverable_delete_failed (the confirm opens again), and onSuccess calls the transaction's prediction.succeed() so a kept (archived) thread shows again when it is restored.",
+      "budget": 18
     }
   }
 }

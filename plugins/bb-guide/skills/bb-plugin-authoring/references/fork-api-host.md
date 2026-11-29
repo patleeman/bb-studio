@@ -84,7 +84,7 @@ threadId }) => { ... })`. bb awaits it for the thread and for each thread
 
 ## Keep deleted threads (Recently deleted)
 
-- Backend: `bb.experimental_hooks.experimental_recoverableThreadDelete({
+- Backend, BB Studio's plugin only: `bb.experimental_hooks.experimental_recoverableThreadDelete({
 plan, delete, restore })`. bb asks `delete({ threadId, source })` before a
   thread delete that is not `permanent`; answer `{ keepDays, purgeAt }` to
   keep it (bb deletes nothing), null to let bb delete it for good. Throwing
