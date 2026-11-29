@@ -1,3 +1,4 @@
+import { refuseForkBundledShadow } from "./builtin-registry.fork.js";
 import {
   findProviderEnvironmentContainingPath,
   listPathInstalledPluginSources,
@@ -158,7 +159,8 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
     BUNDLED_PLUGINS.map((plugin) => [plugin.pluginId, plugin.name]),
   );
 
-  function refuseBuiltinShadow(pluginId: string): void {
+  function refuseBuiltinShadow(pluginId: string, sourceKind?: string): void {
+    refuseForkBundledShadow(pluginId, sourceKind);
     const bundledName = bundledPluginNamesById.get(pluginId);
     if (bundledName === undefined) {
       if (!pluginId.startsWith(BUILTIN_PLUGIN_ID_PREFIX)) return;
@@ -375,7 +377,7 @@ export function createPluginRegistration(context: PluginRegistrationContext) {
       args.provenance.kind !== "builtin" &&
       args.sourceIntent.kind !== "builtin"
     ) {
-      refuseBuiltinShadow(initialManifest.id);
+      refuseBuiltinShadow(initialManifest.id, args.sourceIntent.kind);
     }
     if (args.refuseEngineMismatch) {
       const engineProblem =
