@@ -170,6 +170,8 @@ enum BotSpacesDemo {
         private var made = 0
         /// Each conversation New conversation started: the model it asked for, as the list and header name it.
         private var startedModels: [String: (providerId: String, name: String)] = [:]
+        /// And the model and reasoning it asked for, as the conversation's Model sheet shows them.
+        private var startedExecutions: [String: [String: Any]] = [:]
         private var workers: [Worker] = []
         private(set) var asked: [(threadId: String, text: String)] = []
         private var approvalPending = BotSpacesDemo.variant == "needs" && !ProcessInfo.processInfo.arguments.contains("-qaNoDemoApprovals")
@@ -257,14 +259,17 @@ enum BotSpacesDemo {
                     ["id": "auto", "displayName": "Auto", "available": true, "capabilities": modes],
                 ]
                 let efforts: [[String: Any]] = ["low", "medium", "high", "xhigh"].map { ["reasoningEffort": $0] }
+                func model(_ id: String, _ name: String, isDefault: Bool = false) -> [String: Any] {
+                    ["id": id, "model": id, "displayName": name, "supportedReasoningEfforts": efforts, "defaultReasoningEffort": "medium",
+                     "isDefault": isDefault]
+                }
                 let models: [[String: Any]]
                 if query.contains("providerId=auto") {
                     models = [["id": "auto", "model": "auto", "displayName": "Auto", "supportedReasoningEfforts": [Any](), "isDefault": true]]
                 } else if query.contains("providerId=codex") {
-                    models = [["id": "gpt-5.2", "model": "gpt-5.2", "displayName": "GPT-5.2", "supportedReasoningEfforts": efforts, "isDefault": true]]
+                    models = [model("gpt-5.2", "GPT-5.2", isDefault: true)]
                 } else {
-                    models = [["id": "claude-opus-5-5", "model": "claude-opus-5-5", "displayName": "Opus 5.5", "supportedReasoningEfforts": efforts, "isDefault": true],
-                              ["id": "claude-sonnet-5-5", "model": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "supportedReasoningEfforts": efforts]]
+                    models = [model("claude-opus-5-5", "Opus 5.5", isDefault: true), model("claude-sonnet-5-5", "Sonnet 5.5")]
                 }
                 return ["providers": providers, "models": models, "permissionCeiling": "full"]
             case "/api/v1/projects":
@@ -429,7 +434,8 @@ enum BotSpacesDemo {
             case ("GET", nil): return json(thread(id))
             case ("GET", "timeline"): return json(timeline(id))
             case ("GET", "interactions"): return json([Any]())
-            case ("GET", "default-execution-options"): return json(["model": "claude-opus-5-5", "reasoningLevel": "high"])
+            case ("GET", "default-execution-options"):
+                return json(lock.withLock { startedExecutions[id] } ?? ["model": "claude-opus-5-5", "reasoningLevel": "high"])
             case ("POST", "read"): return json([String: Any]())
             case ("POST", "send"): return send(id, input)
             default: return (404, Data(#"{"error":{"message":"Not in the demo"}}"#.utf8))
@@ -493,6 +499,8 @@ enum BotSpacesDemo {
                     let title = String(text.prefix(40))
                     threads[id] = Thread(title: title, rows: [Self.row("\(id)-u", "user", text, Self.now, seq: 1)])
                     startedModels[id] = model
+                    startedExecutions[id] = ["providerId": request?["providerId"] ?? NSNull(), "model": request?["model"] ?? NSNull(),
+                                             "reasoningLevel": request?["reasoningLevel"] ?? NSNull()]
                     conversations[input["botId"] as? String ?? "bot_juniper", default: []].insert(
                         Conversation(id: id, title: title, at: Self.now, latest: text, model: model), at: 1)
                     return ok(["threadId": id, "projectId": request?["projectId"] as? String ?? "proj_personal"])

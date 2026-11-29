@@ -106,7 +106,7 @@
       "request": {
         "projectId": "proj_contract",
         "providerId": "claude-code",
-        "model": "",
+        "model": "claude-opus-5-5",
         "reasoningLevel": "medium",
         "permissionMode": "auto",
         "executionInputSources": {},

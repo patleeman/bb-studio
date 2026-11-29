@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fast, isolated staged BB server for iOS UI tests (no Codex/Claude sign-in,
- * never touches ~/.bb-studio, ~/.bb, /Applications/BB Studio.app, or port 38986).
+ * Fast, isolated staged BB server for iOS UI tests (no Codex/Claude sign-in:
+ * empty CODEX_HOME and CLAUDE_CONFIG_DIR of its own; never touches ~/.bb-studio,
+ * ~/.bb, /Applications/BB Studio.app, or port 38986).
  *
  *   BB_STAGED_DIR=<tmp> BB_STAGED_PORT=<free port> node ios/scripts/staged-server.mjs start
  *   BB_STAGED_DIR=<tmp> node ios/scripts/staged-server.mjs stop
@@ -32,11 +33,14 @@ const releaseFeedUrl = "https://github.com/get-bb/bb/releases/download/desktop-l
   }
 }
 
-const INHERITED = /^(BB_|CLAUDE_|_CLAUDE_|ANTHROPIC_|CLAUDECODE$)/;
+// Nothing of the caller's BB, and no provider sign-in or API key (Codex, Claude, OpenAI, Anthropic).
+const INHERITED = /^(BB_|CLAUDE_|_CLAUDE_|CLAUDECODE$|ANTHROPIC_|CODEX_|OPENAI_)/;
 const binDir = join(binCacheDir, "node_modules", ".bin");
 const dataDir = join(stagedDir, "data");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Empty provider homes of its own: a staged turn never runs on the owner's Codex or Claude sign-in or lands in their history.
+const providerHomes = { CODEX_HOME: join(stagedDir, "codex-home"), CLAUDE_CONFIG_DIR: join(stagedDir, "claude-home") };
 function stagedEnv(extra = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !INHERITED.test(k)));
   return {
@@ -44,6 +48,7 @@ function stagedEnv(extra = {}) {
     PATH: `${binDir}:${process.env.PATH}`,
     BB_TELEMETRY: "0",
     BB_STUDIO_IMPORT_FROM: "off",
+    ...providerHomes,
     ...extra,
   };
 }
@@ -141,6 +146,7 @@ async function start() {
   const chosenPort = await pickPortPair(port || 0);
   const serverUrl = `http://127.0.0.1:${chosenPort}`;
   await mkdir(stagedDir, { recursive: true });
+  for (const home of Object.values(providerHomes)) await mkdir(home, { recursive: true });
   await ensureBbApp();
 
   const log = await open(join(stagedDir, "launcher.log"), "a");

@@ -22,6 +22,7 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 
 default_suites=(
   ComposerUITests
+  NewConversationStagedUITests
   PageEditingUITests
   ThreadUITests
   BotLiveUITests

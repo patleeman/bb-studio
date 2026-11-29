@@ -25,6 +25,26 @@ final class NewConversationDraftTests: XCTestCase {
         XCTAssertNil(NewConversationDraft.load(botId: bot, serverURL: b).text, "another server has none")
     }
 
+    func testTheSetupIsKeptWithTheDraftAndGoesWhenItIsSentOrMoved() {
+        let codex = NewConversationDraft.Setup(picks: ExecutionChoice(providerId: "codex", model: "gpt-5.2", reasoningLevel: "high"),
+                                               projectId: "proj_a", workspace: "worktree", baseBranch: "main")
+        NewConversationDraft.save(setup: codex, botId: bot, serverURL: a)
+        XCTAssertEqual(NewConversationDraft.setup(botId: bot, serverURL: a), codex)
+        XCTAssertNil(NewConversationDraft.setup(botId: bot, serverURL: b), "another server has none")
+        NewConversationDraft.save(setup: .init(), botId: bot, serverURL: a)
+        XCTAssertNil(NewConversationDraft.setup(botId: bot, serverURL: a), "nothing set: nothing kept")
+
+        NewConversationDraft.save(setup: codex, botId: bot, serverURL: a)
+        NewConversationDraft.save(setup: codex, botId: nil, serverURL: a)
+        _ = NewConversationDraft.switched(text: "hi", attachments: [], from: bot, to: nil, serverURL: a)
+        XCTAssertNil(NewConversationDraft.setup(botId: bot, serverURL: a), "the old Bot keeps none")
+        XCTAssertNil(NewConversationDraft.setup(botId: nil, serverURL: a), "the new one starts on its defaults")
+
+        NewConversationDraft.save(setup: codex, botId: bot, serverURL: a)
+        NewConversationDraft.clear(botId: bot, serverURL: a)
+        XCTAssertNil(NewConversationDraft.setup(botId: bot, serverURL: a), "sent: gone")
+    }
+
     func testTheKeyNeverMeetsAThreadsDraft() {
         XCTAssertNotEqual(NewConversationDraft.key(botId: bot), bot)
         XCTAssertFalse(NewConversationDraft.key(botId: nil).hasPrefix("thr_"))
