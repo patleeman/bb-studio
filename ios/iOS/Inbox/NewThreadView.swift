@@ -8,7 +8,7 @@ import SwiftUI
 /// model (Auto when that is its default) in its Main's project; a plain
 /// thread on the project's defaults. A screen of its own: Home pushes it
 /// (`Route.newConversation`), and `NewThreadSheet` holds it for the sheets.
-/// With `keepsDraft`, its message is kept under the Bot it's with (`NewConversationDraft`).
+/// With `keepsDraft`, its message and picks are kept under the Bot it's with (`NewConversationDraft`).
 struct NewThreadView: View {
     @EnvironmentObject private var app: AppModel
     private let operation = ServerOperation()
@@ -44,8 +44,10 @@ struct NewThreadView: View {
     /// Sent: nothing is kept any more, even a save still waiting.
     @State private var sent = false
 
-    // Execution options. Empty means the default (the Bot's, else the project's).
+    // The picks. Empty means the default (the Bot's, else the project's).
+    /// The options of `loadedProvider`, which may still be another than the picker's (`models`).
     @State private var options: ExecutionOptions?
+    @State private var loadedProvider: String?
     @State private var providerId = ""
     @State private var modelId = ""
     @State private var reasoning = ""
@@ -84,13 +86,14 @@ struct NewThreadView: View {
                 talk.insert = insert
                 talk.send = insert
             }
-            .modifier(NewThreadDraftSaving(text: text, attachments: attachments.map(\.id), botId: botId,
-                                           saveText: saveDraftText, saveAttachments: saveDraftAttachments, switchBot: moveDraft))
+            .modifier(NewThreadDraftSaving(text: text, attachments: attachments.map(\.id), picks: picks, botId: botId,
+                                           saveText: saveDraftText, saveAttachments: saveDraftAttachments, savePicks: saveDraftPicks,
+                                           switchBot: switchBot))
             .modifier(TalkDraft(talk: talk, draft: $text, typed: $talkTyped))
             .modifier(TalkLifecycle(talk: talk))
             .onChange(of: talk.error) { _, error in if let error { self.error = error } }
             // Its loads, one level of the view's type (`NewThreadLoads`).
-            .modifier(NewThreadLoads(botId: botId, projectId: projectId, defaultsProvider: defaults?.providerId ?? "", providerId: providerId,
+            .modifier(NewThreadLoads(botId: botId, projectId: projectId, optionsProvider: optionsProvider,
                 start: {
                     // Like desktop, a thread needs no project: it starts in the personal one.
                     if botId.isEmpty, projectId.isEmpty { projectId = NewThreadProject.resolve(saved: savedProjectId, projects: []) }
@@ -105,23 +108,20 @@ struct NewThreadView: View {
                     environments = (try? await client.threadEnvironments(projectId: projectId)) ?? []
                     projectDefaults = (try? await client.projectDefaults(projectId)) ?? nil
                 },
-                defaults: { if providerId.isEmpty { await loadOptions() } },
-                provider: {
-                    modelId = ""
-                    reasoning = ""
-                    await loadOptions()
-                    matchModelOption()
-                }))
+                options: loadOptions))
     }
 
-    /// Once: the kept draft, with any text this screen was opened with after it.
+    /// Once: the kept draft, with any text this screen was opened with after
+    /// it, and the picks kept with its message (none without one).
     private func restoreDraft() {
         guard !restored else { return }
         restored = true
         guard keepsDraft else { return }
         let saved = NewConversationDraft.load(botId: botId, serverURL: client.baseURL)
+        let hasMessage = !(saved.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !saved.attachments.isEmpty
         text = NewConversationDraft.opening(saved: saved.text, prefill: text)
         if attachments.isEmpty { attachments = saved.attachments }
+        if hasMessage, let kept = NewConversationDraft.choice(botId: botId, serverURL: client.baseURL) { picks = kept }
     }
 
     private var keepingDraft: Bool { keepsDraft && restored && !sent }
@@ -136,20 +136,25 @@ struct NewThreadView: View {
         NewConversationDraft.save(attachments: attachments, botId: botId, serverURL: client.baseURL)
     }
 
-    /// The With chip picked another Bot: the message goes with it (`NewConversationDraft.switched`).
-    private func moveDraft(from old: String, to new: String) {
+    private func saveDraftPicks() {
+        guard keepingDraft else { return }
+        NewConversationDraft.save(choice: picks, botId: botId, serverURL: client.baseURL)
+    }
+
+    /// The With chip picked another Bot: the picks start over on its default,
+    /// and the message goes with it (`NewConversationDraft.switched`).
+    private func switchBot(from old: String, to new: String) {
+        picks = ExecutionChoice()
         guard keepingDraft else { return }
         let moved = NewConversationDraft.switched(text: text, attachments: attachments, from: old, to: new, serverURL: client.baseURL)
         text = moved.text
         attachments = moved.attachments
     }
 
-    /// A Bot: its default model and its Main's project, as the desktop's New conversation seeds its composer. No Bot: the project last used.
+    /// A Bot: its default model and its Main's project, as the desktop's New
+    /// conversation seeds its composer. No Bot: the project last used. The
+    /// picks stay: this runs again whenever the screen comes back.
     private func choseBot() async {
-        providerId = ""
-        modelId = ""
-        reasoning = ""
-        permissionMode = ""
         guard let bot else {
             botPreset = nil
             projectId = NewThreadProject.resolve(saved: savedProjectId, projects: projects)
@@ -288,10 +293,11 @@ struct NewThreadView: View {
         }
     }
 
-    /// Provider, model, reasoning and permissions, each defaulting to the project's.
+    /// Provider, model, reasoning and permissions, each defaulting to the
+    /// Bot's, else the project's. Its label is `choice`, what Start sends.
     private var agentMenu: some View {
         Menu {
-            Picker(selection: $providerId) {
+            Picker(selection: pickedProvider) {
                 Text(defaultLabel(defaults?.providerId.flatMap(providerName))).tag("")
                 ForEach(options?.providers.filter { $0.available != false } ?? []) {
                     Text($0.displayName).tag($0.id)
@@ -299,13 +305,13 @@ struct NewThreadView: View {
             } label: { Label("Provider", systemImage: "server.rack") }
             .pickerStyle(.menu)
             Picker(selection: $modelId) {
-                Text(defaultLabel(defaultModelName)).tag("")
-                ForEach(options?.models ?? []) { Text($0.displayName).tag($0.id) }
+                Text(defaultLabel(resolved(model: "").model.map(modelName))).tag("")
+                ForEach(models) { Text($0.displayName).tag($0.id) }
             } label: { Label("Model", systemImage: "cpu") }
             .pickerStyle(.menu)
             if !reasoningLevels.isEmpty {
                 Picker(selection: $reasoning) {
-                    Text(defaultLabel(defaults?.reasoningLevel)).tag("")
+                    Text(defaultLabel(resolved(reasoning: "").reasoningLevel)).tag("")
                     ForEach(reasoningLevels, id: \.self) { Text($0).tag($0) }
                 } label: { Label("Reasoning", systemImage: "brain") }
                 .pickerStyle(.menu)
@@ -316,10 +322,27 @@ struct NewThreadView: View {
             } label: { Label("Permissions", systemImage: "lock.shield") }
             .pickerStyle(.menu)
         } label: {
-            ComposerSettingsLabel(title: [selectedModel?.displayName ?? defaultModelName, reasoning.isEmpty ? defaults?.reasoningLevel : reasoning]
-                .compactMap { $0 }.joined(separator: " · "))
+            ComposerSettingsLabel(title: settingsTitle)
         }
         .accessibilityIdentifier("newThreadAgent")
+    }
+
+    /// Another provider: its own model and reasoning, not the last provider's.
+    private var pickedProvider: Binding<String> {
+        Binding(get: { providerId }, set: { picked in
+            guard picked != providerId else { return }
+            providerId = picked
+            modelId = ""
+            reasoning = ""
+        })
+    }
+
+    /// The model and its reasoning, as the conversation will start on them;
+    /// the provider while its models load.
+    private var settingsTitle: String {
+        let choice = choice
+        let model = choice.model.map(modelName) ?? choice.providerId.flatMap(providerName)
+        return [model, choice.reasoningLevel].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func chip(_ title: String, systemImage: String) -> some View {
@@ -335,37 +358,56 @@ struct NewThreadView: View {
         .background(.fill.tertiary, in: .capsule)
     }
 
+    /// The provider the pickers offer models for: the pick, else the default's.
+    private var optionsProvider: String { providerId.isEmpty ? defaults?.providerId ?? "" : providerId }
+
+    /// One load per provider: a change of provider cancels the load before
+    /// it, so a slow answer for the last provider never lands over this one's.
     private func loadOptions() async {
-        let provider = providerId.isEmpty ? defaults?.providerId : providerId
-        options = try? await client.executionOptions(providerId: provider)
+        let provider = optionsProvider
+        let loaded = try? await client.executionOptions(providerId: provider.isEmpty ? nil : provider)
+        guard !Task.isCancelled, let loaded else { return }
+        options = loaded
+        loadedProvider = provider
     }
 
-    /// A bot names its model by model id; the picker tags options by option id.
-    private func matchModelOption() {
-        guard !modelId.isEmpty, let option = options?.models.first(where: { $0.id == modelId || $0.model == modelId })
-        else { return }
-        modelId = option.id
+    /// The models of the provider the pickers show; none while they load.
+    private var models: [ExecutionOptions.Model] {
+        loadedProvider == optionsProvider ? options?.models ?? [] : []
     }
 
-    private var selectedModel: ExecutionOptions.Model? {
-        let id = modelId.isEmpty ? defaults?.model : modelId
-        return options?.models.first { $0.id == id || $0.model == id } ?? options?.models.first { $0.isDefault == true }
-    }
-
-    private var defaultModelName: String? {
-        guard providerId.isEmpty || providerId == defaults?.providerId else {
-            return options?.models.first { $0.isDefault == true }?.displayName
+    private var picks: ExecutionChoice {
+        get {
+            ExecutionChoice(providerId: providerId.isEmpty ? nil : providerId, model: modelId.isEmpty ? nil : modelId,
+                            reasoningLevel: reasoning.isEmpty ? nil : reasoning, permissionMode: permissionMode.isEmpty ? nil : permissionMode)
         }
-        return defaults?.model.map { id in options?.models.first { $0.id == id || $0.model == id }?.displayName ?? id }
+        nonmutating set {
+            providerId = newValue.providerId ?? ""
+            modelId = newValue.model ?? ""
+            reasoning = newValue.reasoningLevel ?? ""
+            permissionMode = newValue.permissionMode ?? ""
+        }
+    }
+
+    /// What Start creates the conversation with, and the settings label shows.
+    private var choice: ExecutionChoice { resolved() }
+
+    private func resolved(model: String? = nil, reasoning: String? = nil) -> ExecutionChoice {
+        NewConversationChoice.resolve(
+            provider: providerId, model: model ?? modelId, reasoning: reasoning ?? self.reasoning, permission: permissionMode,
+            defaults: defaults, shownProvider: options?.providers.first { $0.available != false }?.id, models: models)
+    }
+
+    private func modelName(_ id: String) -> String {
+        NewConversationChoice.option(id, in: models)?.displayName ?? id
     }
 
     private var reasoningLevels: [String] {
-        selectedModel?.supportedReasoningEfforts?.map(\.reasoningEffort) ?? []
+        choice.model.flatMap { NewConversationChoice.option($0, in: models) }?.supportedReasoningEfforts?.map(\.reasoningEffort) ?? []
     }
 
     private var permissionModes: [String] {
-        let provider = providerId.isEmpty ? defaults?.providerId : providerId
-        let modes = options?.providers.first { $0.id == provider }?.capabilities?.permissionModes ?? []
+        let modes = options?.providers.first { $0.id == choice.providerId }?.capabilities?.permissionModes ?? []
         return PermissionMode.allowed(modes, ceiling: options?.permissionCeiling)
     }
 
@@ -399,19 +441,13 @@ struct NewThreadView: View {
                 let text = self.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let attachments = self.attachments
                 let selectedWorkspace = self.selectedWorkspace
+                // What the settings label shows, taken before the upload's wait.
+                let choice = self.choice
                 let inputs = try await PendingAttachment.upload(attachments, projectId: projectId, client: client)
                 if let botId {
-                    let choice = NewConversationChoice.resolve(
-                        provider: providerId, model: modelId, reasoning: reasoning, permission: permissionMode, defaults: defaults,
-                        shownProvider: options?.providers.first { $0.available != false }?.id, shownModel: selectedModel?.model)
                     return try await client.startConversation(botId: botId, projectId: projectId, text: text, choice: choice,
                                                               attachments: inputs, workspace: selectedWorkspace)
                 }
-                let choice = ExecutionChoice(
-                    providerId: providerId.isEmpty ? nil : providerId,
-                    model: modelId.isEmpty ? nil : modelId,
-                    reasoningLevel: reasoning.isEmpty ? nil : reasoning,
-                    permissionMode: permissionMode.isEmpty ? nil : permissionMode)
                 return try await client.createThread(
                     projectId: projectId, text: text, attachments: inputs, options: choice, workspace: selectedWorkspace).id
             }, completion: { threadId in
@@ -499,13 +535,15 @@ private struct NewThreadChips<Content: View>: View {
 /// Keeps the draft as it changes, off the keystroke: the text half a
 /// second after typing stops (as `ThreadView`'s `DraftText`), at once when
 /// the screen goes or the app leaves the foreground; photos and files when
-/// they change; and the message moves with a change of Bot.
+/// they change, and the picks; and the message moves with a change of Bot.
 private struct NewThreadDraftSaving: ViewModifier {
     let text: String
     let attachments: [UUID]
+    let picks: ExecutionChoice
     let botId: String
     let saveText: () -> Void
     let saveAttachments: () -> Void
+    let savePicks: () -> Void
     let switchBot: (String, String) -> Void
     @State private var pending: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
@@ -521,6 +559,7 @@ private struct NewThreadDraftSaving: ViewModifier {
                 }
             }
             .onChange(of: attachments) { _, _ in saveAttachments() }
+            .onChange(of: picks) { _, _ in savePicks() }
             .onChange(of: botId) { old, new in
                 // Not saved first: `botId` is the new Bot's already, and the switch saves the message there.
                 pending?.cancel()
@@ -539,26 +578,23 @@ private struct NewThreadDraftSaving: ViewModifier {
     }
 }
 
-/// New thread's loads, each keyed as before: the projects, the Bot, the
-/// project's environments, the provider's options.
+/// New thread's loads, each keyed by what it loads for: the projects, the
+/// Bot, the project's environments, the provider's options.
 private struct NewThreadLoads: ViewModifier {
     let botId: String
     let projectId: String
-    let defaultsProvider: String
-    let providerId: String
+    let optionsProvider: String
     let start: @MainActor () async -> Void
     let bot: @MainActor () async -> Void
     let project: @MainActor () async -> Void
-    let defaults: @MainActor () async -> Void
-    let provider: @MainActor () async -> Void
+    let options: @MainActor () async -> Void
 
     func body(content: Content) -> some View {
         content
             .task { await start() }
             .task(id: botId) { await bot() }
             .task(id: projectId) { await project() }
-            .task(id: defaultsProvider) { await defaults() }
-            .task(id: providerId) { await provider() }
+            .task(id: optionsProvider) { await options() }
     }
 }
 

@@ -67,6 +67,56 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(started.waitForExistence(timeout: 15), "it's Juniper's conversation")
     }
 
+    /// The settings label is what the conversation starts on: each pick of
+    /// provider, model and reasoning shows at once, stays through Back with
+    /// the draft, and is what the new conversation's Model sheet shows.
+    /// The phone's, and the folded Duo's.
+    func testTheSettingsLabelFollowsEachPickAndTheConversationStartsOnIt() throws {
+        launch()
+        openNewConversation()
+        let agent = app.buttons["newThreadAgent"]
+        XCTAssertTrue(waitFor(agent, label: "Opus 5.5 · high"), "Juniper's default: \(agent.label)")
+
+        pick("Codex", in: "Provider")
+        XCTAssertTrue(waitFor(agent, label: "GPT-5.2 · medium"), "Codex's model and its reasoning: \(agent.label)")
+        pick("Claude Code", in: "Provider")
+        XCTAssertTrue(waitFor(agent, label: "Opus 5.5 · high"), "back on Juniper's provider, Juniper's model: \(agent.label)")
+        pick("Sonnet 5.5", in: "Model")
+        XCTAssertTrue(waitFor(agent, label: "Sonnet 5.5 · high"), "another model: \(agent.label)")
+        pick("low", in: "Reasoning")
+        XCTAssertTrue(waitFor(agent, label: "Sonnet 5.5 · low"), "another reasoning: \(agent.label)")
+        shot("8-picked")
+
+        // Kept with the draft through Back.
+        type("Sketch the porch", in: "Message Juniper")
+        app.goHome()
+        app.homeNew.tap()
+        XCTAssertTrue(app.textViews["Message Juniper"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor(agent, label: "Sonnet 5.5 · low"), "the picks came back with the draft: \(agent.label)")
+
+        app.buttons["newConversationStart"].tap()
+        XCTAssertTrue(app.staticTexts["Sketch the porch"].waitForExistence(timeout: 15), "the new conversation opens")
+        // A Bot conversation's model is in its ⋯ menu.
+        app.openConversationMenu()
+        let settings = app.menuItem("Model & permissions")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "its Model & permissions")
+        settings.tap()
+        XCTAssertTrue(any("Sonnet 5.5").waitForExistence(timeout: 10), "it started on Sonnet 5.5")
+        XCTAssertTrue(any("Low").exists, "with low reasoning")
+        shot("9-started-on")
+    }
+
+    /// One pick in the settings menu: the menu, its picker, the choice.
+    private func pick(_ choice: String, in picker: String) {
+        app.buttons["newThreadAgent"].tap()
+        let menu = app.buttons[picker]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), picker)
+        menu.tap()
+        let item = app.buttons[choice]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "\(picker): \(choice)")
+        item.tap()
+    }
+
     func testANewConversationWithAnotherBotStartsOnItsAuto() throws {
         try XCTSkipIf(duo, "the phone's test")
         launch()

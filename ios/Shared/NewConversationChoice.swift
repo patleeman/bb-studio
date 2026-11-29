@@ -16,20 +16,29 @@ public enum NewConversationChoice {
         return bot
     }
 
-    /// A Bot's conversation names its model (`bot_conversation_start` needs a
-    /// provider): each pick, else the default, else what the picker shows
-    /// first (Auto, when the router makes it the default). Auto's one model is Auto.
+    /// What the conversation is created with, and so what its composer's
+    /// label shows: each pick, else the default (the Bot's, else the
+    /// project's), else what the provider offers first. A picked model is
+    /// named by its model id (`models` are the provider's options, tagged by
+    /// option id). The provider's own default reasoning fills in when nothing
+    /// else names one. Auto's one model is Auto, with no reasoning.
     public static func resolve(provider: String, model: String, reasoning: String, permission: String,
-                               defaults: ExecutionChoice?, shownProvider: String?, shownModel: String?) -> ExecutionChoice {
+                               defaults: ExecutionChoice?, shownProvider: String?, models: [ExecutionOptions.Model]) -> ExecutionChoice {
         let providerId = provider.isEmpty ? (defaults?.providerId ?? shownProvider) : provider
+        let permissionMode = permission.isEmpty ? defaults?.permissionMode : permission
+        if providerId == auto { return ExecutionChoice(providerId: auto, model: auto, permissionMode: permissionMode) }
         let followsDefault = provider.isEmpty || provider == defaults?.providerId
-        var modelId = model.isEmpty ? ((followsDefault ? defaults?.model : nil) ?? shownModel) : model
-        var reasoningLevel = reasoning.isEmpty ? (followsDefault ? defaults?.reasoningLevel : nil) : reasoning
-        if providerId == auto {
-            modelId = auto
-            reasoningLevel = nil
-        }
-        return ExecutionChoice(providerId: providerId, model: modelId, reasoningLevel: reasoningLevel,
-                               permissionMode: permission.isEmpty ? defaults?.permissionMode : permission)
+        let picked = model.isEmpty ? nil : (option(model, in: models)?.model ?? model)
+        let offered = models.first { $0.isDefault == true } ?? models.first
+        let modelId = picked ?? (followsDefault ? defaults?.model : nil) ?? offered?.model
+        let reasoningLevel = reasoning.isEmpty
+            ? ((followsDefault ? defaults?.reasoningLevel : nil) ?? modelId.flatMap { option($0, in: models)?.defaultReasoningEffort })
+            : reasoning
+        return ExecutionChoice(providerId: providerId, model: modelId, reasoningLevel: reasoningLevel, permissionMode: permissionMode)
+    }
+
+    /// The option a model names, by option id or model id.
+    public static func option(_ id: String, in models: [ExecutionOptions.Model]) -> ExecutionOptions.Model? {
+        models.first { $0.id == id || $0.model == id }
     }
 }

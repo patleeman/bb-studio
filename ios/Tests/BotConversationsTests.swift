@@ -205,7 +205,7 @@ final class BotConversationsTests: XCTestCase {
         XCTAssertEqual(((environment["inputs"] as? [String: Any])?["branch"] as? [String: Any])?["name"] as? String, "main")
     }
 
-    func testNewConversationDefaultsLikeTheDesktop() {
+    func testNewConversationDefaultsLikeTheDesktop() throws {
         let project = ExecutionChoice(providerId: "claude-code", model: "opus", reasoningLevel: "high", permissionMode: "auto")
         let bot = ExecutionChoice(providerId: "codex", model: "gpt-6", reasoningLevel: "low")
         XCTAssertEqual(NewConversationChoice.defaults(bot: bot, project: project),
@@ -214,20 +214,35 @@ final class BotConversationsTests: XCTestCase {
         XCTAssertEqual(NewConversationChoice.defaults(bot: nil, project: project), project, "no Bot model: the project's")
         XCTAssertEqual(NewConversationChoice.defaults(bot: ExecutionChoice(), project: project), project)
 
+        let claude = try Self.models(#"[{"id":"opus-option","model":"opus","displayName":"Opus","defaultReasoningEffort":"high","isDefault":true},{"id":"sonnet-option","model":"sonnet","displayName":"Sonnet","defaultReasoningEffort":"low"}]"#)
         let kept = NewConversationChoice.resolve(provider: "", model: "", reasoning: "", permission: "", defaults: bot,
-                                                 shownProvider: "claude-code", shownModel: "opus")
+                                                 shownProvider: "claude-code", models: [])
         XCTAssertEqual(kept, bot, "nothing picked: the default")
         let picked = NewConversationChoice.resolve(provider: "claude-code", model: "", reasoning: "", permission: "full", defaults: bot,
-                                                   shownProvider: "claude-code", shownModel: "sonnet")
-        XCTAssertEqual(picked, ExecutionChoice(providerId: "claude-code", model: "sonnet", permissionMode: "full"),
-                       "another provider: its shown model, not the Bot's, and no reasoning of the Bot's")
+                                                   shownProvider: "claude-code", models: claude)
+        XCTAssertEqual(picked, ExecutionChoice(providerId: "claude-code", model: "opus", reasoningLevel: "high", permissionMode: "full"),
+                       "another provider: its default model and reasoning, not the Bot's")
+        let loading = NewConversationChoice.resolve(provider: "claude-code", model: "", reasoning: "", permission: "", defaults: bot,
+                                                    shownProvider: "claude-code", models: [])
+        XCTAssertEqual(loading, ExecutionChoice(providerId: "claude-code"), "its models still loading: none of the Bot's")
+        let model = NewConversationChoice.resolve(provider: "claude-code", model: "sonnet-option", reasoning: "", permission: "", defaults: bot,
+                                                  shownProvider: "claude-code", models: claude)
+        XCTAssertEqual(model.model, "sonnet", "a picked option is sent by its model id")
+        XCTAssertEqual(model.reasoningLevel, "low", "with its own default reasoning")
+        let botsModel = NewConversationChoice.resolve(provider: "", model: "gpt-6-mini", reasoning: "", permission: "", defaults: bot,
+                                                      shownProvider: nil, models: [])
+        XCTAssertEqual(botsModel.reasoningLevel, "low", "the Bot's provider: the Bot's reasoning for any of its models")
         let auto = NewConversationChoice.resolve(provider: "", model: "", reasoning: "", permission: "",
-                                                 defaults: ExecutionChoice(providerId: "auto", model: "auto"), shownProvider: nil, shownModel: "opus")
+                                                 defaults: ExecutionChoice(providerId: "auto", model: "auto"), shownProvider: nil, models: claude)
         XCTAssertEqual(auto.providerId, "auto")
         XCTAssertEqual(auto.model, "auto", "Auto's one model is Auto")
         let none = NewConversationChoice.resolve(provider: "", model: "", reasoning: "", permission: "", defaults: nil,
-                                                 shownProvider: "auto", shownModel: "opus")
+                                                 shownProvider: "auto", models: claude)
         XCTAssertEqual(none, ExecutionChoice(providerId: "auto", model: "auto"), "no default anywhere: the picker's first, Auto when the router leads")
+    }
+
+    private static func models(_ json: String) throws -> [ExecutionOptions.Model] {
+        try JSONDecoder().decode([ExecutionOptions.Model].self, from: Data(json.utf8))
     }
 
     func testQuietCheckRendersForPass() throws {
