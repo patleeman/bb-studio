@@ -527,7 +527,7 @@ uses BB's own delete, for good, only when Studio has no
 `bot_delete_preview` (a 404); Studio not running is an error, never a
 permanent delete.
 
-On BB Studio's desktop and with `bb thread delete`, BB asks Studio before
+On BB Studio's desktop and with `bbs thread delete`, BB asks Studio before
 each delete that isn't `permanent` (the fork's
 `experimental_recoverableThreadDelete`), and Studio makes it the same soft
 delete. It keeps every thread a person sees: a Bot's conversation, a worker

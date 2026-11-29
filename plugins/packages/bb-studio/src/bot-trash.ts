@@ -107,6 +107,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export class BotTrash {
   /** Conversations bot_restore is bringing back: their own unarchive doesn't call the delete off. */
   private readonly restoring = new Set<string>();
+  /** Soft deletes in flight: a second delete at once waits for the first one's outcome. */
+  private readonly trashing = new Map<string, Promise<DeletedConversation>>();
 
   constructor(private readonly deps: TrashDeps) {}
 
@@ -158,7 +160,7 @@ export class BotTrash {
   }
 
   async delete(threadId: string): Promise<BotDeleted> {
-    const existing = this.row(threadId);
+    const existing = await this.liveRow(threadId);
     if (existing?.bot_id) return { ...view(existing), botId: existing.bot_id };
     const rec = this.deletable(threadId);
     if (existing) return { ...view(existing), botId: rec.botId };
@@ -173,21 +175,36 @@ export class BotTrash {
    */
   async keep(threadId: string, source: KeepSource): Promise<{ keepDays: number; purgeAt: number } | null> {
     if (source.kind === "plugin") return null;
-    const existing = this.row(threadId);
-    if (existing) {
-      // Still the delete's own archive: it is already kept. Else (unarchived or archived again while Studio was down) the old delete is off.
-      const thread = await this.bbThread(threadId);
-      if (thread === null) throw new Error("BB didn't answer.");
-      if (thread === "gone") { this.drop(existing, "BB deleted it"); return null; }
-      if (thread.archivedAt && thread.archivedAt === existing.bb_archived_at) return { keepDays: TRASH_KEEP_DAYS, purgeAt: existing.purge_at };
-      this.drop(existing, thread.archivedAt ? "archived again since the delete" : "unarchived in BB");
-    }
+    const existing = await this.liveRow(threadId);
+    if (existing) return { keepDays: TRASH_KEEP_DAYS, purgeAt: existing.purge_at };
     if (!(await this.keeps(threadId, source))) return null;
     const rec = this.deps.threads.get(threadId);
     const deleted = rec?.kind === "conversation"
       ? await this.delete(threadId)
       : await this.trash(threadId, { botId: rec?.botId ?? null, title: rec?.title ?? null, conversation: null });
     return { keepDays: TRASH_KEEP_DAYS, purgeAt: deleted.purgeAt };
+  }
+
+  /**
+   * Its row in Recently deleted, once any delete in flight is done, while it
+   * is still that delete's: BB still has the delete's own archive. A row
+   * BB no longer backs (unarchived, archived again or deleted while Studio
+   * was down) is dropped, so a new delete starts afresh.
+   */
+  private async liveRow(threadId: string): Promise<Row | null> {
+    await this.trashing.get(threadId)?.catch(() => undefined);
+    const existing = this.row(threadId);
+    if (!existing) return null;
+    // When BB archived it isn't known (BB didn't answer then): keep it; the purge skips it too.
+    if (existing.bb_archived_at === null) return existing;
+    const thread = await this.bbThread(threadId);
+    if (thread === null) throw new Error("BB didn't answer.");
+    if (thread === "gone") { this.drop(existing, "BB deleted it"); return null; }
+    if (thread.archivedAt && thread.archivedAt === existing.bb_archived_at) return existing;
+    this.drop(existing, thread.archivedAt ? "archived again since the delete" : "unarchived in BB");
+    // Unarchived in BB: the conversation the old delete archived in Studio is open again there too.
+    if (!thread.archivedAt && !existing.was_archived && this.deps.threads.get(threadId)?.kind === "conversation") this.deps.threads.reopen(threadId);
+    return null;
   }
 
   /** Whether a delete of it would be kept (what the confirm says): not a plugin's, not Main, not hidden. */
@@ -208,7 +225,15 @@ export class BotTrash {
    * record of it, "archive" when Studio must archive it too; null when it has
    * none (a worker, or a thread of no Bot).
    */
-  private async trash(threadId: string, subject: { botId: string | null; title: string | null; conversation: "archive" | "archived" | null }): Promise<DeletedConversation> {
+  private trash(threadId: string, subject: { botId: string | null; title: string | null; conversation: "archive" | "archived" | null }): Promise<DeletedConversation> {
+    const pending = this.trashing.get(threadId);
+    if (pending) return pending;
+    const run = this.trashNow(threadId, subject).finally(() => this.trashing.delete(threadId));
+    this.trashing.set(threadId, run);
+    return run;
+  }
+
+  private async trashNow(threadId: string, subject: { botId: string | null; title: string | null; conversation: "archive" | "archived" | null }): Promise<DeletedConversation> {
     if (this.deps.isFinishing?.(threadId)) throw new Error("It's being archived. Delete it when that's done.");
     const [workers, below, thread] = await Promise.all([this.workers(threadId), this.unarchivedBelow(threadId), this.idleThread(threadId)]);
     const archivedIds = [...(thread.archivedAt ? [] : [threadId]), ...below];

@@ -463,3 +463,34 @@ it("a desktop delete of a thread whose old delete is stale (unarchived while Stu
   expect(x.archiveAll).toHaveBeenCalledTimes(2);
   expect(x.trash.rpc.bot_deleted_all().threads).toHaveLength(1);
 });
+
+it("two desktop deletes at once wait for the same outcome: both fail when BB refuses the archive", async () => {
+  const x = await setup();
+  addLoose(x);
+  x.archiveAll.mockRejectedValueOnce(new Error("BB is busy"));
+  const [a, b] = await Promise.allSettled([x.trash.trash.keep("loose", APP), x.trash.trash.keep("loose", APP)]);
+  expect(a.status).toBe("rejected");
+  expect(b.status).toBe("rejected");
+  expect(x.archiveAll).toHaveBeenCalledTimes(1);
+  expect(x.trash.rpc.bot_deleted_all().threads).toEqual([]);
+  // Then both succeed together.
+  const [c, d] = await Promise.all([x.trash.trash.keep("loose", APP), x.trash.trash.keep("loose", APP)]);
+  expect(c).toEqual(d);
+  expect(x.archiveAll).toHaveBeenCalledTimes(2);
+});
+
+it("the phone's delete of a conversation whose old delete is stale deletes it softly again", async () => {
+  const x = await setup();
+  await x.trash.rpc.bot_delete({ threadId: "trip" });
+  // Unarchived in BB while Studio was down.
+  x.setArchived("trip", null);
+  x.tick(DAY);
+  const { deleted } = await x.trash.rpc.bot_delete({ threadId: "trip" });
+  expect(deleted.deletedAt).toBe(1_000_000 + DAY);
+  expect(x.threads.get("trip")!.archivedAt).toBeTruthy();
+  expect(x.archiveAll).toHaveBeenCalledTimes(2);
+  // Restore brings it back open, as before either delete.
+  await x.trash.rpc.bot_restore({ threadId: "trip" });
+  expect(x.threads.get("trip")!.archivedAt).toBeFalsy();
+  expect(x.store.get("trip")!.archivedAt).toBeNull();
+});
