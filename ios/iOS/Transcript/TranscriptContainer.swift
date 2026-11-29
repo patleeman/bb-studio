@@ -60,7 +60,6 @@ struct TranscriptContainer<Item: Identifiable & Equatable, Row: View, Composer: 
     var rowsHidden = false
     /// Over the rows, from the header to the composer (the Workbench); nil shows the rows.
     var cover: (() -> AnyView)? = nil
-    var onPillChange: ((TranscriptPillState) -> Void)?
     var log: ((String) -> Void)?
     var dismissKeyboard: ((UIWindow) -> Void)?
     /// Shown on the pill while reading: something waiting at the end.
@@ -176,7 +175,6 @@ struct TranscriptContainer<Item: Identifiable & Equatable, Row: View, Composer: 
         controller.onPage = onPage
         controller.rowsHidden = rowsHidden
         controller.view.accessibilityElementsHidden = environment.transcriptCovered
-        controller.onPillChange = onPillChange
         controller.log = log
         if let dismissKeyboard { controller.dismissKeyboard = dismissKeyboard }
         controller.spotKey = spotKey

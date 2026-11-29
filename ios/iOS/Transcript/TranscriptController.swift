@@ -34,11 +34,11 @@ struct TranscriptChrome: Equatable {
     var nearTop: CGFloat = 600
 
     enum PillPlacement: Equatable {
-        /// Floating at the trailing edge just above the composer (a phone).
+        /// Floating over the rows at the trailing edge, just above the
+        /// composer, like Messages: no lane, the composer keeps its width.
         case trailing
         /// Centred in a band above the composer, which the bottom inset includes (beside two pages).
         case center
-        case inline
     }
 }
 
@@ -99,7 +99,6 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
             topHost.view.accessibilityElementsHidden = rowsHidden
         }
     }
-    var onPillChange: ((TranscriptPillState) -> Void)?
     /// Scroll log lines: geometry, numbers and ids only.
     var log: ((String) -> Void)?
     /// A row id as the log writes it. An app whose ids could carry text
@@ -392,7 +391,6 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
         applyRestingEdge()
         band.backgroundColor = chrome.stackBand
         band.isHidden = chrome.stackBand == nil
-        pillHost.view.isHidden = chrome.pill == .inline
         applyBandTop()
         NSLayoutConstraint.deactivate(composerEdges + pillPlacement)
         let guide = view.safeAreaLayoutGuide
@@ -402,7 +400,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
             composerHost.view.trailingAnchor.constraint(equalTo: trailing),
         ]
         switch chrome.pill {
-        case .trailing, .inline:
+        case .trailing:
             pillPlacement = [pillHost.view.trailingAnchor.constraint(equalTo: trailing)]
         case .center:
             // The band's width is the composer's: the pill is centred over it.
@@ -510,6 +508,10 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
 
     // MARK: Rows
 
+    /// Posted as the reader starts dragging, or as rows appended at the end
+    /// move the rows on screen: what's selected in a row ends then.
+    nonisolated static let rowsWillMove = Notification.Name("TranscriptController.rowsWillMove")
+
     /// The rows in order, and those whose content changed. Only an order
     /// change goes through a snapshot; a changed row (a streamed token)
     /// reconfigures its own cell if it's on screen, nothing else.
@@ -520,6 +522,8 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
             let unique = next.filter { seen.insert($0).inserted }
             if unique.count != next.count { log?("v2 dropped \(next.count - unique.count) duplicate ids") }
             let appended = Self.appendedCount(old: ids, new: unique)
+            // At the end, new rows (any but older ones paged in above) move the ones on screen.
+            if atEnd, !Self.prepended(old: ids, new: unique) { NotificationCenter.default.post(name: Self.rowsWillMove, object: self) }
             // Older rows going in above: what the reader sees stays put, in
             // the update itself. UIKit asks `targetOffset` once the new rows
             // have frames and before any cell lays out, so none lays out at
@@ -938,6 +942,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
     /// A touch that moves the view: no longer at the end, at once, before
     /// anything lays out.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        NotificationCenter.default.post(name: Self.rowsWillMove, object: self)
         spotHold = nil
         stopAnimation()
         readerMoved = true
@@ -979,21 +984,20 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
         let placementChanged = next.shown != pill.shown
         pill = next
         pillHost.rootView = pillContent(next) { [weak self] in self?.jumpToLatest() }
-        let drawn = next.shown && chrome.pill != .inline
+        let drawn = next.shown
         pillHost.view.isUserInteractionEnabled = drawn
         UIView.animate(withDuration: 0.2) { self.pillHost.view.alpha = drawn ? 1 : 0 }
         if placementChanged, pillHasLane {
             applyBandTop()
             view.setNeedsLayout()
         }
-        onPillChange?(next)
     }
 
-    private var pillHasLane: Bool { chrome.pill == .center || (chrome.stackBand != nil && chrome.pill != .inline) }
+    private var pillHasLane: Bool { chrome.pill == .center }
 
     private func applyBandTop() {
         guard bandToComposer != nil else { return }
-        let lane = chrome.stackBand != nil && pill.shown && chrome.pill != .inline
+        let lane = pillHasLane && pill.shown
         bandToComposer.isActive = !lane
         bandToPill.isActive = lane
     }
@@ -1069,13 +1073,14 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
         !Self.landsOnTextInput(touch, below: collectionView)
     }
 
-    /// The touch is on an editable text field or view, or inside one,
-    /// short of `container`.
+    /// The touch is on an editable text field or view, or inside one, or on
+    /// a read-only text view holding a selection (a message's, selected in
+    /// place: the tap adjusts it), short of `container`.
     static func landsOnTextInput(_ touch: UITouch, below container: UIView?) -> Bool {
         var view = touch.view
         while let current = view, current !== container {
             if current is UITextField { return true }
-            if let text = current as? UITextView, text.isEditable { return true }
+            if let text = current as? UITextView, text.isEditable || text.isFirstResponder { return true }
             view = current.superview
         }
         return false
@@ -1145,8 +1150,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
         let rows = qaRowsFrame
         var out: [String: Any] = ["stack": box(composerHost.view.convert(composerHost.view.bounds, to: nil)), "atEnd": atEnd,
                                   "insetBottom": collectionView.contentInset.bottom, "pillShown": pill.shown]
-        if pill.shown, chrome.pill != .inline { out["pill"] = box(pillHost.view.convert(pillHost.view.bounds, to: nil)) }
-        out["jumpInline"] = chrome.pill == .inline
+        if pill.shown { out["pill"] = box(pillHost.view.convert(pillHost.view.bounds, to: nil)) }
         if !band.isHidden {
             out["band"] = box(band.convert(band.bounds, to: nil))
             var alpha: CGFloat = 0

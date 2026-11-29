@@ -47,8 +47,6 @@ struct ThreadView: View {
     @State private var scrollPhase = ScrollPhase.idle
     /// Ends `keepAtEnd`'s hold once an animated scroll has stopped moving.
     @State private var animationWatch: Task<Void, Never>?
-    @State private var selecting: SelectionText?
-    @State private var selectedExcerpt = ""
     @State private var reactionSettings = ReactionSettings.defaults
     /// The scroll position, outside this view's state: as state, each
     /// scroll request (ten a second while a fold restores) redrew all of this.
@@ -111,7 +109,6 @@ struct ThreadView: View {
     @State private var sends = 0
     /// The new chat transcript's requests, when it's on (Settings ▸ Diagnostics).
     @State private var transcriptV2 = TranscriptHandle()
-    @State private var jumpState = TranscriptPillState()
     /// Bumped each time `ThreadView.body` runs (outside `Isolated`), so pure
     /// `model.rowsBox` streaming updates keep the same token and skip
     /// re-assigning `composerHost`/`topHost` rootViews.
@@ -332,27 +329,6 @@ struct ThreadView: View {
                 editingFull = false
                 send()
             })
-        }
-        .sheet(item: $selecting) { selection in
-            NavigationStack {
-                SelectableText(text: selection.text, selection: $selectedExcerpt)
-                    .navigationTitle("Select Text")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        if !selectedExcerpt.isEmpty, !reactionSettings.items.isEmpty {
-                            Menu("React") {
-                                ForEach(reactionSettings.items, id: \.self) { item in
-                                    Button(item) {
-                                        draftReaction(item, quote: selectedExcerpt)
-                                        selecting = nil
-                                    }
-                                }
-                            }
-                        }
-                        Button("Done") { selecting = nil }
-                    }
-            }
-            .presentationDetents([.medium, .large])
         }
     }
 
@@ -868,7 +844,6 @@ struct ThreadView: View {
             .modifier(BotComposerGlass(active: true))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("workerAsk")
-            .modifier(InlineJump(state: jumpState) { transcriptV2.jumpToLatest() })
         }
         .modifier(TalkDraft(talk: talk, draft: $draftText.value, typed: $talkTyped))
         .onChange(of: draft) { _, _ in draftText.saveSoon(saveDraftLocally) }
@@ -1293,7 +1268,6 @@ struct ThreadView: View {
             .modifier(BotComposerGlass(active: true))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("threadComposer")
-            .modifier(InlineJump(state: jumpState) { transcriptV2.jumpToLatest() })
         }
         .animation(.smooth(duration: 0.25), value: model.interactions.first?.id)
         // Kept with the draft text, for when the thread opens again.
@@ -1403,11 +1377,6 @@ struct FullComposer: View {
                 .onAppear { focused = true }
         }
     }
-}
-
-struct SelectionText: Identifiable {
-    let id = UUID()
-    let text: String
 }
 
 /// The live "Working…" line, with the agent's current thought when BB has one.
@@ -1668,21 +1637,19 @@ extension ThreadView {
                 row: { row in ThreadTranscriptRowView(row: row, actions: actions) },
                 composer: { Isolated { composer } },
                 top: hasTop ? { transcriptV2Top } : nil,
-                pill: { state, jump in transcriptV2Pill(state, jump: jump) },
+                pill: { state, jump in TranscriptJumpButton(state: state, jump: jump) },
                 onNearTop: { transcriptV2LoadOlder() },
                 onPage: composerFocused || !flips ? nil : { [session] _, predicted in
                     guard let predicted, predicted < -ThreadView.flipDistance else { return }
                     withAnimation(.snappy(duration: 0.25)) { session.showsWorkbench = true }
                 },
                 cover: workbench,
-                onPillChange: { state in
-                    let next = TranscriptPillState(shown: state.shown, unseen: min(state.unseen, 1), note: state.note)
-                    Task { @MainActor in if jumpState != next { jumpState = next } }
-                },
                 log: ScrollLog.on ? { ScrollLog.request($0) } : nil,
                 // Not while the window resizes, which reloads the keyboard mid-transition (crash 3).
                 dismissKeyboard: { window in
                     ResizeSettling.shared.afterSettling { [weak window] in
+                        // A message selected since the tap (a double tap): it holds no keyboard.
+                        guard !MessageTextSelection.isActive else { return }
                         Breadcrumbs.shared.focus("transcript-tap", "end-editing")
                         window?.endEditing(true)
                     }
@@ -1787,7 +1754,7 @@ extension ThreadView {
         return ThreadTranscriptActions(
             projectId: model.thread?.projectId, reactionItems: reactionSettings.items, cached: model.showsCache,
             draftReply: { draftReply($0) }, sendReply: { send(text: $0) }, quote: { quote($0) },
-            select: { selecting = SelectionText(text: $0) }, edit: startEditing,
+            reactToExcerpt: { draftReaction($0, quote: $1) }, edit: startEditing,
             saveFiles: canSaveFiles ? { savingFiles = SaveToStudioRequest(threadId: model.threadId, seq: $0) } : nil,
             openThread: { id in shell?.push(.thread(id: id)) }, replyInThread: { _ in },
             messageThread: inConversation ? { replyInThread($0) } : nil,
@@ -1825,7 +1792,7 @@ extension ThreadView {
             chrome.composerIgnoresTrailingSafeArea = true
             chrome.rowsTrailingClear = 0
         }
-        chrome.pill = .inline
+        chrome.pill = .trailing
         chrome.nearEnd = 120
         return chrome
     }
@@ -1865,28 +1832,6 @@ extension ThreadView {
         return first.payload.kind == "approval" ? "Approval" : "Question"
     }
 
-    /// The jump button: in the corner on a phone; beside two pages centred
-    /// in its band, on its own glass (no scrim over the rows).
-    @ViewBuilder fileprivate func transcriptV2Pill(_ state: TranscriptPillState, jump: @escaping () -> Void) -> some View {
-        // A question waiting: its own word, tinted, in place of the count.
-        let label = state.note ?? (state.unseen > 0 ? "\(state.unseen) new" : nil)
-        let button = Button(action: jump) {
-            HStack(spacing: 6) {
-                Image(systemName: state.note != nil ? "questionmark.bubble" : "arrow.down").font(.body.weight(.semibold))
-                if let label { Text(label).font(.subheadline.weight(.semibold)).monospacedDigit() }
-            }
-            .frame(minWidth: 40, minHeight: 40)
-            .padding(.horizontal, label != nil ? 10 : 0)
-        }
-        .buttonStyle(.glass(state.note != nil ? .regular.tint(look.needsYou) : .regular))
-        .background(look.stackFill, in: .capsule)
-        .clipShape(.capsule)
-        .padding(12)
-        .accessibilityLabel(label.map { "Jump to latest, \($0)" } ?? "Jump to latest")
-        .accessibilityIdentifier("jumpToLatest")
-        button
-    }
-
     /// Older pages while the top is near: the container keeps the reader's
     /// row in place as they go in above, and asks again while still near.
     fileprivate func transcriptV2LoadOlder() {
@@ -1903,22 +1848,21 @@ extension ThreadView {
     }
 }
 
-struct InlineJump: ViewModifier {
-    let state: TranscriptPillState?
+/// The jump button: a round "↓" floating over the rows at the trailing
+/// edge, just above the composer (as in Messages), while the reader is away
+/// from the end. A dot says new messages came in; a question waiting tints it.
+struct TranscriptJumpButton: View {
+    let state: TranscriptPillState
     let jump: () -> Void
     @Environment(\.look) private var look
 
-    func body(content: Content) -> some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            content
-            if let state, state.shown { button(state) }
-        }
-        .animation(.smooth(duration: 0.2), value: state?.shown == true)
+    private var label: String {
+        if let note = state.note { return "Jump to latest, \(note)" }
+        return state.unseen > 0 ? "Jump to latest, new messages" : "Jump to latest"
     }
 
-    private func button(_ state: TranscriptPillState) -> some View {
-        let label = state.note ?? (state.unseen > 0 ? "new messages" : nil)
-        return Button(action: jump) {
+    var body: some View {
+        Button(action: jump) {
             Image(systemName: state.note != nil ? "questionmark.bubble" : "arrow.down")
                 .font(.body.weight(.semibold))
                 .frame(width: 44, height: 44)
@@ -1926,15 +1870,15 @@ struct InlineJump: ViewModifier {
                 .glassEffect(state.note != nil ? .regular.tint(look.needsYou) : .regular, in: .circle)
                 .overlay(alignment: .topTrailing) {
                     if state.unseen > 0, state.note == nil {
-                        Circle().fill(look.accent).frame(width: 9, height: 9).offset(x: -6, y: 6)
+                        Circle().fill(look.accent).frame(width: 10, height: 10).offset(x: -2, y: 2)
                     }
                 }
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .padding(.bottom, 4)
-        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-        .accessibilityLabel(label.map { "Jump to latest, \($0)" } ?? "Jump to latest")
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("jumpToLatest")
     }
 }

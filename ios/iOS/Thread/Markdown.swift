@@ -7,15 +7,39 @@ import SwiftUI
 /// `::design{…}` and `::recording{…}` lines cards that preview and open the item,
 /// and `::inline-vis{…}` lines show the file they name; other directives, such as `::reactions{…}`,
 /// are left out; see `Directive`.
+///
+/// Drawn in runs (`MarkdownSegment`): while its message is selected
+/// (`messageTextSelection`), each run of text is a `SelectableTextRun`;
+/// everything else, and the view structure, stays the same.
 struct MarkdownText: View {
     let source: String
+    @Environment(\.messageTextSelection) private var selection
 
     init(_ source: String) {
         self.source = source
     }
 
     var body: some View {
-        let blocks = MarkdownBlock.parse(source)
+        let segments = MarkdownSegment.split(MarkdownBlock.parse(source))
+        let firstText = segments.firstIndex(where: \.isText)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                switch segment {
+                case .text(let blocks):
+                    if let selection {
+                        SelectableTextRun(blocks: blocks, selection: selection, first: index == firstText)
+                    } else {
+                        textRun(blocks)
+                    }
+                case .block(let block):
+                    // A quote's own text isn't part of the message's selection.
+                    view(for: block).environment(\.messageTextSelection, nil)
+                }
+            }
+        }
+    }
+
+    private func textRun(_ blocks: [MarkdownBlock]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
