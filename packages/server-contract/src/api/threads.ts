@@ -887,6 +887,7 @@ export type ThreadChildSummaryResponse = z.infer<
 
 export const deleteThreadRequestSchema = z.object({
   childThreadsConfirmed: z.boolean(),
+  permanent: z.boolean().optional(),
 });
 export type DeleteThreadRequest = z.infer<typeof deleteThreadRequestSchema>;
 
