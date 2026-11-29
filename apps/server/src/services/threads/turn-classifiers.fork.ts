@@ -7,6 +7,7 @@ import type {
 import { requestPluginApproval } from "../fork-approvals/index.js";
 import { registerSkillsRegistryPolicy } from "../skills/registry-policy.fork.js";
 import { registerBeforeThreadDelete } from "./thread-delete-hooks.fork.js";
+import { registerRecoverableThreadDelete } from "./thread-recently-deleted.fork.js";
 import { registerTurnContextProvider } from "./turn-context.fork.js";
 import { registerAutoRouter } from "./auto-router.fork.js";
 import { completeTextForPlugin } from "../ai/plugin-text-completion.fork.js";
@@ -72,6 +73,21 @@ export function forkPluginHooks(args: {
       }
       args.disposeHooks.push(
         registerBeforeThreadDelete(args.pluginId, handler),
+      );
+    },
+    experimental_recoverableThreadDelete(provider) {
+      args.assertLive();
+      if (
+        typeof provider?.plan !== "function" ||
+        typeof provider.delete !== "function" ||
+        typeof provider.restore !== "function"
+      ) {
+        throw new Error(
+          "experimental_recoverableThreadDelete expects { plan, delete, restore }",
+        );
+      }
+      args.disposeHooks.push(
+        registerRecoverableThreadDelete(args.pluginId, provider),
       );
     },
     experimental_threadForkPoint(threadId) {
