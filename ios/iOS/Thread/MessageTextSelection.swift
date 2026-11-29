@@ -47,7 +47,8 @@ final class MessageTextSelection {
     private var views: [Weak] = []
     private var claimed = false
     private(set) var ended = false
-    private var observer: NSObjectProtocol?
+    /// Removed in `finish()`, or here at the end if it never ran.
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
 
     init(rowId: String, start: CGPoint?, actions: Actions, end: @escaping (MessageTextSelection) -> Void) {
         self.rowId = rowId
@@ -65,6 +66,10 @@ final class MessageTextSelection {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             if self?.claimed == false { self?.finish() }
         }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     private struct Weak { weak var view: MessageTextView? }
@@ -94,6 +99,7 @@ final class MessageTextSelection {
         guard !ended else { return }
         ended = true
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
         if Self.active === self { Self.active = nil }
         for box in views { box.view?.endSelection() }
         end(self)
@@ -338,7 +344,7 @@ private struct SelectableTextView: UIViewRepresentable {
 
     /// As wide as its text, up to the width offered: a short message's bubble stays short.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: MessageTextView, context: Context) -> CGSize? {
-        let limit = proposal.width ?? .greatestFiniteMagnitude
+        let limit = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? .greatestFiniteMagnitude
         let used = text.boundingRect(with: CGSize(width: limit, height: .greatestFiniteMagnitude),
                                      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         let width = min(limit, ceil(used.width) + 1)
@@ -358,7 +364,10 @@ private struct SelectableTextView: UIViewRepresentable {
         init(_ parent: SelectableTextView) { self.parent = parent }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard let view = textView as? MessageTextView, view.started, textView.selectedRange.length == 0 else { return }
+            guard let view = textView as? MessageTextView else { return }
+            // A run the selection moved to (not the one it started in) counts as started too.
+            if textView.selectedRange.length > 0 { view.started = true }
+            guard view.started, textView.selectedRange.length == 0 else { return }
             parent.selection.runDeselected()
         }
 
@@ -403,7 +412,8 @@ private struct SelectableTextView: UIViewRepresentable {
 /// selection, as a tap off a selection in Safari does.
 final class MessageTextView: UITextView {
     weak var selection: MessageTextSelection?
-    private(set) var started = false
+    /// Something was selected in it: clearing it now ends the selection.
+    var started = false
     private var pendingStart: CGPoint??
     private let outsideTap = OutsideTap()
     private lazy var startMenu = UIEditMenuInteraction(delegate: self)
@@ -453,8 +463,11 @@ final class MessageTextView: UITextView {
         super.willMove(toWindow: newWindow)
         guard newWindow == nil else { return }
         outsideTap.view?.removeGestureRecognizer(outsideTap)
+        startMenu.dismissMenu()
         // Off screen (scrolled away, the cell reused): nothing left selected.
-        selection?.finish()
+        // On the next turn: this runs inside the collection view's layout,
+        // where the message's state can't change.
+        DispatchQueue.main.async { [weak selection] in selection?.finish() }
     }
 
     private func select(at point: CGPoint?) {
