@@ -10,7 +10,7 @@ struct ThreadTranscriptActions {
     var draftReply: (String) -> Void
     var sendReply: (String) -> Void
     var quote: (String) -> Void
-    var select: (String) -> Void
+    var reactToExcerpt: (_ reaction: String, _ excerpt: String) -> Void
     var edit: (String) -> Void
     var saveFiles: ((Int?) -> Void)?
     var openThread: (String) -> Void
@@ -157,7 +157,7 @@ struct ThreadTranscriptRowView: View {
                     case .message(let row):
                         MessageBubble(
                             row: row, projectId: actions.projectId, react: actions.draftReply,
-                            reactionItems: actions.reactionItems, quote: actions.quote, select: actions.select,
+                            reactionItems: actions.reactionItems, quote: actions.quote, reactToExcerpt: actions.reactToExcerpt,
                             edit: state.editable ? actions.edit : nil,
                             saveFiles: actions.saveFiles, thread: state.sideThread, replier: actions.replier,
                             replyInThread: actions.messageThread.flatMap { open in ConversationReplies.canThread(row) ? { open(row) } : nil },

@@ -7,18 +7,34 @@ import SwiftUI
 /// `::design{…}` and `::recording{…}` lines cards that preview and open the item,
 /// and `::inline-vis{…}` lines show the file they name; other directives, such as `::reactions{…}`,
 /// are left out; see `Directive`.
+///
+/// While its message is selected (`messageTextSelection`), its text draws
+/// as `SelectableMarkdown`.
 struct MarkdownText: View {
-    let source: String
+    private let source: String?
+    private let parsed: [MarkdownBlock]
+    @Environment(\.messageTextSelection) private var selection
 
     init(_ source: String) {
         self.source = source
+        parsed = []
+    }
+
+    /// Blocks already parsed: a card of a selected message.
+    init(blocks: [MarkdownBlock]) {
+        source = nil
+        parsed = blocks
     }
 
     var body: some View {
-        let blocks = MarkdownBlock.parse(source)
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                view(for: block)
+        let blocks = source.map(MarkdownBlock.parse) ?? parsed
+        if let selection {
+            SelectableMarkdown(blocks: blocks, selection: selection)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                    view(for: block)
+                }
             }
         }
     }

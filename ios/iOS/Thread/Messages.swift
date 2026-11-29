@@ -7,7 +7,8 @@ struct MessageBubble: View {
     var react: (String) -> Void = { _ in }
     var reactionItems: [String] = ReactionSettings.defaults.items
     var quote: (String) -> Void = { _ in }
-    var select: (String) -> Void = { _ in }
+    /// A reaction drafted with selected text quoted.
+    var reactToExcerpt: (_ reaction: String, _ excerpt: String) -> Void = { _, _ in }
     /// Only on the newest message the user sent.
     var edit: ((String) -> Void)?
     /// Saves the files this reply produced to Studio; nil without the artifacts plugin.
@@ -21,6 +22,8 @@ struct MessageBubble: View {
     /// The strand its turn is in, on the turn's last reply: a small tag in its footer.
     var strand: String? = nil
     @EnvironmentObject private var app: AppModel
+    /// Its text selected in place (`MessageTextSelection`).
+    @State private var selection: MessageTextSelection?
 
     private var text: String { row.text ?? "" }
 
@@ -34,7 +37,7 @@ struct MessageBubble: View {
                         .padding(.vertical, 8)
                         .background(Color.accentColor.opacity(0.18), in: .rect(cornerRadius: 18))
                         .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
-                        .contextMenu { menu }
+                        .modifier(MessageTextSelecting(selection: activeSelection, start: { startSelecting(at: $0) }) { menu })
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -47,7 +50,7 @@ struct MessageBubble: View {
                 MarkdownText(text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
-                    .contextMenu { menu }
+                    .modifier(MessageTextSelecting(selection: activeSelection, start: { startSelecting(at: $0) }) { menu })
                 let lastDirective = Directive.last(in: text)
                 let reactions = Directive.reactions(from: lastDirective)
                 if !reactions.isEmpty {
@@ -65,7 +68,21 @@ struct MessageBubble: View {
         }
     }
 
-    /// The text without directive lines, for copying and quoting.
+    /// Only this row's: a reused cell keeps no other message's selection.
+    private var activeSelection: MessageTextSelection? {
+        selection?.rowId == row.id ? selection : nil
+    }
+
+    /// Selects the text in place: the word at `point`, or all of it.
+    private func startSelecting(at point: CGPoint?) {
+        let actions = MessageTextSelection.Actions(
+            markdown: plainText, quote: quote, reactionItems: row.isUser ? [] : reactionItems, react: reactToExcerpt)
+        selection = MessageTextSelection(rowId: row.id, start: point, actions: actions) { [selection = $selection] ended in
+            if selection.wrappedValue === ended { selection.wrappedValue = nil }
+        }
+    }
+
+    /// The text without directive lines, for quoting and Copy as Markdown.
     private var plainText: String {
         text.components(separatedBy: "\n")
             .filter { Directive(line: $0.trimmingCharacters(in: .whitespaces)) == nil }
@@ -80,8 +97,9 @@ struct MessageBubble: View {
                 Text(Self.sentLabel(createdAt))
             }
         }
-        Button { UIPasteboard.general.string = plainText } label: { Label("Copy", systemImage: "doc.on.doc") }
-        Button { select(plainText) } label: { Label("Select Text", systemImage: "selection.pin.in.out") }
+        Button { UIPasteboard.general.string = MarkdownAttributed.plainText(plainText) } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button { UIPasteboard.general.string = plainText } label: { Label("Copy as Markdown", systemImage: "text.document") }
+        Button { startSelecting(at: nil) } label: { Label("Select Text", systemImage: "selection.pin.in.out") }
         Button { quote(plainText) } label: { Label("Quote", systemImage: "text.quote") }
         if let edit {
             Button { edit(plainText) } label: { Label("Edit", systemImage: "pencil") }

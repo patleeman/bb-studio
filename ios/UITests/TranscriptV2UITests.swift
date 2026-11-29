@@ -90,7 +90,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
     }
 
     /// A reply's and your message's menus, on the new transcript's cells:
-    /// Copy, Quote, Select Text, Reply in Thread (the Bot's side threads)
+    /// Copy, Quote, Select Text (in place), Reply in Thread (the Bot's side threads)
     /// and Edit on your last message.
     func testRowActions() {
         open()
@@ -114,8 +114,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         command("draft?0")
 
         menu(on: reply, "Select Text", "actions: select text")
-        let done = app.navigationBars["Select Text"].buttons["Done"]
-        if done.waitForExistence(timeout: 10) { done.tap(); _ = done.waitForNonExistence(timeout: 5) } else { failures.append("actions: Select Text didn't open") }
+        expectSelectsInPlace("actions")
 
         let replyInThread = app.buttons.matching(NSPredicate(format: "label ==[c] 'Reply in thread'")).firstMatch
         for _ in 0..<2 where !replyInThread.exists {
@@ -321,8 +320,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         command("dismiss")
         command("draft?0")
         menu(on: answer, "Select Text", "menus: select text")
-        let done = app.navigationBars["Select Text"].buttons["Done"]
-        if done.waitForExistence(timeout: 10) { done.tap(); _ = done.waitForNonExistence(timeout: 5) } else { failures.append("menus: Select Text didn't open") }
+        expectSelectsInPlace("menus")
         menu(on: mine, "Edit", "menus: edit")
         if !app.staticTexts["Editing your last message"].waitForExistence(timeout: 5) { failures.append("menus: no editing card") }
         app.buttons["Cancel"].firstMatch.tap()
@@ -398,6 +396,15 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         let added = matching.allElementsBoundByIndex.last { !beforeFrames.contains("\($0.frame)") && window.contains($0.frame) }
         if opened { (added ?? matching.element(boundBy: matching.count - 1)).tap() } else { failures.append("\(step): no \(item) in the menu") }
         Thread.sleep(forTimeInterval: 0.8)
+    }
+
+    /// Select Text selects the message in place (no sheet); ending editing ends it.
+    private func expectSelectsInPlace(_ step: String) {
+        let selectable = app.textViews["messageSelectableText"]
+        if !selectable.waitForExistence(timeout: 5) { failures.append("\(step): Select Text didn't select in place") }
+        if app.navigationBars["Select Text"].exists { failures.append("\(step): a Select Text sheet opened") }
+        command("dismiss")
+        if !selectable.waitForNonExistence(timeout: 5) { failures.append("\(step): the selection didn't end") }
     }
 
     /// What the app last copied (`qa-duo/pasteboard`).
