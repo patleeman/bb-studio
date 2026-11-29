@@ -299,4 +299,64 @@ describe("recoverable thread delete", () => {
       });
     });
   });
+
+  it("never deletes for good a delete that promised Recently deleted (permanent: false)", async () => {
+    await withTestHarness(async (harness) => {
+      const thread = seedIdleThread(harness);
+
+      // Studio unloaded between the confirm and the delete.
+      const none = await requestDelete(harness, thread.id, {
+        childThreadsConfirmed: false,
+        permanent: false,
+      });
+      expect(none.status).toBe(409);
+      expect(await none.json()).toMatchObject({
+        code: "recoverable_delete_failed",
+      });
+      expect(getThread(harness.db, thread.id)?.deletedAt).toBeNull();
+
+      // A provider that doesn't keep it: also refused.
+      provide(keeper({ delete: () => null }));
+      const notKept = await requestDelete(harness, thread.id, {
+        childThreadsConfirmed: false,
+        permanent: false,
+      });
+      expect(notKept.status).toBe(409);
+      expect(getThread(harness.db, thread.id)?.deletedAt).toBeNull();
+    });
+  });
+
+  it("refuses an answer that isn't a kept delete, deleting nothing", async () => {
+    await withTestHarness(async (harness) => {
+      const thread = seedIdleThread(harness);
+      provide(keeper({ delete: () => ({ keepDays: "30" }) as never }));
+      const response = await requestDelete(harness, thread.id);
+      expect(response.status).toBe(409);
+      expect(getThread(harness.db, thread.id)?.deletedAt).toBeNull();
+    });
+  });
+
+  it("plans only real day counts", async () => {
+    await withTestHarness(async (harness) => {
+      const a = seedIdleThread(harness);
+      provide(
+        keeper({
+          plan: ({ threadIds }) =>
+            threadIds.map((threadId) => ({ threadId, keepDays: Number.NaN })),
+        }),
+      );
+      const planned = await post(harness, "/fork/threads/delete-plan", {
+        threadIds: [a.id],
+      });
+      expect(await planned.json()).toEqual({
+        threads: [{ threadId: a.id, keepDays: null }],
+      });
+    });
+  });
+
+  it("lets only BB Studio's plugin keep deleted threads", () => {
+    expect(() =>
+      registerRecoverableThreadDelete("someone-else", keeper()),
+    ).toThrow(/BB Studio's/);
+  });
 });
