@@ -447,3 +447,19 @@ it("registers as BB's keeper where the host asks, and plans what a delete keeps"
   // A host without the hook: nothing registers.
   expect(registerTrashKeeper({ events: { on: () => {} }, sdk: {} } as never, x.trash.trash as BotTrash)).toBe(false);
 });
+
+it("a desktop delete of a thread whose old delete is stale (unarchived while Studio was down) deletes it softly again", async () => {
+  const x = await setup();
+  addLoose(x);
+  const first = await x.trash.trash.keep("loose", APP);
+  // No events reach Studio: it wasn't running.
+  x.setArchived("loose", null);
+  x.setArchived("loose-kid", null);
+  x.tick(DAY);
+  const again = await x.trash.trash.keep("loose", APP);
+  expect(again!.purgeAt).toBe(first!.purgeAt + DAY);
+  expect(x.threads.get("loose")!.archivedAt).toBeTruthy();
+  expect(x.threads.get("loose-kid")!.archivedAt).toBeTruthy();
+  expect(x.archiveAll).toHaveBeenCalledTimes(2);
+  expect(x.trash.rpc.bot_deleted_all().threads).toHaveLength(1);
+});

@@ -172,8 +172,16 @@ export class BotTrash {
    * now (working, being finished): BB then deletes nothing.
    */
   async keep(threadId: string, source: KeepSource): Promise<{ keepDays: number; purgeAt: number } | null> {
+    if (source.kind === "plugin") return null;
     const existing = this.row(threadId);
-    if (existing) return { keepDays: TRASH_KEEP_DAYS, purgeAt: existing.purge_at };
+    if (existing) {
+      // Still the delete's own archive: it is already kept. Else (unarchived or archived again while Studio was down) the old delete is off.
+      const thread = await this.bbThread(threadId);
+      if (thread === null) throw new Error("BB didn't answer.");
+      if (thread === "gone") { this.drop(existing, "BB deleted it"); return null; }
+      if (thread.archivedAt && thread.archivedAt === existing.bb_archived_at) return { keepDays: TRASH_KEEP_DAYS, purgeAt: existing.purge_at };
+      this.drop(existing, thread.archivedAt ? "archived again since the delete" : "unarchived in BB");
+    }
     if (!(await this.keeps(threadId, source))) return null;
     const rec = this.deps.threads.get(threadId);
     const deleted = rec?.kind === "conversation"
