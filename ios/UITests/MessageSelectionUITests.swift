@@ -70,6 +70,75 @@ final class MessageSelectionUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.descendants(matching: .any)["archive-page"].waitForExistence(timeout: 15), "the link opened its page")
     }
 
+    /// Each way out of a selection: a drag of the transcript, a message
+    /// arriving at the end. A double tap inside the selected message keeps
+    /// it, and the message's menu stays away while selecting.
+    func testSelectionExits() {
+        open()
+        let message = say(Self.reply, find: "Selection check")
+        // On the screen, not the element: selected, the text is a text view instead.
+        let frame = message.frame
+        let word = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.minX + frame.width * 0.45, dy: frame.midY))
+        word.doubleTap()
+        XCTAssertTrue(selectable.waitForExistence(timeout: 5), "selected")
+        shot("exits-selected")
+        // Another word of the same message: the selection moves, it doesn't end
+        // (the transcript's tap to close the keyboard leaves it alone).
+        let other = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.minX + frame.width * 0.75, dy: frame.midY))
+        other.doubleTap()
+        Thread.sleep(forTimeInterval: 1)
+        shot("exits-other-word")
+        XCTAssertTrue(selectable.exists, "a double tap inside the selected message keeps it")
+        word.press(forDuration: 1)
+        XCTAssertFalse(app.buttons["Quote"].waitForExistence(timeout: 2), "no message menu while selecting")
+
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 160)))
+        XCTAssertTrue(selectable.waitForNonExistence(timeout: 5), "a drag ends it")
+
+        command("bottom")
+        let again = say("Exit check: one **more** line.", find: "Exit check")
+        again.doubleTap()
+        if !selectable.waitForExistence(timeout: 5) { shot("exits-again") }
+        XCTAssertTrue(selectable.exists, "selected again")
+        command("say?" + "Arrived%20later.")
+        if !selectable.waitForNonExistence(timeout: 5) { shot("exits-arrived") }
+        XCTAssertFalse(selectable.exists, "a message arriving at the end ends it")
+    }
+
+    /// Selecting a long message that was expanded keeps it expanded, and
+    /// neither selecting nor deselecting moves it.
+    func testALongExpandedMessageStaysPut() {
+        open()
+        let long = (1...24).map { "Long line \($0) of the message." }.joined(separator: "\n\n")
+        command("stream?" + long.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+        let more = app.buttons["Show more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "the long message is clamped")
+        Thread.sleep(forTimeInterval: 4)  // the demo's reply streams in after it
+        command("bottom")
+        // Above the reply: bring the button on screen, then expand.
+        for _ in 0..<4 where !more.isHittable { app.swipeDown(velocity: .slow) }
+        more.tap()
+        let less = app.buttons["Show less"].firstMatch
+        XCTAssertTrue(less.waitForExistence(timeout: 5), "expanded")
+        Thread.sleep(forTimeInterval: 1)
+        let line = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Long line'")).allElementsBoundByIndex
+            .last { $0.isHittable && $0.frame.maxY < less.frame.minY }
+        guard let line else { return XCTFail("no line of the message on screen") }
+        let before = less.frame
+        line.doubleTap()
+        XCTAssertTrue(selectable.waitForExistence(timeout: 5), "selected")
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(less.exists, "still expanded while selected")
+        XCTAssertEqual(less.frame.minY, before.minY, accuracy: 2, "selecting doesn't move it")
+        shot("long-selected")
+        command("dismiss")
+        XCTAssertTrue(selectable.waitForNonExistence(timeout: 5), "deselected")
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(less.exists, "still expanded after")
+        XCTAssertEqual(less.frame.minY, before.minY, accuracy: 2, "deselecting doesn't move it")
+    }
+
     // MARK: Helpers
 
     private func open() {

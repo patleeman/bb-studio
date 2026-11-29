@@ -37,7 +37,7 @@ struct MessageBubble: View {
                         .padding(.vertical, 8)
                         .background(Color.accentColor.opacity(0.18), in: .rect(cornerRadius: 18))
                         .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
-                        .modifier(MessageTextSelecting(selection: activeSelection, start: { startSelecting(at: $0) }) { menu })
+                        .modifier(MessageTextSelecting(selection: activeSelection, text: text, start: { startSelecting(at: $0) }) { menu })
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -50,7 +50,7 @@ struct MessageBubble: View {
                 MarkdownText(text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
-                    .modifier(MessageTextSelecting(selection: activeSelection, start: { startSelecting(at: $0) }) { menu })
+                    .modifier(MessageTextSelecting(selection: activeSelection, text: text, start: { startSelecting(at: $0) }) { menu })
                 let lastDirective = Directive.last(in: text)
                 let reactions = Directive.reactions(from: lastDirective)
                 if !reactions.isEmpty {

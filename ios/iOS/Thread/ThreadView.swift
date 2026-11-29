@@ -1648,6 +1648,8 @@ extension ThreadView {
                 // Not while the window resizes, which reloads the keyboard mid-transition (crash 3).
                 dismissKeyboard: { window in
                     ResizeSettling.shared.afterSettling { [weak window] in
+                        // A message selected since the tap (a double tap): it holds no keyboard.
+                        guard !MessageTextSelection.isActive else { return }
                         Breadcrumbs.shared.focus("transcript-tap", "end-editing")
                         window?.endEditing(true)
                     }

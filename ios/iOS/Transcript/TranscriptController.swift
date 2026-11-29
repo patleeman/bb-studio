@@ -508,6 +508,10 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
 
     // MARK: Rows
 
+    /// Posted as the reader starts dragging, or as rows appended at the end
+    /// move the rows on screen: what's selected in a row ends then.
+    nonisolated static let rowsWillMove = Notification.Name("TranscriptController.rowsWillMove")
+
     /// The rows in order, and those whose content changed. Only an order
     /// change goes through a snapshot; a changed row (a streamed token)
     /// reconfigures its own cell if it's on screen, nothing else.
@@ -518,6 +522,8 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
             let unique = next.filter { seen.insert($0).inserted }
             if unique.count != next.count { log?("v2 dropped \(next.count - unique.count) duplicate ids") }
             let appended = Self.appendedCount(old: ids, new: unique)
+            // At the end, new rows (any but older ones paged in above) move the ones on screen.
+            if atEnd, !Self.prepended(old: ids, new: unique) { NotificationCenter.default.post(name: Self.rowsWillMove, object: self) }
             // Older rows going in above: what the reader sees stays put, in
             // the update itself. UIKit asks `targetOffset` once the new rows
             // have frames and before any cell lays out, so none lays out at
@@ -936,6 +942,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
     /// A touch that moves the view: no longer at the end, at once, before
     /// anything lays out.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        NotificationCenter.default.post(name: Self.rowsWillMove, object: self)
         spotHold = nil
         stopAnimation()
         readerMoved = true
@@ -1066,13 +1073,14 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
         !Self.landsOnTextInput(touch, below: collectionView)
     }
 
-    /// The touch is on an editable text field or view, or inside one,
-    /// short of `container`.
+    /// The touch is on an editable text field or view, or inside one, or on
+    /// a read-only text view holding a selection (a message's, selected in
+    /// place: the tap adjusts it), short of `container`.
     static func landsOnTextInput(_ touch: UITouch, below container: UIView?) -> Bool {
         var view = touch.view
         while let current = view, current !== container {
             if current is UITextField { return true }
-            if let text = current as? UITextView, text.isEditable { return true }
+            if let text = current as? UITextView, text.isEditable || text.isFirstResponder { return true }
             view = current.superview
         }
         return false
