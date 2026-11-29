@@ -4,6 +4,7 @@ import {
 } from "@bb/config/app-surface";
 import { cliFetch } from "../../client.js";
 import { resolveContextThreadId } from "../../context-env.js";
+import { STUDIO_CLI_NAME } from "../../studio-cli-env.fork.js";
 
 // `bb thread delete` with Recently deleted (server:
 // services/threads/thread-recently-deleted.fork.ts). The prompt says what the
@@ -56,12 +57,12 @@ export function deletedLine(
   kept: { keepDays: number } | undefined,
 ): string {
   return kept
-    ? `Thread ${threadId} moved to Recently deleted for ${kept.keepDays} days (bb thread delete ${threadId} --permanent deletes it for good)`
+    ? `Thread ${threadId} moved to Recently deleted for ${kept.keepDays} days (${STUDIO_CLI_NAME} thread delete ${threadId} --permanent deletes it for good)`
     : `Thread ${threadId} deleted`;
 }
 
 export function softDeleteFailedHint(threadId: string): string {
-  return `Run bb thread delete ${threadId} --permanent to delete it for good.`;
+  return `Run ${STUDIO_CLI_NAME} thread delete ${threadId} --permanent to delete it for good.`;
 }
 
 /** The delete's error, with the way to delete for good when keeping it failed. */
@@ -74,4 +75,17 @@ export function deleteFailure(threadId: string, error: unknown): unknown {
     return error;
   error.message = `${error.message}. ${softDeleteFailedHint(threadId)}`;
   return error;
+}
+
+/**
+ * The delete's `permanent`: true with --permanent; false when the prompt
+ * promised Recently deleted (the server then never deletes it for good
+ * instead); absent otherwise (--yes, or nothing keeps deleted threads).
+ */
+export function deletePermanentFlag(
+  permanent: boolean,
+  promisedKeepDays: number | null,
+): { permanent?: boolean } {
+  if (permanent) return { permanent: true };
+  return promisedKeepDays === null ? {} : { permanent: false };
 }

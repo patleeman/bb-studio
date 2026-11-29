@@ -1,4 +1,4 @@
-import { readForkDeleteKeep, settleForkDeletes } from "./thread-recently-deleted.fork";
+import { forkDeleteFlag, readForkDeleteKeep, settleForkDeletes } from "./thread-recently-deleted.fork";
 import {
   createContext,
   useCallback,
@@ -369,10 +369,10 @@ export function ThreadActionsProvider({
     async (request: DeleteDialogRequest) => {
       const results = await Promise.allSettled(
         request.roots.map((root) =>
-          deleteMutateAsync({ id: root.id, childThreadsConfirmed: true, ...(request.permanentBecause !== undefined ? { permanent: true } : {}) }),
+          deleteMutateAsync({ id: root.id, childThreadsConfirmed: true, ...forkDeleteFlag(request) }),
         ),
       );
-      const fallback = settleForkDeletes(request.roots, results);
+      const fallback = settleForkDeletes(request.roots, results, queryClient);
       const removedThreadIds = request.roots.flatMap((root, index) =>
         results[index]?.status === "fulfilled"
           ? [root.id, ...(request.cascadeThreadIdsByRootId.get(root.id) ?? [])]
@@ -403,6 +403,7 @@ export function ThreadActionsProvider({
       deleteMutateAsync,
       deleteSettlements,
       openDeleteDialog,
+      queryClient,
       navigate,
       syncNavigationAfterClose,
     ],
