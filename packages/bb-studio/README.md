@@ -525,8 +525,23 @@ answer it skips, and each decision is logged. Main, a Bot's own threads, a
 working conversation and one being archived can't be deleted. The phone
 uses BB's own delete, for good, only when Studio has no
 `bot_delete_preview` (a 404); Studio not running is an error, never a
-permanent delete. BB's own Delete (the desktop's menus) is still
-immediate.
+permanent delete.
+
+On BB Studio's desktop and with `bbs thread delete`, BB asks Studio before
+each delete that isn't `permanent` (the fork's
+`experimental_recoverableThreadDelete`), and Studio makes it the same soft
+delete. It keeps every thread a person sees: a Bot's conversation, a worker
+or side thread deleted on its own, and a thread of no Bot (`bot_id` NULL);
+what goes with it comes back with it. Main, hidden threads and a plugin's
+own deletes (Studio's clean-ups, retention) go to BB's delete as before. A
+working thread, or one being archived, is refused: BB deletes nothing and the
+desktop asks again to delete permanently. The confirm says it moves to
+Recently deleted for 30 days, and a toast offers Undo. The Conversations page
+lists Recently deleted under All and Archived (`bot_deleted_all`) with
+Restore and **Delete permanently** (`bot_delete_now`: now, with the purge's
+checks). The purge and Delete permanently send `permanent`; on a desktop
+without the hook, or with Studio not running, BB's Delete is for good, as
+before.
 
 ### The Bot sidebar
 

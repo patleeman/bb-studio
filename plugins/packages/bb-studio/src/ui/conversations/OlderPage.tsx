@@ -12,7 +12,9 @@
 // adds the conversations whose summary or messages have every word, each
 // with the matching line in place of its summary. A failure older than 7
 // days is grey, not red: it is history (UX review 3, item 16). A row opens
-// its thread as a tab in the workbench beside the page.
+// its thread as a tab in the workbench beside the page. Under All and
+// Archived, Recently deleted (./RecentlyDeleted.tsx) with Restore and Delete
+// permanently.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Icon } from "../../kit/app/index";
 import { Button } from "../../kit/ui/button";
@@ -22,6 +24,7 @@ import { BotPageEmpty, BotPageGroup, BotPageLayout, BotPageRow, BotPageToolbar, 
 import { useCall, useLive } from "../live";
 import { shortDate } from "./finish";
 import { shortAge, staleFailure } from "./model";
+import { RecentlyDeleted } from "./RecentlyDeleted";
 export { OLDER_SUBPATH, olderBotFromPath, olderPath } from "./model";
 
 export type ConversationsFilter = "all" | "active" | "archived" | "workers" | "failed";
@@ -143,6 +146,7 @@ export default function OlderPage({ botId }: { botId: string | null }) {
         : { title: "No conversations yet" })} /> : null}
       {active.length ? <BotPageGroup title={filter === "failed" ? "Failed conversations" : "Active"} count={active.length}>{active.map(conversationRow)}</BotPageGroup> : null}
       {archived.length ? <BotPageGroup title={filter === "failed" ? "Failed, archived" : "Archived"} count={archived.length}>{archived.map(conversationRow)}</BotPageGroup> : null}
+      {filter === "all" || filter === "archived" ? <RecentlyDeleted botId={bot?.id ?? botId} words={words} onChanged={live.refresh} /> : null}
       {workers.length ? (
         <BotPageGroup title={filter === "failed" ? "Failed workers" : "Workers"} count={workers.length}>
           {workers.map((row) => {

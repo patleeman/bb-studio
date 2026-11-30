@@ -1274,4 +1274,20 @@ export const MIGRATIONS: string[] = [
        workers INTEGER NOT NULL,
        bb_archived_at INTEGER
      );`,
+  // Recently deleted on the desktop too: any thread BB deletes through Studio's keeper, so a row may have no Bot.
+  `CREATE TABLE bot_deleted_next (
+       thread_id TEXT PRIMARY KEY,
+       bot_id TEXT,
+       title TEXT NOT NULL,
+       deleted_at INTEGER NOT NULL,
+       purge_at INTEGER NOT NULL,
+       was_archived INTEGER NOT NULL,
+       archived_ids TEXT NOT NULL,
+       workers INTEGER NOT NULL,
+       bb_archived_at INTEGER
+     );
+   INSERT INTO bot_deleted_next (thread_id, bot_id, title, deleted_at, purge_at, was_archived, archived_ids, workers, bb_archived_at)
+     SELECT thread_id, bot_id, title, deleted_at, purge_at, was_archived, archived_ids, workers, bb_archived_at FROM bot_deleted;
+   DROP TABLE bot_deleted;
+   ALTER TABLE bot_deleted_next RENAME TO bot_deleted;`,
 ];

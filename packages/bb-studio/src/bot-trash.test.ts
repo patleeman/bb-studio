@@ -2,7 +2,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { registerBotFinish } from "./bot-finish";
 import { BotThreads, type Signals, type ThreadFacts } from "./bot-threads";
-import { archivedByTrash, hiddenByTrash, registerBotTrash, TRASH_KEEP_DAYS } from "./bot-trash";
+import { archivedByTrash, hiddenByTrash, registerBotTrash, registerTrashKeeper, TRASH_KEEP_DAYS, type BotTrash } from "./bot-trash";
 import { MIGRATIONS } from "./migrations";
 
 const dispose: (() => Promise<void>)[] = [];
@@ -239,7 +239,7 @@ it("the purge deletes in BB with its child threads after 30 days, not before, an
   expect(x.remove).not.toHaveBeenCalled();
   x.tick(DAY);
   expect(await x.trash.trash.purge()).toBe(1);
-  expect(x.remove).toHaveBeenCalledWith({ threadId: "prep", childThreadsConfirmed: true });
+  expect(x.remove).toHaveBeenCalledWith({ threadId: "prep", childThreadsConfirmed: true, permanent: true });
   expect(await x.listed()).toEqual([]);
   expect(x.logs.some((line) => line.startsWith("Recently deleted: deleting prep (Launch prep) in BB for good"))).toBe(true);
 });
@@ -310,4 +310,187 @@ it("BB's delete of a conversation in Recently deleted takes it off the list and 
   await x.emit("thread.deleted", { thread: x.threads.get("prep") });
   expect(await x.listed()).toEqual([]);
   expect(x.changed).toHaveBeenCalledWith([{ botId: "dot", kinds: ["conversations", "workers"] }]);
+});
+
+// The desktop and the CLI: BB asks Studio before each delete (the fork's experimental_recoverableThreadDelete).
+const APP = { kind: "app" } as const;
+
+/** A thread of no Bot ("loose", "Scratch") with a worker below it, added after Studio's backfill. */
+function addLoose(x: Awaited<ReturnType<typeof setup>>) {
+  x.threads.set("loose", { id: "loose", title: "Scratch", createdAt: 10, status: "idle" });
+  x.threads.set("loose-kid", { id: "loose-kid", title: "Helper", createdAt: 11, parentThreadId: "loose", lifecycleOwnerThreadId: "loose", status: "idle" });
+}
+
+it("keeps a desktop delete of a thread of no Bot: archived with what's below it, listed, restored whole", async () => {
+  const x = await setup();
+  addLoose(x);
+  expect(x.store.get("loose")).toBeFalsy();
+  expect(await x.trash.trash.keep("loose", APP)).toEqual({ keepDays: 30, purgeAt: 1_000_000 + 30 * DAY });
+  expect(x.threads.get("loose")!.archivedAt).toBeTruthy();
+  expect(x.threads.get("loose-kid")!.archivedAt).toBeTruthy();
+  expect(x.remove).not.toHaveBeenCalled();
+  const all = x.trash.rpc.bot_deleted_all();
+  expect(all.threads).toEqual([{ threadId: "loose", botId: null, title: "Scratch", deletedAt: 1_000_000, purgeAt: 1_000_000 + 30 * DAY, workers: 1 }]);
+  // The phone's per-Bot list leaves it out.
+  expect(await x.listed()).toEqual([]);
+  // A second delete while it's kept answers the same.
+  expect(await x.trash.trash.keep("loose", APP)).toEqual({ keepDays: 30, purgeAt: 1_000_000 + 30 * DAY });
+  expect(x.archiveAll).toHaveBeenCalledTimes(1);
+
+  await x.trash.rpc.bot_restore({ threadId: "loose" });
+  expect(x.threads.get("loose")!.archivedAt).toBeFalsy();
+  expect(x.threads.get("loose-kid")!.archivedAt).toBeFalsy();
+  expect(x.trash.rpc.bot_deleted_all().threads).toEqual([]);
+});
+
+it("keeps a desktop delete of a Bot's conversation as the phone's delete, workers with it", async () => {
+  const x = await setup();
+  expect(await x.trash.trash.keep("prep", { kind: "cli" })).toEqual({ keepDays: 30, purgeAt: 1_000_000 + 30 * DAY });
+  expect(await x.listed()).toEqual(["prep"]);
+  expect(x.trash.rpc.bot_deleted_all().threads[0]).toMatchObject({ threadId: "prep", botId: "dot", workers: 2 });
+  for (const id of ["prep", "review", "note"]) expect(x.threads.get(id)!.archivedAt, id).toBeTruthy();
+  expect(hiddenByTrash(x.db)).toEqual(new Set(["prep", "review", "note"]));
+});
+
+it("leaves to BB's own delete: a plugin's deletes, Main, hidden threads, and a thread BB doesn't have", async () => {
+  const x = await setup();
+  addLoose(x);
+  expect(await x.trash.trash.keep("loose", { kind: "plugin", pluginId: "storage-retention" })).toBeNull();
+  expect(await x.trash.trash.keep("thr_main", APP)).toBeNull();
+  x.threads.set("quiet", { id: "quiet", title: "Internal", createdAt: 12, status: "idle", visibility: "hidden" });
+  expect(await x.trash.trash.keep("quiet", APP)).toBeNull();
+  expect(await x.trash.trash.keep("missing", APP)).toBeNull();
+  expect(x.archiveAll).not.toHaveBeenCalled();
+  expect(x.trash.rpc.bot_deleted_all().threads).toEqual([]);
+});
+
+it("refuses to keep a working thread or one being finished, archiving nothing (BB then deletes nothing)", async () => {
+  const x = await setup({ finishing: (threadId) => threadId === "trip" });
+  addLoose(x);
+  x.threads.set("loose", { ...x.threads.get("loose")!, status: "active" });
+  await expect(x.trash.trash.keep("loose", APP)).rejects.toThrow(/still working/);
+  await expect(x.trash.trash.keep("trip", APP)).rejects.toThrow(/being archived/);
+  expect(x.archiveAll).not.toHaveBeenCalled();
+  expect(x.trash.rpc.bot_deleted_all().threads).toEqual([]);
+});
+
+it("keeps a worker deleted on its own, in its Bot's list", async () => {
+  const x = await setup();
+  expect(await x.trash.trash.keep("review", APP)).not.toBeNull();
+  expect(x.trash.rpc.bot_deleted_all().threads).toMatchObject([{ threadId: "review", botId: "dot", title: "Reviewer", workers: 0 }]);
+  expect(x.threads.get("review")!.archivedAt).toBeTruthy();
+  expect(x.threads.get("note")!.archivedAt).toBeTruthy();
+  expect(x.threads.get("prep")!.archivedAt).toBeFalsy();
+  await x.trash.rpc.bot_restore({ threadId: "review" });
+  expect(x.threads.get("review")!.archivedAt).toBeFalsy();
+  expect(x.threads.get("note")!.archivedAt).toBeFalsy();
+});
+
+it("purges a desktop delete with the same checks, permanent: unarchived in BB, it is never deleted", async () => {
+  const x = await setup();
+  addLoose(x);
+  await x.trash.trash.keep("loose", APP);
+  await x.emit("thread.unarchived", { thread: { ...x.threads.get("loose")!, archivedAt: null } });
+  x.tick(31 * DAY);
+  expect(await x.trash.trash.purge()).toBe(0);
+  expect(x.remove).not.toHaveBeenCalled();
+
+  const y = await setup();
+  addLoose(y);
+  await y.trash.trash.keep("loose", APP);
+  y.tick(30 * DAY);
+  expect(await y.trash.trash.purge()).toBe(1);
+  expect(y.remove).toHaveBeenCalledWith({ threadId: "loose", childThreadsConfirmed: true, permanent: true });
+  expect(y.threads.has("loose-kid")).toBe(false);
+});
+
+it("Delete permanently deletes now, permanent, with the purge's checks", async () => {
+  const x = await setup();
+  addLoose(x);
+  await x.trash.trash.keep("loose", APP);
+  expect(await x.trash.rpc.bot_delete_now({ threadId: "loose" })).toEqual({ ok: true });
+  expect(x.remove).toHaveBeenCalledWith({ threadId: "loose", childThreadsConfirmed: true, permanent: true });
+  expect(x.trash.rpc.bot_deleted_all().threads).toEqual([]);
+  await expect(x.trash.rpc.bot_delete_now({ threadId: "loose" })).rejects.toThrow(/isn't in Recently deleted/);
+
+  // Archived again since the delete (Studio was down): it leaves the list, BB keeps it.
+  const y = await setup();
+  addLoose(y);
+  await y.trash.trash.keep("loose", APP);
+  y.setArchived("loose", null);
+  y.archiveAgain("loose");
+  expect(await y.trash.rpc.bot_delete_now({ threadId: "loose" })).toEqual({ ok: true });
+  expect(y.remove).not.toHaveBeenCalled();
+  expect(y.threads.has("loose")).toBe(true);
+});
+
+it("registers as BB's keeper where the host asks, and plans what a delete keeps", async () => {
+  const x = await setup();
+  addLoose(x);
+  let provider: unknown = null;
+  const hooks = { experimental_recoverableThreadDelete: (given: unknown) => { provider = given; } };
+  const bb = { events: { on: () => {} }, sdk: {}, experimental_hooks: hooks } as never;
+  expect(registerTrashKeeper(bb, x.trash.trash as BotTrash)).toBe(true);
+  const keeper = provider as unknown as {
+    plan(context: { threadIds: string[]; source: unknown }): Promise<{ threadId: string; keepDays: number | null }[]>;
+    delete(context: { threadId: string; source: unknown }): Promise<unknown>;
+    restore(context: { threadId: string }): Promise<boolean>;
+  };
+  expect(await keeper.plan({ threadIds: ["loose", "thr_main", "prep"], source: APP })).toEqual([
+    { threadId: "loose", keepDays: 30 }, { threadId: "thr_main", keepDays: null }, { threadId: "prep", keepDays: 30 },
+  ]);
+  expect(await keeper.plan({ threadIds: ["loose"], source: { kind: "plugin", pluginId: "x" } })).toEqual([{ threadId: "loose", keepDays: null }]);
+  expect(await keeper.restore({ threadId: "loose" })).toBe(false);
+  await keeper.delete({ threadId: "loose", source: APP });
+  expect(await keeper.restore({ threadId: "loose" })).toBe(true);
+  expect(x.threads.get("loose")!.archivedAt).toBeFalsy();
+  // A host without the hook: nothing registers.
+  expect(registerTrashKeeper({ events: { on: () => {} }, sdk: {} } as never, x.trash.trash as BotTrash)).toBe(false);
+});
+
+it("a desktop delete of a thread whose old delete is stale (unarchived while Studio was down) deletes it softly again", async () => {
+  const x = await setup();
+  addLoose(x);
+  const first = await x.trash.trash.keep("loose", APP);
+  // No events reach Studio: it wasn't running.
+  x.setArchived("loose", null);
+  x.setArchived("loose-kid", null);
+  x.tick(DAY);
+  const again = await x.trash.trash.keep("loose", APP);
+  expect(again!.purgeAt).toBe(first!.purgeAt + DAY);
+  expect(x.threads.get("loose")!.archivedAt).toBeTruthy();
+  expect(x.threads.get("loose-kid")!.archivedAt).toBeTruthy();
+  expect(x.archiveAll).toHaveBeenCalledTimes(2);
+  expect(x.trash.rpc.bot_deleted_all().threads).toHaveLength(1);
+});
+
+it("two desktop deletes at once wait for the same outcome: both fail when BB refuses the archive", async () => {
+  const x = await setup();
+  addLoose(x);
+  x.archiveAll.mockRejectedValueOnce(new Error("BB is busy"));
+  const [a, b] = await Promise.allSettled([x.trash.trash.keep("loose", APP), x.trash.trash.keep("loose", APP)]);
+  expect(a.status).toBe("rejected");
+  expect(b.status).toBe("rejected");
+  expect(x.archiveAll).toHaveBeenCalledTimes(1);
+  expect(x.trash.rpc.bot_deleted_all().threads).toEqual([]);
+  // Then both succeed together.
+  const [c, d] = await Promise.all([x.trash.trash.keep("loose", APP), x.trash.trash.keep("loose", APP)]);
+  expect(c).toEqual(d);
+  expect(x.archiveAll).toHaveBeenCalledTimes(2);
+});
+
+it("the phone's delete of a conversation whose old delete is stale deletes it softly again", async () => {
+  const x = await setup();
+  await x.trash.rpc.bot_delete({ threadId: "trip" });
+  // Unarchived in BB while Studio was down.
+  x.setArchived("trip", null);
+  x.tick(DAY);
+  const { deleted } = await x.trash.rpc.bot_delete({ threadId: "trip" });
+  expect(deleted.deletedAt).toBe(1_000_000 + DAY);
+  expect(x.threads.get("trip")!.archivedAt).toBeTruthy();
+  expect(x.archiveAll).toHaveBeenCalledTimes(2);
+  // Restore brings it back open, as before either delete.
+  await x.trash.rpc.bot_restore({ threadId: "trip" });
+  expect(x.threads.get("trip")!.archivedAt).toBeFalsy();
+  expect(x.store.get("trip")!.archivedAt).toBeNull();
 });
