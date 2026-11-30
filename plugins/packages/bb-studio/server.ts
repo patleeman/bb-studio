@@ -1388,7 +1388,7 @@ export default async function plugin(bb: BbPluginApi) {
   triggers.every("bot-threads", 2 * 60_000, () => botThreads.reconcile());
   triggers.every("mirror-catch-up", 60_000, () => void botThreads.catchUp().catch((error) => { if (!disposed) bb.log.warn(`Mirrored threads catch-up: ${errorText(error)}`); }));
   triggers.every("bot-finish", 60_000, () => botFinish.finish.sweep());
-  // Recently deleted (src/bot-trash.ts): the phone's deletes, kept 30 days, then deleted in BB.
+  // Recently deleted (src/bot-trash.ts): deletes from the phone, the desktop and the CLI, kept 30 days, then deleted in BB.
   const botTrash = registerBotTrash(bb, {
     db, threads: botThreads.store, botOrCurrent: (botId) => botThreads.botOrCurrent(botId),
     isBotThread: (threadId) => bots.list().some((bot) => bots.chain(bot.id).includes(threadId)),

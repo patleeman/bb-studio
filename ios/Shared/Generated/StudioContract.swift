@@ -185,6 +185,8 @@ public enum Studio {
     public static let bot_delete = "bot_delete"
     public static let bot_restore = "bot_restore"
     public static let bot_deleted = "bot_deleted"
+    public static let bot_deleted_all = "bot_deleted_all"
+    public static let bot_delete_now = "bot_delete_now"
     public static let bot_finished = "bot_finished"
     public static let bot_library = "bot_library"
     public static let themes_list = "themes_list"
@@ -806,6 +808,10 @@ public enum Studio {
   public typealias BotRestore = BotRestoreOutput
 
   public typealias BotDeleted = BotDeletedOutput
+
+  public typealias BotDeletedAll = BotDeletedAllOutput
+
+  public typealias BotDeleteNow = BotDeleteNowOutput
 
   public typealias BotFinished = BotFinishedOutput
 
@@ -18586,6 +18592,56 @@ public enum Studio {
       self.botId = botId
       self.keepDays = keepDays
       self.conversations = conversations
+    }
+  }
+
+  public struct BotDeletedAllInput: Sendable, Hashable, Codable {
+
+
+    public init() {}
+  }
+
+  public struct BotDeletedAllOutputThreadsItem: Sendable, Hashable, Codable {
+    public var threadId: String?
+    public var botId: String?
+    public var title: String?
+    public var deletedAt: Double?
+    public var purgeAt: Double?
+    public var workers: Int?
+
+    public init(threadId: String? = nil, botId: String? = nil, title: String? = nil, deletedAt: Double? = nil, purgeAt: Double? = nil, workers: Int? = nil) {
+      self.threadId = threadId
+      self.botId = botId
+      self.title = title
+      self.deletedAt = deletedAt
+      self.purgeAt = purgeAt
+      self.workers = workers
+    }
+  }
+
+  public struct BotDeletedAllOutput: Sendable, Hashable, Codable {
+    public var keepDays: Int?
+    public var threads: [BotDeletedAllOutputThreadsItem]?
+
+    public init(keepDays: Int? = nil, threads: [BotDeletedAllOutputThreadsItem]? = nil) {
+      self.keepDays = keepDays
+      self.threads = threads
+    }
+  }
+
+  public struct BotDeleteNowInput: Sendable, Hashable, Codable {
+    public var threadId: String?
+
+    public init(threadId: String? = nil) {
+      self.threadId = threadId
+    }
+  }
+
+  public struct BotDeleteNowOutput: Sendable, Hashable, Codable {
+    public var ok: Bool?
+
+    public init(ok: Bool? = nil) {
+      self.ok = ok
     }
   }
 

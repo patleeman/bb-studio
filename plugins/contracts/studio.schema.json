@@ -25815,6 +25815,98 @@
         "additionalProperties": false
       }
     },
+    "bot_deleted_all": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {}
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "keepDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "threads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "threadId": {
+                  "type": "string"
+                },
+                "botId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "deletedAt": {
+                  "type": "number"
+                },
+                "purgeAt": {
+                  "type": "number"
+                },
+                "workers": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "threadId",
+                "botId",
+                "title",
+                "deletedAt",
+                "purgeAt",
+                "workers"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "keepDays",
+          "threads"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bot_delete_now": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      }
+    },
     "bot_finished": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
