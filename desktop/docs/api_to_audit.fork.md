@@ -406,6 +406,43 @@ Docs: `frontend-hooks-and-ui.md`.
 4. Through the plugin API, changing focus while a pane is maximized skips
    the scroll-position capture that `SplitThreadArea` does.
 
+## Keep deleted threads (`experimental_recoverableThreadDelete`)
+
+Only BB Studio's plugin (`studio`) may register the provider `{ plan,
+delete, restore }` on `bb.experimental_hooks`; any other plugin's call
+throws. The thread delete route asks `delete({ threadId, source })` before
+anything else (after the child-threads confirmation) unless the request has
+`permanent: true`; an answer `{ keepDays, purgeAt }` (checked: finite
+numbers) means the plugin kept the thread (Studio archives it into Recently
+deleted) and bb deletes and exports nothing. Null: bb deletes it for good,
+except with `permanent: false`, which a client sends after its confirm
+promised Recently deleted: then nothing keeping it is a 409, never a
+permanent delete. A plugin's own deletes (retention, clean-ups) never reach
+the provider. A throw, a malformed answer or no answer in 30 s refuses with
+409 `recoverable_delete_failed`; nothing is deleted, and callers must ask
+again before sending `permanent: true`.
+`POST /fork/threads/delete-plan` and `POST /fork/threads/:id/restore-deleted`
+call `plan` and `restore`.
+
+**Core callers.** `services/threads/thread-recently-deleted.fork.ts` is the
+registry and the routes; `routes/threads/base.ts` asks it. The desktop's
+delete confirm and `bb thread delete` read the plan.
+
+**Audit before stabilizing.**
+
+1. `source` comes from the request headers (the plugin caller token is
+   verified); a plugin's own deletes are `{ kind: "plugin" }` and bypass
+   the provider in core. The provider runs in-process with the same trust
+   as `experimental_beforeThreadDelete`; it is limited to `studio` by id,
+   and no git, npm or catalog install may take that id
+   (`refuseForkBundledShadow`). A path install still may: a local Studio
+   checkout replaces the bundled copy on purpose.
+2. After a timeout the provider may still finish keeping the thread: the
+   409 says it may still appear in Recently deleted.
+3. Project deletion and the purge of already-deleted threads do not ask.
+4. A kept thread is archived in bb, so bb's own archived lists still show
+   it until the provider hides it or it is purged.
+
 ## Before a thread is deleted (`experimental_beforeThreadDelete`)
 
 A plugin registers one handler on `bb.experimental_hooks`. The thread delete

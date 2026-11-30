@@ -1,3 +1,4 @@
+import { forkDeleteFlag, readForkDeleteKeep, settleForkDeletes } from "./thread-recently-deleted.fork";
 import {
   createContext,
   useCallback,
@@ -368,15 +369,20 @@ export function ThreadActionsProvider({
     async (request: DeleteDialogRequest) => {
       const results = await Promise.allSettled(
         request.roots.map((root) =>
-          deleteMutateAsync({ id: root.id, childThreadsConfirmed: true }),
+          deleteMutateAsync({ id: root.id, childThreadsConfirmed: true, ...forkDeleteFlag(request) }),
         ),
       );
+      const fallback = settleForkDeletes(request.roots, results, queryClient);
       const removedThreadIds = request.roots.flatMap((root, index) =>
         results[index]?.status === "fulfilled"
           ? [root.id, ...(request.cascadeThreadIdsByRootId.get(root.id) ?? [])]
           : [],
       );
       if (removedThreadIds.length > 0) closeDeleteDialog();
+      if (fallback.retry.length > 0) {
+        void deleteSettlements.begin();
+        openDeleteDialog({ threads: fallback.retry, roots: fallback.retry, cascadeThreadIdsByRootId: request.cascadeThreadIdsByRootId, permanentBecause: fallback.because ?? "", childThreadCount: fallback.retry.reduce((count, root) => count + (request.cascadeThreadIdsByRootId.get(root.id)?.length ?? 0), 0) });
+      }
       for (const threadId of removedThreadIds) {
         destroyPersistedBrowserViewsForThread({
           desktopBrowser: getDesktopBrowserApi(),
@@ -395,6 +401,9 @@ export function ThreadActionsProvider({
       closeDeleteDialog,
       closePanesForThreads,
       deleteMutateAsync,
+      deleteSettlements,
+      openDeleteDialog,
+      queryClient,
       navigate,
       syncNavigationAfterClose,
     ],
@@ -405,8 +414,10 @@ export function ThreadActionsProvider({
       if (threads.length === 0) return;
       const plan = await claimSelectionPlan(threads, "delete");
       if (plan === null) return;
+      const keep = await readForkDeleteKeep(plan.roots);
       const settled = deleteSettlements.begin();
       openDeleteDialog({
+        ...keep,
         threads,
         roots: plan.roots,
         cascadeThreadIdsByRootId: plan.cascadeThreadIdsByRootId,
