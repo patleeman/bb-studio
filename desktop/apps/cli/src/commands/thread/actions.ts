@@ -1,3 +1,4 @@
+import { deletePermanentFlag, deletePrompt, deletedLine, deleteFailure, readDeleteKeepDays } from "./delete.fork.js";
 import { FOLLOW_SUCCESSOR_HELP, sendToLiveThread, sentToJson } from "./tell-successor.fork.js";
 import { Command } from "commander";
 import { randomUUID } from "node:crypto";
@@ -85,6 +86,7 @@ interface ThreadRegenerateTitleCommandOptions {
 
 interface ThreadDeleteCommandOptions {
   confirmChildThreads?: boolean;
+  permanent?: boolean;
   yes?: boolean;
   json?: boolean;
 }
@@ -449,8 +451,9 @@ export function registerActionsCommands(
 
   parent
     .command("delete <id>")
-    .description("Delete a thread permanently")
+    .description("Delete a thread (to Recently deleted when BB Studio keeps it)")
     .option("--yes", "Skip the confirmation prompt")
+    .option("--permanent", "Delete for good, never to Recently deleted")
     .option(
       "--confirm-child-threads",
       "Confirm deleting a thread with child threads",
@@ -459,12 +462,15 @@ export function registerActionsCommands(
     .action(
       action(async (id: string, opts: ThreadDeleteCommandOptions) => {
         const sdk = createCliBbSdk(getUrl());
+        let kept: { keepDays: number } | undefined;
+        let promised: number | null = null;
         try {
           const thread = await sdk.threads.get({ threadId: id });
 
           if (!opts.yes) {
+            promised = opts.permanent ? null : await readDeleteKeepDays(getUrl, id);
             const confirmed = await confirmDestructiveAction(
-              `Delete thread "${thread.title ?? thread.titleFallback ?? thread.id}" permanently? This cannot be undone.`,
+              deletePrompt(thread.title ?? thread.titleFallback ?? thread.id, promised),
             );
             if (!confirmed) {
               console.log(`Thread ${id} deletion cancelled`);
@@ -472,15 +478,16 @@ export function registerActionsCommands(
             }
           }
 
-          await sdk.threads.delete({
+          ({ recentlyDeleted: kept } = await sdk.threads.delete({
             threadId: id,
             childThreadsConfirmed: opts.confirmChildThreads === true,
-          });
+            ...deletePermanentFlag(opts.permanent === true, promised),
+          }));
         } catch (err: unknown) {
-          throw prependErrorContext(`Failed to delete thread ${id}`, err);
+          throw prependErrorContext(`Failed to delete thread ${id}`, deleteFailure(id, err));
         }
-        if (outputJson(opts, { ok: true, threadId: id })) return;
-        console.log(`Thread ${id} deleted`);
+        if (outputJson(opts, { ok: true, threadId: id, ...(kept ? { recentlyDeleted: kept } : {}) })) return;
+        console.log(deletedLine(id, kept));
       }),
     );
 
