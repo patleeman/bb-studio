@@ -323,6 +323,14 @@ describe("FeedPage", () => {
     expect(state.open).toHaveBeenCalledWith("https://mail.example.com/t/1", { source: "botPage", title: "Open thread" });
   });
 
+  it("won't open a link that isn't http(s) or an app path, even from an old item", () => {
+    state.overview = overview([feedItem("email", { link: { label: "Open thread", href: "javascript:alert(1)" } })]);
+    render(<FeedPage />);
+    click($("[data-testid=feed-link]"));
+    expect(state.open).not.toHaveBeenCalled();
+    expect($("[role=alert]")?.textContent).toContain("isn't an http(s) link or an app path");
+  });
+
   it("holds a publisher on probation at the bottom, folded under its name", () => {
     state.overview = overview([feedItem("event")], { held: [{ publisher: { type: "thread", id: "thr_x", title: "Inbox sweep" }, items: [feedItem("email")] }] });
     render(<FeedPage />);

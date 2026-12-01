@@ -10,7 +10,7 @@ const RESERVED_IDS = new Set(["snooze", "done", "dismiss", "feedback", "reopen",
 /** A primary action that only points at the item doesn't prepare anything. */
 const FLAG_ONLY = /^(open|view|see|look|read|check|review|ok|okay|got it|acknowledge|ack|noted|fyi|done|dismiss|close)( it| this| more)?[.!]?$/i;
 /** An http(s) URL or an app path (not protocol-relative). */
-const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
+export const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
 /** Actions that send a prepared reply need the draft they send. */
 const SENDS = new Set(["send", "reply", "nudge", "respond"]);
 

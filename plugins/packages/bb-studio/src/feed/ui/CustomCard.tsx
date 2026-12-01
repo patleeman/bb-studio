@@ -11,7 +11,7 @@
 // A mini app card doesn't run in the feed in v1: it shows the summary with
 // Open, which opens the app in a Workbench tab, where mini apps already run.
 // (Running it here needs a host guard on subframe navigation.)
-import { createElement, type ReactNode } from "react";
+import { createElement, useMemo, type ReactNode } from "react";
 import type { z } from "zod";
 import { miniHref } from "../../minis/shared";
 import type { feedPayloadSchemas } from "../contract";
@@ -63,6 +63,9 @@ export function cardContent(html: string): CardContent {
 }
 
 export function CustomCard({ payload, summary, onOpen }: { payload: CustomPayload; summary: string; onOpen(href: string, title: string): void }) {
+  // Parsed once per HTML, not on every render of the card.
+  const html = payload.card.type === "html" ? payload.card.html : null;
+  const content = useMemo(() => (html === null ? null : cardContent(html)), [html]);
   if (payload.card.type === "mini") {
     const href = miniHref(payload.card.miniId);
     return (
@@ -72,7 +75,8 @@ export function CustomCard({ payload, summary, onOpen }: { payload: CustomPayloa
       </div>
     );
   }
-  const { nodes, dropped } = cardContent(payload.card.html);
+  if (!content) return null;
+  const { nodes, dropped } = content;
   return (
     <div data-testid="feed-custom-html">
       <div className="text-[13.5px] leading-relaxed [&_h1]:text-base [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_h4]:font-medium [&_li]:ml-5 [&_ol]:list-decimal [&_p+p]:mt-2 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted/50 [&_pre]:p-2 [&_table]:w-full [&_td]:border-t [&_td]:border-border [&_td]:py-1 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc">

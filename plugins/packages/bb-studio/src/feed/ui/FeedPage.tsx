@@ -10,6 +10,7 @@ import { errorMessage } from "../../kit/format";
 import { BotPageLayout } from "../../ui/bot-page";
 import { useCall, useLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
+import { SAFE_HREF } from "../validate";
 import { FEED_CHANGED_CHANNEL, type FeedChanged, type FeedItem } from "../contract";
 import { FeedCard, KIND_ICONS, type DownReason } from "./FeedCard";
 import { feedKey, focusAfterLeaving, moveFocus } from "./keys";
@@ -92,6 +93,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
     if (value === "down" && result.probation) setToast({ text: `${item.publisher.title} is held at the bottom`, undo: null });
   });
   const openLink = (href: string, title: string) => {
+    // Publish validation checks hrefs too; this keeps an old or hand-made item from opening anything else.
+    if (!SAFE_HREF.test(href)) { setError(`Couldn't open ${title}: it isn't an http(s) link or an app path.`); return; }
     void open(href, { source: "botPage", title }).then((outcome) => {
       if (outcome.via === "none") setError(`Couldn't open ${title}. ${outcome.reason}`);
     });
