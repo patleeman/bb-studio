@@ -50,8 +50,8 @@ describe("the relay never prints a device token", () => {
 });
 
 /** The same hashes are pinned in the desktop app's plugin-settings-redact.fork.test.ts. */
-export const REDACTOR_SHA256 = "19ba7f6307a0ad38a09baff0155e049dde31ae81e44a7571c100e3cd414b1f02";
-export const FIXTURES_SHA256 = "49c1f2786ca2cac35ffa06aa38d578956e128ee8383ec4d7a49ffe5337517a27";
+export const REDACTOR_SHA256 = "68cac86dcf339c4c84b4a9cbddab844d9bfe3cfa24f56fd93ef17a07a6c3bcba";
+export const FIXTURES_SHA256 = "c688e336530752eee9ad96037164001eedac175c840a89c453ffbbd2cec4c822";
 
 /** The copy without its header comment: the desktop app's redact-secrets.fork.ts, byte for byte. */
 export function redactorBody(source: string): string {
@@ -74,5 +74,10 @@ describe("redactSecrets, the desktop app's redactor", () => {
   it("is pinned to the desktop app's copy and the shared fixtures", () => {
     expect(sha(redactorBody(readFileSync(join(here, "redact.ts"), "utf8")))).toBe(REDACTOR_SHA256);
     expect(sha(fixturesText)).toBe(FIXTURES_SHA256);
+  });
+
+  it("redacts lowercase bearer and basic tokens", () => {
+    expect(redactSecrets("bearer eyJhbGciOiJFUzI1NiJ9.payload1234.sigWXYZ")).toBe("bearer [redacted …WXYZ]");
+    expect(redactSecrets("basic dXNlcjpwYXNzd29yZDEyMzQ=")).toBe("basic [redacted …MzQ=]");
   });
 });

@@ -1760,3 +1760,66 @@ it("repairs the core marker when the core skill was renamed, never by guessing a
   x.bots.writeSkill({ name: "home-rules", description: "Always on", body: "- Quiet.\n", alwaysOn: true });
   expect(x.bots.coreSkill()).toBeNull();
 });
+
+it("stop() pauses automations and runners even if stopping a spawned thread fails", async () => {
+  const x = await setup();
+  const pauseAll = vi.fn(async (_botId: string, onPaused?: (id: string) => void) => { onPaused?.("run_1"); return ["run_1"]; });
+  const bots = new Bots({ db: x.db, sdk: x.bb.sdk, leads: x.leads, changed: () => {}, presenceChanged: () => {}, runners: { threads: () => new Set(), pauseAll, restore: async () => true } });
+  x.add({ id: "bot1" });
+  x.add({ id: "child_fail", parentThreadId: "bot1", status: "active" });
+  x.add({ id: "child_ok", parentThreadId: "bot1", status: "active" });
+  await bots.setThread("bot1");
+  x.automations.push({ id: "auto_1", name: "Sweep", enabled: true, trigger: { cron: "0 9 * * *" }, execution: { targetThreadId: "bot1" } });
+  const realStop = x.stop.getMockImplementation()!;
+  x.stop.mockImplementation(async (args: { threadId: string }) => {
+    if (args.threadId === "child_fail") throw new Error("thread stop failed");
+    return realStop(args);
+  });
+
+  const stopped = await bots.stop();
+  expect(stopped.bot?.state).toBe("stopped");
+  expect(stopped.pausedAutomationIds).toEqual(["auto_1"]);
+  expect(pauseAll).toHaveBeenCalledTimes(1);
+  expect(stopped.stoppedThreadIds).toEqual(["child_ok"]);
+});
+
+it("resume() does not prematurely re-enable the heartbeat when restorePaused fails", async () => {
+  const x = await setup();
+  x.add({ id: "bot1" });
+  await x.bots.setThread("bot1");
+  await x.bots.setRun({ enabled: true, cadence: "daily", time: "08:00" });
+  x.automations.push({ id: "auto_1", name: "Sweep", enabled: true, trigger: { cron: "0 9 * * *" }, execution: { targetThreadId: "bot1" } });
+  await x.bots.stop();
+  expect((await x.bots.get()).run?.enabled).toBe(false);
+
+  const real = x.callRpc.getMockImplementation()!;
+  x.callRpc.mockImplementation(async (args) => {
+    if (args.method === "automations_resume" && args.input.automationId === "auto_1") throw new Error("resume down");
+    return real(args);
+  });
+  await expect(x.bots.resume()).rejects.toThrow("resume down");
+  // State stayed stopped and heartbeat stayed off (consistent).
+  expect((await x.bots.get()).bot?.state).toBe("stopped");
+  expect((await x.bots.get()).run?.enabled).toBe(false);
+
+  x.callRpc.mockImplementation(real);
+  const resumed = await x.bots.resume();
+  expect(resumed.bot?.state).toBe("active");
+  expect(resumed.run?.enabled).toBe(true);
+});
+
+it("pointMain() keeps heartbeat_was_on = 1 if restoring the heartbeat fails", async () => {
+  const x = await setup();
+  const created = await x.bots.create({ name: "Scout", avatar: "🛰️" });
+  const id = created.bot!.id;
+  await x.bots.setRun({ botId: id, enabled: true, cadence: "daily", time: "08:00" });
+  await x.bots.pause(id);
+  // Simulate a Main lost while paused, then resumed (active with heartbeat_was_on = 1).
+  x.threads.delete(created.bot!.threadId!);
+  x.db.prepare("UPDATE bots SET state = 'active', heartbeat_was_on = 1 WHERE id = ?").run(id);
+  vi.spyOn(x.leads, "setRun").mockRejectedValueOnce(new Error("scheduler unavailable"));
+  const restored = await x.bots.restoreMain(id);
+  expect(restored).toBeTruthy();
+  const row = x.db.prepare("SELECT heartbeat_was_on FROM bots WHERE id = ?").get(id) as { heartbeat_was_on: number };
+  expect(row.heartbeat_was_on).toBe(1);
+});

@@ -66,3 +66,59 @@ it("rejects unknown methods and invalid parameters", async () => {
   await expect.poll(() => messages.length).toBe(2);
   expect(messages.map(m => m.error.code)).toEqual([-32601, -32602]);
 });
+it("clears active run and aborts stream even when stop control request fails", async () => {
+  let runCount = 0;
+  let eventsConnected = false;
+  let streamClosed = false;
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain */ }
+    if (req.url === "/v1/models") {
+      res.setHeader("Content-Type", "application/json");
+      res.end('{"data":[{"id":"model-1"}]}');
+    } else if (req.url === "/v1/runs") {
+      runCount += 1;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ run_id: `run-${runCount}` }));
+    } else if (req.url?.endsWith("/events")) {
+      eventsConnected = true;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(": heartbeat\n\n");
+      res.on("close", () => { streamClosed = true; });
+    } else if (req.url?.endsWith("/stop")) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end('{"error":"upstream failed"}');
+    } else {
+      res.setHeader("Content-Type", "application/json");
+      res.end("{}");
+    }
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  cleanups.push(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("Missing fixture port");
+  const old = process.env.HERMES_TEST_TOKEN;
+  process.env.HERMES_TEST_TOKEN = "fixture-token";
+  cleanups.push(() => { if (old === undefined) delete process.env.HERMES_TEST_TOKEN; else process.env.HERMES_TEST_TOKEN = old; });
+
+  const messages: Record<string, any>[] = [];
+  const bridge = createHermesBridge(line => messages.push(JSON.parse(line)));
+  cleanups.push(() => bridge.onClose?.());
+  const options = { permissionMode: "full", permissionScope: "full", approvalReviewer: null, permissionEscalation: null, providerOptions: { baseUrl: `http://127.0.0.1:${address.port}`, tokenEnv: "HERMES_TEST_TOKEN", enabled: true } };
+  const send = (id: number, method: string, params: unknown) => bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  const reply = async (id: number) => { await expect.poll(() => messages.find(m => m.id === id)).toBeDefined(); return messages.find(m => m.id === id)!; };
+
+  send(1, "thread/start", { threadId: "bb-thread", cwd: "/tmp", instructionMode: "append", options });
+  const { providerThreadId } = (await reply(1)).result;
+  send(2, "turn/start", { threadId: "bb-thread", providerThreadId, clientRequestId: "creq_23456789aa", input: [{ type: "text", text: "First" }], options });
+  expect((await reply(2)).error).toBeUndefined();
+  await expect.poll(() => eventsConnected).toBe(true);
+
+  // Stop fails with HTTP 500, yet the active run must be cleared and the SSE stream aborted.
+  send(3, "thread/stop", { threadId: "bb-thread", intent: "interrupt", providerThreadId, activeTurnId: "run-1" });
+  expect((await reply(3)).error).toBeDefined();
+  await expect.poll(() => streamClosed).toBe(true);
+
+  // Subsequent turn/start must succeed (not wedged with "already has an active run").
+  send(4, "turn/start", { threadId: "bb-thread", providerThreadId, clientRequestId: "creq_23456789ab", input: [{ type: "text", text: "Second" }], options });
+  expect((await reply(4)).error).toBeUndefined();
+});

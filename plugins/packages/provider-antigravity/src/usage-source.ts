@@ -134,36 +134,47 @@ export function registerUsageSource(bb: BbPluginApi): void {
     {
       async [usageListMethod]() {
         const hosts = await bb.sdk.hosts.list();
-        const resources = (
-          await Promise.all(
-            hosts.map(async (host) => {
-              const providers = await bb.sdk.providers.list({
-                hostId: host.id,
-                capability: "usage",
+        const settled = await Promise.allSettled(
+          hosts.map(async (host) => {
+            const providers = await bb.sdk.providers.list({
+              hostId: host.id,
+              capability: "usage",
+            });
+            return providers
+              .filter(
+                (provider) => provider.pluginId === ANTIGRAVITY_PLUGIN_ID,
+              )
+              .map((provider) => {
+                const id = JSON.stringify([host.id, provider.id]);
+                return {
+                  id,
+                  accountKey: cache.get(id)?.accountKey ?? null,
+                  providerId: provider.id,
+                  label: provider.displayName,
+                  scope: {
+                    kind: "host" as const,
+                    hostId: host.id,
+                    hostName: host.name,
+                  },
+                };
               });
-              return providers
-                .filter(
-                  (provider) => provider.pluginId === ANTIGRAVITY_PLUGIN_ID,
-                )
-                .map((provider) => {
-                  const id = JSON.stringify([host.id, provider.id]);
-                  return {
-                    id,
-                    accountKey: cache.get(id)?.accountKey ?? null,
-                    providerId: provider.id,
-                    label: provider.displayName,
-                    scope: {
-                      kind: "host" as const,
-                      hostId: host.id,
-                      hostName: host.name,
-                    },
-                  };
-                });
-            }),
-          )
-        ).flat();
+          }),
+        );
+        const resources = settled.flatMap((result) =>
+          result.status === "fulfilled" ? result.value : [],
+        );
+        const failedHostIds = new Set(
+          settled.flatMap((result, index) =>
+            result.status === "rejected" ? [hosts[index]!.id] : [],
+          ),
+        );
         const ids = new Set(resources.map((resource) => resource.id));
-        for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
+        for (const id of cache.keys()) {
+          if (ids.has(id)) continue;
+          const parsed = locatorSchema.safeParse(JSON.parse(id));
+          if (parsed.success && failedHostIds.has(parsed.data[0])) continue;
+          cache.delete(id);
+        }
         return { resources };
       },
       [usageFetchMethod]: ({ resourceId, refresh }) =>

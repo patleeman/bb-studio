@@ -82,10 +82,13 @@ export function createHermesBridge(write?: (line: string) => void) {
   async function stop(session: Session, interrupt: boolean) {
     const active = session.active;
     if (!active) return;
-    if (active.id) await session.client.control(active.id, "stop");
-    active.abort.abort();
-    session.active = undefined;
-    for (const [id, request] of pending) if (request.session === session) pending.delete(id);
+    try {
+      if (active.id) await session.client.control(active.id, "stop");
+    } finally {
+      active.abort.abort();
+      if (session.active === active) session.active = undefined;
+      for (const [id, request] of pending) if (request.session === session) pending.delete(id);
+    }
     if (interrupt) deltas(session.threadId, [{ kind: "turn.boundary", status: "interrupted", providerTurnId: active.id }]);
   }
   async function handle(raw: Record<string, unknown>) {

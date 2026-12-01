@@ -24,6 +24,7 @@ type Handlers = {
 function setup(overrides?: {
   hosts?: Array<{ id: string; name: string; status: string }>;
   providersByHost?: Record<string, Array<{ id: string; pluginId: string; displayName: string }>>;
+  providersList?: (args: { hostId: string }) => Promise<Array<{ id: string; pluginId: string; displayName: string }>>;
   usageLimits?: (args: { hostId: string; providerId: string; refresh: boolean }) => Promise<Record<string, unknown>>;
 }) {
   const hosts = overrides?.hosts ?? [
@@ -78,7 +79,10 @@ function setup(overrides?: {
         }),
       },
       providers: {
-        list: vi.fn(async ({ hostId }: { hostId: string }) => providersByHost[hostId] ?? []),
+        list: vi.fn(
+          overrides?.providersList ??
+            (async ({ hostId }: { hostId: string }) => providersByHost[hostId] ?? []),
+        ),
       },
       system: {
         usageLimits,
@@ -228,5 +232,31 @@ describe("registerUsageSource", () => {
       status: "error",
       message: "Machine is disconnected.",
     });
+  });
+
+  it("still lists resources from healthy hosts when another host's providers.list rejects", async () => {
+    const { handlers } = setup({
+      hosts: [
+        { id: "host_offline", name: "Offline Box", status: "disconnected" },
+        { id: "host_ok", name: "Workstation", status: "connected" },
+      ],
+      providersList: async ({ hostId }) => {
+        if (hostId === "host_offline") throw new Error("Host unreachable");
+        return [
+          { id: "antigravity", pluginId: ANTIGRAVITY_PLUGIN_ID, displayName: "Google Antigravity" },
+        ];
+      },
+    });
+
+    const listed = await handlers[usageListMethod]({});
+    expect(listed.resources).toEqual([
+      {
+        id: JSON.stringify(["host_ok", "antigravity"]),
+        accountKey: null,
+        providerId: "antigravity",
+        label: "Google Antigravity",
+        scope: { kind: "host", hostId: "host_ok", hostName: "Workstation" },
+      },
+    ]);
   });
 });

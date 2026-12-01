@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 // @ts-expect-error: as above.
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildEmbed, EMBED_MESSAGE, EMBED_ORIGINS, EMBED_SANDBOX, keepEmbeds, MAX_KEPT, PAGE_SANDBOX, readEmbedReport, type EmbedReport, type PlacedEmbed } from "./embeds";
+import { buildEmbed, EMBED_MESSAGE, EMBED_ORIGINS, EMBED_SANDBOX, keepEmbeds, MAX_KEPT, PAGE_SANDBOX, pageUrl, readEmbedReport, type EmbedReport, type PlacedEmbed } from "./embeds";
 import { canvasKit, type CanvasKit } from "./kit";
 import { EmbedLayer, type EmbedServices } from "./page-frame";
 
@@ -227,6 +227,17 @@ describe("webpage parts", () => {
     expect(built).toMatchObject({ kind: "page", url: "https://en.wikipedia.org/wiki/Game_Boy", sandbox: PAGE_SANDBOX, referrerPolicy: "no-referrer" });
     expect(PAGE_SANDBOX).toBe("allow-scripts allow-same-origin");
     for (const url of ["http://en.wikipedia.org/", "https://localhost/", "https://192.168.1.2/", "javascript:alert(1)", "https://intranet/x"]) expect(buildEmbed({ embed: "page", url }), url).toBeNull();
+  });
+
+  it("rejects URLs matching BB's own window.location.origin so BB cannot be framed same-origin", () => {
+    vi.stubGlobal("window", { location: { origin: "https://studio.bb.example" } });
+    try {
+      expect(pageUrl("https://studio.bb.example/threads/thr_1")).toBeNull();
+      expect(buildEmbed({ embed: "page", url: "https://studio.bb.example/settings" })).toBeNull();
+      expect(pageUrl("https://other.bb.example/page")).toBe("https://other.bb.example/page");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   const mount = async (services: EmbedServices, url = "https://en.wikipedia.org/wiki/Game_Boy") => {

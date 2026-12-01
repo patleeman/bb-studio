@@ -18,7 +18,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
 class FakeResizeObserver { observe() {} unobserve() {} disconnect() {} }
 
 const { WidgetBody, readStat, tableOf, listItems, embedSandbox, imageSrc, countdown, formatValue } = await import("./widgets");
-const { customSrcDoc, CSP, SANDBOX } = await import("./custom-frame");
+const { customSrcDoc, CSP, SANDBOX, READY_MESSAGE, STATE_MESSAGE } = await import("./custom-frame");
 
 const theme = { mode: "light" as const, colors: { foreground: "#111" } };
 const widget = (type: WidgetView["type"], extra: Partial<WidgetView> = {}): WidgetView => ({ id: "w1", type, title: null, options: {}, source: { kind: "static", data: null }, customType: null, html: null, script: null, ...extra });
@@ -142,6 +142,32 @@ describe("built-in widgets render", () => {
     expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("<p id=x>"));
     const library = await show(widget("custom", { customType: "wt_1" }), null);
     expect(library.querySelector("iframe")?.getAttribute("srcdoc")).toContain("<p>lib</p>");
+  });
+
+  it("custom: posts state immediately on ready and tracks readiness per srcDoc", async () => {
+    const el = await show(widget("custom", { html: "<p>v1</p>" }), { count: 1 });
+    const frame = el.querySelector("iframe")!;
+    const posted: unknown[] = [];
+    const fakeWindow = { postMessage: (msg: unknown) => posted.push(msg) };
+    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true });
+
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: fakeWindow as unknown as Window, data: { type: READY_MESSAGE } }));
+    });
+    expect(posted.some((msg) => (msg as { type?: string; data?: { count?: number } }).type === STATE_MESSAGE && (msg as { data?: { count?: number } }).data?.count === 1)).toBe(true);
+
+    const beforeDataUpdate = posted.length;
+    await show(widget("custom", { html: "<p>v1</p>" }), { count: 2 });
+    expect(posted.slice(beforeDataUpdate)).toEqual([expect.objectContaining({ type: STATE_MESSAGE, data: { count: 2 } })]);
+
+    // Changing html produces a new srcDoc, so state is not posted until the new document reports ready.
+    const beforeHtmlChange = posted.length;
+    await show(widget("custom", { html: "<p>v2</p>" }), { count: 3 });
+    expect(posted.length).toBe(beforeHtmlChange);
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent("message", { source: fakeWindow as unknown as Window, data: { type: READY_MESSAGE } }));
+    });
+    expect(posted.slice(beforeHtmlChange)).toEqual(expect.arrayContaining([expect.objectContaining({ type: STATE_MESSAGE, data: { count: 3 } })]));
   });
 });
 

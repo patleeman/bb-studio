@@ -115,6 +115,8 @@ export function pageUrl(raw: unknown): string | null {
   if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return null;
   const host = url.hostname.toLowerCase();
   if (!host.includes(".") || /\.(localhost|local|internal)$/.test(host) || /^[\d.]+$/.test(host) || host.includes(":")) return null;
+  // Never frame BB's own origin with allow-scripts allow-same-origin.
+  if (typeof window !== "undefined" && window.location?.origin && url.origin === window.location.origin) return null;
   return url.toString();
 }
 
