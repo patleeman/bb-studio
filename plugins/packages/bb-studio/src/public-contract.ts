@@ -24,7 +24,7 @@ import { strandsPublicContract as strands } from "./strands/contract";
 import { routerPublicContract as router } from "./router/contract";
 import { workspaceEvents } from "./workbench-agent/workspace-contract";
 import { workspaceRpcContract as workspace } from "./workbench-agent/contract";
-import { botThreadsEvents } from "./bot-threads-contract";
+import { botThreadsEvents } from "./bot/threads-contract";
 export const contractParts = { loops, scheduled, code, decisions, studio, chat, artifacts, drawings, designs, recordings, pages, notes, dashboards, minis, voiceLive, settings, memory, links, tasks, work, toolGateway, strands, router, workspace };
 export const rpcContract = defineRpcContract({ ...loops, ...scheduled, ...code, ...decisions, ...studio, ...chat, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...dashboards, ...minis, ...voiceLive, ...settings, ...memory, ...links, ...tasks, ...work, ...toolGateway, ...strands, ...router, ...workspace });
 export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents };

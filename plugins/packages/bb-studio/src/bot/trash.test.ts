@@ -1,9 +1,9 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { registerBotFinish } from "./bot-finish";
-import { BotThreads, type Signals, type ThreadFacts } from "./bot-threads";
-import { archivedByTrash, hiddenByTrash, registerBotTrash, registerTrashKeeper, TRASH_KEEP_DAYS, type BotTrash } from "./bot-trash";
-import { MIGRATIONS } from "./migrations";
+import { registerBotFinish } from "./finish";
+import { BotThreads, type Signals, type ThreadFacts } from "./threads";
+import { archivedByTrash, hiddenByTrash, registerBotTrash, registerTrashKeeper, TRASH_KEEP_DAYS, type BotTrash } from "./trash";
+import { MIGRATIONS } from "../migrations";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

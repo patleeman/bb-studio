@@ -4,9 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS } from "../../migrations";
-import { Bots } from "../../bot";
+import { Bots } from "../../bot/bot";
 
-const store = vi.hoisted(() => ({ bots: null as null | import("../../bot").Bots, rerender: () => {} }));
+const store = vi.hoisted(() => ({ bots: null as null | import("../../bot/bot").Bots, rerender: () => {} }));
 vi.mock("../live", () => {
   const read = (method: string, input: Record<string, unknown>) => {
     const bots = store.bots!;

@@ -1,12 +1,12 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { SIDE_CHAT_PLUGIN } from "./bot-side-threads";
-import { BOT_SHAPES } from "./bot-shapes";
-import type { BotActivityView, BotSkillView, BotThreadView, HeartbeatRun } from "./contract";
-import { EXTERNAL_PROVIDERS, externalName } from "./external-providers";
-import type { OnboardingProviderState } from "./onboarding";
-import type { ProjectLeads } from "./project-lead";
+import { SIDE_CHAT_PLUGIN } from "./side-threads";
+import { BOT_SHAPES } from "./shapes";
+import type { BotActivityView, BotSkillView, BotThreadView, HeartbeatRun } from "../contract";
+import { EXTERNAL_PROVIDERS, externalName } from "../external-providers";
+import type { OnboardingProviderState } from "../onboarding";
+import type { ProjectLeads } from "../project-lead";
 
 /** Thread statuses that mean a turn is under way. */
 export const BUSY_CHAT = new Set(["starting", "active", "stopping"]);
@@ -253,7 +253,7 @@ export function checkSelfEdit(changes: Record<string, unknown>): Partial<Record<
   return out;
 }
 
-export type SkillRow = import("./bot-skill-record").BotSkillRecord;
+export type SkillRow = import("./skill-record").BotSkillRecord;
 export const skillView = (skill: SkillRow): BotSkillView => ({ name: skill.name, description: skill.description, updatedAt: skill.updated_at, state: skill.state, pinned: !!skill.pinned, usedAt: skill.used_at ?? null, alwaysOn: !!skill.always_on });
 
 /** A provider's display name for a handoff note. */

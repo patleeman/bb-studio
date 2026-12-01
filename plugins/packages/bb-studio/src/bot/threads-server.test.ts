@@ -1,9 +1,9 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ThreadFacts } from "./bot-threads";
-import { libraryItems, libraryKind, recordingFiles, registerBotThreads } from "./bot-threads-server";
-import type { IndexedItem } from "./item-index";
-import { migratedPluginDb } from "./test/migrated-db";
+import type { ThreadFacts } from "./threads";
+import { libraryItems, libraryKind, recordingFiles, registerBotThreads } from "./threads-server";
+import type { IndexedItem } from "../item-index";
+import { migratedPluginDb } from "../test/migrated-db";
 
 const dispose: (() => Promise<void>)[] = [];
 /** While set, BB's thread reads wait on it (a reload while Studio still waits on BB). */

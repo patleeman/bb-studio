@@ -11,7 +11,7 @@
 // src/kit/ui): SettingsWithControl for the form, Input, Button and the
 // segmented ToggleGroup (bb's model picker's Reasoning row).
 import { useEffect, useState } from "react";
-import type { BotSpace } from "../../bot-threads-contract";
+import type { BotSpace } from "../../bot/threads-contract";
 import { errorMessage } from "../../kit/format";
 import { Button } from "../../kit/ui/button";
 import { Icon } from "../../kit/ui/icon";

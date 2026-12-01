@@ -12,7 +12,7 @@
 // Conversations pages, still reachable by link, count as Memory. The active
 // conversations stay in the sidebar below.
 import type { ReactNode } from "react";
-import type { BotSpace } from "../../bot-threads-contract";
+import type { BotSpace } from "../../bot/threads-contract";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Icon } from "../../kit/app/index";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { dragSourceProps, refDragItem } from "../../kit/app/item-drag";

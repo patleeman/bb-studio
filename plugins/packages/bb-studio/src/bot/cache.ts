@@ -49,7 +49,7 @@
 // compactions before expiry too (bot_cache_compactions).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import { priceFor, type ModelPrice } from "./bot-prices";
+import { priceFor, type ModelPrice } from "./prices";
 
 type Sdk = BbPluginApi["sdk"];
 
@@ -154,7 +154,7 @@ export function warmingPerHourUsd(tokens: number, price: ModelPrice): number { r
 /** Idle hours of warming that cost as much as one cold re-write saves. */
 export function breakEvenHours(tokens: number, price: ModelPrice): number { return (coldSendUsd(tokens, price) - warmSendUsd(tokens, price)) / warmingPerHourUsd(tokens, price); }
 
-export { formatTokens, formatUsd } from "./bot-cache-format";
+export { formatTokens, formatUsd } from "./cache-format";
 
 // ---- Reading a thread ----
 

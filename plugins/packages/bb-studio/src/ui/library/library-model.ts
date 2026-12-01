@@ -5,7 +5,7 @@
 // near-identical files from one source are one row with a count, and a group
 // shows 8 rows, then "N more" (UX review 3, item 7).
 import { FILE_KIND_LABELS, type ArtifactType } from "../../artifacts/shared";
-import type { LibraryItem, LibraryKind } from "../../bot-threads-contract";
+import type { LibraryItem, LibraryKind } from "../../bot/threads-contract";
 export { GROUP_FOLD, foldRows } from "../bot-page/fold";
 
 export type LibraryGroupBy = "conversation" | "kind" | "date";

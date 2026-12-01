@@ -1,7 +1,7 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { automationMarker, BotOwnedThreads, ownedThreads } from "./bot-owned";
-import { MIGRATIONS } from "./migrations";
+import { automationMarker, BotOwnedThreads, ownedThreads } from "./owned";
+import { MIGRATIONS } from "../migrations";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

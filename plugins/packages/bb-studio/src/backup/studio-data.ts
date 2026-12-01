@@ -14,8 +14,8 @@ import type { RestoreTally } from "../kit/backup";
 import type { BackupHandlers } from "../kit/server/index";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { botSkillRecord } from "../bot-skill-record";
-import { BOT_ID } from "../bot";
+import { botSkillRecord } from "../bot/skill-record";
+import { BOT_ID } from "../bot/bot";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 
 const text = z.string().max(100_000);

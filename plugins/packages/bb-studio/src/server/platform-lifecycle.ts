@@ -4,7 +4,7 @@ import { createLiveBbPool, registerAccounts } from "../accounts/register";
 import type { registerArtifacts } from "../artifacts/server";
 import { registerAuth } from "../auth/register";
 import type { Automations } from "../automations";
-import type { Bots } from "../bot";
+import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import type { registerDashboards } from "../dashboards/server";
 import type { registerDesign } from "../design/server";

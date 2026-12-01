@@ -21,7 +21,7 @@
 import { closeSync, mkdirSync, openSync, renameSync, writeSync, chmodSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { isPingRequest } from "../bot-cache";
+import { isPingRequest } from "../bot/cache";
 import { scrubber, type Scrub } from "../strands/scrub";
 
 export const HANDOFF_KV_PREFIX = "studio.moveProvider.handoff.";

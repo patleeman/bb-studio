@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { BotThreadInfo } from "../../bot-threads-contract";
+import type { BotThreadInfo } from "../../bot/threads-contract";
 
 const state = vi.hoisted(() => ({
   threadId: "w1" as string | null,

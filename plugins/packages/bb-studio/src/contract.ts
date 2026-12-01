@@ -5,10 +5,10 @@ import { themeRpcSchemas } from "./theme/contract";
 import { appearanceSchema } from "./theme/appearance";
 import { presenceRpcSchemas } from "./presence/contract";
 import { presenceSchema } from "./presence/schema";
-import { botThreadsSchemas } from "./bot-threads-contract";
+import { botThreadsSchemas } from "./bot/threads-contract";
 import { workerApprovalSchemas } from "./worker-approvals";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
-import { BOT_SHAPES } from "./bot-shapes";
+import { BOT_SHAPES } from "./bot/shapes";
 import { conversationRequestSchema, studioSchemas, studioTagSchemas } from "./kit/contract";
 import { z } from "zod";
 

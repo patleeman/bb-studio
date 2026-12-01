@@ -1,4 +1,4 @@
-import { BOT_CHANGE_KINDS, botThreadsChanged, type BotChangeKind, type BotThreadsChanged } from "./bot-threads-contract";
+import { BOT_CHANGE_KINDS, botThreadsChanged, type BotChangeKind, type BotThreadsChanged } from "./threads-contract";
 
 export interface BotChange {
   botId: string;

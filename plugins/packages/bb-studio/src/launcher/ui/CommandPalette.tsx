@@ -1,7 +1,7 @@
 import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import type { BotThreadInfo } from "../../bot-threads-contract";
+import type { BotThreadInfo } from "../../bot/threads-contract";
 import type { rpcContract } from "../../contract";
 import { routeContainer } from "../../kit/app/container";
 import type { CommandPaletteProps } from "../../kit/app/host-sdk";

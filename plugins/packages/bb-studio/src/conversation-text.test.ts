@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
-import { PING_MARKER } from "./bot-cache";
+import { PING_MARKER } from "./bot/cache";
 import { ConversationText, hasWords, messageText, queryWords, snippetOf, summaryBody, summaryPreview } from "./conversation-text";
 import { MIGRATIONS } from "./migrations";
 

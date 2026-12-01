@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { registerContextCardRow, useHostContextCard, type ContextCardRow } from "../../kit/app/host-sdk";
 import type { BotCacheStateView } from "../../contract";
-import { formatTokens, formatUsd } from "../../bot-cache-format";
+import { formatTokens, formatUsd } from "../../bot/cache-format";
 import { useCall, useLive, type Method, type RpcInput } from "../live";
 
 const POLL_MS = 60_000;

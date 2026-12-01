@@ -9,7 +9,7 @@
 // the schema, which rejects unknown keys, and Bots.selfEdit refuses it too.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { BOT_SHAPES } from "./bot-shapes";
+import { BOT_SHAPES } from "./shapes";
 import type { Bots } from "./bot";
 
 /** bot_profile_update's parameters: the self-editable fields only; any other key fails to parse. */

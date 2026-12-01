@@ -11,7 +11,7 @@
 // database, so a restart doesn't repeat a nudge.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import { approvalDirective, approvalReason, isWorkerApproval, shortApproval, type Interaction as ApprovalInteraction } from "./worker-approvals";
+import { approvalDirective, approvalReason, isWorkerApproval, shortApproval, type Interaction as ApprovalInteraction } from "../worker-approvals";
 
 type Sdk = BbPluginApi["sdk"];
 type Thread = { id: string; title?: string | null; titleFallback?: string | null; projectId?: string | null };

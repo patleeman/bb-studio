@@ -6,7 +6,7 @@ import { Badge, GHOST_BUTTON } from "../../kit/app/index";
 import { errorMessage, relativeTime } from "../../kit/format";
 import { Icon } from "../../kit/ui/index";
 import { useState, type ReactNode } from "react";
-import type { MaintenanceRule } from "../../bot-maintenance";
+import type { MaintenanceRule } from "../../bot/maintenance";
 import { useCall, useLive, type Method, type RpcInput } from "../live";
 import { useOpenThread } from "./workspace";
 

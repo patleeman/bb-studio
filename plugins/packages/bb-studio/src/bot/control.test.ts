@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { botControlRefusal } from "./bot";
-import { twoBots } from "./test/bot-fixture";
+import { twoBots } from "../test/bot-fixture";
 
 it("lets only a Bot's own chat pause or stop it; refuses runners, threads it started and other threads", async () => {
   const { bots } = await twoBots();

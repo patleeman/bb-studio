@@ -1,8 +1,8 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { archiveQuietly, fallbackSummary, FINISH_TIMEOUT_MS, finishInstruction, finishSummaryPrompt, mainCard, NO_REPLIES_SUMMARY, registerBotFinish } from "./bot-finish";
-import { BotThreads, type Signals, type ThreadFacts } from "./bot-threads";
-import { MIGRATIONS } from "./migrations";
+import { archiveQuietly, fallbackSummary, FINISH_TIMEOUT_MS, finishInstruction, finishSummaryPrompt, mainCard, NO_REPLIES_SUMMARY, registerBotFinish } from "./finish";
+import { BotThreads, type Signals, type ThreadFacts } from "./threads";
+import { MIGRATIONS } from "../migrations";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

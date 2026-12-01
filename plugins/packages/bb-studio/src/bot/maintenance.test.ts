@@ -1,9 +1,9 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { BotMaintenance, archiveAge, finished, maintenanceDefaults, maintenanceDryRun, memoryNeedsTidy, pullRequestMerged, readWorkspaceStatus, workspaceBlock } from "./bot-maintenance";
-import { migratedPluginDb } from "./test/migrated-db";
-import { testScheduler } from "./test/scheduler-fixture";
-import { SkillLearning, type SkillState } from "./skill-learning";
+import { BotMaintenance, archiveAge, finished, maintenanceDefaults, maintenanceDryRun, memoryNeedsTidy, pullRequestMerged, readWorkspaceStatus, workspaceBlock } from "./maintenance";
+import { migratedPluginDb } from "../test/migrated-db";
+import { testScheduler } from "../test/scheduler-fixture";
+import { SkillLearning, type SkillState } from "../skill-learning";
 const DAY = 86_400_000;
 const now = 200 * DAY;
 const dispose: (() => Promise<void>)[] = [];

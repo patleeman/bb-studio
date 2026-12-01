@@ -40,7 +40,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { mapPool } from "./kit/pool";
+import { mapPool } from "../kit/pool";
 
 type Sdk = BbPluginApi["sdk"];
 type Listed = Awaited<ReturnType<Sdk["threads"]["list"]>>[number];

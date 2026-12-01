@@ -1,7 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { MIGRATIONS } from "./migrations";
-import { BotNudges, nudgeNote, nudgeReason, type NudgeOwner } from "./bot-nudge";
+import { MIGRATIONS } from "../migrations";
+import { BotNudges, nudgeNote, nudgeReason, type NudgeOwner } from "./nudge";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

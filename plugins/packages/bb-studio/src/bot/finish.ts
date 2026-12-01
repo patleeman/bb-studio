@@ -29,10 +29,10 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import type { BotThreads, ThreadFacts } from "./bot-threads";
-import type { BotChange } from "./bot-signal";
-import { archivedByTrash } from "./bot-trash";
-import { memoryPath } from "./memory/shared";
+import type { BotThreads, ThreadFacts } from "./threads";
+import type { BotChange } from "./signal";
+import { archivedByTrash } from "./trash";
+import { memoryPath } from "../memory/shared";
 
 type Sdk = BbPluginApi["sdk"];
 

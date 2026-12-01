@@ -1,8 +1,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { MAIN_HEAL_MS, type Bots } from "../bot";
-import { conversationTitle, workerStatus } from "../bot-threads";
-import type { registerBotThreads } from "../bot-threads-server";
+import { MAIN_HEAL_MS, type Bots } from "../bot/bot";
+import { conversationTitle, workerStatus } from "../bot/threads";
+import type { registerBotThreads } from "../bot/threads-server";
 import type { registerDecisions } from "../decisions/server";
 import { errorText } from "../hub";
 import { fromAnotherThread, MainPushes } from "../main-push";

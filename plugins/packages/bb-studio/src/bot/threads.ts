@@ -62,10 +62,10 @@
 // they come back.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import { overlayMirrorLive, type MirrorLive } from "./mirror-live";
-import { kindOf, type BotChange } from "./bot-signal";
-import { taskTitle } from "./tasks/store";
-import { compareWorkers, workerDone, type WorkerSchedule } from "./worker-order";
+import { overlayMirrorLive, type MirrorLive } from "../mirror-live";
+import { kindOf, type BotChange } from "./signal";
+import { taskTitle } from "../tasks/store";
+import { compareWorkers, workerDone, type WorkerSchedule } from "../worker-order";
 
 type Sdk = BbPluginApi["sdk"];
 

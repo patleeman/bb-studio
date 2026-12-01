@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { conversationWorkers, staleRaises, type BotThreadRecord, type ThreadFacts } from "./bot-threads";
+import { conversationWorkers, staleRaises, type BotThreadRecord, type ThreadFacts } from "./threads";
 
 const NOW = 1_800_000_000_000;
 const rec = (over: Partial<BotThreadRecord>): BotThreadRecord => ({

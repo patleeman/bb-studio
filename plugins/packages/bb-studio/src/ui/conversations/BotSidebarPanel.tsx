@@ -33,7 +33,7 @@
 // in model.ts. The header and the switcher are marked no-drag.
 import { experimental_ThreadActionsContextMenu as ThreadActionsContextMenu, experimental_useProviders as useProviders, experimental_useSidebarThreads, useBbNavigate, useSdk, type PluginThreadActionTarget, type PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type WheelEvent } from "react";
-import type { BotSpace } from "../../bot-threads-contract";
+import type { BotSpace } from "../../bot/threads-contract";
 import { Icon } from "../../kit/app/index";
 import { useNow } from "../../kit/app/visible-poll";
 import { noteBotThread } from "./bot-thread-owners";

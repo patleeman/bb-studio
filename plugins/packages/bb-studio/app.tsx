@@ -104,7 +104,7 @@ import { BOT_SUBPATH } from "./src/ui/bot/BotHome";
 import { BotPanel } from "./src/ui/bot/BotTabs";
 import { BotCacheBanner } from "./src/ui/bot/BotCache";
 import { BotThreadDirective, openThreadBeside, ReplyInThreadAction, SIDE_THREAD_ACTION, SideThreadPanel, ThreadIndicators } from "./src/ui/bot/SideThreads";
-import { BOT_THREAD_DIRECTIVE } from "./src/bot-side-threads";
+import { BOT_THREAD_DIRECTIVE } from "./src/bot/side-threads";
 import { registerForkFromHere } from "./src/ui/conversations/fork-from-here";
 import { canShowBot, openThreadVia, showBotNumber } from "./src/ui/conversations/state";
 import { BotsSidebarSection, BotThreadList, ThreadListSwitcher } from "./src/ui/bot/BotSidebar";

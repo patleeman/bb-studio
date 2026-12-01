@@ -25,7 +25,7 @@
 // retired Call's tables (voice_calls, voice_call_events; append-only).
 import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
-import { addRealtimeUsage, addTranscriptionUsage, EMPTY_TALLY, liveCost, realtimeCost, type RealtimeTally } from "../../bot-prices";
+import { addRealtimeUsage, addTranscriptionUsage, EMPTY_TALLY, liveCost, realtimeCost, type RealtimeTally } from "../../bot/prices";
 import { buildSeed, type SeedInput, type VoiceIdentity } from "./identity";
 import { speakable } from "./speakable";
 import { pickSettings } from "../../settings/schema";

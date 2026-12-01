@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { SKILL_NAME, type Bots } from "../bot";
+import { SKILL_NAME, type Bots } from "../bot/bot";
 import { opNeeds } from "../op-errors";
 import { callText, clipLine, nextLine, pageByKey, pageText, staleCursor } from "../paging";
 import { patchText, type SkillLearning } from "../skill-learning";

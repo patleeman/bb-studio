@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import type { Bots } from "./bot";
+import type { Bots } from "./bot/bot";
 import { markWelcomeOpened, readFlag, runOnboarding, welcomeThreadOf, type OnboardingProviderState } from "./onboarding";
 
 export const ONBOARDING_POLL_MS = 5_000;

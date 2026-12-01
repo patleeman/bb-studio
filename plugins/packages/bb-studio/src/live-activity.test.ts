@@ -1,6 +1,6 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { BotThreads, type Signals, type ThreadFacts } from "./bot-threads";
+import { BotThreads, type Signals, type ThreadFacts } from "./bot/threads";
 import { buildDigest, DIGEST_HEADER, digestFor, registerLiveActivity, registerTurnContext, toolTitle, type DigestConversation, type DigestWorker } from "./live-activity";
 import { MIGRATIONS } from "./migrations";
 import { ThreadSeeds, TURN_CONTEXT_MAX } from "./thread-seeds";

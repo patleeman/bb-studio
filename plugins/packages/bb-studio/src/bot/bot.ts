@@ -1,4 +1,4 @@
-import { LoopStore } from './loops/store';
+import { LoopStore } from '../loops/store';
 // The user's Bot: an always-on agent with a name, an avatar and a state
 // (active, paused, stopped), modelled on ChatGPT's dots. It replaces the
 // Chief of Staff. Its thread is an implementation detail: it is the personal
@@ -23,15 +23,15 @@ import { LoopStore } from './loops/store';
 // sourceThreadId and is often the user's own work, so Stop leaves it running.
 // Stop records the automations and runners it paused (bot_stop_paused), and
 // Resume turns back on exactly those.
-import { errorMessage } from "./kit/format";
-import { parseAppearance, type Appearance } from "./theme/appearance";
-import { parsePresence, type Presence } from "./presence/schema";
-import { ModelNames } from "./model-names";
+import { errorMessage } from "../kit/format";
+import { parseAppearance, type Appearance } from "../theme/appearance";
+import { parsePresence, type Presence } from "../presence/schema";
+import { ModelNames } from "../model-names";
 import { z } from "zod";
-import type { BotActivityView, BotProfileChangeView, BotScheduledView, BotSkillView, BotView, HeartbeatRun } from "./contract";
-import { EXTERNAL_PROVIDERS, externalName, externalNote } from "./external-providers";
+import type { BotActivityView, BotProfileChangeView, BotScheduledView, BotSkillView, BotView, HeartbeatRun } from "../contract";
+import { EXTERNAL_PROVIDERS, externalName, externalNote } from "../external-providers";
 
-export { EXTERNAL_AGENTS_PLUGIN_ID, EXTERNAL_PROVIDERS, externalNote } from "./external-providers";
+export { EXTERNAL_AGENTS_PLUGIN_ID, EXTERNAL_PROVIDERS, externalNote } from "../external-providers";
 export {
   BOT_ID,
   CHECKIN_PRESET_IDS,
@@ -77,7 +77,7 @@ export {
   type ReasoningLevel,
   type SelfEditField,
   type ThreadExecution,
-} from "./bot-model";
+} from "./model";
 import {
   asReasoning,
   automationRow,
@@ -124,19 +124,19 @@ import {
   type ReasoningLevel,
   type Sdk,
   type SelfEditField,
-} from "./bot-model";
-import { BotSkillStore } from "./bot-skills";
-import { addCheckinLine } from "./core-skill";
-import { dropRetiredMemory, migrateCoreSkill, type CoreMigration } from "./core-skill-migrate";
-import { BOT_RUN_PREFIX, heartbeatCron, PERSONAL_PROJECT_ID } from "./project-lead";
-import { readyProvider, type OnboardingProviderState } from "./onboarding";
-import { rpcErrorStatus } from "./kit/server/index";
-import { mapPool } from "./kit/pool";
-import { threadModel } from "./thread-model";
-import { ensureColumns } from "./schema-columns";
-import { turnStartedAt } from "./turn-started";
-import { botAttention, pendingInteractions, threadWaitingFor, type BotAttention } from "./bot-attention";
-import type { SkillHit } from "./skill-search";
+} from "./model";
+import { BotSkillStore } from "./skills";
+import { addCheckinLine } from "../core-skill";
+import { dropRetiredMemory, migrateCoreSkill, type CoreMigration } from "../core-skill-migrate";
+import { BOT_RUN_PREFIX, heartbeatCron, PERSONAL_PROJECT_ID } from "../project-lead";
+import { readyProvider, type OnboardingProviderState } from "../onboarding";
+import { rpcErrorStatus } from "../kit/server/index";
+import { mapPool } from "../kit/pool";
+import { threadModel } from "../thread-model";
+import { ensureColumns } from "../schema-columns";
+import { turnStartedAt } from "../turn-started";
+import { botAttention, pendingInteractions, threadWaitingFor, type BotAttention } from "./attention";
+import type { SkillHit } from "../skill-search";
 
 export class Bots {
   private readonly skillStore: BotSkillStore;

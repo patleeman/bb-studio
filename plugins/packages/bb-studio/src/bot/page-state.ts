@@ -11,7 +11,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { clockMinute, groupKey } from "./calendar-group-key";
+import { clockMinute, groupKey } from "../calendar-group-key";
 
 export const GROUP_NAME_MAX = 60;
 

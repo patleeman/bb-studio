@@ -1,7 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it } from "vitest";
-import { migratedPluginDb } from "./test/migrated-db";
-import { ADOPT_RECENT, agentFork, BotThreads, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./bot-threads";
+import { migratedPluginDb } from "../test/migrated-db";
+import { ADOPT_RECENT, agentFork, BotThreads, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./threads";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

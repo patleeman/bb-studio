@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { botControlRefusal, type Bots } from "../bot";
-import { registerBotProfileTools } from "../bot-profile-tools";
+import { botControlRefusal, type Bots } from "../bot/bot";
+import { registerBotProfileTools } from "../bot/profile-tools";
 import { callText, nextLine, pageSections, staleCursor } from "../paging";
 import { presenceTools } from "../presence/agent-tools";
 import type { PresenceService } from "../presence/service";

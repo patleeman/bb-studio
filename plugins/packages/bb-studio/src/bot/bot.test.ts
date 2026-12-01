@@ -1,18 +1,18 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MIGRATIONS } from "./migrations";
-import { defaultAppearance } from "./theme/appearance";
-import { NORD } from "./theme/builtin/classic";
-import { GRID } from "./theme/builtin/grid";
-import { testScheduler } from "./test/scheduler-fixture";
-import { migratedPluginDb } from "./test/migrated-db";
+import { MIGRATIONS } from "../migrations";
+import { defaultAppearance } from "../theme/appearance";
+import { NORD } from "../theme/builtin/classic";
+import { GRID } from "../theme/builtin/grid";
+import { testScheduler } from "../test/scheduler-fixture";
+import { migratedPluginDb } from "../test/migrated-db";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { botHeartbeat, botInstructions, BOT_ID, Bots, newMainNote, CHECKIN_PRESETS, classifyActivity, descendants, setupInput, spawnedBy, startedBy } from "./bot";
-import { SKILL_CHANGED } from "./bot-skills";
-import { CORE_TEMPLATE, DEFAULT_CHECKIN, sectionText } from "./core-skill";
-import { PERSONAL_PROJECT_ID, ProjectLeads } from "./project-lead";
+import { SKILL_CHANGED } from "./skills";
+import { CORE_TEMPLATE, DEFAULT_CHECKIN, sectionText } from "../core-skill";
+import { PERSONAL_PROJECT_ID, ProjectLeads } from "../project-lead";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

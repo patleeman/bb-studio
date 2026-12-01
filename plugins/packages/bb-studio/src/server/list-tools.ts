@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import type { Bots } from "../bot";
+import type { Bots } from "../bot/bot";
 import type { HubItem, StudioHub } from "../hub";
 import { ITEM_FAMILIES, ITEM_TYPES } from "../item-model";
 import { relativeTime, untitled } from "../kit/format";

@@ -5,9 +5,9 @@
 // (`studio_changed`), so open views reload. The README's "Conversations and
 // workers: the API" section lists each method with its shapes for clients
 // (the desktop app now, the iOS app later).
-import { appearanceSchema } from "./theme/appearance";
-import { presenceSchema } from "./presence/schema";
-import { conversationRequestSchema } from "./kit/contract";
+import { appearanceSchema } from "../theme/appearance";
+import { presenceSchema } from "../presence/schema";
+import { conversationRequestSchema } from "../kit/contract";
 import { z } from "zod";
 
 const threadId = z.string().min(1).max(200);

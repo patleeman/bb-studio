@@ -1,8 +1,8 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it } from "vitest";
-import { MIGRATIONS } from "./migrations";
-import { BotPageState, groupRenameKey, registerGroupTool } from "./bot-page-state";
-import { groupKey } from "./calendar-group-key";
+import { MIGRATIONS } from "../migrations";
+import { BotPageState, groupRenameKey, registerGroupTool } from "./page-state";
+import { groupKey } from "../calendar-group-key";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

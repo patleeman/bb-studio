@@ -387,7 +387,7 @@ test("quiet: one line instead of Working now and Needs you, and the last run", a
 });
 
 test("Needs you: a failed run with Open and Dismiss, a pending question, and maintenance's call; a later success clears the failure", async () => {
-  const { maintenanceDefaults } = await import("../../bot-maintenance");
+  const { maintenanceDefaults } = await import("../../bot/maintenance");
   const now = Date.now();
   const security = { id: "security", kind: "runner", name: "Security", original: false, instruction: "", schedule: { type: "times", days: [0, 1, 2, 3, 4, 5, 6], times: ["13:00"] }, scheduleText: "Every day at 1:00 PM", state: "active", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: null, target: "own", targetName: "Security", threadId: "thr_sec" };
   const failed = { runs: [{ id: "run_9", at: now - 3_600_000, status: "failed", manual: false, outcome: "Failed: couldn't sign in to Wyze", threadId: "thr_sec_run" }] };
@@ -1032,7 +1032,7 @@ test("a thread dragged from a bot's list onto Threads comes back; a Threads row 
 
 test("adopts a suggested runner from maintenance without a confirmation dialog", async () => {
   const { BotMaintenance } = await import("./BotMaintenance");
-  const { maintenanceDefaults } = await import("../../bot-maintenance");
+  const { maintenanceDefaults } = await import("../../bot/maintenance");
   state.data = { bot_maintenance_get: { settings: maintenanceDefaults(), liveAt: null, runs: [{ at: Date.now(), dryRun: true, summary: "Dry run", actions: [], needsCall: [], suggestions: [{ text: "Consider Report as a runner", threadId: "thr_adopt", automationId: "auto1" }] }] } };
   await show(<BotMaintenance botId="bot_main" />);
   await act(async () => button("Adopt").click());

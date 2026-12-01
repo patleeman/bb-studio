@@ -1,7 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { countReplies, inferSideKind, KIND_RECORDED_SINCE, SIDE_CHAT_SEED_PREFIX, SideThreads, snippet, type TimelineRow } from "./bot-side-threads";
-import { MIGRATIONS } from "./migrations";
+import { countReplies, inferSideKind, KIND_RECORDED_SINCE, SIDE_CHAT_SEED_PREFIX, SideThreads, snippet, type TimelineRow } from "./side-threads";
+import { MIGRATIONS } from "../migrations";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });

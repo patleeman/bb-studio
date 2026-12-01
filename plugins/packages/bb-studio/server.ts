@@ -12,7 +12,7 @@
 // - The query language (src/query.ts) drives the Library, the agent tool and CLI.
 // - Studio keeps the sidebar's tabs, one per opened item (src/tabs.ts).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { registerGroupTool } from "./src/bot-page-state";
+import { registerGroupTool } from "./src/bot/page-state";
 import type { LeanStore } from "./src/context-lean";
 import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";

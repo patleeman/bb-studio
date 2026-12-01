@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerArtifacts } from "../artifacts/server";
 import { displayTitle as artifactTitle, versionType as artifactVersionType } from "../artifacts/server/store";
-import type { Bots } from "../bot";
+import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import { registerCode } from "../code/server";
 import { leanFor, type LeanStore } from "../context-lean";

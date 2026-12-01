@@ -8,33 +8,33 @@
 // reply and clears its needs-you mark once the user replied after it; every
 // status change of a recorded thread (active, idle, failed, a pending
 // question) tells open views to reload.
-import type { Appearance } from "./theme/appearance";
-import type { Presence } from "./presence/schema";
+import type { Appearance } from "../theme/appearance";
+import type { Presence } from "../presence/schema";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { callText, clipLine, nextLine, pageSections, staleCursor } from "./paging";
-import type { ThreadSeeds } from "./thread-seeds";
-import { BotThreads, botOwnThread, forkUndecided, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./bot-threads";
-import type { WorkerSchedule } from "./worker-order";
-import { ConversationText, plainLine, queryWords, snippetOf, summaryBody, summaryPreview } from "./conversation-text";
-import { isWorkerApproval, viewOf, waitingOn, workerApprovalPush, type Interaction, type WorkerApprovalPush } from "./worker-approvals";
-import { PERSONAL_PROJECT_ID } from "./project-lead";
-import { modelProblem } from "./thread-model";
-import { isFinishing } from "./bot-finish";
-import { kindOf, type BotChange } from "./bot-signal";
-import type { BotChangeKind } from "./bot-threads-contract";
-import { hiddenByTrash } from "./bot-trash";
-import type { MirroredBatch, MirrorLive } from "./mirror-live";
-import { SideThreads } from "./bot-side-threads";
-import { MessageThreads, type MessageRef } from "./message-threads";
-import { MirrorCatchUp } from "./mirror-catch-up";
-import type { BotSpace, BotThreadInfo, ConversationRow, LibraryItem, LibraryKind, NewConversationRequest } from "./bot-threads-contract";
-import type { ReasoningLevel } from "./kit/reasoning";
-import type { IndexedItem } from "./item-index";
-import { familyHref, itemType } from "./item-model";
-import type { Recording } from "./kit/talk-contract";
-import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "./talk/shared/format";
+import { callText, clipLine, nextLine, pageSections, staleCursor } from "../paging";
+import type { ThreadSeeds } from "../thread-seeds";
+import { BotThreads, botOwnThread, forkUndecided, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./threads";
+import type { WorkerSchedule } from "../worker-order";
+import { ConversationText, plainLine, queryWords, snippetOf, summaryBody, summaryPreview } from "../conversation-text";
+import { isWorkerApproval, viewOf, waitingOn, workerApprovalPush, type Interaction, type WorkerApprovalPush } from "../worker-approvals";
+import { PERSONAL_PROJECT_ID } from "../project-lead";
+import { modelProblem } from "../thread-model";
+import { isFinishing } from "./finish";
+import { kindOf, type BotChange } from "./signal";
+import type { BotChangeKind } from "./threads-contract";
+import { hiddenByTrash } from "./trash";
+import type { MirroredBatch, MirrorLive } from "../mirror-live";
+import { SideThreads } from "./side-threads";
+import { MessageThreads, type MessageRef } from "../message-threads";
+import { MirrorCatchUp } from "../mirror-catch-up";
+import type { BotSpace, BotThreadInfo, ConversationRow, LibraryItem, LibraryKind, NewConversationRequest } from "./threads-contract";
+import type { ReasoningLevel } from "../kit/reasoning";
+import type { IndexedItem } from "../item-index";
+import { familyHref, itemType } from "../item-model";
+import type { Recording } from "../kit/talk-contract";
+import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "../talk/shared/format";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
 

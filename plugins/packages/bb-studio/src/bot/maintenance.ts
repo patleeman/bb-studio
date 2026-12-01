@@ -1,11 +1,11 @@
 // Built-in Bot housekeeping. Every destructive decision is recomputed before
 // execution; unknown ownership, targets or workspace status fail closed.
-import { ALWAYS_ON_CAP, SECTION_CAPS, bulletCount, lintAlwaysOn, sectionText } from "./core-skill";
+import { ALWAYS_ON_CAP, SECTION_CAPS, bulletCount, lintAlwaysOn, sectionText } from "../core-skill";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { scheduleKey, type EngineScheduler } from "./triggers/scheduler";
-import { archiveQuietly } from "./bot-finish";
+import { scheduleKey, type EngineScheduler } from "../triggers/scheduler";
+import { archiveQuietly } from "./finish";
 
 type Sdk = BbPluginApi["sdk"];
 type Thread = Awaited<ReturnType<Sdk["threads"]["list"]>>[number];

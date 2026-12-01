@@ -37,9 +37,9 @@
 // `permanent`.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import type { BotChange } from "./bot-signal";
-import type { BotThreads, ThreadFacts } from "./bot-threads";
-import { rpcErrorStatus } from "./kit/server/core";
+import type { BotChange } from "./signal";
+import type { BotThreads, ThreadFacts } from "./threads";
+import { rpcErrorStatus } from "../kit/server/core";
 
 type Sdk = BbPluginApi["sdk"];
 

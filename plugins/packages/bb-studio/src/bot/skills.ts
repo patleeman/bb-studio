@@ -2,11 +2,11 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type Database from "better-sqlite3";
-import type { BotSkillView } from "./contract";
-import { SKILL_NAME, skillMarkdown, skillView, type SkillRow } from "./bot-model";
-import { lineDiff, lintSkill } from "./skill-learning";
-import { ALWAYS_ON_CAP, alwaysOnChars, lintAlwaysOn } from "./core-skill";
-import { rankSkills, type SearchableSkill, type SkillHit } from "./skill-search";
+import type { BotSkillView } from "../contract";
+import { SKILL_NAME, skillMarkdown, skillView, type SkillRow } from "./model";
+import { lineDiff, lintSkill } from "../skill-learning";
+import { ALWAYS_ON_CAP, alwaysOnChars, lintAlwaysOn } from "../core-skill";
+import { rankSkills, type SearchableSkill, type SkillHit } from "../skill-search";
 
 /** bot_skill_write's refusal when `ifBody` no longer matches: the skill changed (or appeared) since the caller read it. */
 export const SKILL_CHANGED = "This skill changed since you opened it. Nothing was saved: read it again and redo the edit.";

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { botAttention, interactionReason, threadWaitingFor, visibleReply } from "./bot-attention";
+import { botAttention, interactionReason, threadWaitingFor, visibleReply } from "./attention";
 
 const question = { id: "q", status: "pending", payload: { kind: "user_question" }, createdAt: 50 };
 const approval = { id: "a", status: "pending", payload: { kind: "approval" }, createdAt: 60 };

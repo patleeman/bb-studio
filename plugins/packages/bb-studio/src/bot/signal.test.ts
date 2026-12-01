@@ -1,13 +1,13 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { registerBotFinish } from "./bot-finish";
-import { BotSignal } from "./bot-signal";
-import type { ThreadFacts } from "./bot-threads";
-import { BOT_THREADS_CHANNEL } from "./bot-threads-contract";
-import { registerBotThreads } from "./bot-threads-server";
-import { MIGRATIONS } from "./migrations";
-import { twoBots } from "./test/bot-fixture";
-import { defaultPresence } from "./presence/schema";
+import { registerBotFinish } from "./finish";
+import { BotSignal } from "./signal";
+import type { ThreadFacts } from "./threads";
+import { BOT_THREADS_CHANNEL } from "./threads-contract";
+import { registerBotThreads } from "./threads-server";
+import { MIGRATIONS } from "../migrations";
+import { twoBots } from "../test/bot-fixture";
+import { defaultPresence } from "../presence/schema";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { vi.useRealTimers(); for (const fn of dispose.splice(0)) await fn(); });

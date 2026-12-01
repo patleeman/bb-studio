@@ -1,7 +1,7 @@
 // The Bot's drawn avatar: a solid shape in a color with two dot eyes. A Bot
 // without a shape (made before avatars were drawn) shows its emoji.
 import * as BbApp from "@get-bb/plugin-sdk/app";
-import { BOT_SHAPES } from "../../bot-shapes";
+import { BOT_SHAPES } from "../../bot/shapes";
 
 export type BotShape = (typeof BOT_SHAPES)[number];
 export { BOT_SHAPES };

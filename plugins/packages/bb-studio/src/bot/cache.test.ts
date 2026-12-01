@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BotCacheWarmer, breakEvenHours, CACHE_TTL_MS, coldSendUsd, decideWarm, DEFAULT_WARM, formatTokens, formatUsd, inOverage,
   isPingRequest, isUserRequest, PING_EVERY_MS, PING_TEXT, pingUsd, STARTUP_GRACE_MS, STARTUP_MIN_MS, warmingPerHourUsd, warmSendUsd, type WarmInput,
-} from "./bot-cache";
-import { MODEL_PRICES, priceFor } from "./bot-prices";
-import { rpcContract } from "./contract";
-import { MIGRATIONS } from "./migrations";
+} from "./cache";
+import { MODEL_PRICES, priceFor } from "./prices";
+import { rpcContract } from "../contract";
+import { MIGRATIONS } from "../migrations";
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const T0 = 1_800_000_000_000;

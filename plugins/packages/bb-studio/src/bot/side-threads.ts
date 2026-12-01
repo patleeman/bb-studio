@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import { isReplyTitle } from "./reply-title";
+import { isReplyTitle } from "../reply-title";
 
 type Sdk = BbPluginApi["sdk"];
 

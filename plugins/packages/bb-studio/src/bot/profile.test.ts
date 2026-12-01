@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { BOT_ID, checkSelfEdit } from "./bot";
-import { registerBotProfileTools } from "./bot-profile-tools";
-import { twoBots } from "./test/bot-fixture";
+import { registerBotProfileTools } from "./profile-tools";
+import { twoBots } from "../test/bot-fixture";
 
 async function withTools() {
   const x = await twoBots();

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { APP_POINTER, CONTINUE_POINTER, endOfReplyPointer, MINI_POINTER, PAGE_POINTER, studioInstructions, STRAND_POINTER } from "./agent-instructions";
-import { botInstructions } from "./bot";
-import { SKILLS_LINE, skillsCountLine } from "./bot-model";
-import { conversationInstructions } from "./bot-threads";
+import { botInstructions } from "./bot/bot";
+import { SKILLS_LINE, skillsCountLine } from "./bot/model";
+import { conversationInstructions } from "./bot/threads";
 import { DEFAULT_REPLIES } from "./explore/prompt";
 import { BUILTIN_KINDS, resolveKinds, routingInstructions } from "./kinds";
 import { MemoryService, withMemory } from "./memory/service";
