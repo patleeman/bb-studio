@@ -180,66 +180,73 @@ final class TerminalConnection: NSObject, ObservableObject, TerminalViewDelegate
 private struct TerminalCanvas: UIViewRepresentable {
     let connection: TerminalConnection
     let fontSize: Double
+    /// A kept tab behind the shown one (`workbenchTabHidden`).
+    let hidden: Bool
 
-    func makeUIView(context: Context) -> SwiftTerm.TerminalView {
-        let view = SwiftTerm.TerminalView(frame: .zero)
-        view.terminalDelegate = connection
-        view.nativeBackgroundColor = UIColor(white: 0.07, alpha: 1)
-        view.nativeForegroundColor = UIColor(white: 0.9, alpha: 1)
-        view.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        view.accessibilityIdentifier = "terminalCanvas"
-        connection.view = view
-        return view
+    /// The terminal sits in a plain view of its own: SwiftUI owns the root
+    /// view's hiding, and its opacity and hit testing stop at UIKit's edge.
+    func makeUIView(context: Context) -> UIView {
+        let terminal = SwiftTerm.TerminalView(frame: .zero)
+        terminal.terminalDelegate = connection
+        terminal.nativeBackgroundColor = UIColor(white: 0.07, alpha: 1)
+        terminal.nativeForegroundColor = UIColor(white: 0.9, alpha: 1)
+        terminal.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        // A steady cursor: a blinking one animates for good, in a kept tab too. A program can still ask for a blink.
+        terminal.getTerminal().setCursorStyle(.steadyBlock)
+        // Named by its terminal: each tab shows its own.
+        terminal.accessibilityIdentifier = "terminal-\(connection.terminalId)"
+        connection.view = terminal
+        let container = UIView()
+        container.addSubview(terminal)
+        terminal.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            terminal.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            terminal.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            terminal.topAnchor.constraint(equalTo: container.topAnchor),
+            terminal.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        return container
     }
 
-    func updateUIView(_ view: SwiftTerm.TerminalView, context: Context) {
-        if view.font.pointSize != fontSize {
-            view.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    func updateUIView(_ container: UIView, context: Context) {
+        guard let terminal = connection.view else { return }
+        // Behind the shown tab: out of reach of touches, VoiceOver and the keyboard.
+        terminal.isHidden = hidden
+        if hidden, terminal.isFirstResponder { _ = terminal.resignFirstResponder() }
+        if terminal.font.pointSize != fontSize {
+            terminal.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         }
     }
 }
 
-/// A terminal; restarting swaps in the new session in place.
+/// One terminal in its Workbench tab, under the conversation's bar: its
+/// actions go up to the conversation's ⋯. Restarting starts a new session
+/// (a new id), renaming retitles it and closing ends it; the tab follows each.
 struct TerminalScreen: View {
-    @State var terminalId: String
-
-    var body: some View {
-        TerminalPane(terminalId: terminalId) { terminalId = $0 }.id(terminalId)
-    }
-}
-
-private struct TerminalPane: View {
     let terminalId: String
-    let restarted: (String) -> Void
+    let tab: TerminalTabEvents
     @EnvironmentObject private var app: AppModel
     private let operation = ServerOperation()
     private var client: BBClient { operation.client }
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.workbenchTabHidden) private var hidden
     @StateObject private var connection: TerminalConnection
     @AppStorage("terminalFontSize") private var fontSize = 12.0
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var confirmingClose = false
 
-    init(terminalId: String, restarted: @escaping (String) -> Void) {
+    init(terminalId: String, tab: TerminalTabEvents) {
         self.terminalId = terminalId
-        self.restarted = restarted
+        self.tab = tab
         _connection = StateObject(wrappedValue: TerminalConnection(terminalId: terminalId, client: AppModel.shared.client))
     }
 
     var body: some View {
-        TerminalCanvas(connection: connection, fontSize: fontSize)
-            .ignoresSafeArea(.container, edges: .bottom)
+        TerminalCanvas(connection: connection, fontSize: fontSize, hidden: hidden)
             .background(Color(white: 0.07))
             .overlay(alignment: .top) { banner }
-            .navigationTitle(connection.session?.title ?? "Terminal")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarBackground(Color(white: 0.07), for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar(.hidden, for: .tabBar)
-            .toolbar { ToolbarItem(placement: .primaryAction) { menu } }
+            .screenActions(actions)
             .onAppear { connection.start() }
             .onDisappear { connection.stop() }
             .onChange(of: scenePhase) { _, phase in
@@ -285,34 +292,24 @@ private struct TerminalPane: View {
             .padding(8)
     }
 
-    private var menu: some View {
-        Menu {
-            Section {
-                Button { UIPasteboard.general.string.map(connection.send(text:)) } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                }
-                Button { copyScreen() } label: { Label("Copy Output", systemImage: "doc.on.doc") }
-                Button { connection.send([0x03]) } label: { Label("Send Ctrl-C", systemImage: "xmark.octagon") }
-            }
-            Section {
-                Button { fontSize = min(fontSize + 1, 24) } label: { Label("Larger Text", systemImage: "textformat.size.larger") }
-                Button { fontSize = max(fontSize - 1, 8) } label: { Label("Smaller Text", systemImage: "textformat.size.smaller") }
-            }
-            Section {
-                Button {
-                    newTitle = connection.session?.title ?? ""
-                    renaming = true
-                } label: { Label("Rename", systemImage: "pencil") }
-                Button { Task { await restart() } } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                Button(role: .destructive) { confirmingClose = true } label: { Label("Close Terminal", systemImage: "xmark") }
-            }
-            if let session = connection.session {
-                Text(session.initialCwd)
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel("Terminal actions")
+    private var actions: [ScreenAction] {
+        [
+            ScreenAction(id: "paste", title: "Paste", systemImage: "doc.on.clipboard") {
+                UIPasteboard.general.string.map(connection.send(text:))
+            },
+            ScreenAction(id: "copyOutput", title: "Copy Output", systemImage: "doc.on.doc") { copyScreen() },
+            ScreenAction(id: "ctrlC", title: "Send Ctrl-C", systemImage: "xmark.octagon") { connection.send([0x03]) },
+            ScreenAction(id: "textSize", title: "Text Size", systemImage: "textformat.size", children: [
+                ScreenAction(id: "larger", title: "Larger Text", systemImage: "textformat.size.larger") { fontSize = min(fontSize + 1, 24) },
+                ScreenAction(id: "smaller", title: "Smaller Text", systemImage: "textformat.size.smaller") { fontSize = max(fontSize - 1, 8) },
+            ]),
+            ScreenAction(id: "rename", title: "Rename", systemImage: "pencil") {
+                newTitle = connection.session?.title ?? ""
+                renaming = true
+            },
+            ScreenAction(id: "restart", title: "Restart", systemImage: "arrow.clockwise") { Task { await restart() } },
+            ScreenAction(id: "close", title: "Close Terminal", systemImage: "xmark", role: .destructive) { confirmingClose = true },
+        ]
     }
 
     private func copyScreen() {
@@ -325,13 +322,16 @@ private struct TerminalPane: View {
     private func rename() async {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        do { try await client.renameTerminal(terminalId, title: title) } catch {
+        do {
+            try await client.renameTerminal(terminalId, title: title)
+            operation.complete(on: app) { tab.renamed(title) }
+        } catch {
             connection.error = BBClient.describe(error, server: client.baseURL)
         }
     }
 
     private func restart() async {
-        do { let id = try await client.restartTerminal(terminalId).id; operation.complete(on: app) { restarted(id) } } catch {
+        do { let id = try await client.restartTerminal(terminalId).id; operation.complete(on: app) { tab.restarted(id) } } catch {
             connection.error = BBClient.describe(error, server: client.baseURL)
         }
     }
@@ -339,9 +339,16 @@ private struct TerminalPane: View {
     private func close() async {
         do {
             try await client.closeTerminal(terminalId)
-            operation.complete(on: app) { dismiss() }
+            operation.complete(on: app) { tab.closed() }
         } catch {
             connection.error = BBClient.describe(error, server: client.baseURL)
         }
     }
+}
+
+/// What the terminal's tab does when the terminal changes.
+struct TerminalTabEvents {
+    var restarted: (String) -> Void
+    var renamed: (String) -> Void
+    var closed: () -> Void
 }

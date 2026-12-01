@@ -47,12 +47,14 @@ struct WorkbenchView: View {
 }
 
 /// A heavy tab kept loaded while another shows: unseen, untouchable, and its
-/// actions don't reach the More menu (the shown tab's do).
+/// actions don't reach the More menu (the shown tab's do). A UIKit view in it
+/// reads `workbenchTabHidden`: SwiftUI's hiding stops at UIKit's edge.
 struct WorkbenchHiddenTab: ViewModifier {
     var hidden = true
 
     func body(content: Content) -> some View {
         content
+            .environment(\.workbenchTabHidden, hidden)
             .transformPreference(ScreenActionsKey.self) { if hidden { $0 = [] } }
             .opacity(hidden ? 0 : 1)
             .allowsHitTesting(!hidden)

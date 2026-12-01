@@ -18,7 +18,6 @@ enum Route: Hashable {
     case artifact(id: String)
     case design(id: String)
     case mini(id: String)
-    case terminals(scope: TerminalScope, title: String)
     /// Visual Chat (the studio-visual-chat plugin): its chats, and one chat (nil: a new one).
     case visualChats
     case visualChat(threadId: String?)

@@ -35,7 +35,7 @@ struct WorkbenchTabBody: View {
         case .diff(let path): WorkbenchDiffTab(path: path, threadId: threadId)
         case .browser(let url): WorkbenchBrowserTab(url: url)
         case .item(let route): WorkbenchItemTab(route: route)
-        case .terminal: WorkbenchItemTab(route: .terminals(scope: .thread(threadId), title: tab.title))
+        case .terminal(let id): WorkbenchTerminalTab(tabId: tab.id, terminalId: id, threadId: threadId)
         case .thread(let id, let worker):
             WorkbenchTabCard(title: tab.title, detail: worker ? "A worker's transcript." : "A conversation.",
                              systemImage: "bubble.left.and.text.bubble.right", action: ("Open", { openThread(id) }))
@@ -57,7 +57,8 @@ enum WorkbenchTabKind: Equatable {
     case browser(URL)
     /// A Studio item with a native screen of its own (drawing, app, artifact, recording).
     case item(Route)
-    case terminal
+    /// One terminal, as the desktop keys its terminal tabs (`ref.terminalId`).
+    case terminal(String)
     case thread(String, worker: Bool)
     case web
     case unsafeLink
@@ -97,7 +98,7 @@ enum WorkbenchTabKind: Equatable {
             if let path = ref.path, !path.isEmpty { self = .file(path: path, environmentId: ref.environmentId) } else { self = .incomplete }
         case "diff": self = .diff(path: ref.path.flatMap { $0.isEmpty ? nil : $0 })
         case "browser": self = tab.safeURL.map(Self.browser) ?? .unsafeLink
-        case "terminal": self = .terminal
+        case "terminal": self = ref.terminalId.flatMap { $0.isEmpty ? nil : Self.terminal($0) } ?? .incomplete
         case "conversation", "worker": self = id.map { .thread($0, worker: ref.kind == "worker") } ?? .incomplete
         default: self = .web
         }
@@ -105,7 +106,7 @@ enum WorkbenchTabKind: Equatable {
 }
 
 /// A screen the phone already has (a drawing, an app, an artifact, a
-/// recording, the terminals), shown in the tab with no bar of its own: in a
+/// recording), shown in the tab with no bar of its own: in a
 /// Workbench its `screenToolbar` hands its actions to the conversation's ⋯,
 /// with Open Full Screen, which pushes it as it is everywhere else. No stack
 /// of its own: a nested stack's hidden bar hides the conversation's, its
@@ -130,9 +131,25 @@ private struct WorkbenchItemTab: View {
         case .mini(let id): MiniAppView(id: id)
         case .artifact(let id): ArtifactView(id: id)
         case .recording(let id): RecordingDetailView(id: id)
-        case .terminals(let scope, let title): TerminalsView(scope: scope, title: title)
         default: EmptyView()
         }
+    }
+}
+
+/// A terminal tab: its one terminal. Restarting points the tab at the new
+/// shell; closing the terminal closes the tab, as on the desktop.
+private struct WorkbenchTerminalTab: View {
+    let tabId: String
+    let terminalId: String
+    let threadId: String
+
+    var body: some View {
+        let store = WorkbenchStore.shared
+        TerminalScreen(terminalId: terminalId, tab: TerminalTabEvents(
+            restarted: { store.retarget(tabId, to: $0, in: threadId) },
+            renamed: { store.retarget(tabId, to: terminalId, title: $0, in: threadId) },
+            closed: { store.close(tabId, in: threadId) }))
+            .id(terminalId)
     }
 }
 

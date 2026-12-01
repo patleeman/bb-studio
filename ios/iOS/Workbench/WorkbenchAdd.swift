@@ -2,11 +2,11 @@ import SwiftUI
 
 /// What the Workbench menu adds as a tab: the desktop New Tab page's "New"
 /// actions the phone shows, in its order (Studio's `NEW_TAB_ACTIONS`,
-/// src/tab-kinds.ts: page, whiteboard, design, app), then Open link (bb's
-/// Open browser), then New tab… to find anything else. New conversation and
-/// Start terminal stay on the desktop: neither is a tab the phone makes.
+/// src/tab-kinds.ts: page, whiteboard, design, app), then bb's own Open
+/// browser (Open link) and Start terminal, then New tab… to find anything
+/// else. New conversation stays on the desktop: it is no tab.
 enum WorkbenchAdd: String, CaseIterable, Identifiable {
-    case page, whiteboard, design, app, link, find
+    case page, whiteboard, design, app, link, terminal, find
 
     var id: String { rawValue }
 
@@ -18,6 +18,7 @@ enum WorkbenchAdd: String, CaseIterable, Identifiable {
         case .design: "New design"
         case .app: "New app"
         case .link: "Open link…"
+        case .terminal: "Start terminal"
         case .find: "New tab…"
         }
     }
@@ -29,18 +30,20 @@ enum WorkbenchAdd: String, CaseIterable, Identifiable {
         case .design: "paintpalette"
         case .app: "macwindow"
         case .link: "globe"
+        case .terminal: "apple.terminal"
         case .find: "plus"
         }
     }
 
-    /// What Studio makes for it; nil for Open link and New tab…, which ask first.
+    /// What Studio makes for it; nil for Open link and New tab…, which ask
+    /// first, and Start terminal, which the conversation's host starts.
     var made: Made? {
         switch self {
         case .page: .item(pluginId: "pages", kind: "page", tab: "page")
         case .whiteboard: .whiteboardPage
         case .design: .item(pluginId: "design", kind: "design", tab: "design")
         case .app: .item(pluginId: "minis", kind: "mini", tab: "app")
-        case .link, .find: nil
+        case .link, .terminal, .find: nil
         }
     }
 
@@ -48,6 +51,9 @@ enum WorkbenchAdd: String, CaseIterable, Identifiable {
     var untitled: String? { made == nil ? nil : "Untitled " + title.replacingOccurrences(of: "New ", with: "") }
 
     var accessibilityId: String { "workbenchAdd-\(rawValue)" }
+
+    /// The alert's title when it fails.
+    var failure: String { self == .terminal ? "Couldn't start the terminal" : "Couldn't add the tab" }
 
     enum Made: Equatable {
         /// Studio's `create` for the plugin's kind; the tab opens it as `tab` (tab-kinds.ts's kind).
@@ -68,7 +74,7 @@ enum WorkbenchAdd: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Workbench menu's add section: the New actions, Open link and New tab….
+/// The Workbench menu's add section: the New actions, Open link, Start terminal and New tab….
 struct WorkbenchAddItems: View {
     let add: (WorkbenchAdd) -> Void
 
@@ -81,7 +87,7 @@ struct WorkbenchAddItems: View {
 }
 
 /// Runs what the Workbench menu picked for a conversation: makes the item
-/// and opens it as a tab, asks for a link, or finds one (New tab…). The tab
+/// and opens it as a tab, asks for a link, starts a terminal, or finds one (New tab…). The tab
 /// opens shown, and `reveal` brings the Workbench into view. One add runs at
 /// a time per conversation (`WorkbenchStore.whileAdding`), from any menu.
 struct WorkbenchAdding: ViewModifier {
@@ -137,15 +143,17 @@ struct WorkbenchAdding: ViewModifier {
         case .link:
             link = ""
             alert = .link
+        case .terminal:
+            adding(picked) { try await WorkbenchStore.shared.startTerminal(in: threadId) }
         default:
             guard let made = picked.made, let title = picked.untitled else { return }
-            adding { try await WorkbenchStore.shared.make(made, title: title, projectId: projectId, in: threadId) }
+            adding(picked) { try await WorkbenchStore.shared.make(made, title: title, projectId: projectId, in: threadId) }
         }
     }
 
     private func openLink() {
         guard let url = WorkbenchAdd.link(link) else { return }
-        adding {
+        adding(.link) {
             try await WorkbenchStore.shared.add(.init(kind: "browser", url: url.absoluteString), title: url.host() ?? url.absoluteString, in: threadId)
         }
     }
@@ -153,7 +161,7 @@ struct WorkbenchAdding: ViewModifier {
     /// Adds the tab, then brings the Workbench into view; or says why not.
     /// Either waits for Open link's alert to finish leaving: a change made
     /// under a leaving alert can be lost (the flip, or the next alert).
-    private func adding(_ work: @escaping @MainActor () async throws -> Void) {
+    private func adding(_ picked: WorkbenchAdd, _ work: @escaping @MainActor () async throws -> Void) {
         guard let task = WorkbenchStore.shared.whileAdding(threadId, work) else { return }
         Task {
             let result = await task.result
@@ -161,16 +169,21 @@ struct WorkbenchAdding: ViewModifier {
             if settled > .now { try? await Task.sleep(for: .seconds(settled.timeIntervalSinceNow)) }
             switch result {
             case .success: reveal()
-            case .failure(let error): alert = .failure(BBClient.describe(error, server: app.client.baseURL))
+            case .failure(let error): alert = .failure(title: picked.failure, message: describe(error, picked))
             }
         }
+    }
+
+    private func describe(_ error: Error, _ picked: WorkbenchAdd) -> String {
+        let server = app.client.baseURL
+        return picked == .terminal ? TerminalStartError.describe(error, server: server) : BBClient.describe(error, server: server)
     }
 }
 
 /// The Workbench menu's alert: Open link's prompt, or an add that failed.
 enum WorkbenchAddAlert: Equatable {
     case link
-    case failure(String)
+    case failure(title: String, message: String)
 
     /// How long an alert takes to leave: UIKit won't present another meanwhile.
     static let leaving: TimeInterval = 0.5
@@ -178,14 +191,14 @@ enum WorkbenchAddAlert: Equatable {
     var title: String {
         switch self {
         case .link: "Open link"
-        case .failure: "Couldn't add the tab"
+        case .failure(let title, _): title
         }
     }
 
     var message: String {
         switch self {
         case .link: "It opens as a tab here and on the desktop."
-        case .failure(let message): message
+        case .failure(_, let message): message
         }
     }
 }

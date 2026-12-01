@@ -158,6 +158,27 @@ final class WorkbenchStore {
         }
     }
 
+    /// Starts a shell in the conversation's workspace, on its host, and opens
+    /// it as the shown tab: the desktop's Start terminal.
+    func startTerminal(in threadId: String) async throws {
+        let session = try await newTerminal(threadId)
+        try await add(.init(kind: "terminal", terminalId: session.id), title: session.title, in: threadId)
+    }
+
+    /// Points a terminal tab at its terminal (a restarted one has a new id), and retitles it.
+    func retarget(_ tabId: String, to terminalId: String, title: String? = nil, in threadId: String) {
+        Task { await mutate(threadId, op: "update", tabId: tabId, ref: .init(kind: "terminal", terminalId: terminalId), title: title) }
+    }
+
+    private func newTerminal(_ threadId: String) async throws -> (id: String, title: String) {
+        #if DEBUG
+        if WorkbenchDemo.state(threadId) != nil { return WorkbenchDemo.terminal() }
+        #endif
+        // SwiftTerm resizes it to the tab once it attaches.
+        let session = try await client.createTerminal(threadId: threadId, cols: 60, rows: 30)
+        return (session.id, session.title)
+    }
+
     @discardableResult
     private func show(_ ref: WorkbenchTab.Ref, title: String, in threadId: String) async -> Bool {
         guard let (result, tabId) = await mutate(threadId, op: "open", ref: ref, title: title, focus: true),
@@ -297,11 +318,21 @@ enum WorkbenchDemo {
     }
     private static var madeCount = 0
 
+    /// A started terminal, offline: a new id each time. Nothing answers on its socket.
+    static func terminal() -> (id: String, title: String) {
+        madeCount += 1
+        return ("term_qa_new_\(madeCount)", "Terminal \(madeCount)")
+    }
+
     static func mutate(_ store: WorkbenchStore, _ threadId: String, op: String, tabId: String?, ref: WorkbenchTab.Ref?,
                        title: String?) -> (WorkbenchResult, String?) {
         guard var state = states[threadId] else { return (.ok, tabId) }
         switch op {
         case "close": state.tabs.removeAll { $0.id == tabId }
+        case "update":
+            guard let ref, let at = state.tabs.firstIndex(where: { $0.id == tabId }) else { break }
+            state.tabs[at].ref = ref
+            if let title { state.tabs[at].title = title }
         case "open":
             guard let ref else { break }
             let id = "tab-\(state.version + 1)"

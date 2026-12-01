@@ -35,9 +35,8 @@ struct ConversationMenuItems: View {
             }
         }
         Section {
-            if TerminalScope.forThread(session.threadId, environmentId: model.thread?.environmentId) != nil {
+            if model.thread?.environmentId != nil {
                 item("Files & changes", "folder", .files, id: "menuFiles")
-                item("Terminals", "apple.terminal", .terminals, id: "menuTerminals")
             }
             item("Recent prompts", "clock.arrow.circlepath", .history, id: "menuHistory")
             if plugins.contains("studio") {
