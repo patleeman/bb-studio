@@ -1869,6 +1869,38 @@ describe("bring-over API and review fixes", () => {
     }
   });
 
+  it("logs a polled route once per state change, and every refusal", async () => {
+    const f = await fixture();
+    adoptUiTokenHash({ BB_STUDIO_UI_TOKEN_SHA256: tokenHash(TOKEN) });
+    const lines: unknown[] = [];
+    const api = app(f, lines);
+    const logged = () =>
+      lines.filter(
+        (line) => (line as [unknown, string])[1] === "Bring-over request",
+      ).length;
+    const poll = { headers: { "x-bb-studio-ui-token": TOKEN } };
+    for (let i = 0; i < 3; i += 1) {
+      expect(
+        (await api.request("/fork/bring-over/jobs/current", poll)).status,
+      ).toBe(200);
+    }
+    expect(logged()).toBe(1);
+    expect((await api.request("/fork/bring-over/jobs/current")).status).toBe(
+      403,
+    );
+    expect((await api.request("/fork/bring-over/jobs/current")).status).toBe(
+      403,
+    );
+    expect(logged()).toBe(3);
+    expect(
+      (await api.request("/fork/bring-over/jobs/current", poll)).status,
+    ).toBe(200);
+    expect(
+      (await api.request("/fork/bring-over/jobs/current", poll)).status,
+    ).toBe(200);
+    expect(logged()).toBe(4);
+  });
+
   it("fails a job whose copy of bb can't be opened, and lets the next one start", async () => {
     const f = await fixture();
     await rm(f.snapshot.snapshotPath, { force: true });
