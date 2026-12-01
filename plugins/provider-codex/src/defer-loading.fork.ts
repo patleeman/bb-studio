@@ -34,11 +34,10 @@ const NAMESPACE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function forkCodexDeferLoading(inputSchema: unknown): { inputSchema: unknown; deferNamespace?: string } {
   if (typeof inputSchema !== "object" || inputSchema === null || Array.isArray(inputSchema)) return { inputSchema };
-  const marker = (inputSchema as Record<string, unknown>)[FORK_DEFER_LOADING_KEY];
+  if (!Object.hasOwn(inputSchema, FORK_DEFER_LOADING_KEY)) return { inputSchema };
+  const { [FORK_DEFER_LOADING_KEY]: marker, ...schema } = inputSchema as Record<string, unknown>;
   const namespace = marker === true ? "bb" : typeof marker === "string" && NAMESPACE.test(marker) ? marker : null;
-  if (namespace === null) return { inputSchema };
-  const { [FORK_DEFER_LOADING_KEY]: _marker, ...schema } = inputSchema as Record<string, unknown>;
-  return { inputSchema: schema, deferNamespace: namespace };
+  return namespace === null ? { inputSchema: schema } : { inputSchema: schema, deferNamespace: namespace };
 }
 
 /** Eager tools stay as they are; marked ones go, deferred and without the key, into one namespace per name. */
@@ -48,16 +47,20 @@ export function forkGroupDeferredCodexTools(specs: DynamicToolSpec[] | undefined
   const out: DynamicToolSpec[] = [];
   const groups = new Map<string, Extract<DynamicToolSpec, { type: "namespace" }>>();
   for (const spec of specs) {
-    const marked = spec.type === "function" ? forkCodexDeferLoading(spec.inputSchema) : { inputSchema: undefined };
-    if (spec.type !== "function" || marked.deferNamespace === undefined) { out.push(spec); continue; }
-    if (!defer) { out.push({ ...spec, inputSchema: marked.inputSchema as typeof spec.inputSchema }); continue; }
+    if (spec.type !== "function") { out.push(spec); continue; }
+    const marked = forkCodexDeferLoading(spec.inputSchema);
+    const cleanSpec =
+      marked.inputSchema === spec.inputSchema
+        ? spec
+        : { ...spec, inputSchema: marked.inputSchema as typeof spec.inputSchema };
+    if (marked.deferNamespace === undefined || !defer) { out.push(cleanSpec); continue; }
     let group = groups.get(marked.deferNamespace);
     if (!group) {
       group = { type: "namespace", name: marked.deferNamespace, description: `More ${marked.deferNamespace} tools, loaded when searched for.`, tools: [] };
       groups.set(marked.deferNamespace, group);
       out.push(group);
     }
-    group.tools.push({ ...spec, inputSchema: marked.inputSchema as typeof spec.inputSchema, deferLoading: true });
+    group.tools.push({ ...cleanSpec, deferLoading: true });
   }
   return out;
 }
