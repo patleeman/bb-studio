@@ -81,7 +81,7 @@ export function useForkTimelineFilter(
   const pending = useRef(false);
   const mounted = useRef(true);
   const lastLoad = useRef<string | null>(null);
-  const [, setLoaded] = useState(0);
+  const [loaded, setLoaded] = useState(0);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -101,7 +101,7 @@ export function useForkTimelineFilter(
         pending.current = false;
         if (mounted.current) setLoaded((count) => count + 1);
       });
-  });
+  }, [filter, needOlder, isLoadingOlder, onLoadOlder, threadId, oldest, loaded]);
   if (!filter) {
     return { rows, hasOlderTimelineRows: hasOlder, expandAll: false, active: false };
   }
@@ -235,7 +235,7 @@ function useZoomAnchor(
   const rowsRef = useRef(rows);
   useLayoutEffect(() => {
     rowsRef.current = rows;
-  });
+  }, [rows]);
   const slots = useSyncExternalStore(
     subscribePluginSlots,
     () => getPluginSlotSnapshot().timelineFilters,
