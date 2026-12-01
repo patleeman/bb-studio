@@ -186,9 +186,10 @@ final class FeedPayloadTests: XCTestCase {
     }
 
     func testCustomHTML() throws {
-        let body = FeedBody(try item("custom", #"{"card":{"type":"html","html":"<b>Hi</b>"},"data":{"n":1},"height":200}"#))
-        guard case .custom(let card) = body else { return XCTFail("\(body)") }
-        XCTAssertEqual(card.html, "<b>Hi</b>")
+        let body = FeedBody(try item("custom", #"{"card":{"type":"html","html":"<p><strong>Hi</strong></p>"},"data":{"n":1},"height":200}"#))
+        guard case .custom(let content) = body else { return XCTFail("\(body)") }
+        XCTAssertFalse(content.dropped)
+        XCTAssertEqual(content.nodes, [.element(.init(tag: "p", children: [.element(.init(tag: "strong", children: [.text("Hi")]))]))])
     }
 
     func testCustomMiniShowsTitleAndOpen() throws {
@@ -232,23 +233,92 @@ final class FeedPayloadTests: XCTestCase {
     }
 }
 
-final class FeedSandboxTests: XCTestCase {
-    func testThePolicyComesFirstAndRunsNothing() {
-        let document = FeedSandbox.document("<img src='https://example.com/x.png'>")
-        let policy = document.range(of: "Content-Security-Policy")!
-        XCTAssertLessThan(policy.lowerBound, document.range(of: "<img")!.lowerBound)
-        XCTAssertTrue(FeedSandbox.policy.hasPrefix("default-src 'none'"))
-        XCTAssertFalse(FeedSandbox.policy.contains("script-src"), "drawn, never run")
-        XCTAssertFalse(FeedSandbox.policy.contains("connect-src"), "nothing reopens the network")
-        XCTAssertTrue(FeedSandbox.policy.contains("form-action 'none'"))
+/// The custom card's allowlist, as the desktop's (feed-ui.test.tsx, "custom HTML card"):
+/// the same markup, the same hostile cases.
+final class FeedCardHTMLTests: XCTestCase {
+    /// What would be drawn, written back as HTML, to search for anything that got through.
+    private func shown(_ nodes: [FeedCardHTML.Node]) -> String {
+        nodes.map { node in
+            switch node {
+            case .text(let text): return text
+            case .element(let e):
+                var attributes = ""
+                if let colspan = e.colspan { attributes += " colspan=\"\(colspan)\"" }
+                if let src = e.src { attributes += " src=\"\(src)\"" }
+                if let alt = e.alt { attributes += " alt=\"\(alt)\"" }
+                return "<\(e.tag)\(attributes)>" + shown(e.children) + "</\(e.tag)>"
+            }
+        }.joined()
     }
 
-    func testOnlyItsOwnDocumentLoads() {
-        XCTAssertTrue(FeedSandbox.allows(URL(string: "about:blank")))
-        XCTAssertTrue(FeedSandbox.allows(URL(string: "about:srcdoc")))
-        XCTAssertFalse(FeedSandbox.allows(URL(string: "https://example.com")))
-        XCTAssertFalse(FeedSandbox.allows(URL(string: "bbstudio://page/x")))
-        XCTAssertFalse(FeedSandbox.allows(nil))
+    private func find(_ tag: String, in nodes: [FeedCardHTML.Node]) -> FeedCardHTML.Element? {
+        for node in nodes {
+            guard case .element(let e) = node else { continue }
+            if e.tag == tag { return e }
+            if let inner = find(tag, in: e.children) { return inner }
+        }
+        return nil
+    }
+
+    private func text(_ e: FeedCardHTML.Element?) -> String { shown(e?.children ?? []).replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression) }
+
+    func testDrawsTheAllowlist() {
+        let content = FeedCardHTML.content(#"<h2>Arrives Thu</h2><p><strong>10 AM</strong> to <em>2 PM</em></p><ul><li>Sign</li></ul><table><tbody><tr><td colspan="2">Box</td></tr></tbody></table><img alt="box" src="data:image/png;base64,AAAA">"#)
+        XCTAssertFalse(content.dropped)
+        XCTAssertEqual(text(find("h2", in: content.nodes)), "Arrives Thu")
+        XCTAssertEqual(text(find("strong", in: content.nodes)), "10 AM")
+        XCTAssertEqual(find("td", in: content.nodes)?.colspan, 2)
+        XCTAssertEqual(find("img", in: content.nodes)?.src, "data:image/png;base64,AAAA")
+        XCTAssertEqual(find("img", in: content.nodes)?.alt, "box")
+    }
+
+    func testDropsHostileMarkupAndSaysSo() {
+        let cases: [(String, String)] = [
+            ("script", "<p>ok</p><script>location='https://evil.example/'</script>"),
+            ("style element", "<style>@import url(https://evil.example/x.css)</style><p>ok</p>"),
+            ("svg SMIL link", #"<svg><a><animate attributeName="href" to="https://evil.example/leak" begin="0s"/><rect width="9" height="9"/></a></svg><p>ok</p>"#),
+            ("math", "<math><style>x</style></math><p>ok</p>"),
+            ("link", #"<p>ok <a href="https://evil.example/">here</a></p>"#),
+            ("attribute", #"<p style="background:u\72 l(https://evil.example/)" onclick="x()">ok</p>"#),
+            ("outside image", #"<img src="https://evil.example/pixel.png"><p>ok</p>"#),
+            ("srcset", #"<img src="data:image/png;base64,AAAA" srcset="data:image/png;base64,AAAA 1x, https://evil.example/x 2x"><p>ok</p>"#),
+            ("form", #"<form action="https://evil.example/"><input name="q"></form><p>ok</p>"#),
+            ("iframe", #"<iframe src="https://evil.example/"></iframe><p>ok</p>"#),
+            ("meta refresh", #"<meta http-equiv="refresh" content="0;url=https://evil.example/"><p>ok</p>"#),
+        ]
+        for (name, markup) in cases {
+            let content = FeedCardHTML.content(markup)
+            let html = shown(content.nodes)
+            XCTAssertNil(html.range(of: #"evil\.example|<script|<style|<svg|<math|<a |href=|onclick|srcset|<form|<iframe|<meta|style="#,
+                                    options: [.regularExpression, .caseInsensitive]), "\(name): \(html)")
+            XCTAssertTrue(html.contains("ok"), "\(name) keeps the rest: \(html)")
+            XCTAssertTrue(content.dropped, "\(name) says part isn't shown")
+        }
+    }
+
+    func testKeepsAnUnknownElementsText() {
+        let content = FeedCardHTML.content("<div><span>Hello</span></div>")
+        XCTAssertTrue(content.dropped)
+        XCTAssertEqual(content.nodes, [.text("Hello")])
+    }
+
+    func testOnlyRasterDataImages() {
+        XCTAssertNil(find("img", in: FeedCardHTML.content(#"<img src="data:image/svg+xml;base64,PHN2Zz4=">"#).nodes))
+        XCTAssertNotNil(find("img", in: FeedCardHTML.content(#"<img src="data:image/webp;base64,AAAA">"#).nodes))
+    }
+
+    func testCapsTheNodesAndTheDepth() {
+        let many = FeedCardHTML.content(String(repeating: "<p>x</p>", count: 1500))
+        XCTAssertTrue(many.dropped, "past 2000 nodes")
+        XCTAssertLessThanOrEqual(many.nodes.count, 1000)
+        let deep = FeedCardHTML.content(String(repeating: "<ul><li>", count: 100) + "deep")
+        XCTAssertTrue(deep.dropped, "nesting past the depth cap")
+    }
+
+    func testTablesListsEntitiesAndComments() {
+        let content = FeedCardHTML.content("<!-- note --><p>a &amp; b &lt;c&gt; &#x2713;<p>second<ul><li>one<li>two</ul>")
+        XCTAssertFalse(content.dropped, "a comment isn't content that was left out")
+        XCTAssertEqual(shown(content.nodes), "<p>a & b <c> ✓</p><p>second</p><ul><li>one</li><li>two</li></ul>")
     }
 }
 

@@ -1,32 +1,26 @@
 import SwiftUI
-import WebKit
+import UIKit
 
-/// A publisher's own card (2f; the contract's `custom`): its HTML in a
-/// sandboxed web view inside the same frame, never run. JavaScript is off,
-/// the store is non-persistent, a content security policy of
-/// `default-src 'none'` (data: images only) keeps it off the network, and
-/// it can't navigate or open windows. It can't edit or act; the frame's
-/// buttons do. It takes its content's height, capped. If it fails to load,
-/// the card shows the item's title and summary instead.
+/// A publisher's own card (2f; the contract's `custom`): its HTML rebuilt
+/// from the allowlist (`FeedCardHTML`) as native views, never run and
+/// never framed. It can't edit or act; the frame's buttons do. When
+/// anything was left out, the card says so and shows the item's summary.
 struct FeedCustomBody: View {
     let context: FeedContext
-    let card: FeedCustomCard
-    @State private var failed = false
-    @State private var height: CGFloat = 60
+    let content: FeedCardHTML.Content
 
     var body: some View {
-        if failed {
-            FeedFallbackBody(item: context.item)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                FeedSandboxedCard(html: card.html, height: $height, onFailure: { failed = true })
-                    .frame(height: min(height, FeedCustomCard.maxHeight))
-                    .clipShape(.rect(cornerRadius: 10))
-                    .accessibilityIdentifier("feedCustomCard")
-                Text("Custom card from \(context.item.publisher?.title ?? "a plugin")")
-                    .font(.caption2).foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 8) {
+            FeedHTMLBlocks(nodes: content.nodes, style: .body)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("feedCustomCard")
+            if content.dropped {
+                Text("Part of this card isn't shown. \(context.item.summary ?? "")")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("feedCustomDropped")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -47,83 +41,206 @@ struct FeedMiniBody: View {
     }
 }
 
-/// The sandbox itself.
-struct FeedSandboxedCard: UIViewRepresentable {
-    let html: String
-    @Binding var height: CGFloat
-    let onFailure: () -> Void
+/// The text style a container gives the runs inside it.
+enum FeedHTMLStyle {
+    case body, h1, h2, h3, h4, header, pre
 
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = UntrustedWeb.configuration()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        configuration.allowsInlineMediaPlayback = false
-        configuration.mediaTypesRequiringUserActionForPlayback = .all
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.uiDelegate = context.coordinator
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.scrollView.bounces = false
-        context.coordinator.watch(view.scrollView)
-        view.loadHTMLString(FeedSandbox.document(html), baseURL: nil)
-        return view
+    var font: Font {
+        switch self {
+        case .body: .subheadline
+        case .h1: .title3.weight(.semibold)
+        case .h2: .headline
+        case .h3: .subheadline.weight(.semibold)
+        case .h4, .header: .subheadline.weight(.medium)
+        case .pre: .footnote.monospaced()
+        }
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.parent = self
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var parent: FeedSandboxedCard
-        private var observation: NSKeyValueObservation?
-
-        init(parent: FeedSandboxedCard) { self.parent = parent }
-
-        /// The content's height, for the frame (capped by the card).
-        func watch(_ scrollView: UIScrollView) {
-            observation = scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, change in
-                guard let height = change.newValue?.height, height > 0 else { return }
-                DispatchQueue.main.async {
-                    guard let self, abs(self.parent.height - height) > 0.5 else { return }
-                    self.parent.height = max(height, CGFloat(FeedCustomCard.minHeight))
-                }
-            }
+    static func of(_ tag: String, inherited: FeedHTMLStyle) -> FeedHTMLStyle {
+        switch tag {
+        case "h1": .h1
+        case "h2": .h2
+        case "h3": .h3
+        case "h4": .h4
+        case "th": .header
+        case "pre": .pre
+        default: inherited
         }
-
-        /// Its own document (about:) and nothing else: no links, no forms, no reloads elsewhere.
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            FeedSandbox.allows(action.request.url) ? .allow : .cancel
-        }
-
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                     for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { parent.onFailure() }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { parent.onFailure() }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { parent.onFailure() }
     }
 }
 
-/// The sandbox's rules, apart from the view so they can be tested.
-enum FeedSandbox {
-    /// No script source at all: the card is drawn, never run (and JavaScript is off besides).
-    static let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src 'none'; form-action 'none'; base-uri 'none'"
+/// Nodes as blocks: runs of inline nodes become one text; the rest draw as themselves.
+struct FeedHTMLBlocks: View {
+    let nodes: [FeedCardHTML.Node]
+    let style: FeedHTMLStyle
 
-    /// The card's HTML behind the policy (first in the head, so it governs everything after it).
-    static func document(_ html: String) -> String {
-        """
-        <!doctype html><html><head><meta charset="utf-8">\
-        <meta http-equiv="Content-Security-Policy" content="\(policy)">\
-        <meta http-equiv="x-dns-prefetch-control" content="off">\
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">\
-        <style>:root{color-scheme:light dark}body{margin:0;padding:2px 0;font:15px/1.4 -apple-system,system-ui;background:transparent}</style>\
-        </head><body>\(html)</body></html>
-        """
+    /// One piece of a container: a run of inline nodes, or one block element.
+    enum Piece {
+        case inline([FeedCardHTML.Node])
+        case block(FeedCardHTML.Element)
     }
 
-    static func allows(_ url: URL?) -> Bool {
-        url?.scheme?.lowercased() == "about"
+    static let inlineTags: Set<String> = ["strong", "em", "code", "br"]
+
+    static func pieces(_ nodes: [FeedCardHTML.Node]) -> [Piece] {
+        var pieces: [Piece] = []
+        var run: [FeedCardHTML.Node] = []
+        func close() {
+            if run.contains(where: { if case .text(let t) = $0 { !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { true } }) {
+                pieces.append(.inline(run))
+            }
+            run = []
+        }
+        for node in nodes {
+            switch node {
+            case .text: run.append(node)
+            case .element(let element) where inlineTags.contains(element.tag): run.append(node)
+            case .element(let element):
+                close()
+                pieces.append(.block(element))
+            }
+        }
+        close()
+        return pieces
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(Self.pieces(nodes).enumerated()), id: \.offset) { _, piece in
+                switch piece {
+                case .inline(let run): Text(FeedHTMLInline.string(run)).font(style.font).fixedSize(horizontal: false, vertical: true)
+                case .block(let element): FeedHTMLBlock(element: element, style: style)
+                }
+            }
+        }
+    }
+}
+
+/// One block element, behind AnyView so nested cards keep a shallow type.
+struct FeedHTMLBlock: View {
+    let element: FeedCardHTML.Element
+    let style: FeedHTMLStyle
+
+    var body: some View { view }
+
+    private var view: AnyView {
+        let inner = FeedHTMLStyle.of(element.tag, inherited: style)
+        switch element.tag {
+        case "hr": return AnyView(Divider())
+        case "img": return AnyView(FeedHTMLImage(src: element.src ?? "", alt: element.alt))
+        case "ul", "ol": return AnyView(FeedHTMLList(element: element, style: style))
+        case "table": return AnyView(FeedHTMLTable(element: element))
+        case "pre":
+            return AnyView(ScrollView(.horizontal) {
+                Text(FeedHTMLInline.string(element.children, preserve: true)).font(FeedHTMLStyle.pre.font).padding(8)
+            }.background(.fill.quaternary, in: .rect(cornerRadius: 8)))
+        default: return AnyView(FeedHTMLBlocks(nodes: element.children, style: inner))
+        }
+    }
+}
+
+struct FeedHTMLList: View {
+    let element: FeedCardHTML.Element
+    let style: FeedHTMLStyle
+
+    var body: some View {
+        let items = element.children.compactMap { node -> FeedCardHTML.Element? in
+            if case .element(let item) = node { return item }
+            return nil
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(element.tag == "ol" ? "\(index + 1)." : "•").font(style.font).monospacedDigit()
+                    FeedHTMLBlocks(nodes: item.tag == "li" ? item.children : [.element(item)], style: style)
+                }
+            }
+        }
+    }
+}
+
+/// A table: its caption, then rows of cells (thead/tbody/tfoot flattened), colspan kept.
+struct FeedHTMLTable: View {
+    let element: FeedCardHTML.Element
+
+    private var caption: FeedCardHTML.Element? {
+        element.children.lazy.compactMap { if case .element(let e) = $0, e.tag == "caption" { e } else { nil } }.first
+    }
+
+    private var rows: [[FeedCardHTML.Element]] {
+        func elements(_ nodes: [FeedCardHTML.Node]) -> [FeedCardHTML.Element] {
+            nodes.compactMap { if case .element(let e) = $0 { e } else { nil } }
+        }
+        return elements(element.children).flatMap { part -> [FeedCardHTML.Element] in
+            ["thead", "tbody", "tfoot"].contains(part.tag) ? elements(part.children) : [part]
+        }
+        .filter { $0.tag == "tr" }
+        .map { elements($0.children).filter { $0.tag == "td" || $0.tag == "th" } }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let caption { FeedHTMLBlocks(nodes: caption.children, style: .header) }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, cells in
+                    GridRow {
+                        ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                            FeedHTMLBlocks(nodes: cell.children, style: cell.tag == "th" ? .header : .body)
+                                .gridCellColumns(cell.colspan ?? 1)
+                        }
+                    }
+                    Divider()
+                }
+            }
+        }
+    }
+}
+
+/// A data: image, decoded on the phone; nothing is fetched.
+struct FeedHTMLImage: View {
+    let src: String
+    let alt: String?
+
+    var body: some View {
+        if let image = Self.decode(src) {
+            Image(uiImage: image).resizable().scaledToFit()
+                .frame(maxWidth: min(image.size.width, 600), alignment: .leading)
+                .accessibilityLabel(alt ?? "Image")
+        }
+    }
+
+    static func decode(_ src: String) -> UIImage? {
+        guard let comma = src.firstIndex(of: ",") else { return nil }
+        let base64 = src[src.index(after: comma)...].filter { !$0.isWhitespace }
+        return Data(base64Encoded: String(base64), options: .ignoreUnknownCharacters).flatMap(UIImage.init(data:))
+    }
+}
+
+/// Inline runs as one attributed string: bold, italic, code, line breaks.
+enum FeedHTMLInline {
+    /// `preserve`: a pre's text keeps its spaces and line breaks.
+    static func string(_ nodes: [FeedCardHTML.Node], bold: Bool = false, italic: Bool = false, code: Bool = false, preserve: Bool = false) -> AttributedString {
+        var out = AttributedString()
+        for node in nodes {
+            switch node {
+            case .text(let text):
+                var run = AttributedString(preserve ? text : text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression))
+                var intent: InlinePresentationIntent = []
+                if bold { intent.insert(.stronglyEmphasized) }
+                if italic { intent.insert(.emphasized) }
+                if code { intent.insert(.code) }
+                if !intent.isEmpty { run.inlinePresentationIntent = intent }
+                out += run
+            case .element(let element):
+                switch element.tag {
+                case "br": out += AttributedString("\n")
+                case "img": break
+                default:
+                    out += string(element.children, bold: bold || element.tag == "strong" || element.tag == "th",
+                                  italic: italic || element.tag == "em", code: code || element.tag == "code", preserve: preserve)
+                }
+            }
+        }
+        return out
     }
 }

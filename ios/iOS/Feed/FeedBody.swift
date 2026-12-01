@@ -15,7 +15,8 @@ enum FeedBody {
     case schedule(Studio.FeedSuggestedSchedulePayload)
     case decision(Studio.FeedDecisionPayload)
     case text(String)
-    case custom(FeedCustomCard)
+    /// A custom HTML card, rebuilt from the allowlist.
+    case custom(FeedCardHTML.Content)
     /// A mini app card: the title and summary with Open.
     case mini(String)
     case fallback
@@ -62,7 +63,8 @@ enum FeedBody {
         case .custom:
             guard let p = item.payload(as: Studio.FeedCustomPayload.self), case .object(let card)? = p.card else { return nil }
             if card["type"]?.stringValue == "mini", let id = card["miniId"]?.stringValue { return .mini(id) }
-            return FeedCustomCard(p).map(FeedBody.custom)
+            guard card["type"]?.stringValue == "html", let html = card["html"]?.stringValue, !html.isEmpty else { return nil }
+            return .custom(FeedCardHTML.cached(html))
         case .unknown, nil:
             return nil
         }
@@ -75,21 +77,6 @@ enum FeedBody {
         case .suggested_schedule: "schedule"
         default: nil
         }
-    }
-}
-
-/// A custom kind's HTML card (drawn, never run; `FeedCustomBody`). It
-/// takes its content's height, capped here.
-struct FeedCustomCard: Equatable {
-    var html: String
-
-    static let maxHeight: CGFloat = 480
-    static let minHeight: CGFloat = 40
-
-    init?(_ payload: Studio.FeedCustomPayload) {
-        guard case .object(let card)? = payload.card, card["type"]?.stringValue == "html",
-              let html = card["html"]?.stringValue, !html.isEmpty else { return nil }
-        self.html = html
     }
 }
 

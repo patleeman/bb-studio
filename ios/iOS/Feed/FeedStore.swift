@@ -132,13 +132,19 @@ final class FeedStore {
         }
     }
 
+    /// An item the server sent back, wherever it's shown: open, held, snoozed, or fetched alone.
     private func replace(_ item: Studio.FeedItem) {
-        guard let id = item.id, var overview else { return }
+        guard let id = item.id else { return }
+        if extra[id] != nil { extra[id] = item }
+        guard var overview else { return }
         if let at = overview.items?.firstIndex(where: { $0.id == id }) { overview.items?[at] = item }
         for group in (overview.held ?? []).indices {
             if let at = overview.held?[group].items?.firstIndex(where: { $0.id == id }) { overview.held?[group].items?[at] = item }
         }
-        if extra[id] != nil { extra[id] = item }
+        if let at = overview.snoozed?.firstIndex(where: { $0.id == id }) {
+            // Reopened or done elsewhere: no longer counted as snoozed.
+            if item.state == .snoozed { overview.snoozed?[at] = item } else { overview.snoozed?.remove(at: at) }
+        }
         self.overview = overview
     }
 

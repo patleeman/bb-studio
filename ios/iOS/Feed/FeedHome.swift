@@ -76,6 +76,8 @@ struct FeedStackSection: View {
         Section {
             if let top = items.first {
                 FeedHomeCard(item: top, store: store, position: (1, items.count), primaryTrailing: folded, stacked: items.count > 1)
+                    // A new top card starts fresh (no 👎 question left open from the last one).
+                    .id(top.id)
             }
             if folded {
                 ForEach(items.dropFirst().prefix(4), id: \.id) { item in FeedRow(item: item) }
@@ -133,7 +135,7 @@ struct FeedHomeCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("feedCard-\(item.id ?? "")")
             if askingWhy {
-                FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false })
+                FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false }, sent: { askingWhy = false })
             } else {
                 FeedActionsRow(item: item, store: store, primaryTrailing: primaryTrailing,
                                runner: FeedActionRunner(item: item, store: store, app: app)) { askingWhy = true }

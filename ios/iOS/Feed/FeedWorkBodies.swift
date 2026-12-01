@@ -187,6 +187,8 @@ struct FeedScheduleBody: View {
 struct FeedScheduleField: View {
     let context: FeedContext
     let original: String
+    @FocusState private var focused: Bool
+    @Environment(\.feedEditing) private var editing
 
     var body: some View {
         LabeledContent("Runs") {
@@ -194,6 +196,8 @@ struct FeedScheduleField: View {
                 get: { context.store.editText(context.item, "schedule") ?? original },
                 set: { context.store.setEdit(context.item, "schedule", .string($0)) }))
                 .multilineTextAlignment(.trailing)
+                .focused($focused)
+                .modifier(FeedEditingFocus(focused: $focused, editing: editing))
                 .accessibilityIdentifier("feedSchedule")
         }
         .font(.subheadline)
@@ -277,6 +281,8 @@ struct FeedDecisionOther: View {
     let context: FeedContext
     let chosen: Bool
     let choose: () -> Void
+    @FocusState private var focused: Bool
+    @Environment(\.feedEditing) private var editing
 
     var body: some View {
         TextField("Something else…", text: Binding(
@@ -288,6 +294,8 @@ struct FeedDecisionOther: View {
             .font(.subheadline)
             .padding(10)
             .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+            .focused($focused)
+            .modifier(FeedEditingFocus(focused: $focused, editing: editing))
             .accessibilityIdentifier("feedOther")
     }
 }
@@ -303,5 +311,18 @@ struct FeedTextBody: View {
             FeedTitle(text: title)
             FeedMarkdown(markdown: markdown).font(.subheadline).lineLimit(full ? nil : 4)
         }
+    }
+}
+
+/// A plain text field on a pushed item, tied to the screen's editing state:
+/// focused, the bar turns to Done and the primary; Done gives the keyboard back.
+struct FeedEditingFocus: ViewModifier {
+    var focused: FocusState<Bool>.Binding
+    let editing: Binding<Bool>
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focused.wrappedValue) { _, now in if now != editing.wrappedValue { editing.wrappedValue = now } }
+            .onChange(of: editing.wrappedValue) { _, now in if !now, focused.wrappedValue { focused.wrappedValue = false } }
     }
 }
