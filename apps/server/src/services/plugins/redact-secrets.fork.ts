@@ -19,8 +19,12 @@ const SECRET_HEADER = new RegExp(
   `(\\b(?:authorization|proxy-authorization|x-api-key|api-key|x-auth-token|x-access-token)\\s*:\\s*)([^;\\r\\n"']+)`,
   "giu",
 );
+const COOKIE_JSON = new RegExp(
+  `("(?:set-cookie|cookie)"\\s*:\\s*")((?:[^"\\\\\\r\\n]|\\\\.)+)(")`,
+  "giu",
+);
 const COOKIE_HEADER = new RegExp(
-  `(\\b(?:set-cookie|cookie)\\s*:\\s*)([^\\r\\n"']+)`,
+  `(\\b(?:set-cookie|cookie)\\s*:[^\\S\\r\\n]*)([^\\r\\n]+)`,
   "giu",
 );
 const BEARER = new RegExp(
@@ -66,6 +70,11 @@ function redactHeader(_match: string, prefix: string, secret: string): string {
 
 export function redactSecrets(text: string): string {
   return text
+    .replace(
+      COOKIE_JSON,
+      (_match, prefix: string, secret: string, suffix: string) =>
+        `${prefix}${redactValue(secret)}${suffix}`,
+    )
     .replace(COOKIE_HEADER, redactHeader)
     .replace(SECRET_HEADER, redactHeader)
     .replace(BEARER, (match, prefix: string, secret: string) =>
