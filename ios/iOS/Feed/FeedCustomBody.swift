@@ -10,17 +10,30 @@ struct FeedCustomBody: View {
     /// The item's version: the parse is cached by it.
     let key: String
     let html: String
-    @State private var loaded: FeedCardHTML.Content?
+    /// The last parse that finished, with the version it was for.
+    @State private var loaded: (key: String, content: FeedCardHTML.Content)?
 
     var body: some View {
         Group {
-            if let content = loaded ?? FeedCardHTML.cached(key: key) {
+            if let content = Self.shown(key: key, cached: FeedCardHTML.cached(key: key), loaded: loaded) {
                 FeedCustomContent(context: context, content: content)
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .task(id: key) { loaded = await FeedCardHTML.load(key: key, html: html) }
+        .task(id: key) {
+            let content = await FeedCardHTML.load(key: key, html: html)
+            // A newer version (or the card leaving) cancelled this parse: its result isn't this card's.
+            guard !Task.isCancelled else { return }
+            loaded = (key, content)
+        }
+    }
+
+    /// What to draw for `key`: the cache's parse, else a finished parse of this same version; never an older one.
+    static func shown(key: String, cached: FeedCardHTML.Content?, loaded: (key: String, content: FeedCardHTML.Content)?) -> FeedCardHTML.Content? {
+        if let cached { return cached }
+        guard let loaded, loaded.key == key else { return nil }
+        return loaded.content
     }
 }
 

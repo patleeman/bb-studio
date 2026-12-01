@@ -367,6 +367,13 @@ final class FeedCardHTMLTests: XCTestCase {
         }
     }
 
+    func testACardShowsOnlyItsOwnVersionsParse() {
+        let old = FeedCardHTML.content("<p>old</p>"), new = FeedCardHTML.content("<p>new</p>")
+        XCTAssertNil(FeedCustomBody.shown(key: "i|2", cached: nil, loaded: ("i|1", old)), "a stale parse isn't drawn")
+        XCTAssertEqual(FeedCustomBody.shown(key: "i|2", cached: nil, loaded: ("i|2", new)), new)
+        XCTAssertEqual(FeedCustomBody.shown(key: "i|2", cached: new, loaded: ("i|1", old)), new, "the cache for this version wins")
+    }
+
     func testDataImagesMatchAnyCase() {
         XCTAssertNotNil(find("img", in: FeedCardHTML.content(#"<img src="DATA:IMAGE/PNG;BASE64,AAAA">"#).nodes))
     }
