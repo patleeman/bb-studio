@@ -16,10 +16,7 @@ describe("the bring-over token", () => {
   it("is one random secret per launch, given only to app windows' main frames", async () => {
     const handlers = new Map<
       string,
-      (event: {
-        sender: { id: number; mainFrame: unknown };
-        senderFrame: unknown;
-      }) => unknown
+      (event: { sender: { id: number }; senderFrame: unknown }) => unknown
     >();
     registerForkUiTokenIpc(
       {
@@ -30,29 +27,24 @@ describe("the bring-over token", () => {
       new Set([7]),
     );
     const handler = handlers.get(FORK_UI_TOKEN_GET_CHANNEL)!;
-    const mainFrame = { frameId: 1 };
-    const subFrame = { frameId: 2 };
+    const mainFrame = { frameId: 1, parent: null };
+    const subFrame = { frameId: 2, parent: mainFrame };
+    // A separate wrapper object for the same main frame still counts.
+    const sameMainFrame = { frameId: 1, parent: null };
     const token = handler({
-      sender: { id: 7, mainFrame },
+      sender: { id: 7 },
       senderFrame: mainFrame,
     });
     expect(typeof token).toBe("string");
     expect((token as string).length).toBeGreaterThanOrEqual(40);
-    expect(
-      handler({ sender: { id: 7, mainFrame }, senderFrame: mainFrame }),
-    ).toBe(token);
-    expect(
-      handler({ sender: { id: 7, mainFrame }, senderFrame: subFrame }),
-    ).toBeNull();
-    expect(
-      handler({ sender: { id: 7, mainFrame }, senderFrame: null }),
-    ).toBeNull();
-    expect(
-      handler({ sender: { id: 7, mainFrame }, senderFrame: undefined }),
-    ).toBeNull();
-    expect(
-      handler({ sender: { id: 8, mainFrame }, senderFrame: mainFrame }),
-    ).toBeNull();
+    expect(handler({ sender: { id: 7 }, senderFrame: mainFrame })).toBe(token);
+    expect(handler({ sender: { id: 7 }, senderFrame: sameMainFrame })).toBe(
+      token,
+    );
+    expect(handler({ sender: { id: 7 }, senderFrame: subFrame })).toBeNull();
+    expect(handler({ sender: { id: 7 }, senderFrame: null })).toBeNull();
+    expect(handler({ sender: { id: 7 }, senderFrame: undefined })).toBeNull();
+    expect(handler({ sender: { id: 8 }, senderFrame: mainFrame })).toBeNull();
     const invoke = vi.fn(async () => token);
     expect(
       await forkUiTokenApi({ invoke } as never).experimental_bringOverToken(),
