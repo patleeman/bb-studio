@@ -17,11 +17,13 @@ struct HomeView: View {
     @State private var projectsOpen = false
 
     private var view: BotThreadsView? { store.view(for: bot.id) }
+    private var feed: FeedStore { FeedStore.shared(botId: bot.id, client: app.client) }
 
     var body: some View {
         List {
             Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
                 .listRowBackground(Color.clear)
+            HomeFeedSection(store: feed, column: column)
             Section { HomeMemoryRow(botId: bot.id) }
             conversations
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
@@ -34,13 +36,17 @@ struct HomeView: View {
         .environment(\.defaultMinListRowHeight, 44)
         .refreshable {
             MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)
+            async let feedLoad: Void = feed.load()
             await store.refresh()
+            await feedLoad
             if projects.loaded { await loadProjects() }
         }
         .task(id: projectsOpen) {
             if projectsOpen && !projects.loaded { await loadProjects() }
         }
         .onChange(of: view?.conversations.map(\.threadId)) { _, ids in removed.formIntersection(ids ?? []) }
+        .modifier(FeedLoader(store: feed))
+        .overlay(alignment: .bottom) { FeedToastView(store: feed) }
         .accessibilityIdentifier("home")
     }
 

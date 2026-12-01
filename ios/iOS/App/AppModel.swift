@@ -35,6 +35,10 @@ enum Route: Hashable {
     case settings
     /// The Bot's theme picker.
     case theme
+    /// A feed item, whole: pushed from Home's feed (or the open Duo's right page).
+    case feedItem(id: String)
+    /// The feed's snoozed items, with when each comes back.
+    case feedSnoozed
 }
 
 extension Route {
@@ -138,6 +142,7 @@ final class AppModel: ObservableObject {
             self?.realtime.pauseThreadList(idle)
         }
         #if DEBUG
+        FeedDemo.install()
         BotSpacesDemo.install(BotSpacesStore.shared)
         #endif
     }
