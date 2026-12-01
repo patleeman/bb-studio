@@ -102,21 +102,21 @@ export function setupFeed(deps: {
   const starting = new Map<string, Promise<string>>();
 
   /**
-   * Starts an empty thread for an automation with no open run (the user's
-   * action only): its execution settings, hidden and filed under the item's
-   * Bot, recorded as the automation's, so its answers count as the
-   * automation's and later actions reuse it while it is open.
+   * Starts a thread for an automation with no open run (the user's action
+   * only), with the feed's message as its first message: one turn, nothing
+   * steered into a turn already running. Its execution settings, hidden and
+   * filed under the item's Bot, recorded as the automation's, so its answers
+   * count as the automation's and later actions reuse it while it is open.
    */
-  const startAutomationThread = async (automationId: string, projectId: string, botId: string): Promise<string> => {
+  const startAutomationThread = async (automationId: string, projectId: string, botId: string, text: string): Promise<string> => {
     const automation = await automations<{ name?: string; execution?: Record<string, unknown> & { mode?: string; targetThreadId?: string | null } }>("automations_get", { projectId, automationId })
       .catch((error) => { if (notFound(error)) throw new FeedPublisherGone(); throw error; });
     const execution = automation.execution;
     if (!execution || execution.mode !== "agent") throw new FeedPublisherGone();
     // A target-thread automation names its one thread: that one, unless it is gone too.
     if (execution.targetThreadId) { if (gone(await readThread(execution.targetThreadId))) throw new FeedPublisherGone(); return execution.targetThreadId; }
-    // No first message: no turn starts until the feed's message arrives.
     const thread = await bb.sdk.threads.spawn({
-      projectId, title: automation.name ?? "Automation", visibility: "hidden", input: [],
+      projectId, title: automation.name ?? "Automation", visibility: "hidden", input: [{ type: "text", text, mentions: [] }],
       ...(execution.environment ? { environment: execution.environment } : { environment: { type: "project-default" } }),
       ...(execution.providerId ? { providerId: execution.providerId } : {}), ...(execution.model ? { model: execution.model } : {}),
       ...(execution.reasoningLevel ? { reasoningLevel: execution.reasoningLevel } : {}), ...(execution.permissionMode ? { permissionMode: execution.permissionMode } : {}),
@@ -127,23 +127,23 @@ export function setupFeed(deps: {
     return thread.id;
   };
 
-  const automationThread = async (automationId: string, botId: string, create: boolean): Promise<{ threadId: string; started: boolean } | null> => {
+  const automationThread = async (automationId: string, botId: string, create: boolean, firstMessage?: (started: boolean) => string): Promise<{ threadId: string; delivered: boolean } | null> => {
     const projectId = store.automationProject(automationId);
     if (!projectId) throw new FeedPublisherGone();
     const inFlight = starting.get(automationId);
-    if (inFlight) return { threadId: await inFlight, started: false };
+    if (inFlight) return { threadId: await inFlight, delivered: false };
     const asked = Date.now();
     const open = await openAutomationThread(automationId, projectId);
-    if (open) return { threadId: open, started: false };
+    if (open) return { threadId: open, delivered: false };
     // Checked again, with no await in between: another action may have started one (or finished starting it) meanwhile.
     const raced = starting.get(automationId);
-    if (raced) return { threadId: await raced, started: false };
+    if (raced) return { threadId: await raced, delivered: false };
     const fresh = store.spawnedThreads({ type: "automation", id: automationId }).find((thread) => thread.at >= asked);
-    if (fresh) return { threadId: fresh.threadId, started: false };
-    if (!create) return null;
-    const start = startAutomationThread(automationId, projectId, botId).finally(() => { if (starting.get(automationId) === start) starting.delete(automationId); });
+    if (fresh) return { threadId: fresh.threadId, delivered: false };
+    if (!create || !firstMessage) return null;
+    const start = startAutomationThread(automationId, projectId, botId, firstMessage(true)).finally(() => { if (starting.get(automationId) === start) starting.delete(automationId); });
     starting.set(automationId, start);
-    return { threadId: await start, started: true };
+    return { threadId: await start, delivered: true };
   };
 
   const service = new FeedService({
@@ -171,14 +171,14 @@ export function setupFeed(deps: {
       store.addRouteThread(threadId, { type: "automation", id: automationId });
       return { type: "automation", id: automationId, title: thread.title || "Automation" };
     },
-    liveThread: async (publisher, { botId, create }) => {
+    liveThread: async (publisher, { botId, create, firstMessage }) => {
       if (publisher.type === "runner") {
         if (!deps.runners?.byId(publisher.id)) throw new FeedPublisherGone();
         const threadId = await deps.runners.liveThread(publisher.id, create);
         if (!threadId) { if (create) throw new FeedPublisherGone(); return null; }
-        return { threadId, started: false };
+        return { threadId, delivered: false };
       }
-      return automationThread(publisher.id, botId, create);
+      return automationThread(publisher.id, botId, create, firstMessage);
     },
     threadGone: async (threadId) => gone(await readThread(threadId)),
     sendToThread: async (threadId, text) => {

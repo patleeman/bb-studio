@@ -183,11 +183,15 @@ describe("scheduled publishers, wired", () => {
     env.slowSpawn(20);
     await Promise.all(items.map((item) => env.feed.act(item.id, "send")));
     expect(env.spawned).toHaveLength(1);
-    expect(env.spawned[0]).toMatchObject({ projectId: "prj_1", visibility: "hidden", input: [] });
+    // The first action is the new thread's first message (one turn); the other four go to it.
+    const first = (env.spawned[0]!.input as { text: string }[])[0]!.text;
+    expect(env.spawned[0]).toMatchObject({ projectId: "prj_1", visibility: "hidden" });
     expect(env.spawned[0]).not.toHaveProperty("prompt");
+    expect(first).toContain("Studio started this thread");
+    expect(first).toContain("[bb feed action]");
     expect(env.claimed).toEqual([["thr_spawned1", "bot_main"]]);
-    expect(env.sent.map((each) => each.threadId)).toEqual(Array(5).fill("thr_spawned1"));
-    expect(env.sent.filter((each) => each.text.includes("Studio started this thread"))).toHaveLength(1);
+    expect(env.sent.map((each) => each.threadId)).toEqual(Array(4).fill("thr_spawned1"));
+    expect(env.sent.some((each) => each.text.includes("Studio started this thread"))).toBe(false);
     // Its answers count as the automation's, and an item it publishes routes back to it.
     await env.feed.resolveFromThread("thr_spawned1", { id: items[0]!.id }, true, null);
     await env.feed.resolveFromThread("thr_spawned1", { id: items[1]!.id }, true, null);
@@ -226,10 +230,11 @@ describe("scheduled publishers, wired", () => {
     // The next action takes them along, in one message.
     await env.feed.act(acting.id, "send");
     expect(env.spawned).toHaveLength(1);
-    expect(env.sent).toHaveLength(1);
-    expect(env.sent[0]!.text).toContain('[bb feed action] {"itemId"');
-    expect(env.sent[0]!.text).toContain('[bb feed closed] {"itemId":"' + closing.id);
-    expect(env.sent[0]!.text).toContain('[bb feed feedback] {"itemId":"' + rated.id);
+    expect(env.sent).toHaveLength(0);
+    const first = (env.spawned[0]!.input as { text: string }[])[0]!.text;
+    expect(first).toContain('[bb feed action] {"itemId"');
+    expect(first).toContain('[bb feed closed] {"itemId":"' + closing.id);
+    expect(first).toContain('[bb feed feedback] {"itemId":"' + rated.id);
     // The runner's waits for its next run: a feed tool call from its thread.
     env.runner.thread = "thr_r9";
     env.threads.thr_r9 = { title: "Digest · Runner" };

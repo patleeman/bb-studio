@@ -64,12 +64,13 @@ export interface FeedDeps {
   scheduledPublisher?(threadId: string): Promise<Omit<PublisherRef, "title"> & { title: string } | null>;
   /**
    * The live thread of a runner or automation now. With `create` (the user's
-   * action only) one is started when it has none: `started` says so, and the
-   * thread is empty, waiting for the message. Without it, null when there is
-   * no live thread. `lastThreadId` is the run thread that last published the
-   * item. Throws FeedPublisherGone when the publisher no longer exists.
+   * action only) one is started when it has none, with `firstMessage(true)`
+   * as its first message (one turn, nothing to steer): `delivered` says so.
+   * Without it, null when there is no live thread. `lastThreadId` is the run
+   * thread that last published the item. Throws FeedPublisherGone when the
+   * publisher no longer exists.
    */
-  liveThread?(publisher: Omit<PublisherRef, "title">, options: { lastThreadId: string | null; botId: string; create: boolean }): Promise<{ threadId: string; started: boolean } | null>;
+  liveThread?(publisher: Omit<PublisherRef, "title">, options: { lastThreadId: string | null; botId: string; create: boolean; firstMessage?: (started: boolean) => string }): Promise<{ threadId: string; delivered: boolean } | null>;
   /** Whether a thread is archived or deleted (an action must not wake it). */
   threadGone?(threadId: string): Promise<boolean>;
   callPlugin(pluginId: string, method: string, input: FeedCallbackInput): Promise<void>;
@@ -337,11 +338,12 @@ export class FeedService {
         if (!callback) throw new Error("The plugin gave no callback.");
         await this.deps.callPlugin(item.publisher.id, callback, { itemId: id, key: item.key, actionId, edits: merged });
       } else {
-        const target = (await this.threadFor(item, true))!;
         // Signals kept while it had no live thread go with the action, in one message.
         const pending = scheduled(item.publisher) ? this.deps.store.takePending(item.publisher) : [];
+        const text = (routed: boolean, started: boolean) => [actionMessage(working, actionId, merged, routed, started), ...pending].join("\n\n");
         try {
-          await this.deps.sendToThread(target.threadId, [actionMessage(working, actionId, merged, target.routed, target.started), ...pending].join("\n\n"));
+          const target = (await this.threadFor(item, true, (started) => text(true, started)))!;
+          if (!target.delivered) await this.deps.sendToThread(target.threadId, text(target.routed, false));
         } catch (error) {
           this.deps.store.restorePending(item.publisher, pending);
           throw error;
@@ -363,15 +365,15 @@ export class FeedService {
    * thread's own (refused once it is archived or deleted), or a runner's or
    * automation's live thread. `routed`: that thread didn't publish the item.
    */
-  private async threadFor(item: FeedItem, create: boolean): Promise<{ threadId: string; routed: boolean; started: boolean } | null> {
+  private async threadFor(item: FeedItem, create: boolean, firstMessage?: (started: boolean) => string): Promise<{ threadId: string; routed: boolean; delivered: boolean } | null> {
     if (!scheduled(item.publisher)) {
       if (await this.deps.threadGone?.(item.publisher.id)) throw new FeedPublisherGone();
-      return { threadId: item.publisher.id, routed: false, started: false };
+      return { threadId: item.publisher.id, routed: false, delivered: false };
     }
     if (!this.deps.liveThread) throw new FeedPublisherGone();
     const last = this.deps.store.delivery(item.id)?.threadId ?? null;
-    const live = await this.deps.liveThread(item.publisher, { lastThreadId: last, botId: item.botId, create });
-    return live && { threadId: live.threadId, routed: live.threadId !== last, started: live.started };
+    const live = await this.deps.liveThread(item.publisher, { lastThreadId: last, botId: item.botId, create, ...(firstMessage ? { firstMessage } : {}) });
+    return live && { threadId: live.threadId, routed: live.threadId !== last, delivered: live.delivered };
   }
 
   /** Runs `work` after the publisher's earlier signals: one at a time, in order. */
