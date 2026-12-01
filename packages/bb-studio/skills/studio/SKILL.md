@@ -257,15 +257,21 @@ item.
    Archive) when `how` is `done`. Do the follow-up you planned for it (archive
    the mail when the user tapped Archive), then reply exactly `[PASS]`. It is
    not an action: the item is already closed, nothing shows "Working…", and
-   you don't call `feed_resolve`. Undo reopens the item but sends nothing, so
-   do only what is safe to keep.
+   you don't call `feed_resolve`. If the user then brings the item back
+   (Undo), you get a message that starts with `[bb feed reopened]` and a JSON
+   line: `{ itemId, key, kind, how }`, `how` being the close it undoes. It
+   comes only after a `[bb feed closed]` you were sent for that close, never
+   for an item you resolved yourself. The item is open again: undo your
+   follow-up (move the mail back to the inbox), then reply exactly `[PASS]`.
+   It isn't an action either.
 
 Snooze and 👍 are the user's; you aren't told about them. Neither are Done
 and Dismiss, unless you asked with `notifyOnClose`. Done without acting is
 not a 👎. A plugin publisher gets the same signals through its callback:
 `actionId: "feedback"` with `feedback: { value, reason, note, probation }`,
-`actionId: "turned-off"`, and `actionId: "closed"` with
-`closed: { kind, how }`.
+`actionId: "turned-off"`, `actionId: "closed"` with
+`closed: { kind, how }`, and `actionId: "reopened"` with
+`reopened: { kind, how }`.
 
 ### Runners and scheduled threads
 
@@ -291,8 +297,9 @@ next action, or as soon as one of your runs uses a feed tool. Several items
 expiring together arrive as one message, one `[bb feed closed]` line each.
 
 An ordinary thread's items go to that thread. Once it is archived or
-deleted, Studio doesn't wake it: an action shows "Publisher is gone." and
-the user can only mark the item Done.
+deleted, Studio doesn't wake it: an action shows "Publisher is gone." The
+user can mark the item Done, or Try again, which checks again (the thread
+may have been restored).
 
 ### Quality rules
 
@@ -343,7 +350,7 @@ the epoch. The payloads:
 | `github_pr` | `{ repo, number, title, author?, url?, state?, comment?: { author, body, path?, line? }, checks?, draft?: { body } }` | `reply` "Reply" |
 | `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply` "Apply" |
 | `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` "Schedule it" |
-| `decision` | `{ question, context?, options: [{ id, label, detail? }] (2–6), recommended?, allowOther? }`; the answer is edits `{ choice, note? }` | `answer` "Answer" |
+| `decision` | `{ question, context?, options: [{ id, label, detail? }] (2–6), recommended?, allowOther? }`; the answer is edits `{ choice, note? }`; the card shows `recommended` chosen, so an untouched Answer sends `{ choice: recommended }`, and Answer stays off until there is a choice | `answer` "Answer" |
 | `text` | `{ markdown }`, for a ready action with no richer shape | `approve` "Approve" |
 | `custom` | `{ card: { type: "html", html } or { type: "mini", miniId }, data?, height? }` | the publisher's own |
 

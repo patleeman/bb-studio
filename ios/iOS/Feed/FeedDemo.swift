@@ -8,7 +8,9 @@ import os
 /// change the items for the launch: Snooze, Done, 👎 and Undo move them, and
 /// an action leaves its item Working… (`-qaFeedDemoResolve` resolves it a
 /// second later; the store hears no realtime offline, so it shows on the
-/// next load). Other requests go to whatever answered before.
+/// next load). It refuses a decision's primary sent with no choice. `-qaFeedDemoGone <id>`: that item's publisher is gone, so an
+/// action fails with "Publisher is gone." Other requests go to whatever
+/// answered before.
 enum FeedDemo {
     static var variant: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -63,8 +65,14 @@ enum FeedDemo {
                 case Studio.Method.feed_overview: return ok(overview())
                 case Studio.Method.feed_item_get: return ok(["item": items[id] ?? .null])
                 case Studio.Method.feed_act:
+                    if let refusal = refusal(id, input) { return refused(refusal) }
+                    if id == Self.argument("-qaFeedDemoGone") {
+                        update(id) { $0 = Self.set($0, "outcome", ["ok": false, "note": "Publisher is gone.", "at": .number(Self.now), "gone": true]) }
+                        return ok(["item": items[id] ?? .null])
+                    }
                     let resolve = ProcessInfo.processInfo.arguments.contains("-qaFeedDemoResolve")
                     update(id) {
+                        $0 = Self.set($0, "outcome", .null)
                         $0 = Self.set($0, "working", ["actionId": input["actionId"] ?? .null, "at": .number(Self.now)])
                         if let edits = input["edits"] { $0 = Self.set($0, "edits", edits) }
                     }
@@ -80,6 +88,8 @@ enum FeedDemo {
                         if case .object(let saved)? = item["edits"] { edits = saved }
                         if case .object(let next)? = input["edits"] { for (k, v) in next { edits[k] = v } }
                         item = Self.set(item, "edits", .object(edits))
+                        // As the server: a failed note goes once the answer changes.
+                        if item["outcome"]?["ok"] == .bool(false) { item = Self.set(item, "outcome", .null) }
                     }
                     return ok(["item": items[id] ?? .null])
                 case Studio.Method.feed_snooze:
@@ -125,6 +135,28 @@ enum FeedDemo {
             guard case .object(var fields) = item else { return item }
             fields[key] = value
             return .object(fields)
+        }
+
+        /// The server's check (`primaryBlocked`): a decision's primary needs a choice.
+        /// Stricter than the server, it doesn't fill in the recommended option,
+        /// so the UI tests see whether the phone sent what it shows chosen.
+        private func refusal(_ id: String, _ input: JSONValue) -> String? {
+            guard let item = items[id], let decoded = Studio.FeedItem.decode(Studio.FeedItem.self, from: .from(item)),
+                  input["actionId"]?.stringValue == decoded.primary?.id else { return nil }
+            var edits = (decoded.edits ?? [:]).mapValues(\.json)
+            if case .object(let sent)? = input["edits"] { for (key, value) in sent { edits[key] = value } }
+            return decoded.primaryBlocked(edits)
+        }
+
+        static func argument(_ flag: String) -> String? {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: flag), arguments.indices.contains(at + 1) else { return nil }
+            return arguments[at + 1]
+        }
+
+        private func refused(_ message: String) -> (Int, Data) {
+            let data = (try? JSONEncoder().encode(["ok": false, "error": ["message": .string(message)]] as JSONValue)) ?? Data()
+            return (400, data)
         }
 
         private func ok(_ result: JSONValue) -> (Int, Data) {

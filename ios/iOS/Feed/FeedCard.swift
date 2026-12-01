@@ -68,7 +68,7 @@ struct FeedStatusLine: View {
             Label("Didn't send: \(failure)", systemImage: "exclamationmark.triangle")
                 .font(.subheadline).foregroundStyle(look.error)
                 .accessibilityIdentifier("feedFailure")
-        } else if let outcome = item.outcome, outcome.ok == false {
+        } else if let outcome = store.failedOutcome(item) {
             Label(outcome.note.map { "It didn't work: \($0)" } ?? "It didn't work. Try again?", systemImage: "exclamationmark.triangle")
                 .font(.subheadline).foregroundStyle(look.error)
                 .accessibilityIdentifier("feedOutcome")

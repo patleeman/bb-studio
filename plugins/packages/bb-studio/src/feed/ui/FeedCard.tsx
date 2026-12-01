@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { FeedAction, FeedItem } from "../contract";
 import { FeedBody, type Edits } from "./renderers";
 import { snoozeChoices } from "./snooze";
+import { defaultEdits, primaryBlocked } from "../validate";
 
 export const KIND_ICONS: Record<FeedItem["kind"], string> = {
   email: "Mail", event: "Calendar", invite: "CalendarCheckOut02", task: "CircleCheck", waiting: "Clock", digest: "ListTodo",
@@ -49,6 +50,8 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState<DownReason | null>(null);
   const [note, setNote] = useState("");
+  // The failed outcome the user has since changed the answer for: its note is stale until the server drops it.
+  const [movedPast, setMovedPast] = useState<number | null>(null);
   const pending = useRef<Edits>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -62,6 +65,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
     if (Object.keys(pending.current).length) { onEdit(pending.current); pending.current = {}; }
   };
   const setEdit = (path: string, value: unknown) => {
+    if (item.outcome && !item.outcome.ok) setMovedPast(item.outcome.at);
     setEdits((current) => ({ ...current, [path]: value }));
     pending.current = { ...pending.current, [path]: value };
     if (timer.current) clearTimeout(timer.current);
@@ -70,7 +74,8 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   const act = (actionId: string, extra: Edits = {}) => {
     pending.current = {};
     if (timer.current) clearTimeout(timer.current);
-    onAct(actionId, { ...edits, ...extra });
+    // The primary sends what the card shows chosen (a decision's recommended option), not only what was clicked.
+    onAct(actionId, { ...(actionId === item.primary.id ? defaultEdits(item) : {}), ...edits, ...extra });
   };
   const runAction = (action: FeedAction) => {
     if (action.href) { onOpen(action.href, action.label); return; }
@@ -79,10 +84,9 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   };
 
   const busy = !!item.working;
-  const failed = item.outcome && !item.outcome.ok ? item.outcome.note : null;
-  // Its thread was archived or deleted: no action can reach it, so only Done (and Snooze) stay.
-  const gone = !!item.outcome && !item.outcome.ok && !!item.outcome.gone;
-  if (controlRef) controlRef.current = { primary: () => { if (!busy && !gone) runAction(item.primary); } };
+  const failed = item.outcome && !item.outcome.ok && item.outcome.at !== movedPast ? item.outcome.note ?? "It didn't work." : null;
+  const blocked = primaryBlocked(item, { ...defaultEdits(item), ...edits });
+  if (controlRef) controlRef.current = { primary: () => { if (!busy && !blocked) runAction(item.primary); } };
 
   if (item.feedback === "down" && !asking) {
     return (
@@ -108,12 +112,10 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
       </div>
       {failed ? <p role="alert" className="mx-[18px] mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive" data-testid="feed-failed">{failed}</p> : null}
       <footer className="flex flex-wrap items-center gap-0.5 px-3.5 py-3.5 pl-[18px]">
-        {gone ? null : (
-          <button type="button" data-testid="feed-primary" className={`${PRIMARY} mr-1.5`} disabled={busy} onClick={() => runAction(item.primary)}>
-            {busy ? "Working…" : failed ? `Try again: ${item.primary.label}` : item.primary.label}
-          </button>
-        )}
-        {item.secondary.filter((action) => !gone || action.href).map((action) => (
+        <button type="button" data-testid="feed-primary" className={`${PRIMARY} mr-1.5`} disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => runAction(item.primary)}>
+          {busy ? "Working…" : failed ? `Try again: ${item.primary.label}` : item.primary.label}
+        </button>
+        {item.secondary.map((action) => (
           <button key={action.id} type="button" className={BTN} disabled={busy && !action.href} onClick={() => runAction(action)}>{action.label}</button>
         ))}
         {item.link ? <button type="button" className={BTN} data-testid="feed-link" onClick={() => onOpen(item.link!.href, item.link!.label)}>{item.link.label}</button> : null}

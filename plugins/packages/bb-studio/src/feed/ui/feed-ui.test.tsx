@@ -108,6 +108,35 @@ describe("renderers", () => {
     expect($("[data-testid=feed-draft] textarea")).not.toBeNull();
   });
 
+  it("sends the recommended option shown chosen when the user answers without touching it", () => {
+    const { onAct } = card(feedItem("decision"));
+    expect(container.querySelectorAll<HTMLInputElement>("input[type=radio]")[0]!.checked).toBe(true);
+    click($("[data-testid=feed-primary]"));
+    expect(onAct).toHaveBeenCalledWith("answer", { choice: "bullets" });
+  });
+
+  it("keeps Answer off until a decision has a choice, and Something else has words", () => {
+    const item = feedItem("decision");
+    const { onAct } = card({ ...item, payload: { ...item.payload, recommended: undefined } });
+    const answer = $<HTMLButtonElement>("[data-testid=feed-primary]")!;
+    expect(answer.disabled).toBe(true);
+    const radios = container.querySelectorAll<HTMLInputElement>("input[type=radio]");
+    click(radios[radios.length - 1]!);
+    expect(answer.disabled).toBe(true);
+    click(radios[1]!);
+    expect(answer.disabled).toBe(false);
+    click(answer);
+    expect(onAct).toHaveBeenCalledWith("answer", { choice: "prose" });
+  });
+
+  it("drops a failed note once the user picks again", () => {
+    card(feedItem("decision", { outcome: { ok: false, note: "Your answer came through without a chosen option.", at: 5 } }));
+    expect($("[data-testid=feed-failed]")).not.toBeNull();
+    click(container.querySelectorAll("input[type=radio]")[1]!);
+    expect($("[data-testid=feed-failed]")).toBeNull();
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("Answer");
+  });
+
   it("sends a decision's choice", () => {
     const { onAct } = card(feedItem("decision"));
     click(container.querySelectorAll("input[type=radio]")[1]!);
@@ -140,11 +169,13 @@ describe("renderers", () => {
     expect($("[data-testid=feed-primary]")?.textContent).toBe("Try again: Send");
   });
 
-  it("leaves only Done (and Snooze) when the publisher is gone", () => {
-    card(feedItem("email", { outcome: { ok: false, note: "Publisher is gone.", at: 1, gone: true } }));
+  it("offers Try again when the publisher is gone (its thread may be back)", () => {
+    const { onAct } = card(feedItem("email", { outcome: { ok: false, note: "Publisher is gone.", at: 1, gone: true } }));
     expect($("[data-testid=feed-failed]")?.textContent).toBe("Publisher is gone.");
-    expect($("[data-testid=feed-primary]")).toBeNull();
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("Try again: Send");
     expect($<HTMLButtonElement>("[data-testid=feed-done]")?.disabled).toBe(false);
+    click($("[data-testid=feed-primary]"));
+    expect(onAct).toHaveBeenCalledWith("send", {});
   });
 
   it("asks what was off on 👎, then folds with Undo", () => {
