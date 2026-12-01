@@ -7,7 +7,10 @@ import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { BotThreads } from "../bot/threads";
 import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedChanged } from "../feed/contract";
-import { FeedError, FeedService, type FeedTriggers } from "../feed/service";
+import { FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
+import { automationMarker } from "../bot/owned";
+import { rpcErrorStatus } from "../kit/server/index";
+import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
 import { registerFeedTools } from "../feed/tools";
 import { FeedValidationError } from "../feed/validate";
@@ -24,6 +27,8 @@ export function setupFeed(deps: {
   runnerBot: (threadId: string) => string | null;
   /** A side thread's Bot (src/bot/side-threads.ts). */
   sideThreadBot: (threadId: string) => string | null;
+  /** Runners, so a runner's run threads publish as the runner and its actions reach its live thread. */
+  runners?: Pick<Runners, "forThread" | "byId" | "liveThread">;
 }) {
   const { bb } = deps;
   const store = new FeedStore(deps.db);
@@ -52,6 +57,42 @@ export function setupFeed(deps: {
     return pluginNames.get(pluginId) ?? pluginId;
   };
 
+  type ThreadFacts = { projectId?: string | null; title?: string | null; titleFallback?: string | null; originPluginId?: string | null; archivedAt?: number | null; deletedAt?: number | null };
+  const readThread = async (threadId: string): Promise<ThreadFacts | null> => {
+    try { return await bb.sdk.threads.get({ threadId }) as ThreadFacts | null; } catch (error) { if (rpcErrorStatus(error) === 404) return null; throw error; }
+  };
+  const gone = (thread: ThreadFacts | null) => !thread || thread.archivedAt != null || thread.deletedAt != null;
+  const automations = <T,>(method: string, input: unknown) =>
+    bb.sdk.plugins.callRpc({ pluginId: "automations", method, input: input as never, outputSchema: z.unknown(), signal: AbortSignal.timeout(30_000) }) as Promise<T>;
+  // The automation each publishing run thread belongs to, and its project (automations_* need it).
+  const automationProjects = new Map<string, string>();
+
+  /** An automation's live run thread: its newest run's that isn't archived, else a thread started for it like a run. */
+  const automationThread = async (automationId: string, lastThreadId: string | null): Promise<string> => {
+    const projectId = automationProjects.get(automationId) ?? (lastThreadId ? (await readThread(lastThreadId))?.projectId : null);
+    if (!projectId) throw new FeedPublisherGone();
+    const runs = await automations<{ runs?: { threadId?: string | null }[] }>("automations_runs", { projectId, automationId, limit: 10 })
+      .catch((error) => { if (/not found/i.test(String((error as Error)?.message))) throw new FeedPublisherGone(); throw error; });
+    for (const run of runs.runs ?? []) {
+      if (run.threadId && !gone(await readThread(run.threadId))) return run.threadId;
+    }
+    const automation = await automations<{ name?: string; execution?: Record<string, unknown> & { mode?: string; prompt?: string | null; targetThreadId?: string | null } }>("automations_get", { projectId, automationId })
+      .catch((error) => { if (/not found/i.test(String((error as Error)?.message))) throw new FeedPublisherGone(); throw error; });
+    const execution = automation.execution;
+    if (!execution || execution.mode !== "agent") throw new FeedPublisherGone();
+    // A target-thread automation names its one thread: that one, unless it is gone too.
+    if (execution.targetThreadId) { if (gone(await readThread(execution.targetThreadId))) throw new FeedPublisherGone(); return execution.targetThreadId; }
+    // The run marker first, so Studio files it under the automation's Bot like its runs.
+    const thread = await bb.sdk.threads.spawn({
+      projectId, title: automation.name ?? "Automation",
+      ...(execution.environment ? { environment: execution.environment } : {}),
+      ...(execution.providerId ? { providerId: execution.providerId } : {}), ...(execution.model ? { model: execution.model } : {}),
+      ...(execution.reasoningLevel ? { reasoningLevel: execution.reasoningLevel } : {}), ...(execution.permissionMode ? { permissionMode: execution.permissionMode } : {}),
+      prompt: `[bb automation due:${automationId}]\n\nStudio started this thread for your automation outside its schedule, because it had no open run thread, to take a feed message that comes next. Do only what that message asks; your next scheduled run does the job. Your job, for context:\n${execution.prompt ?? ""}`,
+    } as never) as { id: string };
+    return thread.id;
+  };
+
   const service = new FeedService({
     store,
     triggers: deps.triggers,
@@ -65,6 +106,25 @@ export function setupFeed(deps: {
       return thread?.title || thread?.titleFallback || deps.getThreadStore().get(threadId)?.title || "A thread";
     },
     pluginTitle,
+    scheduledPublisher: async (threadId) => {
+      const runner = deps.runners?.forThread(threadId);
+      if (runner) return { type: "runner", id: runner.id, title: runner.name };
+      const thread = await readThread(threadId).catch(() => null);
+      const automationId = thread ? automationMarker(thread) : null;
+      if (!automationId) return null;
+      if (thread?.projectId) automationProjects.set(automationId, thread.projectId);
+      return { type: "automation", id: automationId, title: thread?.title || "Automation" };
+    },
+    liveThread: async (publisher, lastThreadId) => {
+      if (publisher.type === "runner") {
+        if (!deps.runners?.byId(publisher.id)) throw new FeedPublisherGone();
+        const threadId = await deps.runners.liveThread(publisher.id);
+        if (!threadId) throw new FeedPublisherGone();
+        return threadId;
+      }
+      return automationThread(publisher.id, lastThreadId);
+    },
+    threadGone: async (threadId) => gone(await readThread(threadId)),
     sendToThread: async (threadId, text) => {
       await bb.sdk.threads.send({ threadId, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },

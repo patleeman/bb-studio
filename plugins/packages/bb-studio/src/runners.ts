@@ -630,6 +630,25 @@ export class Runners {
     return this.one(row.id);
   }
 
+  /** A runner by id, for the feed's identity of its threads; null once deleted. */
+  byId(id: string): { id: string; name: string; botId: string; threadId: string | null } | null {
+    const row = this.deps.db.prepare("SELECT * FROM bot_runners WHERE id = ? AND cleanup_pending = 0").get(id) as RunnerRow | undefined;
+    return row ? { id: row.id, name: row.name, botId: row.bot_id, threadId: row.thread_id } : null;
+  }
+
+  /**
+   * Where a message for a runner goes now (the feed's actions): its thread,
+   * or, when that was archived or deleted, the new one rescue starts (a
+   * runner Studio made). Null when the runner is gone, or an adopted
+   * runner's thread is (its BB automation names that thread).
+   */
+  async liveThread(id: string): Promise<string | null> {
+    const row = this.deps.db.prepare("SELECT * FROM bot_runners WHERE id = ? AND cleanup_pending = 0").get(id) as RunnerRow | undefined;
+    if (!row?.thread_id) return null;
+    if (!await this.threadGone(row.thread_id)) return row.thread_id;
+    return row.adopted ? null : this.rescue(row.thread_id);
+  }
+
   /** Whether BB says a thread is deleted or archived (not when BB can't answer). */
   private async threadGone(threadId: string): Promise<boolean> {
     try {

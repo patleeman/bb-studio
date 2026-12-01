@@ -1349,4 +1349,16 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX feed_items_snooze ON feed_items (state, snooze_until);
    CREATE INDEX feed_items_expiry ON feed_items (state, expires_at);
    CREATE INDEX feed_items_working ON feed_items (working_at) WHERE working_action IS NOT NULL;`,
+  // Feed routing and close callbacks (src/feed/store.ts): thread_id, the thread that last published the item
+  // (a runner's or automation's run thread; a thread publisher's own id); notify_close, the publisher asked to
+  // hear when the user closes it without acting. feed_route_threads: threads Studio started for a scheduled
+  // publisher that had no live thread, so their feed_resolve and feed_update count as that publisher's.
+  `ALTER TABLE feed_items ADD COLUMN thread_id TEXT;
+   ALTER TABLE feed_items ADD COLUMN notify_close INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE feed_route_threads (
+       thread_id TEXT PRIMARY KEY,
+       publisher_type TEXT NOT NULL,
+       publisher_id TEXT NOT NULL,
+       created_at INTEGER NOT NULL
+     );`,
 ];

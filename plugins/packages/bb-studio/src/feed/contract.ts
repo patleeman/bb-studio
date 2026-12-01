@@ -171,8 +171,13 @@ export type FeedAction = z.infer<typeof feedAction>;
 /** A deeper view of the item, opened as a Workbench tab (desktop) or a pushed screen (phone). */
 const feedLink = z.object({ label: text(60), href: z.string().max(2000) });
 
-/** Who published an item: a thread (its id) or a plugin (its id), and its name for the source line. */
-export const feedPublisher = z.object({ type: z.enum(["thread", "plugin"]), id: z.string(), title: z.string() }).meta({ id: "FeedPublisher" });
+/**
+ * Who published an item, and its name for the source line: a thread (its
+ * id), a plugin (its id), or a scheduled publisher that outlives its threads,
+ * a runner (its id) or an automation that starts a thread per run (its id).
+ * A runner's or automation's items take actions in its current thread.
+ */
+export const feedPublisher = z.object({ type: z.enum(["thread", "plugin", "runner", "automation"]), id: z.string(), title: z.string() }).meta({ id: "FeedPublisher" });
 export type FeedPublisher = z.infer<typeof feedPublisher>;
 
 export const feedState = z.enum(["new", "done", "snoozed", "dismissed", "expired"]);
@@ -180,8 +185,8 @@ export type FeedState = z.infer<typeof feedState>;
 export const feedFeedback = z.enum(["up", "down"]);
 export const feedDownReason = z.enum(["kind", "draft", "time", "often", "other"]);
 
-/** What the publisher said when it resolved the item. */
-const feedOutcome = z.object({ ok: z.boolean(), note: z.string().max(1000).nullable(), at: ms });
+/** What the publisher said when it resolved the item. `gone`: the publisher's thread was archived or deleted, so only Done is left. */
+const feedOutcome = z.object({ ok: z.boolean(), note: z.string().max(1000).nullable(), at: ms, gone: z.boolean().optional() });
 
 /** One feed item as clients see it. */
 export const feedItem = z.object({
@@ -234,6 +239,12 @@ export const feedPublishSpec = z.object({
   priority: z.enum(["high", "normal", "low"]).optional(),
   /** When the item stops mattering (ms); it leaves the feed then. */
   expiresAt: ms.optional(),
+  /**
+   * Tell the publisher when the user closes the item without acting (Done,
+   * Dismiss) or it expires: a "[bb feed closed]" message, or the plugin's
+   * callback with actionId "closed". Not an action: nothing shows Working….
+   */
+  notifyOnClose: z.boolean().optional().describe("Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action."),
 });
 export type FeedPublishSpec = z.infer<typeof feedPublishSpec>;
 
@@ -317,10 +328,15 @@ export const feedPluginContract = defineRpcContract({
 /** What a plugin publisher's callback receives. */
 export const feedCallbackInput = z.object({
   itemId: z.string(), key: z.string(),
-  /** An action of the item; "feedback" for a 👎 (see `feedback`); "turned-off" when the user turned the plugin off. */
+  /**
+   * An action of the item; "feedback" for a 👎 (see `feedback`); "turned-off"
+   * when the user turned the plugin off; "closed" when an item published with
+   * notifyOnClose was closed without acting (see `closed`).
+   */
   actionId: z.string(),
   edits: z.record(z.string(), z.unknown()),
   feedback: z.object({ value: z.literal("down"), reason: z.string().nullable(), note: z.string().nullable(), probation: z.boolean() }).optional(),
+  closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 

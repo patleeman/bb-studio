@@ -7,16 +7,18 @@ import {
   type FeedAction, type FeedItem, type FeedPublishSpec, type FeedState,
 } from "./contract";
 
-export interface PublisherRef { type: "thread" | "plugin"; id: string; title: string }
+/** A publisher: a thread, a plugin, or a runner or automation whose run threads come and go (src/feed/service.ts). */
+export interface PublisherRef { type: "thread" | "plugin" | "runner" | "automation"; id: string; title: string }
 
 interface Row {
-  id: string; bot_id: string; publisher_type: "thread" | "plugin"; publisher_id: string; publisher_title: string;
+  id: string; bot_id: string; publisher_type: PublisherRef["type"]; publisher_id: string; publisher_title: string;
   key: string; kind: FeedItem["kind"]; title: string; summary: string; reason: string | null;
   payload: string; primary_action: string; secondary: string; done_label: string | null; link: string | null;
   priority: FeedItem["priority"]; state: FeedState; snooze_until: number | null; expires_at: number | null;
   created_at: number; updated_at: number; closed_at: number | null;
   feedback: "up" | "down" | null; feedback_reason: string | null; feedback_note: string | null;
   edits: string; working_action: string | null; working_at: number | null; outcome: string | null; callback: string | null;
+  thread_id: string | null; notify_close: number;
 }
 
 const PRIORITY_ORDER = "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
@@ -49,6 +51,14 @@ function toItem(row: Row): FeedItem {
   };
 }
 
+export interface PublishOptions {
+  cap: number;
+  /** A plugin publisher's callback method. */
+  callback?: string | null;
+  /** The thread publishing it now (a thread publisher's own id, or a runner's or automation's run thread). */
+  threadId?: string | null;
+}
+
 export type PublishResult =
   | { status: "created" | "updated" | "reopened"; item: FeedItem }
   /** The user closed it (Done or Dismiss) or the publisher resolved it: a new occurrence needs a new key. */
@@ -69,6 +79,22 @@ export class FeedStore {
     return row ? toItem(row) : null;
   }
 
+  /** The thread that last published the item, and whether the publisher asked to hear when it closes. */
+  delivery(id: string): { threadId: string | null; notifyClose: boolean } | null {
+    const row = this.db.prepare("SELECT thread_id, notify_close FROM feed_items WHERE id = ?").get(id) as { thread_id: string | null; notify_close: number } | undefined;
+    return row ? { threadId: row.thread_id, notifyClose: !!row.notify_close } : null;
+  }
+
+  /** Records a thread Studio started for a runner or automation, so it publishes and resolves as that publisher. */
+  addRouteThread(threadId: string, publisher: Omit<PublisherRef, "title">): void {
+    this.db.prepare("INSERT OR REPLACE INTO feed_route_threads (thread_id, publisher_type, publisher_id, created_at) VALUES (?, ?, ?, ?)").run(threadId, publisher.type, publisher.id, this.now());
+  }
+
+  routeThread(threadId: string): Omit<PublisherRef, "title"> | null {
+    const row = this.db.prepare("SELECT publisher_type, publisher_id FROM feed_route_threads WHERE thread_id = ?").get(threadId) as { publisher_type: PublisherRef["type"]; publisher_id: string } | undefined;
+    return row ? { type: row.publisher_type, id: row.publisher_id } : null;
+  }
+
   /** The plugin method that receives a plugin publisher's actions. */
   callback(id: string): string | null {
     return (this.db.prepare("SELECT callback FROM feed_items WHERE id = ?").get(id) as { callback: string | null } | undefined)?.callback ?? null;
@@ -84,11 +110,11 @@ export class FeedStore {
    * one stays snoozed); an expired one opens again; a closed one is left as
    * it is. A new item past the publisher's cap is refused.
    */
-  publish(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: { cap: number; callback?: string | null }): PublishResult {
+  publish(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: PublishOptions): PublishResult {
     return this.db.transaction(() => this.publishNow(botId, publisher, spec, options))();
   }
 
-  private publishNow(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: { cap: number; callback?: string | null }): PublishResult {
+  private publishNow(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: PublishOptions): PublishResult {
     const now = this.now();
     const existing = this.byKey(botId, publisher, spec.key);
     if (existing && (existing.state === "done" || existing.state === "dismissed")) return { status: "closed", item: existing };
@@ -101,6 +127,7 @@ export class FeedStore {
       payload: JSON.stringify(spec.payload), primary_action: JSON.stringify(spec.primary), secondary: JSON.stringify(spec.secondary ?? []),
       done_label: spec.doneLabel ?? null, link: spec.link ? JSON.stringify(spec.link) : null, priority: spec.priority ?? "normal",
       expires_at: spec.expiresAt ?? null, callback: options.callback ?? null,
+      thread_id: options.threadId ?? null, notify_close: spec.notifyOnClose ? 1 : 0,
     };
     if (existing) {
       const reopen = existing.state === "expired";
@@ -108,7 +135,7 @@ export class FeedStore {
       const payloadChanged = JSON.stringify(existing.payload) !== fields.payload;
       this.db.prepare(`UPDATE feed_items SET publisher_title = @publisher_title, kind = @kind, title = @title, summary = @summary, reason = @reason,
           payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, link = @link,
-          priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), updated_at = @now,
+          priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), thread_id = COALESCE(@thread_id, thread_id), notify_close = @notify_close, updated_at = @now,
           outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}'" : ""}
           ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL" : ""}
         WHERE id = @id`).run({ ...fields, now, id: existing.id });
@@ -116,9 +143,9 @@ export class FeedStore {
     }
     const id = `fd_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     this.db.prepare(`INSERT INTO feed_items (id, bot_id, publisher_type, publisher_id, publisher_title, key, kind, title, summary, reason,
-        payload, primary_action, secondary, done_label, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback)
+        payload, primary_action, secondary, done_label, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback, thread_id, notify_close)
       VALUES (@id, @bot_id, @publisher_type, @publisher_id, @publisher_title, @key, @kind, @title, @summary, @reason,
-        @payload, @primary_action, @secondary, @done_label, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback)`)
+        @payload, @primary_action, @secondary, @done_label, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback, @thread_id, @notify_close)`)
       .run({ ...fields, id, bot_id: botId, publisher_type: publisher.type, publisher_id: publisher.id, key: spec.key, now });
     return { status: "created", item: this.get(id)! };
   }
@@ -156,8 +183,8 @@ export class FeedStore {
   }
 
   /** The publisher's answer: done leaves the feed; failed keeps the item where it is (open with the note; a closed item stays closed). */
-  resolve(id: string, ok: boolean, note: string | null): FeedItem | null {
-    const outcome = JSON.stringify({ ok, note, at: this.now() });
+  resolve(id: string, ok: boolean, note: string | null, gone = false): FeedItem | null {
+    const outcome = JSON.stringify({ ok, note, at: this.now(), ...(gone ? { gone: true } : {}) });
     return ok
       ? this.update(id, "state = 'done', snooze_until = NULL, closed_at = @now, working_action = NULL, working_at = NULL, outcome = @outcome", { outcome })
       : this.update(id, "working_action = NULL, working_at = NULL, outcome = @outcome", { outcome });
@@ -246,7 +273,7 @@ export class FeedStore {
   /** Publishers on probation since `before` that Studio hasn't asked about and the user hasn't turned off. */
   probationDue(before: number): { botId: string; publisher: Omit<PublisherRef, "title">; since: number }[] {
     return (this.db.prepare("SELECT bot_id, publisher_type, publisher_id, probation_since FROM feed_publishers WHERE probation_since IS NOT NULL AND probation_since <= ? AND asked_at IS NULL AND off_at IS NULL")
-      .all(before) as { bot_id: string; publisher_type: "thread" | "plugin"; publisher_id: string; probation_since: number }[])
+      .all(before) as { bot_id: string; publisher_type: PublisherRef["type"]; publisher_id: string; probation_since: number }[])
       .map((row) => ({ botId: row.bot_id, publisher: { type: row.publisher_type, id: row.publisher_id }, since: row.probation_since }));
   }
 

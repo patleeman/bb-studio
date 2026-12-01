@@ -5,7 +5,7 @@ import type { BotThreads } from "../bot/threads";
 import { setupFeed } from "../server/feed-wiring";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
-import { feedClientContract } from "./contract";
+import { feedClientContract, type FeedItem } from "./contract";
 import { EXAMPLES } from "./test/items";
 
 const hosts: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
@@ -73,5 +73,100 @@ describe("a thread's Bot", () => {
     const updated = await feed.updateFromThread("thr_worker", { id: item.id }, { title: "New title" });
     expect(updated).toMatchObject({ id: item.id, botId: "bot_b", title: "New title" });
     expect(feed.overview("bot_main").items).toHaveLength(0);
+  });
+});
+
+describe("scheduled publishers, wired", () => {
+  /** BB as the feed sees it: threads (some archived), an automation that starts a thread per run, and a runner. */
+  function scheduled() {
+    const threads: Record<string, { title: string; titleFallback?: string; projectId?: string; archivedAt?: number | null }> = {
+      thr_run1: { title: "Comms", titleFallback: "[bb automation due:aut_comms]", projectId: "prj_1" },
+      thr_run2: { title: "Comms", titleFallback: "[bb automation due:aut_comms]", projectId: "prj_1" },
+      thr_r1: { title: "Digest · Runner" },
+    };
+    const runs: { threadId: string }[] = [{ threadId: "thr_run1" }];
+    const sent: { threadId: string; text: string }[] = [];
+    const spawned: { prompt: string; projectId: string }[] = [];
+    const runner = { thread: "thr_r1" };
+    const host = createFakePluginHost({
+      pluginId: "studio",
+      sdk: {
+        plugins: {
+          list: async () => ({ plugins: [] }),
+          callRpc: async ({ method }: { method: string }) => {
+            if (method === "automations_runs") return { runs: [...runs].reverse() };
+            if (method === "automations_get") return { name: "Comms", execution: { mode: "agent", prompt: "Sweep the inbox.", targetThreadId: null, environment: { type: "project-default" } } };
+            throw new Error(`unexpected ${method}`);
+          },
+        },
+        threads: {
+          get: async ({ threadId }: { threadId: string }) => {
+            const thread = threads[threadId];
+            if (!thread) throw Object.assign(new Error("Thread not found"), { status: 404 });
+            return { id: threadId, archivedAt: null, deletedAt: null, ...thread };
+          },
+          send: async ({ threadId, input }: { threadId: string; input: { text: string }[] }) => { sent.push({ threadId, text: input[0]!.text }); },
+          spawn: async (args: { prompt: string; projectId: string }) => {
+            spawned.push(args);
+            threads.thr_spawned = { title: "Comms", titleFallback: args.prompt, projectId: args.projectId };
+            return { id: "thr_spawned" };
+          },
+        },
+      },
+    } as never);
+    hosts.push(host);
+    const db = migratedSqlDb();
+    const bots = { forThread: () => null, stored: (id?: string) => (!id || id === "bot_main" ? { id: "bot_main" } : null) } as unknown as Bots;
+    const { feed } = setupFeed({
+      bb: host.bb, db, triggers: new TriggerEngine(db),
+      getBots: () => bots, getThreadStore: () => ({ get: () => ({ botId: "bot_main" }) }) as unknown as BotThreads,
+      runnerBot: () => null, sideThreadBot: () => null,
+      runners: {
+        forThread: (threadId: string | null | undefined) => (threadId === runner.thread ? { id: "run_digest", name: "Digest" } : null),
+        byId: (id: string) => (id === "run_digest" ? { id, name: "Digest", botId: "bot_main", threadId: runner.thread } : null),
+        liveThread: async () => runner.thread,
+      } as never,
+    });
+    return { feed, threads, runs, sent, spawned, runner };
+  }
+
+  it("an automation's item reaches its newest open run thread, not the archived one that published it", async () => {
+    const env = scheduled();
+    const { item } = await env.feed.publishFromThread("thr_run1", email) as { item: FeedItem };
+    expect(item.publisher).toEqual({ type: "automation", id: "aut_comms", title: "Comms" });
+    env.threads.thr_run1!.archivedAt = 1;
+    env.runs.push({ threadId: "thr_run2" });
+    await env.feed.act(item.id, "send");
+    expect(env.sent.map((each) => each.threadId)).toEqual(["thr_run2"]);
+    expect((await env.feed.resolveFromThread("thr_run2", { id: item.id }, true, null)).state).toBe("done");
+  });
+
+  it("an automation with no open run thread gets one started for the message", async () => {
+    const env = scheduled();
+    const { item } = await env.feed.publishFromThread("thr_run1", email) as { item: FeedItem };
+    env.threads.thr_run1!.archivedAt = 1;
+    await env.feed.act(item.id, "send");
+    expect(env.spawned).toHaveLength(1);
+    expect(env.spawned[0]!.prompt.startsWith("[bb automation due:aut_comms]")).toBe(true);
+    expect(env.spawned[0]!.projectId).toBe("prj_1");
+    expect(env.sent[0]!.threadId).toBe("thr_spawned");
+  });
+
+  it("a runner's item reaches the runner's thread now", async () => {
+    const env = scheduled();
+    const { item } = await env.feed.publishFromThread("thr_r1", { ...email, key: "r" }) as { item: FeedItem };
+    expect(item.publisher).toMatchObject({ type: "runner", id: "run_digest", title: "Digest" });
+    env.runner.thread = "thr_r2";
+    env.threads.thr_r2 = { title: "Digest · Runner" };
+    await env.feed.act(item.id, "send");
+    expect(env.sent.map((each) => each.threadId)).toEqual(["thr_r2"]);
+  });
+
+  it("an archived ordinary thread gets no message: the item says the publisher is gone", async () => {
+    const env = scheduled();
+    env.threads.thr_plain = { title: "Inbox sweep", archivedAt: 1 };
+    const { item } = await env.feed.publishFromThread("thr_plain", { ...email, key: "x" }) as { item: FeedItem };
+    expect((await env.feed.act(item.id, "send")).outcome).toMatchObject({ ok: false, gone: true });
+    expect(env.sent).toHaveLength(0);
   });
 });

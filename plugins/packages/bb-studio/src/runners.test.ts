@@ -926,3 +926,19 @@ it("deduplicates concurrent rescue() calls for the same gone thread", async () =
   expect(a).toBe(b);
   expect(x.spawn.mock.calls.length).toBe(spawnsBefore + 1);
 });
+
+it("liveThread: a runner's thread, a new one once it is archived, and none once the runner is deleted", async () => {
+  const x = await setup();
+  const runner = await x.runners.create({ name: "Comms", job: "Sweep the inbox.", schedule });
+  const first = runner.threadId!;
+  expect(await x.runners.liveThread(runner.id)).toBe(first);
+  x.threads.set(first, { ...x.threads.get(first)!, archivedAt: 9 } as never);
+  const next = await x.runners.liveThread(runner.id);
+  expect(next).toBeTruthy();
+  expect(next).not.toBe(first);
+  expect((await x.runners.get(runner.id)).threadId).toBe(next);
+  expect(x.runners.forThread(next)).toMatchObject({ id: runner.id });
+  await x.runners.delete(runner.id);
+  expect(await x.runners.liveThread(runner.id)).toBeNull();
+  expect(x.runners.byId(runner.id)).toBeNull();
+});
