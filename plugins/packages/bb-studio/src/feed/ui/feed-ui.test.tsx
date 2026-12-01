@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   overview: null as unknown,
   call: vi.fn(async (_method: string, _input: unknown) => ({ probation: false }) as unknown),
   refresh: vi.fn(),
-  open: vi.fn(),
+  open: vi.fn(async (_link: string, _options: unknown) => ({ via: "relay" }) as unknown),
 }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   Markdown: ({ content }: { content: string }) => <div data-markdown>{content}</div>,
@@ -20,7 +20,7 @@ vi.mock("../../ui/live", () => ({
   useCall: () => state.call,
   useLive: () => ({ data: state.overview, error: null, loading: false, refresh: state.refresh }),
 }));
-vi.mock("../../ui/studio-open", () => ({ useStudioOpen: () => state.open, linkRef: (href: string) => (href.startsWith("http") ? { url: href } : { href }) }));
+vi.mock("../../links/open", () => ({ useOpenLink: () => state.open }));
 vi.mock("../../ui/bot-page", () => ({ BotPageLayout: ({ children, testId }: { children?: ReactNode; testId?: string }) => <div data-testid={testId}>{children}</div> }));
 vi.mock("../../kit/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children, open }: { children?: ReactNode; open?: boolean }) => <div data-open={open ? "" : undefined}>{children}</div>,
@@ -320,7 +320,7 @@ describe("FeedPage", () => {
     state.overview = overview([feedItem("email")]);
     render(<FeedPage />);
     click($("[data-testid=feed-link]"));
-    expect(state.open).toHaveBeenCalledWith({ url: "https://mail.example.com/t/1" }, { target: "workbench" });
+    expect(state.open).toHaveBeenCalledWith("https://mail.example.com/t/1", { source: "botPage", title: "Open thread" });
   });
 
   it("holds a publisher on probation at the bottom, folded under its name", () => {

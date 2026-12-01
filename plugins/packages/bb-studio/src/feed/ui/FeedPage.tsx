@@ -9,7 +9,7 @@ import { Icon } from "../../kit/ui/icon";
 import { errorMessage } from "../../kit/format";
 import { BotPageLayout } from "../../ui/bot-page";
 import { useCall, useLive } from "../../ui/live";
-import { linkRef, useStudioOpen } from "../../ui/studio-open";
+import { useOpenLink } from "../../links/open";
 import { FEED_CHANGED_CHANNEL, type FeedChanged, type FeedItem } from "../contract";
 import { FeedCard, KIND_ICONS, type DownReason } from "./FeedCard";
 import { feedKey, focusAfterLeaving, moveFocus } from "./keys";
@@ -29,7 +29,8 @@ export const readyLine = (count: number) => (count === 1 ? "1 thing is ready." :
 export default function FeedPage({ botId }: { botId?: string }) {
   const overview = useLive("feed.overview", botId ? { botId } : {}, { pollMs: 60_000 });
   const call = useCall();
-  const open = useStudioOpen("route");
+  // Deep views go through the link router, as a Bot page's rows do: beside the page in the workbench, URLs outside.
+  const open = useOpenLink();
   const { refresh } = overview;
   const target = overview.data?.botId ?? botId ?? null;
   useRealtime(FEED_CHANGED_CHANNEL, useCallback((event: unknown) => {
@@ -91,9 +92,11 @@ export default function FeedPage({ botId }: { botId?: string }) {
     if (value === "down" && result.probation) setToast({ text: `${item.publisher.title} is held at the bottom`, undo: null });
   });
   const openLink = (href: string, title: string) => {
-    const ref = linkRef(href);
-    if (ref) open("href" in ref ? { ...ref, title } : ref, { target: "workbench" });
+    void open(href, { source: "botPage", title }).then((outcome) => {
+      if (outcome.via === "none") setError(`Couldn't open ${title}. ${outcome.reason}`);
+    });
   };
+
 
   // One listener for the page's life; it reads the latest render through a ref.
   const keys = useRef({ focused, ids, picking, snoozeOpen, done });
