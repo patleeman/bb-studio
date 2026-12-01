@@ -42,7 +42,7 @@ Plugins stay out of desktop's pnpm workspace because desktop's `pnpm-workspace.y
 1. In the desktop worktree: `node scripts/fork/sync.mjs --fetch`. It replays the hand commits onto `upstream/main` in a throwaway worktree and moves only `desktop-candidate`. Conflicts are resolved as `scripts/fork/sync-agent.md` says.
 2. Promote: `git -C ~/workingdir/bb-studio-public-desktop reset --hard desktop-candidate` (clean tree required).
 3. On `main`: `node scripts/import-desktop.mjs`.
-4. `git push origin main && git push --force-with-lease origin desktop`.
+4. `git push --force-with-lease origin desktop && git push origin main` (push `desktop` first so `origin/desktop` already matches `main:desktop` when CI runs on `main`).
 
 **Desktop release.** BB Studio has its own version line (1.0.0 and up, in `apps/desktop/studio-release.fork.json` on `desktop`), and About and Updates show it with the bb base ("based on bb 0.49.0 @ 030b1b7"). In the desktop worktree, with `CSC_NAME` set and an App Store Connect API key for notarization (`BB_STUDIO_NOTARY_KEY_PATH`, `_KEY_ID`, `_ISSUER`, else the `ASC_*` values in `~/.config/bbgo/testflight.env`; with neither, the `bbstudio-notary` keychain profile). It runs on a locked Mac: it holds `caffeinate -i` for the whole run and stops before the build if the login keychain is locked or `CSC_NAME` is not a listed identity. `ios/scripts/testflight.sh` does the same.
 
