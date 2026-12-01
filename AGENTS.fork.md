@@ -22,7 +22,7 @@ UI text names things and states facts: titles, counts, status, dates, actions, e
 
 ## Screenshots and evidence
 
-Never commit screenshots, captures or review evidence; they go in `~/workingdir/.bb-studio-plan/`. Only intentional product images are committed, under an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog. The pre-commit hook in bb-studio-app's `scripts/git-hooks` refuses any other new image.
+Never commit screenshots, captures or review evidence; they go in `~/workingdir/.bb-studio-plan/`. Only intentional product images are committed, under an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog. The pre-commit hook in bb-studio-public's `scripts/git-hooks` refuses any other new image.
 
 ## Building the Studio plugin bundles
 
@@ -54,7 +54,7 @@ Tooling and notes, then seams, then features, then the generated commits at the 
 
 ## Syncing
 
-`node scripts/fork/sync.mjs --fetch` replays the fork onto `upstream/main` in a throwaway worktree, regenerates, runs the checks and moves the local branch `desktop-candidate`. It never touches `desktop`. `scripts/fork/sync-agent.md` is the brief for the agent that runs it. `STUDIO_FORK.md` has the details. After a clean sync: `git reset --hard desktop-candidate` on `desktop` (clean tree), `node scripts/import-desktop.mjs` on `main`, then `git push origin main && git push --force-with-lease origin desktop`.
+`node scripts/fork/sync.mjs --fetch` replays the fork onto `upstream/main` in a throwaway worktree, regenerates, runs the checks and moves the local branch `desktop-candidate`. It never touches `desktop`. `scripts/fork/sync-agent.md` is the brief for the agent that runs it. `STUDIO_FORK.md` has the details. After a clean sync: `git reset --hard desktop-candidate` on `desktop` (clean tree), `node scripts/import-desktop.mjs` on `main`, then `git push --force-with-lease origin desktop && git push origin main`.
 
 ## Releasing
 

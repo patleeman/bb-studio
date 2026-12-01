@@ -18,6 +18,11 @@ import {
 import { createPluginUpdateJobs } from "../../../src/services/plugins/plugin-update-jobs.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 import { redactSecrets } from "../../../src/services/plugins/redact-secrets.fork.js";
+import { forkKeepRedactedSettings } from "../../../src/services/plugins/plugin-settings-redact.fork.js";
+import {
+  forkRedactSettingDescriptor,
+  forkRedactSettingValue,
+} from "../../../src/services/plugins/plugin-settings-view.fork.js";
 import { testLogger } from "../../helpers/test-app.js";
 
 const RELAY_TOKEN = "bbpt_0123456789abcdefSECRETrelayTOKEN42";
@@ -230,5 +235,86 @@ describe("redactSecrets matches the Studio plugins' copies (fork)", () => {
     expect(
       sha(await readFile(join(here, "redact-fixtures.fork.json"), "utf8")),
     ).toBe(FIXTURES_SHA256);
+  });
+});
+
+describe("recursive redaction for non-string setting values (fork)", () => {
+  it("redacts secret strings inside arrays, nested plain objects, and non-string descriptors", () => {
+    const raw = {
+      endpoints: [RELAY_URL, "https://example.com/ok"],
+      nested: {
+        header: "Authorization: Bearer secretToken1234567890",
+        count: 3,
+        enabled: true,
+        empty: null,
+      },
+    };
+    expect(forkRedactSettingValue({ type: "json" }, raw)).toEqual({
+      endpoints: [SHOWN_URL, "https://example.com/ok"],
+      nested: {
+        header: "Authorization: [redacted …7890]",
+        count: 3,
+        enabled: true,
+        empty: null,
+      },
+    });
+    expect(forkRedactSettingValue({ type: "select" }, RELAY_URL)).toBe(
+      SHOWN_URL,
+    );
+    expect(
+      forkRedactSettingDescriptor({
+        type: "json",
+        default: [{ url: RELAY_URL }],
+      }),
+    ).toEqual({
+      type: "json",
+      default: [{ url: SHOWN_URL }],
+    });
+  });
+
+  it("keeps unchanged redacted arrays/objects and refuses modified ones", () => {
+    const descriptors = {
+      targets: { type: "json", label: "Targets" },
+      mode: { type: "select", label: "Mode", options: [RELAY_URL] },
+    } as unknown as Parameters<typeof forkKeepRedactedSettings>[0];
+    const current = {
+      targets: [{ url: RELAY_URL, name: "primary" }],
+      mode: RELAY_URL,
+    };
+
+    expect(
+      forkKeepRedactedSettings(
+        descriptors,
+        {
+          targets: [{ url: SHOWN_URL, name: "primary" }],
+          mode: SHOWN_URL,
+        },
+        current,
+      ),
+    ).toEqual({});
+
+    expect(() =>
+      forkKeepRedactedSettings(
+        descriptors,
+        {
+          targets: [{ url: SHOWN_URL, name: "renamed" }],
+        },
+        current,
+      ),
+    ).toThrow(
+      "targets holds a redacted secret; enter the whole value to replace it",
+    );
+
+    expect(
+      forkKeepRedactedSettings(
+        descriptors,
+        {
+          targets: [{ url: "https://example.com/clean", name: "renamed" }],
+        },
+        current,
+      ),
+    ).toEqual({
+      targets: [{ url: "https://example.com/clean", name: "renamed" }],
+    });
   });
 });
