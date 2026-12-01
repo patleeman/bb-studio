@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import plugin from "./server.js";
+import plugin from "../server.js";
 import { redactSecrets } from "./redact.js";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -43,7 +43,7 @@ describe("the relay never prints a device token", () => {
   });
 
   it("never points the relay at stock bb's server", () => {
-    const skill = readFileSync(join(here, "skills/mobile-push/SKILL.md"), "utf8");
+    const skill = readFileSync(join(here, "..", "skills/mobile-push/SKILL.md"), "utf8");
     expect(skill).not.toMatch(/3888[67]/u);
     expect(skill).toContain("${BB_SERVER_URL:-http://127.0.0.1:38986}/api/v1/plugins/mobile/http/push?token=$(bbs plugin token mobile)");
   });

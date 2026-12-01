@@ -144,7 +144,7 @@ describe("Studio's CLI text", () => {
   });
 
   it("is the same helper in the Mobile plugin", () => {
-    expect(readFileSync(join(plugins, "packages", "bb-studio-mobile", "cli-name.ts"), "utf8")).toBe(readFileSync(join(root, "src", "cli-name.ts"), "utf8"));
+    expect(readFileSync(join(plugins, "packages", "bb-studio-mobile", "src", "cli-name.ts"), "utf8")).toBe(readFileSync(join(root, "src", "cli-name.ts"), "utf8"));
   });
 });
 

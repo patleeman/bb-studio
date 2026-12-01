@@ -2,7 +2,7 @@ import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/tes
 import { generateKeyPairSync, verify } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import plugin from "./server.js";
+import plugin from "../server.js";
 import { DEVICE_TTL_MS, Http2ApnsSender, type ExpoMessage } from "./apns.js";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });

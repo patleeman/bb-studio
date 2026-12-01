@@ -2,7 +2,7 @@ import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/tes
 import { generateKeyPairSync } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import plugin from "./server.js";
+import plugin from "../server.js";
 import { Http2ApnsSender, type ExpoMessage } from "./apns.js";
 import { triggerOf, turnPushAllowed } from "./notifications.js";
 import { PUSH_WINDOW_MS, summaryBody, windowKey } from "./push-window.js";
