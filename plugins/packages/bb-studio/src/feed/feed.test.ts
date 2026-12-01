@@ -425,15 +425,10 @@ describe("review fixes", () => {
     expect(env.feed.edit(decision.item.id, { choice: "prose" }).edits).toEqual({ choice: "prose" });
   });
 
-  it("lets a custom card edit only the fields it declares, within their caps", async () => {
+  it("gives a custom card no editable fields", async () => {
     const env = setup();
-    const spec = { key: "c", ...EXAMPLES.custom, payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" }, editable: { slot: { type: "string", max: 10 }, keep: { type: "boolean" } } } };
-    const { item } = await env.feed.publishFromThread("thr_a", spec) as { item: { id: string } };
-    expect(env.feed.edit(item.id, { slot: "10-12", keep: true }).edits).toEqual({ slot: "10-12", keep: true });
-    expect(() => env.feed.edit(item.id, { slot: "x".repeat(11) })).toThrow(/can't take/);
-    expect(() => env.feed.edit(item.id, { note: "hidden" })).toThrow(/isn't an editable field/);
-    const html = { key: "h", ...EXAMPLES.custom, payload: { card: { type: "html", html: "<b>x</b>" }, editable: { slot: { type: "string" } } } };
-    await expect(env.feed.publishFromThread("thr_a", html)).rejects.toThrow(/Only a mini card can edit/);
+    const { item } = await env.feed.publishFromThread("thr_a", { key: "c", ...EXAMPLES.custom }) as { item: { id: string } };
+    expect(() => env.feed.edit(item.id, { slot: "10-12" })).toThrow(/isn't an editable field/);
   });
 
   it("sends one action at a time", async () => {
@@ -513,5 +508,79 @@ describe("review fixes", () => {
     env.feed.sweep();
     expect(env.store.get(item.id)?.state).toBe("expired");
     expect(env.engine.get(FEED_TRIGGER_OWNER, item.id)).toBeNull();
+  });
+});
+
+describe("re-review fixes", () => {
+  async function working() {
+    const env = setup();
+    const { item } = await env.feed.publishFromThread("thr_a", email({ expiresAt: T0 + 2 * HOUR })) as { item: { id: string } };
+    await env.feed.act(item.id, "send");
+    expect(env.store.get(item.id)?.working).not.toBeNull();
+    return { env, id: item.id };
+  }
+
+  it("Done or Dismiss on a working item ends the action, and it stays closed", async () => {
+    for (const close of ["done", "dismiss"] as const) {
+      const { env, id } = await working();
+      env.feed[close](id);
+      expect(env.store.get(id)?.working).toBeNull();
+      env.clock.now += FEED_WORKING_TIMEOUT_MS + 1000;
+      env.feed.sweep();
+      expect(env.store.get(id)?.state).toBe(close === "done" ? "done" : "dismissed");
+      // Reopened, it isn't stuck in Working….
+      expect(env.feed.reopen(id).working).toBeNull();
+    }
+  });
+
+  it("an expired working item ends its action and never comes back", async () => {
+    const { env, id } = await working();
+    env.clock.now = T0 + 2 * HOUR;
+    env.feed.sweep();
+    expect(env.store.get(id)).toMatchObject({ state: "expired", working: null });
+    env.clock.now += FEED_WORKING_TIMEOUT_MS + 1000;
+    env.feed.sweep();
+    expect(env.store.get(id)?.state).toBe("expired");
+  });
+
+  it("stuck() looks only at open items", async () => {
+    const { env, id } = await working();
+    env.db.prepare("UPDATE feed_items SET state = 'done' WHERE id = ?").run(id);
+    expect(env.store.stuck(T0 + 10 * HOUR)).toEqual([]);
+  });
+
+  it("a failed resolve never reopens a closed item", async () => {
+    const { env, id } = await working();
+    env.db.prepare("UPDATE feed_items SET state = 'dismissed' WHERE id = ?").run(id);
+    const resolved = env.feed.resolveFromThread("thr_a", { id }, false, "late failure");
+    expect(resolved.state).toBe("dismissed");
+    expect(resolved.outcome?.note).toBe("late failure");
+  });
+
+  it("tells a plugin publisher it was turned off even with no open items", async () => {
+    const env = setup();
+    const custom = email({ key: "delivery:1", kind: "custom", primary: { id: "redirect", label: "Leave with a neighbor" }, secondary: [], payload: { card: { type: "html", html: "<p>Thu</p>" } } });
+    const ids: string[] = [];
+    for (let n = 0; n < 3; n++) ids.push(((await env.feed.publishFromPlugin("deliveries", { ...custom, key: `d${n}` }, "deliveries.feed.act")) as { item: { id: string } }).item.id);
+    for (const id of ids) await env.feed.feedback(id, "down");
+    for (const id of ids) env.feed.done(id);
+    env.clock.now += 8 * 86_400_000;
+    env.feed.sweep();
+    const question = env.feed.overview().items.find((item) => item.publisher.id === FEED_SYSTEM.id)!;
+    env.calls.length = 0;
+    await env.feed.act(question.id, "answer", { choice: "off" });
+    expect(env.calls).toEqual([expect.objectContaining({ pluginId: "deliveries", method: "deliveries.feed.act", input: expect.objectContaining({ actionId: "turned-off" }) })]);
+  });
+
+  it("never puts Studio's own items on probation", async () => {
+    const env = setup();
+    const store = env.store;
+    for (let n = 0; n < 3; n++) {
+      const asked = store.publish("bot_main", FEED_SYSTEM, validatePublish({ key: `probation:thread:thr_${n}`, ...EXAMPLES.decision }, T0), { cap: 99 });
+      if (asked.status === "capped") throw new Error();
+      expect((await env.feed.feedback(asked.item.id, "down")).probation).toBe(false);
+    }
+    expect(store.onProbation("bot_main", FEED_SYSTEM)).toBe(false);
+    expect(env.sent).toHaveLength(0);
   });
 });

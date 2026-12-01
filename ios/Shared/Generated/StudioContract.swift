@@ -1152,53 +1152,14 @@ public enum Studio {
     }
   }
 
-  public enum FeedCustomPayloadEditableValueType: Sendable, Hashable, Codable {
-    case string
-    case number
-    case boolean
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "string": self = .string
-      case "number": self = .number
-      case "boolean": self = .boolean
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .string: try container.encode("string")
-      case .number: try container.encode("number")
-      case .boolean: try container.encode("boolean")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public struct FeedCustomPayloadEditableValue: Sendable, Hashable, Codable {
-    public var type: FeedCustomPayloadEditableValueType?
-    public var max: Int?
-
-    public init(type: FeedCustomPayloadEditableValueType? = nil, max: Int? = nil) {
-      self.type = type
-      self.max = max
-    }
-  }
-
   public struct FeedCustomPayload: Sendable, Hashable, Codable {
     public var card: StudioJSONValue?
     public var data: StudioJSONValue?
-    public var editable: [String: FeedCustomPayloadEditableValue]?
     public var height: Int?
 
-    public init(card: StudioJSONValue? = nil, data: StudioJSONValue? = nil, editable: [String: FeedCustomPayloadEditableValue]? = nil, height: Int? = nil) {
+    public init(card: StudioJSONValue? = nil, data: StudioJSONValue? = nil, height: Int? = nil) {
       self.card = card
       self.data = data
-      self.editable = editable
       self.height = height
     }
   }

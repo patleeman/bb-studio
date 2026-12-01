@@ -102,7 +102,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
         <h2 className="text-[15.5px] font-semibold leading-snug" data-testid="feed-title">{item.title}</h2>
       </div>
       <div className="px-[18px] pt-3 pb-0.5" onBlur={flush}>
-        <FeedBody item={item} edits={edits} setEdit={setEdit} act={(id, extra) => act(id, extra)} busy={busy} />
+        <FeedBody item={item} edits={edits} setEdit={setEdit} act={(id, extra) => act(id, extra)} open={onOpen} busy={busy} />
       </div>
       {failed ? <p role="alert" className="mx-[18px] mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive" data-testid="feed-failed">{failed}</p> : null}
       <footer className="flex flex-wrap items-center gap-0.5 px-3.5 py-3.5 pl-[18px]">

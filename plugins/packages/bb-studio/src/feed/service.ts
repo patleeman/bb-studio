@@ -274,7 +274,8 @@ export class FeedService {
     this.deps.store.setOff(item.botId, publisher, true);
     const open = this.deps.store.list(item.botId, ["new", "snoozed"]).filter((each) => each.publisher.type === publisher.type && each.publisher.id === publisher.id);
     for (const each of open) { this.deps.store.setState(each.id, "dismissed"); this.deps.triggers.remove(FEED_TRIGGER_OWNER, each.id); }
-    const last = open[0] ?? null;
+    // Told through its latest item, open or not: a thread by message, a plugin by that item's callback.
+    const last = open[0] ?? this.deps.store.latestOf(item.botId, publisher);
     if (last) await this.tell(last, offMessage(), { actionId: "turned-off", edits: {} });
     else if (publisher.type === "thread") await this.deps.sendToThread(publisher.id, offMessage()).catch(() => {});
     this.deps.changed(item.botId, open.map((each) => each.id));
@@ -325,6 +326,12 @@ export class FeedService {
     const item = this.open(id);
     const next = this.deps.store.setFeedback(id, value, value === "down" ? reason ?? null : null, value === "down" ? note ?? null : null)!;
     const changed = !!value && value !== item.feedback;
+    // Studio's own items (the probation question) never put Studio on probation.
+    const system = item.publisher.type === FEED_SYSTEM.type && item.publisher.id === FEED_SYSTEM.id;
+    if (system) {
+      this.deps.changed(item.botId, [id]);
+      return { item: next, probation: false };
+    }
     // Taking back a 👎 (Undo, or 👍 instead) takes back its count first.
     if (item.feedback === "down" && value !== "down") this.deps.store.signal(item.botId, item.publisher, "undo-down");
     const probation = changed

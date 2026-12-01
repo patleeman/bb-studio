@@ -19,6 +19,8 @@ export interface RendererProps<K extends FeedKind = FeedKind> {
   setEdit(path: string, value: unknown): void;
   /** Sends a secondary action (a digest entry's Undo). */
   act(actionId: string, edits: Edits): void;
+  /** Opens a deeper view as a Workbench tab (a mini app card's Open). */
+  open(href: string, title: string): void;
   busy: boolean;
 }
 
@@ -224,7 +226,7 @@ const RENDERERS: { [K in FeedKind]: (props: RendererProps<K>) => ReactNode } = {
   suggested_schedule: SuggestedSchedule,
   decision: Decision,
   text: ({ payload }) => <div className="text-[13.5px]"><Markdown content={payload.markdown} /></div>,
-  custom: ({ item, payload, setEdit }) => <CustomCard itemId={item.id} payload={payload} onEdits={(edits) => { for (const [path, value] of Object.entries(edits)) setEdit(path, value); }} />,
+  custom: ({ item, payload, open }) => <CustomCard payload={payload} summary={item.summary} onOpen={open} />,
 };
 
 /** The kind's body; the plain summary when the payload can't be drawn. */

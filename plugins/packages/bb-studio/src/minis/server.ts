@@ -581,16 +581,14 @@ export function registerMinis(
       const version = store.version(id, c.req.query("version") ?? "");
       if (!version) return c.text("Not found", 404);
       const theme = c.req.query("theme") === "dark" ? "dark" : "light";
-      // A feed card (src/feed/ui/CustomCard.tsx): none of the app's saved state, and no approved hosts, so no network at all.
-      const card = c.req.query("card") === "1";
       try {
-        const body = await frameDocument({ miniId: id, versionId: version.id, manifest: version.manifest, html: version.html, state: card ? null : store.state(id).state, theme, shelf });
+        const body = await frameDocument({ miniId: id, versionId: version.id, manifest: version.manifest, html: version.html, state: store.state(id).state, theme, shelf });
         return new Response(body, {
           headers: {
             "content-type": "text/html; charset=utf-8",
             "cache-control": "no-store",
             "x-content-type-options": "nosniff",
-            "content-security-policy": frameCsp(new URL(c.req.url).origin, card ? [] : granted(id)),
+            "content-security-policy": frameCsp(new URL(c.req.url).origin, granted(id)),
           },
         });
       } catch (error) {

@@ -10,13 +10,10 @@ const state = vi.hoisted(() => ({
   call: vi.fn(async (_method: string, _input: unknown) => ({ probation: false }) as unknown),
   refresh: vi.fn(),
   open: vi.fn(),
-  miniCall: vi.fn(async (_method: string, _input: unknown) => ({ mini: { versionId: "ver_1", name: "Tracker" } }) as unknown),
-  rpc: { call: (method: string, input: unknown) => state.miniCall(method, input) },
 }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   Markdown: ({ content }: { content: string }) => <div data-markdown>{content}</div>,
   useRealtime: () => {},
-  useRpc: () => state.rpc,
 }));
 vi.mock("../../kit/ui/icon", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
 vi.mock("../../ui/live", () => ({
@@ -35,7 +32,7 @@ vi.mock("../../kit/ui/dropdown-menu", () => ({
 
 const { FeedCard } = await import("./FeedCard");
 const { default: FeedPage, greeting, readyLine } = await import("./FeedPage");
-const { customCardDocument, cardEdits, CUSTOM_CARD_CSP, fromCardFrame, miniCardRelay, sanitizeCardHtml } = await import("./CustomCard");
+const { cardContent } = await import("./CustomCard");
 const { feedKey, moveFocus, focusAfterLeaving } = await import("./keys");
 const { snoozeChoices } = await import("./snooze");
 
@@ -162,72 +159,54 @@ describe("renderers", () => {
   });
 });
 
-describe("custom card", () => {
-  it("is static: no scripts in its sandbox, and a CSP that loads nothing and blocks base and forms", () => {
-    card(feedItem("custom"));
-    const frame = $<HTMLIFrameElement>("[data-testid=feed-custom-frame]")!;
-    expect(frame.getAttribute("sandbox")).toBe("");
-    expect(customCardDocument("<b>x</b>")).toContain(`content="${CUSTOM_CARD_CSP}"`);
-    for (const rule of ["default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"]) expect(CUSTOM_CARD_CSP).toContain(rule);
-    expect(CUSTOM_CARD_CSP).not.toMatch(/script-src|connect-src|https?:/);
+describe("custom HTML card", () => {
+  const html = (markup: string) => feedItem("custom", { payload: { card: { type: "html", html: markup } } });
+
+  it("draws the allowlist as plain elements, with no frame", () => {
+    card(html("<h2>Arrives Thu</h2><p><strong>10 AM</strong> to <em>2 PM</em></p><ul><li>Sign</li></ul><table><tbody><tr><td colspan=\"2\">Box</td></tr></tbody></table><img alt=\"box\" src=\"data:image/png;base64,AAAA\">"));
+    expect($("iframe")).toBeNull();
+    const body = $("[data-testid=feed-custom-html]")!;
+    expect(body.querySelector("h2")?.textContent).toBe("Arrives Thu");
+    expect(body.querySelector("strong")?.textContent).toBe("10 AM");
+    expect(body.querySelector("td")?.getAttribute("colspan")).toBe("2");
+    expect(body.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect($("[data-testid=feed-custom-dropped]")).toBeNull();
   });
 
-  it("cleans the HTML of everything that runs, loads or navigates", () => {
-    const html = sanitizeCardHtml(`<b onclick="x()">Thu</b><script>location="https://evil.example/"</script>
-      <meta http-equiv="refresh" content="0;url=https://evil.example/"><base href="https://evil.example/">
-      <a href="https://evil.example/?d=1" target="_top">track</a><form action="https://evil.example/"><input name="q"></form>
-      <img src="https://evil.example/pixel.png"><img src="data:image/png;base64,AAAA"><iframe src="https://evil.example/"></iframe>
-      <p style="background:url(https://evil.example/x)">styled</p>`);
-    expect(html).toContain("<b>Thu</b>");
-    expect(html).toContain("track");
-    expect(html).toContain('src="data:image/png;base64,AAAA"');
-    expect(html).not.toMatch(/evil\.example|<script|<meta|<base|<form|<iframe|onclick|href=|target=/i);
+  it.each([
+    ["script", "<p>ok</p><script>location='https://evil.example/'</script>"],
+    ["style element", "<style>@import url(https://evil.example/x.css)</style><p>ok</p>"],
+    ["svg SMIL link", '<svg><a><animate attributeName="href" to="https://evil.example/leak" begin="0s"/><rect width="9" height="9"/></a></svg><p>ok</p>'],
+    ["math", "<math><style>x</style></math><p>ok</p>"],
+    ["link", '<p>ok <a href="https://evil.example/">here</a></p>'],
+    ["attribute", '<p style="background:u\\72 l(https://evil.example/)" onclick="x()">ok</p>'],
+    ["outside image", '<img src="https://evil.example/pixel.png"><p>ok</p>'],
+    ["srcset", '<img src="data:image/png;base64,AAAA" srcset="data:image/png;base64,AAAA 1x, https://evil.example/x 2x"><p>ok</p>'],
+    ["form", '<form action="https://evil.example/"><input name="q"></form><p>ok</p>'],
+    ["iframe", '<iframe src="https://evil.example/"></iframe><p>ok</p>'],
+    ["meta refresh", '<meta http-equiv="refresh" content="0;url=https://evil.example/"><p>ok</p>'],
+  ])("drops a %s and says so, with the summary", (_name, markup) => {
+    card(html(markup));
+    const shown = $("[data-testid=feed-custom-html]")!.innerHTML;
+    expect(shown).not.toMatch(/evil\.example|<script|<style|<svg|<math|<a |href=|onclick|srcset|<form|<iframe|<meta|style=/i);
+    expect(shown).toContain("ok");
+    expect($("[data-testid=feed-custom-dropped]")?.textContent).toContain(feedItem("custom").summary);
   });
 
-  it("takes only plain edit objects from a card, never prototype keys, cycles or BigInt", () => {
-    expect(cardEdits({ slot: "10-12" })).toEqual({ slot: "10-12" });
-    expect(cardEdits(JSON.parse('{"__proto__":{"admin":true},"slot":"a"}'))).toEqual({ slot: "a" });
-    const cycle: Record<string, unknown> = { a: 1 };
-    cycle.self = cycle;
-    expect(cardEdits(cycle)).toBeNull();
-    expect(cardEdits({ big: BigInt(1) })).toBeNull();
-    expect(cardEdits([1, 2])).toBeNull();
-    expect(cardEdits("text")).toBeNull();
-  });
-
-  it("listens only to its own frame, at the sandbox's opaque origin", () => {
-    const frame = {} as Window;
-    expect(fromCardFrame({ source: frame, origin: "null" }, frame)).toBe(true);
-    expect(fromCardFrame({ source: frame, origin: "https://evil.example" }, frame)).toBe(false);
-    expect(fromCardFrame({ source: {} as Window, origin: "null" }, frame)).toBe(false);
-    expect(fromCardFrame({ source: frame, origin: "null" }, null)).toBe(false);
+  it("keeps an unknown element's text but drops the element", () => {
+    const { nodes, dropped } = cardContent("<div><span>Hello</span></div>");
+    expect(dropped).toBe(true);
+    expect(nodes).toEqual(["Hello"]);
   });
 });
 
 describe("mini app card", () => {
-  it("runs the mini's current version in card mode, sandboxed", async () => {
-    await act(async () => { root.render(<FeedCard item={feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" }, data: { eta: "Thu" } } })} onAct={vi.fn()} onEdit={vi.fn()} onSnooze={vi.fn()} onPickTime={vi.fn()} onDone={vi.fn()} onFeedback={vi.fn()} onOpen={vi.fn()} />); });
-    expect(state.miniCall).toHaveBeenCalledWith("minis.get", { id: "mini_0123456789abcdef" });
-    const frame = $<HTMLIFrameElement>("[data-testid=feed-custom-mini]")!;
-    expect(frame.getAttribute("src")).toMatch(/\/minis\/frame\?mini=mini_0123456789abcdef&version=ver_1&theme=(light|dark)&card=1$/);
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-  });
-
-  it("relays edits, size and ready, and refuses every call", () => {
-    const message = (data: Record<string, unknown>) => ({ type: "bb-mini", ...data });
-    expect(miniCardRelay(message({ op: "ready" }))).toEqual({ kind: "ready" });
-    expect(miniCardRelay(message({ op: "size", height: 212.4 }))).toEqual({ kind: "size", height: 212 });
-    expect(miniCardRelay(message({ op: "emit", name: "feed-edits", data: { slot: "10-12" } }))).toEqual({ kind: "edits", edits: { slot: "10-12" } });
-    expect(miniCardRelay(message({ op: "emit", name: "other", data: {} }))).toBeNull();
-    for (const method of ["fetch", "db.insert", "bb.open", "bb.threads.list"]) expect(miniCardRelay(message({ op: "call", id: 7, method, params: {} }))).toMatchObject({ kind: "refuse", id: 7 });
-    for (const op of ["save", "send", "expose"]) expect(miniCardRelay(message({ op, state: {}, label: "x", data: {}, actions: ["go"] }))).toBeNull();
-    expect(miniCardRelay({ type: "other", op: "ready" })).toBeNull();
-  });
-
-  it("says when the app is gone", async () => {
-    state.miniCall.mockResolvedValueOnce({ mini: null });
-    await act(async () => { root.render(<FeedCard item={feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" } } })} onAct={vi.fn()} onEdit={vi.fn()} onSnooze={vi.fn()} onPickTime={vi.fn()} onDone={vi.fn()} onFeedback={vi.fn()} onOpen={vi.fn()} />); });
-    expect($("[data-testid=feed-custom-missing]")).not.toBeNull();
+  it("shows the summary and opens the app in a Workbench tab, without running it", () => {
+    const { onOpen } = card(feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" } } }));
+    expect($("iframe")).toBeNull();
+    expect($("[data-testid=feed-custom-mini]")?.textContent).toContain(feedItem("custom").summary);
+    click($("[data-testid=feed-custom-open]"));
+    expect(onOpen).toHaveBeenCalledWith("/plugins/studio/studio/minis/mini_0123456789abcdef", "App");
   });
 });
 

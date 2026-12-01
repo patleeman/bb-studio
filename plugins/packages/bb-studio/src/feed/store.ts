@@ -128,9 +128,11 @@ export class FeedStore {
     return this.get(id);
   }
 
+  /** Moves an item to a state. Closing it (done, dismissed, expired) ends any action in flight. */
   setState(id: string, state: FeedState, snoozeUntil: number | null = null): FeedItem | null {
-    const closed = state === "new" || state === "snoozed" ? null : this.now();
-    return this.update(id, "state = @state, snooze_until = @snooze, closed_at = @closed", { state, snooze: snoozeUntil, closed });
+    const open = state === "new" || state === "snoozed";
+    return this.update(id, `state = @state, snooze_until = @snooze, closed_at = @closed${open ? "" : ", working_action = NULL, working_at = NULL"}`,
+      { state, snooze: snoozeUntil, closed: open ? null : this.now() });
   }
 
   mergeEdits(id: string, edits: Record<string, unknown>): FeedItem | null {
@@ -150,15 +152,22 @@ export class FeedStore {
 
   /** Items whose action was sent before `before` and never resolved. */
   stuck(before: number): FeedItem[] {
-    return (this.db.prepare("SELECT * FROM feed_items WHERE working_action IS NOT NULL AND working_at <= ?").all(before) as Row[]).map(toItem);
+    return (this.db.prepare("SELECT * FROM feed_items WHERE working_action IS NOT NULL AND working_at <= ? AND state IN ('new','snoozed')").all(before) as Row[]).map(toItem);
   }
 
-  /** The publisher's answer: done leaves the feed, failed stays open with the note. */
+  /** The publisher's answer: done leaves the feed; failed keeps the item where it is (open with the note; a closed item stays closed). */
   resolve(id: string, ok: boolean, note: string | null): FeedItem | null {
     const outcome = JSON.stringify({ ok, note, at: this.now() });
     return ok
       ? this.update(id, "state = 'done', snooze_until = NULL, closed_at = @now, working_action = NULL, working_at = NULL, outcome = @outcome", { outcome })
-      : this.update(id, "state = CASE WHEN state = 'snoozed' THEN state ELSE 'new' END, working_action = NULL, working_at = NULL, outcome = @outcome", { outcome });
+      : this.update(id, "working_action = NULL, working_at = NULL, outcome = @outcome", { outcome });
+  }
+
+  /** A publisher's latest item in any state (its plugin callback, when it has no open items). */
+  latestOf(botId: string, publisher: Omit<PublisherRef, "title">): FeedItem | null {
+    const row = this.db.prepare("SELECT * FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(botId, publisher.type, publisher.id) as Row | undefined;
+    return row ? toItem(row) : null;
   }
 
   setFeedback(id: string, value: "up" | "down" | null, reason: string | null, note: string | null): FeedItem | null {

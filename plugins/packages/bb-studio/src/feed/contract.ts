@@ -138,8 +138,11 @@ export const feedPayloadSchemas = {
   /** Plain Markdown, for anything that has a ready action but no richer shape. */
   text: z.object({ markdown: text(20_000) }),
   /**
-   * A sandboxed card: HTML (no network, no scripts that reach out) or a
-   * Studio mini app. It may post edits, never actions.
+   * The publisher's own card. HTML is drawn from a strict allowlist (p,
+   * h1–h4, lists, strong, em, code, pre, br, hr, tables, data: images; no
+   * other elements or attributes), never run. A mini app card shows the
+   * title and summary with Open (v1: mini apps don't run inside the feed).
+   * A custom card can't edit or act.
    */
   custom: z.object({
     card: z.discriminatedUnion("type", [
@@ -147,16 +150,7 @@ export const feedPayloadSchemas = {
       z.object({ type: z.literal("mini"), miniId: id }),
     ]),
     data: z.unknown().optional(),
-    /**
-     * The fields a mini card may edit (edits it posts with
-     * playground.emit("feed-edits", …)); anything else it posts is refused.
-     */
-    editable: z.record(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/), z.object({
-      type: z.enum(["string", "number", "boolean"]),
-      /** A string's longest length (default 500). */
-      max: z.number().int().min(1).max(5000).optional(),
-    })).refine((fields) => Object.keys(fields).length <= 20, { message: "At most 20 editable fields." }).optional(),
-    /** Preferred height in CSS pixels; the frame caps it. */
+    /** Not used by the v1 renderers (HTML takes its content's height). */
     height: z.number().int().min(40).max(800).optional(),
   }),
 } as const satisfies Record<FeedKind, z.ZodType>;

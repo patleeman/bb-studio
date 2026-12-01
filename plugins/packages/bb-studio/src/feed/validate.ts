@@ -71,10 +71,6 @@ function kindProblems(spec: FeedPublishSpec, payload: Record<string, unknown>): 
   if ((spec.kind === "event" || spec.kind === "invite") && (payload.end as number) < (payload.start as number)) {
     problems.push("payload.end is before payload.start.");
   }
-  if (spec.kind === "custom") {
-    const card = payload.card as { type: string };
-    if (card.type === "html" && payload.editable) problems.push("Only a mini card can edit: an HTML card is static.");
-  }
   if (spec.kind === "digest") {
     const entries = (payload.entries as { id: string }[]).map((entry) => entry.id);
     if (new Set(entries).size !== entries.length) problems.push("Each digest entry needs its own id.");
@@ -112,13 +108,6 @@ export function editableFields(item: Pick<FeedItem, "kind" | "payload">): Record
         const match = /^checklist\.(\d+)\.done$/.exec(key);
         return match && Number(match[1]) < count ? (value) => typeof value === "boolean" : null;
       };
-    }
-    case "custom": {
-      const declared = (payload.editable ?? {}) as Record<string, { type: "string" | "number" | "boolean"; max?: number }>;
-      return Object.fromEntries(Object.entries(declared).map(([key, field]) => [key, (value: unknown) =>
-        field.type === "string" ? typeof value === "string" && value.length <= (field.max ?? 500)
-          : field.type === "number" ? typeof value === "number" && Number.isFinite(value)
-            : typeof value === "boolean"]));
     }
     default: return {};
   }
