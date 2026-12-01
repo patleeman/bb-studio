@@ -275,6 +275,7 @@ export default async function plugin(bb: BbPluginApi) {
     runnerBot: (threadId) => runnersWiring.runners.forThread(threadId)?.bot_id ?? null,
     sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
     runners: runnersWiring.runners,
+    claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
   });
 
   agentConfig.registerMergedTools();

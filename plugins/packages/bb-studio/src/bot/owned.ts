@@ -194,12 +194,13 @@ export class BotOwnedThreads {
   }
 
   /**
-   * Studio made a thread for a Bot (a hands-free voice session's record):
+   * Studio made a thread for a Bot (a hands-free voice session's record, a
+   * thread the feed started for an automation with no open run):
    * it leaves BB's main list now and lists under the Bot (Activity's Recent).
    * Quiet, unlike adopt: nothing is posted in the Bot's chat.
    */
-  async claim(threadId: string, botId: string): Promise<boolean> {
-    if (!(await this.hide(threadId, botId, "voice"))) return false;
+  async claim(threadId: string, botId: string, reason: "voice" | "automation" = "voice"): Promise<boolean> {
+    if (!(await this.hide(threadId, botId, reason))) return false;
     this.owners.set(threadId, botId);
     this.deps.changed?.();
     return true;

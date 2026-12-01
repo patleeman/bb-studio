@@ -85,14 +85,58 @@ export class FeedStore {
     return row ? { threadId: row.thread_id, notifyClose: !!row.notify_close } : null;
   }
 
-  /** Records a thread Studio started for a runner or automation, so it publishes and resolves as that publisher. */
-  addRouteThread(threadId: string, publisher: Omit<PublisherRef, "title">): void {
-    this.db.prepare("INSERT OR REPLACE INTO feed_route_threads (thread_id, publisher_type, publisher_id, created_at) VALUES (?, ?, ?, ?)").run(threadId, publisher.type, publisher.id, this.now());
+  /**
+   * Records a thread known to run for a runner or automation: a verified
+   * automation run, or one Studio started for it (`spawned`), with its Bot.
+   */
+  addRouteThread(threadId: string, publisher: Omit<PublisherRef, "title">, options: { botId?: string | null; spawned?: boolean } = {}): void {
+    this.db.prepare(`INSERT INTO feed_route_threads (thread_id, publisher_type, publisher_id, bot_id, spawned, created_at) VALUES (@thread, @type, @id, @bot, @spawned, @now)
+      ON CONFLICT (thread_id) DO UPDATE SET bot_id = COALESCE(feed_route_threads.bot_id, excluded.bot_id)
+      WHERE feed_route_threads.publisher_type = excluded.publisher_type AND feed_route_threads.publisher_id = excluded.publisher_id`)
+      .run({ thread: threadId, type: publisher.type, id: publisher.id, bot: options.botId ?? null, spawned: options.spawned ? 1 : 0, now: this.now() });
   }
 
-  routeThread(threadId: string): Omit<PublisherRef, "title"> | null {
-    const row = this.db.prepare("SELECT publisher_type, publisher_id FROM feed_route_threads WHERE thread_id = ?").get(threadId) as { publisher_type: PublisherRef["type"]; publisher_id: string } | undefined;
-    return row ? { type: row.publisher_type, id: row.publisher_id } : null;
+  routeThread(threadId: string): (Omit<PublisherRef, "title"> & { botId: string | null; spawned: boolean }) | null {
+    const row = this.db.prepare("SELECT publisher_type, publisher_id, bot_id, spawned FROM feed_route_threads WHERE thread_id = ?").get(threadId) as { publisher_type: PublisherRef["type"]; publisher_id: string; bot_id: string | null; spawned: number } | undefined;
+    return row ? { type: row.publisher_type, id: row.publisher_id, botId: row.bot_id, spawned: !!row.spawned } : null;
+  }
+
+  /** Threads Studio started for a publisher, newest first, with when. */
+  spawnedThreads(publisher: Omit<PublisherRef, "title">): { threadId: string; at: number }[] {
+    return (this.db.prepare("SELECT thread_id, created_at FROM feed_route_threads WHERE publisher_type = ? AND publisher_id = ? AND spawned = 1 ORDER BY created_at DESC LIMIT 20")
+      .all(publisher.type, publisher.id) as { thread_id: string; created_at: number }[]).map((row) => ({ threadId: row.thread_id, at: row.created_at }));
+  }
+
+  /** An automation's project, from a verified run (automations_* need it). */
+  automationProject(automationId: string): string | null {
+    return (this.db.prepare("SELECT project_id FROM feed_automations WHERE automation_id = ?").get(automationId) as { project_id: string } | undefined)?.project_id ?? null;
+  }
+
+  setAutomationProject(automationId: string, projectId: string): void {
+    this.db.prepare("INSERT INTO feed_automations (automation_id, project_id, updated_at) VALUES (?, ?, ?) ON CONFLICT (automation_id) DO UPDATE SET project_id = excluded.project_id, updated_at = excluded.updated_at")
+      .run(automationId, projectId, this.now());
+  }
+
+  /** Keeps a signal for a publisher with no live thread, until its next action or run. */
+  addPending(publisher: Omit<PublisherRef, "title">, text: string): void {
+    this.db.prepare("INSERT INTO feed_pending (publisher_type, publisher_id, text, created_at) VALUES (?, ?, ?, ?)").run(publisher.type, publisher.id, text, this.now());
+    // Bounded: a publisher that never runs again doesn't pile them up.
+    this.db.prepare("DELETE FROM feed_pending WHERE publisher_type = ? AND publisher_id = ? AND id NOT IN (SELECT id FROM feed_pending WHERE publisher_type = ? AND publisher_id = ? ORDER BY id DESC LIMIT 20)")
+      .run(publisher.type, publisher.id, publisher.type, publisher.id);
+  }
+
+  /** Takes a publisher's kept signals, oldest first (they are gone from the store after). */
+  takePending(publisher: Omit<PublisherRef, "title">): string[] {
+    return this.db.transaction(() => {
+      const rows = this.db.prepare("SELECT id, text FROM feed_pending WHERE publisher_type = ? AND publisher_id = ? ORDER BY id").all(publisher.type, publisher.id) as { id: number; text: string }[];
+      if (rows.length) this.db.prepare(`DELETE FROM feed_pending WHERE id IN (${rows.map(() => "?").join(",")})`).run(...rows.map((row) => row.id));
+      return rows.map((row) => row.text);
+    })();
+  }
+
+  /** Puts taken signals back (their delivery failed). */
+  restorePending(publisher: Omit<PublisherRef, "title">, texts: string[]): void {
+    for (const text of texts) this.addPending(publisher, text);
   }
 
   /** The plugin method that receives a plugin publisher's actions. */

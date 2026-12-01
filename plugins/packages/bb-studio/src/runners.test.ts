@@ -933,6 +933,10 @@ it("liveThread: a runner's thread, a new one once it is archived, and none once 
   const first = runner.threadId!;
   expect(await x.runners.liveThread(runner.id)).toBe(first);
   x.threads.set(first, { ...x.threads.get(first)!, archivedAt: 9 } as never);
+  // Without rescue (the feed's background signals): nothing is started.
+  const spawns = x.spawn.mock.calls.length;
+  expect(await x.runners.liveThread(runner.id, false)).toBeNull();
+  expect(x.spawn.mock.calls.length).toBe(spawns);
   const next = await x.runners.liveThread(runner.id);
   expect(next).toBeTruthy();
   expect(next).not.toBe(first);

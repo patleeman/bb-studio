@@ -596,14 +596,16 @@ function scheduledSetup() {
   const runner = { live: "thr_run1" as string | null, exists: true, started: [] as string[] };
   const env = setup({
     scheduledPublisher: async (threadId) => runThreads.has(threadId) ? { type: "runner", id: runThreads.get(threadId)!, title: "Comms" } : null,
-    liveThread: async (publisher) => {
+    liveThread: async (publisher, { create }) => {
       if (publisher.type !== "runner" || !runner.exists) throw new FeedPublisherGone();
-      if (runner.live && !archived.has(runner.live)) return runner.live;
-      // No live thread: the runner starts one, as its rescue does.
+      if (runner.live && !archived.has(runner.live)) return { threadId: runner.live, started: false };
+      // No live thread: only the user's action starts one, as the runner's rescue does.
+      if (!create) return null;
       const started = `thr_started${runner.started.length + 1}`;
       runner.started.push(started);
+      runThreads.set(started, "run_comms");
       runner.live = started;
-      return started;
+      return { threadId: started, started: false };
     },
     threadGone: async (threadId) => archived.has(threadId),
   });

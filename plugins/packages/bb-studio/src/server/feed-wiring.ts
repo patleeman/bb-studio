@@ -8,7 +8,6 @@ import type { Bots } from "../bot/bot";
 import type { BotThreads } from "../bot/threads";
 import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedChanged } from "../feed/contract";
 import { FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
-import { automationMarker } from "../bot/owned";
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
@@ -29,6 +28,8 @@ export function setupFeed(deps: {
   sideThreadBot: (threadId: string) => string | null;
   /** Runners, so a runner's run threads publish as the runner and its actions reach its live thread. */
   runners?: Pick<Runners, "forThread" | "byId" | "liveThread">;
+  /** Files a thread Studio started for a Bot under it (BotOwnedThreads.claim). */
+  claimThread?: (threadId: string, botId: string) => Promise<unknown>;
 }) {
   const { bb } = deps;
   const store = new FeedStore(deps.db);
@@ -64,33 +65,85 @@ export function setupFeed(deps: {
   const gone = (thread: ThreadFacts | null) => !thread || thread.archivedAt != null || thread.deletedAt != null;
   const automations = <T,>(method: string, input: unknown) =>
     bb.sdk.plugins.callRpc({ pluginId: "automations", method, input: input as never, outputSchema: z.unknown(), signal: AbortSignal.timeout(30_000) }) as Promise<T>;
-  // The automation each publishing run thread belongs to, and its project (automations_* need it).
-  const automationProjects = new Map<string, string>();
+  const notFound = (error: unknown) => /not found/i.test(String((error as Error)?.message ?? error));
+  /** The run marker bb's automations put at the start of a run's first message (so its fallback title). */
+  const RUN_MARKER = /^\[bb automation due:([^\]\s]+)\]/;
 
-  /** An automation's live run thread: its newest run's that isn't archived, else a thread started for it like a run. */
-  const automationThread = async (automationId: string, lastThreadId: string | null): Promise<string> => {
-    const projectId = automationProjects.get(automationId) ?? (lastThreadId ? (await readThread(lastThreadId))?.projectId : null);
-    if (!projectId) throw new FeedPublisherGone();
-    const runs = await automations<{ runs?: { threadId?: string | null }[] }>("automations_runs", { projectId, automationId, limit: 10 })
-      .catch((error) => { if (/not found/i.test(String((error as Error)?.message))) throw new FeedPublisherGone(); throw error; });
-    for (const run of runs.runs ?? []) {
-      if (run.threadId && !gone(await readThread(run.threadId))) return run.threadId;
+  /**
+   * Whether bb's run record has `threadId` as a run of the automation. The
+   * thread's origin and marker only name a candidate: a thread can carry
+   * both without being a run, so this is the proof.
+   */
+  const isRun = async (projectId: string, automationId: string, threadId: string): Promise<boolean> => {
+    let cursor: string | undefined;
+    for (let page = 0; page < 4; page++) {
+      const answer = await automations<{ runs?: { threadId?: string | null }[]; nextCursor?: string | null }>("automations_runs", { projectId, automationId, limit: 50, ...(cursor ? { cursor } : {}) }).catch(() => null);
+      if (!answer) return false;
+      if (answer.runs?.some((run) => run.threadId === threadId)) return true;
+      if (!answer.nextCursor) return false;
+      cursor = answer.nextCursor;
     }
-    const automation = await automations<{ name?: string; execution?: Record<string, unknown> & { mode?: string; prompt?: string | null; targetThreadId?: string | null } }>("automations_get", { projectId, automationId })
-      .catch((error) => { if (/not found/i.test(String((error as Error)?.message))) throw new FeedPublisherGone(); throw error; });
+    return false;
+  };
+
+  /** Open threads of an automation, newest first: its runs (bb's record) and the ones Studio started for it. */
+  const openAutomationThread = async (automationId: string, projectId: string): Promise<string | null> => {
+    const runs = await automations<{ runs?: { threadId?: string | null; startedAt?: number }[] }>("automations_runs", { projectId, automationId, limit: 10 })
+      .catch((error) => { if (notFound(error)) throw new FeedPublisherGone(); throw error; });
+    const candidates = [
+      ...(runs.runs ?? []).flatMap((run) => run.threadId ? [{ threadId: run.threadId, at: run.startedAt ?? 0 }] : []),
+      ...store.spawnedThreads({ type: "automation", id: automationId }),
+    ].sort((a, b) => b.at - a.at);
+    for (const candidate of candidates) if (!gone(await readThread(candidate.threadId))) return candidate.threadId;
+    return null;
+  };
+
+  // One thread started per automation at a time: concurrent actions share it.
+  const starting = new Map<string, Promise<string>>();
+
+  /**
+   * Starts an empty thread for an automation with no open run (the user's
+   * action only): its execution settings, hidden and filed under the item's
+   * Bot, recorded as the automation's, so its answers count as the
+   * automation's and later actions reuse it while it is open.
+   */
+  const startAutomationThread = async (automationId: string, projectId: string, botId: string): Promise<string> => {
+    const automation = await automations<{ name?: string; execution?: Record<string, unknown> & { mode?: string; targetThreadId?: string | null } }>("automations_get", { projectId, automationId })
+      .catch((error) => { if (notFound(error)) throw new FeedPublisherGone(); throw error; });
     const execution = automation.execution;
     if (!execution || execution.mode !== "agent") throw new FeedPublisherGone();
     // A target-thread automation names its one thread: that one, unless it is gone too.
     if (execution.targetThreadId) { if (gone(await readThread(execution.targetThreadId))) throw new FeedPublisherGone(); return execution.targetThreadId; }
-    // The run marker first, so Studio files it under the automation's Bot like its runs.
+    // No first message: no turn starts until the feed's message arrives.
     const thread = await bb.sdk.threads.spawn({
-      projectId, title: automation.name ?? "Automation",
-      ...(execution.environment ? { environment: execution.environment } : {}),
+      projectId, title: automation.name ?? "Automation", visibility: "hidden", input: [],
+      ...(execution.environment ? { environment: execution.environment } : { environment: { type: "project-default" } }),
       ...(execution.providerId ? { providerId: execution.providerId } : {}), ...(execution.model ? { model: execution.model } : {}),
       ...(execution.reasoningLevel ? { reasoningLevel: execution.reasoningLevel } : {}), ...(execution.permissionMode ? { permissionMode: execution.permissionMode } : {}),
-      prompt: `[bb automation due:${automationId}]\n\nStudio started this thread for your automation outside its schedule, because it had no open run thread, to take a feed message that comes next. Do only what that message asks; your next scheduled run does the job. Your job, for context:\n${execution.prompt ?? ""}`,
+      pluginMetadata: { feedPublisher: { type: "automation", id: automationId } },
     } as never) as { id: string };
+    store.addRouteThread(thread.id, { type: "automation", id: automationId }, { botId, spawned: true });
+    await deps.claimThread?.(thread.id, botId).catch((error) => bb.log.warn(`feed: couldn't file ${thread.id} under its Bot: ${(error as Error)?.message ?? error}`));
     return thread.id;
+  };
+
+  const automationThread = async (automationId: string, botId: string, create: boolean): Promise<{ threadId: string; started: boolean } | null> => {
+    const projectId = store.automationProject(automationId);
+    if (!projectId) throw new FeedPublisherGone();
+    const inFlight = starting.get(automationId);
+    if (inFlight) return { threadId: await inFlight, started: false };
+    const asked = Date.now();
+    const open = await openAutomationThread(automationId, projectId);
+    if (open) return { threadId: open, started: false };
+    // Checked again, with no await in between: another action may have started one (or finished starting it) meanwhile.
+    const raced = starting.get(automationId);
+    if (raced) return { threadId: await raced, started: false };
+    const fresh = store.spawnedThreads({ type: "automation", id: automationId }).find((thread) => thread.at >= asked);
+    if (fresh) return { threadId: fresh.threadId, started: false };
+    if (!create) return null;
+    const start = startAutomationThread(automationId, projectId, botId).finally(() => { if (starting.get(automationId) === start) starting.delete(automationId); });
+    starting.set(automationId, start);
+    return { threadId: await start, started: true };
   };
 
   const service = new FeedService({
@@ -98,7 +151,7 @@ export function setupFeed(deps: {
     triggers: deps.triggers,
     // A thread's Bot: its Main, a conversation or worker, a runner, or a side thread. Any other thread has no feed.
     botForThread: (threadId) => deps.getBots().forThread(threadId)?.id ?? deps.getThreadStore().get(threadId)?.botId
-      ?? deps.runnerBot(threadId) ?? deps.sideThreadBot(threadId) ?? null,
+      ?? deps.runnerBot(threadId) ?? deps.sideThreadBot(threadId) ?? store.routeThread(threadId)?.botId ?? null,
     defaultBot: () => deps.getBots().stored()?.id ?? null,
     botExists: (botId) => !!deps.getBots().stored(botId),
     threadTitle: async (threadId) => {
@@ -109,20 +162,23 @@ export function setupFeed(deps: {
     scheduledPublisher: async (threadId) => {
       const runner = deps.runners?.forThread(threadId);
       if (runner) return { type: "runner", id: runner.id, title: runner.name };
+      // An automation's run: started by bb's automations plugin, with the run marker, and in bb's run record.
       const thread = await readThread(threadId).catch(() => null);
-      const automationId = thread ? automationMarker(thread) : null;
-      if (!automationId) return null;
-      if (thread?.projectId) automationProjects.set(automationId, thread.projectId);
-      return { type: "automation", id: automationId, title: thread?.title || "Automation" };
+      if (!thread || thread.originPluginId !== "automations" || !thread.projectId) return null;
+      const automationId = thread.titleFallback ? RUN_MARKER.exec(thread.titleFallback)?.[1] : undefined;
+      if (!automationId || !await isRun(thread.projectId, automationId, threadId)) return null;
+      store.setAutomationProject(automationId, thread.projectId);
+      store.addRouteThread(threadId, { type: "automation", id: automationId });
+      return { type: "automation", id: automationId, title: thread.title || "Automation" };
     },
-    liveThread: async (publisher, lastThreadId) => {
+    liveThread: async (publisher, { botId, create }) => {
       if (publisher.type === "runner") {
         if (!deps.runners?.byId(publisher.id)) throw new FeedPublisherGone();
-        const threadId = await deps.runners.liveThread(publisher.id);
-        if (!threadId) throw new FeedPublisherGone();
-        return threadId;
+        const threadId = await deps.runners.liveThread(publisher.id, create);
+        if (!threadId) { if (create) throw new FeedPublisherGone(); return null; }
+        return { threadId, started: false };
       }
-      return automationThread(publisher.id, lastThreadId);
+      return automationThread(publisher.id, botId, create);
     },
     threadGone: async (threadId) => gone(await readThread(threadId)),
     sendToThread: async (threadId, text) => {
