@@ -34,11 +34,18 @@ interface RegisteredRouter {
 }
 
 let registered: RegisteredRouter | null = null;
+/** Who may register the Auto router: BB Studio's own plugin. Any other plugin is refused. */
+export const AUTO_ROUTER_PROVIDERS: ReadonlySet<string> = new Set(["studio"]);
 
 export function registerAutoRouter(
   pluginId: string,
   router: ExperimentalAutoRouter,
 ): () => void {
+  if (!AUTO_ROUTER_PROVIDERS.has(pluginId)) {
+    throw new Error(
+      `experimental_autoRouter is BB Studio's; ${pluginId} may not register an auto router`,
+    );
+  }
   const entry = { pluginId, router };
   registered = entry;
   return () => {
