@@ -1,9 +1,54 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
-const IMPORT_LINE =
-  /^\s*(?:$|import\b|export\s+(?:\*|\{[^}]*\}|type\s+\{[^}]*\})\s+from\b|\}\s*from\s|["'][^"']+["'];?$|(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?,?$|[\w$\s,{}*]+,$)/;
+const COMPLETE_IMPORT_LINE =
+  /^\s*(?:import\b[^;{]*from\s+["'][^"']+["'];?|import\s+(?:type\s+)?\{[^}]*\}\s+from\s+["'][^"']+["'];?|import\s+["'][^"']+["'];?|export\s+(?:\*|\{[^}]*\}|type\s+\{[^}]*\})\s+from\s+["'][^"']+["'];?)\s*$/;
+const MULTILINE_IMPORT_START =
+  /^\s*(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{\s*$/;
+const MULTILINE_IMPORT_END = /^\s*\}\s*from\s+["'][^"']+["'];?\s*$/;
+const SPECIFIER_LINE = /^\s*(?:type\s+)?[\w$]+(?:\s+as\s+[\w$]+)?,?\s*$/;
 
-const isImportBlock = (lines) => lines.every((line) => IMPORT_LINE.test(line));
+function isBalancedImportBlock(lines) {
+  let inBraces = false;
+  for (const line of lines) {
+    if (line.trim() === "") continue;
+    if (inBraces) {
+      if (MULTILINE_IMPORT_END.test(line)) inBraces = false;
+      else if (!SPECIFIER_LINE.test(line)) return false;
+    } else if (COMPLETE_IMPORT_LINE.test(line)) {
+      continue;
+    } else if (MULTILINE_IMPORT_START.test(line)) {
+      inBraces = true;
+    } else {
+      return false;
+    }
+  }
+  return !inBraces;
+}
+
+function resolveImportBlock(ours, base, theirs) {
+  if (
+    !isBalancedImportBlock(ours) ||
+    !isBalancedImportBlock(base) ||
+    !isBalancedImportBlock(theirs)
+  ) {
+    return null;
+  }
+  const baseSet = new Set(base.map((each) => each.trim()));
+  const oursSet = new Set(ours.map((each) => each.trim()));
+  const added = theirs.filter(
+    (each) =>
+      each.trim() !== "" &&
+      !baseSet.has(each.trim()) &&
+      !oursSet.has(each.trim()),
+  );
+  // Only hoist complete single-line imports; multi-line `import {` edits or
+  // added specifiers must stay as conflict markers rather than emitting
+  // orphaned specifiers above `import {`.
+  if (!added.every((each) => COMPLETE_IMPORT_LINE.test(each))) {
+    return null;
+  }
+  return [...added, ...ours];
+}
 
 export function resolveImportConflicts(text) {
   const lines = text.split("\n");
@@ -32,27 +77,17 @@ export function resolveImportConflicts(text) {
       else section.push(current);
     }
     const block = lines.slice(index, end + 1);
-    if (
-      !sawBase ||
-      end >= lines.length ||
-      !isImportBlock(ours) ||
-      !isImportBlock(base) ||
-      !isImportBlock(theirs)
-    ) {
+    const merged =
+      sawBase && end < lines.length
+        ? resolveImportBlock(ours, base, theirs)
+        : null;
+    if (merged === null) {
       out.push(...block);
       unresolved++;
       index = end;
       continue;
     }
-    const baseSet = new Set(base.map((each) => each.trim()));
-    const oursSet = new Set(ours.map((each) => each.trim()));
-    const added = theirs.filter(
-      (each) =>
-        each.trim() !== "" &&
-        !baseSet.has(each.trim()) &&
-        !oursSet.has(each.trim()),
-    );
-    out.push(...added, ...ours);
+    out.push(...merged);
     resolved++;
     index = end;
   }
