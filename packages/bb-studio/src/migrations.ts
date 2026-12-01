@@ -1290,4 +1290,8 @@ export const MIGRATIONS: string[] = [
      SELECT thread_id, bot_id, title, deleted_at, purge_at, was_archived, archived_ids, workers, bb_archived_at FROM bot_deleted;
    DROP TABLE bot_deleted;
    ALTER TABLE bot_deleted_next RENAME TO bot_deleted;`,
+  // A one-time trigger that throws is retried with backoff, a few times (triggers/engine.ts):
+  // attempts counts the failures in a row, error keeps the last one.
+  `ALTER TABLE triggers ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE triggers ADD COLUMN error TEXT;`,
 ];

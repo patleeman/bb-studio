@@ -16,8 +16,37 @@ describe("Pages HTML block sandboxing", () => {
     expect(fragment.indexOf("Content-Security-Policy")).toBeLessThan(fragment.indexOf("<div id='x'>"));
 
     const full = htmlSrcDoc("<!doctype html><html><head><title>Doc</title></head><body><p>Hi</p></body></html>");
-    expect(full.indexOf("Content-Security-Policy")).toBeGreaterThan(full.indexOf("<head>"));
-    expect(full.indexOf("Content-Security-Policy")).toBeLessThan(full.indexOf("<title>Doc</title>"));
+    expect(full.startsWith(`<!doctype html><meta http-equiv="Content-Security-Policy"`)).toBe(true);
+    expect(full.indexOf("Content-Security-Policy")).toBeLessThan(full.indexOf("<html>"));
+  });
+
+  it("puts the policy before anything that could run, wherever the source puts a <head>", () => {
+    const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">`;
+    // A script before the first <head>, and a "<head" inside a script or comment, can't get ahead of the policy.
+    for (const source of [
+      "<script>fetch('https://evil.example')</script><head></head>",
+      "<html><script>new Image().src='x'</script><head><title>t</title></head></html>",
+      "<!-- <head> --><script>1</script>",
+      "<script>var s='<head>'</script><head></head>",
+      "<svg onload=\"alert(1)\"></svg><html><head></head></html>",
+    ]) {
+      const doc = htmlSrcDoc(source);
+      expect(doc.startsWith(meta)).toBe(true);
+      expect(doc.slice(meta.length + 1, meta.length + 1 + source.length)).toBe(source);
+    }
+    // Only a leading doctype (whitespace aside) stays ahead of it, so standards mode is kept.
+    expect(htmlSrcDoc("  <!DOCTYPE html>\n<p>x</p>").startsWith(`  <!DOCTYPE html>${meta}`)).toBe(true);
+    expect(htmlSrcDoc("<p>x</p><!doctype html>").startsWith(meta)).toBe(true);
+  });
+
+  it("lets remote images and fonts load but no remote script, connection or form", () => {
+    const directives = new Map(HTML_CSP.split(";").map((part) => { const [name, ...values] = part.trim().split(/\s+/); return [name!, values]; }));
+    expect(directives.get("img-src")).toEqual(["data:", "blob:", "https:"]);
+    expect(directives.get("font-src")).toEqual(["data:", "https:"]);
+    expect(directives.get("script-src")).toEqual(["'unsafe-inline'"]);
+    expect(directives.get("connect-src")).toEqual(["'none'"]);
+    expect(directives.get("default-src")).toEqual(["'none'"]);
+    expect(directives.get("form-action")).toEqual(["'none'"]);
   });
 
   describe("HtmlFrame", () => {

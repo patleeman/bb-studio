@@ -11,8 +11,8 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const body = (source: string) => source.slice(source.indexOf("export const REDACTED_LABEL"));
 
 /** The same hashes are pinned in Studio Mobile's redact.test.ts and the desktop app's plugin-settings-redact.fork.test.ts. */
-const REDACTOR_SHA256 = "68cac86dcf339c4c84b4a9cbddab844d9bfe3cfa24f56fd93ef17a07a6c3bcba";
-const FIXTURES_SHA256 = "c688e336530752eee9ad96037164001eedac175c840a89c453ffbbd2cec4c822";
+const REDACTOR_SHA256 = "944cde77c077139b6d58f0255c6573eac5d2abec1a73749d78eff4c0988a9f0e";
+const FIXTURES_SHA256 = "3805b391093a5dabc6373b9b10fde39623716c596a8800dab6e21de6ae037ab9";
 
 describe("Studio's copy of the desktop app's redactor", () => {
   const fixturesText = readFileSync(join(mobile, "redact-fixtures.json"), "utf8");

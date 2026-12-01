@@ -663,6 +663,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.onDispose(() => botSignal.dispose());
   const bots: Bots = new Bots({
     importedAt,
+    warn: (message) => bb.log.warn(message),
     db, sdk: bb.sdk, leads: projectLeads, changed: tagsChanged,
     presenceChanged: (botId) => botSignal.add([{ botId, kinds: ["presence"] }]),
     memory: {
@@ -780,6 +781,7 @@ export default async function plugin(bb: BbPluginApi) {
     startedThreads: (botId) => bots.started(botId),
     chain: (botId) => bots.chain(botId),
     botThreads: () => new Set(bots.list().flatMap((bot) => bots.chain(bot.id))),
+    warn: (message) => bb.log.warn(message),
   });
   // Runner threads live under their Bot, out of BB's thread list: runners from
   // before (or a hide that failed) are hidden once; retried next startup.

@@ -10,6 +10,28 @@ export interface SettingsKv {
 }
 
 export type SettingsPatch = Record<string, SettingValue | null>;
+
+/**
+ * Settings that run something on this Mac. Only the user's BB Studio app
+ * window may give one a new value; every other writer (the CLI, agents, other
+ * plugins, the phone) may only clear it.
+ */
+export const APP_WINDOW_SETTINGS: readonly string[] = ["decisions_customJevApiKeyCommand"];
+export const APP_WINDOW_SETTING_ERROR = "Set this in the BB Studio app on this Mac (Settings ▸ Studio); it runs a command on this computer.";
+
+export interface SetOptions {
+  /** True only when the user's BB Studio app window made the change. */
+  appWindow?: boolean;
+}
+
+/** The app-window-only keys this patch would give a new, non-empty value. */
+export function appWindowKeysIn(patch: Record<string, unknown>, current: Record<string, unknown>): string[] {
+  return APP_WINDOW_SETTINGS.filter((key) => {
+    if (!Object.hasOwn(patch, key)) return false;
+    const value = patch[key];
+    return value !== null && value !== "" && value !== current[key];
+  });
+}
 type Listener = (next: StudioSettingValues, prev: StudioSettingValues) => void;
 
 export class StudioSettingsStore {
@@ -48,8 +70,9 @@ export class StudioSettingsStore {
    * Checks every value first, then saves them together; `null` puts a setting
    * back to its default. Throws on an unknown key or a bad value, saving none.
    */
-  set(patch: SettingsPatch): Promise<StudioSettingValues> {
+  set(patch: SettingsPatch, options: SetOptions = {}): Promise<StudioSettingValues> {
     const run = this.queue.then(async () => {
+      if (!options.appWindow && appWindowKeysIn(patch, this.values as Record<string, unknown>).length) throw new Error(APP_WINDOW_SETTING_ERROR);
       const next = { ...this.stored };
       for (const [key, value] of Object.entries(patch)) {
         if (!isStudioSettingKey(key)) throw new Error(`There's no Studio setting called ${key}.`);

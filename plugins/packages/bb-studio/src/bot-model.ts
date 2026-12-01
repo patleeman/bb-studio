@@ -358,6 +358,8 @@ export interface BotMemoryPages {
 
 export interface BotDeps {
   loopsEnabled?: () => boolean;
+  /** Studio's log, for what went wrong where nobody is waiting on an answer. */
+  warn?(message: string): void;
   /** When a BB Studio copy's import from bb ran; null (or absent) on an install without it. */
   importedAt?: () => number | null;
   db: Database.Database;

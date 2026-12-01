@@ -1764,7 +1764,8 @@ it("repairs the core marker when the core skill was renamed, never by guessing a
 it("stop() pauses automations and runners even if stopping a spawned thread fails", async () => {
   const x = await setup();
   const pauseAll = vi.fn(async (_botId: string, onPaused?: (id: string) => void) => { onPaused?.("run_1"); return ["run_1"]; });
-  const bots = new Bots({ db: x.db, sdk: x.bb.sdk, leads: x.leads, changed: () => {}, presenceChanged: () => {}, runners: { threads: () => new Set(), pauseAll, restore: async () => true } });
+  const warn = vi.fn();
+  const bots = new Bots({ db: x.db, sdk: x.bb.sdk, leads: x.leads, changed: () => {}, presenceChanged: () => {}, warn, runners: { threads: () => new Set(), pauseAll, restore: async () => true } });
   x.add({ id: "bot1" });
   x.add({ id: "child_fail", parentThreadId: "bot1", status: "active" });
   x.add({ id: "child_ok", parentThreadId: "bot1", status: "active" });
@@ -1781,6 +1782,8 @@ it("stop() pauses automations and runners even if stopping a spawned thread fail
   expect(stopped.pausedAutomationIds).toEqual(["auto_1"]);
   expect(pauseAll).toHaveBeenCalledTimes(1);
   expect(stopped.stoppedThreadIds).toEqual(["child_ok"]);
+  expect(stopped.failedThreadIds).toEqual(["child_fail"]);
+  expect(warn).toHaveBeenCalledWith("Stop: 1 thread(s) didn't stop: child_fail (thread stop failed)");
 });
 
 it("resume() does not prematurely re-enable the heartbeat when restorePaused fails", async () => {

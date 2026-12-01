@@ -79,7 +79,7 @@ export function registerBotTools({
         if (refused) return refused;
         if (action === "pause") return describeBot(await bots.pause(self!.botId));
         const result = await bots.stop(self!.botId);
-        return [describeBot(result), `Stopped ${result.stoppedThreadIds.length} thread(s); paused ${result.pausedAutomationIds.length} automation(s).`].join("\n");
+        return [describeBot(result), `Stopped ${result.stoppedThreadIds.length} thread(s); paused ${result.pausedAutomationIds.length} automation(s).`, ...(result.failedThreadIds.length ? [`Couldn't stop ${result.failedThreadIds.length} thread(s): ${result.failedThreadIds.join(", ")}.`] : [])].join("\n");
       },
     });
 

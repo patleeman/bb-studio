@@ -5,7 +5,8 @@ import { createPushNotificationsPlugin } from "./server.js";
 
 const RELAY_TOKEN = "bbpt_relay0123456789abcdefRELAYSECRET9z";
 const DEVICE_TOKEN = "ExponentPushToken[deviceSecret0123456789XyZ]";
-const APNS_HEX = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9d";
+const APNS_HEX =
+  "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9d";
 const RELAY_URL = `http://127.0.0.1:38886/api/v1/plugins/mobile/http/push?token=${RELAY_TOKEN}`;
 
 async function setup() {
@@ -78,7 +79,9 @@ describe("redactSecrets (fork)", () => {
 
   it("redacts Expo and APNs device tokens", () => {
     expect(
-      redactSecrets(`"${DEVICE_TOKEN}" is not a registered push notification recipient`),
+      redactSecrets(
+        `"${DEVICE_TOKEN}" is not a registered push notification recipient`,
+      ),
     ).toBe(
       '"ExponentPushToken[[redacted …9XyZ]]" is not a registered push notification recipient',
     );
@@ -88,13 +91,28 @@ describe("redactSecrets (fork)", () => {
     );
   });
 
-  it("redacts full Cookie and Set-Cookie header values across semicolons", () => {
+  it("redacts every Cookie value and the Set-Cookie value, keeping attributes", () => {
     expect(redactSecrets("Cookie: theme=dark; session=secret_value")).toBe(
-      "Cookie: [redacted …alue]",
+      "Cookie: theme=[redacted]; session=[redacted]",
     );
     expect(
       redactSecrets("Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly"),
-    ).toBe("Set-Cookie: [redacted …Only]");
+    ).toBe("Set-Cookie: sid=[redacted …7890]; Path=/; HttpOnly");
+  });
+
+  it("redacts quoted cookie values and JSON cookie values", () => {
+    expect(redactSecrets('Cookie: a="x"; session=SECRET')).toBe(
+      "Cookie: a=[redacted]; session=[redacted]",
+    );
+    expect(redactSecrets('Cookie: a="x"; session=SECRET\nnext')).toBe(
+      "Cookie: a=[redacted]; session=[redacted]\nnext",
+    );
+    expect(
+      redactSecrets('{"cookie": "a=\\"x\\"; session=SECRET", "other": 1}'),
+    ).toBe('{"cookie": "[redacted …CRET]", "other": 1}');
+    expect(redactSecrets('{"Set-Cookie":"sid=abc123def4567890"}')).toBe(
+      '{"Set-Cookie":"[redacted …7890]"}',
+    );
   });
 
   it("changes nothing when run twice", () => {
@@ -105,6 +123,8 @@ describe("redactSecrets (fork)", () => {
       "https://me:pw@x.test/?key=abc",
       "Cookie: theme=dark; session=secret_value",
       "Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly",
+      'Cookie: a="x"; session=SECRET',
+      '{"cookie": "a=\\"x\\"; session=SECRET"}',
       encodeURI(redactSecrets(RELAY_URL)),
     ]) {
       const once = redactSecrets(text);

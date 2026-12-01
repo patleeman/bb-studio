@@ -46,7 +46,7 @@ bb studio decisions fallback [thread | off | <provider-id> <model> [<reasoning-l
 
 ## Settings
 
-Change settings with `bb studio settings set decisions_<key> <value>` (`bb studio settings list` shows them). The provider keys are under **API keys** on Studio's settings page, or in their environment variables.
+Change settings with `bb studio settings set decisions_<key> <value>` (`bb studio settings list` shows them). The exception is `decisions_customJevApiKeyCommand`: it runs a command on the user's Mac, so only the user can set it, in the BB Studio app (Settings ▸ Studio). Agents and the CLI can't set it; ask the user instead. The provider keys are under **API keys** on Studio's settings page, or in their environment variables.
 
 - `jevProvider`: `auto` (default), `opencode-go`, `typesafe`, `vercel`,
   `openrouter`, or `custom`. `auto` tries each configured provider in that

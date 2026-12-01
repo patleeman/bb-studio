@@ -1,13 +1,15 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../migrations";
-import { nextDailyAt, TriggerEngine } from "./engine";
+import { MAX_ONCE_ATTEMPTS, nextDailyAt, retryDelay, TriggerEngine } from "./engine";
 
-const TRIGGERS_MIGRATION = MIGRATIONS.find((statement) => statement.includes("CREATE TABLE triggers")) ?? "";
+const TRIGGERS_MIGRATION = MIGRATIONS.find((statement) => statement?.includes("CREATE TABLE triggers")) ?? "";
+const ATTEMPTS_MIGRATION = MIGRATIONS.find((statement) => statement?.includes("ALTER TABLE triggers ADD COLUMN attempts")) ?? "";
 
 function setup(start = Date.parse("2026-11-10T12:00:00Z")) {
   const db = new Database(":memory:");
   db.exec(TRIGGERS_MIGRATION);
+  db.exec(ATTEMPTS_MIGRATION);
   const clock = { now: start };
   const warnings: string[] = [];
   const engine = new TriggerEngine(db, { now: () => clock.now, warn: (message) => warnings.push(message) });
@@ -201,14 +203,43 @@ describe("trigger engine", () => {
     engine.upsert({ owner: "once", ownerId: "sched", spec: { kind: "schedule", schedule: { type: "once", at }, timeZone: "UTC" } });
     clock.now = at + 100;
     await engine.tick();
-    expect(engine.get("once", "at")).toMatchObject({ state: "on", nextAt: at });
-    expect(engine.get("once", "sched")).toMatchObject({ state: "on", nextAt: at });
-    fail = false;
+    const retryAt = clock.now + retryDelay(1);
+    expect(engine.get("once", "at")).toMatchObject({ state: "on", nextAt: retryAt, attempts: 1, error: "transient" });
+    expect(engine.get("once", "sched")).toMatchObject({ state: "on", nextAt: retryAt, attempts: 1 });
+    // Not again at the next tick: it waits out the backoff.
     clock.now += 1000;
+    expect(await engine.tick()).toBe(0);
+    fail = false;
+    clock.now = retryAt;
     await engine.tick();
     expect(ran).toEqual(["at", "sched", "at", "sched"]);
-    expect(engine.get("once", "at")).toMatchObject({ state: "done", nextAt: null });
-    expect(engine.get("once", "sched")).toMatchObject({ state: "done", nextAt: null });
+    expect(engine.get("once", "at")).toMatchObject({ state: "done", nextAt: null, attempts: 0, error: null });
+    expect(engine.get("once", "sched")).toMatchObject({ state: "done", nextAt: null, attempts: 0 });
+  });
+
+  it("backs off a failing one-time trigger and finishes it with the error after the last attempt", async () => {
+    const { engine, clock, warnings } = setup();
+    let runs = 0;
+    engine.handle("once", () => { runs++; throw new Error(`down ${runs}`); });
+    engine.upsert({ owner: "once", ownerId: "at", spec: { kind: "at", at: clock.now } });
+    const waits: number[] = [];
+    for (let tick = 0; tick < 200; tick++) {
+      const before = engine.get("once", "at")!;
+      if (before.state === "done") break;
+      clock.now = Math.max(clock.now + 60_000, before.nextAt!);
+      await engine.tick();
+      const after = engine.get("once", "at")!;
+      if (after.state === "on") waits.push(after.nextAt! - clock.now);
+    }
+    expect(runs).toBe(MAX_ONCE_ATTEMPTS);
+    expect(waits).toEqual([60_000, 120_000, 240_000, 480_000]);
+    expect(engine.get("once", "at")).toMatchObject({ state: "done", nextAt: null, attempts: MAX_ONCE_ATTEMPTS, error: `down ${MAX_ONCE_ATTEMPTS}` });
+    expect(warnings.at(-1)).toContain(`gave up after ${MAX_ONCE_ATTEMPTS} failed attempts`);
+    clock.now += 24 * 60 * 60_000;
+    expect(await engine.tick()).toBe(0);
+    // Saving it again with a new time starts over.
+    engine.upsert({ owner: "once", ownerId: "at", spec: { kind: "at", at: clock.now } });
+    expect(engine.get("once", "at")).toMatchObject({ state: "on", attempts: 0, error: null });
   });
 
   it("does not touch a closed database when stop() is called while a handler is in flight", async () => {
