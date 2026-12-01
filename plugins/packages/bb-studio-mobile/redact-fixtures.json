@@ -41,11 +41,11 @@
   },
   {
     "input": "Cookie: theme=dark; session=secret_value",
-    "output": "Cookie: [redacted …alue]"
+    "output": "Cookie: theme=[redacted]; session=[redacted]"
   },
   {
     "input": "Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly",
-    "output": "Set-Cookie: [redacted …Only]"
+    "output": "Set-Cookie: sid=[redacted …7890]; Path=/; HttpOnly"
   },
   {
     "input": "curl -H 'Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ='",
@@ -86,5 +86,25 @@
   {
     "input": "Token required",
     "output": "Token required"
+  },
+  {
+    "input": "cookie: session=s3cr3t-0123456789abcdWXYZ then the server said OK",
+    "output": "cookie: session=[redacted …WXYZ] then the server said OK"
+  },
+  {
+    "input": "Cookie: a=1\nnext line: kept",
+    "output": "Cookie: a=[redacted]\nnext line: kept"
+  },
+  {
+    "input": "curl -b x -H \"Cookie: sid=0123456789abcdefWXYZ\" https://x.test/",
+    "output": "curl -b x -H \"Cookie: sid=[redacted …WXYZ]\" https://x.test/"
+  },
+  {
+    "input": "BEARER sk-live-0123456789abcdefWXYZ",
+    "output": "BEARER [redacted …WXYZ]"
+  },
+  {
+    "input": "bearer authentication-is-required-here and Basic realm-for-everyone",
+    "output": "bearer authentication-is-required-here and Basic realm-for-everyone"
   }
 ]

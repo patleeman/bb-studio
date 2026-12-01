@@ -41,8 +41,10 @@ jobs:
         working-directory: .
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # Two dots: compare the base tip's tree with this PR's merge commit.
+            # Three dots need the merge base, which a depth-1 checkout lacks.
             git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-            if git diff --quiet FETCH_HEAD...HEAD -- desktop; then
+            if git diff --quiet FETCH_HEAD HEAD -- desktop; then
               echo "PR does not touch desktop/; skipping main:desktop invariant check."
               exit 0
             fi

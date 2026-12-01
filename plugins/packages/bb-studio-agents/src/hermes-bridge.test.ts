@@ -117,6 +117,9 @@ it("clears active run and aborts stream even when stop control request fails", a
   send(3, "thread/stop", { threadId: "bb-thread", intent: "interrupt", providerThreadId, activeTurnId: "run-1" });
   expect((await reply(3)).error).toBeDefined();
   await expect.poll(() => streamClosed).toBe(true);
+  // BB's open turn is closed even though Hermes refused the stop.
+  const boundaries = messages.filter(m => m.method === "thread/delta").flatMap(m => m.params.deltas).filter(d => d.kind === "turn.boundary");
+  expect(boundaries).toEqual([expect.objectContaining({ status: "interrupted", providerTurnId: "run-1" })]);
 
   // Subsequent turn/start must succeed (not wedged with "already has an active run").
   send(4, "turn/start", { threadId: "bb-thread", providerThreadId, clientRequestId: "creq_23456789ab", input: [{ type: "text", text: "Second" }], options });

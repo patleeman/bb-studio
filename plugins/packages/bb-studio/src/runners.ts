@@ -55,6 +55,7 @@ import { turnStartedAt } from "./turn-started";
 import { threadModel } from "./thread-model";
 import { rpcErrorStatus } from "./kit/server/index";
 import { mapPool } from "./kit/pool";
+import { errorMessage } from "./kit/format";
 
 type Sdk = BbPluginApi["sdk"];
 /** SDK 0.6.104 overloads timeline (a delta read too); a full read has `rows`. */
@@ -123,6 +124,8 @@ export interface RunnerDeps {
   /** Every Bot's own thread and the ones it handed off from: never a runner's to hide (src/bot-owned.ts hides them). */
   botThreads?(): ReadonlySet<string>;
   reported?(runnerId: string, threadId: string, level: RunnerLevel, summary: string): string | null;
+  /** Studio's log, for what went wrong where nobody is waiting on an answer. */
+  warn?(message: string): void;
 }
 
 /**
@@ -136,6 +139,9 @@ export function automationEnvironment(machine: string | null, environmentId: str
 }
 
 export class Runners {
+  private warn(message: string): void {
+    try { this.deps.warn?.(message); } catch { /* logging can't break a move */ }
+  }
   private readonly moving = new Set<string>();
   private readonly rescuing = new Map<string, Promise<string | null>>();
   constructor(private readonly deps: RunnerDeps) {
@@ -320,22 +326,34 @@ export class Runners {
       if (pausedForMove || (row.machine_suspended && row.state === "active" && this.deps.bot(row.bot_id)?.state === "active")) await this.setOn(row, true);
     } catch (error) {
       // Restore the old schedule before discarding the candidate. Never archive the old thread on failure.
+      let restoreFailed: string | null = null;
       if (retargeted && original) {
-        await this.call("automations_update", { projectId, automationId: row.automation_id, execution: original.execution }, z.unknown()).catch(() => {});
-        if (!original.enabled) await this.call("automations_pause", { projectId, automationId: row.automation_id }, z.unknown()).catch(() => {});
+        try {
+          await this.call("automations_update", { projectId, automationId: row.automation_id, execution: original.execution }, z.unknown());
+          if (!original.enabled) await this.call("automations_pause", { projectId, automationId: row.automation_id }, z.unknown());
+        } catch (restoreError) {
+          restoreFailed = errorMessage(restoreError);
+        }
       }
       this.changedRow(row.id, { thread_id: row.thread_id, project_id: row.project_id, machine: row.machine, machine_name: row.machine_name, machine_offline: row.machine_offline, machine_suspended: row.machine_suspended, hidden: row.hidden });
-      if (pausedForMove) await this.setOn(row, true).catch(() => {});
+      if (pausedForMove) await this.setOn(row, true).catch((resumeError) => this.warn(`Runner ${row.name}: couldn't turn its schedule back on after a failed move: ${errorMessage(resumeError)}`));
+      if (restoreFailed !== null && newThreadId) {
+        // The automation may still point at the new thread: keep it, so the schedule never targets an archived thread.
+        const message = `Runner ${row.name}: the move failed (${errorMessage(error)}) and its automation couldn't be pointed back at the old thread (${restoreFailed}). The new thread ${newThreadId} is kept so the schedule still has a thread; check the automation.`;
+        this.warn(message);
+        throw new Error(message, { cause: error });
+      }
       if (newThreadId) {
-        await this.deps.sdk.threads.archive({ threadId: newThreadId }).catch(() => {});
-        this.deps.db.prepare("DELETE FROM bot_hidden_threads WHERE thread_id = ?").run(newThreadId);
+        const candidate = newThreadId;
+        await this.deps.sdk.threads.archive({ threadId: candidate }).catch((archiveError) => this.warn(`Runner ${row.name}: couldn't archive the unused thread ${candidate} after a failed move: ${errorMessage(archiveError)}`));
+        this.deps.db.prepare("DELETE FROM bot_hidden_threads WHERE thread_id = ?").run(candidate);
       }
       throw error;
     } finally {
       this.moving.delete(row.id);
       this.movingThreads.delete(row.thread_id);
     }
-    await this.deps.sdk.threads.archive({ threadId: row.thread_id }).catch(() => {});
+    await this.deps.sdk.threads.archive({ threadId: row.thread_id }).catch((archiveError) => this.warn(`Runner ${row.name} moved, but its old thread ${row.thread_id} couldn't be archived: ${errorMessage(archiveError)}`));
     this.deps.changed();
     return this.one(row.id);
   }

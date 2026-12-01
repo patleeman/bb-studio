@@ -88,7 +88,9 @@ export async function migrateSettings(deps: MigrationDeps): Promise<MigrationRep
     const checked = checkSetting(key, value);
     if (checked.ok) patch[key] = checked.value;
   }
-  if (Object.keys(patch).length) await deps.store.set(patch);
+  // A one-time copy of values the user set on BB's own settings page before
+  // Studio had its store, so the app-window-only keys come along too.
+  if (Object.keys(patch).length) await deps.store.set(patch, { appWindow: true });
 
   const keyValues = await deps.keys.get();
   const openai = openaiKeyMigration({ [OPENAI_KEY_SETTING]: keyValues[OPENAI_KEY_SETTING], [LEGACY_OPENAI_KEY_SETTING]: old[LEGACY_OPENAI_KEY_SETTING] });

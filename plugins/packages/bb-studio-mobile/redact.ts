@@ -1,6 +1,6 @@
 // Redacts secrets in text Studio stores, logs or prints: credential query and
 // fragment parameters, URL user info, auth headers, Bearer and Basic values,
-// Slack and Discord webhook paths, Expo push tokens, apns: device tokens and
+// Slack and Discord webhook paths, cookie values, Expo push tokens, apns: device tokens and
 // hex runs of 64+ characters. A secret becomes "[redacted …abcd]" (its last 4
 // characters) or "[redacted]". Everything below this header is a byte-for-byte
 // copy of the desktop app's apps/server/src/services/plugins/redact-secrets.fork.ts;
@@ -26,14 +26,23 @@ const SECRET_HEADER = new RegExp(
   `(\\b(?:authorization|proxy-authorization|x-api-key|api-key|x-auth-token|x-access-token)\\s*:\\s*)([^;\\r\\n"']+)`,
   "giu",
 );
+// A cookie header's leading run of name=value pairs, each ended by ";" or
+// the value's end (cookie values hold no spaces, commas or quotes), so the
+// rest of the line stays as it was.
+const COOKIE_VALUE = value(`[^;\\s"',\\\\]`);
 const COOKIE_HEADER = new RegExp(
-  `(\\b(?:set-cookie|cookie)\\s*:\\s*)([^\\r\\n"']+)`,
+  `(\\b(set-cookie|cookie)[ \\t]*:[ \\t]*)((?:[^=;\\s"']+=(?:${LABEL_SOURCE}|[^;\\s"',\\\\]*)(?:;[ \\t]*)?)+)`,
   "giu",
 );
+const COOKIE_PAIR = new RegExp(`([^=;\\s"']+=)${COOKIE_VALUE}`, "gu");
 const BEARER = new RegExp(
   `(\\b(?:Bearer|Basic)\\s+)${value(`[A-Za-z0-9._~+/=-]`)}`,
   "giu",
 );
+/** A Bearer or Basic value that looks like a credential, not a word: a digit, or long and mixed-case. */
+const tokenLike = (text: string) =>
+  text.length >= 8 &&
+  (/\d/u.test(text) || (text.length >= 20 && /[a-z]/u.test(text) && /[A-Z]/u.test(text)));
 const WEBHOOK_PATH = new RegExp(
   `(\\bhooks\\.slack\\.com\\/(?:services|workflows|triggers)\\/|\\bdiscord(?:app)?\\.com\\/api\\/webhooks\\/\\d+\\/)${value(`[^?#\\s"'<>]`)}`,
   "giu",
@@ -71,12 +80,21 @@ function redactHeader(_match: string, prefix: string, secret: string): string {
   return `${prefix}${redactValue(trimmed)}${secret.slice(trimmed.length)}`;
 }
 
+/** Cookie: every pair's value. Set-Cookie: the cookie's value; its attributes (Path, Expires…) stay. */
+function redactCookies(_match: string, prefix: string, name: string, pairs: string): string {
+  let seen = 0;
+  const onlyFirst = name.toLowerCase() === "set-cookie";
+  return `${prefix}${pairs.replace(COOKIE_PAIR, (pair, key: string, secret: string) =>
+    onlyFirst && seen++ > 0 ? pair : `${key}${redactValue(secret)}`,
+  )}`;
+}
+
 export function redactSecrets(text: string): string {
   return text
-    .replace(COOKIE_HEADER, redactHeader)
+    .replace(COOKIE_HEADER, redactCookies)
     .replace(SECRET_HEADER, redactHeader)
     .replace(BEARER, (match, prefix: string, secret: string) =>
-      secret.length < 8 || !(/\d/u.test(secret) || secret.length >= 20)
+      isLabel(secret) || !tokenLike(secret)
         ? match
         : `${prefix}${redactValue(secret)}`,
     )

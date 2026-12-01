@@ -11869,6 +11869,13 @@
               "type": "string"
             }
           },
+          "failedThreadIds": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "pausedAutomationIds": {
             "type": "array",
             "items": {
@@ -11880,6 +11887,7 @@
           "bot",
           "run",
           "stoppedThreadIds",
+          "failedThreadIds",
           "pausedAutomationIds"
         ],
         "additionalProperties": false
