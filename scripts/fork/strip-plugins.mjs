@@ -43,21 +43,40 @@ function dropDependencies(manifest) {
   }
 }
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function removeTaskBlocks(text) {
   let output = text;
   for (const name of deletedPackages) {
+    const pattern = new RegExp(`^[ \\t]*"${escapeRegExp(name)}#[^"]+": \\{`, "m");
     for (;;) {
-      const start = output.search(
-        new RegExp(`^[ \\t]*"${name.replace(/[-]/g, "\\-")}#[^"]+": \\{`, "m"),
-      );
+      const start = output.search(pattern);
       if (start === -1) break;
       let index = output.indexOf("{", start);
       let depth = 0;
+      let inString = false;
       for (; index < output.length; index += 1) {
-        if (output[index] === "{") depth += 1;
-        if (output[index] === "}") depth -= 1;
-        if (depth === 0) break;
+        const ch = output[index];
+        if (inString) {
+          if (ch === "\\") {
+            index += 1;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === "{") {
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
       }
+      if (depth !== 0) break;
       let end = index + 1;
       if (output[end] === ",") end += 1;
       if (output[end] === "\n") end += 1;
@@ -135,6 +154,9 @@ for (const { file, line } of testEdits.removeLines) {
   if (after !== before) {
     writeFileSync(path, after);
     console.log(`removed a line from ${file}`);
+  } else {
+    missingTestEdits += 1;
+    console.error(`NOT FOUND in ${file}: ${line}`);
   }
 }
 const unregisterPatch = "scripts/fork/patches/unregister.patch";
