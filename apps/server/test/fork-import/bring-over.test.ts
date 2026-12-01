@@ -1550,7 +1550,11 @@ describe("BB Studio data from bb", () => {
         expect(await response.text()).toContain("import-staged");
       }
       expect(
-        await (await api.request("/fork/bring-over/studio-data")).json(),
+        await (
+          await api.request("/fork/bring-over/studio-data", {
+            headers: { "x-bb-studio-ui-token": TOKEN },
+          })
+        ).json(),
       ).toMatchObject({ journal: { state: "unreadable" } });
     }
     await writeFile(
@@ -1635,7 +1639,11 @@ describe("BB Studio data from bb", () => {
     ).toBe(204);
     expect(existsSync(dir)).toBe(false);
     expect(
-      await (await api.request("/fork/bring-over/studio-data")).json(),
+      await (
+        await api.request("/fork/bring-over/studio-data", {
+          headers: { "x-bb-studio-ui-token": TOKEN },
+        })
+      ).json(),
     ).toMatchObject({ inBb: true, journal: null });
   });
 });
@@ -1800,8 +1808,11 @@ describe("bring-over API and review fixes", () => {
 
   it("answers a light summary without reading bb's listing", async () => {
     const f = await fixture();
+    adoptUiTokenHash({ BB_STUDIO_UI_TOKEN_SHA256: tokenHash(TOKEN) });
     const body = (await (
-      await app(f).request("/fork/bring-over?summary=1")
+      await app(f).request("/fork/bring-over?summary=1", {
+        headers: { "x-bb-studio-ui-token": TOKEN },
+      })
     ).json()) as Record<string, unknown>;
     expect(body).toMatchObject({
       available: true,
@@ -1809,6 +1820,53 @@ describe("bring-over API and review fixes", () => {
       job: null,
     });
     expect(body.projects).toBeUndefined();
+  });
+
+  it("refuses unauthenticated GET bring-over routes and allows the app window", async () => {
+    const f = await fixture();
+    adoptUiTokenHash({ BB_STUDIO_UI_TOKEN_SHA256: tokenHash(TOKEN) });
+    const api = app(f);
+    const getRoutes = [
+      "/fork/bring-over",
+      "/fork/bring-over?summary=1",
+      `/fork/bring-over/projects/${f.ids.p1}/threads`,
+      "/fork/bring-over/jobs/current",
+      "/fork/bring-over/studio-data",
+    ];
+    for (const route of getRoutes) {
+      expect((await api.request(route)).status).toBe(403);
+      expect(
+        (
+          await api.request(route, {
+            headers: { "x-bb-studio-ui-token": "u".repeat(40) },
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await api.request(route, {
+            headers: {
+              "x-bb-studio-ui-token": TOKEN,
+              "x-bb-caller-thread": "thr_agent",
+            },
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await api.request(route, {
+            headers: { "x-bb-studio-ui-token": TOKEN, "x-bb-cli": "1" },
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await api.request(route, {
+            headers: { "x-bb-studio-ui-token": TOKEN },
+          })
+        ).status,
+      ).toBe(200);
+    }
   });
 
   it("fails a job whose copy of bb can't be opened, and lets the next one start", async () => {
