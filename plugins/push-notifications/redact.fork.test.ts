@@ -91,21 +91,21 @@ describe("redactSecrets (fork)", () => {
     );
   });
 
-  it("redacts full Cookie and Set-Cookie header values across semicolons", () => {
+  it("redacts every Cookie value and the Set-Cookie value, keeping attributes", () => {
     expect(redactSecrets("Cookie: theme=dark; session=secret_value")).toBe(
-      "Cookie: [redacted …alue]",
+      "Cookie: theme=[redacted]; session=[redacted]",
     );
     expect(
       redactSecrets("Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly"),
-    ).toBe("Set-Cookie: [redacted …Only]");
+    ).toBe("Set-Cookie: sid=[redacted …7890]; Path=/; HttpOnly");
   });
 
-  it("redacts quoted Cookie values to the line end, and JSON cookie values", () => {
+  it("redacts quoted cookie values and JSON cookie values", () => {
     expect(redactSecrets('Cookie: a="x"; session=SECRET')).toBe(
-      "Cookie: [redacted …CRET]",
+      "Cookie: a=[redacted]; session=[redacted]",
     );
     expect(redactSecrets('Cookie: a="x"; session=SECRET\nnext')).toBe(
-      "Cookie: [redacted …CRET]\nnext",
+      "Cookie: a=[redacted]; session=[redacted]\nnext",
     );
     expect(
       redactSecrets('{"cookie": "a=\\"x\\"; session=SECRET", "other": 1}'),
