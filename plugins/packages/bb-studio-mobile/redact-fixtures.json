@@ -106,5 +106,37 @@
   {
     "input": "bearer authentication-is-required-here and Basic realm-for-everyone",
     "output": "bearer authentication-is-required-here and Basic realm-for-everyone"
+  },
+  {
+    "input": "Cookie: a=\"x\"; session=SECRET",
+    "output": "Cookie: a=[redacted]; session=[redacted]"
+  },
+  {
+    "input": "Cookie: a=\"x y\"; session=SECRETVALUE12345678",
+    "output": "Cookie: a=[redacted]; session=[redacted …5678]"
+  },
+  {
+    "input": "Cookie: a=x,y; s=SECRETSECRETSECRET1",
+    "output": "Cookie: a=[redacted]; s=[redacted …RET1]"
+  },
+  {
+    "input": "curl -H 'Cookie: a=1; s=SECRET' https://x.test",
+    "output": "curl -H 'Cookie: a=[redacted]; s=[redacted]' https://x.test"
+  },
+  {
+    "input": "Set-Cookie: sid=\"abc123def4567890\"; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT",
+    "output": "Set-Cookie: sid=[redacted]; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT"
+  },
+  {
+    "input": "{\"cookie\": \"a=\\\"x\\\"; session=SECRET\", \"other\": 1}",
+    "output": "{\"cookie\": \"[redacted …CRET]\", \"other\": 1}"
+  },
+  {
+    "input": "{\"Set-Cookie\":\"sid=abc123def4567890; Path=/\"}",
+    "output": "{\"Set-Cookie\":\"[redacted …th=/]\"}"
+  },
+  {
+    "input": "{\"msg\":\"Cookie: a=\\\"x\\\"; s=SECRET9\",\"n\":1}",
+    "output": "{\"msg\":\"Cookie: a=[redacted]; s=[redacted]\",\"n\":1}"
   }
 ]
