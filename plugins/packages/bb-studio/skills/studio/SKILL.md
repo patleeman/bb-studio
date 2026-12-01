@@ -257,11 +257,13 @@ item.
    Archive) when `how` is `done`. Do the follow-up you planned for it (archive
    the mail when the user tapped Archive), then reply exactly `[PASS]`. It is
    not an action: the item is already closed, nothing shows "Working…", and
-   you don't call `feed_resolve`. If the user then taps Undo, you get a
-   message that starts with `[bb feed reopened]` and a JSON line:
-   `{ itemId, key, kind, how }` (`how` is `done` or `dismissed`). The item is
-   open again: undo your follow-up (move the mail back to the inbox), then
-   reply exactly `[PASS]`. It isn't an action either.
+   you don't call `feed_resolve`. If the user then brings the item back
+   (Undo), you get a message that starts with `[bb feed reopened]` and a JSON
+   line: `{ itemId, key, kind, how }`, `how` being the close it undoes. It
+   comes only after a `[bb feed closed]` you were sent for that close, never
+   for an item you resolved yourself. The item is open again: undo your
+   follow-up (move the mail back to the inbox), then reply exactly `[PASS]`.
+   It isn't an action either.
 
 Snooze and 👍 are the user's; you aren't told about them. Neither are Done
 and Dismiss, unless you asked with `notifyOnClose`. Done without acting is

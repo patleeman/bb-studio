@@ -181,7 +181,7 @@ export class FeedStore {
           payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, link = @link,
           priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), thread_id = COALESCE(@thread_id, thread_id), notify_close = @notify_close, updated_at = @now,
           outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}'" : ""}
-          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL" : ""}
+          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL, told_closed = 0" : ""}
         WHERE id = @id`).run({ ...fields, now, id: existing.id });
       return { status: reopen ? "reopened" : "updated", item: this.get(existing.id)! };
     }
@@ -212,6 +212,17 @@ export class FeedStore {
       if (!item) return null;
       return this.update(id, "edits = @edits", { edits: JSON.stringify({ ...item.edits, ...edits }) });
     })();
+  }
+
+  /** The publisher was told these items closed (notifyOnClose): a reopen is told too. */
+  markToldClosed(ids: string[]): void {
+    const mark = this.db.prepare("UPDATE feed_items SET told_closed = 1 WHERE id = ?");
+    for (const id of ids) mark.run(id);
+  }
+
+  /** Whether the item's close was told, clearing it: true once per told close. */
+  takeToldClosed(id: string): boolean {
+    return this.db.prepare("UPDATE feed_items SET told_closed = 0 WHERE id = ? AND told_closed = 1").run(id).changes > 0;
   }
 
   /** Forgets the last outcome (a failure the user has moved past). */

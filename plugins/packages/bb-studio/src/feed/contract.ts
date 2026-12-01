@@ -338,7 +338,7 @@ export const feedCallbackInput = z.object({
   edits: z.record(z.string(), z.unknown()),
   feedback: z.object({ value: z.literal("down"), reason: z.string().nullable(), note: z.string().nullable(), probation: z.boolean() }).optional(),
   closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
-  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed"]) }).optional(),
+  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 

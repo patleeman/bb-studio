@@ -32,6 +32,8 @@ export const FEED_OFF_MARKER = "[bb feed off]";
 export const FEED_CLOSED_MARKER = "[bb feed closed]";
 export const FEED_REOPENED_MARKER = "[bb feed reopened]";
 export const FEED_GONE_NOTE = "Publisher is gone.";
+/** What a plugin publisher's callback gets for each item a signal is about. */
+type TellPlugin = (Omit<FeedCallbackInput, "itemId" | "key"> & { item?: FeedItem })[];
 /** Studio's own items (the probation question) are published as this plugin; their actions run here. */
 export const FEED_SYSTEM: PublisherRef = { type: "plugin", id: "studio", title: "Studio" };
 /** How long a publisher stays on probation before Studio asks, once, whether to turn it off. */
@@ -160,10 +162,10 @@ export function closedMessage(items: FeedItem[], how: "done" | "dismissed" | "ex
 }
 
 /** What a notifyOnClose publisher hears when the user undoes a Done or Dismiss: the item is open again. */
-export function reopenedMessage(item: FeedItem, how: "done" | "dismissed", routed = false): string {
+export function reopenedMessage(item: FeedItem, how: "done" | "dismissed" | "expired", routed = false): string {
   return [
     `${FEED_REOPENED_MARKER} ${JSON.stringify({ itemId: item.id, key: item.key, kind: item.kind, how })}`,
-    `The user undid closing your ${item.kind} feed item ${item.id} (${how}): it is open in the feed again. This is not an action: don't call feed_resolve. If you did a follow-up for the close (for example, archived the mail), undo it now, then reply exactly [PASS]. With nothing to undo, reply exactly [PASS].`,
+    `The user brought back your ${item.kind} feed item ${item.id} (it was ${how}): it is open in the feed again. This is not an action: don't call feed_resolve. If you did a follow-up for the close (for example, archived the mail), undo it now, then reply exactly [PASS]. With nothing to undo, reply exactly [PASS].`,
     ...(routed ? itemBlock(item) : []),
   ].join("\n");
 }
@@ -407,26 +409,39 @@ export class FeedService {
    * wakes a thread: a runner or automation with no live thread gets it with
    * its next action or run (`keep`), or not at all; a gone thread never.
    */
-  private tell(item: FeedItem, threadText: (routed: boolean) => string, plugin: (Omit<FeedCallbackInput, "itemId" | "key"> & { item?: FeedItem })[], keep: boolean): Promise<void> {
-    return this.serial(item.publisher, async () => {
-      try {
-        if (item.publisher.type === "plugin") {
-          for (const { item: about = item, ...input } of plugin) {
-            const callback = this.deps.store.callback(about.id);
-            if (callback) await this.deps.callPlugin(item.publisher.id, callback, { itemId: about.id, key: about.key, ...input });
-          }
-          return;
+  private tell(item: FeedItem, threadText: (routed: boolean) => string, plugin: TellPlugin, keep: boolean): Promise<void> {
+    return this.serial(item.publisher, async () => { await this.tellNow(item, threadText, plugin, keep); });
+  }
+
+  /**
+   * `tell`'s work, inside the publisher's turn: the ids of the items it told
+   * (sent, called back, or kept for the next run); none when it couldn't.
+   */
+  private async tellNow(item: FeedItem, threadText: (routed: boolean) => string, plugin: TellPlugin, keep: boolean): Promise<string[]> {
+    const told: string[] = [];
+    try {
+      if (item.publisher.type === "plugin") {
+        for (const { item: about = item, ...input } of plugin) {
+          const callback = this.deps.store.callback(about.id);
+          if (!callback) continue;
+          await this.deps.callPlugin(item.publisher.id, callback, { itemId: about.id, key: about.key, ...input });
+          told.push(about.id);
         }
-        const target = await this.threadFor(item, false);
-        if (!target) {
-          if (keep) this.deps.store.addPending(item.publisher, threadText(true));
-          return;
-        }
-        await this.deps.sendToThread(target.threadId, threadText(target.routed));
-      } catch (error) {
-        this.deps.warn?.(`feed: couldn't tell ${item.publisher.title}: ${error instanceof Error ? error.message : String(error)}`);
+        return told;
       }
-    });
+      const all = plugin.map((each) => (each.item ?? item).id);
+      const target = await this.threadFor(item, false);
+      if (!target) {
+        if (!keep) return told;
+        this.deps.store.addPending(item.publisher, threadText(true));
+        return all;
+      }
+      await this.deps.sendToThread(target.threadId, threadText(target.routed));
+      return all;
+    } catch (error) {
+      this.deps.warn?.(`feed: couldn't tell ${item.publisher.title}: ${error instanceof Error ? error.message : String(error)}`);
+      return told;
+    }
   }
 
   /** A runner's or automation's thread is running now (it used a feed tool): what waited for it goes there. */
@@ -502,21 +517,31 @@ export class FeedService {
   private toldClosed(items: FeedItem[], how: "done" | "dismissed" | "expired"): Promise<void> {
     const told = items.filter((item) => this.deps.store.delivery(item.id)?.notifyClose);
     if (!told.length) return Promise.resolve();
-    return this.tell(told[0]!, (routed) => closedMessage(told, how, routed), told.map((item) => ({ item, actionId: "closed", edits: {}, closed: { kind: item.kind, how } })), true);
+    // Marked only once it went out (or waits for the next run): Undo tells a reopen only after a told close.
+    return this.serial(told[0]!.publisher, async () => {
+      const ids = await this.tellNow(told[0]!, (routed) => closedMessage(told, how, routed), told.map((item) => ({ item, actionId: "closed", edits: {}, closed: { kind: item.kind, how } })), true);
+      this.deps.store.markToldClosed(ids);
+    });
   }
 
   /**
-   * Undo for Snooze, Done and Dismiss. A publisher that heard the close
+   * Undo for Snooze, Done and Dismiss. A publisher that was told the close
    * (notifyOnClose) hears the reopen too, so it can undo its follow-up.
+   * Never for a close it wasn't told: a resolve (it closed the item itself),
+   * a probation turn-off, a gone thread. Checked in the publisher's turn, so
+   * a quick Undo waits for the close notice still on its way.
    */
   reopen(id: string): FeedItem {
     const item = this.open(id);
     const next = this.deps.store.setState(id, "new")!;
     this.deps.triggers.remove(FEED_TRIGGER_OWNER, id);
     this.deps.changed(item.botId, [id]);
-    const wasClosed = item.state === "done" || item.state === "dismissed";
-    if (wasClosed && this.deps.store.delivery(id)?.notifyClose) {
-      void this.tell(next, (routed) => reopenedMessage(next, item.state as "done" | "dismissed", routed), [{ actionId: "reopened", edits: {}, reopened: { kind: next.kind, how: item.state as "done" | "dismissed" } }], true);
+    const how = item.state;
+    if (how === "done" || how === "dismissed" || how === "expired") {
+      void this.serial(next.publisher, async () => {
+        if (!this.deps.store.takeToldClosed(id)) return;
+        await this.tellNow(next, (routed) => reopenedMessage(next, how, routed), [{ actionId: "reopened", edits: {}, reopened: { kind: next.kind, how } }], true);
+      });
     }
     return next;
   }

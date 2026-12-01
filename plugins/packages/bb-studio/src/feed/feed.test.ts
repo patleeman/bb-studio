@@ -398,6 +398,20 @@ describe("after a week on probation", () => {
     await expect(env.feed.publishFromThread("thr_a", email({ key: "new" }))).rejects.toThrow(/turned off/);
     expect((await env.feed.publishFromThread("thr_b", email({ key: "new" }))).status).toBe("created");
   });
+
+  it("Undo of a Turn off's dismiss tells no reopen: no close was told", async () => {
+    const env = setup();
+    const ids: string[] = [];
+    for (let n = 0; n < 4; n++) ids.push(((await env.feed.publishFromThread("thr_a", email({ key: `k${n}`, notifyOnClose: true }))) as { item: { id: string } }).item.id);
+    for (const id of ids.slice(0, 3)) await env.feed.feedback(id, "down");
+    env.clock.now += 8 * DAY;
+    env.feed.sweep();
+    await env.feed.act(question(env)!.id, "answer", { choice: "off" });
+    expect(env.store.get(ids[3]!)?.state).toBe("dismissed");
+    env.feed.reopen(ids[3]!);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(env.sent.filter((message) => message.text.startsWith(FEED_REOPENED_MARKER))).toHaveLength(0);
+  });
 });
 
 describe("review fixes", () => {
@@ -875,6 +889,63 @@ describe("the reopened notice (notifyOnClose)", () => {
       { itemId: item.id, key: "p", actionId: "closed", edits: {}, closed: { kind: "email", how: "dismissed" } },
       { itemId: item.id, key: "p", actionId: "reopened", edits: {}, reopened: { kind: "email", how: "dismissed" } },
     ]);
+  });
+
+  it("never for a close it wasn't told: its own resolve, or a gone thread", async () => {
+    const env = scheduledSetup();
+    const resolved = (await env.publish("thr_a", email({ key: "a", notifyOnClose: true }))).item;
+    await env.feed.resolveFromThread("thr_a", { id: resolved.id }, true, "Sent");
+    expect(env.store.get(resolved.id)!.state).toBe("done");
+    env.feed.reopen(resolved.id);
+    const gone = (await env.publish("thr_b", email({ key: "b", notifyOnClose: true }))).item;
+    env.archived.add("thr_b");
+    env.feed.done(gone.id);
+    await flush();
+    env.archived.delete("thr_b");
+    env.feed.reopen(gone.id);
+    await flush();
+    expect(env.sent).toHaveLength(0);
+  });
+
+  it("once per told close: Done, Undo, Undo again tells one reopen; Done again tells again", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
+    env.feed.done(item.id);
+    env.feed.reopen(item.id);
+    env.feed.reopen(item.id);
+    await flush();
+    env.feed.done(item.id);
+    await flush();
+    env.feed.reopen(item.id);
+    await flush();
+    expect(env.sent.map((each) => each.text.slice(0, each.text.indexOf("]") + 1))).toEqual([
+      FEED_CLOSED_MARKER, FEED_REOPENED_MARKER, FEED_CLOSED_MARKER, FEED_REOPENED_MARKER,
+    ]);
+  });
+
+  it("a close that couldn't be sent tells no reopen", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
+    env.failSend(new Error("offline"));
+    env.feed.done(item.id);
+    await flush();
+    env.failSend(null);
+    env.feed.reopen(item.id);
+    await flush();
+    expect(env.sent).toHaveLength(0);
+  });
+
+  it("a runner with no live thread: the close waits, and so does the reopen", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_run1", email({ notifyOnClose: true }));
+    env.archived.add("thr_run1");
+    env.runner.live = null;
+    env.feed.done(item.id);
+    env.feed.reopen(item.id);
+    await flush();
+    expect(env.sent).toHaveLength(0);
+    const kept = env.store.takePending({ type: "runner", id: "run_comms" });
+    expect(kept.map((text) => text.slice(0, text.indexOf("]") + 1))).toEqual([FEED_CLOSED_MARKER, FEED_REOPENED_MARKER]);
   });
 
   it("says nothing without notifyOnClose, or when Undo follows a Snooze", async () => {
