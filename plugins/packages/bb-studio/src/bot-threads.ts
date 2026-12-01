@@ -65,6 +65,7 @@ import type Database from "better-sqlite3";
 import { overlayMirrorLive, type MirrorLive } from "./mirror-live";
 import { kindOf, type BotChange } from "./bot-signal";
 import { taskTitle } from "./tasks/store";
+import { compareWorkers, workerDone, type WorkerSchedule } from "./worker-order";
 
 type Sdk = BbPluginApi["sdk"];
 
@@ -188,8 +189,8 @@ export function automationRun(thread: ThreadFacts): boolean {
 
 /**
  * A thread the Bot runs for itself rather than for one conversation: an area
- * runner's, or an automation's run (check-ins included). The sidebar folds
- * these into "Runners" under the Bot's Main.
+ * runner's, or an automation's run (check-ins included). The sidebar nests
+ * these under the Bot's Main, in its one list of workers.
  */
 export function botOwnThread(threadId: string, thread: ThreadFacts | null | undefined, runnerBot: (threadId: string) => string | null): boolean {
   return !!runnerBot(threadId) || (!!thread && automationRun(thread));
@@ -403,8 +404,8 @@ export interface WorkerView {
    * (the owner is old or archived). Set by threadsView only.
    */
   nestUnder?: string | null;
-  /** "runners": the Bot's own thread (an area runner, an automation or check-in run), folded under its Main. Set by threadsView only. */
-  fold?: "runners" | null;
+  /** The schedule that wakes its thread, with its next run; null when none does (src/worker-order.ts). */
+  schedule: WorkerSchedule | null;
 }
 
 export interface BotThreadsView {
@@ -441,26 +442,32 @@ export function needsYouOf(rec: Pick<BotThreadRecord, "needsYou">, thread: Pick<
   return null;
 }
 
+/** What settles a worker's place besides its record: the Bot's own threads (nested under Main) and the schedules that wake threads. */
+export interface WorkerFacts {
+  ownThread?(threadId: string, thread: ThreadFacts | undefined): boolean;
+  schedules?: ReadonlyMap<string, WorkerSchedule>;
+}
+
 /**
  * A Bot's sidebar: Main first, then its other conversations by last
- * activity; then its workers, the ones that need attention or are running
- * first, then the newest. Archived rows are left out, and so are old ones:
- * a conversation not active in 14 days (unless it works or needs the user),
- * a worker failed more than 7 days or done more than 2 days ago. Those are
- * counted, and listed by olderView.
+ * activity; then its workers in one list (src/worker-order.ts): the ones
+ * that need attention or are running first, then by latest activity. The
+ * Bot's own threads (runners, automation runs) nest under Main like any
+ * worker. Archived rows are left out, and so are old ones: a conversation
+ * not active in 14 days (unless it works or needs the user), a worker with
+ * no next run that failed more than 7 days or finished more than 2 days
+ * ago. Those are counted, and listed by olderView.
  */
-export function threadsView(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, now: number, ownThread: (threadId: string, thread: ThreadFacts | undefined) => boolean = () => false): BotThreadsView {
-  const all = allRows(botId, records, threads);
+export function threadsView(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, now: number, facts: WorkerFacts = {}): BotThreadsView {
+  const all = allRows(botId, records, threads, facts.schedules);
   const conversations = all.conversations.filter((row) => conversationListed(row, now));
   const { shown, standsFor } = sidebarWorkers(all.workers, now);
   const hidden = all.workers.filter((row) => !standsFor.has(row.threadId));
-  const hiddenToday = hidden.filter((row) => (row.status === "done" || row.status === "failed") && now - row.updatedAt < DAY_MS).length;
+  const hiddenToday = hidden.filter((row) => workerDone(row) && now - row.updatedAt < DAY_MS).length;
   const rowOf = nestRow(conversations, records);
   // The Bot's own threads sit under its Main as it is now, whatever Main was when they started.
   const main = conversations.find((row) => row.isMain)?.threadId ?? null;
-  const workers = shown.map((row) => ownThread(row.threadId, threads.get(row.threadId))
-    ? { ...row, nestUnder: main, fold: "runners" as const }
-    : { ...row, nestUnder: rowOf(row.ownerConversationId), fold: null });
+  const workers = shown.map((row) => ({ ...row, nestUnder: facts.ownThread?.(row.threadId, threads.get(row.threadId)) ? main : rowOf(row.ownerConversationId) }));
   return { botId, conversations, workers, hiddenWorkers: hidden.length, hiddenToday, olderConversations: all.conversations.length - conversations.length };
 }
 
@@ -490,16 +497,17 @@ export function nestRow(listed: readonly Pick<ConversationView, "threadId" | "is
 }
 
 /**
- * The sidebar's workers (UX review 3, item 2): every running or waiting one
- * (up to WORKER_LIMIT), then the WORKER_FINISHED_SHOWN newest finished ones
- * of the last days, a run of the same title folded into its newest
- * ("Chief of Staff · skill review ×5"). `standsFor` is every worker a shown
- * row stands for.
+ * The sidebar's workers (UX review 3, item 2): every one that isn't done
+ * (running, waiting, or with a next run; up to WORKER_LIMIT), then the
+ * WORKER_FINISHED_SHOWN newest done ones of the last days, a run of the
+ * same title folded into its newest ("Chief of Staff · skill review ×5").
+ * `standsFor` is every worker a shown row stands for. Order stays
+ * compareWorkers'.
  */
 export function sidebarWorkers(all: readonly WorkerView[], now: number): { shown: WorkerView[]; standsFor: Set<string> } {
   const recent = all.filter((row) => workerListed(row, now));
-  const active = recent.filter((row) => row.status === "running" || row.status === "needs-you").slice(0, WORKER_LIMIT);
-  const finished = recent.filter((row) => row.status === "done" || row.status === "failed").sort((a, b) => b.updatedAt - a.updatedAt);
+  const active = recent.filter((row) => !workerDone(row)).slice(0, WORKER_LIMIT);
+  const finished = recent.filter(workerDone).sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = new Map<string, WorkerView[]>();
   for (const row of finished) {
     const key = `${row.ownerConversationId ?? ""}\u0000${row.title.trim().toLowerCase()}`;
@@ -508,12 +516,12 @@ export function sidebarWorkers(all: readonly WorkerView[], now: number): { shown
     else if (groups.size < WORKER_FINISHED_SHOWN) groups.set(key, [row]);
   }
   const folded = [...groups.values()].map((group) => ({ ...group[0]!, sameTitle: group.length }));
-  return { shown: [...active, ...folded], standsFor: new Set([...active, ...[...groups.values()].flat()].map((row) => row.threadId)) };
+  return { shown: [...active, ...folded].sort(compareWorkers), standsFor: new Set([...active, ...[...groups.values()].flat()].map((row) => row.threadId)) };
 }
 
 /** The rows the sidebar leaves out (its "N older" lists), newest first; a folded row's older namesakes are listed here too. */
-export function olderView(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, now: number): OlderThreadsView {
-  const all = allRows(botId, records, threads);
+export function olderView(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, now: number, schedules?: ReadonlyMap<string, WorkerSchedule>): OlderThreadsView {
+  const all = allRows(botId, records, threads, schedules);
   const shown = new Set(sidebarWorkers(all.workers, now).shown.map((row) => row.threadId));
   return {
     botId,
@@ -536,8 +544,8 @@ export interface PageConversationView {
  * workers that aren't archived, as the sidebar orders them. `summary` and
  * `latest` say what each row's second line is.
  */
-export function conversationsPage(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, lines: { summary(rec: BotThreadRecord, title: string): string | null; latest(rec: BotThreadRecord): string | null }): { botId: string; conversations: PageConversationView[]; workers: WorkerView[] } {
-  const all = allRows(botId, records, threads);
+export function conversationsPage(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, lines: { summary(rec: BotThreadRecord, title: string): string | null; latest(rec: BotThreadRecord): string | null }, schedules?: ReadonlyMap<string, WorkerSchedule>): { botId: string; conversations: PageConversationView[]; workers: WorkerView[] } {
+  const all = allRows(botId, records, threads, schedules);
   const byId = new Map(records.map((rec) => [rec.threadId, rec]));
   const failed = (threadId: string) => threads.get(threadId)?.status === "error";
   const active = all.conversations.map((row): PageConversationView => {
@@ -566,12 +574,12 @@ function conversationListed(row: ConversationView, now: number): boolean {
   return row.isMain || row.running || !!row.needsYou || now - row.updatedAt < CONVERSATION_RECENT_MS;
 }
 
-function workerListed(row: Pick<WorkerView, "status" | "updatedAt">, now: number): boolean {
-  if (row.status === "running" || row.status === "needs-you") return true;
+function workerListed(row: Pick<WorkerView, "status" | "updatedAt"> & { schedule?: WorkerSchedule | null }, now: number): boolean {
+  if (!workerDone(row)) return true;
   return now - row.updatedAt < (row.status === "failed" ? WORKER_FAILED_MS : WORKER_RECENT_MS);
 }
 
-function allRows(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>): { conversations: ConversationView[]; workers: WorkerView[] } {
+function allRows(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, schedules: ReadonlyMap<string, WorkerSchedule> = new Map()): { conversations: ConversationView[]; workers: WorkerView[] } {
   const mine = records.filter((rec) => rec.botId === botId && rec.archivedAt === null);
   const byId = new Map(records.map((rec) => [rec.threadId, rec]));
   const at = (rec: BotThreadRecord) => activityOf(rec, threads.get(rec.threadId));
@@ -592,7 +600,6 @@ function allRows(botId: string, records: readonly BotThreadRecord[], threads: Re
         providerId: thread?.providerId ?? null, modelName: thread?.modelName ?? null,
       };
     });
-  const rank: Record<WorkerStatus, number> = { "needs-you": 0, running: 1, failed: 2, done: 3 };
   const listed = foldForks(conversations, byId);
   const all = mine.filter((rec) => rec.kind === "worker").map((rec): WorkerView => {
     const thread = threads.get(rec.threadId);
@@ -602,8 +609,9 @@ function allRows(botId: string, records: readonly BotThreadRecord[], threads: Re
       ownerConversationId: rec.ownerConversationId, ownerTitle: name(rec.ownerConversationId), projectId: thread?.projectId ?? null,
       updatedAt: at(rec), tag: tag?.tag ?? null, branch: tag?.branch ?? null, mirrored: !!thread?.mirroredPending, sameTitle: 1,
       providerId: thread?.providerId ?? null, modelName: thread?.modelName ?? null, spawnedBy: spawnerWorker(thread, byId, botId),
+      schedule: schedules.get(rec.threadId) ?? null,
     };
-  }).sort((a, b) => rank[a.status] - rank[b.status] || b.updatedAt - a.updatedAt);
+  }).sort(compareWorkers);
   return { conversations: listed, workers: all };
 }
 

@@ -766,39 +766,42 @@ describe("workers under their conversations", () => {
     expect($('[data-testid="other-workers"]')).toBeNull();
   });
 
-  it("folds the Bot's runners into Runners inside Main's nest: closed, with a count, amber while one needs the user; no Other workers for them", async () => {
+  it("lists the Bot's runners with its other workers as one list under Main, a schedule as a quiet badge with the next run on hover; no Runners group", async () => {
+    const nextRun = new Date(NOW + 26 * 60 * 60_000).setHours(13, 0, 0, 0);
     setWorkers([
-      worker("task", "done", "main"),
-      worker("security", "running", "old_main", { nestUnder: "main", fold: "runners", title: "Security · Runner" }),
-      worker("comms", "needs-you", "old_main", { nestUnder: "main", fold: "runners", title: "Comms · Runner" }),
-      worker("checkin", "done", "old_main", { nestUnder: "main", fold: "runners", title: "Daily check-in" }),
+      worker("task", "done", "main", { updatedAt: NOW - 30_000 }),
+      worker("security", "running", "old_main", { nestUnder: "main", title: "Security · Runner", schedule: { label: "every 2h", nextRunAt: NOW + 60 * 60_000 } }),
+      worker("comms", "needs-you", "old_main", { nestUnder: "main", title: "Comms · Runner" }),
+      worker("weekly", "done", "old_main", { nestUnder: "main", title: "Weekly review", updatedAt: NOW - 3 * 24 * 60 * 60_000, schedule: { label: "weekly", nextRunAt: nextRun } }),
     ]);
     await mount(null);
     expect($('[data-testid="other-workers"]')).toBeNull();
-    // Main's toggle counts the runners too, and turns amber for the one that needs the user.
     expect([toggleOf("main")!.dataset.tone, toggleOf("main")!.textContent]).toEqual(["needs-you", "4"]);
     await act(async () => { toggleOf("main")!.click(); });
-    const fold = nestOf("main")!.querySelector<HTMLElement>('[data-testid="runners-fold"]')!;
-    expect([fold.dataset.tone, fold.textContent, fold.getAttribute("aria-expanded")]).toEqual(["needs-you", "Runners3", "false"]);
-    expect(fold.getAttribute("aria-label")).toBe("Show runners: 3 threads, 1 running, 1 needs you");
-    expect(fold.querySelector('[data-testid="runners-fold-amber"]')).not.toBeNull();
-    expect(ids(nestOf("main")!)).toEqual(["task"]);
-    await act(async () => { fold.click(); });
-    const runners = nestOf("main")!.querySelector<HTMLElement>('[data-testid="runners"]')!;
-    expect(ids(runners)).toEqual(["security", "comms", "checkin"]);
-    await act(async () => { nestOf("main")!.querySelector<HTMLElement>('[data-testid="runners-fold"]')!.click(); });
-    expect(nestOf("main")!.querySelector('[data-testid="runners"]')).toBeNull();
+    const nest = nestOf("main")!;
+    expect(nest.querySelector('[data-testid="runners-fold"], [data-testid="runners"]')).toBeNull();
+    expect(nest.textContent).not.toContain("Runners");
+    // One list: needs you, running, then latest activity. The finished weekly worker stays: it has a next run.
+    expect(ids(nest)).toEqual(["comms", "security", "task", "weekly"]);
+    expect(nest.querySelector('[data-testid="nest-done"]')).toBeNull();
+    const badge = (threadId: string) => nest.querySelector<HTMLElement>(`[data-testid="worker-row"][data-thread-id="${threadId}"] [data-testid="worker-schedule"]`);
+    expect([badge("security")!.textContent, badge("weekly")!.textContent, badge("task"), badge("comms")]).toEqual(["every 2h", "weekly", null, null]);
+    expect(badge("weekly")!.title).toMatch(/^Next run (tomorrow|[A-Z][a-z]{2}) 1:00 PM$/);
+    expect(badge("security")!.getAttribute("aria-label")).toMatch(/^every 2h · Next run (today|tomorrow) \d{1,2}:\d{2} [AP]M$/);
   });
 
-  it("opens Main's nest and its Runners fold when a runner is on screen, and shows a spinner on a fold whose runners run", async () => {
+  it("folds only done workers into N done: a scheduled worker between runs stays in the list, one with no next run folds", async () => {
     setWorkers([
-      worker("security", "running", "main", { nestUnder: "main", fold: "runners" }),
-      worker("systems", "done", "main", { nestUnder: "main", fold: "runners" }),
+      worker("lead", "running", "main"),
+      worker("runner", "done", "main", { schedule: { label: "daily 1 PM", nextRunAt: NOW + 60 * 60_000 } }),
+      worker("old_a", "done", "main"),
+      worker("old_b", "failed", "main"),
+      worker("paused", "done", "main", { schedule: null }),
     ]);
-    await mount("systems");
-    const fold = nestOf("main")!.querySelector<HTMLElement>('[data-testid="runners-fold"]')!;
-    expect([fold.dataset.tone, fold.getAttribute("aria-expanded")]).toEqual(["running", "true"]);
-    expect(fold.querySelector('[data-testid="runners-fold-spinner"]')).not.toBeNull();
-    expect($('[data-testid="worker-row"][data-thread-id="systems"]')!.getAttribute("aria-current")).toBe("page");
+    await mount(null);
+    await act(async () => { toggleOf("main")!.click(); });
+    const nest = nestOf("main")!;
+    expect(ids(nest)).toEqual(["lead", "runner"]);
+    expect(nest.querySelector('[data-testid="nest-done"]')!.textContent).toBe("3 done");
   });
 });

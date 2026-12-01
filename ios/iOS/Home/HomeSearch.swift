@@ -67,7 +67,7 @@ struct HomeSearchResults: View {
         let places = [BotPage.memory, .library, .automations, .archive].filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
         if !lines.isEmpty {
             Section("Conversations") {
-                ForEach(lines) { HomeConversationRow(line: $0, nest: nil, current: false, open: open) }
+                ForEach(lines) { HomeConversationRow(line: $0, current: false, open: open) }
             }
         }
         if !workers.isEmpty {

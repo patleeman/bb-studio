@@ -332,3 +332,12 @@ it("FM (review F8): a run waiting on a thread Studio just started in place of a 
   x.clock.now += 60_000; await x.engine.tick();
   expect(x.send).toHaveBeenCalledTimes(1);
 });
+
+it("lists the next run of every schedule that is on, by its stored id, in one read", async () => {
+  const x = await setup();
+  x.scheduler.ensure(KEY, HOURLY, true);
+  x.scheduler.ensure({ owner: "heartbeat", ownerId: "proj_x" }, HOURLY, true);
+  x.scheduler.ensure({ owner: "automation", ownerId: "aut_off" }, HOURLY, true);
+  x.scheduler.setOn({ owner: "automation", ownerId: "aut_off" }, false);
+  expect(Object.fromEntries(x.scheduler.nextRuns())).toEqual({ [ID]: Date.parse("2026-11-10T13:00:00Z"), trg_heartbeat_proj_x: Date.parse("2026-11-10T13:00:00Z") });
+});

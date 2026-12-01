@@ -618,7 +618,7 @@ it("counts a thread as running only once a turn can be under way", () => {
   expect(workerStatus({ status: "pending", queuedMessageCount: 0 })).toBe("done");
 });
 
-it("folds the Bot's own threads (runners, automation and check-in runs) under its Main as it is now, whatever Main they started under", () => {
+it("nests the Bot's own threads (runners, automation and check-in runs) in its Main's one list of workers, whatever Main they started under", () => {
   const now = 100 * 24 * HOUR;
   const records = [
     rec({ threadId: "old_main", isMain: true, archivedAt: 5 }),
@@ -640,10 +640,32 @@ it("folds the Bot's own threads (runners, automation and check-in runs) under it
   const runners = new Set(["security"]);
   const own = (threadId: string, thread: ThreadFacts | undefined) => botOwnThread(threadId, thread, (id) => (runners.has(id) ? "bot_dot" : null));
   const of = (view: ReturnType<typeof threadsView>, id: string) => view.workers.find((each) => each.threadId === id)!;
-  const view = threadsView("bot_dot", records, threads, now, own);
-  expect(["security", "checkin", "plain", "orphan"].map((id) => [of(view, id).fold, of(view, id).nestUnder])).toEqual([["runners", "main"], ["runners", "main"], [null, "conv"], [null, null]]);
-  // Without the predicate nothing folds.
-  expect(of(threadsView("bot_dot", records, threads, now), "security")).toMatchObject({ fold: null, nestUnder: null });
+  const view = threadsView("bot_dot", records, threads, now, { ownThread: own });
+  expect(["security", "checkin", "plain", "orphan"].map((id) => of(view, id).nestUnder)).toEqual(["main", "main", "conv", null]);
+  // Without the predicate a runner nests by its owner.
+  expect(of(threadsView("bot_dot", records, threads, now), "security")).toMatchObject({ nestUnder: null });
   expect(botOwnThread("x", { id: "x", title: "[bb automation due:aut_1] run" }, () => null)).toBe(true);
   expect(botOwnThread("x", { id: "x", title: "Fix the build" }, () => null)).toBe(false);
+});
+
+it("keeps a worker a schedule wakes in the sidebar between runs, with its badge, and leaves an old done one to the older list", () => {
+  const now = 100 * 24 * HOUR;
+  const records = [
+    rec({ threadId: "main", isMain: true }),
+    rec({ threadId: "weekly", kind: "worker", ownerConversationId: "main" }),
+    rec({ threadId: "stale", kind: "worker", ownerConversationId: "main" }),
+    rec({ threadId: "fresh", kind: "worker", ownerConversationId: "main" }),
+  ];
+  const threads = new Map<string, ThreadFacts>([
+    ["main", { id: "main", updatedAt: now }],
+    ["weekly", { id: "weekly", status: "idle", updatedAt: now - 6 * 24 * HOUR }],
+    ["stale", { id: "stale", status: "idle", updatedAt: now - 6 * 24 * HOUR }],
+    ["fresh", { id: "fresh", status: "idle", updatedAt: now - HOUR }],
+  ]);
+  const schedules = new Map([["weekly", { label: "weekly", nextRunAt: now + 24 * HOUR }]]);
+  const view = threadsView("bot_dot", records, threads, now, { schedules });
+  expect(view.workers.map((row) => [row.threadId, row.schedule?.label ?? null])).toEqual([["fresh", null], ["weekly", "weekly"]]);
+  expect(olderView("bot_dot", records, threads, now, schedules).workers.map((row) => row.threadId)).toEqual(["stale"]);
+  // Without its schedule the same worker is done, and old.
+  expect(threadsView("bot_dot", records, threads, now).workers.map((row) => row.threadId)).toEqual(["fresh"]);
 });

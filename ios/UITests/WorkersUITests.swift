@@ -97,6 +97,26 @@ final class WorkersUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 15), "the owner chip opens the conversation")
     }
 
+    /// One list under each conversation: a runner between runs stays in Main's
+    /// list, out of "N done", with a quiet schedule badge; a long-press says
+    /// when it runs next. No Runners group.
+    func testAScheduledWorkerStaysListedWithItsBadgeAndNextRun() {
+        launch()
+        app.openRoomPlace("conversations")
+        let runner = app.buttons["homeWorker-thr_demo_r3"]
+        app.scrollHome(to: runner)
+        XCTAssertTrue(runner.waitForExistence(timeout: 15), "the runner is in Main's list without opening a fold")
+        XCTAssertTrue(runner.label.contains("every 2h"), "its badge: \(runner.label)")
+        XCTAssertTrue(runner.label.contains("Next run"), "its next run is spoken: \(runner.label)")
+        XCTAssertFalse(app.staticTexts["Runners"].exists, "no Runners group")
+        XCTAssertFalse(app.buttons["homeWorker-thr_demo_w4"].label.contains("every"), "an unscheduled worker has no badge")
+        shot("scheduled-worker")
+        runner.press(forDuration: 1.0)
+        let nextRun = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Next run'")).firstMatch
+        XCTAssertTrue(nextRun.waitForExistence(timeout: 5), "the long-press says its next run")
+        shot("scheduled-worker-next-run")
+    }
+
     private func shot(_ name: String) {
         guard let folder = ProcessInfo.processInfo.environment["STEP6_OUT"] else { return }
         sleep(1)

@@ -153,6 +153,8 @@ enum BotSpacesDemo {
             var ago: Double
             var branch: String?
             var waitingOn: String? = nil
+            /// The schedule that wakes it: its badge, and its next run this long from now.
+            var schedule: (label: String, inMs: Double)? = nil
         }
 
         private let lock = NSLock()
@@ -203,6 +205,8 @@ enum BotSpacesDemo {
                 Worker(id: "thr_demo_w2", title: "Theme stills renderer", status: "running", owner: main, ago: 120_000, branch: "theme-stills"),
                 Worker(id: "thr_demo_w3", title: "Mock question bank", status: "failed", owner: ("thr_demo_interview", "Launch prep"), ago: 3_600_000),
                 Worker(id: "thr_demo_w4", title: "Release notes", status: "done", owner: main, ago: 86_400_000),
+                // A runner between runs: done last time, back in 40 minutes, so it stays in the list.
+                Worker(id: "thr_demo_r3", title: "Inbox sweep", status: "done", owner: main, ago: 80_000_000, schedule: ("every 2h", 2_400_000)),
             ]
             for worker in workers { threads[worker.id] = Self.workerThread(worker, now: now) }
             threads["thr_demo_interview"] = Thread(title: "Launch prep", rows: [
@@ -383,6 +387,7 @@ enum BotSpacesDemo {
                 var workers: [[String: Any]] = botId == "bot_juniper" ? self.workers.map { each in
                     var out = worker(each.id, each.title, each.status, owner: each.owner, ago: each.ago)
                     out["branch"] = each.branch ?? NSNull()
+                    out["schedule"] = each.schedule.map { ["label": $0.label, "nextRunAt": now + $0.inMs] } ?? NSNull()
                     return out
                 } : []
                 // `-qaStrandsDemo`: a worker a worker started, a runner's thread under Main, and a second running worker.

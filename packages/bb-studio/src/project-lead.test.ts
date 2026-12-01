@@ -332,3 +332,4 @@ it("FM (#6): turning check-ins on when the Main is deleted or archived says so w
   x.threads.delete(lead.id);
   await expect(x.leads.runs.set("proj_a", lead.id, { enabled: true, cadence: "daily", time: "08:00" })).rejects.toThrow("The project's lead thread is gone. Pick a new lead");
 });
+

@@ -23917,13 +23917,26 @@
                     "null"
                   ]
                 },
-                "fold": {
+                "schedule": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "enum": [
-                        "runners"
-                      ]
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "nextRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "nextRunAt"
+                      ],
+                      "additionalProperties": false
                     },
                     {
                       "type": "null"
@@ -24203,13 +24216,26 @@
                     "null"
                   ]
                 },
-                "fold": {
+                "schedule": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "enum": [
-                        "runners"
-                      ]
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "nextRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "nextRunAt"
+                      ],
+                      "additionalProperties": false
                     },
                     {
                       "type": "null"
@@ -24491,13 +24517,26 @@
                     "null"
                   ]
                 },
-                "fold": {
+                "schedule": {
                   "anyOf": [
                     {
-                      "type": "string",
-                      "enum": [
-                        "runners"
-                      ]
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "nextRunAt": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "nextRunAt"
+                      ],
+                      "additionalProperties": false
                     },
                     {
                       "type": "null"

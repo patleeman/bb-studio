@@ -185,6 +185,12 @@ export class EngineScheduler {
     if (!ran) throw new Error("It's already running.");
   }
 
+  /** When each schedule that is on runs next, by its stored id (`trg_…`): one read, for the sidebar's worker badges. */
+  nextRuns(): Map<string, number | null> {
+    return new Map(this.deps.engine.list().filter((trigger) => trigger.state === "on" && OWNERS.includes(trigger.owner as SchedulerOwner))
+      .map((trigger) => [scheduleId({ owner: trigger.owner as SchedulerOwner, ownerId: trigger.ownerId }), trigger.nextAt]));
+  }
+
   status(key: SchedulerKey): ScheduleStatus {
     const trigger = this.deps.engine.get(key.owner, key.ownerId);
     const id = scheduleId(key);
