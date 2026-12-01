@@ -11,10 +11,10 @@ import { combineSettings, type StudioSettingsHandle } from "./handle";
 import { STUDIO_KEY_SETTINGS } from "./keys";
 import { pluginSecretsDir, StudioKeyStore } from "./key-store";
 import { describeMigration, LEGACY_SETTINGS, migrateSettings, needsSettingsMigration } from "./migrate";
-import { StudioSettingsStore } from "./store";
+import { appWindowKeysIn, StudioSettingsStore } from "./store";
 import { SETTINGS_CHANNEL } from "./schema";
 import { loopTimeZone } from "./constants";
-import { rejectPluginCaller, requireAppWindow } from "../tool-gateway/server/caller";
+import { isAppWindow, rejectPluginCaller, requireAppWindow } from "../tool-gateway/server/caller";
 
 const MOBILE_PLUGIN_ID = "mobile";
 /** After a migration, Studio reloads itself this long after loading, so BB's page drops the old fields. */
@@ -80,13 +80,9 @@ export async function registerSettings(bb: BbPluginApi, pluginId: string): Promi
     "settings.set": async ({ values }, context?: unknown) => {
       rejectPluginCaller(context, "Only the user can change Studio settings.");
       const nextValues = withoutRedactedEcho(values, store.current() as Record<string, unknown>);
-      if (Object.prototype.hasOwnProperty.call(nextValues, "decisions_customJevApiKeyCommand")) {
-        const nextCmd = nextValues.decisions_customJevApiKeyCommand;
-        if (nextCmd !== null && nextCmd !== "" && nextCmd !== store.current().decisions_customJevApiKeyCommand) {
-          requireAppWindow(context);
-        }
-      }
-      await store.set(nextValues);
+      // Keys that run a command on this Mac: only the app window may set them (store.ts checks again).
+      if (appWindowKeysIn(nextValues, store.current() as Record<string, unknown>).length) requireAppWindow(context);
+      await store.set(nextValues, { appWindow: isAppWindow(context) });
       return answer();
     },
     "settings.keys.get": () => apiKeys(),

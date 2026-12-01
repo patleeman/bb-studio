@@ -23,6 +23,7 @@ import { LoopStore } from './loops/store';
 // sourceThreadId and is often the user's own work, so Stop leaves it running.
 // Stop records the automations and runners it paused (bot_stop_paused), and
 // Resume turns back on exactly those.
+import { errorMessage } from "./kit/format";
 import { parseAppearance, type Appearance } from "./theme/appearance";
 import { parsePresence, type Presence } from "./presence/schema";
 import { ModelNames } from "./model-names";
@@ -1112,10 +1113,11 @@ export class Bots {
   }
 
   /** Pause, pause automations that wake its thread and its runners, and stop the running threads it spawned (spawnedBy; not forks of its chat); Resume restores those. */
-  async stop(botId?: string): Promise<BotView & { stoppedThreadIds: string[]; pausedAutomationIds: string[] }> {
+  async stop(botId?: string): Promise<BotView & { stoppedThreadIds: string[]; failedThreadIds: string[]; pausedAutomationIds: string[] }> {
     const id = this.need(botId).id;
     await this.pause(id);
     const stoppedThreadIds: string[] = [];
+    const failedThreadIds: string[] = [];
     const pausedAutomationIds: string[] = [];
     const bot = this.stored(id);
     if (bot?.threadId) {
@@ -1137,18 +1139,22 @@ export class Bots {
         seenStop.add(thread.id);
         return true;
       });
-      const stopped = await mapPool(toStop, 6, async (thread) => {
+      const results = await mapPool(toStop, 6, async (thread) => {
         try {
           await this.deps.sdk.threads.stop({ threadId: thread.id });
-          return thread.id;
-        } catch {
-          return null;
+          return { threadId: thread.id, error: null };
+        } catch (error) {
+          return { threadId: thread.id, error: errorMessage(error) };
         }
       });
-      stoppedThreadIds.push(...stopped.filter((threadId): threadId is string => threadId !== null));
+      for (const result of results) (result.error === null ? stoppedThreadIds : failedThreadIds).push(result.threadId);
+      const failures = results.filter((result) => result.error !== null);
+      if (failures.length) {
+        try { this.deps.warn?.(`Stop: ${failures.length} thread(s) didn't stop: ${failures.map((failure) => `${failure.threadId} (${failure.error})`).join(", ")}`); } catch { /* logging can't break Stop */ }
+      }
     }
     this.update(this.need(id), { state: "stopped" });
-    return { ...(await this.get(id)), stoppedThreadIds, pausedAutomationIds };
+    return { ...(await this.get(id)), stoppedThreadIds, failedThreadIds, pausedAutomationIds };
   }
 
   /** A Bot's old core profile page, when it still exists; none is made any more (its text is the always-on skill now). */

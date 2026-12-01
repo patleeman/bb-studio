@@ -852,8 +852,9 @@ it("bounds concurrency in list() and hideThreads() while preserving order and co
   expect(listed.map((r) => r.name)).toEqual(Array.from({ length: 10 }, (_, i) => `R${String(i).padStart(2, "0")}`));
 });
 
-it("rolls back DB state during migrate() even when rollback RPCs fail, and ignores post-commit old-thread archive failures", async () => {
-  const x = await setup();
+it("rolls back DB state during migrate() even when rollback RPCs fail, keeps the candidate thread then, and logs a failed old-thread archive", async () => {
+  const warn = vi.fn();
+  const x = await setup({ warn });
   const runner = await adopted(x);
   const original = x.callRpc.getMockImplementation()!;
   let updateCalls = 0;
@@ -868,10 +869,18 @@ it("rolls back DB state during migrate() even when rollback RPCs fail, and ignor
     }
     return original(args);
   });
-  await expect(x.runners.migrate({ id: runner.id, machine: "homelab" })).rejects.toThrow("resume failed");
+  const failed = x.runners.migrate({ id: runner.id, machine: "homelab" });
+  await expect(failed).rejects.toThrow("resume failed");
+  await expect(failed).rejects.toThrow(/couldn't be pointed back at the old thread \(rollback update failed\)/);
   // DB was still rolled back to the old thread despite rollback RPC failures.
   expect((await x.runners.get(runner.id)).threadId).toBe(runner.threadId);
   expect((await x.runners.get(runner.id)).machine).toBeNull();
+  // The automation may still target the candidate, so it is not archived; the failure is logged.
+  const candidate = x.spawn.mock.results.at(-1)!.value as Promise<{ id: string }>;
+  const candidateId = (await candidate).id;
+  expect(x.archive).not.toHaveBeenCalledWith({ threadId: candidateId });
+  expect(x.threads.get(candidateId)?.archivedAt ?? null).toBeNull();
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining(`The new thread ${candidateId} is kept`));
 
   // Now allow migration to commit, but fail the post-commit archive of the old thread.
   x.callRpc.mockImplementation(original);
@@ -879,6 +888,21 @@ it("rolls back DB state during migrate() even when rollback RPCs fail, and ignor
   const moved = await x.runners.migrate({ id: runner.id, machine: "homelab" });
   expect(moved.machine).toBe("host_homelab");
   expect(moved.threadId).not.toBe(runner.threadId);
+  expect(warn).toHaveBeenLastCalledWith(expect.stringContaining(`its old thread ${runner.threadId} couldn't be archived: archive failed`));
+});
+
+it("archives the candidate thread when the move fails and the automation was restored", async () => {
+  const x = await setup();
+  const runner = await adopted(x);
+  const original = x.callRpc.getMockImplementation()!;
+  x.callRpc.mockImplementation(async (args) => {
+    if (args.method === "automations_resume") throw new Error("resume failed");
+    return original(args);
+  });
+  await expect(x.runners.migrate({ id: runner.id, machine: "homelab" })).rejects.toThrow(/^resume failed$/);
+  const candidateId = (await (x.spawn.mock.results.at(-1)!.value as Promise<{ id: string }>)).id;
+  expect(x.archive).toHaveBeenCalledWith({ threadId: candidateId });
+  expect((x.automations[0]!.execution as { targetThreadId?: string }).targetThreadId).toBe(runner.threadId);
 });
 
 it("deduplicates concurrent rescue() calls for the same gone thread", async () => {

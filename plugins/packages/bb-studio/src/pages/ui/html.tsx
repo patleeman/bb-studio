@@ -9,7 +9,10 @@ import { plainSource } from "./mermaid";
 import { useDarkMode } from "./shared";
 
 export const HTML_HEIGHT_MESSAGE = "bb-pages-html-height";
-export const HTML_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+// Scripts may only be inline, and nothing may connect out or submit a form, so
+// a page's script can't fetch more code or send data away. Remote images and
+// fonts load, so existing pages that show them still render.
+export const HTML_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">`;
 const MIN_HEIGHT = 80;
 const MAX_HEIGHT = 2400;
@@ -18,19 +21,19 @@ const MAX_HEIGHT = 2400;
 // and opts HTML without its own color-scheme into BB's light or dark theme.
 const FRAME_SCRIPT = `<script>(function(){var root=document.documentElement;if(getComputedStyle(root).colorScheme==="normal")root.style.colorScheme="light dark";var post=function(){parent.postMessage({type:"${HTML_HEIGHT_MESSAGE}",height:Math.ceil(root.getBoundingClientRect().height)},"*")};var observer=new ResizeObserver(post);observer.observe(root);if(document.body)observer.observe(document.body);addEventListener("load",post);post()})()</script>`;
 
-/** The iframe document: CSP first, then the block's HTML, plus the height reporter. */
+/** A doctype at the very start of the source (whitespace aside): it can hold no script, and moving it would drop the page into quirks mode. */
+const LEADING_DOCTYPE = /^\s*<!doctype\b[^>]*>/i;
+
+/**
+ * The iframe document: the CSP first, then the block's HTML as written, plus
+ * the height reporter. The policy goes at the very start, never after a tag
+ * found by searching the source, so nothing in the source runs before it. The
+ * parser puts it in the head it makes; the source's own <html> and <head> tags
+ * merge into those. Only a leading doctype stays in front of it.
+ */
 export function htmlSrcDoc(source: string): string {
-  let withCsp: string;
-  if (/<head\b[^>]*>/i.test(source)) {
-    withCsp = source.replace(/<head\b[^>]*>/i, (match) => `${match}${CSP_META}`);
-  } else if (/<html\b[^>]*>/i.test(source)) {
-    withCsp = source.replace(/<html\b[^>]*>/i, (match) => `${match}<head>${CSP_META}</head>`);
-  } else if (/<!doctype\b[^>]*>/i.test(source)) {
-    withCsp = source.replace(/<!doctype\b[^>]*>/i, (match) => `${match}<head>${CSP_META}</head>`);
-  } else {
-    withCsp = `${CSP_META}\n${source}`;
-  }
-  return `${withCsp}\n${FRAME_SCRIPT}`;
+  const doctype = LEADING_DOCTYPE.exec(source)?.[0] ?? "";
+  return `${doctype}${CSP_META}\n${source.slice(doctype.length)}\n${FRAME_SCRIPT}`;
 }
 
 export const clampHeight = (height: number, max = MAX_HEIGHT) => Math.min(max, Math.max(MIN_HEIGHT, Math.ceil(height)));

@@ -66,7 +66,10 @@ export async function settingsCli(argv: string[], store: StudioSettingsStore): P
       if (!parsed.ok) return { exitCode: 1, stderr: `${parsed.error}\n` };
       let patch: Record<string, unknown>;
       try { patch = withoutRedactedEcho({ [key]: parsed.value }, store.current() as Record<string, unknown>); } catch (error) { return { exitCode: 1, stderr: `${(error as Error).message}\n` }; }
-      const next = redactedValues(await store.set(patch as never) as Record<string, unknown>);
+      // The store refuses app-window-only keys (they run a command on this Mac); clearing them is fine.
+      let saved: Record<string, unknown>;
+      try { saved = await store.set(patch as never) as Record<string, unknown>; } catch (error) { return { exitCode: 1, stderr: `${(error as Error).message}\n` }; }
+      const next = redactedValues(saved);
       return { exitCode: 0, stdout: json ? `${JSON.stringify({ key, value: next[key] })}\n` : `${key} = ${show(next[key])}\n` };
     }
     case "reset": {

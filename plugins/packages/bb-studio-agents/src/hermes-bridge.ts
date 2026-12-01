@@ -84,6 +84,11 @@ export function createHermesBridge(write?: (line: string) => void) {
     if (!active) return;
     try {
       if (active.id) await session.client.control(active.id, "stop");
+    } catch (error) {
+      // Hermes may still be running, but this bridge has let go of the run:
+      // close BB's turn so it doesn't stay open, then report the error.
+      if (active.id) deltas(session.threadId, [{ kind: "turn.boundary", status: interrupt ? "interrupted" : "failed", providerTurnId: active.id }]);
+      throw error;
     } finally {
       active.abort.abort();
       if (session.active === active) session.active = undefined;

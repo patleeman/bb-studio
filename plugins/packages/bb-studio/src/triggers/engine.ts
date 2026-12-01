@@ -15,7 +15,9 @@
 // Rows survive restarts, so an interval does not fire twice after a reload
 // and a one-time trigger is not lost. A handler that is still running is not
 // started again (lease), and a handler that throws is retried at the next
-// due time without stopping the others.
+// due time without stopping the others. A one-time trigger that throws is
+// retried with backoff (1, 2, 4, 8 minutes), and after MAX_ONCE_ATTEMPTS
+// failures it is finished with the last error.
 import type Database from "better-sqlite3";
 import type { Schedule } from "../schedule";
 import { nextDailyAt, nextRun } from "./next-run";
@@ -37,6 +39,10 @@ export interface Trigger {
   nextAt: number | null;
   lastAt: number | null;
   state: "on" | "off" | "done";
+  /** Failures in a row of a one-time trigger; 0 after it runs. */
+  attempts: number;
+  /** The last failure's message, kept when a one-time trigger gave up. */
+  error: string | null;
 }
 
 export interface TriggerRun {
@@ -52,8 +58,18 @@ export type TriggerHandler = (trigger: Trigger, run: TriggerRun) => void | "late
 
 const LEASE_MS = 10 * 60_000;
 const TICK_MS = 60_000;
+/** A one-time trigger that throws is tried this many times in all, then finished with the error. */
+export const MAX_ONCE_ATTEMPTS = 5;
+const RETRY_BASE_MS = 60_000;
+const RETRY_MAX_MS = 30 * 60_000;
+const ERROR_LIMIT = 500;
 
-interface Row { id: string; owner: string; owner_id: string; spec: string; next_at: number | null; last_at: number | null; state: Trigger["state"]; lease_until: number | null }
+/** How long a one-time trigger waits after its `attempts`-th failure in a row. */
+export function retryDelay(attempts: number): number {
+  return Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1));
+}
+
+interface Row { id: string; owner: string; owner_id: string; spec: string; next_at: number | null; last_at: number | null; state: Trigger["state"]; lease_until: number | null; attempts?: number | null; error?: string | null }
 
 /** When a trigger with `spec` is next due after it ran (or was saved) at `now`; null when it only fires by event or is finished. */
 export function nextAt(spec: TriggerSpec, now: number): number | null {
@@ -73,7 +89,7 @@ export class TriggerEngine {
   constructor(private readonly db: Database.Database, private readonly options: { now?: () => number; warn?: (message: string) => void } = {}) {}
 
   private now() { return this.options.now?.() ?? Date.now(); }
-  private toTrigger(row: Row): Trigger { return { id: row.id, owner: row.owner, ownerId: row.owner_id, spec: JSON.parse(row.spec) as TriggerSpec, nextAt: row.next_at, lastAt: row.last_at, state: row.state }; }
+  private toTrigger(row: Row): Trigger { return { id: row.id, owner: row.owner, ownerId: row.owner_id, spec: JSON.parse(row.spec) as TriggerSpec, nextAt: row.next_at, lastAt: row.last_at, state: row.state, attempts: row.attempts ?? 0, error: row.error ?? null }; }
 
   /** The code that runs an owner's triggers. One handler per owner. */
   handle(owner: string, handler: TriggerHandler): void { this.handlers.set(owner, handler); }
@@ -95,7 +111,7 @@ export class TriggerEngine {
     const due = nextAt(input.spec, this.now());
     // A schedule with no next time is over.
     const saved = input.spec.kind === "schedule" && due === null ? "done" : state;
-    this.db.prepare("INSERT INTO triggers (id, owner, owner_id, spec, next_at, last_at, state, lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET spec = excluded.spec, next_at = excluded.next_at, state = excluded.state, lease_until = NULL")
+    this.db.prepare("INSERT INTO triggers (id, owner, owner_id, spec, next_at, last_at, state, lease_until, attempts, error) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL) ON CONFLICT(id) DO UPDATE SET spec = excluded.spec, next_at = excluded.next_at, state = excluded.state, lease_until = NULL, attempts = 0, error = NULL")
       .run(id, input.owner, input.ownerId, spec, due, existing?.last_at ?? null, saved);
     return this.toTrigger(this.db.prepare("SELECT * FROM triggers WHERE id = ?").get(id) as Row);
   }
@@ -136,12 +152,12 @@ export class TriggerEngine {
     this.running.add(row.id);
     this.db.prepare("UPDATE triggers SET lease_until = ? WHERE id = ?").run(run.now + LEASE_MS, row.id);
     let later = false;
-    let failed = false;
+    let failed: string | null = null;
     try {
       later = (await handler(trigger, run)) === "later";
     } catch (error) {
-      failed = true;
-      this.options.warn?.(`Trigger ${row.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+      failed = (error instanceof Error ? error.message : String(error)).slice(0, ERROR_LIMIT);
+      this.options.warn?.(`Trigger ${row.id} failed: ${failed}`);
     } finally {
       this.running.delete(row.id);
       if (!this.disposed && this.db.open) {
@@ -151,12 +167,19 @@ export class TriggerEngine {
         } else {
           const due = trigger.spec.kind === "at" ? null : nextAt(trigger.spec, this.now());
           const finished = trigger.spec.kind === "at" || (trigger.spec.kind === "schedule" && due === null);
-          if (failed && finished) {
-            // A one-shot trigger that threw must stay due so it can be retried, not be marked done.
-            this.db.prepare("UPDATE triggers SET lease_until = NULL WHERE id = ?").run(row.id);
+          const attempts = (row.attempts ?? 0) + 1;
+          if (failed !== null && finished && attempts < MAX_ONCE_ATTEMPTS) {
+            // A one-time trigger that threw stays on and is tried again after a backoff.
+            const updated = this.db.prepare("UPDATE triggers SET last_at = ?, next_at = ?, attempts = ?, error = ?, lease_until = NULL WHERE id = ? AND spec = ?").run(run.now, run.now + retryDelay(attempts), attempts, failed, row.id, row.spec);
+            if (updated.changes === 0) this.db.prepare("UPDATE triggers SET lease_until = NULL WHERE id = ?").run(row.id);
+          } else if (failed !== null && finished) {
+            // Out of attempts: finished, with the error.
+            this.options.warn?.(`Trigger ${row.id} gave up after ${attempts} failed attempts: ${failed}`);
+            const updated = this.db.prepare("UPDATE triggers SET last_at = ?, next_at = NULL, state = 'done', attempts = ?, error = ?, lease_until = NULL WHERE id = ? AND spec = ?").run(run.now, attempts, failed, row.id, row.spec);
+            if (updated.changes === 0) this.db.prepare("UPDATE triggers SET lease_until = NULL WHERE id = ?").run(row.id);
           } else {
             // Only advance next_at/state if upsert() did not replace the spec while handler() ran.
-            const updated = this.db.prepare("UPDATE triggers SET last_at = ?, next_at = ?, state = CASE WHEN ? THEN 'done' ELSE state END, lease_until = NULL WHERE id = ? AND spec = ?").run(run.now, due, finished ? 1 : 0, row.id, row.spec);
+            const updated = this.db.prepare("UPDATE triggers SET last_at = ?, next_at = ?, state = CASE WHEN ? THEN 'done' ELSE state END, attempts = 0, error = CASE WHEN ? THEN error ELSE NULL END, lease_until = NULL WHERE id = ? AND spec = ?").run(run.now, due, finished ? 1 : 0, failed !== null ? 1 : 0, row.id, row.spec);
             if (updated.changes === 0) {
               this.db.prepare("UPDATE triggers SET last_at = ?, lease_until = NULL WHERE id = ?").run(run.now, row.id);
             }
