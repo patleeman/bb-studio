@@ -27,8 +27,7 @@ import { CONTINUE_TOOL, registerContinueNew } from "./src/continue-new";
 import { registerLoops } from './src/loops/register';
 import { scheduledContract, scheduledItems } from "./src/loops/scheduled";
 import { automationTable, bbFromFile, bbFromOverview, readImportedAt, readStudioEntries, readThreadOwners } from "./src/automation-table";
-import { bbThreadSchedule, workerSchedules } from "./src/worker-schedules";
-import type { WorkerSchedule } from "./src/worker-order";
+import { studioThreadSchedules, WorkerSchedules } from "./src/worker-schedules";
 import { arrangeRailOnce } from "./src/rail-arrangement";
 import { arrangeFooterOnce } from "./src/footer-arrangement";
 import { retireLegacyThemeOnce } from "./src/theme/legacy-theme";
@@ -1200,28 +1199,16 @@ export default async function plugin(bb: BbPluginApi) {
     "moveProvider.prepare": ({ threadId, from, to, historyTokens }) => moveHandoffs.prepare(threadId, { from, to, historyTokens }),
   });
   const pushRpc = (call: Parameters<typeof bb.sdk.plugins.callRpc>[0]) => bb.sdk.plugins.callRpc(call);
-  // The schedules that wake a Bot's threads (src/worker-schedules.ts), read at most every 10 seconds per Bot.
-  const scheduleReads = new Map<string, { at: number; value: Promise<Map<string, WorkerSchedule>> }>();
-  const readWorkerSchedules = (botId: string) => {
-    const hit = scheduleReads.get(botId);
-    if (hit && Date.now() - hit.at < 10_000) return hit.value;
-    const value = (async () => {
-      const [views, overview] = await Promise.all([
-        automations.list(botId).catch(() => []),
-        bb.sdk.plugins.callRpc({ pluginId: "automations", method: "automations_overview", input: null as never, outputSchema: z.unknown() })
-          .then(bbFromOverview, () => bbFromFile(join(bb.server.experimental_dataDir, "plugins", "automations", "data.db"))),
-      ]);
-      return workerSchedules([
-        ...views.flatMap((view) => (view.state === "active" && view.threadId ? [{ threadId: view.threadId, schedule: view.schedule, nextRunAt: view.nextRunAt }] : [])),
-        ...projectLeads.runs.scheduled(),
-        ...overview.flatMap((entry) => bbThreadSchedule(entry) ?? []),
-      ]);
-    })();
-    scheduleReads.set(botId, { at: Date.now(), value });
-    return value;
-  };
+  // The schedules that wake threads (src/worker-schedules.ts): Studio's read on each view, bb's
+  // refreshed in the background. A change in bb's tells every Bot's sidebar.
+  const workerSchedules = new WorkerSchedules({
+    studio: () => studioThreadSchedules(db, scheduler.nextRuns()),
+    bbOverview: () => bb.sdk.plugins.callRpc({ pluginId: "automations", method: "automations_overview", input: null as never, outputSchema: z.unknown() }),
+    changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["workers"] as const }))),
+  });
+  void workerSchedules.refresh();
   const botThreads = registerBotThreads(bb, db, {
-    workerSchedules: readWorkerSchedules,
+    workerSchedules: () => workerSchedules.current(),
     tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
     bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state })),
     signals: () => ({

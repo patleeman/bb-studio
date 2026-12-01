@@ -24,7 +24,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { ChiefOfStaffView, HeartbeatRun, NewThreadRequestInput, ProjectLeadView } from "./contract";
 import { heartbeatRunSchema } from "./contract";
-import { fromHeartbeat, localZone, type Schedule } from "./schedule";
+import { fromHeartbeat, localZone } from "./schedule";
 import { threadModel } from "./thread-model";
 import { isScheduleId, type EngineScheduler, type RunTarget, type ScheduleStatus } from "./triggers/scheduler";
 
@@ -342,15 +342,6 @@ export class ProjectRuns {
   /** When the heartbeat runs next and how its last run went; null while it has no schedule. */
   status(projectId: string): ScheduleStatus | null {
     return isScheduleId(this.row(projectId)?.automation_id) ? this.scheduler.status({ owner: "heartbeat", ownerId: projectId }) : null;
-  }
-
-  /** Every heartbeat that is on, with the thread it wakes and its next run (the sidebar's worker badges). */
-  scheduled(): { threadId: string; schedule: Schedule; nextRunAt: number | null }[] {
-    const rows = this.db.prepare("SELECT * FROM project_runs WHERE enabled = 1 AND lead_thread_id IS NOT NULL").all() as RunRow[];
-    return rows.map((row) => ({
-      threadId: row.lead_thread_id!, schedule: fromHeartbeat({ cadence: row.cadence, time: row.time, ...(row.cron == null ? {} : { cron: row.cron }) }),
-      nextRunAt: this.status(row.project_id)?.nextRunAt ?? null,
-    }));
   }
 
   get(projectId: string): HeartbeatRun | null {

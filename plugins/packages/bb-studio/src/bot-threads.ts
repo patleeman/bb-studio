@@ -544,8 +544,8 @@ export interface PageConversationView {
  * workers that aren't archived, as the sidebar orders them. `summary` and
  * `latest` say what each row's second line is.
  */
-export function conversationsPage(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, lines: { summary(rec: BotThreadRecord, title: string): string | null; latest(rec: BotThreadRecord): string | null }): { botId: string; conversations: PageConversationView[]; workers: WorkerView[] } {
-  const all = allRows(botId, records, threads);
+export function conversationsPage(botId: string, records: readonly BotThreadRecord[], threads: ReadonlyMap<string, ThreadFacts>, lines: { summary(rec: BotThreadRecord, title: string): string | null; latest(rec: BotThreadRecord): string | null }, schedules?: ReadonlyMap<string, WorkerSchedule>): { botId: string; conversations: PageConversationView[]; workers: WorkerView[] } {
+  const all = allRows(botId, records, threads, schedules);
   const byId = new Map(records.map((rec) => [rec.threadId, rec]));
   const failed = (threadId: string) => threads.get(threadId)?.status === "error";
   const active = all.conversations.map((row): PageConversationView => {

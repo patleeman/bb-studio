@@ -333,14 +333,3 @@ it("FM (#6): turning check-ins on when the Main is deleted or archived says so w
   await expect(x.leads.runs.set("proj_a", lead.id, { enabled: true, cadence: "daily", time: "08:00" })).rejects.toThrow("The project's lead thread is gone. Pick a new lead");
 });
 
-it("lists each heartbeat that is on with the lead thread it wakes and its next run, for the sidebar's badges", async () => {
-  const x = await setup();
-  const thread = await x.spawn({ projectId: "p" });
-  await x.leads.setLead("p", thread.id);
-  expect(x.leads.runs.scheduled()).toEqual([]);
-  await x.leads.setRun("p", { enabled: true, cadence: "daily", time: "13:00" });
-  const [only] = x.leads.runs.scheduled();
-  expect(only).toMatchObject({ threadId: thread.id, schedule: { type: "times", times: ["13:00"] }, nextRunAt: x.engine.get("heartbeat", "p")!.nextAt });
-  await x.leads.setRun("p", { enabled: false, cadence: "daily", time: "13:00" });
-  expect(x.leads.runs.scheduled()).toEqual([]);
-});
