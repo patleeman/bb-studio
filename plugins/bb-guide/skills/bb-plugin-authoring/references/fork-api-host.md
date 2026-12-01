@@ -141,8 +141,9 @@ enabled?, isDefault? })`. While `enabled()` is true, the model pickers list an
   thread never runs as Auto. bb waits at most 8 seconds and then aborts
   `signal`; null, a throw, a late answer or an Auto target leaves the thread
   on bb's usual defaults. Return only enabled providers that support a
-  permission mode at or below `permissionMode`. One router per bb. Check
-  `experimental_features?.autoRouter` first.
+  permission mode at or below `permissionMode`. One router per bb, and only
+  BB Studio's own plugin (id `studio`) may register it: the call throws for
+  any other plugin. Check `experimental_features?.autoRouter` first.
 
 Names: `ExperimentalAutoRouter`, `ExperimentalAutoRouteRequest`,
 `ExperimentalAutoRouteTarget`.
