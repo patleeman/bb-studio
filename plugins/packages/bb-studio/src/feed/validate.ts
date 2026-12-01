@@ -1,0 +1,77 @@
+// Publish-time checks. The feed takes only items the user can act on:
+// a typed payload the kind can draw and a primary action the publisher will
+// perform. "Look at this" items (flag-only) are refused with a reason the
+// publisher can fix.
+import { z } from "zod";
+import { feedPayloadSchemas, feedPublishSpec, type FeedPublishSpec } from "./contract";
+
+/** Frame actions every item has; a publisher's action can't reuse their ids. */
+const RESERVED_IDS = new Set(["snooze", "done", "dismiss", "feedback", "reopen", "edit"]);
+/** A primary action that only points at the item doesn't prepare anything. */
+const FLAG_ONLY = /^(open|view|see|look|read|check|review|ok|okay|got it|acknowledge|ack|noted|fyi|done|dismiss|close)( it| this| more)?[.!]?$/i;
+/** Actions that send a prepared reply need the draft they send. */
+const SENDS = new Set(["send", "reply", "nudge", "respond"]);
+
+export class FeedValidationError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`The feed refused this item: ${problems.join(" ")}`);
+    this.name = "FeedValidationError";
+  }
+}
+
+const zodProblems = (error: z.ZodError, prefix: string) => error.issues.map((issue) => {
+  const path = [prefix, ...issue.path.map(String)].filter(Boolean).join(".");
+  return `${path ? `${path}: ` : ""}${issue.message}.`;
+});
+
+/** Checks a publish spec; answers it with the payload as its kind parsed it, or throws FeedValidationError. */
+export function validatePublish(input: unknown, now: number): FeedPublishSpec {
+  const parsed = feedPublishSpec.safeParse(input);
+  if (!parsed.success) throw new FeedValidationError(zodProblems(parsed.error, ""));
+  const spec = parsed.data;
+  const problems: string[] = [];
+
+  const payload = feedPayloadSchemas[spec.kind].safeParse(spec.payload);
+  if (!payload.success) problems.push(...zodProblems(payload.error, "payload"));
+
+  const actions = [spec.primary, ...(spec.secondary ?? [])];
+  const ids = actions.map((action) => action.id);
+  if (new Set(ids).size !== ids.length) problems.push("Each action needs its own id.");
+  for (const id of ids) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
+  if (spec.primary.href) problems.push("The primary action must be something you do for the user, not a link. Put links in secondary or link.");
+  if (FLAG_ONLY.test(spec.primary.label) || FLAG_ONLY.test(spec.primary.id)) {
+    problems.push(`A primary action like "${spec.primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
+  }
+  for (const action of actions) {
+    if (action.href && !/^(https?:|\/|bb:)/i.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
+  }
+  if (spec.link && !/^(https?:|\/|bb:)/i.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
+  if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
+
+  if (payload.success) problems.push(...kindProblems(spec, payload.data as Record<string, unknown>));
+  if (problems.length) throw new FeedValidationError(problems);
+  return { ...spec, payload: payload.data as Record<string, unknown> };
+}
+
+function kindProblems(spec: FeedPublishSpec, payload: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  const sends = SENDS.has(spec.primary.id);
+  const draftBody = (payload.draft as { body?: string } | undefined)?.body?.trim();
+  if ((spec.kind === "email" || spec.kind === "waiting" || spec.kind === "github_pr") && sends && !draftBody) {
+    problems.push(`A "${spec.primary.id}" action needs payload.draft.body: write the draft the user sends.`);
+  }
+  if (spec.kind === "decision") {
+    const options = (payload.options as { id: string }[]).map((option) => option.id);
+    if (new Set(options).size !== options.length) problems.push("Each decision option needs its own id.");
+    const recommended = payload.recommended as string | undefined;
+    if (recommended && !options.includes(recommended)) problems.push("payload.recommended must be one of the option ids.");
+  }
+  if ((spec.kind === "event" || spec.kind === "invite") && (payload.end as number) < (payload.start as number)) {
+    problems.push("payload.end is before payload.start.");
+  }
+  if (spec.kind === "digest") {
+    const entries = (payload.entries as { id: string }[]).map((entry) => entry.id);
+    if (new Set(entries).size !== entries.length) problems.push("Each digest entry needs its own id.");
+  }
+  return problems;
+}

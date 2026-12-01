@@ -1294,4 +1294,50 @@ export const MIGRATIONS: string[] = [
   // attempts counts the failures in a row, error keeps the last one.
   `ALTER TABLE triggers ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE triggers ADD COLUMN error TEXT;`,
+  // The feed (src/feed/store.ts): one list per Bot of prepared items publishers (a thread or a plugin) send.
+  // (bot_id, publisher_type, publisher_id, key) is the upsert key. JSON columns: payload, primary_action,
+  // secondary, link, edits, outcome. working_*: an action was sent and the publisher hasn't resolved it.
+  `CREATE TABLE feed_items (
+       id TEXT PRIMARY KEY,
+       bot_id TEXT NOT NULL,
+       publisher_type TEXT NOT NULL,
+       publisher_id TEXT NOT NULL,
+       publisher_title TEXT NOT NULL,
+       key TEXT NOT NULL,
+       kind TEXT NOT NULL,
+       title TEXT NOT NULL,
+       summary TEXT NOT NULL,
+       reason TEXT,
+       payload TEXT NOT NULL,
+       primary_action TEXT NOT NULL,
+       secondary TEXT NOT NULL,
+       done_label TEXT,
+       link TEXT,
+       priority TEXT NOT NULL,
+       state TEXT NOT NULL,
+       snooze_until INTEGER,
+       expires_at INTEGER,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL,
+       closed_at INTEGER,
+       feedback TEXT,
+       feedback_reason TEXT,
+       feedback_note TEXT,
+       edits TEXT NOT NULL,
+       working_action TEXT,
+       working_at INTEGER,
+       outcome TEXT,
+       callback TEXT
+     );
+   CREATE UNIQUE INDEX feed_items_key ON feed_items (bot_id, publisher_type, publisher_id, key);
+   CREATE INDEX feed_items_open ON feed_items (bot_id, state);
+   CREATE TABLE feed_publishers (
+       bot_id TEXT NOT NULL,
+       publisher_type TEXT NOT NULL,
+       publisher_id TEXT NOT NULL,
+       downs_in_row INTEGER NOT NULL DEFAULT 0,
+       acted_in_row INTEGER NOT NULL DEFAULT 0,
+       probation_since INTEGER,
+       PRIMARY KEY (bot_id, publisher_type, publisher_id)
+     );`,
 ];

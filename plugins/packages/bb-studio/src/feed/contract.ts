@@ -12,7 +12,7 @@ import { z } from "zod";
 // resolve the root SDK. The SDK helper only returns its argument.
 const defineRpcContract: typeof sdkDefineRpcContract = (contract) => contract;
 
-/** Open items one publisher may hold; publishing past it replaces the oldest. */
+/** Open items one publisher may hold in a Bot's feed; a new item past it is refused. */
 export const FEED_PUBLISHER_CAP = 5;
 /** 👎 in a row that put a publisher on probation. */
 export const FEED_PROBATION_DOWNS = 3;
