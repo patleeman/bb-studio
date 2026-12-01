@@ -16,6 +16,7 @@ import { z } from "zod";
 import { callText, clipLine, nextLine, pageSections, staleCursor } from "./paging";
 import type { ThreadSeeds } from "./thread-seeds";
 import { BotThreads, botOwnThread, forkUndecided, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./bot-threads";
+import type { WorkerSchedule } from "./worker-order";
 import { ConversationText, plainLine, queryWords, snippetOf, summaryBody, summaryPreview } from "./conversation-text";
 import { isWorkerApproval, viewOf, waitingOn, workerApprovalPush, type Interaction, type WorkerApprovalPush } from "./worker-approvals";
 import { PERSONAL_PROJECT_ID } from "./project-lead";
@@ -74,6 +75,8 @@ export interface BotThreadsServerDeps {
   seeds?: ThreadSeeds;
   /** A Bot's default model (src/bot.ts): what its new conversations start on; null when it has none. */
   defaultModel(botId: string): { providerId: string; model: string; reasoning: ReasoningLevel | null } | null;
+  /** The schedules that wake a Bot's threads, by thread id (src/worker-schedules.ts): its workers' badges and next runs. */
+  workerSchedules?(botId: string): Promise<ReadonlyMap<string, WorkerSchedule>>;
   /** Older summaries of a Bot's conversations kept elsewhere, by thread id (none now: memory records are retired; a conversation keeps its own). */
   conversationSummaries?(botId: string): ReadonlyMap<string, string>;
 }
@@ -88,6 +91,8 @@ const ACTIVITY_PARALLEL = 8;
 const ACTIVITY_PER_VIEW = 20;
 
 const FACTS_TTL_MS = 3_000;
+/** How long a view waits for its workers' schedules before it answers without badges. */
+const SCHEDULES_WAIT_MS = 2_000;
 /** How long a search waits for conversations' messages to be read before it answers with what is read. */
 const SEARCH_READ_WAIT_MS = 1_500;
 /** How many archived conversations the Conversations page lists. */
@@ -302,19 +307,28 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     }
     return rows.length;
   };
+  /** A view never waits long on the schedules, nor fails with them: no badges then. */
+  const schedulesOf = async (botId: string): Promise<ReadonlyMap<string, WorkerSchedule>> => {
+    const none = new Map<string, WorkerSchedule>();
+    if (!deps.workerSchedules) return none;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<ReadonlyMap<string, WorkerSchedule>>((resolve) => { timer = setTimeout(() => resolve(none), SCHEDULES_WAIT_MS); });
+    return Promise.race([deps.workerSchedules(botId).catch(() => none), late]).finally(() => clearTimeout(timer));
+  };
   const view = async (botId: string | undefined) => {
     const id = botOrCurrent(botId);
     if (!id) return { botId: null, conversations: [], workers: [], hiddenWorkers: 0, hiddenToday: 0, olderConversations: 0 };
     const { records, threads } = await botRows(id);
     const { runnerBot } = deps.signals();
-    return withTabCounts(threadsView(id, records, threads, Date.now(), (threadId, thread) => botOwnThread(threadId, thread, runnerBot)));
+    const schedules = await schedulesOf(id);
+    return withTabCounts(threadsView(id, records, threads, Date.now(), { ownThread: (threadId, thread) => botOwnThread(threadId, thread, runnerBot), schedules }));
   };
   /** What the sidebar leaves out, and the finished conversations, newest first. */
   const older = async (botId: string | undefined) => {
     const id = botOrCurrent(botId);
     if (!id) return { botId: null, conversations: [], workers: [], finished: [] };
     const { records, threads } = await botRows(id);
-    const rest = olderView(id, records, threads, Date.now());
+    const rest = olderView(id, records, threads, Date.now(), await schedulesOf(id));
     const done = records.filter((rec) => rec.botId === id && rec.kind === "conversation" && rec.archivedAt !== null && rec.finishedSummary !== null)
       .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)).slice(0, 200);
     const archived = done.length

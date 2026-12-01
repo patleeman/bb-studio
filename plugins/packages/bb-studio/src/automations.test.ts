@@ -559,7 +559,7 @@ const imported = (x: X, id: string, kind: "watcher" | "checkin", bbIds: string[]
   VALUES (?, 'bot_main', ?, ?, 'Look', ?, 'main', ?, 'paused', 'proj_personal', ?, 0, ?, ?)`).run(id, kind, `Old ${id}`, kind === "watcher" ? "./old.sh" : null, JSON.stringify({ type: "times", days: [0, 1, 2, 3, 4, 5, 6], times: ["07:45"] }), JSON.stringify(bbIds), IMPORTED - 1000, IMPORTED - 1000);
 
 it("with bb's automations plugin off, lists without it: its rows read-only from its data file", async () => {
-  const x = await setup({ importedAt: IMPORTED, bbFile: () => [{ id: "auto_old", projectId: "proj_personal", name: "Dot · Old aut_old", enabled: false, cron: "45 7 * * *", runAt: null, nextRunAt: null, lastRunAt: 1234, lastRunStatus: "succeeded", threadIds: [], createdAt: IMPORTED - 1000, instruction: null }] });
+  const x = await setup({ importedAt: IMPORTED, bbFile: () => [{ id: "auto_old", projectId: "proj_personal", name: "Dot · Old aut_old", enabled: false, cron: "45 7 * * *", runAt: null, nextRunAt: null, lastRunAt: 1234, lastRunStatus: "succeeded", threadIds: [], targetThreadId: null, createdAt: IMPORTED - 1000, instruction: null }] });
   imported(x, "aut_old", "watcher", ["auto_old"]);
   const list = await x.auto.list();
   expect(list.find((each) => each.id === "aut_old")).toMatchObject({ state: "paused", inBb: true, lastRunAt: 1234, nextRunAt: null });

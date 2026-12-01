@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ConversationRow, WorkerRow } from "../../bot-threads-contract";
-import { conversationLines, staleFailure, landingThread, olderBotFromPath, olderPath, secondLine, shortAge, spaceDots, summarySections, swipeStep, switchTarget, SWIPE_IDLE_MS, SWIPE_START, SWIPE_THRESHOLD, workerLines, doneLabel, hiddenThreadTarget, workerNests, foldLevel, subtree, nestLabel, type WorkerNode } from "./model";
+import { conversationLines, staleFailure, landingThread, olderBotFromPath, olderPath, secondLine, shortAge, spaceDots, summarySections, swipeStep, switchTarget, SWIPE_IDLE_MS, SWIPE_START, SWIPE_THRESHOLD, workerLines, doneLabel, hiddenThreadTarget, workerNests, foldLevel, subtree, nestLabel, nextRunText, type WorkerNode } from "./model";
 
 const bots = [
   { id: "cos", name: "Chief of Staff", needsYou: false },
@@ -127,14 +127,14 @@ it("a thread that never started and has nothing queued is not working; one with 
 });
 
 it("nests workers under the worker that started them and their conversation; a loop or an unlisted spawner leaves a worker at the top", () => {
-  const w = (threadId: string, status: WorkerRow["status"], ownerConversationId: string | null, spawnedBy: string | null = null, nestUnder?: string | null) => ({ threadId, status, ownerConversationId, spawnedBy, ...(nestUnder === undefined ? {} : { nestUnder }) });
+  const w = (threadId: string, status: WorkerRow["status"], ownerConversationId: string | null, spawnedBy: string | null = null, nestUnder?: string | null) => ({ threadId, status, updatedAt: 0, ownerConversationId, spawnedBy, ...(nestUnder === undefined ? {} : { nestUnder }) });
   const { nests, other } = workerNests([{ threadId: "main" }, { threadId: "conv" }], [
     w("lead", "running", "conv"), w("sub", "done", "conv", "lead"), w("gone_parent", "needs-you", "conv", "not_listed"),
     w("loop_a", "done", "main", "loop_b"), w("loop_b", "done", "main", "loop_a"),
     w("orphan", "running", "old", null, null),
   ]);
   const shape = (nodes: WorkerNode<{ threadId: string }>[]): unknown[] => nodes.map((node) => node.children.length ? [node.row.threadId, shape(node.children)] : node.row.threadId);
-  expect(shape(nests.get("conv")!.nodes)).toEqual([["lead", ["sub"]], "gone_parent"]);
+  expect(shape(nests.get("conv")!.nodes)).toEqual(["gone_parent", ["lead", ["sub"]]]);
   expect(nests.get("conv")).toMatchObject({ total: 3, running: 1, needsYou: 1 });
   expect(shape(nests.get("main")!.nodes)).toEqual(["loop_a", "loop_b"]);
   expect(shape(other!.nodes)).toEqual(["orphan"]);
@@ -153,18 +153,31 @@ it("folds a level's finished workers into N done, counting the workers under the
   expect(nestLabel({ total: 4, running: 2, needsYou: 2 })).toBe("4 workers, 2 running, 2 need you");
 });
 
-it("puts the Bot's own threads in the nest's runners with their own counts, and every count on the toggle; with no home they're other workers", () => {
-  const w = (threadId: string, status: WorkerRow["status"], nestUnder: string | null, fold: "runners" | null = null, spawnedBy: string | null = null) => ({ threadId, status, ownerConversationId: null, spawnedBy, nestUnder, fold });
+const DAY = 86_400_000;
+
+it("lists every worker of a conversation in one list: needs you, running, then latest activity; a next run never reorders", () => {
+  const w = (threadId: string, status: WorkerRow["status"], updatedAt: number, schedule: WorkerRow["schedule"] = null) => ({ threadId, status, updatedAt, schedule, ownerConversationId: "main", spawnedBy: null, nestUnder: "main" });
   const { nests, other } = workerNests([{ threadId: "main" }], [
-    w("task", "running", "main"), w("security", "needs-you", "main", "runners"), w("comms", "done", "main", "runners"), w("comms_child", "running", "main", null, "comms"),
-    w("stray_runner", "running", null, "runners"),
+    w("old_done", "done", 1), w("weekly_runner", "done", 5, { label: "weekly", nextRunAt: 2 }), w("lead", "running", 3),
+    w("asks", "needs-you", 2), w("soon", "done", 4, { label: "every 2h", nextRunAt: 1 }), w("worker", "running", 6),
   ]);
-  const nest = nests.get("main")!;
-  expect([nest.nodes.map((node) => node.row.threadId), nest.runners.map((node) => node.row.threadId)]).toEqual([["task"], ["security", "comms"]]);
-  expect(nest.runners[1]!.children.map((node) => node.row.threadId)).toEqual(["comms_child"]);
-  expect(nest.runnerCounts).toEqual({ total: 3, running: 1, needsYou: 1 });
-  expect(nest).toMatchObject({ total: 4, running: 2, needsYou: 1 });
-  expect(other!.nodes.map((node) => node.row.threadId)).toEqual(["stray_runner"]);
-  expect(other!.runners).toEqual([]);
-  expect(nestLabel({ total: 1, running: 0, needsYou: 0 }, "thread")).toBe("1 thread");
+  expect(nests.get("main")!.nodes.map((node) => node.row.threadId)).toEqual(["asks", "worker", "lead", "weekly_runner", "soon", "old_done"]);
+  expect(other).toBeNull();
+});
+
+it("folds only done workers: not running and no next run; a scheduled worker between runs stays in the list", () => {
+  const node = (threadId: string, status: WorkerRow["status"], schedule: WorkerRow["schedule"] = null) => ({ row: { threadId, status, schedule }, children: [] });
+  const level = foldLevel([node("runner", "done", { label: "daily 1 PM", nextRunAt: 10 }), node("a", "done"), node("b", "failed"), node("paused", "done", null), node("lead", "running")]);
+  expect([level.shown.map((each) => each.row.threadId), level.done.map((each) => each.row.threadId), level.doneCount]).toEqual([["runner", "lead"], ["a", "b", "paused"], 3]);
+  // A schedule with no known next run doesn't keep a worker out of "N done".
+  expect(foldLevel([node("x", "done", { label: "weekly", nextRunAt: null }), node("y", "done")]).doneCount).toBe(2);
+});
+
+it("says a scheduled worker's next run for its hover", () => {
+  const now = new Date(2026, 10, 30, 10, 0).getTime();
+  expect(nextRunText(new Date(2026, 10, 30, 13, 0).getTime(), now)).toBe("Next run today 1:00 PM");
+  expect(nextRunText(new Date(2026, 11, 1, 9, 0).getTime(), now)).toBe("Next run tomorrow 9:00 AM");
+  expect(nextRunText(new Date(2026, 11, 3, 9, 30).getTime(), now)).toBe("Next run Thu 9:30 AM");
+  expect(nextRunText(now + 20 * DAY, now)).toMatch(/^Next run Dec 20, 10:00 AM$/);
+  expect(nextRunText(null, now)).toBe("Next run not known yet");
 });

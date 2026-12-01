@@ -44,7 +44,7 @@ function studioDb(): Database.Database {
 
 const bb = (entry: Partial<BbEntry> & Pick<BbEntry, "id" | "name">): BbEntry => ({
   projectId: "proj_personal", enabled: false, cron: "0 9 * * *", runAt: null, nextRunAt: null, lastRunAt: IMPORTED - 24 * HOUR,
-  lastRunStatus: "succeeded", threadIds: [], createdAt: IMPORTED - 40 * 24 * HOUR, instruction: null, ...entry,
+  lastRunStatus: "succeeded", threadIds: [], targetThreadId: null, createdAt: IMPORTED - 40 * 24 * HOUR, instruction: null, ...entry,
 });
 
 // bb's automations as the installed app has them, after the import disabled every one.
@@ -138,8 +138,8 @@ describe("reading the sources", () => {
     insert.run("auto_g5s30nar9sm", "proj_99zf7vncus", null, "Daily rail digest", "once", JSON.stringify({ triggerType: "once", runAt: 1_893_488_400_000 }), "agent", JSON.stringify({ mode: "script", scriptFile: "script.sh" }), "agent", "thr_demo000019", null, null, 2);
     file.close();
     expect(bbFromFile(path)).toEqual([
-      { id: "auto_8dc_eupcyd4", projectId: "proj_personal", name: "Chief of Staff · Daily check-in", enabled: false, cron: "0 13 * * *", runAt: null, nextRunAt: null, lastRunAt: 5, lastRunStatus: "succeeded", threadIds: ["thr_demo000022"], createdAt: 1, instruction: "Check in." },
-      { id: "auto_g5s30nar9sm", projectId: "proj_99zf7vncus", name: "Daily rail digest", enabled: false, cron: null, runAt: 1_893_488_400_000, nextRunAt: null, lastRunAt: null, lastRunStatus: null, threadIds: ["thr_demo000019"], createdAt: 2, instruction: null },
+      { id: "auto_8dc_eupcyd4", projectId: "proj_personal", name: "Chief of Staff · Daily check-in", enabled: false, cron: "0 13 * * *", runAt: null, nextRunAt: null, lastRunAt: 5, lastRunStatus: "succeeded", threadIds: ["thr_demo000022"], targetThreadId: "thr_demo000022", createdAt: 1, instruction: "Check in." },
+      { id: "auto_g5s30nar9sm", projectId: "proj_99zf7vncus", name: "Daily rail digest", enabled: false, cron: null, runAt: 1_893_488_400_000, nextRunAt: null, lastRunAt: null, lastRunStatus: null, threadIds: ["thr_demo000019"], targetThreadId: null, createdAt: 2, instruction: null },
     ]);
     expect(bbFromFile(join(tempDir(), "missing.db"))).toEqual([]);
   });
@@ -151,8 +151,8 @@ describe("reading the sources", () => {
       { automation: { code: "unreadable" }, project: { id: "p", name: "P" } },
     ] };
     expect(bbFromOverview(overview)).toEqual([
-      { id: "auto_1", projectId: "proj_a", name: "Watch PR", enabled: true, cron: "0 */2 * * *", runAt: null, nextRunAt: 9, lastRunAt: 8, lastRunStatus: "failed", threadIds: ["thr_t", "thr_c"], createdAt: 7, instruction: "Watch" },
-      { id: "auto_2", projectId: "proj_a", name: "Broken", enabled: false, cron: null, runAt: null, nextRunAt: null, lastRunAt: null, lastRunStatus: null, threadIds: [], createdAt: null, instruction: null },
+      { id: "auto_1", projectId: "proj_a", name: "Watch PR", enabled: true, cron: "0 */2 * * *", runAt: null, nextRunAt: 9, lastRunAt: 8, lastRunStatus: "failed", threadIds: ["thr_t", "thr_c"], targetThreadId: "thr_t", createdAt: 7, instruction: "Watch" },
+      { id: "auto_2", projectId: "proj_a", name: "Broken", enabled: false, cron: null, runAt: null, nextRunAt: null, lastRunAt: null, lastRunStatus: null, threadIds: [], targetThreadId: null, createdAt: null, instruction: null },
     ]);
     expect(bbFromOverview(null)).toEqual([]);
   });
