@@ -234,6 +234,60 @@ describe("registerUsageSource", () => {
     });
   });
 
+  it("recognizes statusCode 404 on hosts.get and logs collection warnings", async () => {
+    const warn = vi.fn();
+    let registered: Handlers | null = null;
+    const bb = {
+      log: { warn },
+      sdk: {
+        hosts: {
+          list: vi.fn(async () => [{ id: "host_1", name: "Workstation", status: "connected" }]),
+          get: vi.fn(async ({ hostId }: { hostId: string }) => {
+            if (hostId === "host_missing") {
+              throw Object.assign(new Error("Host not found"), { statusCode: 404 });
+            }
+            return { id: "host_1", name: "Workstation", status: "connected" };
+          }),
+        },
+        providers: {
+          list: vi.fn(async () => [
+            { id: "antigravity", pluginId: ANTIGRAVITY_PLUGIN_ID, displayName: "Google Antigravity" },
+          ]),
+        },
+        system: {
+          usageLimits: vi.fn(async () => {
+            throw new Error("socket hung up");
+          }),
+        },
+      },
+      rpc: {
+        register: vi.fn((_contract: unknown, handlers: Handlers) => {
+          registered = handlers;
+        }),
+      },
+    } as unknown as BbPluginApi;
+
+    registerUsageSource(bb);
+    const handlers = registered as unknown as Handlers;
+
+    await expect(
+      handlers[usageFetchMethod]({
+        resourceId: JSON.stringify(["host_missing", "antigravity"]),
+        refresh: false,
+      }),
+    ).rejects.toThrow("Usage resource no longer exists.");
+
+    const errored = await handlers[usageFetchMethod]({
+      resourceId: JSON.stringify(["host_1", "antigravity"]),
+      refresh: false,
+    });
+    expect(errored.usage).toMatchObject({
+      status: "error",
+      message: "Usage could not be collected from this machine.",
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("socket hung up"));
+  });
+
   it("still lists resources from healthy hosts when another host's providers.list rejects", async () => {
     const { handlers } = setup({
       hosts: [

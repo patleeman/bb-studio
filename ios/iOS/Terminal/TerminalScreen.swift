@@ -188,7 +188,13 @@ final class TerminalConnection: NSObject, ObservableObject, TerminalViewDelegate
     private func write(_ value: JSONValue) {
         guard let task, let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8)
         else { return }
-        task.send(.string(text)) { _ in }
+        task.send(.string(text)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.task === task else { return }
+                self.dropped(closeCode: task.closeCode)
+            }
+        }
     }
 
     func send(_ bytes: [UInt8]) {

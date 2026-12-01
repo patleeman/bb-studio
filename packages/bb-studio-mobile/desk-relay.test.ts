@@ -141,11 +141,11 @@ describe("hold phone notifications while at the desk", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
-  it("notify holds too and still counts the phone", async () => {
+  it("notify holds too and does not count held pushes as sent", async () => {
     const host = await relay();
     try {
       await host.beat("active");
-      expect(await host.harness.behavior.callRpc("notify", { title: "Alpha", body: "Done", kind: "turn-finished", threadId: "thr_a", projectId: "proj_demo" })).toEqual({ ok: true, sent: 1 });
+      expect(await host.harness.behavior.callRpc("notify", { title: "Alpha", body: "Done", kind: "turn-finished", threadId: "thr_a", projectId: "proj_demo" })).toEqual({ ok: true, sent: 0 });
       expect(host.sent).toEqual([]);
     } finally { await host.harness.lifecycle.dispose(); }
   });

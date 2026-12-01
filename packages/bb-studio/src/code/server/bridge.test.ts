@@ -266,6 +266,78 @@ describe("heartbeat dead-stream cleanup", () => {
       await bridges.close("ws_dead");
     }
   });
+
+  it("cleans up dead streams when send, notify, broadcast, or request throws on write", async () => {
+    const connectAndBreak = async (bridges: Bridges, wsId: string, winId = "w1") => {
+      const socket = await bridges.open(wsId, dir);
+      const clientReq = request({ socketPath: socket, path: `/events?window=${winId}`, headers: auth(socket) });
+      clientReq.on("error", () => {});
+      await new Promise<void>((resolve) => {
+        clientReq.once("response", (res) => { res.once("data", () => resolve()); });
+        clientReq.end();
+      });
+      const bridge = (bridges as unknown as { bridges: Map<string, { windows: Map<string, { stream: { write(): void } | null }>; waiting: Map<string, unknown> }> }).bridges.get(wsId)!;
+      bridge.windows.get(winId)!.stream!.write = () => { throw new Error("write EPIPE"); };
+      return { clientReq, bridge };
+    };
+
+    const bridges = new Bridges();
+    const { clientReq: r1 } = await connectAndBreak(bridges, "ws_send");
+    try {
+      expect(bridges.send("ws_send", { type: "comments" })).toBe(false);
+      expect(bridges.connected("ws_send")).toBe(false);
+    } finally { r1.destroy(); await bridges.close("ws_send"); }
+
+    const { clientReq: r2 } = await connectAndBreak(bridges, "ws_notify");
+    try {
+      expect(bridges.notify("ws_notify", { type: "comments" })).toBe(false);
+      expect(bridges.connected("ws_notify")).toBe(false);
+    } finally { r2.destroy(); await bridges.close("ws_notify"); }
+
+    const { clientReq: r3 } = await connectAndBreak(bridges, "ws_bcast");
+    try {
+      expect(bridges.broadcast("ws_bcast", { type: "comments" })).toBe(0);
+      expect(bridges.connected("ws_bcast")).toBe(false);
+    } finally { r3.destroy(); await bridges.close("ws_bcast"); }
+
+    const { clientReq: r4, bridge: b4 } = await connectAndBreak(bridges, "ws_req");
+    try {
+      const result = await bridges.request("ws_req", { type: "show", path: "a.ts", startLine: 1, endLine: 1 }, 5_000);
+      expect(result).toEqual({ ok: false, detail: "The editor closed before answering the request; a partial edit may remain." });
+      expect(b4.waiting.size).toBe(0);
+      expect(bridges.connected("ws_req")).toBe(false);
+    } finally { r4.destroy(); await bridges.close("ws_req"); }
+  });
+
+  it("destroys the previous stream when the same windowId reconnects, and close() does not hang on open streams", async () => {
+    const bridges = new Bridges();
+    const socket = await bridges.open("ws_reconn", dir);
+    const first = request({ socketPath: socket, path: "/events?window=same", headers: auth(socket) });
+    first.on("error", () => {});
+    const second = request({ socketPath: socket, path: "/events?window=same", headers: auth(socket) });
+    second.on("error", () => {});
+    try {
+      await new Promise<void>((resolve) => {
+        first.once("response", (res) => { res.once("data", () => resolve()); });
+        first.end();
+      });
+      const bridge = (bridges as unknown as { bridges: Map<string, { windows: Map<string, { stream: { destroyed: boolean } | null }> }> }).bridges.get("ws_reconn")!;
+      const firstStream = bridge.windows.get("same")!.stream!;
+      await new Promise<void>((resolve) => {
+        second.once("response", (res) => { res.once("data", () => resolve()); });
+        second.end();
+      });
+      expect(firstStream.destroyed).toBe(true);
+      expect(bridges.connected("ws_reconn")).toBe(true);
+      // close() must destroy open keep-alive streams and resolve promptly without waiting for clients.
+      await bridges.close("ws_reconn");
+      expect(bridges.connected("ws_reconn")).toBe(false);
+    } finally {
+      first.destroy();
+      second.destroy();
+      await bridges.close("ws_reconn");
+    }
+  });
 });
 
 it.each(["{broken", "{}", "[null]"])("preserves an unreadable extension registry: %s", async (text) => {

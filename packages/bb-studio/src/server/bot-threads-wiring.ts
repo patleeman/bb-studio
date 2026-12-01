@@ -1,0 +1,351 @@
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import type { registerArtifacts } from "../artifacts/server";
+import { versionType as artifactVersionType } from "../artifacts/server/store";
+import type { Automations } from "../automations";
+import type { Bots } from "../bot";
+import type { BotCacheWarmer } from "../bot-cache";
+import { registerBotFinish } from "../bot-finish";
+import type { BotMaintenance } from "../bot-maintenance";
+import type { BotOwnedThreads } from "../bot-owned";
+import { BotPageState } from "../bot-page-state";
+import type { SideThreads } from "../bot-side-threads";
+import type { BotChange, BotSignal } from "../bot-signal";
+import { recordingFiles, registerBotThreads } from "../bot-threads-server";
+import { registerBotTrash, TRASH_PURGE_EVERY_MS } from "../bot-trash";
+import { registerContinueNew } from "../continue-new";
+import type { ModelSelection } from "../decisions/contract";
+import { errorText } from "../hub";
+import type { ItemIndex } from "../item-index";
+import { builtinOn, type KindSettingsStore } from "../kinds";
+import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
+import { askModel } from "../kit/decisions";
+import { registerLiveActivity } from "../live-activity";
+import { readMirroredSince, readMirrorLive } from "../mirror-live";
+import { registerOnboarding } from "../onboarding-register";
+import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
+import { moveProviderContract } from "../provider-move/contract";
+import { MoveHandoffs } from "../provider-move/handoff";
+import { quietByDefault } from "../push-levels";
+import type { Runners } from "../runners";
+import type { StudioServices } from "../services";
+import { STUDIO_KEY_SETTINGS } from "../settings/keys";
+import type { SkillLearning } from "../skill-learning";
+import type { StarStore } from "../stars";
+import type { registerTalk } from "../talk/server";
+import { ThreadSeeds } from "../thread-seeds";
+import type { ToolGateway } from "../tool-gateway/server/register";
+import type { TriggerEngine } from "../triggers/engine";
+import type { EngineScheduler } from "../triggers/scheduler";
+import { studioThreadSchedules, WorkerSchedules } from "../worker-schedules";
+import type { registerWorkbenchAgent } from "../workbench-agent/server";
+
+export interface BotThreadsDeps {
+  bb: BbPluginApi;
+  db: ReturnType<BbPluginApi["storage"]["database"]>;
+  bots: Bots;
+  botSignal: BotSignal;
+  projectLeads: ProjectLeads;
+  runners: Runners;
+  sideThreads: SideThreads;
+  ownedThreads: BotOwnedThreads;
+  learning: SkillLearning;
+  scheduler: EngineScheduler;
+  settings: { get: () => Promise<Record<string, unknown>> };
+  toolGateway: ToolGateway | null;
+  threadWorkspace: ReturnType<typeof registerWorkbenchAgent>;
+  itemIndex: ItemIndex;
+  kindSettings: KindSettingsStore;
+  recordings: Awaited<ReturnType<typeof registerTalk>>;
+  services: StudioServices;
+  stars: StarStore;
+  artifacts: ReturnType<typeof registerArtifacts>;
+  isDisposed: () => boolean;
+  getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
+}
+
+/**
+ * Wires Bot conversation/worker tracking (`registerBotThreads`), Main healing
+ * listeners, scheduler rescue hooks, thread seeds, provider-move handoffs, and
+ * worker schedule tracking.
+ */
+export function setupBotThreads({
+  bb,
+  db,
+  bots,
+  botSignal,
+  projectLeads,
+  runners,
+  sideThreads,
+  ownedThreads,
+  learning,
+  scheduler,
+  settings,
+  toolGateway,
+  threadWorkspace,
+  itemIndex,
+  kindSettings,
+  recordings,
+  services,
+  stars,
+  artifacts,
+  isDisposed,
+  getActing,
+}: BotThreadsDeps) {
+  // One Bot, many conversations (src/bot-threads.ts): every thread's Bot and
+  // kind, filled once from what exists, kept current from BB's events, and
+  // Studio's own facts (chats, side threads, runners, leads) applied again
+  // every two minutes.
+  type ForkPoint = (threadId: string) => Promise<{ sourceThreadId: string; sourceTurnId: string | null } | null>;
+  const forkPointHook = (): ForkPoint | null => {
+    const hooks = (bb as { experimental_hooks?: object }).experimental_hooks;
+    const lookup = hooks ? Object.entries(hooks).find(([key]) => key === "experimental_threadForkPoint")?.[1] : undefined;
+    return typeof lookup === "function" ? (threadId) => (lookup as ForkPoint).call(hooks, threadId) : null;
+  };
+  let botThreadsSignal: ReturnType<typeof setTimeout> | null = null;
+  bb.onDispose(() => { if (botThreadsSignal) clearTimeout(botThreadsSignal); });
+  const botThreadsChanged = (changes: readonly BotChange[]) => {
+    // Work that finishes after a reload changes nothing on screen: the new instance publishes.
+    if (isDisposed()) return;
+    botThreadsSignal ??= setTimeout(() => { botThreadsSignal = null; bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }); }, 250);
+    botSignal.add(changes);
+  };
+  // A Bot's Main deleted or archived (from anywhere: BB's menu, the CLI, a tool): a new Main
+  // takes over, and its heartbeat, check-ins and runner reports go there. At startup too, and
+  // when a due run finds its Main gone (the scheduler asks before it turns the run off).
+  const restoreMainFailed = (error: unknown) => bb.log.warn(`Couldn't start a new Main: ${errorText(error)}`);
+  const mainGone = ({ thread }: { thread: { id: string } }) => {
+    const bot = bots.list().find((each) => each.threadId === thread.id);
+    if (bot) void bots.heal(bot.id, thread.id, (message) => bb.log.warn(message)).catch(restoreMainFailed);
+  };
+  bb.events.on("thread.deleted", mainGone);
+  bb.events.on("thread.archived", mainGone);
+  // A run's thread is gone: a Bot's Main gets a new Main, a runner a new thread (src/runners.ts rescue).
+  scheduler.onThreadGone(async (threadId) => (await bots.rescueMain(threadId)) ?? (await runners.rescue(threadId).catch(() => null)) ?? (await projectLeads.leadGone(threadId).catch(() => null)));
+  // A run's thread with no model falls back on its Bot's default model (src/thread-model.ts).
+  scheduler.preferModel((threadId) => { const bot = bots.forThread(threadId); return bot ? bots.defaultModel(bot.id) : bots.defaultModel(); });
+  const threadSeeds = new ThreadSeeds(db);
+  // Secret values scrubbed from what Studio sends or keeps (strands, the move handoff's transcript).
+  const knownSecrets = async () => {
+    const values = await settings.get().catch(() => ({} as Record<string, unknown>));
+    const keys = Object.keys(STUDIO_KEY_SETTINGS).map((key) => values[key]).filter((value): value is string => typeof value === "string");
+    return [...keys, ...(toolGateway?.secretValues() ?? [])];
+  };
+  // A thread moved to another provider (src/provider-move/handoff.ts): its catch-up, prepared at move
+  // time by the move command and handed over on the first turn after it. The transcript goes in the
+  // thread's storage folder when it's on this machine, else in Studio's own folder.
+  const moveHandoffs = new MoveHandoffs({
+    listEvents: async ({ threadId, afterSeq, limit, types }) => await bb.sdk.threads.events.list({ threadId, afterSeq: String(afterSeq), order: "asc", limit: String(limit), types: [...types] as unknown as NonNullable<Parameters<typeof bb.sdk.threads.events.list>[0]["types"]> }) as { seq?: number; type?: string; createdAt?: number; data?: unknown }[],
+    dirFor: async (threadId) => {
+      const location = await bb.sdk.threads.storageLocation({ threadId }).catch(() => null);
+      const root = location?.storageRootPath;
+      return root && existsSync(root) ? join(root, "studio-move", threadId) : join(dirname(db.name), "move-provider", threadId);
+    },
+    secrets: knownSecrets,
+    kv: bb.storage.kv,
+    log: (message) => bb.log.warn(message),
+  });
+  bb.rpc.register(moveProviderContract, {
+    "moveProvider.prepare": ({ threadId, from, to, historyTokens }) => moveHandoffs.prepare(threadId, { from, to, historyTokens }),
+  });
+  const pushRpc = (call: Parameters<typeof bb.sdk.plugins.callRpc>[0]) => bb.sdk.plugins.callRpc(call);
+  // The schedules that wake threads (src/worker-schedules.ts): Studio's read on each view, bb's
+  // refreshed in the background. A change in bb's tells every Bot's sidebar.
+  const workerSchedules = new WorkerSchedules({
+    studio: () => studioThreadSchedules(db, scheduler.nextRuns()),
+    bbOverview: () => bb.sdk.plugins.callRpc({ pluginId: "automations", method: "automations_overview", input: null as never, outputSchema: z.unknown() }),
+    changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["workers"] as const }))),
+  });
+  void workerSchedules.refresh();
+  const botThreads = registerBotThreads(bb, db, {
+    workerSchedules: () => workerSchedules.current(),
+    tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
+    bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state })),
+    signals: () => ({
+      bots: bots.list().map((bot) => ({ id: bot.id, threadId: bot.threadId, chain: bots.chain(bot.id) })),
+      sideThread: (threadId) => sideThreads.forThread(threadId),
+      runnerBot: (threadId) => runners.forThread(threadId)?.bot_id ?? null,
+      leadThreads: new Set(projectLeads.list().flatMap((lead) => (lead.projectId !== PERSONAL_PROJECT_ID && lead.leadThreadId ? [lead.leadThreadId] : []))),
+      internal: learning.reviewThreads(),
+      managedBot: (threadId) => ownedThreads.ownerOf(threadId),
+    }),
+    items: () => [...itemIndex.list({ limit: 2000 }), ...(builtinOn(kindSettings.current, "talk") ? recordingFiles(recordings.store.list({ limit: 500 })) : [])],
+    originThreads: () => services.originThreads(),
+    creatorThreads: () => services.creatorThreads(),
+    starred: () => new Set(stars.map().keys()),
+    fileFormats: () => new Map(artifacts.store.list().map((artifact) => [`artifacts:${artifact.id}`, artifactVersionType(artifact.version)] as const)),
+    botItems: () => new Map(bots.list().flatMap((bot) => (bot.memoryPageId ? [[`pages:${bot.memoryPageId}`, bot.id] as const] : []))),
+    // Many events in a row reload open views once.
+    changed: botThreadsChanged,
+    // A Bot's new lead, runner or agent thread pushes only questions and errors (src/push-levels.ts).
+    becameWorker: (threadId) => void quietByDefault(pushRpc, [threadId]).catch(() => null),
+    log: (message) => bb.log.warn(message),
+    actingBot: async (threadId) => (await getActing()(threadId))?.botId ?? null,
+    // Where BB forked a thread: the fork's `experimental_threadForkPoint`, read by name as src/kit/quiet-turns.ts reads its hooks.
+    ...(typeof forkPointHook() === "function" ? { forkPoint: (threadId: string) => forkPointHook()!(threadId) } : {}),
+    // What bb is doing with the threads BB Studio mirrors: their copies here always look idle (src/mirror-live.ts).
+    mirrorLive: (threadIds) => readMirrorLive(bb.server.experimental_dataDir, threadIds),
+    mirrored: (since) => readMirroredSince(bb.server.experimental_dataDir, since),
+    sideThreads,
+    seeds: threadSeeds,
+    defaultModel: (botId) => bots.defaultModel(botId),
+  });
+
+  return {
+    botThreads,
+    botThreadsChanged,
+    restoreMainFailed,
+    threadSeeds,
+    knownSecrets,
+    moveHandoffs,
+    pushRpc,
+  };
+}
+
+export interface BotThreadExtrasDeps {
+  bb: BbPluginApi;
+  db: ReturnType<BbPluginApi["storage"]["database"]>;
+  bots: Bots;
+  botThreads: ReturnType<typeof registerBotThreads>;
+  botThreadsChanged: (changes: readonly BotChange[]) => void;
+  threadSeeds: ThreadSeeds;
+  moveHandoffs: MoveHandoffs;
+  projectLeads: ProjectLeads;
+  runners: Runners;
+  automations: Automations;
+  maintenance: BotMaintenance;
+  learning: SkillLearning;
+  warmer: BotCacheWarmer;
+  triggers: TriggerEngine;
+  hostEvents: { listening: boolean };
+  isDisposed: () => boolean;
+  getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
+}
+
+/**
+ * Wires conversation continuation, onboarding, live activity, bot finish/trash,
+ * page state helpers, skill-learning thread listeners, periodic automations
+ * ticks, and project lead repair.
+ */
+export function setupBotThreadExtras({
+  bb,
+  db,
+  bots,
+  botThreads,
+  botThreadsChanged,
+  threadSeeds,
+  moveHandoffs,
+  projectLeads,
+  runners,
+  automations,
+  maintenance,
+  learning,
+  warmer,
+  triggers,
+  hostEvents,
+  isDisposed,
+  getActing,
+}: BotThreadExtrasDeps) {
+  registerContinueNew(bb, {
+    conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain, title: rec.title } : null; },
+    thread: async (threadId) => await bb.sdk.threads.get({ threadId }).catch(() => null) as { projectId?: string | null; environmentId?: string | null; providerId?: string | null; model?: string | null } | null,
+    timeline: async (threadId) => ((await bb.sdk.threads.timeline({ threadId, segmentLimit: 40 } as never)) as unknown as { rows?: { kind?: string; role?: string; messageSeq?: number; initiator?: string }[] }).rows ?? [],
+    defaultModel: (botId) => bots.defaultModel(botId),
+    spawn: async (request) => await bb.sdk.threads.spawn(request as never) as { id: string; projectId?: string | null },
+    recordConversation: (threadId, botId) => { botThreads.store.recordConversation(threadId, botId); },
+    focus: (botId) => botThreads.store.setFocus(botId),
+    changed: (threadId) => botThreads.threadChanged(threadId),
+  });
+  const onboarding = registerOnboarding(bb, { db, bots, errorText });
+  // Awareness (src/live-activity.ts): what each conversation and worker is
+  // doing now, the per-turn digest of the others, and bot_activity_lookup.
+  const liveActivity = registerLiveActivity(bb, db, {
+    threads: botThreads.store,
+    actingBot: async (threadId) => (await getActing()(threadId))?.botId ?? null,
+    log: (message) => bb.log.warn(message),
+    seeds: threadSeeds,
+    moves: moveHandoffs,
+  });
+  // Finishing a conversation (src/bot-finish.ts): its summary to memory, Main gets the card, then archived.
+  const botFinish = registerBotFinish(bb, {
+    db,
+    threads: botThreads.store,
+    mainOf: (botId) => bots.stored(botId)?.threadId ?? null,
+    isBotThread: (threadId) => bots.list().some((bot) => bots.chain(bot.id).includes(threadId)),
+    changed: botThreadsChanged,
+    log: (message) => bb.log.warn(message),
+    reviewArchived: (botId, threadId) => { learning.archived(botId, threadId); },
+    providerReady: async (providerId) => {
+      const { primaryHostId } = await bb.sdk.system.config();
+      const state = (await bb.sdk.system.providerStates(primaryHostId ? { hostId: primaryHostId } : undefined)).providers.find((each) => each.providerId === providerId);
+      return !state || state.status === "ready";
+    },
+    summarize: async ({ threadId, prompt }) => {
+      const pick = await bots.signedInModel() as { providerId?: string; model?: string; reasoningLevel?: string };
+      const { primaryHostId } = await bb.sdk.system.config();
+      if (!pick.providerId || !primaryHostId) return null;
+      const modelSelection = pick.model ? { providerId: pick.providerId, model: pick.model, reasoningLevel: (pick.reasoningLevel ?? null) as ModelSelection["reasoningLevel"] } : undefined;
+      const result = await askModel(bb, { caller: "finish", requestId: threadId, hostId: primaryHostId, providerId: pick.providerId, prompt, ...(modelSelection ? { modelSelection } : {}) }, AbortSignal.timeout(120_000));
+      return result.text;
+    },
+  });
+  const botThreadsStart = setTimeout(() => void botThreads.start().then(() => liveActivity.start()).catch((error) => bb.log.warn(`Conversations and workers start: ${errorText(error)}`)), 5_000);
+  bb.onDispose(() => clearTimeout(botThreadsStart));
+  triggers.every("bot-threads", 2 * 60_000, () => botThreads.reconcile());
+  triggers.every("mirror-catch-up", 60_000, () => void botThreads.catchUp().catch((error) => { if (!isDisposed()) bb.log.warn(`Mirrored threads catch-up: ${errorText(error)}`); }));
+  triggers.every("bot-finish", 60_000, () => botFinish.finish.sweep());
+  // Recently deleted (src/bot-trash.ts): deletes from the phone, the desktop and the CLI, kept 30 days, then deleted in BB.
+  const botTrash = registerBotTrash(bb, {
+    db,
+    threads: botThreads.store,
+    botOrCurrent: (botId) => botThreads.botOrCurrent(botId),
+    isBotThread: (threadId) => bots.list().some((bot) => bots.chain(bot.id).includes(threadId)),
+    isFinishing: (threadId) => botFinish.finish.state(threadId) === "finishing",
+    changed: botThreadsChanged,
+    log: (message) => bb.log.warn(message),
+  });
+  triggers.every("bot-trash", TRASH_PURGE_EVERY_MS, () => botTrash.trash.purge());
+  /** A Studio bot's id for its learning settings (the primary without one). */
+  const pageState = new BotPageState(db);
+  const pageBotId = (botId?: string) => { const bot = bots.stored(botId); if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first."); return bot.id; };
+  const pageStateView = (botId: string) => ({ groupNames: pageState.groupNames(botId), dismissed: pageState.dismissed(botId) });
+  const learnerId = (botId?: string) => { const bot = bots.stored(botId); if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first."); bots.requireStudio(bot.id, "skill learning"); return bot.id; };
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => void learning.idle(thread, lastAssistantText).catch((error) => bb.log.warn(`Skill learning: ${errorText(error)}`)));
+  // A cache-warming ping isn't a new turn by the user: it leaves a running review alone.
+  bb.events.on("thread.active", ({ thread }) => { if (!warmer.pinging(thread.id)) void learning.active(thread.id).catch(() => {}); });
+  bb.events.on("thread.failed", ({ thread, error }) => void learning.failed(thread.id, error).catch(() => {}));
+  // Watchers' findings and end dates, once a minute; Maintenance and stuck reviews too.
+  void runners.checkMachines().catch((error) => bb.log.warn(`Runner machines: ${errorText(error)}`));
+  void runners.retryCleanup().catch((error) => { if (!isDisposed()) bb.log.warn(`Runner cleanup: ${errorText(error)}`); });
+  triggers.every("automations", 60_000, () => {
+    if (!hostEvents.listening) void runners.checkMachines().catch((error) => bb.log.warn(`Runner machines: ${errorText(error)}`));
+    void runners.retryCleanup().catch((error) => { if (!isDisposed()) bb.log.warn(`Runner cleanup: ${errorText(error)}`); });
+    void automations.tick().catch((error) => bb.log.warn(`Automations tick failed: ${errorText(error)}`));
+    void maintenance.tick().catch((error) => bb.log.warn(`Maintenance tick failed: ${errorText(error)}`));
+    void learning.tick().catch((error) => bb.log.warn(`Skill learning tick failed: ${errorText(error)}`));
+  });
+  // Moves Spaces' leads to projects, retires old heartbeat automations and turns
+  // migrated heartbeats back on; whatever fails is retried next startup.
+  // It waits for the move to Studio's scheduler (below), which reads the same rows.
+  const leadsReady = () => projectLeads.finishMoves()
+    .then(() => projectLeads.runs.repair((key) => bots.threadForRunKey(key) ?? projectLeads.storedLead(key)))
+    // An enabled check-in picks up the current prompt (botHeartbeat), same schedule.
+    .then(async () => {
+      const run = projectLeads.runs.get(PERSONAL_PROJECT_ID);
+      if (run?.enabled && bots.stored()) await projectLeads.setRun(PERSONAL_PROJECT_ID, run);
+    })
+    .catch((error) => console.warn("[studio] heartbeat repair failed; retrying next startup", error));
+
+  return {
+    onboarding,
+    botFinish,
+    botTrash,
+    pageState,
+    pageBotId,
+    pageStateView,
+    learnerId,
+    leadsReady,
+  };
+}

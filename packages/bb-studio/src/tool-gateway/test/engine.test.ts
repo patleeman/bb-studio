@@ -280,3 +280,37 @@ describe("the CLI", () => {
     expect((await h.gateway.cli(["approve", "one"], {})).exitCode).toBe(2);
   });
 });
+
+describe("validator cache eviction and cap", () => {
+  it("evicts per-server entries on resetServer and caps cache size at 500", async () => {
+    const { ToolGatewayEngine } = await import("../server/engine");
+    const engine = new ToolGatewayEngine({
+      server: () => null,
+      secrets: () => ({ env: {}, headers: {} }),
+      blocked: () => null,
+      serverDir: () => "/tmp",
+      baseEnv: {},
+      redact: (s) => s,
+      log: () => {},
+      setStatus: () => {},
+      changed: () => {},
+    });
+    try {
+      engine.checkArgs("srv_a", { name: "t1", inputSchema: { type: "object", properties: { x: { type: "string" } } } }, { x: "ok" });
+      engine.checkArgs("srv_b", { name: "t1", inputSchema: { type: "object", properties: { x: { type: "string" } } } }, { x: "ok" });
+      const internal = engine as unknown as { validatorCache: Map<string, unknown>; loggedSchemaFallback: Set<string> };
+      expect(internal.validatorCache.size).toBe(2);
+
+      await engine.resetServer("srv_a");
+      expect([...internal.validatorCache.keys()].every((key) => !key.startsWith("srv_a\u0000"))).toBe(true);
+      expect(internal.validatorCache.size).toBe(1);
+
+      for (let i = 0; i < 520; i++) {
+        engine.checkArgs("srv_cap", { name: `tool_${i}`, inputSchema: { type: "object", properties: { [`k_${i}`]: { type: "number" } } } }, { [`k_${i}`]: i });
+      }
+      expect(internal.validatorCache.size).toBeLessThanOrEqual(500);
+    } finally {
+      await engine.close();
+    }
+  });
+});

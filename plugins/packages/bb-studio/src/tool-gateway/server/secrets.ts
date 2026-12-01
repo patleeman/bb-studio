@@ -75,8 +75,8 @@ export class ToolGatewaySecrets {
     }
     if (this.key.length >= 32) return;
     if (this.key.length > 0) throw new Error("the key is too short");
-    this.key = randomBytes(32).toString("base64url");
-    await this.writeText(KEY_FILE, this.key);
+    const generated = randomBytes(32).toString("base64url");
+    await this.enqueueWrite(KEY_FILE, () => ({ text: generated, commit: () => { this.key = generated; } }));
   }
 
   /** null when the key couldn't be loaded: then nothing is approved, and nothing can be. */
@@ -104,21 +104,25 @@ export class ToolGatewaySecrets {
 
   set(serverId: string, values: SecretValues): Promise<void> {
     this.refuseIfBroken(SERVERS_FILE);
-    const empty = Object.keys(values.env).length === 0 && Object.keys(values.headers).length === 0;
-    const next = { ...this.servers };
-    if (empty) delete next[serverId];
-    else next[serverId] = { env: { ...values.env }, headers: { ...values.headers } };
-    this.servers = next;
-    return this.write(SERVERS_FILE, next);
+    const env = { ...values.env };
+    const headers = { ...values.headers };
+    const empty = Object.keys(env).length === 0 && Object.keys(headers).length === 0;
+    return this.enqueueWrite(SERVERS_FILE, () => {
+      const next = { ...this.servers };
+      if (empty) delete next[serverId];
+      else next[serverId] = { env, headers };
+      return { text: JSON.stringify(next), commit: () => { this.servers = next; } };
+    });
   }
 
   async delete(serverId: string): Promise<void> {
     await this.set(serverId, EMPTY_SECRETS);
     if (this.oauth[serverId]) {
-      const next = { ...this.oauth };
-      delete next[serverId];
-      this.oauth = next;
-      await this.write(OAUTH_FILE, next);
+      await this.enqueueWrite(OAUTH_FILE, () => {
+        const next = { ...this.oauth };
+        delete next[serverId];
+        return { text: JSON.stringify(next), commit: () => { this.oauth = next; } };
+      });
     }
   }
 
@@ -141,8 +145,8 @@ export class ToolGatewaySecrets {
       load: async () => JSON.parse(JSON.stringify(this.oauth)) as Record<string, OAuthCredentialRecord>,
       save: async (value) => {
         this.refuseIfBroken(OAUTH_FILE);
-        this.oauth = JSON.parse(JSON.stringify(value)) as Record<string, OAuthCredentialRecord>;
-        await this.write(OAUTH_FILE, this.oauth);
+        const next = JSON.parse(JSON.stringify(value)) as Record<string, OAuthCredentialRecord>;
+        await this.enqueueWrite(OAUTH_FILE, () => ({ text: JSON.stringify(next), commit: () => { this.oauth = next; } }));
       },
     };
   }
@@ -151,12 +155,9 @@ export class ToolGatewaySecrets {
     return Boolean(this.oauth[serverId]?.tokens?.access_token);
   }
 
-  private write(file: string, value: unknown): Promise<void> {
-    return this.writeText(file, JSON.stringify(value));
-  }
-
-  private writeText(file: string, text: string): Promise<void> {
+  private enqueueWrite(file: string, prepare: () => { text: string; commit: () => void }): Promise<void> {
     const run = this.queue.then(async () => {
+      const { text, commit } = prepare();
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
       // mkdir doesn't tighten a folder that is already there.
       await chmod(this.dir, 0o700);
@@ -169,6 +170,7 @@ export class ToolGatewaySecrets {
         await rm(temp, { force: true });
         throw error;
       }
+      commit();
     });
     this.queue = run.catch(() => undefined);
     return run;

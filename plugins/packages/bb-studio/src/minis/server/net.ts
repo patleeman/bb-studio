@@ -154,8 +154,16 @@ export class RateLimit {
 
   take(key: string, what: string) {
     const at = this.now();
+    for (const [existingKey, times] of this.hits) {
+      if (existingKey === key) continue;
+      if (times.length === 0 || times.every((time) => at - time >= 60_000)) this.hits.delete(existingKey);
+    }
     const recent = (this.hits.get(key) ?? []).filter((time) => at - time < 60_000);
-    if (recent.length >= this.perMinute) throw new Error(`Too many ${what}: at most ${this.perMinute} a minute.`);
+    if (recent.length >= this.perMinute) {
+      if (recent.length) this.hits.set(key, recent);
+      else this.hits.delete(key);
+      throw new Error(`Too many ${what}: at most ${this.perMinute} a minute.`);
+    }
     recent.push(at);
     this.hits.set(key, recent);
   }

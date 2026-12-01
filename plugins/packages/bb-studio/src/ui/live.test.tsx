@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, expectTypeOf, it, vi } from "vitest";
-import { useCall, useLive } from "./live";
+import { peekLive, useCall, useLive } from "./live";
 
 const rpc = vi.hoisted(() => ({ call: vi.fn() }));
 const realtime = vi.hoisted(() => ({ listeners: new Set<() => void>(), connection: "connected" }));
@@ -147,4 +147,27 @@ it("keeps one polling timer without recreating it as readers with the same pollM
     await act(async () => root.render(<Reader />));
     expect(setIntervalSpy).toHaveBeenCalledTimes(1);
   } finally { act(() => root.unmount()); setIntervalSpy.mockRestore(); vi.useRealTimers(); }
+});
+
+it("does not leak live entries or timers when a render aborts before commit", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  rpc.call.mockReset().mockResolvedValue({ botId: "never" });
+  class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+    state = { failed: false };
+    static getDerivedStateFromError() { return { failed: true }; }
+    render() { return this.state.failed ? null : this.props.children; }
+  }
+  function Aborted(): ReactNode {
+    useLive("bot_thread_owner", { threadId: "aborted-render" }, { pollMs: 1000 });
+    throw new Error("render aborted");
+  }
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Boundary><Aborted /></Boundary>));
+    expect(rpc.call).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(peekLive("bot_thread_owner", { threadId: "aborted-render" })).toBeNull();
+  } finally { act(() => root.unmount()); errorSpy.mockRestore(); vi.useRealTimers(); }
 });

@@ -262,6 +262,7 @@ export async function readAntigravityUsage(): Promise<ProviderUsageResult> {
     );
 
     if (lcaResponse.status === 401) {
+      await lcaResponse.body?.cancel().catch(() => {});
       return {
         supported: true,
         usage: {
@@ -272,9 +273,20 @@ export async function readAntigravityUsage(): Promise<ProviderUsageResult> {
       };
     }
 
-    const lcaBody = lcaResponse.ok
-      ? await lcaResponse.json().catch(() => ({}))
-      : {};
+    if (!lcaResponse.ok) {
+      await lcaResponse.body?.cancel().catch(() => {});
+      return {
+        supported: true,
+        usage: {
+          status: "error",
+          accountEmail: credentials.email,
+          planLabel: null,
+          message: `Antigravity loadCodeAssist request failed (HTTP ${lcaResponse.status}).`,
+        },
+      };
+    }
+
+    const lcaBody = await lcaResponse.json().catch(() => ({}));
     const parsedLca = loadCodeAssistSchema.safeParse(lcaBody);
     const project = parsedLca.success
       ? (parsedLca.data.cloudaicompanionProject ?? undefined)

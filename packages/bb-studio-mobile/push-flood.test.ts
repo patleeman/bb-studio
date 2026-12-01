@@ -270,7 +270,7 @@ describe("one push per conversation per window", () => {
     try {
       const base = { title: "Dot", projectId: "proj_personal", botId: "dot", conversationId: "thr_main" } as const;
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Morning card", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 1 });
-      await host.harness.behavior.callRpc("notify", { ...base, body: "A work card needs you", kind: "needs-you", threadId: "thr_main" });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "A work card needs you", kind: "needs-you", threadId: "thr_main" })).toEqual({ ok: true, sent: 0 });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Renew the key", kind: "turn-finished", threadId: "thr_main", category: "BB_LOOP", loopId: "loop_1", actions: ["done"] });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Runner stopped again", kind: "turn-finished", threadId: "thr_main", coalesceKey: "thread-resume:thr_r" });
       expect(host.requests.map((request) => request.body.aps)).toMatchObject([{ alert: { body: "Morning card" } }, { alert: { body: "Renew the key" } }, { alert: { body: "Runner stopped again" } }]);

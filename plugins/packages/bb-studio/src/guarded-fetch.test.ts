@@ -21,11 +21,19 @@ const ok: Transport = async () => new Response("ok");
 
 describe("isPrivateAddress", () => {
   it("refuses loopback, private, link-local, metadata and other non-public addresses", () => {
-    for (const address of ["127.0.0.1", "10.1.2.3", "192.168.0.1", "172.20.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::", "::1", "fd00::1", "fd00:ec2::254", "fe80::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "not-an-ip"]) {
+    for (const address of [
+      "127.0.0.1", "10.1.2.3", "192.168.0.1", "172.20.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+      "::", "::1", "0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "0::1",
+      "fd00::1", "fd00:ec2::254", "fe80::1", "fec0::1", "feff::1", "ff02::1",
+      "64:ff9b::127.0.0.1", "64:ff9b::1", "64:ff9b:1::1", "100::", "100::1",
+      "::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:127.0.0.1",
+      "not-an-ip",
+    ]) {
       expect(isPrivateAddress(address), address).toBe(true);
     }
     expect(isPrivateAddress("93.184.216.34")).toBe(false);
     expect(isPrivateAddress("2606:2800:220:1::")).toBe(false);
+    expect(isPrivateAddress("::ffff:93.184.216.34")).toBe(false);
   });
 });
 

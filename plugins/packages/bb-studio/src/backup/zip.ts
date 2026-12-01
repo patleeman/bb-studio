@@ -2,8 +2,9 @@
 // (docs/backup.md). Files stream from disk to disk, so a backup with hours of
 // audio never sits in memory. Plain ZIP (no ZIP64): one archive holds at most
 // 65,535 files and 4 GiB.
+import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { link, mkdir, open, readdir, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -55,7 +56,7 @@ export async function zipDirectory(dir: string, out: string, first?: string): Pr
   if (first && names.includes(first)) names.splice(names.indexOf(first), 1), names.unshift(first);
   if (names.length > MAX_ENTRIES) throw new Error(`A backup holds at most ${MAX_ENTRIES} files; this one has ${names.length}.`);
   await mkdir(dirname(out), { recursive: true });
-  const temp = `${out}.${process.pid}.${Date.now()}.partial`;
+  const temp = `${out}.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.partial`;
   const handle = await open(temp, "wx");
   let offset = 0;
   const write = async (bytes: Uint8Array) => {
@@ -129,8 +130,19 @@ export async function zipDirectory(dir: string, out: string, first?: string): Pr
     await write(end);
     await handle.sync();
     await handle.close();
-    if (await stat(out).catch(() => null)) throw new Error(`${out} already exists; a backup never overwrites another.`);
-    await rename(temp, out);
+    try {
+      await link(temp, out);
+      await rm(temp, { force: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") throw new Error(`${out} already exists; a backup never overwrites another.`);
+      if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS") {
+        if (await stat(out).catch(() => null)) throw new Error(`${out} already exists; a backup never overwrites another.`);
+        await rename(temp, out);
+      } else {
+        throw error;
+      }
+    }
     return { files: names.length, bytes: offset };
   } catch (error) {
     await handle.close().catch(() => {});
@@ -269,7 +281,7 @@ export async function extractEntries(file: string, entries: readonly ZipEntry[],
       if (!back || back.startsWith("..") || isAbsolute(back) || back.split(sep).includes("..")) throw new Error(`Refusing unsafe path in backup: ${entry.name}`);
       await mkdir(dirname(target), { recursive: true });
       const start = await dataStart(handle, entry);
-      const temp = `${target}.partial`;
+      const temp = `${target}.${randomBytes(6).toString("hex")}.partial`;
       let crc = 0;
       let size = 0;
       const check = new Transform({

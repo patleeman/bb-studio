@@ -294,12 +294,14 @@ export function registerMinis(
 
   const sessions = new Map<string, Map<string, Session>>();
   const pending = new Map<string, Pending>();
+  let disposed = false;
 
   function open(id: string): Map<string, Session> {
     const at = now();
-    const copies = sessions.get(id) ?? new Map<string, Session>();
+    const copies = sessions.get(id);
+    if (!copies) return new Map<string, Session>();
     for (const [clientId, session] of copies) if (at - session.seen > SESSION_TTL) copies.delete(clientId);
-    sessions.set(id, copies);
+    if (copies.size === 0) sessions.delete(id);
     return copies;
   }
 
@@ -338,10 +340,12 @@ export function registerMinis(
   }
 
   async function watch(id: string, since: number, waitSeconds: number) {
+    if (disposed || !db.open) return { events: [], lastSeq: since > 0 ? since : 0 };
     mustGet(id);
     const from = since > 0 ? since : store.lastSeq(id);
     const until = now() + Math.min(Math.max(waitSeconds, 0), MAX_WAIT_SECONDS) * 1000;
     for (;;) {
+      if (disposed || !db.open) return { events: [], lastSeq: from };
       const events = store.events(id, from);
       if (events.length || now() >= until) return { events, lastSeq: events.at(-1)?.seq ?? from };
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -403,6 +407,7 @@ export function registerMinis(
     "minis.live.open"({ id, clientId, actions: names }) {
       const copies = open(id);
       copies.set(clientId, { actions: names, seen: now(), touched: copies.get(clientId)?.touched ?? 0 });
+      sessions.set(id, copies);
       return { ok: true };
     },
     "minis.live.touch"({ id, clientId }) {
@@ -410,10 +415,15 @@ export function registerMinis(
       const session = copies.get(clientId) ?? { actions: [], seen: 0, touched: 0 };
       session.touched = session.seen = now();
       copies.set(clientId, session);
+      sessions.set(id, copies);
       return { ok: true };
     },
     "minis.live.close"({ id, clientId }) {
-      sessions.get(id)?.delete(clientId);
+      const copies = sessions.get(id);
+      if (copies) {
+        copies.delete(clientId);
+        if (copies.size === 0) sessions.delete(id);
+      }
       return { ok: true };
     },
     "minis.live.result"({ commandId, clientId, ok, value, error }) {
@@ -930,6 +940,7 @@ export function registerMinis(
     backup: createMiniBackup({ db, store, changed }),
     cli,
     dispose: () => {
+      disposed = true;
       pending.forEach((waiting) => waiting.resolve({ ok: false, error: "Studio stopped." }));
       changeBus.dispose();
     },

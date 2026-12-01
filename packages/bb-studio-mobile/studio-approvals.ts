@@ -22,6 +22,7 @@ export class StudioApprovals {
         const waiting = this.waiters.get(interactionId) ?? new Set<() => void>();
         const wake = () => { clearTimeout(timer); resolve(); };
         const timer = setTimeout(() => { waiting.delete(wake); if (!waiting.size) this.waiters.delete(interactionId); resolve(); }, this.waitMs);
+        timer.unref?.();
         waiting.add(wake);
         this.waiters.set(interactionId, waiting);
       });

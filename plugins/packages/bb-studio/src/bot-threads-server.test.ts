@@ -531,3 +531,30 @@ it("a listed fork doesn't bring a deleted conversation back into Archive", async
   expect(older.finished.map((each) => each.threadId)).not.toContain("gone");
   expect((await server.rpc.bot_summaries({})).summaries.map((each) => each.threadId)).not.toContain("gone");
 });
+
+it("debounces the 8-second thread.created reconcile timer across bulk creations and clears it on dispose", async () => {
+  vi.useFakeTimers();
+  try {
+    const { harness, server, threads } = await setup();
+    const reconcileSpy = vi.spyOn(server.store, "reconcile");
+    for (let i = 0; i < 5; i++) {
+      const created = { id: `bulk_${i}`, title: `Bulk ${i}`, projectId: "proj_studio", createdAt: 100 + i, status: "idle" } as ThreadFacts;
+      threads.set(created.id, created);
+      void harness.emitThreadEvent("thread.created", { thread: created as never });
+    }
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(reconcileSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reconcileSpy).toHaveBeenCalledTimes(1);
+
+    // Another event followed by dispose before 8s must not run reconcile.
+    const late = { id: "bulk_late", title: "Late", projectId: "proj_studio", createdAt: 200, status: "idle" } as ThreadFacts;
+    threads.set(late.id, late);
+    void harness.emitThreadEvent("thread.created", { thread: late as never });
+    await harness.lifecycle.dispose();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reconcileSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

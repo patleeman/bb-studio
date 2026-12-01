@@ -25,7 +25,7 @@ Plugins stay out of desktop's pnpm workspace because desktop's `pnpm-workspace.y
 | `~/workingdir/bb-studio-public-desktop` | `desktop` |
 | `~/workingdir/.bb-studio-fork-sync/<stamp>` | throwaway sync worktrees and reports (override with `BB_STUDIO_SYNC_DIR`) |
 
-`~/workingdir/bb-studio-app` and `~/workingdir/bb-studio-app-desktop` are checkouts of the private archive, from before the move. Do not work in them. The fork scripts `build-plugins.mjs` and `release-desktop.mjs` still look for the monorepo at `../bb-studio-app`, so give them the plugin folders or `BB_STUDIO_MONOREPO` (see below).
+`~/workingdir/bb-studio-app` and `~/workingdir/bb-studio-app-desktop` are checkouts of the private archive, from before the move. Do not work in them. The fork scripts `build-plugins.mjs` and `release-desktop.mjs` default to `../bb-studio-public` (override with explicit plugin folders or `BB_STUDIO_MONOREPO`).
 
 - `origin` is `patleeman/bb-studio` (public). `archive` is `patleeman/bb-studio-app`, the private history before the move, read-only. `upstream` is `get-bb/bb`, fetch only: its push URL is `DISABLED`, only `main` is fetched, and tags are not fetched, so `v*` tags are BB Studio's own.
 - `core.hooksPath` points at `scripts/git-hooks`. `pre-commit` refuses a newly added image or video file outside an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog; on `main` it skips `desktop/`, which is an import. `pre-push` refuses any remote but `patleeman/bb-studio` and any ref but `main`, `desktop` and `v*` tags. When `main` is pushed, it also runs `pnpm check:contracts` in `plugins/` on the working tree (under a second), which fails when `ios/Shared/Generated` or `plugins/contracts` is stale or `ios/` is missing.
@@ -33,7 +33,7 @@ Plugins stay out of desktop's pnpm workspace because desktop's `pnpm-workspace.y
 
 ## Daily flows
 
-**Plugin change.** Edit under `plugins/packages/*` on `main`. `cd plugins && pnpm typecheck && pnpm test`. Build bundles with `node scripts/fork/build-plugins.mjs <plugin dir ...>` in the desktop worktree, naming folders under `~/workingdir/bb-studio-public/plugins/packages`. With no arguments it builds the `pluginPaths` in `~/.bb-studio-import.json`, or, without that file, every package under `../bb-studio-app/plugins/packages`, which is the archive while that folder exists. Quit and reopen BB Studio.
+**Plugin change.** Edit under `plugins/packages/*` on `main`. `cd plugins && pnpm typecheck && pnpm test`. Build bundles with `node scripts/fork/build-plugins.mjs <plugin dir ...>` in the desktop worktree, naming folders under `~/workingdir/bb-studio-public/plugins/packages`. With no arguments it builds the `pluginPaths` in `~/.bb-studio-import.json`, or, without that file, every package under `../bb-studio-public/plugins/packages`. Quit and reopen BB Studio.
 
 **Desktop change.** In the desktop worktree, commit below the three generated commits (see `AGENTS.fork.md` there), run `node scripts/fork/check-core-diff.mjs`, regenerate the generated commits with `sync.mjs` (`docs/REIMPORT.md` has the commands), then on `main` run `node scripts/import-desktop.mjs`.
 
@@ -46,7 +46,7 @@ Plugins stay out of desktop's pnpm workspace because desktop's `pnpm-workspace.y
 
 **Desktop release.** BB Studio has its own version line (1.0.0 and up, in `apps/desktop/studio-release.fork.json` on `desktop`), and About and Updates show it with the bb base ("based on bb 0.49.0 @ 030b1b7"). In the desktop worktree, with `CSC_NAME` set and an App Store Connect API key for notarization (`BB_STUDIO_NOTARY_KEY_PATH`, `_KEY_ID`, `_ISSUER`, else the `ASC_*` values in `~/.config/bbgo/testflight.env`; with neither, the `bbstudio-notary` keychain profile). It runs on a locked Mac: it holds `caffeinate -i` for the whole run and stops before the build if the login keychain is locked or `CSC_NAME` is not a listed identity. `ios/scripts/testflight.sh` does the same.
 
-Set `BB_STUDIO_MONOREPO=~/workingdir/bb-studio-public` for every step: without it the script uses `../bb-studio-app`, the archive.
+By default the script uses `../bb-studio-public` (override with `BB_STUDIO_MONOREPO` if the monorepo checkout lives elsewhere).
 
 1. `node scripts/fork/release-desktop.mjs --bump patch` writes the next version into `desktop-candidate` and prints the promote, import and push commands. Run them.
 2. `node scripts/fork/release-desktop.mjs --no-bump --notes-only` drafts the notes from the commits since the last `v*` Studio tag; edit the file it names.

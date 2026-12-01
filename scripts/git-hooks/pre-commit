@@ -9,5 +9,5 @@ blocked=$(printf '%s\n' "$added" | grep -vE "$skip" | grep -vE '(^|/)(assets|pub
 [ -z "$blocked" ] && exit 0
 echo "pre-commit: screenshots, captures and review evidence are not committed. Put them in ~/workingdir/.bb-studio-plan/." >&2
 echo "Product images go under an assets/, public/, brand/, icons/, textures/ or fonts/ folder, or an .xcassets catalog." >&2
-printf '  %s\n' $blocked >&2
+printf '%s\n' "$blocked" | while IFS= read -r line; do printf '  %s\n' "$line" >&2; done
 exit 1

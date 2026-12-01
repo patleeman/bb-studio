@@ -102,6 +102,7 @@ const MCP_CLIENT_INFO = { name: "bb-studio-tool-gateway", version: "1.0.0" };
 export const STDIO_MAX_BUFFER = 8 * 1024 * 1024;
 const OAUTH_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 2_000;
+const MAX_VALIDATOR_CACHE = 500;
 
 export class AuthenticationRequiredError extends Error {
   constructor(readonly authorizationUrl: string) {
@@ -315,6 +316,9 @@ export class ToolGatewayEngine {
   async resetServer(id: string): Promise<void> {
     await this.closeServer(id);
     this.catalogCache.delete(id);
+    const prefix = `${id}\u0000`;
+    for (const key of this.validatorCache.keys()) if (key.startsWith(prefix)) this.validatorCache.delete(key);
+    for (const key of this.loggedSchemaFallback) if (key.startsWith(prefix)) this.loggedSchemaFallback.delete(key);
     const provider = this.providers.get(id);
     if (provider) await provider.clearPending().catch(() => {});
     this.providers.delete(id);
@@ -664,6 +668,13 @@ export class ToolGatewayEngine {
         if (!this.loggedSchemaFallback.has(key)) {
           this.loggedSchemaFallback.add(key);
           this.deps.log(serverId, "event", `${tool.name}'s input schema can't be compiled (${errorText(error).slice(0, 200)}); arguments are only checked to be an object`);
+        }
+      }
+      if (this.validatorCache.size >= MAX_VALIDATOR_CACHE) {
+        const oldest = this.validatorCache.keys().next().value;
+        if (oldest !== undefined) {
+          this.validatorCache.delete(oldest);
+          this.loggedSchemaFallback.delete(oldest);
         }
       }
       this.validatorCache.set(key, validate);
