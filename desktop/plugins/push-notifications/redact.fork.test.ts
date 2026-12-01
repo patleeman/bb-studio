@@ -88,12 +88,23 @@ describe("redactSecrets (fork)", () => {
     );
   });
 
+  it("redacts full Cookie and Set-Cookie header values across semicolons", () => {
+    expect(redactSecrets("Cookie: theme=dark; session=secret_value")).toBe(
+      "Cookie: [redacted …alue]",
+    );
+    expect(
+      redactSecrets("Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly"),
+    ).toBe("Set-Cookie: [redacted …Only]");
+  });
+
   it("changes nothing when run twice", () => {
     for (const text of [
       RELAY_URL,
       DEVICE_TOKEN,
       `apns:${APNS_HEX}`,
       "https://me:pw@x.test/?key=abc",
+      "Cookie: theme=dark; session=secret_value",
+      "Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly",
       encodeURI(redactSecrets(RELAY_URL)),
     ]) {
       const once = redactSecrets(text);
