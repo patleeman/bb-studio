@@ -53027,6 +53027,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -53076,7 +53079,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -53432,6 +53437,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -53481,7 +53489,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -53808,6 +53818,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -53857,7 +53870,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -54179,6 +54194,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -54228,7 +54246,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -54548,6 +54568,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -54597,7 +54620,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -54911,6 +54936,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -54960,7 +54988,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -55274,6 +55304,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -55323,7 +55356,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -55637,6 +55672,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -55686,7 +55724,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -56033,6 +56073,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -56082,7 +56125,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -56248,6 +56293,10 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "notifyOnClose": {
+                "description": "Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action.",
+                "type": "boolean"
               }
             },
             "required": [
@@ -56558,6 +56607,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -56607,7 +56659,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -56941,6 +56995,9 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -56990,7 +57047,9 @@
                 "type": "string",
                 "enum": [
                   "thread",
-                  "plugin"
+                  "plugin",
+                  "runner",
+                  "automation"
                 ]
               },
               "id": {
@@ -57266,7 +57325,9 @@
               "type": "string",
               "enum": [
                 "thread",
-                "plugin"
+                "plugin",
+                "runner",
+                "automation"
               ]
             },
             "id": {
@@ -57555,6 +57616,9 @@
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 9007199254740991
+                    },
+                    "gone": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -57604,7 +57668,9 @@
               "type": "string",
               "enum": [
                 "thread",
-                "plugin"
+                "plugin",
+                "runner",
+                "automation"
               ]
             },
             "id": {

@@ -311,6 +311,8 @@ public enum Studio {
   public enum FeedPublisherType: Sendable, Hashable, Codable {
     case thread
     case plugin
+    case runner
+    case automation
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -318,6 +320,8 @@ public enum Studio {
       switch value {
       case "thread": self = .thread
       case "plugin": self = .plugin
+      case "runner": self = .runner
+      case "automation": self = .automation
       default: self = .unknown(value)
       }
     }
@@ -327,6 +331,8 @@ public enum Studio {
       switch self {
       case .thread: try container.encode("thread")
       case .plugin: try container.encode("plugin")
+      case .runner: try container.encode("runner")
+      case .automation: try container.encode("automation")
       case .unknown(let value): try container.encode(value)
       }
     }
@@ -534,11 +540,13 @@ public enum Studio {
     public var ok: Bool?
     public var note: String?
     public var at: Int?
+    public var gone: Bool?
 
-    public init(ok: Bool? = nil, note: String? = nil, at: Int? = nil) {
+    public init(ok: Bool? = nil, note: String? = nil, at: Int? = nil, gone: Bool? = nil) {
       self.ok = ok
       self.note = note
       self.at = at
+      self.gone = gone
     }
   }
 

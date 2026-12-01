@@ -79,8 +79,10 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   };
 
   const busy = !!item.working;
-  if (controlRef) controlRef.current = { primary: () => { if (!busy) runAction(item.primary); } };
   const failed = item.outcome && !item.outcome.ok ? item.outcome.note : null;
+  // Its thread was archived or deleted: no action can reach it, so only Done (and Snooze) stay.
+  const gone = !!item.outcome && !item.outcome.ok && !!item.outcome.gone;
+  if (controlRef) controlRef.current = { primary: () => { if (!busy && !gone) runAction(item.primary); } };
 
   if (item.feedback === "down" && !asking) {
     return (
@@ -106,10 +108,12 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
       </div>
       {failed ? <p role="alert" className="mx-[18px] mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive" data-testid="feed-failed">{failed}</p> : null}
       <footer className="flex flex-wrap items-center gap-0.5 px-3.5 py-3.5 pl-[18px]">
-        <button type="button" data-testid="feed-primary" className={`${PRIMARY} mr-1.5`} disabled={busy} onClick={() => runAction(item.primary)}>
-          {busy ? "Working…" : failed ? `Try again: ${item.primary.label}` : item.primary.label}
-        </button>
-        {item.secondary.map((action) => (
+        {gone ? null : (
+          <button type="button" data-testid="feed-primary" className={`${PRIMARY} mr-1.5`} disabled={busy} onClick={() => runAction(item.primary)}>
+            {busy ? "Working…" : failed ? `Try again: ${item.primary.label}` : item.primary.label}
+          </button>
+        )}
+        {item.secondary.filter((action) => !gone || action.href).map((action) => (
           <button key={action.id} type="button" className={BTN} disabled={busy && !action.href} onClick={() => runAction(action)}>{action.label}</button>
         ))}
         {item.link ? <button type="button" className={BTN} data-testid="feed-link" onClick={() => onOpen(item.link!.href, item.link!.label)}>{item.link.label}</button> : null}

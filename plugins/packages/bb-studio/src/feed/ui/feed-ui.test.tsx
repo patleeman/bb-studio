@@ -140,6 +140,13 @@ describe("renderers", () => {
     expect($("[data-testid=feed-primary]")?.textContent).toBe("Try again: Send");
   });
 
+  it("leaves only Done (and Snooze) when the publisher is gone", () => {
+    card(feedItem("email", { outcome: { ok: false, note: "Publisher is gone.", at: 1, gone: true } }));
+    expect($("[data-testid=feed-failed]")?.textContent).toBe("Publisher is gone.");
+    expect($("[data-testid=feed-primary]")).toBeNull();
+    expect($<HTMLButtonElement>("[data-testid=feed-done]")?.disabled).toBe(false);
+  });
+
   it("asks what was off on 👎, then folds with Undo", () => {
     const { onFeedback } = card(feedItem("email"));
     click($("[data-testid=feed-down]"));
