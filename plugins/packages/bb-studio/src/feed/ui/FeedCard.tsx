@@ -11,7 +11,7 @@ import { snoozeChoices } from "./snooze";
 
 export const KIND_ICONS: Record<FeedItem["kind"], string> = {
   email: "Mail", event: "Calendar", invite: "CalendarCheck", task: "CircleCheck", waiting: "Hourglass", digest: "ListChecks",
-  github_pr: "GitPullRequest", diff: "FileDiff", schedule_suggestion: "Clock", decision: "Split", text: "FileText", custom: "Box",
+  github_pr: "GitPullRequest", diff: "FileDiff", suggested_schedule: "Clock", decision: "Split", text: "FileText", custom: "Box",
 };
 
 const DOWN_REASONS = [

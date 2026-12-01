@@ -1,6 +1,6 @@
 ---
 name: studio
-description: Use when the user refers to BB Studio or "my stuff" across pages, Talk recordings, drawings and artifacts — finding an item they made, "the doc about X", "that recording from Tuesday", "what's in Studio" — or asks how Studio and its add-ons (pages, recordings, drawings, designs and artifacts are built into Studio) fit together. Also load it when your instructions point here, before you write a page format (chart, embed, html block), a mini app, a ::next or ::explore line, and for your conversations, workers, the "Elsewhere" digest and archiving a conversation.
+description: Use when the user refers to BB Studio or "my stuff" across pages, Talk recordings, drawings and artifacts — finding an item they made, "the doc about X", "that recording from Tuesday", "what's in Studio" — or asks how Studio and its add-ons (pages, recordings, drawings, designs and artifacts are built into Studio) fit together. Also load it when your instructions point here, before you write a page format (chart, embed, html block), a mini app, a ::next or ::explore line, and for your conversations, workers, the "Elsewhere" digest, archiving a conversation, and publishing to the user's feed (feed_publish).
 ---
 
 # Studio
@@ -210,6 +210,130 @@ Never put a thread mention (`@thread:thr_…` written bare) or a page or
 design id inside backticks or a code block: code spans aren't linked, so the
 user gets dead text. Write the mention bare in the sentence, and show a page
 or design with its `::page{id="…"}` line on its own line.
+
+## Publishing to the feed
+
+Home shows the Bot's **feed**: prepared things that need the user, one at a
+time. You publish with `feed_publish`, change an item with `feed_update` and
+finish it with `feed_resolve`. Plugins publish the same items through the
+`feed.publish` RPC. The feed never acts on its own: when the user taps an
+action, Studio sends it back to you, you do the work, and you resolve the
+item.
+
+### The flow
+
+1. Prepare the work first: the draft, the answer, the change. Then call
+   `feed_publish` with a `key` that names the thing (`mail:<message id>`,
+   `pr:acme/app#482`). Publishing the same key again updates the item.
+2. When the user acts, this thread gets a message that starts with
+   `[bb feed action]` and a JSON line: `{ itemId, key, kind, actionId, edits }`.
+   `edits` holds what the user changed in place (`"draft.body"`,
+   `"choice"`, `"schedule"`). Apply them, do the action, then call
+   `feed_resolve { id, ok: true }`. If it fails, call
+   `feed_resolve { id, ok: false, note }`: the item stays open with your
+   note, and the user can try again.
+3. When the facts change (a new reply, a moved meeting), call `feed_update`.
+   When the item stops mattering, call `feed_resolve { ok: true }` or give it
+   `expiresAt` up front.
+
+Snooze, Done, Dismiss and 👍/👎 are the user's; you aren't told about them.
+Done without acting is not a 👎.
+
+### Quality rules
+
+- **Only ready items.** Every item needs a typed payload and a primary action
+  you will perform. "Open", "View", "Got it" or a link as the primary action
+  only flags the item, and the feed refuses it. A `send`, `reply`, `nudge` or
+  `respond` action needs `payload.draft.body`.
+- **One item per thing.** Use a stable `key`; update instead of publishing
+  a second item. A key the user closed stays closed: use a new key only for a
+  new occurrence.
+- **Few items.** At most 5 open items per publisher. Publish what the user
+  must decide or approve, not what you can just do: do that, and report it in
+  a `digest`.
+- **Probation.** Three 👎 in a row put a publisher on probation: its items
+  are held at the bottom, folded under its name. One 👍, or two acted-on
+  items in a row, bring it back.
+- **Say it once.** Main and conversations don't repeat what is in the feed.
+  Point at Home instead of restating an item.
+- `title` is one plain line; `summary` is a plain fallback the lock screen
+  shows; `reason` says why it's here ("She needs pricing before Friday").
+- Up to 2 `secondary` actions. A secondary may be a link (`href`); `link`
+  is the deep view ("Open thread"), opened as a Workbench tab.
+- `doneLabel` renames Done: Archive for email, Complete for a task, Decline
+  for an invite.
+
+### Kinds
+
+Every kind takes `{ key, kind, title, summary, reason?, payload, primary,
+secondary?, doneLabel?, link?, priority?, expiresAt? }`. Times are ms since
+the epoch. The payloads:
+
+| Kind | Payload | Example primary |
+| --- | --- | --- |
+| `email` | `{ from: { name, address? }, subject, received, body, threadSize?, to?, draft?: { body, subject?, to?, cc? } }` | `send` "Send" |
+| `event` | `{ title, start, end, allDay?, location?, attendees?, conflict?: { title, start, end }, notes? }` | `send-prep` "Send prep" |
+| `invite` | the event's fields plus `organizer: { name }`, `response?` | `accept` "Accept" (doneLabel "Decline") |
+| `task` | `{ text, due?, notes?, checklist?: [{ text, done }] }` | `complete` "Complete" |
+| `waiting` | `{ who: { name }, what, since, lastContact?, draft?: { body } }` | `nudge` "Send nudge" |
+| `digest` | `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | `keep` "Keep all" (secondary `undo`) |
+| `github_pr` | `{ repo, number, title, author?, url?, state?, comment?: { author, body, path?, line? }, checks?, draft?: { body } }` | `reply` "Reply" |
+| `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply` "Apply" |
+| `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` "Schedule it" |
+| `decision` | `{ question, context?, options: [{ id, label, detail? }] (2–6), recommended?, allowOther? }`; the answer is edits `{ choice, note? }` | `answer` "Answer" |
+| `text` | `{ markdown }`, for a ready action with no richer shape | `approve` "Approve" |
+| `custom` | `{ card: { type: "html", html } or { type: "mini", miniId }, data?, height? }` | the publisher's own |
+
+An email reply, ready to send:
+
+```json
+{ "key": "mail:18c2f", "kind": "email",
+  "title": "Ines asked 3 questions about the renewal",
+  "summary": "Pricing, seat moves and the export API; a reply is drafted.",
+  "reason": "She needs pricing before Friday",
+  "payload": { "from": { "name": "Ines Varga", "address": "ines@example.com" },
+    "subject": "Renewal questions", "received": 1796140000000, "threadSize": 3,
+    "body": "Could you confirm three things before Friday?",
+    "draft": { "body": "Hi Ines, yes to all three…" } },
+  "primary": { "id": "send", "label": "Send" },
+  "secondary": [{ "id": "open-mail", "label": "Open in Mail", "href": "https://mail.example.com/t/18c2f" }],
+  "doneLabel": "Archive" }
+```
+
+A worker's question:
+
+```json
+{ "key": "changelog-format", "kind": "decision",
+  "title": "Changelog writer needs a format choice", "summary": "Bullets or prose?",
+  "payload": { "question": "Which changelog format?", "recommended": "bullets", "allowOther": true,
+    "options": [{ "id": "bullets", "label": "Bullets" }, { "id": "prose", "label": "Prose" }] },
+  "primary": { "id": "answer", "label": "Answer" } }
+```
+
+A pattern turned into a schedule:
+
+```json
+{ "key": "suggest:friday-metrics", "kind": "suggested_schedule",
+  "title": "You asked for the Friday metrics 4 times", "summary": "Run it every Friday?",
+  "payload": { "pattern": "You asked for the metrics recap on the last 4 Fridays.",
+    "schedule": "Fridays at 9:00", "prompt": "Post the weekly metrics recap" },
+  "primary": { "id": "schedule", "label": "Schedule it" } }
+```
+
+What was handled, each undoable:
+
+```json
+{ "key": "digest:2026-12-01", "kind": "digest", "title": "Handled for you today",
+  "summary": "12 newsletters archived, the water bill paid.",
+  "payload": { "entries": [{ "id": "news", "text": "Archived 12 newsletters", "undoable": true },
+    { "id": "water", "text": "Paid the water bill" }] },
+  "primary": { "id": "keep", "label": "Keep all" }, "secondary": [{ "id": "undo", "label": "Undo all" }] }
+```
+
+A custom card is sandboxed: no network, images only as `data:` URLs. Its
+script reads `window.feed.data` (or listens for the `feed-data` event) and
+may call `window.feed.edit({ … })`; it can't send actions, which only the
+frame's buttons do.
 
 ## Conversations and workers
 

@@ -99,7 +99,7 @@ describe("validatePublish", () => {
       { kind: "digest", primary: { id: "keep", label: "Keep all" }, payload: { entries: [{ id: "e1", text: "Archived 12 newsletters", undoable: true }] } },
       { kind: "github_pr", primary: { id: "reply", label: "Reply" }, payload: { repo: "acme/app", number: 482, title: "Move cache", comment: { author: "theo", body: "Why move it?" }, draft: { body: "To share it." } } },
       { kind: "diff", primary: { id: "apply", label: "Apply" }, payload: { target: { label: "Ticket 12" }, changes: [{ field: "Status", before: "Open", after: "Done" }] } },
-      { kind: "schedule_suggestion", primary: { id: "schedule", label: "Schedule it" }, payload: { pattern: "You ask for the metrics every Monday", schedule: "Mondays at 9:00", prompt: "Post the weekly metrics" } },
+      { kind: "suggested_schedule", primary: { id: "schedule", label: "Schedule it" }, payload: { pattern: "You ask for the metrics every Monday", schedule: "Mondays at 9:00", prompt: "Post the weekly metrics" } },
       { kind: "decision", primary: { id: "answer", label: "Answer" }, payload: { question: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] } },
       { kind: "text", primary: { id: "approve", label: "Approve" }, payload: { markdown: "Approve the refund of **$40**?" } },
       { kind: "custom", primary: { id: "redirect", label: "Leave with a neighbor" }, payload: { card: { type: "html", html: "<b>Arrives Thu</b>" } } },
@@ -279,5 +279,18 @@ describe("feed contract", () => {
       "feed.act", "feed.dismiss", "feed.done", "feed.edit", "feed.feedback", "feed.item.get",
       "feed.overview", "feed.publish", "feed.reopen", "feed.resolve", "feed.snooze",
     ]);
+  });
+});
+
+describe("the studio skill's feed section", () => {
+  it("has examples the feed accepts", async () => {
+    const { readFileSync } = await import("node:fs");
+    const skill = readFileSync(new URL("../../skills/studio/SKILL.md", import.meta.url), "utf8");
+    const section = skill.slice(skill.indexOf("## Publishing to the feed"), skill.indexOf("## Conversations and workers"));
+    const examples = [...section.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => JSON.parse(match[1]!));
+    expect(examples.length).toBeGreaterThanOrEqual(4);
+    for (const example of examples) expect(() => validatePublish(example, 1_700_000_000_000), example.key).not.toThrow();
+    expect(section).toContain("[bb feed action]");
+    for (const kind of Object.keys(EXAMPLES)) expect(section).toContain(`| \`${kind}\` |`);
   });
 });

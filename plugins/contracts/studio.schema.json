@@ -52787,7 +52787,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -53157,7 +53157,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -53533,7 +53533,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -53904,7 +53904,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -54273,7 +54273,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -54636,7 +54636,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -54999,7 +54999,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -55362,7 +55362,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -55758,7 +55758,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -56091,7 +56091,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -56283,7 +56283,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -56666,7 +56666,7 @@
                   "digest",
                   "github_pr",
                   "diff",
-                  "schedule_suggestion",
+                  "suggested_schedule",
                   "decision",
                   "text",
                   "custom"
@@ -57280,7 +57280,7 @@
                 "digest",
                 "github_pr",
                 "diff",
-                "schedule_suggestion",
+                "suggested_schedule",
                 "decision",
                 "text",
                 "custom"
@@ -58330,7 +58330,7 @@
       ],
       "additionalProperties": false
     },
-    "FeedScheduleSuggestionPayload": {
+    "FeedSuggestedSchedulePayload": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {

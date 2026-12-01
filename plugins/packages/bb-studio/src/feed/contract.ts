@@ -3,7 +3,7 @@
 // `feed.publish`) sends an item with a typed payload and a ready action; the
 // user acts, snoozes, marks it done or rates it; the action goes back to the
 // publisher, which does the work and resolves the item. The feed itself never
-// performs side effects. docs/feed.md has the flow; the studio skill's
+// performs side effects. The studio skill's
 // "Publishing to the feed" section is the publishers' guide.
 import type { defineRpcContract as sdkDefineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -28,7 +28,7 @@ const person = z.object({ name: text(200), address: text(320).optional() });
 /** The kinds Studio draws natively, plus `custom` (a sandboxed card). */
 export const FEED_KINDS = [
   "email", "event", "invite", "task", "waiting", "digest", "github_pr", "diff",
-  "schedule_suggestion", "decision", "text", "custom",
+  "suggested_schedule", "decision", "text", "custom",
 ] as const;
 export const feedKind = z.enum(FEED_KINDS);
 export type FeedKind = z.infer<typeof feedKind>;
@@ -118,7 +118,7 @@ export const feedPayloadSchemas = {
     changes: z.array(z.object({ field: text(200), before: z.string().max(10_000).nullable(), after: z.string().max(10_000).nullable() })).min(1).max(50),
   }),
   /** A pattern the publisher noticed, turned into a schedule to approve. */
-  schedule_suggestion: z.object({
+  suggested_schedule: z.object({
     pattern: text(1000),
     /** "Every weekday at 9:00"; the user can edit it. */
     schedule: text(200),

@@ -176,7 +176,7 @@ function Diff({ payload }: RendererProps<"diff">) {
   </>;
 }
 
-function ScheduleSuggestion({ payload, edits, setEdit, busy }: RendererProps<"schedule_suggestion">) {
+function SuggestedSchedule({ payload, edits, setEdit, busy }: RendererProps<"suggested_schedule">) {
   return <>
     <p className="text-[13px] text-foreground/80">{payload.pattern}</p>
     <label className={`mt-3 block px-3 py-2 ${SUNK}`}>
@@ -216,7 +216,7 @@ const RENDERERS: { [K in FeedKind]: (props: RendererProps<K>) => ReactNode } = {
   digest: Digest,
   github_pr: GithubPr,
   diff: Diff,
-  schedule_suggestion: ScheduleSuggestion,
+  suggested_schedule: SuggestedSchedule,
   decision: Decision,
   text: ({ payload }) => <div className="text-[13.5px]"><Markdown content={payload.markdown} /></div>,
   custom: ({ item, payload, setEdit }) => <CustomCard itemId={item.id} payload={payload} onEdits={(edits) => { for (const [path, value] of Object.entries(edits)) setEdit(path, value); }} />,

@@ -350,7 +350,7 @@ public enum Studio {
     case digest
     case github_pr
     case diff
-    case schedule_suggestion
+    case suggested_schedule
     case decision
     case text
     case custom
@@ -367,7 +367,7 @@ public enum Studio {
       case "digest": self = .digest
       case "github_pr": self = .github_pr
       case "diff": self = .diff
-      case "schedule_suggestion": self = .schedule_suggestion
+      case "suggested_schedule": self = .suggested_schedule
       case "decision": self = .decision
       case "text": self = .text
       case "custom": self = .custom
@@ -386,7 +386,7 @@ public enum Studio {
       case .digest: try container.encode("digest")
       case .github_pr: try container.encode("github_pr")
       case .diff: try container.encode("diff")
-      case .schedule_suggestion: try container.encode("schedule_suggestion")
+      case .suggested_schedule: try container.encode("suggested_schedule")
       case .decision: try container.encode("decision")
       case .text: try container.encode("text")
       case .custom: try container.encode("custom")
@@ -1089,7 +1089,7 @@ public enum Studio {
     }
   }
 
-  public struct FeedScheduleSuggestionPayloadExamplesItem: Sendable, Hashable, Codable {
+  public struct FeedSuggestedSchedulePayloadExamplesItem: Sendable, Hashable, Codable {
     public var at: Int?
     public var text: String?
 
@@ -1099,13 +1099,13 @@ public enum Studio {
     }
   }
 
-  public struct FeedScheduleSuggestionPayload: Sendable, Hashable, Codable {
+  public struct FeedSuggestedSchedulePayload: Sendable, Hashable, Codable {
     public var pattern: String?
     public var schedule: String?
     public var prompt: String?
-    public var examples: [FeedScheduleSuggestionPayloadExamplesItem]?
+    public var examples: [FeedSuggestedSchedulePayloadExamplesItem]?
 
-    public init(pattern: String? = nil, schedule: String? = nil, prompt: String? = nil, examples: [FeedScheduleSuggestionPayloadExamplesItem]? = nil) {
+    public init(pattern: String? = nil, schedule: String? = nil, prompt: String? = nil, examples: [FeedSuggestedSchedulePayloadExamplesItem]? = nil) {
       self.pattern = pattern
       self.schedule = schedule
       self.prompt = prompt
