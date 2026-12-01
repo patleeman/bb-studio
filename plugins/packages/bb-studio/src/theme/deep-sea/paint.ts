@@ -1,4 +1,7 @@
 import { LURE, REEF_BOXES, REEF_SIZE, seeded, tileFbm, type ReefBox } from "./atlas";
+import { TAU, between, blendHex as blend, inBox, pick, type Point, type Random } from "../canvas-utils";
+
+export { blend };
 
 export type ReefContext = Pick<
   CanvasRenderingContext2D,
@@ -8,10 +11,6 @@ export type ReefContext = Pick<
   | "createLinearGradient" | "createRadialGradient" | "createImageData" | "putImageData"
 >;
 
-type Random = () => number;
-type Point = readonly [number, number];
-
-const TAU = Math.PI * 2;
 const ABYSS = "#04121a";
 
 const HUES = {
@@ -24,20 +23,6 @@ const HUES = {
 } as const;
 type Hue = keyof typeof HUES;
 const HUE_NAMES = Object.keys(HUES) as Hue[];
-
-export function blend(a: string, b: string, t: number, alpha = 1): string {
-  const from = parseInt(a.slice(1), 16), to = parseInt(b.slice(1), 16);
-  const channel = (shift: number) => Math.round(((from >> shift) & 255) + (((to >> shift) & 255) - ((from >> shift) & 255)) * t);
-  return `rgba(${channel(16)},${channel(8)},${channel(0)},${alpha})`;
-}
-
-function between(random: Random, low: number, high: number): number {
-  return low + (high - low) * random();
-}
-
-function pick<T>(random: Random, items: readonly T[]): T {
-  return items[Math.floor(random() * items.length) % items.length]!;
-}
 
 function smooth(context: ReefContext, points: readonly Point[], closed: boolean): void {
   const count = points.length;
@@ -477,30 +462,26 @@ const GROWERS: readonly Grower[] = [
 
 export function paintReef(context: ReefContext, box: ReefBox, seed: number, scale: number, crowd: number): void {
   const random = seeded(seed);
-  context.save();
-  context.translate(box.x, box.y);
-  context.beginPath();
-  context.rect(0, 0, box.width, box.height);
-  context.clip();
-  const backTop = sand(context, random, box.width, box.height, 96 * scale, 178 * scale, seed);
-  const spots = Math.round(crowd * 1.4);
-  for (let spot = 0; spot < spots; spot += 1) {
-    const x = ((spot + random() * 0.7) / spots) * box.width;
-    rock(context, random, x, backTop(x) + 22 * scale, between(random, 110, 260) * scale, between(random, 60, 170) * scale);
-  }
-  for (let spot = 0; spot < crowd; spot += 1) {
-    const x = ((spot + 0.15 + random() * 0.7) / crowd) * box.width;
-    pick(random, GROWERS)(context, random, x, backTop(x) + 10 * scale, scale * between(random, 0.75, 1.15));
-    if (random() < 0.6) grass(context, random, x + between(random, -70, 70) * scale, backTop(x) + 14 * scale, between(random, 40, 90) * scale, 7);
-  }
-  const frontTop = sand(context, random, box.width, box.height, 34 * scale, 92 * scale, seed * 1.9 + 2);
-  for (let spot = 0; spot < crowd * 0.7; spot += 1) {
-    const x = random() * box.width;
-    if (random() < 0.5) rock(context, random, x, frontTop(x) + 16 * scale, between(random, 50, 130) * scale, between(random, 26, 70) * scale);
-    else pick(random, GROWERS)(context, random, x, frontTop(x) + 8 * scale, scale * between(random, 0.5, 0.8));
-    if (random() < 0.5) starfish(context, random, random() * box.width, box.height - between(random, 8, 26) * scale, between(random, 9, 15) * scale, pick(random, ["ember", "rose", "violet"] as const));
-  }
-  context.restore();
+  inBox(context, box, () => {
+    const backTop = sand(context, random, box.width, box.height, 96 * scale, 178 * scale, seed);
+    const spots = Math.round(crowd * 1.4);
+    for (let spot = 0; spot < spots; spot += 1) {
+      const x = ((spot + random() * 0.7) / spots) * box.width;
+      rock(context, random, x, backTop(x) + 22 * scale, between(random, 110, 260) * scale, between(random, 60, 170) * scale);
+    }
+    for (let spot = 0; spot < crowd; spot += 1) {
+      const x = ((spot + 0.15 + random() * 0.7) / crowd) * box.width;
+      pick(random, GROWERS)(context, random, x, backTop(x) + 10 * scale, scale * between(random, 0.75, 1.15));
+      if (random() < 0.6) grass(context, random, x + between(random, -70, 70) * scale, backTop(x) + 14 * scale, between(random, 40, 90) * scale, 7);
+    }
+    const frontTop = sand(context, random, box.width, box.height, 34 * scale, 92 * scale, seed * 1.9 + 2);
+    for (let spot = 0; spot < crowd * 0.7; spot += 1) {
+      const x = random() * box.width;
+      if (random() < 0.5) rock(context, random, x, frontTop(x) + 16 * scale, between(random, 50, 130) * scale, between(random, 26, 70) * scale);
+      else pick(random, GROWERS)(context, random, x, frontTop(x) + 8 * scale, scale * between(random, 0.5, 0.8));
+      if (random() < 0.5) starfish(context, random, random() * box.width, box.height - between(random, 8, 26) * scale, between(random, 9, 15) * scale, pick(random, ["ember", "rose", "violet"] as const));
+    }
+  });
 }
 
 function kelpBlade(context: ReefContext, random: Random, x: number, y: number, angle: number, length: number, curl: number): void {
@@ -563,40 +544,36 @@ function kelpBlade(context: ReefContext, random: Random, x: number, y: number, a
 
 export function paintKelp(context: ReefContext, box: ReefBox, seed: number): void {
   const random = seeded(seed);
-  context.save();
-  context.translate(box.x, box.y);
-  context.beginPath();
-  context.rect(0, 0, box.width, box.height);
-  context.clip();
-  const stalks = 10;
-  for (let stalk = 0; stalk < stalks; stalk += 1) {
-    const x = ((stalk + 0.2 + random() * 0.6) / stalks) * box.width;
-    const tall = box.height * between(random, 0.5, 0.97);
-    const drift = between(random, -0.6, 0.6), phase = random() * TAU, wave = between(random, 12, 26);
-    const spine = (at: number): Point => [x + drift * tall * 0.12 * at + Math.sin(at * 4 + phase) * wave * at, box.height - tall * at];
-    const points = Array.from({ length: 15 }, (_, index) => spine(index / 14));
-    context.lineCap = "round";
-    for (const strand of [-3, 3]) {
-      smooth(context, points.map(([px, py], index) => [px + strand * (1 - index / 14), py] as const), false);
-      context.lineWidth = 3.4;
-      context.strokeStyle = "#3b3a1a";
+  inBox(context, box, () => {
+    const stalks = 10;
+    for (let stalk = 0; stalk < stalks; stalk += 1) {
+      const x = ((stalk + 0.2 + random() * 0.6) / stalks) * box.width;
+      const tall = box.height * between(random, 0.5, 0.97);
+      const drift = between(random, -0.6, 0.6), phase = random() * TAU, wave = between(random, 12, 26);
+      const spine = (at: number): Point => [x + drift * tall * 0.12 * at + Math.sin(at * 4 + phase) * wave * at, box.height - tall * at];
+      const points = Array.from({ length: 15 }, (_, index) => spine(index / 14));
+      context.lineCap = "round";
+      for (const strand of [-3, 3]) {
+        smooth(context, points.map(([px, py], index) => [px + strand * (1 - index / 14), py] as const), false);
+        context.lineWidth = 3.4;
+        context.strokeStyle = "#3b3a1a";
+        context.stroke();
+      }
+      smooth(context, points.map(([px, py]) => [px - 1.4, py] as const), false);
+      context.lineWidth = 1.3;
+      context.strokeStyle = "rgba(236,214,140,0.5)";
       context.stroke();
+      let side = random() < 0.5 ? 1 : -1;
+      for (let at = between(random, 0.04, 0.1); at < 0.96; at += between(random, 14, 46) / tall) {
+        const [bx, by] = spine(at);
+        side = random() < 0.7 ? -side : side;
+        const lean = between(random, 0.3, 0.85);
+        const angle = -Math.PI / 2 + side * lean;
+        kelpBlade(context, random, bx, by, angle, between(random, 60, 170) * (1 - 0.35 * at), side * between(random, 0.05, 0.25));
+      }
+      kelpBlade(context, random, spine(1)[0], spine(1)[1], -Math.PI / 2 + between(random, -0.25, 0.25), between(random, 80, 130), between(random, -0.15, 0.15));
     }
-    smooth(context, points.map(([px, py]) => [px - 1.4, py] as const), false);
-    context.lineWidth = 1.3;
-    context.strokeStyle = "rgba(236,214,140,0.5)";
-    context.stroke();
-    let side = random() < 0.5 ? 1 : -1;
-    for (let at = between(random, 0.04, 0.1); at < 0.96; at += between(random, 14, 46) / tall) {
-      const [bx, by] = spine(at);
-      side = random() < 0.7 ? -side : side;
-      const lean = between(random, 0.3, 0.85);
-      const angle = -Math.PI / 2 + side * lean;
-      kelpBlade(context, random, bx, by, angle, between(random, 60, 170) * (1 - 0.35 * at), side * between(random, 0.05, 0.25));
-    }
-    kelpBlade(context, random, spine(1)[0], spine(1)[1], -Math.PI / 2 + between(random, -0.25, 0.25), between(random, 80, 130), between(random, -0.15, 0.15));
-  }
-  context.restore();
+  });
 }
 
 function wash(context: ReefContext, box: ReefBox, color: string): void {
