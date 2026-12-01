@@ -7,6 +7,26 @@ import UIKit
 /// anything was left out, the card says so and shows the item's summary.
 struct FeedCustomBody: View {
     let context: FeedContext
+    /// The item's version: the parse is cached by it.
+    let key: String
+    let html: String
+    @State private var loaded: FeedCardHTML.Content?
+
+    var body: some View {
+        Group {
+            if let content = loaded ?? FeedCardHTML.cached(key: key) {
+                FeedCustomContent(context: context, content: content)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+        .task(id: key) { loaded = await FeedCardHTML.load(key: key, html: html) }
+    }
+}
+
+/// The card, rebuilt: its blocks, and the note when part of it was left out.
+struct FeedCustomContent: View {
+    let context: FeedContext
     let content: FeedCardHTML.Content
 
     var body: some View {
@@ -209,10 +229,20 @@ struct FeedHTMLImage: View {
         }
     }
 
+    /// Decoded once per src (NSCache: bounded, and it lets go under memory pressure).
+    nonisolated(unsafe) private static let images: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
     static func decode(_ src: String) -> UIImage? {
+        if let image = images.object(forKey: src as NSString) { return image }
         guard let comma = src.firstIndex(of: ",") else { return nil }
         let base64 = src[src.index(after: comma)...].filter { !$0.isWhitespace }
-        return Data(base64Encoded: String(base64), options: .ignoreUnknownCharacters).flatMap(UIImage.init(data:))
+        guard let image = Data(base64Encoded: String(base64), options: .ignoreUnknownCharacters).flatMap(UIImage.init(data:)) else { return nil }
+        images.setObject(image, forKey: src as NSString)
+        return image
     }
 }
 

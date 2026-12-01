@@ -187,7 +187,9 @@ final class FeedPayloadTests: XCTestCase {
 
     func testCustomHTML() throws {
         let body = FeedBody(try item("custom", #"{"card":{"type":"html","html":"<p><strong>Hi</strong></p>"},"data":{"n":1},"height":200}"#))
-        guard case .custom(let content) = body else { return XCTFail("\(body)") }
+        guard case .custom(let key, let html) = body else { return XCTFail("\(body)") }
+        XCTAssertEqual(key, "fi_1|1796143350125", "cached by the item's version")
+        let content = FeedCardHTML.content(html)
         XCTAssertFalse(content.dropped)
         XCTAssertEqual(content.nodes, [.element(.init(tag: "p", children: [.element(.init(tag: "strong", children: [.text("Hi")]))]))])
     }
@@ -313,6 +315,60 @@ final class FeedCardHTMLTests: XCTestCase {
         XCTAssertLessThanOrEqual(many.nodes.count, 1000)
         let deep = FeedCardHTML.content(String(repeating: "<ul><li>", count: 100) + "deep")
         XCTAssertTrue(deep.dropped, "nesting past the depth cap")
+    }
+
+    // MARK: Hostile sizes (Neon's re-review), on the app's 1 MB main stack
+
+    func testTenThousandNestedDivsStayShallow() {
+        let content = FeedCardHTML.content(String(repeating: "<div>", count: 10_000) + "deep" + String(repeating: "</div>", count: 10_000))
+        XCTAssertTrue(content.dropped, "past the depth cap")
+        XCTAssertEqual(content.nodes, [.text("deep")], "the text stays")
+        let tree = FeedCardHTML.parse(String(repeating: "<div>", count: 10_000))
+        XCTAssertLessThanOrEqual(tree.nodes.count, FeedCardHTML.maxDepth + 1, "deeper elements aren't kept")
+    }
+
+    func testUnmatchedTagsParseInLinearTime() {
+        let html = String(repeating: "<a>", count: 25_000) + String(repeating: "</b>", count: 25_000)
+        let start = Date()
+        let content = FeedCardHTML.content(html)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertTrue(content.dropped)
+        XCTAssertLessThan(elapsed, 0.1, "25,000 <a> and 25,000 </b> in \(elapsed)s")
+    }
+
+    func testHugeCommentsAndUnclosedRawText() {
+        let start = Date()
+        let one = FeedCardHTML.content("<!--" + String(repeating: "x", count: 200_000) + "--><p>ok</p>")
+        let many = FeedCardHTML.content(String(repeating: "<!-- c -->", count: 20_000) + "<p>ok</p>")
+        let unclosed = FeedCardHTML.content("<p>ok</p><script>" + String(repeating: "y", count: 200_000))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+        XCTAssertEqual(one.nodes, [.element(.init(tag: "p", children: [.text("ok")]))])
+        XCTAssertEqual(many.nodes, [.element(.init(tag: "p", children: [.text("ok")]))])
+        XCTAssertEqual(unclosed.nodes, [.element(.init(tag: "p", children: [.text("ok")]))])
+        XCTAssertTrue(unclosed.dropped)
+    }
+
+    func testTheNodeCeilingStopsTheParse() {
+        let tree = FeedCardHTML.parse(String(repeating: "<br>", count: 100_000))
+        XCTAssertTrue(tree.truncated)
+        XCTAssertLessThanOrEqual(tree.nodes.count, FeedCardHTML.maxRawNodes)
+    }
+
+    func testRawTextEndsOnlyAtItsOwnEndTag() {
+        let content = FeedCardHTML.content("<script>a</scripture>b</script ><p>ok</p>")
+        XCTAssertEqual(content.nodes, [.element(.init(tag: "p", children: [.text("ok")]))], "</scripture> doesn't close <script>")
+    }
+
+    func testSelfClosingSyntaxDoesntSaveADroppedElementsText() {
+        for markup in ["<form/>text</form><p>ok</p>", "<button/>text</button><p>ok</p>"] {
+            let content = FeedCardHTML.content(markup)
+            XCTAssertEqual(content.nodes, [.element(.init(tag: "p", children: [.text("ok")]))], markup)
+            XCTAssertTrue(content.dropped)
+        }
+    }
+
+    func testDataImagesMatchAnyCase() {
+        XCTAssertNotNil(find("img", in: FeedCardHTML.content(#"<img src="DATA:IMAGE/PNG;BASE64,AAAA">"#).nodes))
     }
 
     func testTablesListsEntitiesAndComments() {
