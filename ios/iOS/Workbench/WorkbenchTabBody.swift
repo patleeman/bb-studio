@@ -146,8 +146,8 @@ private struct WorkbenchTerminalTab: View {
     var body: some View {
         let store = WorkbenchStore.shared
         TerminalScreen(terminalId: terminalId, tab: TerminalTabEvents(
-            restarted: { store.retarget(tabId, to: $0, in: threadId) },
-            renamed: { store.retarget(tabId, to: terminalId, title: $0, in: threadId) },
+            restarted: { try await store.retarget(tabId, to: $0, in: threadId) },
+            renamed: { try await store.retarget(tabId, to: terminalId, title: $0, in: threadId) },
             closed: { store.close(tabId, in: threadId) }))
             .id(terminalId)
     }

@@ -1,41 +1,93 @@
 import SwiftTerm
 import SwiftUI
 
+/// A terminal's socket: URLSession's, or a test's.
+protocol TerminalSocket: AnyObject {
+    var closeCode: URLSessionWebSocketTask.CloseCode { get }
+    func resume()
+    func receive(completionHandler: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, any Error>) -> Void)
+    func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable ((any Error)?) -> Void)
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: TerminalSocket {}
+
 /// Streams one BB terminal over its socket into a SwiftTerm view, and sends
-/// keystrokes and size changes back.
+/// keystrokes and size changes back. It runs only while live (its tab shown,
+/// the app active): `live(false)` closes the socket and its pings, and
+/// `live(true)` reopens it from `nextSeq`, so only missed output replays.
 @MainActor
 final class TerminalConnection: NSObject, ObservableObject, TerminalViewDelegate {
+    /// Why the connection stopped for good, until asked again.
+    enum Halt: Equatable {
+        /// The server has no such terminal (`terminal_not_found`): closed elsewhere, or gone with its host.
+        case gone
+        /// The server closed the socket as a policy violation (1008), with its reason.
+        case refused(String)
+    }
+
     @Published private(set) var session: TerminalSession?
     @Published private(set) var connected = false
+    @Published private(set) var halted: Halt?
     @Published var error: String?
 
     let terminalId: String
     private let client: BBClient
+    private let open: (URL) -> TerminalSocket
     weak var view: SwiftTerm.TerminalView?
-    private var task: URLSessionWebSocketTask?
+    private var task: TerminalSocket?
     /// The next output chunk to show, so a reconnect replays only what was missed.
-    private var nextSeq = 0
-    private var running = false
+    private(set) var nextSeq = 0
+    private(set) var running = false
     private var retryDelay: Double = 1
+    private var retry: Task<Void, Never>?
     private var pingTimer: Timer?
     private var pendingSize: (cols: Int, rows: Int)?
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
-    init(terminalId: String, client: BBClient) {
+    /// A socket is open and pinging (tests).
+    var isOpen: Bool { task != nil && pingTimer != nil }
+    /// A reconnect is waiting (tests).
+    var isRetrying: Bool { retry != nil }
+
+    init(terminalId: String, client: BBClient,
+         open: @escaping (URL) -> TerminalSocket = { URLSession.shared.webSocketTask(with: $0) }) {
         self.terminalId = terminalId
         self.client = client
+        self.open = open
     }
 
-    func start() {
-        guard !running else { return }
+    isolated deinit { stop() }
+
+    /// Runs while its tab shows and the app is active; pauses otherwise.
+    func live(_ on: Bool) { on ? start() : stop() }
+
+    /// Tries again after a refusal (`Halt.refused`); a gone terminal stays gone.
+    func reconnect() {
+        guard halted != .gone else { return }
+        halted = nil
+        error = nil
+        start()
+    }
+
+    private func start() {
+        guard !running, halted == nil else { return }
         running = true
+        retryDelay = 1
         connect()
     }
 
-    func stop() {
+    private func stop() {
         running = false
+        retry?.cancel()
+        retry = nil
+        closeSocket()
+    }
+
+    private func closeSocket() {
         pingTimer?.invalidate()
+        pingTimer = nil
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
         connected = false
@@ -43,7 +95,7 @@ final class TerminalConnection: NSObject, ObservableObject, TerminalViewDelegate
 
     private func connect() {
         guard running, task == nil else { return }
-        let task = URLSession.shared.webSocketTask(with: client.terminalSocketURL(terminalId, sinceSeq: nextSeq))
+        let task = open(client.terminalSocketURL(terminalId, sinceSeq: nextSeq))
         self.task = task
         task.resume()
         receive(on: task)
@@ -54,33 +106,41 @@ final class TerminalConnection: NSObject, ObservableObject, TerminalViewDelegate
         pingTimer?.tolerance = 5
     }
 
-    private func receive(on task: URLSessionWebSocketTask) {
+    private func receive(on task: TerminalSocket) {
         task.receive { [weak self] result in
             Task { @MainActor in
                 guard let self, self.task === task else { return }
                 switch result {
                 case .success(let message):
                     self.handle(message)
-                    self.receive(on: task)
+                    // A halt closed the socket; nothing more to read.
+                    if self.task === task { self.receive(on: task) }
                 case .failure:
-                    self.dropped()
+                    self.dropped(closeCode: task.closeCode)
                 }
             }
         }
     }
 
-    private func dropped() {
-        task = nil
-        connected = false
-        pingTimer?.invalidate()
-        // An exited terminal has nothing more to say.
-        guard running, session?.status != "exited" else { return }
+    private func dropped(closeCode: URLSessionWebSocketTask.CloseCode) {
+        closeSocket()
+        if closeCode == .policyViolation, halted == nil { halt(.refused(error ?? "The server closed the terminal's connection.")) }
+        // An exited or halted terminal has nothing more to say.
+        guard running, halted == nil, session?.status != "exited" else { return }
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, 30)
-        Task { @MainActor in
+        retry?.cancel()
+        retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.retry = nil
             self.connect()
         }
+    }
+
+    private func halt(_ why: Halt) {
+        halted = why
+        stop()
     }
 
     private func handle(_ message: URLSessionWebSocketTask.Message) {
@@ -114,7 +174,12 @@ final class TerminalConnection: NSObject, ObservableObject, TerminalViewDelegate
             let code = session?.exitCode.map { " with code \($0)" } ?? ""
             view?.feed(text: "\r\n\u{1B}[2m[Process exited\(code)]\u{1B}[0m\r\n")
         case "error":
-            error = json["message"]?.stringValue
+            if json["code"]?.stringValue == "terminal_not_found" {
+                error = nil
+                halt(.gone)
+            } else {
+                error = json["message"]?.stringValue
+            }
         default:
             break
         }
@@ -198,6 +263,7 @@ private struct TerminalCanvas: UIViewRepresentable {
         connection.view = terminal
         let container = UIView()
         container.addSubview(terminal)
+        apply(hidden, to: terminal, in: container)
         terminal.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             terminal.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -210,12 +276,17 @@ private struct TerminalCanvas: UIViewRepresentable {
 
     func updateUIView(_ container: UIView, context: Context) {
         guard let terminal = connection.view else { return }
-        // Behind the shown tab: out of reach of touches, VoiceOver and the keyboard.
-        terminal.isHidden = hidden
-        if hidden, terminal.isFirstResponder { _ = terminal.resignFirstResponder() }
+        apply(hidden, to: terminal, in: container)
         if terminal.font.pointSize != fontSize {
             terminal.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         }
+    }
+
+    /// Behind the shown tab: out of reach of touches, VoiceOver and the keyboard.
+    private func apply(_ hidden: Bool, to terminal: SwiftTerm.TerminalView, in container: UIView) {
+        terminal.isHidden = hidden
+        container.isUserInteractionEnabled = !hidden
+        if hidden, terminal.isFirstResponder { _ = terminal.resignFirstResponder() }
     }
 }
 
@@ -235,6 +306,9 @@ struct TerminalScreen: View {
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var confirmingClose = false
+    @State private var restarting = false
+
+    private var live: Bool { !hidden && scenePhase == .active }
 
     init(terminalId: String, tab: TerminalTabEvents) {
         self.terminalId = terminalId
@@ -245,14 +319,15 @@ struct TerminalScreen: View {
     var body: some View {
         TerminalCanvas(connection: connection, fontSize: fontSize, hidden: hidden)
             .background(Color(white: 0.07))
-            .overlay(alignment: .top) { banner }
-            .screenActions(actions)
-            .onAppear { connection.start() }
-            .onDisappear { connection.stop() }
-            .onChange(of: scenePhase) { _, phase in
-                // The server keeps the PTY; the socket just catches up on return.
-                if phase == .active { connection.start() } else if phase == .background { connection.stop() }
+            .overlay(alignment: .top) {
+                TerminalBanner(connection: connection, restart: { Task { await restart() } }, closeTab: tab.closed)
             }
+            .screenActions(actions)
+            // The server keeps the PTY; the socket runs only while the tab shows
+            // and the app is active, and catches up when it comes back.
+            .onAppear { connection.live(live) }
+            .onDisappear { connection.live(false) }
+            .onChange(of: live) { _, on in connection.live(on) }
             .alert("Rename terminal", isPresented: $renaming) {
                 TextField("Title", text: $newTitle)
                 Button("Cancel", role: .cancel) {}
@@ -263,33 +338,6 @@ struct TerminalScreen: View {
             } message: {
                 Text("Whatever is running in it stops.")
             }
-    }
-
-    @ViewBuilder private var banner: some View {
-        if let error = connection.error {
-            notice(error, symbol: "exclamationmark.triangle")
-        } else if let session = connection.session, session.status == "exited" {
-            HStack {
-                Label(session.statusLabel, systemImage: "stop.circle")
-                Spacer()
-                Button("Restart") { Task { await restart() } }.buttonStyle(.borderedProminent).controlSize(.small)
-            }
-            .font(.footnote)
-            .padding(10)
-            .background(.regularMaterial, in: .rect(cornerRadius: 12))
-            .padding(8)
-        } else if !connection.connected {
-            notice("Connecting…", symbol: "antenna.radiowaves.left.and.right")
-        }
-    }
-
-    private func notice(_ text: String, symbol: String) -> some View {
-        Label(text, systemImage: symbol)
-            .font(.footnote)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.regularMaterial, in: .capsule)
-            .padding(8)
     }
 
     private var actions: [ScreenAction] {
@@ -324,31 +372,87 @@ struct TerminalScreen: View {
         guard !title.isEmpty else { return }
         do {
             try await client.renameTerminal(terminalId, title: title)
-            operation.complete(on: app) { tab.renamed(title) }
+            guard app.serverURL == client.baseURL else { return }
+            try await tab.renamed(title)
         } catch {
             connection.error = BBClient.describe(error, server: client.baseURL)
         }
     }
 
+    /// One at a time: each restart makes a new session.
     private func restart() async {
-        do { let id = try await client.restartTerminal(terminalId).id; operation.complete(on: app) { tab.restarted(id) } } catch {
+        guard !restarting else { return }
+        restarting = true
+        defer { restarting = false }
+        do {
+            let id = try await client.restartTerminal(terminalId).id
+            guard app.serverURL == client.baseURL else { return }
+            try await tab.restarted(id)
+        } catch {
             connection.error = BBClient.describe(error, server: client.baseURL)
         }
     }
 
+    /// A terminal the server no longer has (404) is closed already: the tab goes too.
     private func close() async {
         do {
             try await client.closeTerminal(terminalId)
-            operation.complete(on: app) { tab.closed() }
+        } catch let error as BBError where error.status == 404 {
         } catch {
             connection.error = BBClient.describe(error, server: client.baseURL)
+            return
         }
+        guard app.serverURL == client.baseURL else { return }
+        tab.closed()
     }
 }
 
-/// What the terminal's tab does when the terminal changes.
+/// What the terminal's tab does when the terminal changes. Restart and
+/// rename update the tab in Studio and throw when it didn't take.
 struct TerminalTabEvents {
-    var restarted: (String) -> Void
-    var renamed: (String) -> Void
+    var restarted: (String) async throws -> Void
+    var renamed: (String) async throws -> Void
     var closed: () -> Void
+}
+
+/// Over the terminal: why it is stopped, or that it is connecting.
+private struct TerminalBanner: View {
+    @ObservedObject var connection: TerminalConnection
+    let restart: () -> Void
+    let closeTab: () -> Void
+
+    var body: some View {
+        if connection.halted == .gone {
+            card("This terminal no longer exists", symbol: "xmark.circle", action: ("Close tab", closeTab))
+        } else if case .refused(let reason) = connection.halted {
+            card(reason, symbol: "exclamationmark.triangle", action: ("Reconnect", connection.reconnect))
+        } else if let error = connection.error {
+            notice(error, symbol: "exclamationmark.triangle")
+        } else if let session = connection.session, session.status == "exited" {
+            card(session.statusLabel, symbol: "stop.circle", action: ("Restart", restart))
+        } else if !connection.connected {
+            notice("Connecting…", symbol: "antenna.radiowaves.left.and.right")
+        }
+    }
+
+    private func card(_ text: String, symbol: String, action: (String, () -> Void)) -> some View {
+        HStack {
+            Label(text, systemImage: symbol)
+            Spacer()
+            Button(action.0, action: action.1).buttonStyle(.borderedProminent).controlSize(.small)
+        }
+        .font(.footnote)
+        .padding(10)
+        .background(.regularMaterial, in: .rect(cornerRadius: 12))
+        .padding(8)
+    }
+
+    private func notice(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.footnote)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.regularMaterial, in: .capsule)
+            .padding(8)
+    }
 }
