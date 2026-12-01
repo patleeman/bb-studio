@@ -19,17 +19,18 @@
 // they wait in feed_pending and go out with the publisher's next action or
 // run. An ordinary thread's items go to that thread; once it is archived or
 // deleted nothing is sent (that would wake it): an action says "Publisher is
-// gone." and only Done is left.
+// gone." and Try again checks again (the user may have restored the thread).
 import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import type { FeedPublishSpec as Spec } from "./contract";
-import { validateEdits, validatePublish } from "./validate";
+import { defaultEdits, primaryBlocked, validateEdits, validatePublish } from "./validate";
 
 export const FEED_TRIGGER_OWNER = "feed";
 export const FEED_ACTION_MARKER = "[bb feed action]";
 export const FEED_FEEDBACK_MARKER = "[bb feed feedback]";
 export const FEED_OFF_MARKER = "[bb feed off]";
 export const FEED_CLOSED_MARKER = "[bb feed closed]";
+export const FEED_REOPENED_MARKER = "[bb feed reopened]";
 export const FEED_GONE_NOTE = "Publisher is gone.";
 /** Studio's own items (the probation question) are published as this plugin; their actions run here. */
 export const FEED_SYSTEM: PublisherRef = { type: "plugin", id: "studio", title: "Studio" };
@@ -155,6 +156,15 @@ export function closedMessage(items: FeedItem[], how: "done" | "dismissed" | "ex
     ...items.map((item) => `${FEED_CLOSED_MARKER} ${JSON.stringify({ itemId: item.id, key: item.key, kind: item.kind, how, ...(how === "done" ? { label: item.doneLabel ?? "Done" } : {}) })}`),
     `${one ? `Your ${items[0]!.kind} feed item ${items[0]!.id}` : `These ${items.length} feed items of yours`} left the feed: ${how === "done" ? "the user closed it with its Done button (its label is in the line above)" : CLOSE_WORDS[how]}. This is not an action and ${one ? "the item is" : "they are"} already closed: don't call feed_resolve. Do the follow-up you planned for this close (for example, archive the mail when the label is Archive), then reply exactly [PASS]. With nothing to do, reply exactly [PASS].`,
     ...(routed ? items.flatMap(itemBlock) : []),
+  ].join("\n");
+}
+
+/** What a notifyOnClose publisher hears when the user undoes a Done or Dismiss: the item is open again. */
+export function reopenedMessage(item: FeedItem, how: "done" | "dismissed", routed = false): string {
+  return [
+    `${FEED_REOPENED_MARKER} ${JSON.stringify({ itemId: item.id, key: item.key, kind: item.kind, how })}`,
+    `The user undid closing your ${item.kind} feed item ${item.id} (${how}): it is open in the feed again. This is not an action: don't call feed_resolve. If you did a follow-up for the close (for example, archived the mail), undo it now, then reply exactly [PASS]. With nothing to undo, reply exactly [PASS].`,
+    ...(routed ? itemBlock(item) : []),
   ].join("\n");
 }
 
@@ -324,7 +334,12 @@ export class FeedService {
     if (action.href) throw new FeedError(`${action.label} is a link; the app opens it.`);
     if (item.kind === "digest" && actionId === "undo" && typeof edits.entry !== "string") throw new FeedError("Undo needs edits.entry.");
     if (item.working) throw new FeedError(`${item.publisher.title} is still working on this item.`, "closed");
-    const merged = validateEdits(item, { ...item.edits, ...validateEdits(item, edits) });
+    // The primary sends what the card shows chosen: a decision's recommended option unless the user picked another.
+    const primary = actionId === item.primary.id;
+    const given = { ...item.edits, ...validateEdits(item, edits) };
+    const merged = validateEdits(item, primary ? { ...defaultEdits(item), ...given } : given);
+    const blocked = primary ? primaryBlocked(item, merged) : null;
+    if (blocked) throw new FeedError(blocked);
     if (item.publisher.type === FEED_SYSTEM.type && item.publisher.id === FEED_SYSTEM.id) return this.actOnSystemItem(item, merged);
     // Single flight: a second act (another device, a double click) finds it working and is refused.
     const working = this.deps.store.startWorking(id, actionId);
@@ -445,9 +460,12 @@ export class FeedService {
     return this.resolve(item.id, true, "Turned off")!;
   }
 
+  /** Saves edits in place. A failed outcome's note is about the last try: once the user changes the answer, it goes. */
   edit(id: string, edits: Record<string, unknown>): FeedItem {
     const item = this.open(id);
-    const next = this.deps.store.mergeEdits(id, validateEdits(item, edits))!;
+    const clean = validateEdits(item, edits);
+    if (item.outcome && !item.outcome.ok && Object.keys(clean).length) this.deps.store.clearOutcome(id);
+    const next = this.deps.store.mergeEdits(id, clean)!;
     this.deps.changed(item.botId, [id]);
     return next;
   }
@@ -487,12 +505,19 @@ export class FeedService {
     return this.tell(told[0]!, (routed) => closedMessage(told, how, routed), told.map((item) => ({ item, actionId: "closed", edits: {}, closed: { kind: item.kind, how } })), true);
   }
 
-  /** Undo for Snooze, Done and Dismiss. */
+  /**
+   * Undo for Snooze, Done and Dismiss. A publisher that heard the close
+   * (notifyOnClose) hears the reopen too, so it can undo its follow-up.
+   */
   reopen(id: string): FeedItem {
     const item = this.open(id);
     const next = this.deps.store.setState(id, "new")!;
     this.deps.triggers.remove(FEED_TRIGGER_OWNER, id);
     this.deps.changed(item.botId, [id]);
+    const wasClosed = item.state === "done" || item.state === "dismissed";
+    if (wasClosed && this.deps.store.delivery(id)?.notifyClose) {
+      void this.tell(next, (routed) => reopenedMessage(next, item.state as "done" | "dismissed", routed), [{ actionId: "reopened", edits: {}, reopened: { kind: next.kind, how: item.state as "done" | "dismissed" } }], true);
+    }
     return next;
   }
 

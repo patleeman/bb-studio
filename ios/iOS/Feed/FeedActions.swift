@@ -39,9 +39,12 @@ struct FeedActionRunner {
 
     func run(_ action: FeedActionSpec) {
         if let href = action.href { return FeedNav.follow(href, app: app) }
+        if action.id == item.primary?.id, store.primaryBlocked(item) != nil { return }
         Task {
             await store.act(item, action: action.id)
-            if store.failures[item.id ?? ""] == nil { sent() }
+            // It stays while its failure shows: the call's, or the publisher's at once (gone).
+            let id = item.id ?? ""
+            if store.failures[id] == nil, store.item(id).flatMap(store.failedOutcome) == nil { sent() }
         }
     }
 }
@@ -60,20 +63,23 @@ struct FeedActionsRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if !primaryTrailing { FeedPrimaryButton(item: item, runner: runner); Spacer(minLength: 4) }
+            if !primaryTrailing { FeedPrimaryButton(item: item, store: store, runner: runner); Spacer(minLength: 4) }
             FeedSnoozeButton(item: item, store: store)
             FeedDoneButton(item: item, store: store)
             // A pushed screen has its secondaries and 👍/👎 in its content: no ⋯ there.
             if secondaryInMenu {
                 FeedMoreMenu(item: item, store: store, secondaries: FeedActionSpec.secondary(item), runner: runner, askWhy: askWhy)
             }
-            if primaryTrailing { Spacer(minLength: 4); FeedPrimaryButton(item: item, runner: runner) }
+            if primaryTrailing { Spacer(minLength: 4); FeedPrimaryButton(item: item, store: store, runner: runner) }
         }
     }
 }
 
+/// The primary: its label, "Try again" after the publisher's failure (a gone
+/// publisher too: the try checks again), off while working or with no answer to send.
 struct FeedPrimaryButton: View {
     let item: Studio.FeedItem
+    let store: FeedStore
     let runner: FeedActionRunner
     @State private var confirming = false
     @Environment(\.look) private var look
@@ -83,18 +89,24 @@ struct FeedPrimaryButton: View {
             Button {
                 if action.confirm != nil { confirming = true } else { runner.run(action) }
             } label: {
-                Text(item.working != nil ? "Working…" : action.label).font(.body.weight(.semibold)).lineLimit(1)
+                Text(label(action)).font(.body.weight(.semibold)).lineLimit(1)
                     .padding(.horizontal, 8).frame(minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .tint(look.accent)
-            .disabled(item.working != nil)
+            .disabled(item.working != nil || store.primaryBlocked(item) != nil)
+            .accessibilityHint(store.primaryBlocked(item) ?? "")
             .accessibilityIdentifier("feedPrimary")
             .confirmationDialog(action.confirm ?? "", isPresented: $confirming, titleVisibility: .visible) {
                 Button(action.label) { runner.run(action) }
             }
         }
+    }
+
+    private func label(_ action: FeedActionSpec) -> String {
+        if item.working != nil { return "Working…" }
+        return store.failedOutcome(item) != nil ? "Try again" : action.label
     }
 }
 

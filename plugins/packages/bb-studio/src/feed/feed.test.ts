@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import { FEED_PUBLISHER_CAP, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
-import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, FEED_FEEDBACK_MARKER, FEED_GONE_NOTE, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedPublisherGone, FeedService, type FeedDeps } from "./service";
+import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, FEED_REOPENED_MARKER, FEED_FEEDBACK_MARKER, FEED_GONE_NOTE, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedPublisherGone, FeedService, type FeedDeps } from "./service";
 import { FeedStore } from "./store";
-import { FeedValidationError, validatePublish } from "./validate";
+import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
@@ -775,6 +775,116 @@ describe("the close callback (notifyOnClose)", () => {
     const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
     env.archived.add("thr_a");
     env.feed.done(item.id);
+    await flush();
+    expect(env.sent).toHaveLength(0);
+  });
+});
+
+describe("a decision's answer", () => {
+  const decision = (payload: Record<string, unknown> = {}): FeedPublishSpec => ({
+    key: "d", ...EXAMPLES.decision, secondary: [{ id: "later", label: "Ask me later" }],
+    payload: { ...EXAMPLES.decision.payload, ...payload },
+  } as FeedPublishSpec);
+
+  it("sends the recommended option when the user answers without touching the card", async () => {
+    const env = setup();
+    const { item } = await env.feed.publishFromThread("thr_a", decision()) as { item: FeedItem };
+    await env.feed.act(item.id, "answer");
+    expect(editsBlock(env.sent[0]!.text)).toEqual({ choice: "bullets" });
+  });
+
+  it("sends the user's pick over the recommendation, and no default with a secondary action", async () => {
+    const env = setup();
+    const picked = (await env.feed.publishFromThread("thr_a", decision()) as { item: FeedItem }).item;
+    await env.feed.act(picked.id, "answer", { choice: "prose" });
+    expect(editsBlock(env.sent[0]!.text)).toEqual({ choice: "prose" });
+    const later = (await env.feed.publishFromThread("thr_a", { ...decision(), key: "d2" }) as { item: FeedItem }).item;
+    await env.feed.act(later.id, "later");
+    expect(env.sent[1]!.text).not.toMatch(/feed-edits/);
+  });
+
+  it("refuses an answer with no choice, or Something else with no words", async () => {
+    const env = setup();
+    const { item } = await env.feed.publishFromThread("thr_a", decision({ recommended: undefined })) as { item: FeedItem };
+    await expect(env.feed.act(item.id, "answer")).rejects.toThrow(/Pick an option/);
+    await expect(env.feed.act(item.id, "answer", { choice: "other", note: "  " })).rejects.toThrow(/Write your answer/);
+    expect(env.sent).toHaveLength(0);
+    expect(env.store.get(item.id)!.working).toBeNull();
+    await env.feed.act(item.id, "answer", { choice: "other", note: "Both, as a table" });
+    expect(editsBlock(env.sent[0]!.text)).toEqual({ choice: "other", note: "Both, as a table" });
+  });
+
+  it("drops a failed note once the user picks again", async () => {
+    const env = setup();
+    const { item } = await env.feed.publishFromThread("thr_a", decision()) as { item: FeedItem };
+    await env.feed.act(item.id, "answer");
+    await env.feed.resolveFromThread("thr_a", { id: item.id }, false, "That option is no longer possible.");
+    expect(env.store.get(item.id)!.outcome).toMatchObject({ ok: false });
+    expect(env.feed.edit(item.id, { choice: "prose" }).outcome).toBeNull();
+  });
+
+  it("helpers: the default is the recommendation; blocked without a choice", () => {
+    const item = { kind: "decision" as const, payload: { ...EXAMPLES.decision.payload } };
+    expect(defaultEdits(item)).toEqual({ choice: "bullets" });
+    expect(defaultEdits({ kind: "email", payload: {} })).toEqual({});
+    expect(primaryBlocked(item, {})).toMatch(/Pick/);
+    expect(primaryBlocked(item, defaultEdits(item))).toBeNull();
+    expect(primaryBlocked({ kind: "email", payload: {} }, {})).toBeNull();
+  });
+});
+
+describe("Try again after Publisher is gone", () => {
+  it("checks again: a restored thread gets the action", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email());
+    env.archived.add("thr_a");
+    expect((await env.feed.act(item.id, "send")).outcome).toMatchObject({ gone: true });
+    env.archived.delete("thr_a");
+    const retried = await env.feed.act(item.id, "send");
+    expect(retried.working).toMatchObject({ actionId: "send" });
+    expect(retried.outcome).toBeNull();
+    expect(env.sent.map((each) => each.threadId)).toEqual(["thr_a"]);
+  });
+});
+
+describe("the reopened notice (notifyOnClose)", () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const line = (text: string, marker: string) => JSON.parse(text.split("\n")[0]!.slice(marker.length));
+
+  it("tells the thread when the user undoes Done, after the close", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
+    env.feed.done(item.id);
+    expect(env.feed.reopen(item.id).state).toBe("new");
+    await flush();
+    expect(env.sent).toHaveLength(2);
+    expect(env.sent[0]!.text.startsWith(FEED_CLOSED_MARKER)).toBe(true);
+    expect(env.sent[1]!.text.startsWith(FEED_REOPENED_MARKER)).toBe(true);
+    expect(line(env.sent[1]!.text, FEED_REOPENED_MARKER)).toEqual({ itemId: item.id, key: "mail:1", kind: "email", how: "done" });
+    expect(env.sent[1]!.text).toMatch(/undo it now/);
+    expect(env.store.get(item.id)!.working).toBeNull();
+  });
+
+  it("calls a plugin back with actionId reopened", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.feed.publishFromPlugin("deliveries", email({ key: "p", notifyOnClose: true }), "deliveries.act") as { item: FeedItem };
+    env.feed.dismiss(item.id);
+    env.feed.reopen(item.id);
+    await flush();
+    expect(env.calls.map((call) => call.input)).toEqual([
+      { itemId: item.id, key: "p", actionId: "closed", edits: {}, closed: { kind: "email", how: "dismissed" } },
+      { itemId: item.id, key: "p", actionId: "reopened", edits: {}, reopened: { kind: "email", how: "dismissed" } },
+    ]);
+  });
+
+  it("says nothing without notifyOnClose, or when Undo follows a Snooze", async () => {
+    const env = scheduledSetup();
+    const quiet = (await env.publish("thr_a", email({ key: "a" }))).item;
+    env.feed.done(quiet.id);
+    env.feed.reopen(quiet.id);
+    const snoozed = (await env.publish("thr_a", email({ key: "b", notifyOnClose: true }))).item;
+    env.feed.snooze(snoozed.id, T0 + HOUR);
+    env.feed.reopen(snoozed.id);
     await flush();
     expect(env.sent).toHaveLength(0);
   });

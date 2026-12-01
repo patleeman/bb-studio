@@ -214,6 +214,11 @@ export class FeedStore {
     })();
   }
 
+  /** Forgets the last outcome (a failure the user has moved past). */
+  clearOutcome(id: string): FeedItem | null {
+    return this.update(id, "outcome = NULL", {});
+  }
+
   /** Marks an action as sent; null when one is already working (single flight). */
   startWorking(id: string, actionId: string): FeedItem | null {
     const changed = this.db.prepare("UPDATE feed_items SET working_action = @action, working_at = @now, outcome = NULL, updated_at = @now WHERE id = @id AND working_action IS NULL")

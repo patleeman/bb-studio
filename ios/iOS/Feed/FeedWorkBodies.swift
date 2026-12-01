@@ -213,7 +213,8 @@ struct FeedDecisionBody: View {
     let context: FeedContext
     let payload: Studio.FeedDecisionPayload
 
-    private var choice: String? { context.store.editText(context.item, "choice") ?? payload.recommended }
+    /// The store's value, which is the recommended option until the user picks: what's shown chosen is what Answer sends.
+    private var choice: String? { context.store.editText(context.item, "choice") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

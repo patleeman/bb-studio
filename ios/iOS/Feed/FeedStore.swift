@@ -23,6 +23,9 @@ final class FeedStore {
     var toast: FeedToast?
     /// An action that failed to reach the server, shown on the item.
     private(set) var failures: [String: String] = [:]
+    /// A failed outcome (by its time) the user has since changed the answer for:
+    /// its note is stale. The server drops it with the edit's save.
+    private var movedPast: [String: Int] = [:]
 
     private var listener: UUID?
     private weak var realtime: BBRealtime?
@@ -150,9 +153,10 @@ final class FeedStore {
 
     // MARK: Edits
 
-    /// A field's value: typed here, else saved on the item (from any device).
+    /// A field's value: typed here, else saved on the item (from any device),
+    /// else what the card shows chosen untouched (a decision's recommended option).
     func edit(_ item: Studio.FeedItem, _ key: String) -> JSONValue? {
-        drafts[item.id ?? ""]?[key] ?? item.edit(key)?.json
+        drafts[item.id ?? ""]?[key] ?? item.edit(key)?.json ?? item.defaultEdits[key]?.json
     }
 
     func editText(_ item: Studio.FeedItem, _ key: String) -> String? {
@@ -163,6 +167,7 @@ final class FeedStore {
     func setEdit(_ item: Studio.FeedItem, _ key: String, _ value: JSONValue) {
         guard let id = item.id else { return }
         drafts[id, default: [:]][key] = value
+        if let outcome = item.outcome, outcome.ok == false, let at = outcome.at { movedPast[id] = at }
         saves[id]?.cancel()
         saves[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -177,10 +182,30 @@ final class FeedStore {
     }
 
     /// Everything edited: what's saved on the item, then what's typed here.
-    func allEdits(_ item: Studio.FeedItem) -> [String: JSONValue] {
+    private func allEdits(_ item: Studio.FeedItem) -> [String: JSONValue] {
         var edits = (item.edits ?? [:]).mapValues(\.json)
         for (key, value) in drafts[item.id ?? ""] ?? [:] { edits[key] = value }
         return edits
+    }
+
+    /// What an action sends: on the primary, what the card shows chosen
+    /// untouched first, so what's shown selected is exactly what's sent.
+    func sendEdits(_ item: Studio.FeedItem, action: String) -> [String: JSONValue] {
+        var edits = action == item.primary?.id ? item.defaultEdits.mapValues(\.json) : [:]
+        for (key, value) in allEdits(item) { edits[key] = value }
+        return edits
+    }
+
+    /// Why the primary can't go yet (a decision with no choice), or nil.
+    func primaryBlocked(_ item: Studio.FeedItem) -> String? {
+        item.primaryBlocked(sendEdits(item, action: item.primary?.id ?? ""))
+    }
+
+    /// The publisher's failure note, unless the user has changed the answer since.
+    func failedOutcome(_ item: Studio.FeedItem) -> Studio.FeedItemOutcome? {
+        guard let outcome = item.outcome, outcome.ok == false else { return nil }
+        if let at = outcome.at, movedPast[item.id ?? ""] == at { return nil }
+        return outcome
     }
 
     // MARK: Actions
@@ -191,7 +216,7 @@ final class FeedStore {
         guard let id = item.id else { return }
         saves[id]?.cancel()
         failures[id] = nil
-        var edits = allEdits(item)
+        var edits = sendEdits(item, action: action)
         for (key, value) in extra { edits[key] = value }
         do {
             if let next = try await client.feedAct(id, action: action, edits: edits) { replace(next) }
