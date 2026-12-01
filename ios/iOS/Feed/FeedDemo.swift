@@ -275,8 +275,8 @@ extension FeedDemo {
                 item("fd_custom", kind: "custom", publisher: "Deliveries", reason: "Someone needs to be home to sign",
                      title: "Halden Outfitters package arrives Thu", summary: "Signature needed, 10 AM – 2 PM",
                      payload: [
-                        "card": ["type": "html", "html": "<div id='c' style='padding:10px'><b>Halden Outfitters · 2 items</b><p>Arrives Thu, 10 AM – 2 PM.</p><button onclick=\"feed.edit({note:'leave at door'})\">Leave at door</button></div>"],
-                        "data": ["carrier": "Swiftline"], "height": 140,
+                        "card": ["type": "html", "html": "<div id='c' style='padding:10px'><b>Halden Outfitters · 2 items</b><p>Arrives Thu, 10 AM – 2 PM.</p><p><em>Signature required.</em></p></div>"],
+                        "data": ["carrier": "Swiftline"],
                      ],
                      primary: ("redirect", "Leave with a neighbor"), age: 13 * hour),
                 item("fd_broken", kind: "email", publisher: "Inbox sweep", reason: nil,

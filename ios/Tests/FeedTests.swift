@@ -186,14 +186,14 @@ final class FeedPayloadTests: XCTestCase {
     }
 
     func testCustomHTML() throws {
-        let body = FeedBody(try item("custom", #"{"card":{"type":"html","html":"<b>Hi</b>"},"data":{"n":1},"height":2000}"#))
+        let body = FeedBody(try item("custom", #"{"card":{"type":"html","html":"<b>Hi</b>"},"data":{"n":1},"height":200}"#))
         guard case .custom(let card) = body else { return XCTFail("\(body)") }
         XCTAssertEqual(card.html, "<b>Hi</b>")
-        XCTAssertEqual(card.height, FeedCustomCard.maxHeight, "the frame caps the height")
     }
 
-    func testCustomMiniFallsBack() throws {
-        guard case .fallback = FeedBody(try item("custom", #"{"card":{"type":"mini","miniId":"mini_0123456789abcdef"}}"#)) else { return XCTFail() }
+    func testCustomMiniShowsTitleAndOpen() throws {
+        guard case .mini(let id) = FeedBody(try item("custom", #"{"card":{"type":"mini","miniId":"mini_0123456789abcdef"}}"#)) else { return XCTFail() }
+        XCTAssertEqual(id, "mini_0123456789abcdef")
     }
 
     func testMissingFieldsFallBackToTitleAndSummary() throws {
@@ -233,13 +233,14 @@ final class FeedPayloadTests: XCTestCase {
 }
 
 final class FeedSandboxTests: XCTestCase {
-    func testThePolicyComesFirstAndBlocksTheNetwork() {
+    func testThePolicyComesFirstAndRunsNothing() {
         let document = FeedSandbox.document("<img src='https://example.com/x.png'>")
         let policy = document.range(of: "Content-Security-Policy")!
         XCTAssertLessThan(policy.lowerBound, document.range(of: "<img")!.lowerBound)
         XCTAssertTrue(FeedSandbox.policy.hasPrefix("default-src 'none'"))
+        XCTAssertFalse(FeedSandbox.policy.contains("script-src"), "drawn, never run")
+        XCTAssertFalse(FeedSandbox.policy.contains("connect-src"), "nothing reopens the network")
         XCTAssertTrue(FeedSandbox.policy.contains("form-action 'none'"))
-        XCTAssertFalse(FeedSandbox.policy.contains("connect-src"), "nothing reopens fetch or sockets")
     }
 
     func testOnlyItsOwnDocumentLoads() {
@@ -248,14 +249,6 @@ final class FeedSandboxTests: XCTestCase {
         XCTAssertFalse(FeedSandbox.allows(URL(string: "https://example.com")))
         XCTAssertFalse(FeedSandbox.allows(URL(string: "bbstudio://page/x")))
         XCTAssertFalse(FeedSandbox.allows(nil))
-    }
-
-    func testEditsOnly() {
-        XCTAssertEqual(FeedSandbox.edits(from: ["edits": ["note": "leave at door", "n": 2]]), ["note": "leave at door", "n": 2])
-        XCTAssertNil(FeedSandbox.edits(from: ["action": "send"]), "a card can't act")
-        XCTAssertNil(FeedSandbox.edits(from: ["edits": [String: Any]()]))
-        XCTAssertNil(FeedSandbox.edits(from: ["edits": ["big": String(repeating: "x", count: 30_000)]]))
-        XCTAssertNil(FeedSandbox.edits(from: "edits"))
     }
 }
 

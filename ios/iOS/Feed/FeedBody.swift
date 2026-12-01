@@ -16,6 +16,8 @@ enum FeedBody {
     case decision(Studio.FeedDecisionPayload)
     case text(String)
     case custom(FeedCustomCard)
+    /// A mini app card: the title and summary with Open.
+    case mini(String)
     case fallback
 
     init(_ item: Studio.FeedItem) {
@@ -58,7 +60,9 @@ enum FeedBody {
             guard let p = item.payload(as: Studio.FeedTextPayload.self), let markdown = p.markdown, !markdown.isEmpty else { return nil }
             return .text(markdown)
         case .custom:
-            return item.payload(as: Studio.FeedCustomPayload.self).flatMap(FeedCustomCard.init).map(FeedBody.custom)
+            guard let p = item.payload(as: Studio.FeedCustomPayload.self), case .object(let card)? = p.card else { return nil }
+            if card["type"]?.stringValue == "mini", let id = card["miniId"]?.stringValue { return .mini(id) }
+            return FeedCustomCard(p).map(FeedBody.custom)
         case .unknown, nil:
             return nil
         }
@@ -74,23 +78,18 @@ enum FeedBody {
     }
 }
 
-/// A custom kind's sandboxed card: HTML (the only kind the phone runs; a
-/// mini app card falls back to the title and summary), its data, and the
-/// height it asks for, capped.
+/// A custom kind's HTML card (drawn, never run; `FeedCustomBody`). It
+/// takes its content's height, capped here.
 struct FeedCustomCard: Equatable {
     var html: String
-    var data: StudioJSONValue?
-    var height: Double
 
-    static let maxHeight: Double = 480
-    static let minHeight: Double = 40
+    static let maxHeight: CGFloat = 480
+    static let minHeight: CGFloat = 40
 
     init?(_ payload: Studio.FeedCustomPayload) {
         guard case .object(let card)? = payload.card, card["type"]?.stringValue == "html",
               let html = card["html"]?.stringValue, !html.isEmpty else { return nil }
         self.html = html
-        data = payload.data
-        height = min(max(Double(payload.height ?? 160), Self.minHeight), Self.maxHeight)
     }
 }
 
