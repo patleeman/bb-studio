@@ -78,6 +78,9 @@ export function registerBringOverRoutes(
   installer: PluginInstaller | null,
 ): void {
   let snapshotting: Promise<SourceSnapshot> | null = null;
+  // The app polls some routes (jobs/current); log a route only when what
+  // the log line would say changes, so a poll does not flood the log.
+  const lastLogged = new Map<string, string>();
 
   function requireUi(context: Context, route: string): void {
     const callerThread = context.req.header("x-bb-caller-thread") ?? null;
@@ -86,16 +89,18 @@ export function registerBringOverRoutes(
       callerThread === null &&
       !cli &&
       uiTokenMatches(context.req.header(UI_TOKEN_HEADER));
-    deps.logger.info(
-      {
-        route,
-        callerThread,
-        cli,
-        origin: context.req.header("origin") ?? null,
-        allowed,
-      },
-      "Bring-over request",
-    );
+    const entry = {
+      route,
+      callerThread,
+      cli,
+      origin: context.req.header("origin") ?? null,
+      allowed,
+    };
+    const key = JSON.stringify(entry);
+    if (!allowed || lastLogged.get(route) !== key) {
+      lastLogged.set(route, key);
+      deps.logger.info(entry, "Bring-over request");
+    }
     if (!allowed) {
       throw new ApiError(
         403,
