@@ -48,6 +48,22 @@
     "output": "Set-Cookie: [redacted …Only]"
   },
   {
+    "input": "Cookie: a=\"x\"; session=SECRET",
+    "output": "Cookie: [redacted …CRET]"
+  },
+  {
+    "input": "curl -H 'Cookie: a=1; s=SECRET' https://x.test",
+    "output": "curl -H 'Cookie: [redacted …test]"
+  },
+  {
+    "input": "{\"cookie\": \"a=\\\"x\\\"; session=SECRET\", \"other\": 1}",
+    "output": "{\"cookie\": \"[redacted …CRET]\", \"other\": 1}"
+  },
+  {
+    "input": "{\"Set-Cookie\":\"sid=abc123def4567890; Path=/\"}",
+    "output": "{\"Set-Cookie\":\"[redacted …th=/]\"}"
+  },
+  {
     "input": "curl -H 'Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ='",
     "output": "curl -H 'Authorization: [redacted …MzQ=]'"
   },

@@ -24,9 +24,8 @@ export function registerForkUiTokenIpc(
   appWebContentsIds: ReadonlySet<number>,
 ): void {
   ipcMain.handle(FORK_UI_TOKEN_GET_CHANNEL, (event: IpcMainInvokeEvent) =>
-    event.senderFrame !== null &&
-    event.senderFrame !== undefined &&
-    event.senderFrame === event.sender.mainFrame &&
+    event.senderFrame != null &&
+    event.senderFrame.parent === null &&
     appWebContentsIds.has(event.sender.id)
       ? forkUiToken()
       : null,
