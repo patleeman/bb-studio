@@ -230,7 +230,7 @@ enum Links {
             guard let id, let url = URL(string: id), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return .elsewhere("That link names no web page.") }
             return .safari(url)
         case .file, .diff: return .threadFiles
-        case .terminal: return .elsewhere("Open terminals from the thread's ⋯ menu.")
+        case .terminal: return .elsewhere("Terminals open as tabs in their conversation's Workbench.")
         case .vscode: return .elsewhere("VS Code opens on your Mac.")
         case .workflow: return .elsewhere("Workflow runs open on your Mac.")
         }

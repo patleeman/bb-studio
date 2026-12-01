@@ -20,8 +20,6 @@ public struct TerminalSession: Decodable, Identifiable, Hashable, Sendable {
     public var updatedAt: Double
     public var lastUserInputAt: Double?
 
-    public var isActive: Bool { status == "starting" || status == "running" }
-
     public var statusLabel: String {
         switch status {
         case "exited": exitCode.map { "Exited (\($0))" } ?? "Exited"
@@ -30,68 +28,31 @@ public struct TerminalSession: Decodable, Identifiable, Hashable, Sendable {
         default: "Running"
         }
     }
-
-    /// The last path component of where it started, `~` for the home folder.
-    public var shortCwd: String {
-        let parts = initialCwd.split(separator: "/")
-        if parts.count == 2, parts[0] == "Users" { return "~" }
-        return parts.last.map(String.init) ?? initialCwd
-    }
 }
 
-/// Where a terminal runs.
-public enum TerminalScope: Hashable, Sendable {
-    case thread(String)
-    case environment(String)
-
-    /// A thread's terminals, as its ⋯ menu offers them: scoped to the thread,
-    /// and only once it has an environment for the shell to run in.
-    public static func forThread(_ threadId: String, environmentId: String?) -> TerminalScope? {
-        environmentId == nil ? nil : .thread(threadId)
-    }
-
-    var query: String {
-        switch self {
-        case .thread(let id): "threadId=\(id)"
-        case .environment(let id): "environmentId=\(id)"
-        }
-    }
-
-    var target: JSONValue {
-        switch self {
-        case .thread(let id): ["kind": "thread", "threadId": .string(id)]
-        case .environment(let id): ["kind": "environment", "environmentId": .string(id)]
+/// Why a terminal didn't start, in words that say what to do. The server
+/// answers 502 when the conversation's host is offline, 504 when it didn't
+/// answer in time, and 409 when the conversation has no workspace yet.
+public enum TerminalStartError {
+    public static func describe(_ error: Error, server: URL) -> String {
+        guard let error = error as? BBError else { return BBClient.describe(error, server: server) }
+        switch error.status {
+        case 502: return "The conversation's machine isn't connected to BB."
+        case 504: return "The conversation's machine didn't answer in time."
+        case 409 where error.message.localizedCaseInsensitiveContains("environment"): return "This conversation has no workspace yet."
+        default: return error.message
         }
     }
 }
 
 extension BBClient {
-    public func terminals(_ scope: TerminalScope) async throws -> [TerminalSession] {
-        struct Result: Decodable { var sessions: [TerminalSession] }
-        let result: Result = try await get("/api/v1/terminals?\(scope.query)")
-        return result.sessions
-    }
-
-    public func terminal(_ id: String) async throws -> TerminalSession {
-        try await get("/api/v1/terminals/\(id)")
-    }
-
-    /// Opens a shell, or runs `command` when given.
-    public func createTerminal(
-        _ scope: TerminalScope, cols: Int, rows: Int, command: String? = nil, title: String? = nil
-    ) async throws -> TerminalSession {
-        var body: [String: JSONValue] = [
-            "target": scope.target,
+    /// A new shell in the conversation's workspace, on its host.
+    public func createTerminal(threadId: String, cols: Int, rows: Int) async throws -> TerminalSession {
+        try await post("/api/v1/terminals", [
+            "target": ["kind": "thread", "threadId": .string(threadId)],
             "cols": .number(Double(min(max(cols, 1), 500))),
             "rows": .number(Double(min(max(rows, 1), 200))),
-        ]
-        if let command = command?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty {
-            body["start"] = ["mode": "command", "command": .string(command)]
-        }
-        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            body["title"] = .string(String(title.prefix(200)))
-        }
-        return try await post("/api/v1/terminals", .object(body))
+        ])
     }
 
     public func renameTerminal(_ id: String, title: String) async throws {

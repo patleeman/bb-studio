@@ -158,6 +158,32 @@ final class WorkbenchStore {
         }
     }
 
+    /// Starts a shell in the conversation's workspace, on its host, and opens
+    /// it as the shown tab: the desktop's Start terminal.
+    /// A terminal whose tab didn't open is closed again: with no tab, nothing on the phone reaches it.
+    func startTerminal(in threadId: String) async throws {
+        let session = try await terminals.create(threadId)
+        do {
+            try await add(.init(kind: "terminal", terminalId: session.id), title: session.title, in: threadId)
+        } catch {
+            try? await terminals.close(session.id)
+            throw error
+        }
+    }
+
+    /// Points a terminal tab at its terminal (a restarted one has a new id),
+    /// and retitles it; throws when Studio didn't take it.
+    func retarget(_ tabId: String, to terminalId: String, title: String? = nil, in threadId: String) async throws {
+        lastError = nil
+        let outcome = await mutate(threadId, op: "update", tabId: tabId, ref: .init(kind: "terminal", terminalId: terminalId), title: title)
+        guard let (result, _) = outcome, result == .ok || result == .unchanged else {
+            throw BBError(status: 0, message: lastError ?? "Studio didn't update the tab")
+        }
+    }
+
+    /// Starts and closes the terminals Start terminal makes: the server's, or a test's.
+    @ObservationIgnored var terminals = WorkbenchTerminals.server
+
     @discardableResult
     private func show(_ ref: WorkbenchTab.Ref, title: String, in threadId: String) async -> Bool {
         guard let (result, tabId) = await mutate(threadId, op: "open", ref: ref, title: title, focus: true),
@@ -217,6 +243,28 @@ final class WorkbenchStore {
     #if DEBUG
     fileprivate func setDemo(_ state: WorkbenchState) { states[state.threadId] = state }
     #endif
+}
+
+/// How Start terminal starts a terminal and closes one whose tab didn't open.
+struct WorkbenchTerminals {
+    var create: @MainActor (_ threadId: String) async throws -> (id: String, title: String)
+    var close: @MainActor (_ terminalId: String) async throws -> Void
+
+    @MainActor static let server = WorkbenchTerminals(
+        create: { threadId in
+            #if DEBUG
+            if WorkbenchDemo.state(threadId) != nil { return WorkbenchDemo.terminal() }
+            #endif
+            // SwiftTerm resizes it to the tab once it attaches.
+            let session = try await AppModel.shared.client.createTerminal(threadId: threadId, cols: 60, rows: 30)
+            return (session.id, session.title)
+        },
+        close: { terminalId in
+            #if DEBUG
+            if WorkbenchDemo.on { return }
+            #endif
+            try await AppModel.shared.client.closeTerminal(terminalId)
+        })
 }
 
 /// Tells Studio which conversations this phone shows (`threadWorkbenchShown`),
@@ -297,11 +345,21 @@ enum WorkbenchDemo {
     }
     private static var madeCount = 0
 
+    /// A started terminal, offline: a new id each time. Nothing answers on its socket.
+    static func terminal() -> (id: String, title: String) {
+        madeCount += 1
+        return ("term_qa_new_\(madeCount)", "Terminal \(madeCount)")
+    }
+
     static func mutate(_ store: WorkbenchStore, _ threadId: String, op: String, tabId: String?, ref: WorkbenchTab.Ref?,
                        title: String?) -> (WorkbenchResult, String?) {
         guard var state = states[threadId] else { return (.ok, tabId) }
         switch op {
         case "close": state.tabs.removeAll { $0.id == tabId }
+        case "update":
+            guard let ref, let at = state.tabs.firstIndex(where: { $0.id == tabId }) else { break }
+            state.tabs[at].ref = ref
+            if let title { state.tabs[at].title = title }
         case "open":
             guard let ref else { break }
             let id = "tab-\(state.version + 1)"

@@ -410,10 +410,6 @@ struct ThreadView: View {
             renaming = true
         case .model: choosingModel = true
         case .files: showingFiles = true
-        case .terminals:
-            if let scope = TerminalScope.forThread(model.threadId, environmentId: model.thread?.environmentId) {
-                push(.terminals(scope: scope, title: "Terminals"))
-            }
         case .history: showingHistory = true
         case .saveFiles: savingFiles = SaveToStudioRequest(threadId: model.threadId, seq: nil)
         case .sourcePage: if let page = session.sourcePage { push(.page(id: page.id)) }
