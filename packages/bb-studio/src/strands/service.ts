@@ -13,7 +13,7 @@ import { approvalDecisions, approvalLines, isWorkerApproval, shortApproval, type
 import { byState, liveState, strayWorkersOf, type AskSignal, type Signals, type TaskSignal, type WorkerSignal, type WorkerStatus } from "./states";
 import { StrandStore, type Strand } from "./store";
 import { REPLY_OPEN_MS } from "./reply";
-import { isPingRequest } from "../bot-cache";
+import { isPingRequest } from "../bot/cache";
 import type { EventRow } from "./turns";
 import { USER_OWNER } from "../tasks/contract";
 import { mapPool } from "../kit/pool";

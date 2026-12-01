@@ -1,3 +1,7 @@
+import { seeded } from "../canvas-utils";
+
+export { seeded };
+
 export const REEF_SIZE = 2048;
 
 export interface ReefBox { x: number; y: number; width: number; height: number }
@@ -19,17 +23,6 @@ export const LURE = { x: 336, y: 92 } as const;
 export function boxVec(name: ReefBoxName): string {
   const box = REEF_BOXES[name];
   return `vec4(${box.x}.0, ${box.y}.0, ${box.width}.0, ${box.height}.0)`;
-}
-
-export function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export function tileNoise(cells: number, seed: number): (x: number, y: number) => number {

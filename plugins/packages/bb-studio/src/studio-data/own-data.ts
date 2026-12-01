@@ -15,7 +15,7 @@
 // until it is listed here. Any error (a lock, a corrupt file, a renamed
 // table) answers "has data": the check fails closed.
 import type Database from "better-sqlite3";
-import { MEMORY_TEMPLATE } from "../bot";
+import { MEMORY_TEMPLATE } from "../bot/bot";
 import { PERSONAL_PROJECT_ID, BOT_RUN_PREFIX } from "../project-lead";
 import { CORE_TEMPLATE } from "../core-skill";
 

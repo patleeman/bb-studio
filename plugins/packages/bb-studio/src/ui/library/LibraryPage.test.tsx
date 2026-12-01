@@ -2,7 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { LibraryItem } from "../../bot-threads-contract";
+import type { LibraryItem } from "../../bot/threads-contract";
 
 const NOW = new Date("2026-11-10T15:00:00").getTime();
 const HOUR = 3_600_000;

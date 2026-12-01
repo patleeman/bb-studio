@@ -1,6 +1,6 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BotNudges, nudgeNote, nudgeReason, type NudgeOwner } from "./bot-nudge";
+import { BotNudges, nudgeNote, nudgeReason, type NudgeOwner } from "./bot/nudge";
 import { MIGRATIONS } from "./migrations";
 import { approvalDecisions, approvalDirective, approvalLines, approvalReason, approvalResolution, approvalState, waitingOn, workerApprovalRpc, type Interaction } from "./worker-approvals";
 

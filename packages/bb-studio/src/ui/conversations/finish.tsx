@@ -8,7 +8,7 @@
 //   the conversation; nothing is saved to Memory.
 import { useBbNavigate, type PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
 import { useState } from "react";
-import type { BotThreadInfo, FinishedConversation } from "../../bot-threads-contract";
+import type { BotThreadInfo, FinishedConversation } from "../../bot/threads-contract";
 import { Icon } from "../../kit/app/index";
 import { CHAT_CARD_BODY, CHAT_CARD_SKELETON, ChatCard, ChatCardAction, ChatCardFooter, ChatCardHeader, ChatCardIconButton } from "../../kit/app/chat-card";
 import { cn } from "../../kit/ui/index";

@@ -2,7 +2,7 @@
 // Scout (thr_scout); thr_child was started by Scout's thread.
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach } from "vitest";
-import { Bots, BOT_ID } from "../bot";
+import { Bots, BOT_ID } from "../bot/bot";
 import { MIGRATIONS } from "../migrations";
 import { testScheduler } from "./scheduler-fixture";
 import { PERSONAL_PROJECT_ID, ProjectLeads } from "../project-lead";

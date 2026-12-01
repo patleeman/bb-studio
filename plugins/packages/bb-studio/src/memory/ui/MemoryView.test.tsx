@@ -4,11 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { MIGRATIONS } from "../../migrations";
-import { Bots } from "../../bot";
+import { Bots } from "../../bot/bot";
 import { CORE_TEMPLATE } from "../../core-skill";
 
 const SUMMARY = "**Decisions**\n- Ship on Friday.\n\n**Left open**\n- Who writes the post?\n\n**Made**\n- The launch page.";
-const store = vi.hoisted(() => ({ bots: null as null | import("../../bot").Bots, learning: { enabled: true }, calls: [] as [string, Record<string, unknown>][], searched: [] as string[], coreReads: 0, beforeWrite: null as null | (() => void), frozenCore: null as unknown, fresh: false }));
+const store = vi.hoisted(() => ({ bots: null as null | import("../../bot/bot").Bots, learning: { enabled: true }, calls: [] as [string, Record<string, unknown>][], searched: [] as string[], coreReads: 0, beforeWrite: null as null | (() => void), frozenCore: null as unknown, fresh: false }));
 vi.mock("../../ui/live", () => {
   const read = (method: string, input: Record<string, unknown>) => {
     const bots = store.bots!;

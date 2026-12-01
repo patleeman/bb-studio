@@ -3,10 +3,10 @@ import { experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import { studioInstructions } from "../agent-instructions";
 import { AREA_TOOLS } from "../areas/register";
 import { ARTIFACT_TOOLS } from "../artifacts/server";
-import type { Bots } from "../bot";
-import type { SideThreads } from "../bot-side-threads";
-import { conversationInstructions } from "../bot-threads";
-import type { registerBotThreads } from "../bot-threads-server";
+import type { Bots } from "../bot/bot";
+import type { SideThreads } from "../bot/side-threads";
+import { conversationInstructions } from "../bot/threads";
+import type { registerBotThreads } from "../bot/threads-server";
 import { CODE_TOOLS } from "../code/server";
 import { leanFor, LeanStore } from "../context-lean";
 import { contextLeanContract } from "../context-lean-contract";
@@ -70,6 +70,8 @@ const BOT_OWN_TOOLS = [
 const CONVERSATION_TOOLS = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", CONTINUE_TOOL] as const;
 /** Only a runner's thread gets this (src/runners.ts). */
 const RUNNER_TOOLS = ["runner_report"] as const;
+/** The feed's publishing tools (src/feed/tools.ts): every kind of thread may publish. */
+const FEED_TOOLS = ["feed_publish", "feed_update", "feed_resolve"] as const;
 const KIND_TOOLS: Record<string, readonly string[]> = {
   page: PAGE_TOOLS,
   artifact: ARTIFACT_TOOLS,
@@ -268,7 +270,9 @@ export async function setupAgentConfig({
     const which = bot ? conversationNote(context.thread.id) : "";
     let gateway: { tools: string[]; instructions: string } = { tools: [], instructions: "" };
     try { gateway = getToolGateway()?.agentConfiguration({ providerId: context.provider.id, projectId: context.project.id }) ?? gateway; } catch { /* Tool Gateway never breaks Studio's configure(). */ }
-    const full = [...tools, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : []), ...gateway.tools];
+    // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
+    const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
+    const full = [...tools, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : []), ...gateway.tools];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).
@@ -299,7 +303,7 @@ export async function setupAgentConfig({
     const off = new Set(kindSettings.current.off);
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const leanRows = async () => {
     let catalog: { id: string; displayName?: string; enabled?: boolean; info?: { family?: string | null } | null }[] = [];

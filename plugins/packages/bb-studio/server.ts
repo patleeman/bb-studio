@@ -12,7 +12,7 @@
 // - The query language (src/query.ts) drives the Library, the agent tool and CLI.
 // - Studio keeps the sidebar's tabs, one per opened item (src/tabs.ts).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { registerGroupTool } from "./src/bot-page-state";
+import { registerGroupTool } from "./src/bot/page-state";
 import type { LeanStore } from "./src/context-lean";
 import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";
@@ -21,6 +21,7 @@ import { setupBotThreadExtras, setupBotThreads } from "./src/server/bot-threads-
 import { registerBotTools } from "./src/server/bot-tools";
 import { setupBotsCore } from "./src/server/bots-core";
 import { setupBuiltins } from "./src/server/builtins-wiring";
+import { setupFeed } from "./src/server/feed-wiring";
 import { registerStudioCli } from "./src/server/cli";
 import { registerCollectionTools } from "./src/server/collection-tools";
 import { setupHubWiring } from "./src/server/hub-wiring";
@@ -266,6 +267,13 @@ export default async function plugin(bb: BbPluginApi) {
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
     listItems, formatList: formatList as never, overview: hubWiring.overview,
     starredItems: views.starredItems, resolveProject, moveItemsReport,
+  });
+
+  // The feed (src/feed/): its tools come after the others so the earlier order, and prompt caches, stay.
+  setupFeed({
+    bb, db, triggers, getBots: () => botsCore.bots, getThreadStore: () => botThreadsWiring.botThreads.store,
+    runnerBot: (threadId) => runnersWiring.runners.forThread(threadId)?.bot_id ?? null,
+    sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
   });
 
   agentConfig.registerMergedTools();

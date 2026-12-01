@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Automations } from "../automations";
-import { BOT_ID, Bots } from "../bot";
+import { BOT_ID, Bots } from "../bot/bot";
 import { MIGRATIONS } from "../migrations";
 import { runOnboarding } from "../onboarding";
 import { PagesService } from "../pages/service";

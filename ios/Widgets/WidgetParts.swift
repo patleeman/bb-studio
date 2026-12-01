@@ -1,3 +1,4 @@
+#if DEBUG || BBSTUDIO_WIDGET_EXTENSION
 import SwiftUI
 import WidgetKit
 
@@ -124,3 +125,4 @@ struct WidgetBotBadge: View {
         }
     }
 }
+#endif

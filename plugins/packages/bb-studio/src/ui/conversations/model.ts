@@ -4,7 +4,7 @@
 // rows: the server's view (bot_threads_view) with BB's live thread state on
 // top, so a spinner or a question shows the moment BB knows.
 import type { PluginThreadActionTarget } from "@get-bb/plugin-sdk/app";
-import type { BotSpace, ConversationRow, WorkerRow } from "../../bot-threads-contract";
+import type { BotSpace, ConversationRow, WorkerRow } from "../../bot/threads-contract";
 import { compareWorkers, workerDone } from "../../worker-order";
 
 /** What BB's live sidebar view says about a thread (experimental_useSidebarThreads). */

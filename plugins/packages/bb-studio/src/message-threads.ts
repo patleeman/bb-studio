@@ -1,8 +1,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { existsSync } from "node:fs";
-import type { BotThreadRecord, ForkedFrom } from "./bot-threads";
+import type { BotThreadRecord, ForkedFrom } from "./bot/threads";
 import { PERSONAL_PROJECT_ID } from "./project-lead";
-import type { SideKind, SideThreads, TimelineRow } from "./bot-side-threads";
+import type { SideKind, SideThreads, TimelineRow } from "./bot/side-threads";
 import type { ReasoningLevel } from "./kit/reasoning";
 import type { ThreadSeeds } from "./thread-seeds";
 

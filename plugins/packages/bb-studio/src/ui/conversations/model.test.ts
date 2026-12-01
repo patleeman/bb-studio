@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { ConversationRow, WorkerRow } from "../../bot-threads-contract";
+import type { ConversationRow, WorkerRow } from "../../bot/threads-contract";
 import { conversationLines, staleFailure, landingThread, olderBotFromPath, olderPath, secondLine, shortAge, spaceDots, summarySections, swipeStep, switchTarget, SWIPE_IDLE_MS, SWIPE_START, SWIPE_THRESHOLD, workerLines, doneLabel, hiddenThreadTarget, workerNests, foldLevel, subtree, nestLabel, nextRunText, type WorkerNode } from "./model";
 
 const bots = [

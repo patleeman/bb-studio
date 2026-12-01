@@ -39,7 +39,10 @@
         "handsfree": "./icons/handsfree.svg",
         "phone-off": "./icons/phone-off.svg",
         "library": "./icons/library.svg",
-        "conversations": "./icons/conversations.svg"
+        "conversations": "./icons/conversations.svg",
+        "thumb": "./icons/thumb.svg",
+        "moon": "./icons/moon.svg",
+        "home": "./icons/home.svg"
       }
     },
     "server": "./server.ts",

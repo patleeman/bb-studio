@@ -293,3 +293,17 @@ describe("pages_read on a long page", () => {
     expect(await run("pages_read", { comments: { op: "list" } }, thread)).toBe("pages_read with comments needs page.");
   });
 });
+
+describe("the feed's tools", () => {
+  const feed = ["feed_publish", "feed_update", "feed_resolve"];
+  it("go to a Bot's sessions: Main, a worker, a runner", () => {
+    for (const [thread, metadata] of [["thr_main", { bot: botId }], ["thr_kind_worker", {}], ["thr_kind_runner", {}]] as const) {
+      expect(names(configure(context(thread, "claude-code", "claude-opus-5-5", { metadata })).tools), thread).toEqual(expect.arrayContaining(feed));
+    }
+  });
+
+  it("don't go to a thread no Bot has", () => {
+    const tools = names(configure(context("thr_unowned_project_thread", "claude-code", "claude-opus-5-5")).tools);
+    for (const name of feed) expect(tools).not.toContain(name);
+  });
+});

@@ -14,7 +14,7 @@
 // split) is retired: nothing reads or writes it. Its table stays as it was.
 import { ALWAYS_ON_CAP } from "../core-skill";
 import { INSTRUCTIONS_LIMIT } from "./shared";
-import { findSkillsSlot, skillsCountLine, skillsText } from "../bot-model";
+import { findSkillsSlot, skillsCountLine, skillsText } from "../bot/model";
 
 /** The Bot the memory belongs to, as Studio stores it. */
 export interface MemoryBot { id: string; name: string; kind?: "studio" | "external"; primary?: boolean }

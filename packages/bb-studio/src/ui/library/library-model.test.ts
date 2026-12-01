@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { LibraryItem } from "../../bot-threads-contract";
+import type { LibraryItem } from "../../bot/threads-contract";
 import { dateGroup, foldRows, GROUP_FOLD, LIBRARY_APP_TYPES, LIBRARY_KINDS, itemLabel, libraryGroups, libraryMeta, libraryPasses, libraryRows, provenance, titleStem } from "./library-model";
 
 const DAY = 24 * 60 * 60_000;

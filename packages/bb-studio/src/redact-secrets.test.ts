@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { redactSecrets } from "./redact-secrets";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const mobile = join(here, "../../bb-studio-mobile");
+const mobile = join(here, "../../bb-studio-mobile/src");
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const body = (source: string) => source.slice(source.indexOf("export const REDACTED_LABEL"));
 

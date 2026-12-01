@@ -1,8 +1,8 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "./migrations";
-import { BotThreads, type Signals, type ThreadFacts } from "./bot-threads";
-import { PING_TEXT } from "./bot-cache";
+import { BotThreads, type Signals, type ThreadFacts } from "./bot/threads";
+import { PING_TEXT } from "./bot/cache";
 import { MainPushes, previewOf, type MainPushInput } from "./main-push";
 import { quietByDefault, repliesAllowed, type PushLevel } from "./push-levels";
 

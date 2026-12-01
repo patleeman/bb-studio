@@ -16,7 +16,7 @@
 // one line around the first match.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import { isPingRequest } from "./bot-cache";
+import { isPingRequest } from "./bot/cache";
 
 type Sdk = Pick<BbPluginApi["sdk"], "threads">;
 

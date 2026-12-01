@@ -12,7 +12,7 @@
 // Conversations pages, still reachable by link, count as Memory. The active
 // conversations stay in the sidebar below.
 import type { ReactNode } from "react";
-import type { BotSpace } from "../../bot-threads-contract";
+import type { BotSpace } from "../../bot/threads-contract";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Icon } from "../../kit/app/index";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { dragSourceProps, refDragItem } from "../../kit/app/item-drag";
@@ -22,12 +22,13 @@ export { resumeWord } from "../bot/bot-state";
 export const STUDIO_ROOT_PATH = "/plugins/studio/studio";
 export const AUTOMATIONS_PATH = "/plugins/studio/automations";
 
-export type SpacePage = "memory" | "skills" | "library" | "automations" | "conversations";
+export type SpacePage = "home" | "memory" | "skills" | "library" | "automations" | "conversations";
 
 /** Which of the Bot's pages the main view shows, if any. */
 export function spacePageAt(pathname: string): SpacePage | null {
   const path = pathname.replace(/\/+$/, "");
   if (path === STUDIO_ROOT_PATH) return "library";
+  if (/^\/plugins\/studio\/studio\/home(?:\/|$)/.test(path)) return "home";
   if (/^\/plugins\/studio\/studio\/memory(?:\/|$)/.test(path)) return "memory";
   // Skills and Conversations live in Memory now (its Skills and History layers).
   if (/^\/plugins\/studio\/studio\/skills(?:\/|$)/.test(path)) return "memory";
@@ -78,7 +79,9 @@ export interface SpaceMenu {
   newBot(): void;
 }
 
-export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu }: {
+export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0 }: {
+  /** Open items in the Bot's feed: the count on its Home row. */
+  feedCount?: number;
   /** Its new Main can't start for want of a model: Choose a model after the line opens its Default model. */
   chooseModel?: boolean;
   bot: BotSpace | null;
@@ -94,7 +97,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
   // Each row drags as its page (src/tab-kinds.ts), for the workbench: a drop opens that page as a tab.
   const row = (id: SpacePage, label: string, glyph: ReactNode, extra?: ReactNode) => (
     <button key={id} type="button" data-testid={`space-page-${id}`} aria-current={page === id ? "page" : undefined} onClick={() => onPage(id)} className={PAGE_ROW}
-      {...dragSourceProps(bot ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
+      {...dragSourceProps(bot && id !== "home" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
       <span aria-hidden className="flex w-4 shrink-0 justify-center text-muted-foreground">{glyph}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {extra}
@@ -126,6 +129,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
         </DropdownMenu>
       </div>
       <nav aria-label="Bot pages" className="mt-2 flex flex-col gap-px">
+        {row("home", "Home", <Icon name="studio/home" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
         {row("memory", "Memory", <span className="text-sm leading-none">◈</span>)}
         {row("library", "Library", <Icon name="studio/library" className="size-4" />)}
       </nav>

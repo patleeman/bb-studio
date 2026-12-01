@@ -1,4 +1,15 @@
-import { ATLAS_SCALE as S, ATLAS_SIZE, TILES, WORLD, type GardenSpec, type Tile } from "./atlas";
+import { ATLAS_SCALE as S, ATLAS_SIZE, TILES, WORLD, type GardenSpec } from "./atlas";
+import {
+  TAU,
+  between,
+  blendRgb as blend,
+  inBox as inTile,
+  pick as pickFrom,
+  rgba,
+  seeded,
+  type Point,
+  type Rgb as Color,
+} from "../canvas-utils";
 
 export type GardenContext = Pick<
   CanvasRenderingContext2D,
@@ -7,21 +18,16 @@ export type GardenContext = Pick<
   | "ellipse" | "arc" | "fill" | "stroke" | "fillRect" | "clearRect" | "createLinearGradient" | "createRadialGradient"
 >;
 
-type Color = readonly [number, number, number];
-type Point = readonly [number, number];
 type Joint = readonly [number, number, number];
 interface Tones { deep: Color; dark: Color; mid: Color; light: Color; glint: Color }
 type Mark = (x: number, y: number, size: number, color: Color, alpha: number) => void;
 
-const TAU = Math.PI * 2;
 const SNOW: Color = [244, 247, 252];
 const SNOW_SHADE: Color = [190, 204, 228];
 const MIST: Color = [226, 232, 236];
 const INK: Color = [22, 24, 38];
 const SUNLIT: Color = [255, 244, 212];
 
-const rgba = (color: Color, alpha = 1) => `rgba(${Math.round(color[0])},${Math.round(color[1])},${Math.round(color[2])},${Math.round(alpha * 1000) / 1000})`;
-const blend = (a: Color, b: Color, t: number): Color => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const lift = (color: Color, by: number): Color => (by >= 0 ? blend(color, SUNLIT, by) : blend(color, INK, -by));
 const tonesOf = (mid: Color, warm: Color = SUNLIT): Tones => ({ deep: lift(mid, -0.62), dark: lift(mid, -0.34), mid, light: blend(mid, warm, 0.34), glint: blend(mid, warm, 0.62) });
 const blendTones = (a: Tones, b: Tones, t: number): Tones => ({ deep: blend(a.deep, b.deep, t), dark: blend(a.dark, b.dark, t), mid: blend(a.mid, b.mid, t), light: blend(a.light, b.light, t), glint: blend(a.glint, b.glint, t) });
@@ -37,16 +43,9 @@ function wave(seed: number): (x: number) => number {
 }
 
 function kit(ctx: GardenContext, seed: number) {
-  let state = seed >>> 0;
-  const rand = () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const span = (from: number, to: number) => from + (to - from) * rand();
-  const pick = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(rand() * list.length))]!;
+  const rand = seeded(seed);
+  const span = (from: number, to: number) => between(rand, from, to);
+  const pick = <T>(list: readonly T[]): T => pickFrom(rand, list);
   const spot = (): Point => { const r = Math.sqrt(rand()); const a = rand() * TAU; return [Math.cos(a) * r, Math.sin(a) * r]; };
   const dab = (x: number, y: number, rx: number, ry: number, turn: number, color: Color, alpha = 1) => {
     ctx.fillStyle = rgba(color, alpha);
@@ -113,16 +112,6 @@ function kit(ctx: GardenContext, seed: number) {
 }
 
 type Kit = ReturnType<typeof kit>;
-
-function inTile(ctx: GardenContext, tile: Tile, paint: () => void): void {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(tile.x, tile.y, tile.width, tile.height);
-  ctx.clip();
-  ctx.translate(tile.x, tile.y);
-  paint();
-  ctx.restore();
-}
 
 function along(joints: readonly Joint[], steps: number): Joint[] {
   const out: Joint[] = [];

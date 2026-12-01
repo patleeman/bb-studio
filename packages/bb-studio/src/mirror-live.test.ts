@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { workerStatus, type ThreadFacts } from "./bot-threads";
+import { workerStatus, type ThreadFacts } from "./bot/threads";
 import { overlayMirrorLive, readMirrorLive } from "./mirror-live";
 import { waitingOn, type Interaction } from "./worker-approvals";
 
@@ -66,7 +66,7 @@ it("is empty without an import or when bb's data is gone", () => {
 
 it("the store's facts carry bb's live state, so the sidebar and a worker's page agree with bb", async () => {
   const { createFakePluginHost } = await import("@get-bb/plugin-sdk/testing");
-  const { BotThreads } = await import("./bot-threads");
+  const { BotThreads } = await import("./bot/threads");
   const { MIGRATIONS } = await import("./migrations");
   const copies = ["running", "local"].map(copy);
   const { bb, harness } = createFakePluginHost({ pluginId: "studio", sdk: { threads: { list: (async () => copies) as never } } });

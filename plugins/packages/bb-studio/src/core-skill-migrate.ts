@@ -7,7 +7,7 @@
 // (bot_core_skills) makes it run once per Bot, so a skill the user later
 // renames or deletes doesn't come back.
 import type Database from "better-sqlite3";
-import type { BotSkillStore } from "./bot-skills";
+import type { BotSkillStore } from "./bot/skills";
 import { CORE_SKILL, CORE_SKILL_DESCRIPTION, CORE_TEMPLATE, alwaysOnChars } from "./core-skill";
 
 export interface CoreMigrationDeps {

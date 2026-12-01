@@ -1,0 +1,305 @@
+// The feed's rows (feed_items, feed_publishers; migrations.ts). Pure SQLite:
+// no routing, timers or realtime here (src/feed/service.ts does those).
+import { randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
+import {
+  FEED_PROBATION_DOWNS, FEED_PROBATION_RECOVERY,
+  type FeedAction, type FeedItem, type FeedPublishSpec, type FeedState,
+} from "./contract";
+
+export interface PublisherRef { type: "thread" | "plugin"; id: string; title: string }
+
+interface Row {
+  id: string; bot_id: string; publisher_type: "thread" | "plugin"; publisher_id: string; publisher_title: string;
+  key: string; kind: FeedItem["kind"]; title: string; summary: string; reason: string | null;
+  payload: string; primary_action: string; secondary: string; done_label: string | null; link: string | null;
+  priority: FeedItem["priority"]; state: FeedState; snooze_until: number | null; expires_at: number | null;
+  created_at: number; updated_at: number; closed_at: number | null;
+  feedback: "up" | "down" | null; feedback_reason: string | null; feedback_note: string | null;
+  edits: string; working_action: string | null; working_at: number | null; outcome: string | null; callback: string | null;
+}
+
+const PRIORITY_ORDER = "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
+
+function toItem(row: Row): FeedItem {
+  return {
+    id: row.id,
+    botId: row.bot_id,
+    publisher: { type: row.publisher_type, id: row.publisher_id, title: row.publisher_title },
+    key: row.key,
+    kind: row.kind,
+    title: row.title,
+    summary: row.summary,
+    reason: row.reason,
+    payload: JSON.parse(row.payload),
+    primary: JSON.parse(row.primary_action) as FeedAction,
+    secondary: JSON.parse(row.secondary) as FeedAction[],
+    doneLabel: row.done_label,
+    link: row.link ? JSON.parse(row.link) : null,
+    priority: row.priority,
+    state: row.state,
+    snoozeUntil: row.snooze_until,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    feedback: row.feedback,
+    edits: JSON.parse(row.edits),
+    working: row.working_action ? { actionId: row.working_action, at: row.working_at ?? row.updated_at } : null,
+    outcome: row.outcome ? JSON.parse(row.outcome) : null,
+  };
+}
+
+export type PublishResult =
+  | { status: "created" | "updated" | "reopened"; item: FeedItem }
+  /** The user closed it (Done or Dismiss) or the publisher resolved it: a new occurrence needs a new key. */
+  | { status: "closed"; item: FeedItem }
+  | { status: "capped"; open: number };
+
+export class FeedStore {
+  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {}
+
+  get(id: string): FeedItem | null {
+    const row = this.db.prepare("SELECT * FROM feed_items WHERE id = ?").get(id) as Row | undefined;
+    return row ? toItem(row) : null;
+  }
+
+  byKey(botId: string, publisher: Omit<PublisherRef, "title">, key: string): FeedItem | null {
+    const row = this.db.prepare("SELECT * FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND key = ?")
+      .get(botId, publisher.type, publisher.id, key) as Row | undefined;
+    return row ? toItem(row) : null;
+  }
+
+  /** The plugin method that receives a plugin publisher's actions. */
+  callback(id: string): string | null {
+    return (this.db.prepare("SELECT callback FROM feed_items WHERE id = ?").get(id) as { callback: string | null } | undefined)?.callback ?? null;
+  }
+
+  openCount(botId: string, publisher: Omit<PublisherRef, "title">): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND state IN ('new','snoozed')`)
+      .get(botId, publisher.type, publisher.id) as { n: number }).n;
+  }
+
+  /**
+   * Inserts or updates by key. An open item is updated in place (a snoozed
+   * one stays snoozed); an expired one opens again; a closed one is left as
+   * it is. A new item past the publisher's cap is refused.
+   */
+  publish(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: { cap: number; callback?: string | null }): PublishResult {
+    return this.db.transaction(() => this.publishNow(botId, publisher, spec, options))();
+  }
+
+  private publishNow(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: { cap: number; callback?: string | null }): PublishResult {
+    const now = this.now();
+    const existing = this.byKey(botId, publisher, spec.key);
+    if (existing && (existing.state === "done" || existing.state === "dismissed")) return { status: "closed", item: existing };
+    if (!existing || existing.state === "expired") {
+      const open = this.openCount(botId, publisher);
+      if (open >= options.cap) return { status: "capped", open };
+    }
+    const fields = {
+      publisher_title: publisher.title, kind: spec.kind, title: spec.title, summary: spec.summary, reason: spec.reason ?? null,
+      payload: JSON.stringify(spec.payload), primary_action: JSON.stringify(spec.primary), secondary: JSON.stringify(spec.secondary ?? []),
+      done_label: spec.doneLabel ?? null, link: spec.link ? JSON.stringify(spec.link) : null, priority: spec.priority ?? "normal",
+      expires_at: spec.expiresAt ?? null, callback: options.callback ?? null,
+    };
+    if (existing) {
+      const reopen = existing.state === "expired";
+      // New facts replace the user's edits of the old ones, and a failed attempt's note no longer applies.
+      const payloadChanged = JSON.stringify(existing.payload) !== fields.payload;
+      this.db.prepare(`UPDATE feed_items SET publisher_title = @publisher_title, kind = @kind, title = @title, summary = @summary, reason = @reason,
+          payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, link = @link,
+          priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), updated_at = @now,
+          outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}'" : ""}
+          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL" : ""}
+        WHERE id = @id`).run({ ...fields, now, id: existing.id });
+      return { status: reopen ? "reopened" : "updated", item: this.get(existing.id)! };
+    }
+    const id = `fd_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+    this.db.prepare(`INSERT INTO feed_items (id, bot_id, publisher_type, publisher_id, publisher_title, key, kind, title, summary, reason,
+        payload, primary_action, secondary, done_label, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback)
+      VALUES (@id, @bot_id, @publisher_type, @publisher_id, @publisher_title, @key, @kind, @title, @summary, @reason,
+        @payload, @primary_action, @secondary, @done_label, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback)`)
+      .run({ ...fields, id, bot_id: botId, publisher_type: publisher.type, publisher_id: publisher.id, key: spec.key, now });
+    return { status: "created", item: this.get(id)! };
+  }
+
+  private update(id: string, sets: string, values: Record<string, unknown> = {}): FeedItem | null {
+    this.db.prepare(`UPDATE feed_items SET ${sets}, updated_at = @now WHERE id = @id`).run({ ...values, id, now: this.now() });
+    return this.get(id);
+  }
+
+  /** Moves an item to a state. Closing it (done, dismissed, expired) ends any action in flight. */
+  setState(id: string, state: FeedState, snoozeUntil: number | null = null): FeedItem | null {
+    const open = state === "new" || state === "snoozed";
+    return this.update(id, `state = @state, snooze_until = @snooze, closed_at = @closed${open ? "" : ", working_action = NULL, working_at = NULL"}`,
+      { state, snooze: snoozeUntil, closed: open ? null : this.now() });
+  }
+
+  mergeEdits(id: string, edits: Record<string, unknown>): FeedItem | null {
+    return this.db.transaction(() => {
+      const item = this.get(id);
+      if (!item) return null;
+      return this.update(id, "edits = @edits", { edits: JSON.stringify({ ...item.edits, ...edits }) });
+    })();
+  }
+
+  /** Marks an action as sent; null when one is already working (single flight). */
+  startWorking(id: string, actionId: string): FeedItem | null {
+    const changed = this.db.prepare("UPDATE feed_items SET working_action = @action, working_at = @now, outcome = NULL, updated_at = @now WHERE id = @id AND working_action IS NULL")
+      .run({ action: actionId, now: this.now(), id }).changes;
+    return changed ? this.get(id) : null;
+  }
+
+  /** Items whose action was sent before `before` and never resolved. */
+  stuck(before: number): FeedItem[] {
+    return (this.db.prepare("SELECT * FROM feed_items WHERE working_action IS NOT NULL AND working_at <= ? AND state IN ('new','snoozed')").all(before) as Row[]).map(toItem);
+  }
+
+  /** The publisher's answer: done leaves the feed; failed keeps the item where it is (open with the note; a closed item stays closed). */
+  resolve(id: string, ok: boolean, note: string | null): FeedItem | null {
+    const outcome = JSON.stringify({ ok, note, at: this.now() });
+    return ok
+      ? this.update(id, "state = 'done', snooze_until = NULL, closed_at = @now, working_action = NULL, working_at = NULL, outcome = @outcome", { outcome })
+      : this.update(id, "working_action = NULL, working_at = NULL, outcome = @outcome", { outcome });
+  }
+
+  /** A publisher's latest item in any state (its plugin callback, when it has no open items). */
+  latestOf(botId: string, publisher: Omit<PublisherRef, "title">): FeedItem | null {
+    const row = this.db.prepare("SELECT * FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(botId, publisher.type, publisher.id) as Row | undefined;
+    return row ? toItem(row) : null;
+  }
+
+  setFeedback(id: string, value: "up" | "down" | null, reason: string | null, note: string | null): FeedItem | null {
+    return this.update(id, "feedback = @value, feedback_reason = @reason, feedback_note = @note", { value, reason, note });
+  }
+
+  /** Snoozed items whose time came: open again. Answers their ids. */
+  wake(ids?: string[]): FeedItem[] {
+    return this.db.transaction(() => {
+      const now = this.now();
+      const rows = (ids
+        ? ids.map((id) => this.db.prepare("SELECT * FROM feed_items WHERE id = ? AND state = 'snoozed' AND snooze_until <= ?").get(id, now))
+        : this.db.prepare("SELECT * FROM feed_items WHERE state = 'snoozed' AND snooze_until <= ?").all(now)).filter(Boolean) as Row[];
+      for (const row of rows) this.setState(row.id, "new");
+      return rows.map((row) => this.get(row.id)!);
+    })();
+  }
+
+  /** Open items past their expiry: expired. Answers them. */
+  expire(): FeedItem[] {
+    return this.db.transaction(() => {
+      const rows = this.db.prepare("SELECT * FROM feed_items WHERE state IN ('new','snoozed') AND expires_at IS NOT NULL AND expires_at <= ?").all(this.now()) as Row[];
+      for (const row of rows) this.setState(row.id, "expired");
+      return rows.map((row) => this.get(row.id)!);
+    })();
+  }
+
+  /** Items in these states for a Bot, high priority first, then newest. */
+  list(botId: string, states: FeedState[]): FeedItem[] {
+    const marks = states.map(() => "?").join(",");
+    const order = states.length === 1 && states[0] === "snoozed" ? "snooze_until ASC" : `${PRIORITY_ORDER}, created_at DESC`;
+    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) ORDER BY ${order}`).all(botId, ...states, this.now()) as Row[]).map(toItem);
+  }
+
+  /** Open (new) items for the sidebar's count, held publishers' left out. */
+  count(botId: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items i LEFT JOIN feed_publishers p ON p.bot_id = i.bot_id AND p.publisher_type = i.publisher_type AND p.publisher_id = i.publisher_id
+      WHERE i.bot_id = ? AND i.state = 'new' AND (i.expires_at IS NULL OR i.expires_at > ?) AND p.probation_since IS NULL`).get(botId, this.now()) as { n: number }).n;
+  }
+
+  /** "type:id" of a Bot's publishers on probation, in one query. */
+  onProbationSet(botId: string): Set<string> {
+    return new Set((this.db.prepare("SELECT publisher_type, publisher_id FROM feed_publishers WHERE bot_id = ? AND probation_since IS NOT NULL").all(botId) as { publisher_type: string; publisher_id: string }[])
+      .map((row) => `${row.publisher_type}:${row.publisher_id}`));
+  }
+
+  /** Items a publisher holds open, for the agent tools. */
+  openOf(publisher: Omit<PublisherRef, "title">): FeedItem[] {
+    return (this.db.prepare(`SELECT * FROM feed_items WHERE publisher_type = ? AND publisher_id = ? AND state IN ('new','snoozed') ORDER BY created_at DESC`)
+      .all(publisher.type, publisher.id) as Row[]).map(toItem);
+  }
+
+  doneSince(botId: string, since: number): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND state = 'done' AND closed_at >= ?").get(botId, since) as { n: number }).n;
+  }
+
+  // Probation -------------------------------------------------------------
+
+  private publisherRow(botId: string, publisher: Omit<PublisherRef, "title">) {
+    this.db.prepare("INSERT OR IGNORE INTO feed_publishers (bot_id, publisher_type, publisher_id) VALUES (?, ?, ?)").run(botId, publisher.type, publisher.id);
+    return this.db.prepare("SELECT downs_in_row, acted_in_row, probation_since FROM feed_publishers WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?")
+      .get(botId, publisher.type, publisher.id) as { downs_in_row: number; acted_in_row: number; probation_since: number | null };
+  }
+
+  private savePublisher(botId: string, publisher: Omit<PublisherRef, "title">, downs: number, acted: number, since: number | null) {
+    this.db.prepare("UPDATE feed_publishers SET downs_in_row = ?, acted_in_row = ?, probation_since = ? WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?")
+      .run(downs, acted, since, botId, publisher.type, publisher.id);
+  }
+
+  onProbation(botId: string, publisher: Omit<PublisherRef, "title">): boolean {
+    const row = this.db.prepare("SELECT probation_since FROM feed_publishers WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?")
+      .get(botId, publisher.type, publisher.id) as { probation_since: number | null } | undefined;
+    return row?.probation_since != null;
+  }
+
+  /** Publishers on probation since `before` that Studio hasn't asked about and the user hasn't turned off. */
+  probationDue(before: number): { botId: string; publisher: Omit<PublisherRef, "title">; since: number }[] {
+    return (this.db.prepare("SELECT bot_id, publisher_type, publisher_id, probation_since FROM feed_publishers WHERE probation_since IS NOT NULL AND probation_since <= ? AND asked_at IS NULL AND off_at IS NULL")
+      .all(before) as { bot_id: string; publisher_type: "thread" | "plugin"; publisher_id: string; probation_since: number }[])
+      .map((row) => ({ botId: row.bot_id, publisher: { type: row.publisher_type, id: row.publisher_id }, since: row.probation_since }));
+  }
+
+  markAsked(botId: string, publisher: Omit<PublisherRef, "title">): void {
+    this.publisherRow(botId, publisher);
+    this.db.prepare("UPDATE feed_publishers SET asked_at = ? WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?").run(this.now(), botId, publisher.type, publisher.id);
+  }
+
+  /** Turns a publisher off in a Bot's feed (its publishes are refused), or back on. */
+  setOff(botId: string, publisher: Omit<PublisherRef, "title">, off: boolean): void {
+    this.publisherRow(botId, publisher);
+    this.db.prepare("UPDATE feed_publishers SET off_at = ? WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?").run(off ? this.now() : null, botId, publisher.type, publisher.id);
+  }
+
+  isOff(botId: string, publisher: Omit<PublisherRef, "title">): boolean {
+    const row = this.db.prepare("SELECT off_at FROM feed_publishers WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?").get(botId, publisher.type, publisher.id) as { off_at: number | null } | undefined;
+    return row?.off_at != null;
+  }
+
+  /** The name a publisher's latest item carries. */
+  publisherTitle(botId: string, publisher: Omit<PublisherRef, "title">): string | null {
+    return (this.db.prepare("SELECT publisher_title FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(botId, publisher.type, publisher.id) as { publisher_title: string } | undefined)?.publisher_title ?? null;
+  }
+
+  /**
+   * Records a signal about a publisher and answers whether it is on
+   * probation after it. 👎 counts toward probation (FEED_PROBATION_DOWNS in
+   * a row); 👍 ends it; acting on an item counts toward recovery
+   * (FEED_PROBATION_RECOVERY in a row) and breaks a 👎 streak. Done without
+   * acting is no signal.
+   */
+  signal(botId: string, publisher: Omit<PublisherRef, "title">, signal: "up" | "down" | "acted" | "undo-down"): boolean {
+    return this.db.transaction(() => this.signalNow(botId, publisher, signal))();
+  }
+
+  private signalNow(botId: string, publisher: Omit<PublisherRef, "title">, signal: "up" | "down" | "acted" | "undo-down"): boolean {
+    const row = this.publisherRow(botId, publisher);
+    let { downs_in_row: downs, acted_in_row: acted, probation_since: since } = row;
+    if (signal === "down") {
+      downs += 1; acted = 0;
+      if (downs >= FEED_PROBATION_DOWNS && since == null) since = this.now();
+    } else if (signal === "up") {
+      downs = 0; acted = 0; since = null;
+    } else if (signal === "undo-down") {
+      // Undo of a 👎: it no longer counts, and probation it caused ends.
+      downs = Math.max(0, downs - 1);
+      if (since != null && downs < FEED_PROBATION_DOWNS) since = null;
+    } else {
+      downs = 0; acted += 1;
+      if (since != null && acted >= FEED_PROBATION_RECOVERY) { since = null; acted = 0; }
+    }
+    this.savePublisher(botId, publisher, downs, acted, since);
+    return since != null;
+  }
+}

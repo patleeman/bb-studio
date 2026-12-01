@@ -16,7 +16,7 @@
 import Database from "better-sqlite3";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ThreadFacts } from "./bot-threads";
+import type { ThreadFacts } from "./bot/threads";
 import type { Interaction } from "./worker-approvals";
 
 /** bb's live view of one mirrored thread. */

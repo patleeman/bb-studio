@@ -34,7 +34,7 @@ import { z } from "zod";
 import { turnContext, type ThreadSeeds } from "./thread-seeds";
 import type { ProviderMoveInput } from "./provider-move/handoff";
 import { taskTitle } from "./tasks/store";
-import { latestLine, repoTag, threadRunning, type BotThreads, type ThreadFacts, type WorkerStatus } from "./bot-threads";
+import { latestLine, repoTag, threadRunning, type BotThreads, type ThreadFacts, type WorkerStatus } from "./bot/threads";
 
 type Sdk = BbPluginApi["sdk"];
 

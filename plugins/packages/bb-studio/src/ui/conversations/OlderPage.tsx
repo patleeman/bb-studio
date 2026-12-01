@@ -19,7 +19,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Icon } from "../../kit/app/index";
 import { Button } from "../../kit/ui/button";
 import { errorMessage } from "../../kit/format";
-import type { ConversationSearchHit, PageConversationRow, WorkerRow } from "../../bot-threads-contract";
+import type { ConversationSearchHit, PageConversationRow, WorkerRow } from "../../bot/threads-contract";
 import { BotPageEmpty, BotPageGroup, BotPageLayout, BotPageRow, BotPageToolbar, noMatch, useBotPageQuery, useRowOpen, type BotPageTone } from "../bot-page";
 import { useCall, useLive } from "../live";
 import { shortDate } from "./finish";

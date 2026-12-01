@@ -1,0 +1,115 @@
+import Foundation
+
+// MARK: The Studio feed (plugins/packages/bb-studio/src/feed/contract.ts)
+
+extension Studio.FeedItem {
+    /// The kind's payload in its generated shape (`Studio.FeedEmailPayload`…);
+    /// nil when it doesn't decode. The renderers check the fields they need.
+    public func payload<T: Decodable>(as type: T.Type) -> T? {
+        guard let payload else { return nil }
+        return Self.decode(type, from: .object(payload))
+    }
+
+    /// One edit the user made (field path → value), kept across devices.
+    public func edit(_ key: String) -> StudioJSONValue? { edits?[key] }
+
+    /// A string edit, if there is one.
+    public func editText(_ key: String) -> String? {
+        if case .string(let text)? = edits?[key] { return text }
+        return nil
+    }
+
+    /// Decodes a JSON value as a generated type (whole-number doubles as Ints).
+    public static func decode<T: Decodable>(_ type: T.Type, from value: StudioJSONValue) -> T? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+extension StudioJSONValue {
+    public var stringValue: String? {
+        if case .string(let text) = self { return text }
+        return nil
+    }
+
+    public static func from(_ value: JSONValue) -> StudioJSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let bool): .bool(bool)
+        case .number(let number): .number(number)
+        case .string(let text): .string(text)
+        case .array(let items): .array(items.map(from))
+        case .object(let fields): .object(fields.mapValues(from))
+        }
+    }
+
+    public var json: JSONValue {
+        switch self {
+        case .null: .null
+        case .bool(let bool): .bool(bool)
+        case .number(let number): .number(number)
+        case .string(let text): .string(text)
+        case .array(let items): .array(items.map(\.json))
+        case .object(let fields): .object(fields.mapValues(\.json))
+        }
+    }
+}
+
+/// The feed's client RPCs (`feed.*` on the Studio plugin).
+extension BBClient {
+    public func feedOverview(botId: String?) async throws -> Studio.FeedOverviewOutput {
+        try await rpc("studio", Studio.Method.feed_overview, botId.map { ["botId": .string($0)] } ?? .object([:]))
+    }
+
+    public func feedItem(_ id: String) async throws -> Studio.FeedItem? {
+        let output: Studio.FeedItemGetOutput = try await rpc("studio", Studio.Method.feed_item_get, ["id": .string(id)])
+        return output.item
+    }
+
+    public func feedAct(_ id: String, action: String, edits: [String: JSONValue]) async throws -> Studio.FeedItem? {
+        var input: [String: JSONValue] = ["id": .string(id), "actionId": .string(action)]
+        if !edits.isEmpty { input["edits"] = .object(edits) }
+        return try await feedItemCall(Studio.Method.feed_act, .object(input))
+    }
+
+    public func feedEdit(_ id: String, edits: [String: JSONValue]) async throws -> Studio.FeedItem? {
+        try await feedItemCall(Studio.Method.feed_edit, ["id": .string(id), "edits": .object(edits)])
+    }
+
+    public func feedSnooze(_ id: String, until: Date) async throws -> Studio.FeedItem? {
+        try await feedItemCall(Studio.Method.feed_snooze, ["id": .string(id), "until": .number((until.timeIntervalSince1970 * 1000).rounded())])
+    }
+
+    public func feedDone(_ id: String) async throws -> Studio.FeedItem? {
+        try await feedItemCall(Studio.Method.feed_done, ["id": .string(id)])
+    }
+
+    public func feedDismiss(_ id: String) async throws -> Studio.FeedItem? {
+        try await feedItemCall(Studio.Method.feed_dismiss, ["id": .string(id)])
+    }
+
+    public func feedReopen(_ id: String) async throws -> Studio.FeedItem? {
+        try await feedItemCall(Studio.Method.feed_reopen, ["id": .string(id)])
+    }
+
+    /// 👍 or 👎 (nil clears it); a 👎 may say what was off.
+    public func feedFeedback(_ id: String, up: Bool?, reason: String? = nil, note: String? = nil) async throws -> Studio.FeedFeedbackOutput {
+        var input: [String: JSONValue] = ["id": .string(id), "value": up.map { .string($0 ? "up" : "down") } ?? .null]
+        if let reason { input["reason"] = .string(reason) }
+        if let note, !note.isEmpty { input["note"] = .string(note) }
+        return try await rpc("studio", Studio.Method.feed_feedback, .object(input))
+    }
+
+    private func feedItemCall(_ method: String, _ input: JSONValue) async throws -> Studio.FeedItem? {
+        struct Output: Decodable { var item: Studio.FeedItem? }
+        let output: Output = try await rpc("studio", method, input)
+        return output.item
+    }
+}
+
+extension JSONValue {
+    public var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+}

@@ -31,7 +31,7 @@
 // well as that can be done from outside.
 import { experimental_DetailRow as DetailRow, useBbNavigate, type ExperimentalThreadInfoProps, type PluginAppBuilder } from "@get-bb/plugin-sdk/app";
 import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import type { BotThreadInfo } from "../../bot-threads-contract";
+import type { BotThreadInfo } from "../../bot/threads-contract";
 import { Icon } from "../../kit/app/index";
 import { registerThreadBanner, registerThreadHeader, type ThreadHeaderDecoration } from "../../kit/app/host-sdk";
 import { useComposerThread } from "../../kit/composer";

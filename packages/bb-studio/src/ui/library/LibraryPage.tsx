@@ -9,7 +9,7 @@
 // Rules in library-model.ts; data from bot_library.
 import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { useEffect, useMemo, useState } from "react";
-import type { LibraryItem } from "../../bot-threads-contract";
+import type { LibraryItem } from "../../bot/threads-contract";
 import { useNow } from "../../kit/app/visible-poll";
 import { NoDragStyle } from "../../kit/ui/no-drag";
 import { useCurrentBot } from "../conversations/state";

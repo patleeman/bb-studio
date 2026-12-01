@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
-import type { BotThreadInfo, FinishedConversation } from "../../bot-threads-contract";
+import type { BotThreadInfo, FinishedConversation } from "../../bot/threads-contract";
 
 const state = vi.hoisted(() => ({
   finished: null as unknown,

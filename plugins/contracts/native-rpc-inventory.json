@@ -590,6 +590,30 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.overview",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.item.get",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.feedback",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "method",
+      "coverage": "dynamic dispatch; runtime validation required"
+    },
+    {
       "file": "ios/Shared/Minis.swift",
       "plugin": "studio",
       "method": "minis.get",

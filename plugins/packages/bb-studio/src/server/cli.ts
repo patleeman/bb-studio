@@ -35,8 +35,8 @@ import type { ForestWeather } from "../theme/forest/weather";
 import type { ThemeService } from "../theme/service";
 import { readPreview, readView, writePreview, writeView } from "../theme/tonight/contract";
 import type { ToolGateway } from "../tool-gateway/server/register";
-import { botCli, BOT_USAGE, moveProviderCli, MOVE_USAGE, runnerCli, RUNNER_USAGE, toolDeliveryCli, TOOL_DELIVERY_USAGE } from "../move-provider/cli";
-import type { MoveProviderService } from "../move-provider/service";
+import { botCli, BOT_USAGE, moveProviderCli, MOVE_USAGE, runnerCli, RUNNER_USAGE, toolDeliveryCli, TOOL_DELIVERY_USAGE } from "../provider-move/cli";
+import type { MoveProviderService } from "../provider-move/service";
 import type { ToolDeliveryStore } from "../tool-delivery";
 
 const MAX_LISTED = 100;

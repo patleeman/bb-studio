@@ -16,7 +16,7 @@
 // read during the wait doesn't push. Each push is for its own turn's reply,
 // and one turn pushes once. When the tag isn't known, it pushes as before.
 import { isPassOutput } from "./kit/silent";
-import { isPingRequest } from "./bot-cache";
+import { isPingRequest } from "./bot/cache";
 
 export const MAIN_PUSH_DELAY_MS = 2_000;
 export const TASK_PUSH_QUIET_MS = 3 * 60_000;

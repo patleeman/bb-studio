@@ -4,7 +4,7 @@
 // stay as they were, and the page's text moves whole into the always-on skill.
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
-import { Bots } from "./bot";
+import { Bots } from "./bot/bot";
 import { ALWAYS_ON_CAP } from "./core-skill";
 import { MIGRATIONS } from "./migrations";
 import { readMarkdown } from "./pages/doc";

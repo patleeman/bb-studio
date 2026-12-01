@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { Automations } from "../automations";
-import type { Bots } from "../bot";
+import type { Bots } from "../bot/bot";
 import { errorText } from "../hub";
 import { callText, clipLine, nextLine, pageItems, staleCursor } from "../paging";
 import { RunnerPreflightError } from "../runner-machines";

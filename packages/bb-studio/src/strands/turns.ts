@@ -2,7 +2,7 @@
 // each turn (from the user, or a report such as a runner's), the reply's
 // start, and the turn id BB gives its rows. Strands sort turns, not events;
 // the rest of a turn inherits its strand.
-import { isPingRequest, isUserRequest } from "../bot-cache";
+import { isPingRequest, isUserRequest } from "../bot/cache";
 import { messageText } from "../conversation-text";
 
 export const EVENT_TYPES = ["client/turn/requested", "turn/started", "item/completed", "turn/completed"] as const;
