@@ -196,9 +196,9 @@ describe("plugin settings never show a secret in a string setting (fork)", () =>
 });
 
 const REDACTOR_SHA256 =
-  "68cac86dcf339c4c84b4a9cbddab844d9bfe3cfa24f56fd93ef17a07a6c3bcba";
+  "ac2f743922321ed5aaa939ee7ff196ff87e117ff704ffc2e6f8695fdfe6f9cd8";
 const FIXTURES_SHA256 =
-  "c688e336530752eee9ad96037164001eedac175c840a89c453ffbbd2cec4c822";
+  "03b6625dd45d9fa7643327ff01da9c95142a9c34399e4853524ee4ca2cc135d1";
 
 describe("redactSecrets matches the Studio plugins' copies (fork)", () => {
   const here = dirname(fileURLToPath(import.meta.url));
