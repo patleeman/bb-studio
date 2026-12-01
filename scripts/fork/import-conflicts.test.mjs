@@ -75,3 +75,73 @@ test("handles multi-line import lists", () => {
   assert.ok(result.text.includes('import { fork } from "./y.fork";'));
   assert.ok(result.text.includes("  two,"));
 });
+
+test("leaves multi-line import { specifier conflicts unresolved instead of hoisting specifiers", () => {
+  const text = [
+    "<<<<<<< HEAD",
+    "import {",
+    "  one,",
+    "  two,",
+    '} from "./x";',
+    "||||||| base",
+    "import {",
+    "  one,",
+    '} from "./x";',
+    "=======",
+    "import {",
+    "  one,",
+    "  forkHelper,",
+    '} from "./x";',
+    ">>>>>>> fork",
+  ].join("\n");
+  const result = resolveImportConflicts(text);
+  assert.equal(result.resolved, 0);
+  assert.equal(result.unresolved, 1);
+  assert.equal(result.text, text);
+});
+
+test("leaves conflicts inside an open multi-line import { block unresolved", () => {
+  const text = [
+    "import {",
+    "<<<<<<< HEAD",
+    "  one,",
+    "  two,",
+    "||||||| base",
+    "  one,",
+    "=======",
+    "  one,",
+    "  forkHelper,",
+    ">>>>>>> fork",
+    '} from "./x";',
+  ].join("\n");
+  const result = resolveImportConflicts(text);
+  assert.equal(result.resolved, 0);
+  assert.equal(result.unresolved, 1);
+  assert.equal(result.text, text);
+});
+
+test("leaves multi-line import additions unresolved instead of dropping import {", () => {
+  const text = [
+    "<<<<<<< HEAD",
+    "import {",
+    "  one,",
+    "  two,",
+    '} from "./x";',
+    "||||||| base",
+    "import {",
+    "  one,",
+    '} from "./x";',
+    "=======",
+    "import {",
+    "  forkHelper,",
+    '} from "./y.fork";',
+    "import {",
+    "  one,",
+    '} from "./x";',
+    ">>>>>>> fork",
+  ].join("\n");
+  const result = resolveImportConflicts(text);
+  assert.equal(result.resolved, 0);
+  assert.equal(result.unresolved, 1);
+  assert.equal(result.text, text);
+});
