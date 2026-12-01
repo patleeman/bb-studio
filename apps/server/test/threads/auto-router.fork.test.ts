@@ -341,6 +341,27 @@ describe("resolving Auto at creation", () => {
     expect(disposeHooks).toHaveLength(1);
     for (const dispose of disposeHooks) void dispose();
   });
+
+  it("refuses any plugin other than studio from registering an auto router", () => {
+    route({ resolve: () => ({ providerId: "codex", model: "gpt-5" }) });
+    expect(() =>
+      registerAutoRouter("third-party", {
+        resolve: () => ({ providerId: "claude-code", model: "opus" }),
+      }),
+    ).toThrow(/experimental_autoRouter is BB Studio's/u);
+
+    const disposeHooks: Array<() => void | Promise<void>> = [];
+    const hooks = forkPluginHooks({
+      pluginId: "third-party",
+      assertLive: () => undefined,
+      disposeHooks,
+      db: {} as never,
+    });
+    expect(() => hooks.experimental_autoRouter({ resolve: () => null })).toThrow(
+      /experimental_autoRouter is BB Studio's/u,
+    );
+    expect(disposeHooks).toHaveLength(0);
+  });
 });
 
 describe("POST /threads with Auto", () => {
