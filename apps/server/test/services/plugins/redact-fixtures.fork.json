@@ -40,6 +40,14 @@
     "output": "source: bb; x-api-key: [redacted …ijkl]; org-id: 2"
   },
   {
+    "input": "Cookie: theme=dark; session=secret_value",
+    "output": "Cookie: [redacted …alue]"
+  },
+  {
+    "input": "Set-Cookie: sid=abc123def4567890; Path=/; HttpOnly",
+    "output": "Set-Cookie: [redacted …Only]"
+  },
+  {
     "input": "curl -H 'Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ='",
     "output": "curl -H 'Authorization: [redacted …MzQ=]'"
   },
