@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { studioSchemas } from "../packages/bb-studio/src/kit/contract.ts";
 import { nativeRpcInventory } from "./native-rpc-inventory.mjs";
@@ -45,9 +45,39 @@ function schemaOf(value, io) {
   return z.toJSONSchema(value, { io, unrepresentable: "any" });
 }
 
-function swiftSource(namespace, methods, itemSchema, events) {
+async function collectSwiftReferences(iosRoot, namespace) {
+  const methods = new Set();
+  const channels = new Set();
+  const types = new Set();
+  const methodRe = new RegExp(`\\b${namespace}\\.Method\\.\`?([A-Za-z0-9_]+)\`?`, "g");
+  const channelRe = new RegExp(`\\b${namespace}\\.Channel\\.\`?([A-Za-z0-9_]+)\`?`, "g");
+  const typeRe = new RegExp(`\\b${namespace}\\.([A-Z][A-Za-z0-9_]*)\\b`, "g");
+  const skipDirs = new Set(["Generated", "build", ".build", "BBStudio.xcodeproj"]);
+
+  async function walk(folder) {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      if (skipDirs.has(entry.name)) continue;
+      const fullPath = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+      } else if (entry.name.endsWith(".swift")) {
+        const text = await readFile(fullPath, "utf8");
+        for (const match of text.matchAll(methodRe)) methods.add(match[1]);
+        for (const match of text.matchAll(channelRe)) channels.add(match[1]);
+        for (const match of text.matchAll(typeRe)) {
+          if (match[1] !== "Method" && match[1] !== "Channel") types.add(match[1]);
+        }
+      }
+    }
+  }
+  await walk(iosRoot);
+  return { methods, channels, types };
+}
+
+function swiftSource(namespace, methods, itemSchema, events, usedRefs = null) {
   const declarations = [];
   const usedNames = new Set();
+  const defTypes = new Map();
   function unique(name) {
     let result = pascal(name);
     for (let n = 2; usedNames.has(result); n++) result = `${pascal(name)}${n}`;
@@ -63,6 +93,14 @@ function swiftSource(namespace, methods, itemSchema, events) {
     return schema ?? {};
   }
   function typeFor(raw, name, rootSchema) {
+    if (raw?.$ref) {
+      const resolved = resolveRef(raw, rootSchema);
+      const key = JSON.stringify(resolved);
+      if (defTypes.has(key)) return defTypes.get(key);
+      const generated = typeFor(resolved, name, rootSchema);
+      defTypes.set(key, generated);
+      return generated;
+    }
     const schema = resolveRef(raw, rootSchema);
     const variants = schema.anyOf ?? schema.oneOf;
     if (variants) {
@@ -111,28 +149,59 @@ function swiftSource(namespace, methods, itemSchema, events) {
     return "StudioJSONValue";
   }
   const aliases = [];
-  for (const [method, pair] of Object.entries(methods)) {
-    const base = unique(method);
-    for (const direction of ["input", "output"]) {
-      const name = `${base}${pascal(direction)}`;
-      const schema = pair[direction];
-      if (schema.type === "null") { aliases.push(`  public typealias ${name} = StudioJSONValue`); continue; }
-      const type = typeFor(schema, name, schema);
-      if (type !== name) aliases.push(`  public typealias ${name} = ${type}`);
+  const referencedType = (prefix) => {
+    if (!usedRefs) return true;
+    for (const ref of usedRefs.types) {
+      if (ref === prefix || ref.startsWith(prefix)) return true;
     }
-    aliases.push(`  public typealias ${base} = ${base}Output`);
+    return false;
+  };
+  const activeMethods = [];
+  for (const [method, pair] of Object.entries(methods)) {
+    const methodIdent = identifier(method).replaceAll("`", "");
+    const base = unique(method);
+    const wantsInput = !usedRefs || referencedType(`${base}Input`);
+    const wantsOutput = !usedRefs || referencedType(`${base}Output`) || usedRefs.types.has(base);
+    const wantsMethod = !usedRefs || usedRefs.methods.has(methodIdent) || wantsInput || wantsOutput;
+    if (wantsMethod) activeMethods.push(method);
+    if (wantsInput) {
+      const name = `${base}Input`;
+      const schema = pair.input;
+      if (schema.type === "null") { aliases.push(`  public typealias ${name} = StudioJSONValue`); }
+      else {
+        const type = typeFor(schema, name, schema);
+        if (type !== name) aliases.push(`  public typealias ${name} = ${type}`);
+      }
+    }
+    if (wantsOutput) {
+      const name = `${base}Output`;
+      const schema = pair.output;
+      if (schema.type === "null") { aliases.push(`  public typealias ${name} = StudioJSONValue`); }
+      else {
+        const type = typeFor(schema, name, schema);
+        if (type !== name) aliases.push(`  public typealias ${name} = ${type}`);
+      }
+      aliases.push(`  public typealias ${base} = ${base}Output`);
+    }
   }
-  if (itemSchema) {
+  if (itemSchema && (!usedRefs || usedRefs.types.has("StudioItem"))) {
     const type = typeFor(itemSchema, "StudioItem", itemSchema);
     if (type !== "StudioItem") aliases.push(`  public typealias StudioItem = ${type}`);
   }
+  const activeChannels = [];
   for (const [channel, schema] of Object.entries(events ?? {})) {
+    const channelIdent = identifier(channel).replaceAll("`", "");
     const name = `${pascal(channel)}Event`;
-    const type = typeFor(schema, name, schema);
-    if (type !== name) aliases.push(`  public typealias ${name} = ${type}`);
+    const wantsEvent = !usedRefs || referencedType(name);
+    const wantsChannel = !usedRefs || usedRefs.channels.has(channelIdent) || wantsEvent;
+    if (wantsChannel) activeChannels.push(channel);
+    if (wantsEvent) {
+      const type = typeFor(schema, name, schema);
+      if (type !== name) aliases.push(`  public typealias ${name} = ${type}`);
+    }
   }
-  const names = Object.keys(methods).map((method) => `    public static let ${identifier(method)} = ${quoted(method)}`).join("\n");
-  const channels = Object.keys(events ?? {}).map((channel) => `    public static let ${identifier(channel)} = ${quoted(channel)}`).join("\n");
+  const names = activeMethods.map((method) => `    public static let ${identifier(method)} = ${quoted(method)}`).join("\n");
+  const channels = activeChannels.map((channel) => `    public static let ${identifier(channel)} = ${quoted(channel)}`).join("\n");
   const channelEnum = channels ? `\n\n  public enum Channel {\n${channels}\n  }` : "";
   return `// Generated by scripts/gen-contracts.mjs. Do not edit.\nimport Foundation\n\npublic enum ${namespace} {\n  public enum Method {\n${names}\n  }${channelEnum}\n\n${[...aliases, ...declarations].join("\n\n")}\n}\n${namespace === "Studio" ? jsonValueSource : ""}`;
 }
@@ -153,7 +222,8 @@ for (const [pluginId, namespace, path, exportName, eventsName] of plugins) {
   const document = { pluginId, methods, ...(events ? { events } : {}), ...(pluginId === "studio" ? { StudioItem: item } : {}) };
   documents.set(pluginId, { namespace, ...document });
   await output(`contracts/${pluginId}.schema.json`, `${JSON.stringify(document, null, 2)}\n`);
-  await output(`${swiftDir}/${namespace}Contract.swift`, swiftSource(namespace, document.methods, document.StudioItem, document.events));
+  const usedRefs = namespace === "Studio" ? await collectSwiftReferences(resolve(root, iosApp), namespace) : null;
+  await output(`${swiftDir}/${namespace}Contract.swift`, swiftSource(namespace, document.methods, document.StudioItem, document.events, usedRefs));
   console.log(`${check ? "Checked" : "Generated"} ${pluginId}: ${Object.keys(document.methods).length} methods${events ? `, ${Object.keys(events).length} realtime events` : ""}`);
 }
 const native = await nativeRpcInventory(resolve(root, ".."), resolve(root, iosApp), resolve(root, "../marketplace.json"), documents);

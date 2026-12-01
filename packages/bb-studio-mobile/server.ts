@@ -23,6 +23,7 @@ import {
   DEVICE_TTL_MS,
   Http2ApnsSender,
   isGoneResult,
+  normalizeDeviceKey,
   notificationCategory,
   ProviderToken,
   rememberedDevices,
@@ -44,7 +45,7 @@ import { describeMobileMigration, LEGACY_KEY_PATH_KEY, LEGACY_MOBILE_SETTINGS, m
 const messageSchema = z.object({ to: z.string().min(1), body: z.string().optional(), data: z.record(z.string(), z.unknown()).optional() }).passthrough();
 const batchSchema = z.union([z.array(messageSchema).max(100), messageSchema.transform((message) => [message])]);
 
-type LastDelivery = { at: string; apns: number; expo: number; errors: string[]; categories?: string[] };
+type LastDelivery = { at: string; apns: number; expo: number; failed?: number; errors: string[]; categories?: string[] };
 const LAST_DELIVERY_KEY = "last-delivery";
 /** Option buttons on a question notification; iOS shows about this many before it gets cramped. */
 const MAX_CHOICES = 6;
@@ -317,7 +318,8 @@ export default async function plugin(bb: BbPluginApi) {
       }).then((ids) => typeof ids.workerId === "string" && ids.workerId === threadId && typeof ids.conversationId === "string", () => false));
     }
     if (!(await owners.get(threadId)!)) return false;
-    return studioApprovals.reached(interactionId, message.to);
+    const device = message.to.startsWith(APNS_TOKEN_PREFIX) ? normalizeDeviceKey(message.to) : message.to;
+    return studioApprovals.reached(interactionId, device);
   }
 
   type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown> };
@@ -521,6 +523,7 @@ export default async function plugin(bb: BbPluginApi) {
       at: new Date().toISOString(),
       apns: apnsIndexes.length,
       expo: expoIndexes.length,
+      failed: errors.length,
       errors: [...new Set(errors)],
       categories: apnsIndexes.map((index) => notificationCategory(messages[index]!.data ?? {}) ?? "none"),
     } satisfies LastDelivery);
@@ -625,7 +628,7 @@ export default async function plugin(bb: BbPluginApi) {
           }
           if (result.status !== 200) {
             delivered = false;
-            bb.log.warn(`clear push failed: ${result.reason ?? result.status}`);
+            bb.log.warn(`clear push failed: ${redactSecrets(String(result.reason ?? result.status))}`);
           }
         }
         // Clearing twice is harmless; dropping a failed clear is permanent.
@@ -729,7 +732,7 @@ export default async function plugin(bb: BbPluginApi) {
         ready: !("missing" in apns),
         problem: "missing" in apns ? apns.missing : null,
         devices,
-        lastDelivery: last ? { at: Date.parse(last.at) || 0, sent: Math.max(0, last.apns + last.expo - last.errors.length) } : null,
+        lastDelivery: last ? { at: Date.parse(last.at) || 0, sent: Math.max(0, last.apns + last.expo - (last.failed ?? last.errors.length)) } : null,
         deskHold: deskStatus(),
       };
     },
@@ -812,7 +815,7 @@ export default async function plugin(bb: BbPluginApi) {
           continue;
         }
         if (result.status !== 200) {
-          bb.log.warn(`Live Activity ${input.event} push failed: ${result.reason ?? result.status}`);
+          bb.log.warn(`Live Activity ${input.event} push failed: ${redactSecrets(String(result.reason ?? result.status))}`);
           continue;
         }
         sent++;

@@ -42,7 +42,7 @@ extension BBClient {
     }
 
     /// An RPC input with `botId` added when it names a bot other than the primary.
-    static func scoped(_ botId: String?, _ fields: [String: JSONValue?] = [:]) -> JSONValue {
+    public static func scoped(_ botId: String?, _ fields: [String: JSONValue?] = [:]) -> JSONValue {
         var fields = fields
         if let botId { fields["botId"] = .string(botId) }
         return .object(omittingNil: fields)

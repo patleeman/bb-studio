@@ -137,6 +137,7 @@ export function automationEnvironment(machine: string | null, environmentId: str
 
 export class Runners {
   private readonly moving = new Set<string>();
+  private readonly rescuing = new Map<string, Promise<string | null>>();
   constructor(private readonly deps: RunnerDeps) {
     // A due run reads the runner as it is now: its thread (a move to another machine changes it) and its job.
     deps.scheduler.resolve("runner", (id) => {
@@ -320,11 +321,11 @@ export class Runners {
     } catch (error) {
       // Restore the old schedule before discarding the candidate. Never archive the old thread on failure.
       if (retargeted && original) {
-        await this.call("automations_update", { projectId, automationId: row.automation_id, execution: original.execution }, z.unknown());
-        if (!original.enabled) await this.call("automations_pause", { projectId, automationId: row.automation_id }, z.unknown());
+        await this.call("automations_update", { projectId, automationId: row.automation_id, execution: original.execution }, z.unknown()).catch(() => {});
+        if (!original.enabled) await this.call("automations_pause", { projectId, automationId: row.automation_id }, z.unknown()).catch(() => {});
       }
       this.changedRow(row.id, { thread_id: row.thread_id, project_id: row.project_id, machine: row.machine, machine_name: row.machine_name, machine_offline: row.machine_offline, machine_suspended: row.machine_suspended, hidden: row.hidden });
-      if (pausedForMove) await this.setOn(row, true);
+      if (pausedForMove) await this.setOn(row, true).catch(() => {});
       if (newThreadId) {
         await this.deps.sdk.threads.archive({ threadId: newThreadId }).catch(() => {});
         this.deps.db.prepare("DELETE FROM bot_hidden_threads WHERE thread_id = ?").run(newThreadId);
@@ -334,7 +335,7 @@ export class Runners {
       this.moving.delete(row.id);
       this.movingThreads.delete(row.thread_id);
     }
-    await this.deps.sdk.threads.archive({ threadId: row.thread_id });
+    await this.deps.sdk.threads.archive({ threadId: row.thread_id }).catch(() => {});
     this.deps.changed();
     return this.one(row.id);
   }
@@ -627,7 +628,17 @@ export class Runners {
    * and model takes its place, and its runs go there. Null when it isn't a
    * runner Studio made, or no new thread can start (no Main, no model).
    */
-  async rescue(goneThreadId: string): Promise<string | null> {
+  rescue(goneThreadId: string): Promise<string | null> {
+    const pending = this.rescuing.get(goneThreadId);
+    if (pending) return pending;
+    const run = this.doRescue(goneThreadId).finally(() => {
+      if (this.rescuing.get(goneThreadId) === run) this.rescuing.delete(goneThreadId);
+    });
+    this.rescuing.set(goneThreadId, run);
+    return run;
+  }
+
+  private async doRescue(goneThreadId: string): Promise<string | null> {
     const row = this.deps.db.prepare("SELECT * FROM bot_runners WHERE thread_id = ? AND adopted = 0 AND cleanup_pending = 0").get(goneThreadId) as RunnerRow | undefined;
     if (!row) return null;
     const bot = this.deps.bot(row.bot_id);

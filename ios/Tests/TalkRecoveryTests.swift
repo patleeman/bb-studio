@@ -1,5 +1,6 @@
 import AVFoundation
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 @MainActor

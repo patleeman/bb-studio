@@ -1,5 +1,6 @@
 import QuartzCore
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The transcript's scroll runs on a display link. Its owner gone (a

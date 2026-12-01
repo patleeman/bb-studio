@@ -187,4 +187,55 @@ describe("trigger engine", () => {
     expect(new Date(next).toISOString()).toBe("2026-11-01T09:00:00.000Z");
     expect(new Date(nextDailyAt(Date.parse("2026-11-10T08:00:00Z"), 4, 0, "America/New_York")).toISOString()).toBe("2026-11-10T09:00:00.000Z");
   });
+
+  it("retries one-shot at and once-schedule triggers when the handler throws instead of marking them done", async () => {
+    const { engine, clock } = setup();
+    let fail = true;
+    const ran: string[] = [];
+    engine.handle("once", (trigger) => {
+      ran.push(trigger.ownerId);
+      if (fail) throw new Error("transient");
+    });
+    const at = clock.now + 1000;
+    engine.upsert({ owner: "once", ownerId: "at", spec: { kind: "at", at } });
+    engine.upsert({ owner: "once", ownerId: "sched", spec: { kind: "schedule", schedule: { type: "once", at }, timeZone: "UTC" } });
+    clock.now = at + 100;
+    await engine.tick();
+    expect(engine.get("once", "at")).toMatchObject({ state: "on", nextAt: at });
+    expect(engine.get("once", "sched")).toMatchObject({ state: "on", nextAt: at });
+    fail = false;
+    clock.now += 1000;
+    await engine.tick();
+    expect(ran).toEqual(["at", "sched", "at", "sched"]);
+    expect(engine.get("once", "at")).toMatchObject({ state: "done", nextAt: null });
+    expect(engine.get("once", "sched")).toMatchObject({ state: "done", nextAt: null });
+  });
+
+  it("does not touch a closed database when stop() is called while a handler is in flight", async () => {
+    const { db, engine, clock } = setup();
+    let release!: () => void;
+    engine.handle("slow", () => new Promise<void>((resolve) => { release = resolve; }));
+    engine.upsert({ owner: "slow", ownerId: "a", spec: { kind: "interval", everyMs: 1000 } });
+    clock.now += 2000;
+    const running = engine.tick();
+    engine.stop();
+    db.close();
+    release();
+    await expect(running).resolves.toBe(1);
+  });
+
+  it("does not overwrite a newer spec upserted while a handler was running", async () => {
+    const { engine, clock } = setup();
+    let release!: () => void;
+    engine.handle("job", () => new Promise<void>((resolve) => { release = resolve; }));
+    const firstAt = clock.now + 1000;
+    const secondAt = clock.now + 60_000;
+    engine.upsert({ owner: "job", ownerId: "j1", spec: { kind: "at", at: firstAt } });
+    clock.now = firstAt + 10;
+    const running = engine.tick();
+    engine.upsert({ owner: "job", ownerId: "j1", spec: { kind: "at", at: secondAt } });
+    release();
+    await running;
+    expect(engine.get("job", "j1")).toMatchObject({ state: "on", nextAt: secondAt, spec: { kind: "at", at: secondAt } });
+  });
 });

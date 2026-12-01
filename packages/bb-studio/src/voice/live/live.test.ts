@@ -853,3 +853,24 @@ describe("a session launched from a canvas thread (the Canvas plugin)", () => {
     expect(runs).toEqual([]);
   });
 });
+
+it("clears opening entry after voice thread opens and rejects concurrent tool/record during slow end()", async () => {
+  let releasePost!: () => void;
+  const postGate = new Promise<void>((resolve) => { releasePost = resolve; });
+  const { live, send } = setup();
+  const { sessionId } = await live.start({ sdp: "v=0 offer" });
+  expect(await live.voiceThread(sessionId)).toBe("thr_voice");
+  // The opening map entry is cleaned up once openThread settles.
+  expect((live as unknown as { opening: Map<string, unknown> }).opening.size).toBe(0);
+  // Subsequent voiceThread() calls still read the persisted thread id from DB.
+  expect(await live.voiceThread(sessionId)).toBe("thr_voice");
+
+  send.mockImplementationOnce(async () => { await postGate; });
+  const ending = live.end(sessionId, [said("wrap up")]);
+  // Immediately after end() starts (before the slow post resolves), tool() and record() must see the session as ended.
+  await expect(live.tool(sessionId, "read_replies", "{}")).rejects.toThrow(/ended/);
+  expect(() => live.record(sessionId, [said("too late")])).toThrow(/ended/);
+  releasePost();
+  const view = await ending;
+  expect(view.endedAt).not.toBeNull();
+});

@@ -203,11 +203,19 @@ final class TalkRecorder: ObservableObject {
         }
         do {
             let deadline = Date().addingTimeInterval(180)
+            var completed = false
             while Date() < deadline {
                 let detail = try await client.recording(id)
                 transcript = detail.transcript
-                if detail.recording.status == "done" { break }
+                if detail.recording.status == "done" {
+                    completed = true
+                    break
+                }
                 try await Task.sleep(for: .seconds(1.5))
+            }
+            guard completed else {
+                phase = .failed("Still transcribing. The transcript will show up in Studio once it finishes.")
+                return nil
             }
             phase = .done
             return transcript
@@ -424,6 +432,7 @@ final class SegmentCapture: @unchecked Sendable {
     private var capturing = false
     var isCapturing: Bool { capturing }
     private var observers: [NSObjectProtocol] = []
+    private var restartTask: Task<Void, Never>?
     private var peakRMS: Float = 0
     private var lastAudioAt = Date()
 
@@ -498,13 +507,17 @@ final class SegmentCapture: @unchecked Sendable {
     /// Starts the engine again after it stopped, retrying while a new route settles.
     func restart() {
         guard capturing else { return }
-        engine.stop()
-        engine.removeTap()
-        queue.sync { lastAudioAt = Date() }
-        try? audioSession.setActive(true, options: [])
-        Task { @MainActor [weak self] in
-            do { try await self?.startEngineRecovering() } catch {
-                log.error("capture restart failed: \(error.localizedDescription, privacy: .public)")
+        restartTask?.cancel()
+        restartTask = Task { @MainActor [weak self] in
+            guard let self, self.capturing, !Task.isCancelled else { return }
+            self.engine.stop()
+            self.engine.removeTap()
+            self.queue.sync { self.lastAudioAt = Date() }
+            try? self.audioSession.setActive(true, options: [])
+            do { try await self.startEngineRecovering() } catch {
+                if !Task.isCancelled {
+                    log.error("capture restart failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
     }
@@ -517,7 +530,7 @@ final class SegmentCapture: @unchecked Sendable {
         var lastError: Error?
         for (attempt, delay) in retryDelays.enumerated() {
             if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-            guard capturing else { return }
+            guard capturing, !Task.isCancelled else { return }
             if engine.isRunning { return }
             do {
                 try startEngine()
@@ -555,9 +568,9 @@ final class SegmentCapture: @unchecked Sendable {
         queue.sync { self.converter = converter }
         engine.removeTap()
         engine.installTap(bufferSize: 4096, format: nil) { [weak self] buffer, _ in
-            guard let self else { return }
-            self.queue.sync {
-                guard let converted = self.convert(buffer) else { return }
+            guard let self, let copy = Self.copyBuffer(buffer) else { return }
+            self.queue.async {
+                guard let converted = self.convert(copy) else { return }
                 self.write(converted)
             }
         }
@@ -565,9 +578,25 @@ final class SegmentCapture: @unchecked Sendable {
         try engine.start()
     }
 
+    private static func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
+        copy.frameLength = buffer.frameLength
+        let srcList = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let dstList = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        for index in 0..<min(srcList.count, dstList.count) {
+            guard let src = srcList[index].mData, let dst = dstList[index].mData else { continue }
+            let byteCount = Int(min(srcList[index].mDataByteSize, dstList[index].mDataByteSize))
+            memcpy(dst, src, byteCount)
+            dstList[index].mDataByteSize = UInt32(byteCount)
+        }
+        return copy
+    }
+
     /// Stops capture and hands off the last segment. Returns how many segments
     /// were handed off in total.
     func stop() -> Int {
+        restartTask?.cancel()
+        restartTask = nil
         guard capturing else { return queue.sync { index } }
         capturing = false
         observers.forEach(NotificationCenter.default.removeObserver)

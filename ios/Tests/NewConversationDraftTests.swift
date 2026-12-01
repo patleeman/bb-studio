@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// New conversation's draft: one per Bot and one for a plain thread, per

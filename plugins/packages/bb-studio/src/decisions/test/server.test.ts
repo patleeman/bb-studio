@@ -7,7 +7,7 @@ import { rpcContract } from "../contract";
 afterEach(() => vi.restoreAllMocks());
 
 function setup() {
-  const handlers: Record<string, (input: any) => Promise<any>> = {};
+  const handlers: Record<string, (input: any, context?: any) => Promise<any>> = {};
   const hooks: Record<string, (input: any) => Promise<any>> = {};
   const stored = new Map<string, unknown>();
   const warnings: string[] = [];
@@ -381,4 +381,31 @@ test("the dispatch hook reads Studio's cached settings, and follows a change wit
   current = { decisions_enabled: false };
   assert.deepEqual(await hook(busySend), { action: "proceed" });
   expect(get).not.toHaveBeenCalled();
+});
+
+test("decisions.jev.check rejects plugin callers and requires the desktop app window when customJevApiKeyCommand is set", async () => {
+  const { bb, handlers } = setup();
+  let customCommand = "";
+  bb.settings.define = () => ({
+    get: async () => ({ enabled: false, jevProvider: "custom", customJevEndpoint: "https://gw.example.com/v1/systemone", customJevModel: "jev", customJevApiKeyCommand: customCommand }),
+  });
+  await plugin(bb as never);
+  const asPlugin = { experimental_caller: { kind: "plugin", pluginId: "other" } };
+  const asClient = { experimental_caller: { kind: "client" } };
+  const asAppWindow = { experimental_caller: { kind: "client", studioAppWindow: true } };
+
+  // Plugin callers are always refused.
+  await expect(handlers["decisions.jev.check"]!(null, asPlugin)).rejects.toThrow(/Only the user/);
+
+  // Without customJevApiKeyCommand, a normal client caller is allowed.
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ answers: { action: { type: "choice", choice: "steer", confidence: 0.9, probabilities: { steer: 0.9, followup: 0.1 } } } }), { headers: { "content-type": "application/json" } }));
+  const withoutCmd = await handlers["decisions.jev.check"]!(null, asClient);
+  assert.equal(withoutCmd.ok, true);
+
+  // With customJevApiKeyCommand, non-app-window callers are refused while desktop app window is allowed.
+  customCommand = "echo test-key";
+  await expect(handlers["decisions.jev.check"]!(null, asClient)).rejects.toThrow(/BB Studio/);
+  await expect(handlers["decisions.jev.check"]!(null, asPlugin)).rejects.toThrow(/Only the user/);
+  const withCmd = await handlers["decisions.jev.check"]!(null, asAppWindow);
+  assert.equal(withCmd.ok, true);
 });

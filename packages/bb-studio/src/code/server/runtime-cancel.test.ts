@@ -150,3 +150,55 @@ it("restarts after cancelling the last download waiter", async () => {
   expect(await second).toMatchObject({ state: "failed", error: expect.stringContaining("503") });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it("sends SIGKILL on drain timeout and clears draining so the workspace is never permanently wedged", async () => {
+  vi.useFakeTimers();
+  class StubbornChild extends EventEmitter {
+    exitCode: number | null = null;
+    signalCode: NodeJS.Signals | null = null;
+    stdout = new EventEmitter();
+    stderr = new EventEmitter();
+    signals: string[] = [];
+    kill(signal: NodeJS.Signals = "SIGTERM") {
+      this.signals.push(signal);
+      return true;
+    }
+  }
+  const children: StubbornChild[] = [];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("ok", { status: 200 })));
+  const root = await mkdtemp(join(tmpdir(), "code-drain-timeout-"));
+  const runtime = new CodeServers({
+    root,
+    log,
+    onChange() {},
+    quiesce: async () => {},
+    install: async () => "/fixture/bin/code-server",
+    spawn: () => {
+      const child = new StubbornChild();
+      children.push(child);
+      queueMicrotask(() => child.stdout.emit("data", Buffer.from(`HTTP server listening on http://127.0.0.1:${4400 + children.length}/`)));
+      return child as unknown as import("node:child_process").ChildProcess;
+    },
+  });
+  try {
+    const first = await runtime.open(workspace("a"));
+    expect(first.state).toBe("running");
+    runtime.stop("a");
+    expect(children[0]!.signals).toEqual(["SIGTERM"]);
+
+    // While draining, open() waits on drain; after 15s it sends SIGKILL, fails this open(), and clears draining.
+    const timedOut = runtime.open(workspace("a"));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(children[0]!.signals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(await timedOut).toMatchObject({ state: "failed", error: expect.stringContaining("not exited") });
+
+    // A subsequent open() is NOT wedged by the timed-out drain promise.
+    const recovered = await runtime.open(workspace("a"));
+    expect(recovered.state).toBe("running");
+    expect(children).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+    runtime.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

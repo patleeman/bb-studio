@@ -14,6 +14,7 @@ import { describeMigration, LEGACY_SETTINGS, migrateSettings, needsSettingsMigra
 import { StudioSettingsStore } from "./store";
 import { SETTINGS_CHANNEL } from "./schema";
 import { loopTimeZone } from "./constants";
+import { rejectPluginCaller, requireAppWindow } from "../tool-gateway/server/caller";
 
 const MOBILE_PLUGIN_ID = "mobile";
 /** After a migration, Studio reloads itself this long after loading, so BB's page drops the old fields. */
@@ -76,12 +77,21 @@ export async function registerSettings(bb: BbPluginApi, pluginId: string): Promi
 
   bb.rpc.register(settingsContract, {
     "settings.get": async () => answer(),
-    "settings.set": async ({ values }) => {
-      await store.set(withoutRedactedEcho(values, store.current() as Record<string, unknown>));
+    "settings.set": async ({ values }, context?: unknown) => {
+      rejectPluginCaller(context, "Only the user can change Studio settings.");
+      const nextValues = withoutRedactedEcho(values, store.current() as Record<string, unknown>);
+      if (Object.prototype.hasOwnProperty.call(nextValues, "decisions_customJevApiKeyCommand")) {
+        const nextCmd = nextValues.decisions_customJevApiKeyCommand;
+        if (nextCmd !== null && nextCmd !== "" && nextCmd !== store.current().decisions_customJevApiKeyCommand) {
+          requireAppWindow(context);
+        }
+      }
+      await store.set(nextValues);
       return answer();
     },
     "settings.keys.get": () => apiKeys(),
-    "settings.keys.set": async ({ values }) => {
+    "settings.keys.set": async ({ values }, context?: unknown) => {
+      rejectPluginCaller(context, "Only the user can change Studio API keys.");
       await keys.experimental_set(values);
       return apiKeys();
     },

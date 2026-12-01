@@ -706,4 +706,64 @@ describe("worker approvals", () => {
       expect(requests).toEqual([]);
     } finally { await host.harness.lifecycle.dispose(); }
   });
+
+  it("normalizes message.to in sentByStudio so uppercase APNs tokens still deduplicate", async () => {
+    const requests = recordingSession();
+    const host = await approvalHost({ pending: { thr_w: [approval("int_1")] }, studio: async (threadId) => ({ botId: "dot", conversationId: "thr_conv", workerId: threadId }) });
+    try {
+      expect(await host.harness.behavior.callRpc("notify", studioPush)).toEqual({ ok: true, sent: 1 });
+      expect(requests).toHaveLength(1);
+      const bbPushUpper = { to: `apns:${device.toUpperCase()}`, title: "Fable lead", body: "Run pnpm test?", data: { kind: "pending-interaction", threadId: "thr_w", projectId: "proj_studio" } };
+      expect(await host.push([bbPushUpper])).toEqual({ data: [{ status: "ok" }] });
+      expect(requests).toHaveLength(1);
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("does not overcount push_status sent when multiple devices fail with the same error", async () => {
+    const host = createFakePluginHost({ pluginId: "mobile", sdk: { threads: { interactions: { list: async () => [] } } } });
+    await plugin(host.bb);
+    try {
+      // APNs is unconfigured, so both devices fail with the exact same error message.
+      const res = await host.harness.behavior.fetchHttp("POST", "/push", {
+        body: JSON.stringify([
+          { to: "apns:" + "a".repeat(64), body: "Hello 1" },
+          { to: "apns:" + "b".repeat(64), body: "Hello 2" },
+        ]),
+        headers: { "content-type": "application/json" },
+      });
+      expect(res.status).toBe(200);
+      const status = (await host.harness.behavior.callRpc("push_status", null)) as { lastDelivery: { sent: number } | null };
+      expect(status.lastDelivery?.sent).toBe(0);
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("redacts secrets in APNs failure reasons logged by clearReadNotifications and live_activity_push", async () => {
+    vi.useFakeTimers();
+    const secret = "bearer eyJhbGciOiJFUzI1NiJ9.secretPayload1234.sig9999";
+    let calls = 0;
+    answeringSession(() => {
+      calls += 1;
+      // First call (initial notify) succeeds; subsequent calls (clear push and live activity push) fail with secret in reason.
+      return calls === 1 ? { status: 200 } : { status: 500, reason: secret };
+    });
+    const host = await approvalHost({ pending: { thr_w: [] }, read: { lastReadAt: 2000, latestAttentionAt: 1000 } });
+    const warn = vi.spyOn(host.bb.log, "warn");
+    try {
+      await host.harness.behavior.callRpc("notify", studioPush);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await host.harness.behavior.callRpc("live_activity_register", { deviceId: "phone-0001", botId: "dot", kind: "push-to-start", token: "c".repeat(64) });
+      await host.harness.behavior.callRpc("live_activity_push", {
+        botId: "dot",
+        event: "start",
+        attributesType: "BotActivityAttributes",
+        attributes: { botId: "dot" },
+        contentState: { state: "working" },
+      });
+      const logged = warn.mock.calls.map((args) => args.join(" ")).join("\n");
+      expect(logged).toContain("clear push failed:");
+      expect(logged).toContain("Live Activity start push failed:");
+      expect(logged).not.toContain("secretPayload1234");
+      expect(logged).toContain("[redacted …9999]");
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
 });

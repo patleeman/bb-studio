@@ -68,6 +68,7 @@ export class TriggerEngine {
   private readonly handlers = new Map<string, TriggerHandler>();
   private readonly running = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private disposed = false;
 
   constructor(private readonly db: Database.Database, private readonly options: { now?: () => number; warn?: (message: string) => void } = {}) {}
 
@@ -128,25 +129,39 @@ export class TriggerEngine {
   }
 
   private async run(row: Row, run: TriggerRun): Promise<boolean> {
+    if (this.disposed) return false;
     const handler = this.handlers.get(row.owner);
     if (!handler || this.running.has(row.id)) return false;
     const trigger = this.toTrigger(row);
     this.running.add(row.id);
     this.db.prepare("UPDATE triggers SET lease_until = ? WHERE id = ?").run(run.now + LEASE_MS, row.id);
     let later = false;
+    let failed = false;
     try {
       later = (await handler(trigger, run)) === "later";
     } catch (error) {
+      failed = true;
       this.options.warn?.(`Trigger ${row.id} failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.running.delete(row.id);
-      if (later || run.reason !== "time") {
-        // Not a scheduled run, or one that could not start: the due time stays.
-        this.db.prepare("UPDATE triggers SET last_at = CASE WHEN ? THEN last_at ELSE ? END, lease_until = NULL WHERE id = ?").run(later ? 1 : 0, run.now, row.id);
-      } else {
-        const due = trigger.spec.kind === "at" ? null : nextAt(trigger.spec, this.now());
-        const finished = trigger.spec.kind === "at" || (trigger.spec.kind === "schedule" && due === null);
-        this.db.prepare("UPDATE triggers SET last_at = ?, next_at = ?, state = CASE WHEN ? THEN 'done' ELSE state END, lease_until = NULL WHERE id = ?").run(run.now, due, finished ? 1 : 0, row.id);
+      if (!this.disposed && this.db.open) {
+        if (later || run.reason !== "time") {
+          // Not a scheduled run, or one that could not start: the due time stays.
+          this.db.prepare("UPDATE triggers SET last_at = CASE WHEN ? THEN last_at ELSE ? END, lease_until = NULL WHERE id = ?").run(later ? 1 : 0, run.now, row.id);
+        } else {
+          const due = trigger.spec.kind === "at" ? null : nextAt(trigger.spec, this.now());
+          const finished = trigger.spec.kind === "at" || (trigger.spec.kind === "schedule" && due === null);
+          if (failed && finished) {
+            // A one-shot trigger that threw must stay due so it can be retried, not be marked done.
+            this.db.prepare("UPDATE triggers SET lease_until = NULL WHERE id = ?").run(row.id);
+          } else {
+            // Only advance next_at/state if upsert() did not replace the spec while handler() ran.
+            const updated = this.db.prepare("UPDATE triggers SET last_at = ?, next_at = ?, state = CASE WHEN ? THEN 'done' ELSE state END, lease_until = NULL WHERE id = ? AND spec = ?").run(run.now, due, finished ? 1 : 0, row.id, row.spec);
+            if (updated.changes === 0) {
+              this.db.prepare("UPDATE triggers SET last_at = ?, lease_until = NULL WHERE id = ?").run(run.now, row.id);
+            }
+          }
+        }
       }
     }
     return true;
@@ -154,6 +169,7 @@ export class TriggerEngine {
 
   /** Run every trigger that is due. Returns how many ran. */
   async tick(): Promise<number> {
+    if (this.disposed) return 0;
     const now = this.now();
     const due = this.db.prepare("SELECT * FROM triggers WHERE state = 'on' AND next_at IS NOT NULL AND next_at <= ? AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_at").all(now, now) as Row[];
     const ran = await Promise.all(due.map((row) => this.run(row, { now, reason: "time" })));
@@ -162,6 +178,7 @@ export class TriggerEngine {
 
   /** Run every event trigger waiting for `event`. Returns how many ran. */
   async fire(event: string, payload?: unknown): Promise<number> {
+    if (this.disposed) return 0;
     const now = this.now();
     const rows = (this.db.prepare("SELECT * FROM triggers WHERE state = 'on'").all() as Row[]).filter((row) => { const spec = JSON.parse(row.spec) as TriggerSpec; return spec.kind === "event" && spec.event === event; });
     const ran = await Promise.all(rows.map((row) => this.run(row, { now, reason: "event", event, payload })));
@@ -170,6 +187,7 @@ export class TriggerEngine {
 
   /** Run one owner's trigger now, whatever its due time or state. Its due time stays, and a one-time trigger is not used up. */
   async runNow(owner: string, ownerId: string): Promise<boolean> {
+    if (this.disposed) return false;
     const row = this.db.prepare("SELECT * FROM triggers WHERE owner = ? AND owner_id = ?").get(owner, ownerId) as Row | undefined;
     return row ? this.run(row, { now: this.now(), reason: "manual" }) : false;
   }
@@ -181,11 +199,12 @@ export class TriggerEngine {
   }
 
   start(): void {
+    this.disposed = false;
     if (this.timer) return;
     this.db.prepare("UPDATE triggers SET lease_until = NULL").run();
     this.timer = setInterval(() => void this.tick().catch((error) => this.options.warn?.(`Trigger tick failed: ${String(error)}`)), TICK_MS);
     void this.tick().catch(() => {});
   }
 
-  stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  stop(): void { this.disposed = true; if (this.timer) clearInterval(this.timer); this.timer = null; }
 }

@@ -357,7 +357,7 @@ export class VoiceLive {
     this.append(sessionId, "config", { data: { voice, backendModel: model === "gpt-live-1" ? backendModel : null } });
     this.append(sessionId, "identity", { data: { identity: seed.identity, chars: seed.text.length, ms, missing: seed.missing, canvas } });
     // The thread opens beside the call: the phone connects without waiting for it.
-    this.opening.set(sessionId, this.deps.openThread({
+    const open = this.deps.openThread({
       title: voiceTitle(startedAt),
       text: `🎙 Hands-free voice session (${model}), speaking as ${seed.identity.kind === "cos" ? `${cos.name}, the Chief of Staff` : seed.identity.name}. The transcript and everything it relays lands here.`,
       note: "This thread is the record of a hands-free voice session; the voice agent runs on OpenAI, not here. Studio posts the transcript, the messages it relayed and the replies. Don't act on these posts: reply exactly [PASS].",
@@ -368,7 +368,10 @@ export class VoiceLive {
     }).catch((error) => {
       this.deps.warn?.(`Couldn't open the voice thread: ${String(error)}`);
       return null;
-    }));
+    }).finally(() => {
+      if (this.opening.get(sessionId) === open) this.opening.delete(sessionId);
+    });
+    this.opening.set(sessionId, open);
     return {
       sessionId, model, transport, answerSdp, clientSecret, expiresAt,
       callsUrl: transport === "realtime-webrtc" ? REALTIME_CALLS_URL : null,
@@ -786,7 +789,9 @@ export class VoiceLive {
       return this.view(sessionId);
     }
     this.save(sessionId, events);
-    const draft = this.view(sessionId, this.now());
+    const endedAt = this.now();
+    this.append(sessionId, "ended", reaped ? { at: endedAt, data: { reaped: true } } : { at: endedAt });
+    const draft = this.view(sessionId, endedAt);
     const parts = [`🎙 **Voice session · ${sessionLength(draft.durationMs)}**`];
     if (draft.costUsd != null) parts.push(`≈${usd(draft.costUsd)}`);
     if (draft.sent.length) parts.push(`sent ${draft.sent.length} message${draft.sent.length === 1 ? "" : "s"}`);
@@ -810,7 +815,6 @@ export class VoiceLive {
         note: "This is the record of a voice conversation you were part of, for your context. Act only on requests that weren't already relayed and answered; otherwise reply exactly [PASS].",
       }).catch((error) => this.deps.warn?.(`Couldn't post the voice session to its thread: ${String(error)}`));
     }
-    this.append(sessionId, "ended", reaped ? { data: { reaped: true } } : {});
     this.deps.publish({ sessionId, kind: "ended" });
     return this.view(sessionId);
   }

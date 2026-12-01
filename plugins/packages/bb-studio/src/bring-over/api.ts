@@ -79,10 +79,15 @@ export function uiToken(): Promise<string | null> {
 }
 export function resetUiTokenForTests(): void { token = null; }
 
+const gatedGet = async (): Promise<RequestInit | undefined> => {
+  const value = await uiToken();
+  return value ? { headers: { "x-bb-studio-ui-token": value } } : undefined;
+};
+
 /** Whether bb is on this Mac and the last bring-over, without reading bb's listing. */
 export async function readBringOverSummary(load: typeof fetch = fetch): Promise<BringOverState> {
   try {
-    const response = await load(`${BASE}?summary=1`);
+    const response = await load(`${BASE}?summary=1`, await gatedGet());
     if (!response.ok) return { available: false };
     const state = (await response.json()) as BringOverState;
     return typeof state?.available === "boolean" ? state : { available: false };
@@ -93,7 +98,7 @@ export async function readBringOverSummary(load: typeof fetch = fetch): Promise<
 
 export async function readBringOver(load: typeof fetch = fetch): Promise<BringOverState> {
   try {
-    const response = await load(BASE);
+    const response = await load(BASE, await gatedGet());
     if (!response.ok) return { available: false };
     const state = (await response.json()) as BringOverState;
     return typeof state?.available === "boolean" ? state : { available: false };
@@ -103,9 +108,9 @@ export async function readBringOver(load: typeof fetch = fetch): Promise<BringOv
 }
 
 export const readBb = (token: string, load: typeof fetch = fetch) => send<BringOverState>("/snapshot", gatedPost(token), load);
-export const listProjectThreads = (projectId: string, load: typeof fetch = fetch) => send<BringOverThread[]>(`/projects/${encodeURIComponent(projectId)}/threads`, undefined, load);
+export const listProjectThreads = async (projectId: string, load: typeof fetch = fetch) => send<BringOverThread[]>(`/projects/${encodeURIComponent(projectId)}/threads`, await gatedGet(), load);
 export const startBringOver = (request: BringOverRequest, token: string, load: typeof fetch = fetch) => send<BringOverJob>("/jobs", gatedPost(token, request), load);
-export const currentJob = (load: typeof fetch = fetch) => send<{ job: BringOverJob | null }>("/jobs/current", undefined, load);
+export const currentJob = async (load: typeof fetch = fetch) => send<{ job: BringOverJob | null }>("/jobs/current", await gatedGet(), load);
 export const cancelBringOver = (token: string, load: typeof fetch = fetch) => send<{ job: BringOverJob | null }>("/jobs/current/cancel", gatedPost(token), load);
 
 export interface BringOverGate { fromApp: boolean; matches: boolean }
@@ -133,7 +138,7 @@ async function sendEmpty(path: string, init: RequestInit, load: typeof fetch): P
  */
 export async function readStudioData(load: typeof fetch = fetch): Promise<BringOverStudioData | null> {
   try {
-    const response = await load(`${BASE}/studio-data`);
+    const response = await load(`${BASE}/studio-data`, await gatedGet());
     if (!response.ok) return null;
     const data = (await response.json()) as Partial<BringOverStudioData> | null;
     const counts = typeof data?.bots === "number" && typeof data.pages === "number" && typeof data.tasks === "number";

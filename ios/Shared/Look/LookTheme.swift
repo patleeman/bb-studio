@@ -11,7 +11,7 @@ public struct LookCatalog: Decodable, Sendable {
     public var scenes: [String]
     public var themes: [LookTheme]
 
-    public static let shared: LookCatalog = load(Bundle.main) ?? LookCatalog(format: 1, defaultTheme: LookTheme.onAirId, scenes: [], themes: [.fallback])
+    public static let shared: LookCatalog = load(Bundle.module) ?? load(Bundle.main) ?? LookCatalog(format: 1, defaultTheme: LookTheme.onAirId, scenes: [], themes: [.fallback])
 
     public static func load(_ bundle: Bundle) -> LookCatalog? {
         guard let url = bundle.url(forResource: "looks", withExtension: "json"), let data = try? Data(contentsOf: url) else { return nil }

@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// `Speakable`, a port of Studio's `speakable` (src/voice/live/speakable.test.ts),

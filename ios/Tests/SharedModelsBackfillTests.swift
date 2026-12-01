@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 final class SharedModelsBackfillTests: XCTestCase {

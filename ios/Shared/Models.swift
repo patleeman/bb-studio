@@ -35,6 +35,60 @@ public struct ThreadEntry: Codable, Identifiable, Hashable, Sendable {
     public var queuedMessageCount: Int?
     public var runtime: Runtime?
 
+    public init(
+        id: String,
+        projectId: String,
+        providerId: String? = nil,
+        title: String? = nil,
+        titleFallback: String? = nil,
+        status: String,
+        parentThreadId: String? = nil,
+        sourceThreadId: String? = nil,
+        lifecycleOwnerThreadId: String? = nil,
+        visibility: String? = nil,
+        archivedAt: Double? = nil,
+        pinnedAt: Double? = nil,
+        lastReadAt: Double? = nil,
+        latestAttentionAt: Double? = nil,
+        createdAt: Double,
+        updatedAt: Double,
+        hasPendingInteraction: Bool? = nil,
+        queuedWork: String? = nil,
+        sectionId: String? = nil,
+        pinSortKey: String? = nil,
+        environmentBranchName: String? = nil,
+        environmentPath: String? = nil,
+        environmentId: String? = nil,
+        queuedMessageCount: Int? = nil,
+        runtime: Runtime? = nil
+    ) {
+        self.id = id
+        self.projectId = projectId
+        self.providerId = providerId
+        self.title = title
+        self.titleFallback = titleFallback
+        self.status = status
+        self.parentThreadId = parentThreadId
+        self.sourceThreadId = sourceThreadId
+        self.lifecycleOwnerThreadId = lifecycleOwnerThreadId
+        self.visibility = visibility
+        self.archivedAt = archivedAt
+        self.pinnedAt = pinnedAt
+        self.lastReadAt = lastReadAt
+        self.latestAttentionAt = latestAttentionAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.hasPendingInteraction = hasPendingInteraction
+        self.queuedWork = queuedWork
+        self.sectionId = sectionId
+        self.pinSortKey = pinSortKey
+        self.environmentBranchName = environmentBranchName
+        self.environmentPath = environmentPath
+        self.environmentId = environmentId
+        self.queuedMessageCount = queuedMessageCount
+        self.runtime = runtime
+    }
+
     public var displayTitle: String {
         if let title, !title.isEmpty { return title }
         if let titleFallback, !titleFallback.isEmpty { return titleFallback }
@@ -88,6 +142,58 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
     public var systemMessageKind: String?
     public var systemMessageSubject: SystemMessageSubject?
 
+    public init(
+        id: String,
+        kind: String,
+        role: String? = nil,
+        text: String? = nil,
+        title: String? = nil,
+        detail: String? = nil,
+        systemKind: String? = nil,
+        operationKind: String? = nil,
+        workKind: String? = nil,
+        command: String? = nil,
+        status: String? = nil,
+        createdAt: Double? = nil,
+        startedAt: Double? = nil,
+        toolName: String? = nil,
+        path: String? = nil,
+        output: String? = nil,
+        attachments: Attachments? = nil,
+        presentation: Presentation? = nil,
+        change: FileChange? = nil,
+        sourceSeqEnd: Double? = nil,
+        initiator: String? = nil,
+        senderThreadId: String? = nil,
+        systemMessageKind: String? = nil,
+        systemMessageSubject: SystemMessageSubject? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.role = role
+        self.text = text
+        self.title = title
+        self.detail = detail
+        self.systemKind = systemKind
+        self.operationKind = operationKind
+        self.workKind = workKind
+        self.command = command
+        self.status = status
+        self.createdAt = createdAt
+        self.startedAt = startedAt
+        self.toolName = toolName
+        self.path = path
+        self.output = output
+        self.attachments = attachments
+        self.presentation = presentation
+        self.change = change
+        self.sourceSeqEnd = sourceSeqEnd
+        self.initiator = initiator
+        self.senderThreadId = senderThreadId
+        self.systemMessageKind = systemMessageKind
+        self.systemMessageSubject = systemMessageSubject
+    }
+
     public struct SystemMessageSubject: Codable, Hashable, Sendable {
         public struct Outcome: Codable, Hashable, Sendable { public var threadId: String?; public var status: String? }
         public var kind: String?
@@ -102,6 +208,11 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
         public struct Stats: Codable, Hashable, Sendable {
             public var added: Int
             public var removed: Int
+
+            public init(added: Int, removed: Int) {
+                self.added = added
+                self.removed = removed
+            }
         }
 
         public var path: String?
@@ -176,6 +287,10 @@ public struct TimelinePage: Codable, Sendable {
 
 public struct Thinking: Codable, Hashable, Sendable {
     public var text: String?
+
+    public init(text: String? = nil) {
+        self.text = text
+    }
 }
 
 public struct Todos: Codable, Hashable, Sendable {
@@ -184,9 +299,19 @@ public struct Todos: Codable, Hashable, Sendable {
         public var text: String
         /// `pending`, `in_progress` or `completed`.
         public var status: String
+
+        public init(id: String, text: String, status: String) {
+            self.id = id
+            self.text = text
+            self.status = status
+        }
     }
 
     public var items: [Item]
+
+    public init(items: [Item]) {
+        self.items = items
+    }
 }
 
 public struct Goal: Codable, Hashable, Sendable {
@@ -195,6 +320,13 @@ public struct Goal: Codable, Hashable, Sendable {
     public var status: String
     public var tokenBudget: Double?
     public var tokensUsed: Double?
+
+    public init(objective: String, status: String, tokenBudget: Double? = nil, tokensUsed: Double? = nil) {
+        self.objective = objective
+        self.status = status
+        self.tokenBudget = tokenBudget
+        self.tokensUsed = tokensUsed
+    }
 }
 
 public struct PromptMode: Codable, Hashable, Sendable {
@@ -212,6 +344,15 @@ public struct BackgroundWork: Codable, Hashable, Identifiable, Sendable {
     /// When it started (ms).
     public var startedAt: Double?
 
+    public init(id: String, taskType: String? = nil, workflowName: String? = nil, description: String? = nil, status: String? = nil, startedAt: Double? = nil) {
+        self.id = id
+        self.taskType = taskType
+        self.workflowName = workflowName
+        self.description = description
+        self.status = status
+        self.startedAt = startedAt
+    }
+
     /// What it is, for a person: the workflow's name, else what it does.
     public var name: String {
         for text in [workflowName, description] { if let text, !text.isEmpty { return text } }
@@ -224,6 +365,13 @@ public struct ModelFallback: Codable, Hashable, Sendable {
     public var originalModel: String
     public var fallbackModel: String
     public var message: String?
+
+    public init(sourceSeq: Double? = nil, originalModel: String, fallbackModel: String, message: String? = nil) {
+        self.sourceSeq = sourceSeq
+        self.originalModel = originalModel
+        self.fallbackModel = fallbackModel
+        self.message = message
+    }
 }
 
 public struct ContextUsage: Codable, Hashable, Sendable {

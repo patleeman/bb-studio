@@ -630,4 +630,60 @@ describe("a page streamed in the reply", () => {
     expect(view.page).toContain("Chromatic: five to own");
     expect(view.caption).toBeNull();
   });
+
+  it("stops active stream pollers on dispose, thread.deleted, and thread.archived", async () => {
+    for (const action of ["dispose", "thread.deleted", "thread.archived"] as const) {
+      let polls = 0;
+      const host = createFakePluginHost({
+        pluginId: "studio",
+        sdk: {
+          threads: {
+            spawn: async () => ({ id: "thr_canvas1" }),
+            send: async () => ({ ok: true }),
+            events: {
+              list: async () => { polls += 1; return []; },
+            },
+          },
+        },
+      } as never);
+      const db = host.bb.storage.database();
+      for (const migration of CANVAS_MIGRATIONS) db.exec(migration);
+      registerCanvas(host.bb, db, { streamIntervalMs: 2 });
+      const { threadId } = await host.harness.behavior.callRpc("canvas.create", { text: "Election" }) as { threadId: string };
+      await host.harness.behavior.emitThreadEvent("thread.active", { thread: { id: threadId } as never });
+      await wait(() => polls >= 2, "stream polling started");
+
+      if (action === "dispose") {
+        await host.harness.lifecycle.dispose();
+      } else {
+        await host.harness.behavior.emitThreadEvent(action, { thread: { id: threadId } as never });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const after = polls;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(polls, action).toBe(after);
+      if (action !== "dispose") await host.harness.lifecycle.dispose();
+    }
+  });
+
+  it("catches endTurn errors so boards do not stay stuck working", async () => {
+    const { host, canvas, call } = canvasHost();
+    const { threadId } = await call("canvas.create", { text: "Election" });
+    await host.harness.behavior.emitThreadEvent("thread.active", { thread: { id: threadId } as never });
+    // Force an error inside endTurn after stopStream by throwing once on store.byThread's second call.
+    const orig = canvas.store.byThread.bind(canvas.store);
+    let calls = 0;
+    canvas.store.byThread = ((id: string) => {
+      calls += 1;
+      if (calls === 1) throw new Error("transient sqlite busy");
+      return orig(id);
+    }) as typeof canvas.store.byThread;
+
+    await expect(
+      host.harness.behavior.emitThreadEvent("thread.idle", { thread: { id: threadId } as never, lastAssistantText: "Done" }),
+    ).resolves.toEqual({ errors: [] });
+    const view = (await call("canvas.get", { threadId })).canvas;
+    expect(view.status).toBe("idle");
+    await host.harness.lifecycle.dispose();
+  });
 });

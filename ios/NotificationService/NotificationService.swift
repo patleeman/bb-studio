@@ -1,4 +1,5 @@
 import UserNotifications
+import os
 
 enum NotificationChoiceCategory {
     static let prefix = "BB_CHOICE."
@@ -26,10 +27,16 @@ enum NotificationChoiceCategory {
         existing: Set<UNNotificationCategory>,
         adding category: UNNotificationCategory
     ) -> Set<UNNotificationCategory> {
-        var dynamic = existing.filter { $0.identifier.hasPrefix(prefix) }
-        if dynamic.count >= maxDynamicCount { dynamic = [] }
-        return existing.filter { !$0.identifier.hasPrefix(prefix) }
-            .union(dynamic.filter { $0.identifier != category.identifier })
+        let staticCategories = existing.filter { !$0.identifier.hasPrefix(prefix) }
+        var dynamic = existing
+            .filter { $0.identifier.hasPrefix(prefix) && $0.identifier != category.identifier }
+            .sorted { $0.identifier < $1.identifier }
+        let keepCount = max(0, maxDynamicCount - 1)
+        if dynamic.count > keepCount {
+            dynamic = Array(dynamic.suffix(keepCount))
+        }
+        return staticCategories
+            .union(dynamic)
             .union([category])
     }
 }
@@ -39,8 +46,12 @@ enum NotificationChoiceCategory {
 /// the question's options and points the notification at it. The relay sends `BB_CHOICE` with
 /// `choices` (labels) and `mutable-content`; the app maps `BB_CHOICE_<index>` back to an option.
 final class NotificationService: UNNotificationServiceExtension {
-    private var contentHandler: ((UNNotificationContent) -> Void)?
-    private var content: UNMutableNotificationContent?
+    private struct DeliveryState {
+        var contentHandler: ((UNNotificationContent) -> Void)?
+        var content: UNMutableNotificationContent?
+    }
+
+    private let state = OSAllocatedUnfairLock<DeliveryState>(initialState: DeliveryState())
 
     override func didReceive(
         _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
@@ -48,8 +59,10 @@ final class NotificationService: UNNotificationServiceExtension {
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
             return contentHandler(request.content)
         }
-        self.contentHandler = contentHandler
-        self.content = content
+        state.withLock {
+            $0.contentHandler = contentHandler
+            $0.content = content
+        }
         let info = content.userInfo
         guard content.categoryIdentifier == "BB_CHOICE", let choices = info["choices"] as? [String], !choices.isEmpty
         else { return finish() }
@@ -64,8 +77,7 @@ final class NotificationService: UNNotificationServiceExtension {
             center.setNotificationCategories(categories)
             // Reading back waits until iOS has stored the category, so the notification can use it.
             center.getNotificationCategories { _ in
-                content.categoryIdentifier = category.identifier
-                self.finish()
+                self.finish(categoryIdentifier: category.identifier)
             }
         }
     }
@@ -74,9 +86,18 @@ final class NotificationService: UNNotificationServiceExtension {
         finish()
     }
 
-    private func finish() {
-        guard let contentHandler, let content else { return }
-        self.contentHandler = nil
-        contentHandler(content)
+    private func finish(categoryIdentifier: String? = nil) {
+        let pending: (handler: (UNNotificationContent) -> Void, content: UNMutableNotificationContent)? = state.withLock { state in
+            guard let handler = state.contentHandler, let content = state.content else { return nil }
+            if let categoryIdentifier {
+                content.categoryIdentifier = categoryIdentifier
+            }
+            state.contentHandler = nil
+            state.content = nil
+            return (handler, content)
+        }
+        if let pending {
+            pending.handler(pending.content)
+        }
     }
 }

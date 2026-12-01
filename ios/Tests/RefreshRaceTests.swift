@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Reloads that are superseded or overtaken must not undo newer state.

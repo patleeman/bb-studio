@@ -851,3 +851,54 @@ it("bounds concurrency in list() and hideThreads() while preserving order and co
   expect(maxGet).toBeLessThanOrEqual(6);
   expect(listed.map((r) => r.name)).toEqual(Array.from({ length: 10 }, (_, i) => `R${String(i).padStart(2, "0")}`));
 });
+
+it("rolls back DB state during migrate() even when rollback RPCs fail, and ignores post-commit old-thread archive failures", async () => {
+  const x = await setup();
+  const runner = await adopted(x);
+  const original = x.callRpc.getMockImplementation()!;
+  let updateCalls = 0;
+  x.callRpc.mockImplementation(async (args) => {
+    if (args.method === "automations_update") {
+      updateCalls++;
+      // Succeed on the forward retarget, fail on the rollback update.
+      if (updateCalls === 2) throw new Error("rollback update failed");
+    }
+    if (args.method === "automations_resume") {
+      throw new Error("resume failed");
+    }
+    return original(args);
+  });
+  await expect(x.runners.migrate({ id: runner.id, machine: "homelab" })).rejects.toThrow("resume failed");
+  // DB was still rolled back to the old thread despite rollback RPC failures.
+  expect((await x.runners.get(runner.id)).threadId).toBe(runner.threadId);
+  expect((await x.runners.get(runner.id)).machine).toBeNull();
+
+  // Now allow migration to commit, but fail the post-commit archive of the old thread.
+  x.callRpc.mockImplementation(original);
+  x.archive.mockRejectedValueOnce(new Error("archive failed"));
+  const moved = await x.runners.migrate({ id: runner.id, machine: "homelab" });
+  expect(moved.machine).toBe("host_homelab");
+  expect(moved.threadId).not.toBe(runner.threadId);
+});
+
+it("deduplicates concurrent rescue() calls for the same gone thread", async () => {
+  const x = await setup();
+  const runner = await x.runners.create({ name: "Files", job: "Check files", schedule });
+  const goneId = runner.threadId!;
+  const spawnsBefore = x.spawn.mock.calls.length;
+  let releaseSpawn!: () => void;
+  const gate = new Promise<void>((resolve) => { releaseSpawn = resolve; });
+  const realSpawn = x.spawn.getMockImplementation()!;
+  x.spawn.mockImplementation(async (input: any) => {
+    await gate;
+    return realSpawn(input);
+  });
+
+  const first = x.runners.rescue(goneId);
+  const second = x.runners.rescue(goneId);
+  releaseSpawn();
+  const [a, b] = await Promise.all([first, second]);
+  expect(a).toBeTruthy();
+  expect(a).toBe(b);
+  expect(x.spawn.mock.calls.length).toBe(spawnsBefore + 1);
+});

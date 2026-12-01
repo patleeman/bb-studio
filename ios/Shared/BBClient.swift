@@ -5,6 +5,11 @@ public struct BBError: LocalizedError, Sendable {
     public var status: Int
     public var message: String
     public var errorDescription: String? { message }
+
+    public init(status: Int, message: String) {
+        self.status = status
+        self.message = message
+    }
 }
 
 extension BBClient {
@@ -95,12 +100,16 @@ public final class BBClient: @unchecked Sendable {
     /// threads doesn't re-fetch it on every switch.
     private let executionOptionsCache = OSAllocatedUnfairLock<[String: (at: ContinuousClock.Instant, value: ExecutionOptions)]>(initialState: [:])
 
-    public init(baseURL: URL = BBClient.storedServerURL) {
-        self.baseURL = baseURL
+    private static let defaultSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.waitsForConnectivity = false
-        session = URLSession(configuration: config)
+        return URLSession(configuration: config)
+    }()
+
+    public init(baseURL: URL = BBClient.storedServerURL, session: URLSession? = nil) {
+        self.baseURL = baseURL
+        self.session = session ?? Self.defaultSession
     }
 
     // MARK: Transport
@@ -197,12 +206,12 @@ public final class BBClient: @unchecked Sendable {
     }
 
     /// Shared status boundary for ordered RPC results.
-    func rpcData(_ pluginId: String, _ method: String, _ input: JSONValue) async throws -> Data {
+    public func rpcData(_ pluginId: String, _ method: String, _ input: JSONValue) async throws -> Data {
         try await rpcData(pluginId, method, body: try encoder.encode(input))
     }
 
     /// The same, for an input already encoded as JSON.
-    func rpcData(_ pluginId: String, _ method: String, body data: Data) async throws -> Data {
+    public func rpcData(_ pluginId: String, _ method: String, body data: Data) async throws -> Data {
         let (status, responseData) = try await rawRPC(pluginId, method, body: data)
         let envelope = try decoder.decode(RPCStatus.self, from: responseData)
         guard envelope.ok else {
@@ -243,18 +252,20 @@ public final class BBClient: @unchecked Sendable {
     // MARK: URLs
 
     public func webURL(forThread thread: ThreadEntry) -> URL {
-        URL(string: "/projects/\(thread.projectId)/threads/\(thread.id)", relativeTo: baseURL)!
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        components?.path = "/projects/\(thread.projectId)/threads/\(thread.id)"
+        return components?.url ?? baseURL
     }
 
     public var webSocketURL: URL {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) ?? URLComponents()
         components.scheme = components.scheme == "https" ? "wss" : "ws"
         components.path = "/ws"
         // The thread list's "events appended" (several a second per running
         // agent) only for threads this phone subscribes to; BB Studio's
         // server honours it (`list-quiet.fork.ts`), others ignore it.
         components.queryItems = [URLQueryItem(name: "listEvents", value: "status")]
-        return components.url!
+        return components.url ?? baseURL
     }
 }
 
@@ -300,7 +311,10 @@ extension BBClient {
         }
         // Some servers decode + as a form space; preserve literal plus signs.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return try await get(parts.string!)
+        guard let path = parts.string else {
+            throw BBError(status: 0, message: "Bad timeline path for \(threadId)")
+        }
+        return try await get(path)
     }
 
     @discardableResult
@@ -506,7 +520,10 @@ extension BBClient {
         parts.path = "/api/v1/threads/search"
         parts.queryItems = [URLQueryItem(name: "query", value: query), URLQueryItem(name: "limitPerGroup", value: String(limit))]
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return try await get(parts.string!)
+        guard let path = parts.string else {
+            throw BBError(status: 0, message: "Bad search query")
+        }
+        return try await get(path)
     }
 
     // MARK: New-thread options
@@ -522,7 +539,15 @@ extension BBClient {
                 return hit.value
             }
         }
-        let fetched: ExecutionOptions = try await get("/api/v1/system/execution-options" + (providerId.map { "?providerId=\($0)" } ?? ""))
+        var path = "/api/v1/system/execution-options"
+        if let providerId {
+            var parts = URLComponents()
+            parts.path = path
+            parts.queryItems = [URLQueryItem(name: "providerId", value: providerId)]
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            path = parts.string ?? path
+        }
+        let fetched: ExecutionOptions = try await get(path)
         executionOptionsCache.withLock { $0[key] = (ContinuousClock.now, fetched) }
         return fetched
     }
@@ -533,22 +558,28 @@ extension BBClient {
 
     // MARK: Attachments
 
-    /// Uploads one file to a project; returns the prompt input that references it.
-    /// Must be the project of the thread the message goes to. HEIC is rejected, so send JPEG.
-    public func upload(projectId: String, data: Data, name: String, mimeType: String) async throws -> JSONValue {
-        let boundary = "bbgo-\(UUID().uuidString)"
-        var body = Data()
-        let safeName = name.replacingOccurrences(of: "\"", with: "")
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
-        body.append(Data("Content-Type: \(mimeType)\r\n\r\n".utf8))
-        body.append(data)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        var request = URLRequest(url: URL(string: "/api/v1/projects/\(projectId)/attachments", relativeTo: baseURL)!)
+    private static func sanitizedHeaderParam(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\"", with: "")
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+    }
+
+    private func uploadRequest(projectId: String, boundary: String) throws -> URLRequest {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        components?.path = "/api/v1/projects/\(projectId)/attachments"
+        guard let url = components?.url else {
+            throw BBError(status: 0, message: "Bad upload URL for project \(projectId)")
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         request.setValue("mobile", forHTTPHeaderField: "x-bb-app-surface")
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        let (responseData, response) = try await session.upload(for: request, from: body)
+        return request
+    }
+
+    private func decodeUploadResponse(_ responseData: Data, response: URLResponse, fallbackName: String) throws -> JSONValue {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw BBError(status: status, message: Self.errorMessage(responseData) ?? "Upload failed (HTTP \(status))")
@@ -558,10 +589,56 @@ extension BBClient {
             throw BBError(status: status, message: "Unexpected upload response")
         }
         if type == "localImage" { return ["type": "localImage", "path": .string(path)] }
-        var file: [String: JSONValue] = ["type": "localFile", "path": .string(path), "name": uploaded["name"] ?? .string(name)]
+        var file: [String: JSONValue] = ["type": "localFile", "path": .string(path), "name": uploaded["name"] ?? .string(fallbackName)]
         if let size = uploaded["sizeBytes"] { file["sizeBytes"] = size }
         if let mime = uploaded["mimeType"] { file["mimeType"] = mime }
         return .object(file)
+    }
+
+    /// Uploads one file to a project; returns the prompt input that references it.
+    /// Must be the project of the thread the message goes to. HEIC is rejected, so send JPEG.
+    public func upload(projectId: String, data: Data, name: String, mimeType: String) async throws -> JSONValue {
+        let boundary = "bbgo-\(UUID().uuidString)"
+        let safeName = Self.sanitizedHeaderParam(name)
+        let safeMime = Self.sanitizedHeaderParam(mimeType)
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
+        body.append(Data("Content-Type: \(safeMime)\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let request = try uploadRequest(projectId: projectId, boundary: boundary)
+        let (responseData, response) = try await session.upload(for: request, from: body)
+        return try decodeUploadResponse(responseData, response: response, fallbackName: name)
+    }
+
+    /// Streams a file from disk into a temporary multipart body file and uploads it
+    /// without buffering the entire payload in RAM (important for Share Extension memory limits).
+    public func upload(projectId: String, fileURL: URL, name: String, mimeType: String) async throws -> JSONValue {
+        let boundary = "bbgo-\(UUID().uuidString)"
+        let safeName = Self.sanitizedHeaderParam(name)
+        let safeMime = Self.sanitizedHeaderParam(mimeType)
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("bbgo-upload-\(UUID().uuidString).multipart")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+        let writer = try FileHandle(forWritingTo: tempURL)
+        do {
+            try writer.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\nContent-Type: \(safeMime)\r\n\r\n".utf8))
+            let reader = try FileHandle(forReadingFrom: fileURL)
+            defer { try? reader.close() }
+            while let chunk = try reader.read(upToCount: 256 * 1024), !chunk.isEmpty {
+                try writer.write(contentsOf: chunk)
+            }
+            try writer.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+            try writer.close()
+        } catch {
+            try? writer.close()
+            throw error
+        }
+
+        let request = try uploadRequest(projectId: projectId, boundary: boundary)
+        let (responseData, response) = try await session.upload(for: request, fromFile: tempURL)
+        return try decodeUploadResponse(responseData, response: response, fallbackName: name)
     }
 }
 

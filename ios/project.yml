@@ -6,6 +6,8 @@ options:
     watchOS: "26.0"
   createIntermediateGroups: true
 packages:
+  BBShared:
+    path: Shared
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.11.2
@@ -38,7 +40,6 @@ targets:
       # Desktop's look runtime, built by scripts/build-look.mjs.
       - path: iOS/Look/Resources
         buildPhase: resources
-      - path: Shared
       - path: LiveActivity
       # The widgets' views, for `-qaStateDemo widgets` screenshots of them.
       - path: Widgets/StatusWidget.swift
@@ -66,6 +67,7 @@ targets:
         - BBStudioTests
         - BBStudioUITests
     dependencies:
+      - package: BBShared
       - package: SwiftTerm
       - package: WebRTC
       - target: BBStudioWatch
@@ -87,7 +89,8 @@ targets:
     platform: iOS
     sources:
       - path: Share
-      - path: Shared
+    dependencies:
+      - package: BBShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nyc.plee.bbgo.share
@@ -101,7 +104,8 @@ targets:
     sources:
       - path: Widgets
       - path: LiveActivity
-      - path: Shared
+    dependencies:
+      - package: BBShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nyc.plee.bbgo.widgets
@@ -114,7 +118,6 @@ targets:
     platform: watchOS
     sources:
       - path: Watch
-      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nyc.plee.bbgo.watchkitapp
@@ -123,15 +126,15 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Watch/BBStudioWatch.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
+      - package: BBShared
       - target: BBStudioWatchWidgets
   BBStudioWatchWidgets:
     type: app-extension
     platform: watchOS
     sources:
       - path: WatchWidgets
-      - path: Shared/AppGroup.swift
-      - path: Shared/ThreadSummary.swift
-      - path: Shared/Models.swift
+    dependencies:
+      - package: BBShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nyc.plee.bbgo.watchkitapp.widgets
@@ -158,6 +161,7 @@ targets:
       - path: Share/SharedFile.swift
       - path: NotificationService/NotificationService.swift
     dependencies:
+      - package: BBShared
       - target: BBStudio
     settings:
       base:

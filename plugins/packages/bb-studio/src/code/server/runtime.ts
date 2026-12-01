@@ -199,13 +199,16 @@ export class CodeServers {
     if (this.draining.has(id)) return;
     const done = new Promise<void>((resolve, reject) => {
       if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
-      const timer = setTimeout(() => reject(new Error("The previous code-server has not exited; restart is blocked.")), 15_000);
+      const timer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* Already gone. */ }
+        reject(new Error("The previous code-server has not exited; restart is blocked."));
+      }, 15_000);
       timer.unref();
       child.once("exit", () => { clearTimeout(timer); resolve(); });
       child.kill("SIGTERM");
     });
     this.draining.set(id, done);
-    void done.then(() => { if (this.draining.get(id) === done) this.draining.delete(id); }, () => {});
+    void done.finally(() => { if (this.draining.get(id) === done) this.draining.delete(id); }).catch(() => {});
   }
 
   private set(id: string, entry: Entry): void {

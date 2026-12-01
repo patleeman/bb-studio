@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// New threads default to BB's personal project, and New project sends what desktop sends.

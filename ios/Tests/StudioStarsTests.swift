@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Stars: decoding Studio's lists, their order, and the optimistic toggle.

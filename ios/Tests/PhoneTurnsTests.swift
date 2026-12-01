@@ -1,5 +1,6 @@
 import UserNotifications
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Less lock-screen noise: the turns the phone started (the Bot Live Activity

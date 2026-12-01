@@ -25,6 +25,7 @@ import { jevProviders, jevRoutes } from "./server/jev-providers";
 import { askSystemOne } from "./server/system-one";
 import { RouteFailed, SmartQueue, describeVerdict, rowText, type DecisionRecord, type ThreadInfo } from "./server/queue";
 import { toReasoningLevel } from "../kit/reasoning";
+import { rejectPluginCaller, requireAppWindow } from "../tool-gateway/server/caller";
 
 const recentKey = "decisions:recent-decisions";
 const fallbackKey = "decisions:fallback";
@@ -215,7 +216,14 @@ export async function registerDecisions(bb: BbPluginApi, settings: { get(): Prom
     "decisions.fallback.set": (value) => setFallback(value),
     "decisions.fallback.suggest": () => suggestFallback(),
     "decisions.jev.status": () => jevStatus(),
-    "decisions.jev.check": () => checkJev(),
+    "decisions.jev.check": async (_input: null, context?: unknown) => {
+      rejectPluginCaller(context, "Only the user can run a Jev connection check.");
+      const current = await config();
+      if (typeof current.customJevApiKeyCommand === "string" && current.customJevApiKeyCommand.trim()) {
+        requireAppWindow(context);
+      }
+      return checkJev();
+    },
   });
   registerHealth(bb, healthSchemas(z), health);
   bb.rpc.register({ "decisions.studio_health": { input: z.object({}).strict(), output: healthSchemas(z).contract.studio_health.output } }, { "decisions.studio_health": async () => ({ checks: await health() }) });

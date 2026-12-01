@@ -1,3 +1,4 @@
+@_exported import BBShared
 import ActivityKit
 import SwiftUI
 import WidgetKit

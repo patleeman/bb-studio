@@ -11,6 +11,15 @@ export function isAppWindow(context: unknown): boolean {
   return caller?.kind === "client" && caller.studioAppWindow === true;
 }
 
+export function isPluginCaller(context: unknown): boolean {
+  const caller = (context as { experimental_caller?: { kind?: unknown } } | null | undefined)?.experimental_caller;
+  return caller?.kind === "plugin";
+}
+
+export function rejectPluginCaller(context: unknown, message = "Only the user can change this."): void {
+  if (isPluginCaller(context)) throw new experimental_PluginRpcRefusal({ code: "forbidden", message });
+}
+
 export function requireAppWindow(context: unknown): void {
   if (!isAppWindow(context)) throw new experimental_PluginRpcRefusal({ code: "forbidden", message: APP_WINDOW_ONLY });
 }

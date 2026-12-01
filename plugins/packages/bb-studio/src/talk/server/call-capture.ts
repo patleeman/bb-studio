@@ -87,6 +87,7 @@ function errorText(event: Extract<TapEvent, { event: "error" }>): string {
 
 export class CallCaptures {
   private session: Session | null = null;
+  private starting: Promise<Recording> | null = null;
   private lastPublish = 0;
   private publishTimer: NodeJS.Timeout | null = null;
   private readonly now: () => number;
@@ -138,6 +139,16 @@ export class CallCaptures {
   }
 
   async start(input: { target: CallTarget; app: string; mic: boolean; projectId?: string | null }): Promise<Recording> {
+    if (this.session) throw new Error(`Talk is already recording a call (${this.session.info.app}). Stop it first.`);
+    if (this.starting) throw new Error("Talk is already starting a call. Stop it first.");
+    const run = this.doStart(input).finally(() => {
+      if (this.starting === run) this.starting = null;
+    });
+    this.starting = run;
+    return run;
+  }
+
+  private async doStart(input: { target: CallTarget; app: string; mic: boolean; projectId?: string | null }): Promise<Recording> {
     const { store, helper } = this.deps;
     if (this.session) throw new Error(`Talk is already recording a call (${this.session.info.app}). Stop it first.`);
     if (!(await this.consented())) throw new Error("Read the call recording notice first.");
@@ -228,7 +239,10 @@ export class CallCaptures {
   }
 
   dispose(): void {
+    if (this.publishTimer) clearTimeout(this.publishTimer);
+    this.publishTimer = null;
     const session = this.session;
+    this.session = null;
     if (!session) return;
     clearInterval(session.heartbeat);
     session.handle?.kill();

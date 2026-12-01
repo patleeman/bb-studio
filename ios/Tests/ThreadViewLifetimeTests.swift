@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// A thread view holds its session and notes for its life (`ThreadViewLifetime`)

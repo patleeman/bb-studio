@@ -693,8 +693,8 @@ export class Bots {
     if (fresh?.state === "active" && fresh.heartbeat_was_on) {
       const run = this.deps.leads.runs.get(this.runKey(fresh));
       if (run) {
-        await this.writeRun(fresh, { ...run, enabled: true }).catch(() => {});
-        this.deps.db.prepare("UPDATE bots SET heartbeat_was_on = 0 WHERE id = ?").run(row.id);
+        const restored = await this.writeRun(fresh, { ...run, enabled: true }).then(() => true, () => false);
+        if (restored) this.deps.db.prepare("UPDATE bots SET heartbeat_was_on = 0 WHERE id = ?").run(row.id);
       }
     }
     await this.deps.automations?.follow(row.id).catch(() => {});
@@ -1044,7 +1044,10 @@ export class Bots {
       // A Main lost while it was put away is replaced now, before its heartbeat comes back there.
       // If that fails the Bot still resumes: the heal keeps trying, and Bot settings can pick a Main.
       if (await this.restoreMain(row.id, undefined, true).catch(() => null)) row = this.need(row.id);
-      // The heartbeat comes back first: if that fails the Bot stays paused and remembers it, so Resume can be retried.
+      // Restore what Stop paused first: if any item fails it stays recorded and the Bot stays as it was,
+      // without prematurely re-enabling the heartbeat while the Bot is still stopped/paused.
+      await this.restorePaused(row.id);
+      // Then bring the heartbeat back: if that fails the Bot stays paused/stopped and remembers it, so Resume can be retried.
       // With the Main still gone (a new one couldn't start yet), it waits for the new Main (pointMain), and Resume goes through.
       const run = this.deps.leads.runs.get(this.runKey(row));
       const main = this.view(row).threadId;
@@ -1054,8 +1057,6 @@ export class Bots {
         if (mainThere) await this.writeRun(row, { ...run, enabled: true });
         else waiting = true;
       }
-      // Then what Stop paused; one that fails stays recorded and the Bot stays as it was.
-      await this.restorePaused(row.id);
       this.update(this.need(row.id), { state: "active", heartbeat_was_on: waiting ? 1 : 0 });
       // The heal makes the new Main now that the Bot is active (it backs off while that keeps failing).
       if (waiting || !mainThere) void this.heal(row.id).catch(() => null);
@@ -1110,7 +1111,7 @@ export class Bots {
     this.deps.db.prepare("INSERT OR IGNORE INTO bot_stop_paused (bot_id, kind, item_id, project_id) VALUES (?, ?, ?, ?)").run(botId, kind, itemId, projectId);
   }
 
-  /** Pause, stop the running threads it spawned (spawnedBy; not forks of its chat), and pause automations that wake its thread and its runners; Resume restores those. */
+  /** Pause, pause automations that wake its thread and its runners, and stop the running threads it spawned (spawnedBy; not forks of its chat); Resume restores those. */
   async stop(botId?: string): Promise<BotView & { stoppedThreadIds: string[]; pausedAutomationIds: string[] }> {
     const id = this.need(botId).id;
     await this.pause(id);
@@ -1118,18 +1119,6 @@ export class Bots {
     const pausedAutomationIds: string[] = [];
     const bot = this.stored(id);
     if (bot?.threadId) {
-      const chain = new Set(this.threadChain(bot.threadId));
-      const seenStop = new Set<string>();
-      const toStop = (await this.startedThreads(bot.threadId)).filter((thread) => {
-        // startedThreads merges overlapping lists: stop each thread once.
-        if (thread.id === bot.threadId || seenStop.has(thread.id) || thread.archivedAt || !RUNNING.has(thread.status) || !spawnedBy(thread, chain)) return false;
-        seenStop.add(thread.id);
-        return true;
-      });
-      stoppedThreadIds.push(...await mapPool(toStop, 6, async (thread) => {
-        await this.deps.sdk.threads.stop({ threadId: thread.id });
-        return thread.id;
-      }));
       const { projectId, rows } = await this.automations(bot.threadId);
       const toPause = rows.filter((automation) => automation.enabled);
       pausedAutomationIds.push(...await mapPool(toPause, 6, async (automation) => {
@@ -1139,6 +1128,25 @@ export class Bots {
       }));
     }
     await this.deps.runners?.pauseAll(id, (runnerId) => this.rememberPaused(id, "runner", runnerId));
+    if (bot?.threadId) {
+      const chain = new Set(this.threadChain(bot.threadId));
+      const seenStop = new Set<string>();
+      const toStop = (await this.startedThreads(bot.threadId)).filter((thread) => {
+        // startedThreads merges overlapping lists: stop each thread once.
+        if (thread.id === bot.threadId || seenStop.has(thread.id) || thread.archivedAt || !RUNNING.has(thread.status) || !spawnedBy(thread, chain)) return false;
+        seenStop.add(thread.id);
+        return true;
+      });
+      const stopped = await mapPool(toStop, 6, async (thread) => {
+        try {
+          await this.deps.sdk.threads.stop({ threadId: thread.id });
+          return thread.id;
+        } catch {
+          return null;
+        }
+      });
+      stoppedThreadIds.push(...stopped.filter((threadId): threadId is string => threadId !== null));
+    }
     this.update(this.need(id), { state: "stopped" });
     return { ...(await this.get(id)), stoppedThreadIds, pausedAutomationIds };
   }

@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// When archived threads are filtered on the phone, loading more keeps going past pages with none of them.

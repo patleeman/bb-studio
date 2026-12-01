@@ -41,8 +41,9 @@ final class VoiceLiveController: ObservableObject {
     private var sessionId: String?
     private var protocolKind: LiveProtocol = .live
     private var loops: [Task<Void, Never>] = []
-    private var observers: [NSObjectProtocol] = []
-    private var appObservers: [NSObjectProtocol] = []
+    private var connectTask: Task<Void, Never>?
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var appObservers: [NSObjectProtocol] = []
     private var connectStarted: Date?
     private var firstWords = false
     /// The audio session, handed between the app and WebRTC.
@@ -68,6 +69,11 @@ final class VoiceLiveController: ObservableObject {
         self.makePeer = makePeer ?? { WebRTCLiveTransport() }
     }
 
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        appObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
     var phase: LivePhase { machine.phase }
     var isLive: Bool { machine.isLive }
 
@@ -79,6 +85,8 @@ final class VoiceLiveController: ObservableObject {
 
     /// `reason`: End and the header's close are the user's; the screen going away is `.dismissed`.
     func stop(reason: LiveCloseReason = .user) {
+        connectTask?.cancel()
+        connectTask = nil
         apply(machine.stop(now: Self.now, reason: reason))
     }
 
@@ -91,7 +99,8 @@ final class VoiceLiveController: ObservableObject {
         for effect in effects {
             switch effect {
             case .connect:
-                Task { await connect() }
+                connectTask?.cancel()
+                connectTask = Task { [weak self] in await self?.connect() }
             case .send(let outgoing):
                 for data in outgoing.encoded(protocolKind) { transport?.send(data) }
             case .muteAgentAudio(let muted):
@@ -124,11 +133,26 @@ final class VoiceLiveController: ObservableObject {
 
     // MARK: Connect
 
+    private func abortConnect(peer: LivePeer?, audioActivated: Bool) async {
+        peer?.close()
+        if let active = transport {
+            transport = nil
+            active.close()
+        }
+        if audioActivated, usesMic {
+            await audio.release {}
+        }
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
     private func connect() async {
         connectStarted = Date()
         firstWords = false
+        var localPeer: LivePeer?
+        var audioActivated = false
         do {
             let state = try await studio.voiceLiveState()
+            guard machine.isLive, !Task.isCancelled else { return }
             if state.ready == false { throw BBError(status: 0, message: state.problem ?? "Hands-free voice isn't set up.") }
             let chosen = state.model.map(Self.modelName) ?? "gpt-live-1"
             model = chosen
@@ -137,12 +161,27 @@ final class VoiceLiveController: ObservableObject {
             if chosen == "gpt-live-1", usesMic {
                 // Studio needs the offer to create the session; a host running the mock ignores it.
                 try await prepareAudio()
+                audioActivated = true
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: nil, audioActivated: true)
+                    return
+                }
                 let peer = makePeer()
+                localPeer = peer
                 let offer = try await peer.makeOffer()
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: peer, audioActivated: true)
+                    return
+                }
                 started = try await studio.voiceLiveStart(model: chosen, sdp: offer, threadId: threadId)
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: peer, audioActivated: true)
+                    return
+                }
                 rtc = peer
             } else {
                 started = try await studio.voiceLiveStart(model: chosen, sdp: nil, threadId: threadId)
+                guard machine.isLive, !Task.isCancelled else { return }
             }
             sessionId = started.sessionId
             identity = started.identity
@@ -150,6 +189,7 @@ final class VoiceLiveController: ObservableObject {
             switch started.transport {
             case .mock:
                 rtc?.close()
+                localPeer = nil
                 guard let url = started.mockUrl.flatMap(URL.init(string:)) else { throw BBError(status: 0, message: "The mock server has no address.") }
                 protocolKind = .live
                 let mock = MockLiveTransport(url: url)
@@ -158,23 +198,57 @@ final class VoiceLiveController: ObservableObject {
             case .live_webrtc:
                 guard let rtc, let answer = started.answerSdp else { throw BBError(status: 0, message: "Studio didn't return the voice connection.") }
                 attach(rtc)
+                localPeer = nil
                 try await rtc.setAnswer(answer)
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: nil, audioActivated: audioActivated)
+                    return
+                }
             default:
                 try await prepareAudio()
+                audioActivated = true
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: nil, audioActivated: true)
+                    return
+                }
                 guard let secret = started.clientSecret, let url = started.callsUrl.flatMap(URL.init(string:)) else {
                     throw BBError(status: 0, message: "Studio didn't return a voice session.")
                 }
                 let peer = makePeer()
+                localPeer = peer
                 let offer = try await peer.makeOffer()
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: peer, audioActivated: true)
+                    return
+                }
                 attach(peer)
-                try await peer.setAnswer(try await WebRTCLiveTransport.exchange(offer: offer, url: url, secret: secret))
+                localPeer = nil
+                let answer = try await WebRTCLiveTransport.exchange(offer: offer, url: url, secret: secret)
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: nil, audioActivated: true)
+                    return
+                }
+                try await peer.setAnswer(answer)
+                guard machine.isLive, !Task.isCancelled else {
+                    await abortConnect(peer: nil, audioActivated: true)
+                    return
+                }
                 // Realtime says "session.created" on the channel; that counts as started.
+            }
+            guard machine.isLive, !Task.isCancelled else {
+                await abortConnect(peer: nil, audioActivated: audioActivated)
+                return
             }
             machine.endsLinesOnPause = protocolKind == .live
             UIApplication.shared.isIdleTimerDisabled = true
             startLoops()
         } catch {
+            if Task.isCancelled || !machine.isLive {
+                await abortConnect(peer: localPeer, audioActivated: audioActivated)
+                return
+            }
             log.error("voice connect failed: \(error.localizedDescription, privacy: .public)")
+            localPeer?.close()
             apply(machine.fail(error.localizedDescription, now: Self.now))
             transport?.close()
             transport = nil
@@ -372,6 +446,8 @@ final class VoiceLiveController: ObservableObject {
     }
 
     private func hangUp(_ reports: [LiveReport]) async {
+        connectTask?.cancel()
+        connectTask = nil
         loops.forEach { $0.cancel() }
         loops = []
         UIApplication.shared.isIdleTimerDisabled = false

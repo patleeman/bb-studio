@@ -1,3 +1,4 @@
+@_exported import BBShared
 import CoreSpotlight
 import SwiftUI
 import UIKit

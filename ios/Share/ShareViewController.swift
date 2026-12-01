@@ -1,3 +1,4 @@
+@_exported import BBShared
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -178,6 +179,7 @@ final class ShareModel: ObservableObject {
                 let inputs = try await upload(to: projectId)
                 _ = try await client.createThread(projectId: projectId, text: message, attachments: inputs)
             }
+            cleanupFiles()
             context?.completeRequest(returningItems: nil)
         } catch {
             self.error = BBClient.describe(error)
@@ -198,13 +200,22 @@ final class ShareModel: ObservableObject {
     }
 
     func cancel() {
+        cleanupFiles()
         context?.cancelRequest(withError: CocoaError(.userCancelled))
+    }
+
+    private func cleanupFiles() {
+        for file in files { file.cleanup() }
     }
 
     private func upload(to projectId: String) async throws -> [JSONValue] {
         var inputs: [JSONValue] = []
         for file in files {
-            inputs.append(try await client.upload(projectId: projectId, data: file.data, name: file.name, mimeType: file.mimeType))
+            if let fileURL = file.fileURL {
+                inputs.append(try await client.upload(projectId: projectId, fileURL: fileURL, name: file.name, mimeType: file.mimeType))
+            } else {
+                inputs.append(try await client.upload(projectId: projectId, data: file.data, name: file.name, mimeType: file.mimeType))
+            }
         }
         return inputs
     }

@@ -1,5 +1,6 @@
 import AVFAudio
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The session speaks as the thread it was launched from: start sends it to Studio.

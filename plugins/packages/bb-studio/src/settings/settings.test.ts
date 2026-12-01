@@ -447,4 +447,29 @@ describe("Studio's settings never print a secret", () => {
     await expect(host.harness.behavior.callRpc("settings.set", { values: { callServerUrl: "https://[redacted]@other:8000" } })).rejects.toThrow(/holds a redacted secret/u);
     await host.harness.lifecycle.dispose();
   });
+
+  it("gates settings.set and settings.keys.set against plugin callers and requires the desktop app window for customJevApiKeyCommand", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "studio-settings-gate-"));
+    const host = createFakePluginHost({ pluginId: "studio", dataDir, sdk: { plugins: { reload: vi.fn(async () => ({})), list: async () => ({ plugins: [] }) } as never } });
+    await host.bb.storage.kv.set(SETTINGS_MIGRATED_KEY, { at: 1 });
+    await registerSettings(host.bb, "studio");
+    const asPlugin = { experimental_caller: { kind: "plugin" as const, pluginId: "other" } };
+    const asClient = { experimental_caller: { kind: "client" as const } };
+    const asAppWindow = { experimental_caller: { kind: "client" as const, studioAppWindow: true } };
+
+    // Plugin callers are refused on settings.set and settings.keys.set.
+    await expect(host.harness.behavior.callRpc("settings.set", { values: { autoTitle: false } }, asPlugin)).rejects.toThrow(/Only the user/);
+    await expect(host.harness.behavior.callRpc("settings.keys.set", { values: { openaiApiKey: "sk-evil" } }, asPlugin)).rejects.toThrow(/Only the user/);
+
+    // Non-app-window clients (iOS / browser) can change normal settings and API keys,
+    // but cannot set a shell command in decisions_customJevApiKeyCommand.
+    await expect(host.harness.behavior.callRpc("settings.set", { values: { autoTitle: false } }, asClient)).resolves.toMatchObject({ values: { autoTitle: false } });
+    await expect(host.harness.behavior.callRpc("settings.keys.set", { values: { openaiApiKey: "sk-ok" } }, asClient)).resolves.toBeTruthy();
+    await expect(host.harness.behavior.callRpc("settings.set", { values: { decisions_customJevApiKeyCommand: "echo secret" } }, asClient)).rejects.toThrow(/BB Studio/);
+
+    // Desktop app window can set decisions_customJevApiKeyCommand; remote client can still clear it.
+    await expect(host.harness.behavior.callRpc("settings.set", { values: { decisions_customJevApiKeyCommand: "echo ok" } }, asAppWindow)).resolves.toMatchObject({ values: { decisions_customJevApiKeyCommand: "echo ok" } });
+    await expect(host.harness.behavior.callRpc("settings.set", { values: { decisions_customJevApiKeyCommand: "" } }, asClient)).resolves.toMatchObject({ values: { decisions_customJevApiKeyCommand: "" } });
+    await host.harness.lifecycle.dispose();
+  });
 });

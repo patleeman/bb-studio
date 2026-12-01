@@ -24,12 +24,16 @@ const URL_USER_INFO = new RegExp(
   "giu",
 );
 const SECRET_HEADER = new RegExp(
-  `(\\b(?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token)\\s*:\\s*)([^;\\r\\n"']+)`,
+  `(\\b(?:authorization|proxy-authorization|x-api-key|api-key|x-auth-token|x-access-token)\\s*:\\s*)([^;\\r\\n"']+)`,
+  "giu",
+);
+const COOKIE_HEADER = new RegExp(
+  `(\\b(?:set-cookie|cookie)\\s*:\\s*)([^\\r\\n"']+)`,
   "giu",
 );
 const BEARER = new RegExp(
   `(\\b(?:Bearer|Basic)\\s+)${value(`[A-Za-z0-9._~+/=-]`)}`,
-  "gu",
+  "giu",
 );
 const WEBHOOK_PATH = new RegExp(
   `(\\bhooks\\.slack\\.com\\/(?:services|workflows|triggers)\\/|\\bdiscord(?:app)?\\.com\\/api\\/webhooks\\/\\d+\\/)${value(`[^?#\\s"'<>]`)}`,
@@ -63,12 +67,15 @@ const isLabel = (text: string) => LABEL.test(decoded(text).trim());
 const redactValue = (text: string) =>
   isLabel(text) ? text : redactedLabel(decoded(text).trim());
 
+function redactHeader(_match: string, prefix: string, secret: string): string {
+  const trimmed = secret.trimEnd();
+  return `${prefix}${redactValue(trimmed)}${secret.slice(trimmed.length)}`;
+}
+
 export function redactSecrets(text: string): string {
   return text
-    .replace(SECRET_HEADER, (_match, prefix: string, secret: string) => {
-      const trimmed = secret.trimEnd();
-      return `${prefix}${redactValue(trimmed)}${secret.slice(trimmed.length)}`;
-    })
+    .replace(COOKIE_HEADER, redactHeader)
+    .replace(SECRET_HEADER, redactHeader)
     .replace(BEARER, (match, prefix: string, secret: string) =>
       secret.length < 8 || !(/\d/u.test(secret) || secret.length >= 20)
         ? match

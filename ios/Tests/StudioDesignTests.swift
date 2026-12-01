@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The web's latest Studio changes on the phone: Studio Design and reply cards.

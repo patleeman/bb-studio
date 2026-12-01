@@ -2,7 +2,7 @@
 // blocks. Scripts run, in an opaque origin (no same-origin), with no network
 // (CSP connect-src 'none'). Studio hands it {data, options, theme, size} by
 // postMessage; it may post back {height}.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export const STATE_MESSAGE = "bb-widget-state";
 export const READY_MESSAGE = "bb-widget-ready";
@@ -39,15 +39,31 @@ export function CustomFrame({ html, title, data, options, theme, width, height }
   height: number;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [ready, setReady] = useState(false);
   const [asked, setAsked] = useState<number | null>(null);
   const srcDoc = useMemo(() => customSrcDoc(html), [html]);
-  useEffect(() => setReady(false), [srcDoc]);
+  // Ready per document, never reset by an effect: a frame can report ready
+  // before this component's effects run, and a reset then would leave it
+  // waiting for its data forever.
+  const [readyDoc, setReadyDoc] = useState<string | null>(null);
+  const ready = readyDoc === srcDoc;
+  const latest = useRef({ srcDoc, data, options, theme, width, height });
+  latest.current = { srcDoc, data, options, theme, width, height };
+  const send = useCallback(() => {
+    const { data: d, options: o, theme: t, width: w, height: h } = latest.current;
+    try {
+      frame.current?.contentWindow?.postMessage({ type: STATE_MESSAGE, data: d, options: o, theme: t, size: { width: w, height: h } }, "*");
+    } catch {
+      // Data that can't be cloned never reaches the frame.
+    }
+  }, []);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
       const message = event.data as { type?: unknown; height?: unknown } | null;
-      if (message?.type === READY_MESSAGE) setReady(true);
+      if (message?.type === READY_MESSAGE) {
+        setReadyDoc(latest.current.srcDoc);
+        send();
+      }
       // `{height}` alone works too.
       if ((message?.type === HEIGHT_MESSAGE || message?.type === undefined) && typeof message?.height === "number" && Number.isFinite(message.height)) {
         setAsked(Math.min(MAX_HEIGHT, Math.max(0, Math.ceil(message.height))));
@@ -55,15 +71,10 @@ export function CustomFrame({ html, title, data, options, theme, width, height }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [send]);
   useEffect(() => {
-    if (!ready) return;
-    try {
-      frame.current?.contentWindow?.postMessage({ type: STATE_MESSAGE, data, options, theme, size: { width, height } }, "*");
-    } catch {
-      // Data that can't be cloned never reaches the frame.
-    }
-  }, [ready, data, options, theme, width, height]);
+    if (ready) send();
+  }, [ready, data, options, theme, width, height, send]);
   return (
     <iframe
       ref={frame}

@@ -492,9 +492,33 @@ export function registerCanvas(bb: BbPluginApi, db: Database.Database, options: 
       publishStream({ type: CANVAS_STREAM_TYPE, canvasId: row.id, threadId: now?.thread_id ?? threadId, n: streamed.entry.n + 1, done: true, rev: rev > before ? rev : null });
     }
   };
+  const finishTurn = async (threadId: string, next: "idle" | "failed", reply: string | null) => {
+    try {
+      await endTurn(threadId, next, reply);
+    } catch (error) {
+      bb.log.warn(`Visual Chat couldn't finish the turn for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      try { status(threadId, streams.has(threadId) ? "working" : next, null); } catch { /* ignore */ }
+    }
+  };
+  const cleanupThread = (threadId: string) => {
+    const entry = streams.get(threadId);
+    if (entry) {
+      streams.delete(threadId);
+      entry.stream.halt();
+      branchedFrom.delete(entry.canvasId);
+    }
+    const row = store.byThread(threadId);
+    if (row) branchedFrom.delete(row.id);
+  };
   bb.events.on("thread.active", ({ thread }) => { status(thread.id, "working"); startStream(thread.id); });
-  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => endTurn(thread.id, "idle", lastAssistantText));
-  bb.events.on("thread.failed", ({ thread }) => endTurn(thread.id, "failed", null));
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => finishTurn(thread.id, "idle", lastAssistantText));
+  bb.events.on("thread.failed", ({ thread }) => finishTurn(thread.id, "failed", null));
+  bb.events.on("thread.deleted", ({ thread }) => cleanupThread(thread.id));
+  bb.events.on("thread.archived", ({ thread }) => cleanupThread(thread.id));
+  bb.onDispose(() => {
+    for (const entry of streams.values()) entry.stream.halt();
+    streams.clear();
+  });
 
   return {
     store,

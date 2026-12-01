@@ -25,7 +25,6 @@ const grok = dependencies.grok ?? createGrokBridge(dependencies.write);
 const routes = new Map<string, "hermes" | "openclaw" | "dot" | "grok">();
 const launches = new Map<string, Awaited<ReturnType<typeof prepareOpenClaw>>>();
 let context: ProviderBridgeContext | undefined;
-let activeProvider = "hermes";
 const selectedModels = new Map<string, string>();
 const generations = new Map<string, number>();
 
@@ -33,15 +32,44 @@ async function handleLine(line: string) {
   let request: Record<string, any>;
   try { request = JSON.parse(line); } catch { return; }
   if (!request || typeof request !== "object") return;
+  // JSON-RPC responses (no method) are routed by outbound request ID, never by mutable global state.
+  if (typeof request.method !== "string") {
+    if (typeof request.id === "string" && request.id.startsWith("hermes-approval-")) {
+      hermes.handleLine(line);
+    } else {
+      acp.handleLine(line);
+    }
+    return;
+  }
   const params = request.params || {};
   const options = params.options?.providerOptions ?? params.providerOptions;
-  const provider = options?.provider ?? routes.get(params.threadId) ?? activeProvider;
+  const provider = options?.provider ?? (typeof params.threadId === "string" ? routes.get(params.threadId) : undefined) ?? "hermes";
   // Both provider implementations support these minimum common capabilities.
   if (request.method === "initialize") { hermes.handleLine(line); return; }
-  if (provider === "dot") { activeProvider = "dot"; if (params.threadId) routes.set(params.threadId, "dot"); dot.handleLine(line); return; }
-  if (provider === "grok") { activeProvider = "grok"; if (params.threadId) routes.set(params.threadId, "grok"); grok.handleLine(line); return; }
-  if (provider !== "openclaw") { hermes.handleLine(line); return; }
-  activeProvider = "openclaw";
+  if (provider === "dot") {
+    if (params.threadId) {
+      if (request.method === "thread/discard") routes.delete(params.threadId);
+      else routes.set(params.threadId, "dot");
+    }
+    dot.handleLine(line);
+    return;
+  }
+  if (provider === "grok") {
+    if (params.threadId) {
+      if (request.method === "thread/discard") routes.delete(params.threadId);
+      else routes.set(params.threadId, "grok");
+    }
+    grok.handleLine(line);
+    return;
+  }
+  if (provider !== "openclaw") {
+    if (params.threadId) {
+      if (request.method === "thread/discard") routes.delete(params.threadId);
+      else routes.set(params.threadId, "hermes");
+    }
+    hermes.handleLine(line);
+    return;
+  }
   try {
     if (request.method === "provider/health") {
       const result = await health(openclawConnectionSchema.parse(options));
@@ -57,6 +85,7 @@ async function handleLine(line: string) {
     if (request.method === "thread/start" || request.method === "thread/resume") {
       const generation = (generations.get(params.threadId) ?? 0) + 1;
       generations.set(params.threadId, generation);
+      routes.set(params.threadId, "openclaw");
       const client = await prepare(openclawConnectionSchema.parse(options), context?.tempDir);
       // Probe before giving the ACP bridge a process so offline errors are immediate and clear.
       try { await client.agents(); } catch (error) { await client.dispose(); throw error; }
@@ -77,7 +106,17 @@ async function handleLine(line: string) {
       await previous?.dispose();
       return;
     }
-    if (request.method === "thread/stop" || request.method === "thread/discard") {
+    if (request.method === "thread/discard") {
+      acp.handleLine(JSON.stringify(request));
+      const client = launches.get(params.threadId);
+      launches.delete(params.threadId);
+      routes.delete(params.threadId);
+      selectedModels.delete(params.threadId);
+      generations.delete(params.threadId);
+      await client?.dispose();
+      return;
+    }
+    if (request.method === "thread/stop") {
       generations.set(params.threadId, (generations.get(params.threadId) ?? 0) + 1);
     }
     if (params.options) {

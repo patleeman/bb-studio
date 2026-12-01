@@ -1,5 +1,6 @@
 import UserNotifications
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 final class MobileSafetyTests: XCTestCase {

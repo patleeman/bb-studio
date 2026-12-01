@@ -39,6 +39,8 @@ final class BotLiveActivities {
         self.client = client
         registered = []
         subscriptions = []
+        tokenTasks.values.forEach { $0.cancel() }
+        tokenTasks.removeAll()
         store.$spaces.combineLatest(store.$views)
             .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
             .sink { [weak self] _, _ in self?.scheduleSync() }
@@ -162,9 +164,15 @@ final class BotLiveActivities {
 
     private func watchUpdateToken(_ activity: Activity<BotActivityAttributes>) {
         guard registers, tokenTasks[activity.id] == nil else { return }
+        let activityId = activity.id
         let botId = activity.attributes.botId
         let server = activity.attributes.server
-        tokenTasks[activity.id] = Task { [weak self] in
+        tokenTasks[activityId] = Task { [weak self] in
+            defer {
+                if !Task.isCancelled {
+                    self?.tokenTasks.removeValue(forKey: activityId)
+                }
+            }
             for await data in activity.pushTokenUpdates {
                 await self?.register(botId: botId, kind: .update, token: data.hex, server: server)
             }

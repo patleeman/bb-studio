@@ -4,7 +4,11 @@ import Foundation
 /// `times` on days, an `interval` within a window, a raw `cron`, or `once`.
 /// Studio compiles it to BB crons and says what it means (`scheduleText`).
 public struct BotSchedule: Codable, Hashable, Sendable {
-    public struct Quiet: Codable, Hashable, Sendable { public var from: String; public var to: String }
+    public struct Quiet: Codable, Hashable, Sendable {
+        public var from: String
+        public var to: String
+        public init(from: String, to: String) { self.from = from; self.to = to }
+    }
     public var type: String
     public var days: [Int]?
     public var times: [String]?
@@ -17,6 +21,34 @@ public struct BotSchedule: Codable, Hashable, Sendable {
     public var timezone: String?
     public var quiet: Quiet?
     public var until: String?
+
+    public init(
+        type: String,
+        days: [Int]? = nil,
+        times: [String]? = nil,
+        every: Int? = nil,
+        unit: String? = nil,
+        from: String? = nil,
+        to: String? = nil,
+        cron: String? = nil,
+        at: Double? = nil,
+        timezone: String? = nil,
+        quiet: Quiet? = nil,
+        until: String? = nil
+    ) {
+        self.type = type
+        self.days = days
+        self.times = times
+        self.every = every
+        self.unit = unit
+        self.from = from
+        self.to = to
+        self.cron = cron
+        self.at = at
+        self.timezone = timezone
+        self.quiet = quiet
+        self.until = until
+    }
 
     public static let weekdays = [1, 2, 3, 4, 5]
     public static let everyDay = [0, 1, 2, 3, 4, 5, 6]

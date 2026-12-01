@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The open Duo's panes by width and text size (round 7 fix: "the layout is

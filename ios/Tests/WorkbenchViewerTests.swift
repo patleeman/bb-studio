@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Round 7: what each Workbench tab kind shows, and the design viewer's pure parts.

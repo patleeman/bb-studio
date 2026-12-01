@@ -44,10 +44,36 @@ struct SharedFile: Identifiable {
     static let maximumBytes = 35 * 1024 * 1024
     static let maximumImagePixels = 2048
     let id = UUID()
-    var data: Data
+    private var storedData: Data?
+    /// Staged temp file on disk for large non-image files so they stream without buffering in RAM.
+    var fileURL: URL?
     var name: String
     var mimeType: String
     var thumbnail: UIImage?
+
+    var data: Data {
+        storedData ?? (fileURL.flatMap { try? Data(contentsOf: $0) } ?? Data())
+    }
+
+    init(data: Data, name: String, mimeType: String, thumbnail: UIImage? = nil) {
+        self.storedData = data
+        self.fileURL = nil
+        self.name = name
+        self.mimeType = mimeType
+        self.thumbnail = thumbnail
+    }
+
+    init(fileURL: URL, name: String, mimeType: String, thumbnail: UIImage? = nil) {
+        self.storedData = nil
+        self.fileURL = fileURL
+        self.name = name
+        self.mimeType = mimeType
+        self.thumbnail = thumbnail
+    }
+
+    func cleanup() {
+        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+    }
 
     enum ReadError: LocalizedError {
         case unsupported, invalidImage, tooLarge
@@ -102,13 +128,20 @@ struct SharedFile: Identifiable {
     static func file(_ url: URL) throws -> SharedFile {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // Refuse large files before allocating their contents in the extension.
+        // Refuse large files before copying or reading in the extension.
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true else { throw ReadError.unsupported }
         guard (values.fileSize ?? 0) <= maximumBytes else { throw ReadError.tooLarge }
-        let data = try Data(contentsOf: url)
-        guard data.count <= maximumBytes else { throw ReadError.tooLarge }
+        let staged = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bbgo-share-\(UUID().uuidString)")
+            .appendingPathExtension(url.pathExtension)
+        try FileManager.default.copyItem(at: url, to: staged)
+        let stagedSize = (try? staged.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard stagedSize <= maximumBytes else {
+            try? FileManager.default.removeItem(at: staged)
+            throw ReadError.tooLarge
+        }
         let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        return SharedFile(data: data, name: url.lastPathComponent, mimeType: mimeType)
+        return SharedFile(fileURL: staged, name: url.lastPathComponent, mimeType: mimeType)
     }
 }

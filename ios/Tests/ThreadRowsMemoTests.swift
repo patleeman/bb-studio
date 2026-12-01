@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The thread view reads the row ids and the grouped timeline on every

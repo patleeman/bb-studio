@@ -232,4 +232,43 @@ describe("call capture", () => {
     expect(sources).toMatchObject({ supported: true, permission: "undetermined" });
     expect(sources.apps.map((app) => app.name)).toEqual(["zoom.us", "FaceTime"]);
   });
+
+  it("guards concurrent start() calls before consented()/verify() settles and clears state on dispose()", async () => {
+    let releaseConsent!: () => void;
+    const consentGate = new Promise<void>((resolve) => { releaseConsent = resolve; });
+    const stub = installStub({ steps: [started, { at: 5, event: "level", source: "them", rms: 0.5 }] });
+    const { store } = memoryStore();
+    const root = mkdtempSync(join(tmpdir(), "talk-call-race-"));
+    const files = new AudioFiles(root);
+    const calls = new CallCaptures({
+      store,
+      files,
+      helper: new TapHelper({ path: stub.path, fake: stub.fake }),
+      incomingRoot: join(root, "incoming"),
+      modelDir: join(root, "whisperkit"),
+      settings: () => ({ stt: "whisperkit", localModel: "tiny" }),
+      kv: {
+        get: async <T,>() => { await consentGate; return { at: 1 } as T; },
+        set: async () => {},
+      },
+      changed: () => {},
+      publish: () => {},
+      wake: () => {},
+      onText: () => {},
+      onEnded: () => {},
+      log: () => {},
+    });
+
+    const first = calls.start({ target: { all: true }, app: "x", mic: true });
+    const second = calls.start({ target: { all: true }, app: "y", mic: true });
+    await expect(second).rejects.toThrow(/already starting/);
+    releaseConsent();
+    const recording = await first;
+    await waitFor(() => stub.log().length === 1);
+    expect(stub.log()).toHaveLength(1);
+    expect(calls.live()?.recordingId).toBe(recording.id);
+
+    calls.dispose();
+    expect(calls.live()).toBeNull();
+  });
 });

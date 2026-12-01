@@ -477,7 +477,9 @@ describe("BringOverLink", () => {
     const load = vi.fn(async () => new Response(JSON.stringify({ available: true, job: null }), { status: 200 }));
     vi.stubGlobal("fetch", load);
     await render("thr_first");
-    expect(load).toHaveBeenCalledWith("/api/v1/fork/bring-over?summary=1");
+    expect(load).toHaveBeenCalledWith("/api/v1/fork/bring-over?summary=1", {
+      headers: { "x-bb-studio-ui-token": "token-from-the-app" },
+    });
   });
 
   it("offers bb on the first chat until dismissed", async () => {

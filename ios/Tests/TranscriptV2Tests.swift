@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+@testable import BBShared
 @testable import BBStudio
 
 /// The UIKit transcript's scroll math.
