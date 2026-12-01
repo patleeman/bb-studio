@@ -1,0 +1,236 @@
+// The body of each native kind. Studio's frame (FeedCard) draws the source
+// line and the actions; a renderer draws the middle and edits in place.
+// Edits are a flat map of field paths ("draft.body", "choice") that travel
+// with the primary action.
+import { Component, useState, type ReactNode } from "react";
+import { Markdown } from "@get-bb/plugin-sdk/app";
+import type { FeedItem, FeedKind } from "../contract";
+import type { feedPayloadSchemas } from "../contract";
+import type { z } from "zod";
+import { CustomCard } from "./CustomCard";
+
+type Payload<K extends FeedKind> = z.output<(typeof feedPayloadSchemas)[K]>;
+export type Edits = Record<string, unknown>;
+
+export interface RendererProps<K extends FeedKind = FeedKind> {
+  item: FeedItem & { kind: K };
+  payload: Payload<K>;
+  edits: Edits;
+  setEdit(path: string, value: unknown): void;
+  /** Sends a secondary action (a digest entry's Undo). */
+  act(actionId: string, edits: Edits): void;
+  busy: boolean;
+}
+
+const MUTED = "text-muted-foreground";
+const SUNK = "rounded-md border border-border bg-muted/40";
+
+const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const range = (start: number, end: number, allDay?: boolean) => allDay ? day(start) : `${day(start)} · ${time(start)} – ${time(end)}`;
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("");
+export const editValue = <T,>(edits: Edits, path: string, fallback: T): T => (path in edits ? edits[path] as T : fallback);
+
+function Person({ name, detail, at }: { name: string; detail?: string | undefined; at?: number | undefined }) {
+  return (
+    <div className="flex items-center gap-3">
+      <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/20 text-xs font-semibold text-foreground">{initials(name)}</span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13.5px] font-semibold">{name}</div>
+        {detail ? <div className={`truncate text-xs ${MUTED}`}>{detail}</div> : null}
+      </div>
+      {at ? <time className={`self-start text-xs ${MUTED}`}>{time(at)}</time> : null}
+    </div>
+  );
+}
+
+/** A prepared draft: read as text, click to edit in place. */
+export function DraftBox({ label, value, onChange, disabled }: { label: string; value: string; onChange(value: string): void; disabled: boolean }) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <div className={`mt-3 px-3 py-2.5 ${SUNK}`} data-testid="feed-draft">
+      <div className={`mb-1.5 text-[11.5px] ${MUTED}`}>{label}</div>
+      {editing ? (
+        <textarea aria-label={label} autoFocus disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)} onBlur={() => setEditing(false)}
+          className="min-h-28 w-full resize-y bg-transparent text-[13.5px] leading-relaxed outline-none" />
+      ) : (
+        <button type="button" disabled={disabled} onClick={() => setEditing(true)} className="block w-full whitespace-pre-wrap text-left text-[13.5px] leading-relaxed text-foreground/90 focus-visible:outline-none">
+          {value || <span className={MUTED}>Write a reply</span>}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Conflict({ title, start, end }: { title: string; start: number; end: number }) {
+  return <p className="mt-2 text-[13px] text-destructive" data-testid="feed-conflict">Overlaps {title} · {time(start)} – {time(end)}</p>;
+}
+
+function DateBlock({ at }: { at: number }) {
+  const date = new Date(at);
+  return (
+    <div aria-hidden className={`w-12 shrink-0 py-1 text-center ${SUNK}`}>
+      <div className="text-[10px] font-semibold uppercase text-destructive">{date.toLocaleDateString(undefined, { month: "short" })}</div>
+      <div className="text-lg font-medium leading-tight">{date.getDate()}</div>
+    </div>
+  );
+}
+
+function Email({ payload, edits, setEdit, busy }: RendererProps<"email">) {
+  const earlier = (payload.threadSize ?? 1) - 1;
+  return <>
+    <Person name={payload.from.name} detail={payload.from.address} at={payload.received} />
+    <div className="mt-3 text-base font-semibold">{payload.subject}</div>
+    {earlier > 0 ? <div className={`mt-1 text-xs ${MUTED}`}>{earlier} earlier {earlier === 1 ? "message" : "messages"}</div> : null}
+    <p className="mt-1.5 line-clamp-6 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/80">{payload.body}</p>
+    {payload.draft ? <DraftBox label="Your reply" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} /> : null}
+  </>;
+}
+
+function EventBody({ payload, organizer }: { payload: Payload<"event">; organizer?: string }) {
+  return <>
+    <div className="flex gap-3">
+      <DateBlock at={payload.start} />
+      <div className="min-w-0">
+        <div className="font-semibold">{payload.title}</div>
+        <div className={`text-[13px] ${MUTED}`}>{range(payload.start, payload.end, payload.allDay)}{payload.location ? ` · ${payload.location}` : ""}</div>
+        {organizer ? <div className={`text-xs ${MUTED}`}>From {organizer}</div> : null}
+      </div>
+    </div>
+    {payload.conflict ? <Conflict {...payload.conflict} /> : null}
+    {payload.attendees?.length ? <p className={`mt-2 text-xs ${MUTED}`}>{payload.attendees.map((person) => person.name).join(", ")}</p> : null}
+    {payload.notes ? <div className={`mt-3 px-3 py-2.5 text-[13px] ${SUNK}`}><Markdown content={payload.notes} /></div> : null}
+  </>;
+}
+
+function Task({ payload, edits, setEdit, busy }: RendererProps<"task">) {
+  return <>
+    <div className="font-semibold">{payload.text}</div>
+    {payload.due ? <div className={`text-[13px] ${MUTED}`}>Due {day(payload.due)} · {time(payload.due)}</div> : null}
+    {payload.notes ? <p className="mt-2 whitespace-pre-wrap text-[13px] text-foreground/80">{payload.notes}</p> : null}
+    {payload.checklist?.length ? <ul className="mt-2 flex flex-col gap-1">
+      {payload.checklist.map((entry, index) => {
+        const done = editValue(edits, `checklist.${index}.done`, entry.done);
+        return <li key={index}><label className="flex items-center gap-2 text-[13px]">
+          <input type="checkbox" disabled={busy} checked={done} onChange={(event) => setEdit(`checklist.${index}.done`, event.target.checked)} />
+          <span className={done ? `${MUTED} line-through` : ""}>{entry.text}</span>
+        </label></li>;
+      })}
+    </ul> : null}
+  </>;
+}
+
+function Waiting({ payload, edits, setEdit, busy }: RendererProps<"waiting">) {
+  const days = Math.max(1, Math.round((Date.now() - payload.since) / 86_400_000));
+  return <>
+    <Person name={payload.who.name} detail={payload.who.address} />
+    <p className="mt-2 text-[13px]">Waiting on: {payload.what}</p>
+    <p className={`text-xs ${MUTED}`}>{days} {days === 1 ? "day" : "days"}{payload.lastContact ? ` · last contact ${day(payload.lastContact)}` : ""}</p>
+    {payload.draft ? <DraftBox label="Nudge" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} /> : null}
+  </>;
+}
+
+function Digest({ item, payload, act, busy }: RendererProps<"digest">) {
+  const canUndo = [item.primary, ...item.secondary].some((action) => action.id === "undo");
+  return <>
+    {payload.period ? <div className={`text-xs ${MUTED}`}>{payload.period}</div> : null}
+    <ul className="mt-1 flex flex-col divide-y divide-border">
+      {payload.entries.map((entry) => (
+        <li key={entry.id} className="flex items-center gap-3 py-2 text-[13px]">
+          <span className="min-w-0 flex-1">{entry.text}</span>
+          {entry.at ? <time className={`text-xs ${MUTED}`}>{time(entry.at)}</time> : null}
+          {entry.undoable && canUndo ? <button type="button" disabled={busy} onClick={() => act("undo", { entry: entry.id })} className="text-xs text-primary hover:underline">Undo</button> : null}
+        </li>
+      ))}
+    </ul>
+  </>;
+}
+
+function GithubPr({ payload, edits, setEdit, busy }: RendererProps<"github_pr">) {
+  return <>
+    <div className={`text-xs ${MUTED}`}>{payload.repo} #{payload.number}{payload.state ? ` · ${payload.state}` : ""}</div>
+    <div className="mt-0.5 font-semibold">{payload.title}</div>
+    {payload.checks ? <div className={`text-xs ${MUTED}`}>{payload.checks.passed} passed · {payload.checks.failed} failed · {payload.checks.pending} pending</div> : null}
+    {payload.comment ? <blockquote className="mt-2 border-l-2 border-border pl-3 text-[13px]">
+      <div className={`text-xs ${MUTED}`}>{payload.comment.author}{payload.comment.path ? ` · ${payload.comment.path}${payload.comment.line ? `:${payload.comment.line}` : ""}` : ""}</div>
+      <p className="whitespace-pre-wrap">{payload.comment.body}</p>
+    </blockquote> : null}
+    {payload.draft ? <DraftBox label="Your reply" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} /> : null}
+  </>;
+}
+
+function Diff({ payload }: RendererProps<"diff">) {
+  return <>
+    <div className={`text-xs ${MUTED}`}>{payload.target.label}</div>
+    <table className="mt-2 w-full text-[13px]" data-testid="feed-diff">
+      <tbody>
+        {payload.changes.map((change) => (
+          <tr key={change.field} className="border-t border-border align-top">
+            <th scope="row" className={`py-1.5 pr-3 text-left font-normal ${MUTED}`}>{change.field}</th>
+            <td className="py-1.5 pr-2 text-destructive line-through">{change.before ?? "—"}</td>
+            <td className="py-1.5 text-foreground">{change.after ?? "—"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </>;
+}
+
+function ScheduleSuggestion({ payload, edits, setEdit, busy }: RendererProps<"schedule_suggestion">) {
+  return <>
+    <p className="text-[13px] text-foreground/80">{payload.pattern}</p>
+    <label className={`mt-3 block px-3 py-2 ${SUNK}`}>
+      <span className={`block text-[11.5px] ${MUTED}`}>When</span>
+      <input disabled={busy} value={editValue(edits, "schedule", payload.schedule)} onChange={(event) => setEdit("schedule", event.target.value)} className="w-full bg-transparent text-[13.5px] outline-none" />
+    </label>
+    <DraftBox label="What runs" value={editValue(edits, "prompt", payload.prompt)} onChange={(value) => setEdit("prompt", value)} disabled={busy} />
+  </>;
+}
+
+function Decision({ payload, edits, setEdit, busy }: RendererProps<"decision">) {
+  const choice = editValue<string | undefined>(edits, "choice", payload.recommended);
+  return <>
+    <p className="font-semibold">{payload.question}</p>
+    {payload.context ? <div className={`mt-1 text-[13px] ${MUTED}`}><Markdown content={payload.context} /></div> : null}
+    <div role="radiogroup" aria-label={payload.question} className="mt-3 flex flex-col gap-1.5">
+      {[...payload.options, ...(payload.allowOther ? [{ id: "other", label: "Something else", detail: undefined }] : [])].map((option) => (
+        <label key={option.id} className={`flex cursor-pointer gap-2.5 rounded-md border px-3 py-2 text-[13px] ${choice === option.id ? "border-primary/60 bg-primary/10" : "border-border"}`}>
+          <input type="radio" name="feed-decision" disabled={busy} checked={choice === option.id} onChange={() => setEdit("choice", option.id)} className="mt-0.5" />
+          <span className="min-w-0">
+            <span className="font-medium">{option.label}</span>{option.id === payload.recommended ? <span className={`ml-2 text-xs ${MUTED}`}>Recommended</span> : null}
+            {option.detail ? <span className={`block text-xs ${MUTED}`}>{option.detail}</span> : null}
+          </span>
+        </label>
+      ))}
+    </div>
+    {choice === "other" ? <DraftBox label="Your answer" value={editValue(edits, "note", "")} onChange={(value) => setEdit("note", value)} disabled={busy} /> : null}
+  </>;
+}
+
+const RENDERERS: { [K in FeedKind]: (props: RendererProps<K>) => ReactNode } = {
+  email: Email,
+  event: ({ payload }) => <EventBody payload={payload} />,
+  invite: ({ payload }) => <EventBody payload={payload} organizer={payload.organizer.name} />,
+  task: Task,
+  waiting: Waiting,
+  digest: Digest,
+  github_pr: GithubPr,
+  diff: Diff,
+  schedule_suggestion: ScheduleSuggestion,
+  decision: Decision,
+  text: ({ payload }) => <div className="text-[13.5px]"><Markdown content={payload.markdown} /></div>,
+  custom: ({ item, payload, setEdit }) => <CustomCard itemId={item.id} payload={payload} onEdits={(edits) => { for (const [path, value] of Object.entries(edits)) setEdit(path, value); }} />,
+};
+
+/** The kind's body; the plain summary when the payload can't be drawn. */
+export function FeedBody(props: Omit<RendererProps, "payload">) {
+  const Render = RENDERERS[props.item.kind] as (props: RendererProps) => ReactNode;
+  if (!Render) return <p className="text-[13px] text-foreground/80">{props.item.summary}</p>;
+  return <RenderGuard fallback={props.item.summary}><Render {...props} payload={props.item.payload as never} /></RenderGuard>;
+}
+
+class RenderGuard extends Component<{ fallback: string; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() { return this.state.failed ? <p className="text-[13px] text-foreground/80" data-testid="feed-fallback">{this.props.fallback}</p> : this.props.children; }
+}

@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../../kit/app/windows", () => ({ get hasHostWindows() { return state.windows; } }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
+  useRealtime: () => {},
   useBbNavigate: () => state.navigate,
   useSdk: () => ({ threads: { get: async ({ threadId }: { threadId: string }) => { if (state.gone.has(threadId)) throw Object.assign(new Error("Not found"), { status: 404 }); return { id: threadId, projectId: "proj_personal" }; } } }),
   experimental_useSidebarThreads: () => ({ threads: state.sidebarThreads, projects: [] }),
@@ -460,9 +461,13 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="default-model-dialog"]')).toBeNull();
   });
 
-  it("lists the Bot's pages as two rows, Memory and Library, opens each, and selects the one on screen", async () => {
+  it("lists the Bot's pages as three rows, Home, Memory and Library, opens each, and selects the one on screen", async () => {
+    state.live["feed.overview:cos"] = { botId: "cos", items: [{ id: "fd_1" }, { id: "fd_2" }], held: [], snoozed: [], doneToday: 0 };
     await mount();
-    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Memory", "Library"]);
+    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library"]);
+    expect($('[data-testid="space-page-home-count"]')?.textContent).toBe("2");
+    await act(async () => { $('[data-testid="space-page-home"]')!.click(); });
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "home/cos" });
     await act(async () => { $('[data-testid="space-page-memory"]')!.click(); });
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "memory/cos" });
     await act(async () => { $('[data-testid="space-page-library"]')!.click(); });
@@ -480,7 +485,7 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="space-strands-count"]')).toBeNull();
     state.live.bot_spaces = { bots: [space("cos", "Chief of Staff", false, "main"), space("home", "Home", false, "home_main")], currentBotId: "home" };
     await mount();
-    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Memory", "Library"]);
+    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library"]);
     expect($('[data-testid="space-page-automations"]')).toBeNull();
   });
 

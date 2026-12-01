@@ -5,6 +5,7 @@ import { FEED_PUBLISHER_CAP, feedRpcContract, type FeedCallbackInput, type FeedP
 import { FEED_ACTION_MARKER, FEED_TRIGGER_OWNER, FeedError, FeedService } from "./service";
 import { FeedStore } from "./store";
 import { FeedValidationError, validatePublish } from "./validate";
+import { EXAMPLES } from "./test/items";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
 const HOUR = 3_600_000;
@@ -83,6 +84,10 @@ describe("validatePublish", () => {
     });
     expect(() => validatePublish(decision, T0)).toThrow(/recommended/);
     expect(() => validatePublish(email({ expiresAt: T0 - 1 }), T0)).toThrow(/past/);
+  });
+
+  it("accepts the shared example of every kind", () => {
+    for (const [kind, example] of Object.entries(EXAMPLES)) expect(() => validatePublish({ key: "k", ...example }, T0), kind).not.toThrow();
   });
 
   it("accepts one example of every kind", () => {
