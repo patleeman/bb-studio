@@ -172,11 +172,21 @@ public enum Studio {
     public static let threadWorkbenchGet = "threadWorkbenchGet"
     public static let threadWorkbenchMutate = "threadWorkbenchMutate"
     public static let threadWorkbenchShown = "threadWorkbenchShown"
+    public static let feed_overview = "feed.overview"
+    public static let feed_item_get = "feed.item.get"
+    public static let feed_act = "feed.act"
+    public static let feed_edit = "feed.edit"
+    public static let feed_snooze = "feed.snooze"
+    public static let feed_done = "feed.done"
+    public static let feed_dismiss = "feed.dismiss"
+    public static let feed_reopen = "feed.reopen"
+    public static let feed_feedback = "feed.feedback"
   }
 
   public enum Channel {
     public static let bot_threads_changed = "bot-threads-changed"
     public static let workbench_changed = "workbench-changed"
+    public static let feed_changed = "feed-changed"
   }
 
   public typealias SearchAllOutput = [SearchAllOutputItem]
@@ -276,6 +286,880 @@ public enum Studio {
   public typealias ThreadWorkbenchGet = ThreadWorkbenchGetOutput
 
   public typealias ThreadWorkbenchMutate = ThreadWorkbenchMutateOutput
+
+  public typealias FeedOverview = FeedOverviewOutput
+
+  public typealias FeedItemGet = FeedItemGetOutput
+
+  public typealias FeedAct = FeedActOutput
+
+  public typealias FeedEdit = FeedEditOutput
+
+  public typealias FeedSnooze = FeedSnoozeOutput
+
+  public typealias FeedDone = FeedDoneOutput
+
+  public typealias FeedDismiss = FeedDismissOutput
+
+  public typealias FeedReopen = FeedReopenOutput
+
+  public typealias FeedFeedback = FeedFeedbackOutput
+
+  public enum FeedPublisherType: Sendable, Hashable, Codable {
+    case thread
+    case plugin
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "thread": self = .thread
+      case "plugin": self = .plugin
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .thread: try container.encode("thread")
+      case .plugin: try container.encode("plugin")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedPublisher: Sendable, Hashable, Codable {
+    public var type: FeedPublisherType?
+    public var id: String?
+    public var title: String?
+
+    public init(type: FeedPublisherType? = nil, id: String? = nil, title: String? = nil) {
+      self.type = type
+      self.id = id
+      self.title = title
+    }
+  }
+
+  public enum FeedItemKind: Sendable, Hashable, Codable {
+    case email
+    case event
+    case invite
+    case task
+    case waiting
+    case digest
+    case github_pr
+    case diff
+    case schedule_suggestion
+    case decision
+    case text
+    case custom
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "email": self = .email
+      case "event": self = .event
+      case "invite": self = .invite
+      case "task": self = .task
+      case "waiting": self = .waiting
+      case "digest": self = .digest
+      case "github_pr": self = .github_pr
+      case "diff": self = .diff
+      case "schedule_suggestion": self = .schedule_suggestion
+      case "decision": self = .decision
+      case "text": self = .text
+      case "custom": self = .custom
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .email: try container.encode("email")
+      case .event: try container.encode("event")
+      case .invite: try container.encode("invite")
+      case .task: try container.encode("task")
+      case .waiting: try container.encode("waiting")
+      case .digest: try container.encode("digest")
+      case .github_pr: try container.encode("github_pr")
+      case .diff: try container.encode("diff")
+      case .schedule_suggestion: try container.encode("schedule_suggestion")
+      case .decision: try container.encode("decision")
+      case .text: try container.encode("text")
+      case .custom: try container.encode("custom")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedItemPrimary: Sendable, Hashable, Codable {
+    public var id: String?
+    public var label: String?
+    public var href: String?
+    public var confirm: String?
+
+    public init(id: String? = nil, label: String? = nil, href: String? = nil, confirm: String? = nil) {
+      self.id = id
+      self.label = label
+      self.href = href
+      self.confirm = confirm
+    }
+  }
+
+  public struct FeedItemSecondaryItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var label: String?
+    public var href: String?
+    public var confirm: String?
+
+    public init(id: String? = nil, label: String? = nil, href: String? = nil, confirm: String? = nil) {
+      self.id = id
+      self.label = label
+      self.href = href
+      self.confirm = confirm
+    }
+  }
+
+  public struct FeedItemLink: Sendable, Hashable, Codable {
+    public var label: String?
+    public var href: String?
+
+    public init(label: String? = nil, href: String? = nil) {
+      self.label = label
+      self.href = href
+    }
+  }
+
+  public enum FeedItemPriority: Sendable, Hashable, Codable {
+    case high
+    case normal
+    case low
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "high": self = .high
+      case "normal": self = .normal
+      case "low": self = .low
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .high: try container.encode("high")
+      case .normal: try container.encode("normal")
+      case .low: try container.encode("low")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public enum FeedItemState: Sendable, Hashable, Codable {
+    case new
+    case done
+    case snoozed
+    case dismissed
+    case expired
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "new": self = .new
+      case "done": self = .done
+      case "snoozed": self = .snoozed
+      case "dismissed": self = .dismissed
+      case "expired": self = .expired
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .new: try container.encode("new")
+      case .done: try container.encode("done")
+      case .snoozed: try container.encode("snoozed")
+      case .dismissed: try container.encode("dismissed")
+      case .expired: try container.encode("expired")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public enum FeedItemFeedback: Sendable, Hashable, Codable {
+    case up
+    case down
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "up": self = .up
+      case "down": self = .down
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .up: try container.encode("up")
+      case .down: try container.encode("down")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedItemWorking: Sendable, Hashable, Codable {
+    public var actionId: String?
+    public var at: Int?
+
+    public init(actionId: String? = nil, at: Int? = nil) {
+      self.actionId = actionId
+      self.at = at
+    }
+  }
+
+  public struct FeedItemOutcome: Sendable, Hashable, Codable {
+    public var ok: Bool?
+    public var note: String?
+    public var at: Int?
+
+    public init(ok: Bool? = nil, note: String? = nil, at: Int? = nil) {
+      self.ok = ok
+      self.note = note
+      self.at = at
+    }
+  }
+
+  public struct FeedItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var botId: String?
+    public var publisher: FeedPublisher?
+    public var key: String?
+    public var kind: FeedItemKind?
+    public var title: String?
+    public var summary: String?
+    public var reason: String?
+    public var payload: [String: StudioJSONValue]?
+    public var primary: FeedItemPrimary?
+    public var secondary: [FeedItemSecondaryItem]?
+    public var doneLabel: String?
+    public var link: FeedItemLink?
+    public var priority: FeedItemPriority?
+    public var state: FeedItemState?
+    public var snoozeUntil: Int?
+    public var expiresAt: Int?
+    public var createdAt: Int?
+    public var updatedAt: Int?
+    public var feedback: FeedItemFeedback?
+    public var edits: [String: StudioJSONValue]?
+    public var working: FeedItemWorking?
+    public var outcome: FeedItemOutcome?
+
+    public init(id: String? = nil, botId: String? = nil, publisher: FeedPublisher? = nil, key: String? = nil, kind: FeedItemKind? = nil, title: String? = nil, summary: String? = nil, reason: String? = nil, payload: [String: StudioJSONValue]? = nil, primary: FeedItemPrimary? = nil, secondary: [FeedItemSecondaryItem]? = nil, doneLabel: String? = nil, link: FeedItemLink? = nil, priority: FeedItemPriority? = nil, state: FeedItemState? = nil, snoozeUntil: Int? = nil, expiresAt: Int? = nil, createdAt: Int? = nil, updatedAt: Int? = nil, feedback: FeedItemFeedback? = nil, edits: [String: StudioJSONValue]? = nil, working: FeedItemWorking? = nil, outcome: FeedItemOutcome? = nil) {
+      self.id = id
+      self.botId = botId
+      self.publisher = publisher
+      self.key = key
+      self.kind = kind
+      self.title = title
+      self.summary = summary
+      self.reason = reason
+      self.payload = payload
+      self.primary = primary
+      self.secondary = secondary
+      self.doneLabel = doneLabel
+      self.link = link
+      self.priority = priority
+      self.state = state
+      self.snoozeUntil = snoozeUntil
+      self.expiresAt = expiresAt
+      self.createdAt = createdAt
+      self.updatedAt = updatedAt
+      self.feedback = feedback
+      self.edits = edits
+      self.working = working
+      self.outcome = outcome
+    }
+  }
+
+  public struct FeedEmailPayloadFrom: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedEmailPayloadToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedEmailPayloadDraftToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedEmailPayloadDraftCcItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedEmailPayloadDraft: Sendable, Hashable, Codable {
+    public var to: [FeedEmailPayloadDraftToItem]?
+    public var cc: [FeedEmailPayloadDraftCcItem]?
+    public var subject: String?
+    public var body: String?
+
+    public init(to: [FeedEmailPayloadDraftToItem]? = nil, cc: [FeedEmailPayloadDraftCcItem]? = nil, subject: String? = nil, body: String? = nil) {
+      self.to = to
+      self.cc = cc
+      self.subject = subject
+      self.body = body
+    }
+  }
+
+  public struct FeedEmailPayload: Sendable, Hashable, Codable {
+    public var from: FeedEmailPayloadFrom?
+    public var to: [FeedEmailPayloadToItem]?
+    public var subject: String?
+    public var received: Int?
+    public var body: String?
+    public var threadSize: Int?
+    public var draft: FeedEmailPayloadDraft?
+
+    public init(from: FeedEmailPayloadFrom? = nil, to: [FeedEmailPayloadToItem]? = nil, subject: String? = nil, received: Int? = nil, body: String? = nil, threadSize: Int? = nil, draft: FeedEmailPayloadDraft? = nil) {
+      self.from = from
+      self.to = to
+      self.subject = subject
+      self.received = received
+      self.body = body
+      self.threadSize = threadSize
+      self.draft = draft
+    }
+  }
+
+  public enum FeedEventPayloadAttendeesItemResponse: Sendable, Hashable, Codable {
+    case accepted
+    case declined
+    case tentative
+    case none
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "accepted": self = .accepted
+      case "declined": self = .declined
+      case "tentative": self = .tentative
+      case "none": self = .none
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .accepted: try container.encode("accepted")
+      case .declined: try container.encode("declined")
+      case .tentative: try container.encode("tentative")
+      case .none: try container.encode("none")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedEventPayloadAttendeesItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var response: FeedEventPayloadAttendeesItemResponse?
+
+    public init(name: String? = nil, response: FeedEventPayloadAttendeesItemResponse? = nil) {
+      self.name = name
+      self.response = response
+    }
+  }
+
+  public struct FeedEventPayloadConflict: Sendable, Hashable, Codable {
+    public var title: String?
+    public var start: Int?
+    public var end: Int?
+
+    public init(title: String? = nil, start: Int? = nil, end: Int? = nil) {
+      self.title = title
+      self.start = start
+      self.end = end
+    }
+  }
+
+  public struct FeedEventPayload: Sendable, Hashable, Codable {
+    public var title: String?
+    public var start: Int?
+    public var end: Int?
+    public var allDay: Bool?
+    public var location: String?
+    public var attendees: [FeedEventPayloadAttendeesItem]?
+    public var conflict: FeedEventPayloadConflict?
+    public var notes: String?
+    public var calendar: String?
+
+    public init(title: String? = nil, start: Int? = nil, end: Int? = nil, allDay: Bool? = nil, location: String? = nil, attendees: [FeedEventPayloadAttendeesItem]? = nil, conflict: FeedEventPayloadConflict? = nil, notes: String? = nil, calendar: String? = nil) {
+      self.title = title
+      self.start = start
+      self.end = end
+      self.allDay = allDay
+      self.location = location
+      self.attendees = attendees
+      self.conflict = conflict
+      self.notes = notes
+      self.calendar = calendar
+    }
+  }
+
+  public enum FeedInvitePayloadAttendeesItemResponse: Sendable, Hashable, Codable {
+    case accepted
+    case declined
+    case tentative
+    case none
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "accepted": self = .accepted
+      case "declined": self = .declined
+      case "tentative": self = .tentative
+      case "none": self = .none
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .accepted: try container.encode("accepted")
+      case .declined: try container.encode("declined")
+      case .tentative: try container.encode("tentative")
+      case .none: try container.encode("none")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedInvitePayloadAttendeesItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var response: FeedInvitePayloadAttendeesItemResponse?
+
+    public init(name: String? = nil, response: FeedInvitePayloadAttendeesItemResponse? = nil) {
+      self.name = name
+      self.response = response
+    }
+  }
+
+  public struct FeedInvitePayloadConflict: Sendable, Hashable, Codable {
+    public var title: String?
+    public var start: Int?
+    public var end: Int?
+
+    public init(title: String? = nil, start: Int? = nil, end: Int? = nil) {
+      self.title = title
+      self.start = start
+      self.end = end
+    }
+  }
+
+  public struct FeedInvitePayloadOrganizer: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public enum FeedInvitePayloadResponse: Sendable, Hashable, Codable {
+    case accepted
+    case declined
+    case tentative
+    case none
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "accepted": self = .accepted
+      case "declined": self = .declined
+      case "tentative": self = .tentative
+      case "none": self = .none
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .accepted: try container.encode("accepted")
+      case .declined: try container.encode("declined")
+      case .tentative: try container.encode("tentative")
+      case .none: try container.encode("none")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedInvitePayload: Sendable, Hashable, Codable {
+    public var title: String?
+    public var start: Int?
+    public var end: Int?
+    public var allDay: Bool?
+    public var location: String?
+    public var attendees: [FeedInvitePayloadAttendeesItem]?
+    public var conflict: FeedInvitePayloadConflict?
+    public var notes: String?
+    public var calendar: String?
+    public var organizer: FeedInvitePayloadOrganizer?
+    public var response: FeedInvitePayloadResponse?
+
+    public init(title: String? = nil, start: Int? = nil, end: Int? = nil, allDay: Bool? = nil, location: String? = nil, attendees: [FeedInvitePayloadAttendeesItem]? = nil, conflict: FeedInvitePayloadConflict? = nil, notes: String? = nil, calendar: String? = nil, organizer: FeedInvitePayloadOrganizer? = nil, response: FeedInvitePayloadResponse? = nil) {
+      self.title = title
+      self.start = start
+      self.end = end
+      self.allDay = allDay
+      self.location = location
+      self.attendees = attendees
+      self.conflict = conflict
+      self.notes = notes
+      self.calendar = calendar
+      self.organizer = organizer
+      self.response = response
+    }
+  }
+
+  public struct FeedTaskPayloadChecklistItem: Sendable, Hashable, Codable {
+    public var text: String?
+    public var done: Bool?
+
+    public init(text: String? = nil, done: Bool? = nil) {
+      self.text = text
+      self.done = done
+    }
+  }
+
+  public struct FeedTaskPayload: Sendable, Hashable, Codable {
+    public var text: String?
+    public var due: Int?
+    public var notes: String?
+    public var checklist: [FeedTaskPayloadChecklistItem]?
+
+    public init(text: String? = nil, due: Int? = nil, notes: String? = nil, checklist: [FeedTaskPayloadChecklistItem]? = nil) {
+      self.text = text
+      self.due = due
+      self.notes = notes
+      self.checklist = checklist
+    }
+  }
+
+  public struct FeedWaitingPayloadWho: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedWaitingPayloadDraftToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedWaitingPayloadDraftCcItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedWaitingPayloadDraft: Sendable, Hashable, Codable {
+    public var to: [FeedWaitingPayloadDraftToItem]?
+    public var cc: [FeedWaitingPayloadDraftCcItem]?
+    public var subject: String?
+    public var body: String?
+
+    public init(to: [FeedWaitingPayloadDraftToItem]? = nil, cc: [FeedWaitingPayloadDraftCcItem]? = nil, subject: String? = nil, body: String? = nil) {
+      self.to = to
+      self.cc = cc
+      self.subject = subject
+      self.body = body
+    }
+  }
+
+  public struct FeedWaitingPayload: Sendable, Hashable, Codable {
+    public var who: FeedWaitingPayloadWho?
+    public var what: String?
+    public var since: Int?
+    public var lastContact: Int?
+    public var draft: FeedWaitingPayloadDraft?
+
+    public init(who: FeedWaitingPayloadWho? = nil, what: String? = nil, since: Int? = nil, lastContact: Int? = nil, draft: FeedWaitingPayloadDraft? = nil) {
+      self.who = who
+      self.what = what
+      self.since = since
+      self.lastContact = lastContact
+      self.draft = draft
+    }
+  }
+
+  public struct FeedDigestPayloadEntriesItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var text: String?
+    public var at: Int?
+    public var undoable: Bool?
+
+    public init(id: String? = nil, text: String? = nil, at: Int? = nil, undoable: Bool? = nil) {
+      self.id = id
+      self.text = text
+      self.at = at
+      self.undoable = undoable
+    }
+  }
+
+  public struct FeedDigestPayload: Sendable, Hashable, Codable {
+    public var period: String?
+    public var entries: [FeedDigestPayloadEntriesItem]?
+
+    public init(period: String? = nil, entries: [FeedDigestPayloadEntriesItem]? = nil) {
+      self.period = period
+      self.entries = entries
+    }
+  }
+
+  public enum FeedGithubPrPayloadState: Sendable, Hashable, Codable {
+    case `open`
+    case draft
+    case merged
+    case closed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "open": self = .`open`
+      case "draft": self = .draft
+      case "merged": self = .merged
+      case "closed": self = .closed
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .`open`: try container.encode("open")
+      case .draft: try container.encode("draft")
+      case .merged: try container.encode("merged")
+      case .closed: try container.encode("closed")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedGithubPrPayloadComment: Sendable, Hashable, Codable {
+    public var author: String?
+    public var body: String?
+    public var path: String?
+    public var line: Int?
+
+    public init(author: String? = nil, body: String? = nil, path: String? = nil, line: Int? = nil) {
+      self.author = author
+      self.body = body
+      self.path = path
+      self.line = line
+    }
+  }
+
+  public struct FeedGithubPrPayloadChecks: Sendable, Hashable, Codable {
+    public var passed: Int?
+    public var failed: Int?
+    public var pending: Int?
+
+    public init(passed: Int? = nil, failed: Int? = nil, pending: Int? = nil) {
+      self.passed = passed
+      self.failed = failed
+      self.pending = pending
+    }
+  }
+
+  public struct FeedGithubPrPayloadDraft: Sendable, Hashable, Codable {
+    public var body: String?
+
+    public init(body: String? = nil) {
+      self.body = body
+    }
+  }
+
+  public struct FeedGithubPrPayload: Sendable, Hashable, Codable {
+    public var repo: String?
+    public var number: Int?
+    public var title: String?
+    public var author: String?
+    public var url: String?
+    public var state: FeedGithubPrPayloadState?
+    public var comment: FeedGithubPrPayloadComment?
+    public var checks: FeedGithubPrPayloadChecks?
+    public var draft: FeedGithubPrPayloadDraft?
+
+    public init(repo: String? = nil, number: Int? = nil, title: String? = nil, author: String? = nil, url: String? = nil, state: FeedGithubPrPayloadState? = nil, comment: FeedGithubPrPayloadComment? = nil, checks: FeedGithubPrPayloadChecks? = nil, draft: FeedGithubPrPayloadDraft? = nil) {
+      self.repo = repo
+      self.number = number
+      self.title = title
+      self.author = author
+      self.url = url
+      self.state = state
+      self.comment = comment
+      self.checks = checks
+      self.draft = draft
+    }
+  }
+
+  public struct FeedDiffPayloadTarget: Sendable, Hashable, Codable {
+    public var label: String?
+    public var href: String?
+
+    public init(label: String? = nil, href: String? = nil) {
+      self.label = label
+      self.href = href
+    }
+  }
+
+  public struct FeedDiffPayloadChangesItem: Sendable, Hashable, Codable {
+    public var field: String?
+    public var before: String?
+    public var after: String?
+
+    public init(field: String? = nil, before: String? = nil, after: String? = nil) {
+      self.field = field
+      self.before = before
+      self.after = after
+    }
+  }
+
+  public struct FeedDiffPayload: Sendable, Hashable, Codable {
+    public var target: FeedDiffPayloadTarget?
+    public var changes: [FeedDiffPayloadChangesItem]?
+
+    public init(target: FeedDiffPayloadTarget? = nil, changes: [FeedDiffPayloadChangesItem]? = nil) {
+      self.target = target
+      self.changes = changes
+    }
+  }
+
+  public struct FeedScheduleSuggestionPayloadExamplesItem: Sendable, Hashable, Codable {
+    public var at: Int?
+    public var text: String?
+
+    public init(at: Int? = nil, text: String? = nil) {
+      self.at = at
+      self.text = text
+    }
+  }
+
+  public struct FeedScheduleSuggestionPayload: Sendable, Hashable, Codable {
+    public var pattern: String?
+    public var schedule: String?
+    public var prompt: String?
+    public var examples: [FeedScheduleSuggestionPayloadExamplesItem]?
+
+    public init(pattern: String? = nil, schedule: String? = nil, prompt: String? = nil, examples: [FeedScheduleSuggestionPayloadExamplesItem]? = nil) {
+      self.pattern = pattern
+      self.schedule = schedule
+      self.prompt = prompt
+      self.examples = examples
+    }
+  }
+
+  public struct FeedDecisionPayloadOptionsItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var label: String?
+    public var detail: String?
+
+    public init(id: String? = nil, label: String? = nil, detail: String? = nil) {
+      self.id = id
+      self.label = label
+      self.detail = detail
+    }
+  }
+
+  public struct FeedDecisionPayload: Sendable, Hashable, Codable {
+    public var question: String?
+    public var context: String?
+    public var options: [FeedDecisionPayloadOptionsItem]?
+    public var recommended: String?
+    public var allowOther: Bool?
+
+    public init(question: String? = nil, context: String? = nil, options: [FeedDecisionPayloadOptionsItem]? = nil, recommended: String? = nil, allowOther: Bool? = nil) {
+      self.question = question
+      self.context = context
+      self.options = options
+      self.recommended = recommended
+      self.allowOther = allowOther
+    }
+  }
+
+  public struct FeedTextPayload: Sendable, Hashable, Codable {
+    public var markdown: String?
+
+    public init(markdown: String? = nil) {
+      self.markdown = markdown
+    }
+  }
+
+  public struct FeedCustomPayload: Sendable, Hashable, Codable {
+    public var card: StudioJSONValue?
+    public var data: StudioJSONValue?
+    public var height: Int?
+
+    public init(card: StudioJSONValue? = nil, data: StudioJSONValue? = nil, height: Int? = nil) {
+      self.card = card
+      self.data = data
+      self.height = height
+    }
+  }
 
   public struct SearchAllOutputItemRef: Sendable, Hashable, Codable {
     public var pluginId: String?
@@ -4590,6 +5474,241 @@ public enum Studio {
     }
   }
 
+  public struct FeedOverviewInput: Sendable, Hashable, Codable {
+    public var botId: String?
+
+    public init(botId: String? = nil) {
+      self.botId = botId
+    }
+  }
+
+  public struct FeedOverviewOutputHeldItem: Sendable, Hashable, Codable {
+    public var publisher: FeedPublisher?
+    public var items: [FeedItem]?
+
+    public init(publisher: FeedPublisher? = nil, items: [FeedItem]? = nil) {
+      self.publisher = publisher
+      self.items = items
+    }
+  }
+
+  public struct FeedOverviewOutput: Sendable, Hashable, Codable {
+    public var botId: String?
+    public var items: [FeedItem]?
+    public var held: [FeedOverviewOutputHeldItem]?
+    public var snoozed: [FeedItem]?
+    public var doneToday: Int?
+
+    public init(botId: String? = nil, items: [FeedItem]? = nil, held: [FeedOverviewOutputHeldItem]? = nil, snoozed: [FeedItem]? = nil, doneToday: Int? = nil) {
+      self.botId = botId
+      self.items = items
+      self.held = held
+      self.snoozed = snoozed
+      self.doneToday = doneToday
+    }
+  }
+
+  public struct FeedItemGetInput: Sendable, Hashable, Codable {
+    public var id: String?
+
+    public init(id: String? = nil) {
+      self.id = id
+    }
+  }
+
+  public struct FeedItemGetOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedActInput: Sendable, Hashable, Codable {
+    public var id: String?
+    public var actionId: String?
+    public var edits: [String: StudioJSONValue]?
+
+    public init(id: String? = nil, actionId: String? = nil, edits: [String: StudioJSONValue]? = nil) {
+      self.id = id
+      self.actionId = actionId
+      self.edits = edits
+    }
+  }
+
+  public struct FeedActOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedEditInput: Sendable, Hashable, Codable {
+    public var id: String?
+    public var edits: [String: StudioJSONValue]?
+
+    public init(id: String? = nil, edits: [String: StudioJSONValue]? = nil) {
+      self.id = id
+      self.edits = edits
+    }
+  }
+
+  public struct FeedEditOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedSnoozeInput: Sendable, Hashable, Codable {
+    public var id: String?
+    public var until: Int?
+
+    public init(id: String? = nil, until: Int? = nil) {
+      self.id = id
+      self.until = until
+    }
+  }
+
+  public struct FeedSnoozeOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedDoneInput: Sendable, Hashable, Codable {
+    public var id: String?
+
+    public init(id: String? = nil) {
+      self.id = id
+    }
+  }
+
+  public struct FeedDoneOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedDismissInput: Sendable, Hashable, Codable {
+    public var id: String?
+
+    public init(id: String? = nil) {
+      self.id = id
+    }
+  }
+
+  public struct FeedDismissOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedReopenInput: Sendable, Hashable, Codable {
+    public var id: String?
+
+    public init(id: String? = nil) {
+      self.id = id
+    }
+  }
+
+  public struct FeedReopenOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public enum FeedFeedbackInputValue: Sendable, Hashable, Codable {
+    case up
+    case down
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "up": self = .up
+      case "down": self = .down
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .up: try container.encode("up")
+      case .down: try container.encode("down")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public enum FeedFeedbackInputReason: Sendable, Hashable, Codable {
+    case kind
+    case draft
+    case time
+    case often
+    case other
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "kind": self = .kind
+      case "draft": self = .draft
+      case "time": self = .time
+      case "often": self = .often
+      case "other": self = .other
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .kind: try container.encode("kind")
+      case .draft: try container.encode("draft")
+      case .time: try container.encode("time")
+      case .often: try container.encode("often")
+      case .other: try container.encode("other")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedFeedbackInput: Sendable, Hashable, Codable {
+    public var id: String?
+    public var value: FeedFeedbackInputValue?
+    public var reason: FeedFeedbackInputReason?
+    public var note: String?
+
+    public init(id: String? = nil, value: FeedFeedbackInputValue? = nil, reason: FeedFeedbackInputReason? = nil, note: String? = nil) {
+      self.id = id
+      self.value = value
+      self.reason = reason
+      self.note = note
+    }
+  }
+
+  public struct FeedFeedbackOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+    public var probation: Bool?
+
+    public init(item: FeedItem? = nil, probation: Bool? = nil) {
+      self.item = item
+      self.probation = probation
+    }
+  }
+
   public enum BotThreadsChangedEventChangesItem: Sendable, Hashable, Codable {
     case conversations
     case workers
@@ -4627,6 +5746,16 @@ public enum Studio {
     public init(botId: String? = nil, changes: [BotThreadsChangedEventChangesItem]? = nil) {
       self.botId = botId
       self.changes = changes
+    }
+  }
+
+  public struct FeedChangedEvent: Sendable, Hashable, Codable {
+    public var botId: String?
+    public var itemIds: [String]?
+
+    public init(botId: String? = nil, itemIds: [String]? = nil) {
+      self.botId = botId
+      self.itemIds = itemIds
     }
   }
 }
