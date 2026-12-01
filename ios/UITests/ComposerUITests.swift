@@ -90,23 +90,68 @@ final class ComposerUITests: ServerIsolatedUITestCase {
         if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
         snapshot("command-inserted")
 
+        putKeyboardAway(app)
         XCTAssertTrue(app.conversationMore.waitForExistence(timeout: 5))
         app.conversationMore.tap()
         let contextMenu = app.buttons["Context"].firstMatch
-        if contextMenu.waitForExistence(timeout: 3) { contextMenu.tap() }
         let contextUsage = app.buttons["Context usage"].firstMatch
+        if contextMenu.waitForExistence(timeout: 3) { tapSettled(contextMenu, "Context", opens: contextUsage) }
         XCTAssertTrue(contextUsage.waitForExistence(timeout: 5))
         contextUsage.tap()
         XCTAssertTrue(app.navigationBars["Context usage"].waitForExistence(timeout: 5))
         snapshot("context")
         app.buttons["Done"].tap()
 
+        putKeyboardAway(app)
         app.conversationMore.tap()
-        if app.buttons["Context"].firstMatch.waitForExistence(timeout: 3) { app.buttons["Context"].firstMatch.tap() }
-        app.buttons["Clear context"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Clear context"].waitForExistence(timeout: 5))
+        let context = app.buttons["Context"].firstMatch
+        let clearContext = app.buttons["Clear context"].firstMatch
+        if context.waitForExistence(timeout: 3) { tapSettled(context, "Context", opens: clearContext) }
+        XCTAssertTrue(clearContext.waitForExistence(timeout: 5), "Clear context in the Context menu")
+        let confirm = app.staticTexts["Clear this thread's context?"].firstMatch
+        tapSettled(clearContext, "Clear context", opens: confirm)
+        XCTAssertTrue(app.buttons["Clear context"].waitForExistence(timeout: 5), "the confirmation's Clear context")
         snapshot("clear-confirmation")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
+    }
+
+    /// On a short screen (iPhone Duo) the More menu runs under the keyboard.
+    /// A tap on the transcript puts it away.
+    private func putKeyboardAway(_ app: XCUIApplication) {
+        guard app.keyboards.firstMatch.exists else { return }
+        app.collectionViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "keyboard put away")
+    }
+
+    /// Taps a menu item once its menu has finished opening, until `opens`
+    /// shows. Tapped mid-animation, XCTest scrolls it "to visible" from a stale
+    /// frame and taps another item or closes the menu, and a menu just shown
+    /// can drop a tap (then it taps again); a tap at its settled point doesn't scroll.
+    private func tapSettled(_ item: XCUIElement, _ name: String, opens next: XCUIElement) {
+        let app = XCUIApplication()
+        for _ in 0..<2 where !next.exists {
+            guard item.exists else { break }
+            var settled = false
+            var last = CGRect.null
+            for attempt in 0..<30 where !settled {
+                Thread.sleep(forTimeInterval: 0.2)
+                let frame = item.frame
+                settled = item.isHittable && frame == last
+                if !settled, frame == last, attempt % 5 == 4 {
+                    // Still and off-screen: the menu is taller than the room it has. Scroll it.
+                    let start = app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: frame.midX, dy: app.windows.firstMatch.frame.height * 0.5))
+                    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+                }
+                last = frame
+            }
+            XCTAssertTrue(settled, "\(name) settled on screen")
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            // A submenu can take seconds to show, and its header repeats the
+            // item's label: tapping again too soon closes it.
+            _ = next.waitForExistence(timeout: 6)
+        }
+        XCTAssertTrue(next.exists, "\(name) opened")
     }
 
     private func snapshot(_ name: String) {

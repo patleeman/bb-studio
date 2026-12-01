@@ -161,7 +161,8 @@ targets:
       - path: Share/SharedFile.swift
       - path: NotificationService/NotificationService.swift
     dependencies:
-      - package: BBShared
+      # BBShared comes from the host app, which links it: linking it here too
+      # would put a second copy of its static state (BBClient.demoTransport) in the process.
       - target: BBStudio
     settings:
       base:
