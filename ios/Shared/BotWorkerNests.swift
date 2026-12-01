@@ -5,8 +5,9 @@ import Foundation
 /// `foldLevel`, `nestLabel`). Each worker sits under the worker that started
 /// it when that one is listed too; each top worker under its conversation's
 /// row (`nestUnder`, else its owner). A worker whose conversation has no row
-/// goes to `other`. Runners' threads are workers owned by Main, so they sit
-/// under Main. Order stays the server's: needs you, running, then newest.
+/// goes to `other`. One list, with no lead or runner kind: a Bot's own
+/// threads (runners, automation runs) are workers under Main. Each level is
+/// in `BotWorker.listOrder`: needs you, running, then latest activity.
 public struct BotWorkerNode: Hashable, Sendable, Identifiable {
     public var id: String { worker.threadId }
     public var worker: BotWorker
@@ -15,8 +16,8 @@ public struct BotWorkerNode: Hashable, Sendable, Identifiable {
     /// This worker and every worker under it.
     public var subtree: [BotWorker] { [worker] + children.flatMap(\.subtree) }
 
-    /// It, or a worker under it, runs or waits on the user.
-    public var live: Bool { subtree.contains { $0.status == .running || $0.status == .needsYou } }
+    /// It, or a worker under it, isn't done: it runs, waits on the user, or has a next run.
+    public var live: Bool { subtree.contains { !$0.isDone } }
 }
 
 public struct BotWorkerNest: Hashable, Sendable {
@@ -44,7 +45,7 @@ public enum BotWorkerNests {
         var childIds: [String: [String]] = [:]
         var roots: [String] = []
         var seenIds: Set<String> = []
-        for worker in workers where seenIds.insert(worker.threadId).inserted {
+        for worker in workers.sorted(by: BotWorker.listOrder) where seenIds.insert(worker.threadId).inserted {
             if let up = parent(of: worker) { childIds[up, default: []].append(worker.threadId) } else { roots.append(worker.threadId) }
         }
         func node(_ id: String) -> BotWorkerNode {
@@ -62,9 +63,9 @@ public enum BotWorkerNests {
         return (nests, other)
     }
 
-    /// One level of a nest: the workers shown (live, or with a live worker
-    /// under them) and the rest folded into "N done", with the count of
-    /// every worker they hold. Fewer than `foldMin` finished: nothing folds.
+    /// One level of a nest: the workers shown (not done, or with such a worker
+    /// under them) and the done rest folded into "N done", with the count of
+    /// every worker they hold. Fewer than `foldMin` done: nothing folds.
     public static func fold(_ nodes: [BotWorkerNode]) -> (shown: [BotWorkerNode], done: [BotWorkerNode], doneCount: Int) {
         let done = nodes.filter { !$0.live }
         let count = done.reduce(0) { $0 + $1.subtree.count }

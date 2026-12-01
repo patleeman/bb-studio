@@ -157,6 +157,8 @@ export interface BbEntry {
   lastRunStatus: string | null;
   /** Its target thread, then the thread that created it. */
   threadIds: string[];
+  /** The thread each run wakes, when it reuses one (not a new thread per run). */
+  targetThreadId: string | null;
   createdAt: number | null;
   instruction: string | null;
 }
@@ -263,6 +265,7 @@ export function bbFromOverview(overview: unknown): BbEntry[] {
       cron: automation.trigger?.cron ?? null, runAt: automation.trigger?.runAt ?? null,
       nextRunAt: automation.nextRunAt ?? null, lastRunAt: automation.lastRunAt ?? null, lastRunStatus: automation.lastRunStatus ?? null,
       threadIds: [...new Set([automation.execution?.targetThreadId, automation.createdByThreadId].filter((id): id is string => !!id))],
+      targetThreadId: automation.execution?.targetThreadId ?? null,
       createdAt: automation.createdAt ?? null, instruction: automation.execution?.prompt?.trim() || null,
     }];
   });
@@ -287,6 +290,7 @@ export function bbFromFile(path: string): BbEntry[] {
         cron: typeof trigger.cron === "string" ? trigger.cron : null, runAt: typeof trigger.runAt === "number" ? trigger.runAt : null,
         nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, lastRunStatus: row.last_run_status,
         threadIds: [...new Set([row.target_thread_id, typeof execution.targetThreadId === "string" ? execution.targetThreadId : null, row.created_by_thread_id].filter((id): id is string => !!id))],
+        targetThreadId: row.target_thread_id ?? (typeof execution.targetThreadId === "string" ? execution.targetThreadId : null),
         createdAt: row.created_at, instruction: typeof execution.prompt === "string" ? execution.prompt.trim() || null : null,
       };
     });

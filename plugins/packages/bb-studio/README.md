@@ -582,10 +582,19 @@ with `bbs thread-list`. It shows one Bot at a time (`src/ui/conversations`):
   highlighted; right-click for BB's thread menu (**Archive** keeps a summary;
   see Archiving a conversation). Listed: Main always, and the others active in the last
   14 days, working, or needing you; the rest are on the Conversations page.
-- **Workers**: the running ones and those waiting on you (up to 30), one
-  line each: a status glyph, the title (at least 60% of the row), the repo
-  or worktree it runs in as a small chip (72px at most) and a short time.
-  The five newest that finished (failed in the last 7 days, done in the
+- **Workers**: one list under each conversation, with no lead or runner
+  kind (`src/worker-order.ts`). Every worker that isn't done (running,
+  waiting on you, or with a next run; up to 30), one line each: a status
+  glyph, the title (at least 60% of the row), a quiet schedule badge when a
+  schedule wakes its thread ("weekly", "daily 1 PM", "every 2h"; the next
+  run on hover), the repo or worktree it runs in as a small chip (72px at
+  most) and a short time. Order: needs you, then running, then latest
+  activity; a next run never reorders. A thread is linked to a schedule
+  when the schedule wakes that thread on each run: a runner's own, a
+  watcher that targets a runner, a project lead's heartbeat, or a bb
+  automation that targets it (`src/worker-schedules.ts`); an automation
+  that starts a new thread per run links none. Done means not running and
+  no next run. The five newest done ones (failed in the last 7 days, done in the
   last 2; workers of one title folded into one row, "×5") fold into one
   row, "N done", which opens them in place and closes them again (it opens
   by itself when the worker on screen is one of them). Older workers have no

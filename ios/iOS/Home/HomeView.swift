@@ -49,10 +49,11 @@ struct HomeView: View {
         let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: view?.workers ?? [])
         Section {
             ForEach(lines) { line in
-                HomeConversationRow(line: line, nest: nests.nests[line.threadId], current: line.threadId == router.conversation,
-                                    open: open)
+                HomeConversationRow(line: line, current: line.threadId == router.conversation, open: open)
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId) }
                     .contextMenu { archiveAction(line.threadId) }
+                // Its workers are rows of their own: the conversation's Archive isn't theirs.
+                if let nest = nests.nests[line.threadId] { HomeWorkerLines(nest: nest, parent: line.threadId, open: open) }
             }
             if let other = nests.other, !other.nodes.isEmpty {
                 HomeWorkerLines(nest: other, parent: "other", open: open)
@@ -231,11 +232,10 @@ struct HomeBotHeader: View {
     }
 }
 
-/// A conversation (8a): its title and time, one line of preview, its
-/// workers on a thin guide line under it. Running adds a glyph before the time.
+/// A conversation (8a): its title and time, one line of preview. Running
+/// adds a glyph before the time. Its workers follow as HomeWorkerLines.
 struct HomeConversationRow: View {
     let line: BotConversationLine
-    let nest: BotWorkerNest?
     let current: Bool
     let open: (BotShellItem) -> Void
 
@@ -258,7 +258,6 @@ struct HomeConversationRow: View {
         .listRowBackground(current ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityIdentifier("homeConversation-\(line.threadId)")
-        if let nest { HomeWorkerLines(nest: nest, parent: line.threadId, open: open) }
     }
 }
 
@@ -308,7 +307,8 @@ struct HomeWorkerRow: View {
                 BotWorkerGlyph(status: worker.status).frame(width: 16)
                 Text(worker.title.isEmpty ? "Worker" : worker.title).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(worker.status == .done ? "Done" : BotShell.shortAge(worker.updatedAt))
+                if let schedule = worker.schedule { WorkerScheduleBadge(schedule: schedule) }
+                Text(worker.status == .done && worker.schedule == nil ? "Done" : BotShell.shortAge(worker.updatedAt))
                     .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
             }
             .font(.subheadline)
@@ -319,7 +319,36 @@ struct HomeWorkerRow: View {
             .contentShape(.rect)
         }
         .tint(.primary)
+        .modifier(WorkerNextRunMenu(schedule: worker.schedule))
         .accessibilityIdentifier("homeWorker-\(worker.threadId)")
+    }
+}
+
+/// A scheduled worker's quiet badge: "weekly", "daily 1 PM", "every 2h".
+struct WorkerScheduleBadge: View {
+    let schedule: BotWorker.Schedule
+
+    var body: some View {
+        Text(schedule.label)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            .accessibilityLabel("\(schedule.label), \(schedule.nextRunText())")
+            .accessibilityIdentifier("homeWorkerSchedule")
+    }
+}
+
+/// Long-press on a scheduled worker says when it runs next.
+struct WorkerNextRunMenu: ViewModifier {
+    let schedule: BotWorker.Schedule?
+
+    func body(content: Content) -> some View {
+        if let schedule {
+            content.contextMenu {
+                Label(schedule.nextRunText(), systemImage: "clock")
+                Text(schedule.label.prefix(1).uppercased() + schedule.label.dropFirst())
+            }
+        } else {
+            content
+        }
     }
 }
 

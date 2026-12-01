@@ -327,3 +327,49 @@ export function parseDuration(text: string): number {
   if (!match) throw new Error(`"${text}" isn't a delay like 30m, 2h or 1d.`);
   return Number(match[1]) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2]!.toLowerCase() as "s" | "m" | "h" | "d"];
 }
+
+/** "1 PM", "9:30 AM": a clock time as a badge says it. */
+function badgeTime(minute: number): string {
+  const hour = Math.floor(minute / 60) % 24, min = minute % 60;
+  return `${hour % 12 || 12}${min ? `:${String(min).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+/** The days part of a badge: "daily", "weekdays", "weekends", "weekly", or "3× weekly". */
+function badgeDays(days: readonly number[]): string {
+  const set = [...new Set(days.map((day) => day % 7))].sort((a, b) => a - b).join();
+  if (set === "0,1,2,3,4,5,6") return "daily";
+  if (set === "1,2,3,4,5") return "weekdays";
+  if (set === "0,6") return "weekends";
+  const count = set.split(",").length;
+  return count === 1 ? "weekly" : `${count}× weekly`;
+}
+
+function badgeAt(days: readonly number[], minutes: readonly number[]): string {
+  const when = badgeDays(days);
+  if (when === "weekly" || when.endsWith("× weekly")) return when;
+  return minutes.length === 1 ? `${when} ${badgeTime(minutes[0]!)}` : `${minutes.length}× ${when === "daily" ? "daily" : when}`;
+}
+
+const intervalBadge = (every: number, unit: "minutes" | "hours") => unit === "hours" ? (every === 1 ? "hourly" : `every ${every}h`) : `every ${every}m`;
+
+/**
+ * A schedule as a worker row's quiet badge (the sidebar and the phone):
+ * "weekly", "daily 1 PM", "weekdays 9 AM", "every 2h", "every 15m",
+ * "hourly", "once"; "scheduled" for a cron it can't say shortly.
+ */
+export function scheduleBadge(schedule: Schedule): string {
+  if (schedule.type === "once") return "once";
+  if (schedule.type === "interval") return intervalBadge(schedule.every, schedule.unit);
+  if (schedule.type === "times") return badgeAt(schedule.days, schedule.times.map(minuteOf));
+  const fields = schedule.cron.trim().split(/\s+/);
+  if (fields.length !== 5 || fields[2] !== "*" || fields[3] !== "*") return "scheduled";
+  const [minField, hourField, , , dowField] = fields as [string, string, string, string, string];
+  const minutes = cronValues(minField, 0, 59), hours = cronValues(hourField, 0, 23), days = cronValues(dowField, 0, 7, DAY_WORDS);
+  if (!minutes || !hours || !days) return "scheduled";
+  const minuteStep = /^\*\/(\d+)$/.exec(minField), hourStep = /^\*\/(\d+)$/.exec(hourField);
+  if (minuteStep && hours.length === 24) return intervalBadge(Number(minuteStep[1]), "minutes");
+  if (minutes.length !== 1) return "scheduled";
+  if (hours.length === 24) return "hourly";
+  if (hourStep) return intervalBadge(Number(hourStep[1]), "hours");
+  return badgeAt(days, hours.map((hour) => hour * 60 + minutes[0]!));
+}

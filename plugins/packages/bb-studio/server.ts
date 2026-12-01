@@ -27,6 +27,7 @@ import { CONTINUE_TOOL, registerContinueNew } from "./src/continue-new";
 import { registerLoops } from './src/loops/register';
 import { scheduledContract, scheduledItems } from "./src/loops/scheduled";
 import { automationTable, bbFromFile, bbFromOverview, readImportedAt, readStudioEntries, readThreadOwners } from "./src/automation-table";
+import { studioThreadSchedules, WorkerSchedules } from "./src/worker-schedules";
 import { arrangeRailOnce } from "./src/rail-arrangement";
 import { arrangeFooterOnce } from "./src/footer-arrangement";
 import { retireLegacyThemeOnce } from "./src/theme/legacy-theme";
@@ -1198,7 +1199,16 @@ export default async function plugin(bb: BbPluginApi) {
     "moveProvider.prepare": ({ threadId, from, to, historyTokens }) => moveHandoffs.prepare(threadId, { from, to, historyTokens }),
   });
   const pushRpc = (call: Parameters<typeof bb.sdk.plugins.callRpc>[0]) => bb.sdk.plugins.callRpc(call);
+  // The schedules that wake threads (src/worker-schedules.ts): Studio's read on each view, bb's
+  // refreshed in the background. A change in bb's tells every Bot's sidebar.
+  const workerSchedules = new WorkerSchedules({
+    studio: () => studioThreadSchedules(db, scheduler.nextRuns()),
+    bbOverview: () => bb.sdk.plugins.callRpc({ pluginId: "automations", method: "automations_overview", input: null as never, outputSchema: z.unknown() }),
+    changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["workers"] as const }))),
+  });
+  void workerSchedules.refresh();
   const botThreads = registerBotThreads(bb, db, {
+    workerSchedules: () => workerSchedules.current(),
     tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
     bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state })),
     signals: () => ({

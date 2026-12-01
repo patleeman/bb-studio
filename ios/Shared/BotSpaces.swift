@@ -209,6 +209,31 @@ public struct BotWorker: Codable, Hashable, Sendable, Identifiable {
     public var spawnedBy: String?
     /// The conversation row it nests under (its owner, or the row a fork made at a message folds into).
     public var nestUnder: String?
+    /// The schedule that wakes its thread, when one does: its badge and next run.
+    public var schedule: Schedule?
+
+    /// A schedule as the row shows it: "weekly", "daily 1 PM", "every 2h", and when it runs next.
+    public struct Schedule: Codable, Hashable, Sendable {
+        public var label: String
+        /// Milliseconds; nil when Studio doesn't know it yet.
+        public var nextRunAt: Double?
+
+        public init(label: String, nextRunAt: Double?) {
+            self.label = label
+            self.nextRunAt = nextRunAt
+        }
+
+        public var nextRun: Date? { nextRunAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+
+        /// "Next run today 1:00 PM", "Next run tomorrow 9:00 AM", "Next run Thu 9:00 AM", "Next run Dec 12, 9:00 AM".
+        public func nextRunText(now: Date = Date(), calendar: Calendar = .current) -> String {
+            guard let at = nextRun else { return "Next run not known yet" }
+            let time = at.formatted(date: .omitted, time: .shortened)
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: at)).day ?? 0
+            let day = days <= 0 ? "today" : days == 1 ? "tomorrow" : days < 7 ? at.formatted(.dateTime.weekday(.abbreviated)) : at.formatted(.dateTime.month(.abbreviated).day()) + ","
+            return "Next run \(day) \(time)"
+        }
+    }
 
     init?(_ wire: Studio.BotThreadsViewOutputWorkersItem) {
         guard let threadId = wire.threadId, !threadId.isEmpty else { return nil }
@@ -227,6 +252,20 @@ public struct BotWorker: Codable, Hashable, Sendable, Identifiable {
         modelName = wire.modelName
         spawnedBy = wire.spawnedBy
         nestUnder = wire.nestUnder
+        schedule = wire.schedule.flatMap { wire in wire.label.map { Schedule(label: $0, nextRunAt: wire.nextRunAt) } }
+    }
+
+    /// Running or waiting on the user.
+    public var working: Bool { status == .running || status == .needsYou }
+
+    /// Done: not working and no next run (Studio's `src/worker-order.ts`). A scheduled worker between runs isn't.
+    public var isDone: Bool { !working && schedule?.nextRunAt == nil }
+
+    /// Needs you, then running, then the most recent activity first; a next run never reorders.
+    public static func listOrder(_ a: BotWorker, _ b: BotWorker) -> Bool {
+        func rank(_ status: Status) -> Int { status == .needsYou ? 0 : status == .running ? 1 : 2 }
+        if rank(a.status) != rank(b.status) { return rank(a.status) < rank(b.status) }
+        return a.updatedAt > b.updatedAt
     }
 
     /// The conversation row it belongs under: Studio's `nestUnder`, else its owner (an older Studio).

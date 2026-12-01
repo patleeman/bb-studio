@@ -16,6 +16,7 @@ import { z } from "zod";
 import { callText, clipLine, nextLine, pageSections, staleCursor } from "./paging";
 import type { ThreadSeeds } from "./thread-seeds";
 import { BotThreads, botOwnThread, forkUndecided, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./bot-threads";
+import type { WorkerSchedule } from "./worker-order";
 import { ConversationText, plainLine, queryWords, snippetOf, summaryBody, summaryPreview } from "./conversation-text";
 import { isWorkerApproval, viewOf, waitingOn, workerApprovalPush, type Interaction, type WorkerApprovalPush } from "./worker-approvals";
 import { PERSONAL_PROJECT_ID } from "./project-lead";
@@ -74,6 +75,8 @@ export interface BotThreadsServerDeps {
   seeds?: ThreadSeeds;
   /** A Bot's default model (src/bot.ts): what its new conversations start on; null when it has none. */
   defaultModel(botId: string): { providerId: string; model: string; reasoning: ReasoningLevel | null } | null;
+  /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
+  workerSchedules?(): ReadonlyMap<string, WorkerSchedule>;
   /** Older summaries of a Bot's conversations kept elsewhere, by thread id (none now: memory records are retired; a conversation keeps its own). */
   conversationSummaries?(botId: string): ReadonlyMap<string, string>;
 }
@@ -302,19 +305,23 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     }
     return rows.length;
   };
+  /** Never fails a view: no badges then. */
+  const schedules = (): ReadonlyMap<string, WorkerSchedule> => {
+    try { return deps.workerSchedules?.() ?? new Map(); } catch { return new Map(); }
+  };
   const view = async (botId: string | undefined) => {
     const id = botOrCurrent(botId);
     if (!id) return { botId: null, conversations: [], workers: [], hiddenWorkers: 0, hiddenToday: 0, olderConversations: 0 };
     const { records, threads } = await botRows(id);
     const { runnerBot } = deps.signals();
-    return withTabCounts(threadsView(id, records, threads, Date.now(), (threadId, thread) => botOwnThread(threadId, thread, runnerBot)));
+    return withTabCounts(threadsView(id, records, threads, Date.now(), { ownThread: (threadId, thread) => botOwnThread(threadId, thread, runnerBot), schedules: schedules() }));
   };
   /** What the sidebar leaves out, and the finished conversations, newest first. */
   const older = async (botId: string | undefined) => {
     const id = botOrCurrent(botId);
     if (!id) return { botId: null, conversations: [], workers: [], finished: [] };
     const { records, threads } = await botRows(id);
-    const rest = olderView(id, records, threads, Date.now());
+    const rest = olderView(id, records, threads, Date.now(), schedules());
     const done = records.filter((rec) => rec.botId === id && rec.kind === "conversation" && rec.archivedAt !== null && rec.finishedSummary !== null)
       .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)).slice(0, 200);
     const archived = done.length
@@ -355,7 +362,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const page = conversationsPage(id, kept, all, {
       summary: (rec, name) => { const whole = summaryOf(rec, saved); if (whole) summaries.set(rec.threadId, summaryBody(whole, name)); return summaryPreview(whole, name); },
       latest: (rec) => latestLine(replies.get(rec.threadId), title),
-    });
+    }, schedules());
     // The page is open: read what isn't read yet, for its search.
     void text.readAll(page.conversations.map((row) => row.threadId)).catch(quiet);
     return { page, summaries };
