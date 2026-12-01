@@ -3920,7 +3920,7 @@ Kv `studio.toolDelivery`.
 ## Moving threads to another provider
 
 `bbs studio move-provider` moves threads to another provider with the same
-thread id and their history (`src/move-provider/`). Per thread it builds the
+thread id and their history (`src/provider-move/`). Per thread it builds the
 handoff (`moveProvider.prepare`), then calls core's move
 (`experimental_hooks.experimental_moveThreadProvider`, behind
 `experimental_features.providerMove`; BB's

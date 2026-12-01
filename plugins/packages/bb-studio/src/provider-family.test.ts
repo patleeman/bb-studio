@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { isLocalAcpProvider, leanFor } from "./context-lean";
-import { isAcpProvider } from "./move-provider/core";
+import { isAcpProvider } from "./provider-move/core";
 import { isAcpAgent, noteCatalog, noteProviders, refreshProviderFamilies, resetProviderFamilies } from "./provider-family";
 import { multiBackend } from "./router/select";
 

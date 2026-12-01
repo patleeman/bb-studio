@@ -18,7 +18,7 @@
 //
 // The dry run is the same code with the side effects swapped for "would":
 // the same threads in the same order with the same reasons.
-import { moveMaxChars } from "../provider-move/handoff";
+import { moveMaxChars } from "./handoff";
 import {
   coreOutcome, DEFAULT_HISTORY_TOKENS, ledgerStateFor, LEDGER_KEY, parseLedger, parsePatchLedger, PATCHES_KEY, rewriteRouterPolicy, summarize, targetPermission,
   type PatchLedger,

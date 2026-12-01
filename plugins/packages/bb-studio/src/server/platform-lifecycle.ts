@@ -16,7 +16,7 @@ import type { ItemIndex } from "../item-index";
 import type { KindRoute, KindSettingsStore } from "../kinds";
 import { HEALTH_REALTIME_CHANNEL, healthSchemas } from "../kit/health";
 import type { registerMinis } from "../minis/server";
-import { createMoveProvider } from "../move-provider/register";
+import { createMoveProvider } from "../provider-move/register";
 import type { registerPages } from "../pages/server";
 import type { ProjectLeads } from "../project-lead";
 import type { MoveHandoffs } from "../provider-move/handoff";
@@ -149,7 +149,7 @@ export function setupPlatformLifecycle({
       void automations.tick().catch((error) => bb.log.warn(`Automations startup failed: ${errorText(error)}`));
     });
 
-  // Move threads to another provider (src/move-provider): `bbs studio move-provider`, and its watcher.
+  // Move threads to another provider (src/provider-move): `bbs studio move-provider`, and its watcher.
   const moveProvider = createMoveProvider({
     bb,
     db,
