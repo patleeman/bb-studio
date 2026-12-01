@@ -262,15 +262,20 @@ export class FeedService {
   /** One of the thread's items: its own, or its runner's or automation's (any run's). */
   private async ownItem(threadId: string, ref: { id?: string; key?: string }): Promise<{ item: FeedItem; publisher: PublisherRef }> {
     const publisher = await this.publisherOf(threadId);
+    // Items a runner's thread published as itself, before runners had their own identity, are still its own.
+    const owners: Omit<PublisherRef, "title">[] = publisher.type === "thread" ? [publisher] : [publisher, { type: "thread", id: threadId }];
     const botId = this.deps.botForThread(threadId);
-    const item = ref.id
-      ? this.deps.store.get(ref.id)
-      : ref.key ? this.deps.store.openOf(publisher).find((candidate) => candidate.key === ref.key)
-        ?? (botId ? this.deps.store.byKey(botId, publisher, ref.key) : null) : null;
-    if (!item || item.publisher.type !== publisher.type || item.publisher.id !== publisher.id) {
-      throw new FeedError(`No feed item ${ref.id ?? ref.key} from this thread.`, "not_found");
-    }
-    return { item, publisher };
+    const byKey = (key: string) => {
+      for (const owner of owners) {
+        const found = this.deps.store.openOf(owner).find((candidate) => candidate.key === key) ?? (botId ? this.deps.store.byKey(botId, owner, key) : null);
+        if (found) return found;
+      }
+      return null;
+    };
+    const item = ref.id ? this.deps.store.get(ref.id) : ref.key ? byKey(ref.key) : null;
+    const owner = item && owners.find((each) => item.publisher.type === each.type && item.publisher.id === each.id);
+    if (!item || !owner) throw new FeedError(`No feed item ${ref.id ?? ref.key} from this thread.`, "not_found");
+    return { item, publisher: { ...owner, title: item.publisher.title } };
   }
 
   private resolve(id: string, ok: boolean, note: string | null, gone = false): FeedItem | null {

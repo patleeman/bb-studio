@@ -657,6 +657,15 @@ describe("routing for scheduled publishers", () => {
     expect((await env.feed.resolveFromThread("thr_started1", { id: item.id }, true, null)).state).toBe("done");
   });
 
+  it("a run thread still resolves and updates what it published as a thread before runners had their own identity", async () => {
+    const env = scheduledSetup();
+    const legacy = env.store.publish("bot_main", { type: "thread", id: "thr_run1", title: "Comms" }, validatePublish(email(), T0), { cap: 5 });
+    if (legacy.status === "capped") throw new Error("capped");
+    const updated = await env.feed.updateFromThread("thr_run1", { key: "mail:1" }, { title: "Reply to Dana (moved)" });
+    expect(updated).toMatchObject({ id: legacy.item.id, publisher: { type: "thread", id: "thr_run1" } });
+    expect((await env.feed.resolveFromThread("thr_run1", { id: legacy.item.id }, true, null)).state).toBe("done");
+  });
+
   it("an ordinary thread's items still go to that thread", async () => {
     const env = scheduledSetup();
     const { item } = await env.publish("thr_a", email());
