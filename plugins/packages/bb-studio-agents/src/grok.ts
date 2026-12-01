@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -154,7 +154,18 @@ export function grokHistoryStore(dir = join(homedir(), ".config", "bb-external-a
   } catch { /* no history yet */ }
   return {
     read(id: string): Message[] { try { return boundHistory(JSON.parse(readFileSync(file(id), "utf8"))); } catch { return []; } },
-    write(id: string, messages: Message[]) { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(file(id), JSON.stringify(boundHistory(messages)), { mode: 0o600 }); },
+    write(id: string, messages: Message[]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const target = file(id);
+      const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(temp, JSON.stringify(boundHistory(messages)), { mode: 0o600 });
+        renameSync(temp, target);
+      } catch (error) {
+        rmSync(temp, { force: true });
+        throw error;
+      }
+    },
   };
 }
 

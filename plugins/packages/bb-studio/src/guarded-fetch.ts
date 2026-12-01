@@ -39,13 +39,53 @@ export interface GuardOptions {
 
 export class PrivateAddressError extends Error {}
 
+function parseIPv6(address: string): number[] | null {
+  let addr = address;
+  const lastColon = addr.lastIndexOf(":");
+  if (lastColon !== -1 && addr.includes(".")) {
+    const v4 = addr.slice(lastColon + 1).split(".").map(Number);
+    if (v4.length !== 4 || v4.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+    const hi = ((v4[0]! << 8) | v4[1]!).toString(16);
+    const lo = ((v4[2]! << 8) | v4[3]!).toString(16);
+    addr = `${addr.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  let parts: string[];
+  if (halves.length === 2) {
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves[1] ? halves[1].split(":") : [];
+    const missing = 8 - left.length - right.length;
+    if (missing < 0) return null;
+    parts = [...left, ...Array<string>(missing).fill("0"), ...right];
+  } else {
+    parts = addr.split(":");
+  }
+  if (parts.length !== 8) return null;
+  const groups = parts.map((part) => parseInt(part, 16));
+  if (groups.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff)) return null;
+  return groups;
+}
+
 /** Loopback, private, link-local (cloud metadata), CGNAT, multicast and unspecified addresses, and anything that isn't an IP address. */
 export function isPrivateAddress(address: string): boolean {
   const lower = address.toLowerCase();
   if (isIP(lower) === 6) {
-    if (lower === "::" || lower === "::1") return true;
-    if (lower.startsWith("::ffff:")) return isPrivateAddress(lower.slice(7));
-    return /^(?:fc|fd|fe8|fe9|fea|feb|ff)/.test(lower);
+    const groups = parseIPv6(lower);
+    if (!groups) return true;
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [number, number, number, number, number, number, number, number];
+    // Unspecified (::) and loopback (::1, including uncompressed 0:0:0:0:0:0:0:1 forms).
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) return true;
+    // IPv4-mapped (::ffff:0:0/96): check the embedded IPv4 address.
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return isPrivateAddress(`${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`);
+    }
+    // NAT64 well-known prefix (64:ff9b::/96) and local-use (64:ff9b:1::/48).
+    if (g0 === 0x0064 && g1 === 0xff9b && ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 1)) return true;
+    // Discard-only prefix (100::/64).
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+    // Unique local (fc00::/7), link-local (fe80::/10), deprecated site-local (fec0::/10), multicast (ff00::/8).
+    return (g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0 || (g0 & 0xff00) === 0xff00;
   }
   const parts = lower.split(".").map(Number);
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;

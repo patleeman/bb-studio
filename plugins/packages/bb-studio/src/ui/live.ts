@@ -42,10 +42,11 @@ interface LiveEntry {
 const liveEntries = new Map<string, LiveEntry>();
 const COALESCE_MS = 250;
 const DISABLED: LiveState<never> = { data: null, error: null, loading: false };
+const LOADING: LiveState<never> = { data: null, error: null, loading: true };
 function liveEntry(key: string): LiveEntry {
   let entry = liveEntries.get(key);
   if (!entry) {
-    entry = { state: { data: null, error: null, loading: true }, listeners: new Set(), subscribers: new Map(), call: null, requests: requestGeneration(), inflight: false, again: false, timer: null, poll: null, pollPeriod: null, visible: null, loadedAt: 0, json: null };
+    entry = { state: LOADING, listeners: new Set(), subscribers: new Map(), call: null, requests: requestGeneration(), inflight: false, again: false, timer: null, poll: null, pollPeriod: null, visible: null, loadedAt: 0, json: null };
     liveEntries.set(key, entry);
   }
   return entry;
@@ -112,10 +113,9 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
   const { enabled = true, pollMs = 60_000 } = options;
   const json = JSON.stringify(input ?? null);
   const key = `${method}:${json}`;
-  const entry = enabled ? liveEntry(key) : null;
   const subscribe = useCallback((listener: () => void) => {
-    if (!entry) return () => {};
-    liveEntries.set(key, entry);
+    if (!enabled) return () => {};
+    const entry = liveEntry(key);
     entry.call = () => call(method, JSON.parse(json));
     entry.listeners.add(listener);
     entry.subscribers.set(listener, pollMs);
@@ -138,13 +138,25 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
       entry.again = false;
       entry.timer = null;
       entry.visible = null;
-      liveEntries.delete(key);
+      if (liveEntries.get(key) === entry) liveEntries.delete(key);
     };
-  }, [entry, key, call, method, json, pollMs]);
+  }, [enabled, key, call, method, json, pollMs]);
+  const getSnapshot = useCallback(
+    () => (enabled ? (liveEntries.get(key)?.state ?? LOADING) : DISABLED),
+    [enabled, key],
+  );
   // The erased cache is private; method and input determine the public result.
-  const state = useSyncExternalStore(subscribe, () => entry?.state ?? DISABLED, () => DISABLED) as LiveState<PluginRpcResult<Contract[M]>>;
-  const refresh = useCallback(() => { if (entry) loadLive(entry); }, [entry]);
-  const soon = useCallback(() => { if (entry) scheduleLive(entry); }, [entry]);
+  const state = useSyncExternalStore(subscribe, getSnapshot, () => DISABLED) as LiveState<PluginRpcResult<Contract[M]>>;
+  const refresh = useCallback(() => {
+    if (!enabled) return;
+    const entry = liveEntries.get(key);
+    if (entry) loadLive(entry);
+  }, [enabled, key]);
+  const soon = useCallback(() => {
+    if (!enabled) return;
+    const entry = liveEntries.get(key);
+    if (entry) scheduleLive(entry);
+  }, [enabled, key]);
   useRealtime(STUDIO_REALTIME_CHANNEL, soon);
   // Signals are not replayed after a socket reconnect. Reconcile anything
   // created, changed or deleted while this window was disconnected.

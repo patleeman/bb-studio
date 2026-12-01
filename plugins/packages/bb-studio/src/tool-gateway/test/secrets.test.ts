@@ -134,4 +134,27 @@ describe("ToolGatewaySecrets", () => {
       expect(reloaded.get(`srv_${i}`).env.KEY).toBe(`synthetic-concurrent-value-${i}`);
     }
   });
+
+  it("does not mutate in-memory state when a disk write fails", async () => {
+    const dir = await tempDir();
+    const secrets = new ToolGatewaySecrets(dir);
+    await secrets.load();
+    await secrets.set("srv_keep", { env: { TOKEN: "synthetic-before-fail" }, headers: {} });
+    const oauth = secrets.oauthBackend();
+    await oauth.save({
+      srv_keep: { tokens: { access_token: "synthetic-oauth-before-fail", token_type: "bearer" } },
+    });
+
+    // Replace the secrets directory with a plain file so mkdir/write fails.
+    const blockedPath = join(dir, "not-a-dir");
+    await writeFile(blockedPath, "blocker", "utf8");
+    const broken = new ToolGatewaySecrets(blockedPath);
+    await expect(broken.set("srv_fail", { env: { TOKEN: "synthetic-should-not-stick" }, headers: {} })).rejects.toThrow();
+    expect(broken.get("srv_fail")).toEqual({ env: {}, headers: {} });
+
+    await expect(broken.oauthBackend().save({
+      srv_fail: { tokens: { access_token: "synthetic-oauth-should-not-stick", token_type: "bearer" } },
+    })).rejects.toThrow();
+    expect(broken.hasOAuth("srv_fail")).toBe(false);
+  });
 });

@@ -45,13 +45,20 @@ export function createAntigravityBridgeLineHandler(deps: {
   write?: (line: string) => void;
   getStatus?: typeof getAntigravityInstallationStatus;
   getRun?: typeof getAntigravityInstallationRun;
+  isClosed?: () => boolean;
 }): (line: string) => void {
   const write =
     deps.write ?? ((line: string) => process.stdout.write(line));
   const getStatus = deps.getStatus ?? getAntigravityInstallationStatus;
   const getRun = deps.getRun ?? getAntigravityInstallationRun;
+  const isClosed = deps.isClosed ?? (() => false);
+  const safeWriteJsonRpc = (payload: Record<string, unknown>): void => {
+    if (isClosed()) return;
+    writeJsonRpc(write, payload);
+  };
 
   return (line: string): void => {
+    if (isClosed()) return;
     const trimmed = line.trim();
     if (trimmed.length === 0) {
       deps.fallback(line);
@@ -71,14 +78,14 @@ export function createAntigravityBridgeLineHandler(deps: {
       const checkUpdates = statusReq.data.params?.checkUpdates ?? true;
       void getStatus(checkUpdates)
         .then((result) => {
-          writeJsonRpc(write, {
+          safeWriteJsonRpc({
             jsonrpc: "2.0",
             id: statusReq.data.id,
             result,
           });
         })
         .catch((error: unknown) => {
-          writeJsonRpc(write, {
+          safeWriteJsonRpc({
             jsonrpc: "2.0",
             id: statusReq.data.id,
             error: {
@@ -94,14 +101,14 @@ export function createAntigravityBridgeLineHandler(deps: {
     if (runReq.success) {
       void getRun(runReq.data.params.action)
         .then((result) => {
-          writeJsonRpc(write, {
+          safeWriteJsonRpc({
             jsonrpc: "2.0",
             id: runReq.data.id,
             result,
           });
         })
         .catch((error: unknown) => {
-          writeJsonRpc(write, {
+          safeWriteJsonRpc({
             jsonrpc: "2.0",
             id: runReq.data.id,
             error: {
@@ -117,13 +124,24 @@ export function createAntigravityBridgeLineHandler(deps: {
   };
 }
 
+let closed = false;
 const acpBridge = experimental_acpProviderBridge;
 
 export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine: createAntigravityBridgeLineHandler({
     fallback: (line) => acpBridge.handleLine(line),
+    isClosed: () => closed,
   }),
-  onClose: () => acpBridge.onClose?.(),
-  onSigterm: () => acpBridge.onSigterm?.(),
-  onSigint: () => acpBridge.onSigint?.(),
+  onClose: () => {
+    closed = true;
+    acpBridge.onClose?.();
+  },
+  onSigterm: () => {
+    closed = true;
+    acpBridge.onSigterm?.();
+  },
+  onSigint: () => {
+    closed = true;
+    acpBridge.onSigint?.();
+  },
 });

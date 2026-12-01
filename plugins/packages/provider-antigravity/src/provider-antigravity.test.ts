@@ -184,4 +184,45 @@ describe("createAntigravityBridgeLineHandler", () => {
     handler(otherLine);
     expect(fallback).toHaveBeenCalledWith(otherLine);
   });
+
+  it("does not write after closed flag is set", async () => {
+    let closed = false;
+    let resolveStatus!: (value: Awaited<ReturnType<typeof import("./maintenance.js").getAntigravityInstallationStatus>>) => void;
+    const written: string[] = [];
+    const handler = createAntigravityBridgeLineHandler({
+      fallback: vi.fn(),
+      write: (line) => written.push(line),
+      isClosed: () => closed,
+      getStatus: () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+    });
+
+    handler(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 9,
+        method: "provider/installation/status",
+      }),
+    );
+    closed = true;
+    resolveStatus({
+      executableName: "agy",
+      executablePath: "/usr/local/bin/agy",
+      installed: true,
+      installSource: "external",
+      currentVersion: "1.5.17",
+      latestVersion: "1.5.18",
+      minimumSupportedVersion: null,
+      npmPackageName: null,
+      npmGlobalPackageVersion: null,
+      installAction: null,
+      needsUpdate: false,
+      versionUnsupported: false,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(written).toEqual([]);
+  });
 });

@@ -119,7 +119,13 @@ public final class BBRealtime {
         // reload everything. `start` already caught everyone up.
         task.sendPing { [weak self] error in
             Task { @MainActor in
-                guard let self, self.task === task, error == nil, self.dropped else { return }
+                guard let self, self.task === task else { return }
+                if error != nil {
+                    task.cancel(with: .abnormalClosure, reason: nil)
+                    self.scheduleReconnect()
+                    return
+                }
+                guard self.dropped else { return }
                 self.dropped = false
                 self.emit(.connected)
             }
@@ -188,7 +194,14 @@ public final class BBRealtime {
     private func write(_ value: JSONValue) {
         guard let task, let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8)
         else { return }
-        task.send(.string(text)) { _ in }
+        task.send(.string(text)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.task === task else { return }
+                task.cancel(with: .abnormalClosure, reason: nil)
+                self.scheduleReconnect()
+            }
+        }
     }
 }
 

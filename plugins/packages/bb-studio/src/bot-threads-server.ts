@@ -198,12 +198,15 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (point) store.forkedAt(threadId, { sourceThreadId: point.sourceThreadId, turnId: point.sourceTurnId });
   };
 
-  // Thread events. A reload stops the reconciles still waiting: the old instance's handles are stale.
-  const reconciles = new Set<ReturnType<typeof setTimeout>>();
+  // Thread events. A reload stops the reconcile still waiting: the old instance's handles are stale.
+  let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   // After a reload the old instance's database is closed: work it started that ends later must not touch it or reject unhandled.
   let disposed = false;
   const quiet = (error: unknown) => { if (!disposed) deps.log(`Studio threads: ${error instanceof Error ? error.message : String(error)}`); };
-  bb.onDispose(() => { disposed = true; for (const timer of reconciles) clearTimeout(timer); reconciles.clear(); });
+  bb.onDispose(() => {
+    disposed = true;
+    if (reconcileTimer) { clearTimeout(reconcileTimer); reconcileTimer = null; }
+  });
   bb.events.on("thread.created", ({ thread }) => {
     void store.created(thread as ThreadFacts).then(() => {
       if (disposed) return;
@@ -211,8 +214,13 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       if (rec?.kind === "conversation" && rec.forkedFrom && !rec.forkedFrom.messageId) return lookUpForkPoint(thread.id);
     }).catch(quiet);
     // A side chat learns its reply a moment later, a runner its thread: apply them.
-    const later = setTimeout(() => { reconciles.delete(later); try { store.reconcile(); } catch { /* the next sweep */ } }, 8_000);
-    reconciles.add(later);
+    // Debounce so bulk thread creation triggers a single reconcile instead of N.
+    if (reconcileTimer) clearTimeout(reconcileTimer);
+    reconcileTimer = setTimeout(() => {
+      reconcileTimer = null;
+      if (disposed) return;
+      try { store.reconcile(); } catch { /* the next sweep */ }
+    }, 8_000);
   });
   bb.events.on("thread.archived", ({ thread }) => store.archived(thread.id, true));
   bb.events.on("thread.unarchived", ({ thread }) => { if (known(thread.id)) store.archived(thread.id, false); else void store.created(thread as ThreadFacts).catch(quiet); });

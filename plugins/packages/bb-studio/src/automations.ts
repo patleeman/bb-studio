@@ -429,18 +429,12 @@ export class Automations {
     return { status, output: result.output || null, error: result.error };
   }
 
-  /** What an agent kind runs on: the Bot thread's provider, and its model unless the automation picks a cheaper one. */
-  private async agentExecution(row: Row, threadId: string, prompt: string) {
+  /** Checks that the Bot's Main conversation has a provider and model (or the automation picks one). */
+  private async requireAgentModel(threadId: string, model: string | null): Promise<void> {
     const [thread, defaults] = await Promise.all([this.deps.sdk.threads.get({ threadId }), threadModel(this.deps.sdk, threadId, this.deps.scheduler.preferredModel?.(threadId)).catch(() => null)]);
-    const model = row.model ?? defaults?.model;
-    if (!thread.providerId || !model) throw new Error("The Bot's Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again.");
-    return {
-      projectId: thread.projectId ?? PERSONAL,
-      execution: {
-        mode: "agent", providerId: thread.providerId, model, reasoningLevel: row.reasoning ?? defaults?.reasoningLevel ?? "medium",
-        permissionMode: defaults?.permissionMode ?? "accept-edits", environment: { type: "project-default" }, targetThreadId: threadId, prompt,
-      },
-    };
+    if (!thread.providerId || !(model ?? defaults?.model)) {
+      throw new Error("The Bot's Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again.");
+    }
   }
 
   private scriptExecution(row: Row) {
@@ -544,18 +538,10 @@ export class Automations {
       row = this.deps.db.prepare("SELECT * FROM bot_automations WHERE id = ?").get(row.id) as Row;
     }
     const triggers: Trigger[] = compileSchedule(schedule);
-    let projectId = PERSONAL;
-    let execution: Record<string, unknown>;
-    let target: string | null = null;
-    if (row.kind === "watcher") {
-      if (!row.script?.trim()) throw new Error("A watcher needs a script.");
-      execution = this.scriptExecution(row);
-    } else {
-      if (!bot.threadId) throw new Error(`${bot.name} has no thread yet.`);
-      target = bot.threadId;
-      const prompt = row.kind === "checkin" ? checkinPrompt(row.name, row.instruction) : reminderPrompt(row.name, row.instruction, row.created_at);
-      ({ projectId, execution } = await this.agentExecution(row, bot.threadId, prompt));
-    }
+    const projectId = PERSONAL;
+    if (!row.script?.trim()) throw new Error("A watcher needs a script.");
+    const execution: Record<string, unknown> = this.scriptExecution(row);
+    const target: string | null = null;
     // The row describes the desired configuration until the complete group is applied.
     this.save(row.id, { provision_pending: 1 });
     const current = this.resources(row);
@@ -761,7 +747,7 @@ export class Automations {
     // A new check-in or reminder says now when the Main can't run it (no Main, no model), not at its first run.
     if (input.kind !== "watcher") {
       if (!bot.threadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
-      await this.agentExecution({ model: input.model?.model || null, reasoning: input.model?.reasoning || null } as Row, bot.threadId, "");
+      await this.requireAgentModel(bot.threadId, input.model?.model || null);
     }
     const id = `aut_${Math.random().toString(36).slice(2, 12)}`;
     const now = Date.now();
@@ -863,7 +849,7 @@ export class Automations {
     if (next.kind === "watcher" && !next.script?.trim()) throw new Error("A watcher needs a script.");
     if (next.kind !== "watcher") {
       if (!bot.threadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
-      await this.agentExecution(next, bot.threadId, "");
+      await this.requireAgentModel(bot.threadId, next.model);
     }
     this.save(row.id, { name: next.name, instruction: next.instruction, schedule_json: next.schedule_json, model: next.model, reasoning: next.reasoning, script: next.script, interpreter: next.interpreter, timeout_ms: next.timeout_ms, env_json: next.env_json, working_dir: next.working_dir, target: next.target, state: next.state, provision_pending: 1 });
     await this.provision(this.row(row.id, bot.id));

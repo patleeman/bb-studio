@@ -118,9 +118,15 @@ export class Bridges {
     this.bridges.delete(id);
     clearInterval(bridge.heartbeat);
     for (const pending of bridge.waiting.values()) pending.finish(CLOSED);
-    for (const window of bridge.windows.values()) window.stream?.end();
+    for (const window of bridge.windows.values()) {
+      try { window.stream?.destroy(); } catch { /* already closed */ }
+      window.stream = null;
+    }
+    bridge.windows.clear();
     // Closing removes the socket file too.
-    await new Promise<void>((resolve) => bridge.server.close(() => resolve()));
+    const closed = new Promise<void>((resolve) => bridge.server.close(() => resolve()));
+    bridge.server.closeAllConnections?.();
+    await closed;
     await rm(bridge.socket, { force: true });
     await rm(bridge.tokenFile, { force: true });
     this.held.delete(id);
@@ -139,18 +145,29 @@ export class Bridges {
     return true;
   }
 
+  private writeStream(bridge: Bridge, windowId: string, window: Window, data: string): boolean {
+    const stream = window.stream;
+    if (!stream) return false;
+    if (stream.destroyed || stream.writableEnded) {
+      this.dropWindow(bridge, windowId, window, stream);
+      return false;
+    }
+    try {
+      stream.write(data);
+      return true;
+    } catch {
+      this.dropWindow(bridge, windowId, window, stream);
+      return false;
+    }
+  }
+
   /** Pings open event streams and cleans up any dead ones (exposed for tests). */
   ping(id: string): void {
     const bridge = this.bridges.get(id);
     if (!bridge) return;
     for (const [windowId, window] of [...bridge.windows]) {
-      const stream = window.stream;
-      if (!stream) continue;
-      if (stream.destroyed || stream.writableEnded) {
-        this.dropWindow(bridge, windowId, window, stream);
-        continue;
-      }
-      try { stream.write(": ping\n\n"); } catch { this.dropWindow(bridge, windowId, window, stream); }
+      if (!window.stream) continue;
+      this.writeStream(bridge, windowId, window, ": ping\n\n");
     }
   }
 
@@ -163,10 +180,17 @@ export class Bridges {
     return this.bridges.get(id)?.tokenFile ?? null;
   }
 
+  /** The connected window the user used last, with its id: the one the agent talks to. */
+  private currentEntry(id: string): [string, Window] | null {
+    const bridge = this.bridges.get(id);
+    if (!bridge) return null;
+    const open = [...bridge.windows.entries()].filter(([, window]) => window.stream && !window.stale);
+    return open.sort(([, a], [, b]) => b.usedAt - a.usedAt)[0] ?? null;
+  }
+
   /** The connected window the user used last: the one the agent talks to. */
   private current(id: string): Window | null {
-    const open = [...(this.bridges.get(id)?.windows.values() ?? [])].filter((window) => window.stream && !window.stale);
-    return open.sort((a, b) => b.usedAt - a.usedAt)[0] ?? null;
+    return this.currentEntry(id)?.[1] ?? null;
   }
 
   /** What that window last reported. */
@@ -186,31 +210,38 @@ export class Bridges {
 
   /** Sends a command to the current window; held for the next editor to connect when none is. Returns whether it went now. */
   send(id: string, command: BridgeCommand): boolean {
-    const window = this.current(id);
-    if (!window?.stream) {
+    const bridge = this.bridges.get(id);
+    const entry = this.currentEntry(id);
+    if (!bridge || !entry) {
+      this.held.set(id, command);
+      return false;
+    }
+    const [windowId, window] = entry;
+    if (!this.writeStream(bridge, windowId, window, `data: ${JSON.stringify(command)}\n\n`)) {
       this.held.set(id, command);
       return false;
     }
     this.held.delete(id);
-    window.stream.write(`data: ${JSON.stringify(command)}\n\n`);
     return true;
   }
 
   /** Sends a passing notice to the current window; dropped when none is open. */
   notify(id: string, command: BridgeCommand): boolean {
-    const window = this.current(id);
-    if (!window?.stream) return false;
-    window.stream.write(`data: ${JSON.stringify(command)}\n\n`);
-    return true;
+    const bridge = this.bridges.get(id);
+    const entry = this.currentEntry(id);
+    if (!bridge || !entry) return false;
+    return this.writeStream(bridge, entry[0], entry[1], `data: ${JSON.stringify(command)}\n\n`);
   }
 
   /** Sends to every window connected to a workspace, for what each shows on its own (review comments). Returns how many. */
   broadcast(id: string, command: BridgeCommand): number {
+    const bridge = this.bridges.get(id);
+    if (!bridge) return 0;
     let sent = 0;
-    for (const window of this.bridges.get(id)?.windows.values() ?? []) {
+    const payload = `data: ${JSON.stringify(command)}\n\n`;
+    for (const [windowId, window] of [...bridge.windows]) {
       if (!window.stream) continue;
-      window.stream.write(`data: ${JSON.stringify(command)}\n\n`);
-      sent++;
+      if (this.writeStream(bridge, windowId, window, payload)) sent++;
     }
     return sent;
   }
@@ -234,9 +265,10 @@ export class Bridges {
    * open, so the caller can act without one.
    */
   request(id: string, command: BridgeCommand, timeoutMs: number): Promise<BridgeResult | null> {
-    const window = this.current(id);
-    if (!window?.stream) return Promise.resolve(null);
-    const bridge = this.bridges.get(id)!;
+    const bridge = this.bridges.get(id);
+    const entry = this.currentEntry(id);
+    if (!bridge || !entry) return Promise.resolve(null);
+    const [windowId, window] = entry;
     const requestId = randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -250,7 +282,9 @@ export class Bridges {
         if (result.code === "no-window") window.stale = true;
         resolve(result);
       } });
-      window.stream!.write(`data: ${JSON.stringify({ ...command, requestId })}\n\n`);
+      if (!this.writeStream(bridge, windowId, window, `data: ${JSON.stringify({ ...command, requestId })}\n\n`)) {
+        bridge.waiting.get(requestId)?.finish(CLOSED);
+      }
     });
   }
 
@@ -267,7 +301,11 @@ export class Bridges {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n");
       const window = bridge.windows.get(windowId) ?? { stream: null, state: null, usedAt: 0 };
+      const previous = window.stream;
       window.stream = res;
+      if (previous && previous !== res) {
+        try { if (!previous.destroyed) previous.destroy(); } catch { /* already closed */ }
+      }
       window.version = url.searchParams.get("v")?.slice(0, 20) || null;
       window.usedAt = Date.now();
       bridge.windows.set(windowId, window);

@@ -422,7 +422,7 @@ export default async function plugin(bb: BbPluginApi) {
     return journalQueue;
   }
 
-  async function deliver(messages: ExpoMessage[], options: { windowed?: boolean; held?: boolean; later?: "desk" | "window" } = {}): Promise<ExpoTicket[]> {
+  async function deliverWithOutcomes(messages: ExpoMessage[], options: { windowed?: boolean; held?: boolean; later?: "desk" | "window" } = {}): Promise<{ tickets: ExpoTicket[]; outcomes: JournalOutcome[] }> {
     const outcomes: (JournalOutcome | undefined)[] = new Array(messages.length);
     const tickets: ExpoTicket[] = new Array(messages.length);
     const expoIndexes: number[] = [];
@@ -511,8 +511,9 @@ export default async function plugin(bb: BbPluginApi) {
         : [];
     }));
     const now = Date.now();
+    const resolvedOutcomes: JournalOutcome[] = messages.map((_message, index) => outcomes[index] ?? (tickets[index]?.status === "ok" ? "sent" : "error"));
     await journal(messages.map((message, index) => {
-      const outcome = outcomes[index] ?? (tickets[index]?.status === "ok" ? "sent" : "error");
+      const outcome = resolvedOutcomes[index]!;
       const category = outcome === "sent" && message.to.startsWith(APNS_TOKEN_PREFIX) ? notificationCategory(message.data ?? {}) : undefined;
       return journalEntry(message, outcome, now, { ...(category ? { category } : {}), ...(options.later && outcome === "sent" ? { later: options.later } : {}) });
     }));
@@ -527,7 +528,11 @@ export default async function plugin(bb: BbPluginApi) {
       errors: [...new Set(errors)],
       categories: apnsIndexes.map((index) => notificationCategory(messages[index]!.data ?? {}) ?? "none"),
     } satisfies LastDelivery);
-    return tickets;
+    return { tickets, outcomes: resolvedOutcomes };
+  }
+
+  async function deliver(messages: ExpoMessage[], options: { windowed?: boolean; held?: boolean; later?: "desk" | "window" } = {}): Promise<ExpoTicket[]> {
+    return (await deliverWithOutcomes(messages, options)).tickets;
   }
 
   let devicesQueue: Promise<void> = Promise.resolve();
@@ -707,19 +712,18 @@ export default async function plugin(bb: BbPluginApi) {
         : { projectId: input.projectId, ...(input.path ? { path: input.path } : {}), ...bot };
       const approval = input.kind === "pending-interaction" && input.workerId && input.interactionId ? input.interactionId : null;
       let tickets: ExpoTicket[] = [];
+      let outcomes: JournalOutcome[] = [];
       try {
-        tickets = devices.length > 0
-          ? await deliver(devices.map((to) => ({
-              to, title: input.title, body: input.body, sound: "default", data: {...data, ...(input.category ? {category:input.category,loopId:input.loopId,actions:input.actions,...(input.loopKind?{loopKind:input.loopKind}:{}),...(input.options?.length?{options:input.options}:{})} : {})},
-              ...(input.coalesceKey ? { collapseId: input.coalesceKey } : {}),
-            })))
-          : [];
+        if (devices.length > 0) {
+          ({ tickets, outcomes } = await deliverWithOutcomes(devices.map((to) => ({
+            to, title: input.title, body: input.body, sound: "default", data: {...data, ...(input.category ? {category:input.category,loopId:input.loopId,actions:input.actions,...(input.loopKind?{loopKind:input.loopKind}:{}),...(input.options?.length?{options:input.options}:{})} : {})},
+            ...(input.coalesceKey ? { collapseId: input.coalesceKey } : {}),
+          }))));
+        }
       } finally {
         if (approval) studioApprovals.finish(approval, devices.filter((_to, index) => tickets[index]?.status === "ok"));
       }
-      const muted = new Set((await bb.storage.kv.get<string[]>(MUTED_KEY)) ?? []);
-      const sent = tickets.filter((ticket, index) => ticket.status === "ok" &&
-        !(devices[index]!.startsWith(APNS_TOKEN_PREFIX) && [input.threadId, input.workerId].some((id) => id && muted.has(id)))).length;
+      const sent = outcomes.filter((outcome) => outcome === "sent").length;
       return { ok: true as const, sent };
     },
     async push_status() {

@@ -34,7 +34,12 @@ export function registerUsageSource(bb: BbPluginApi): void {
   ): Promise<UsageMeasurement> => {
     const [hostId, providerId] = locatorSchema.parse(JSON.parse(resourceId));
     const host = await bb.sdk.hosts.get({ hostId }).catch((error: unknown) => {
-      if (error instanceof Error && "status" in error && error.status === 404) {
+      if (
+        error &&
+        typeof error === "object" &&
+        (("status" in error && error.status === 404) ||
+          ("statusCode" in error && error.statusCode === 404))
+      ) {
         throw new Error("Usage resource no longer exists.");
       }
       throw error;
@@ -107,7 +112,10 @@ export function registerUsageSource(bb: BbPluginApi): void {
       });
       cache.set(resourceId, value);
       return value;
-    } catch {
+    } catch (error) {
+      bb.log?.warn(
+        `Antigravity usage collection failed for ${hostId}/${providerId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return unavailable("Usage could not be collected from this machine.");
     }
   };
@@ -164,9 +172,14 @@ export function registerUsageSource(bb: BbPluginApi): void {
           result.status === "fulfilled" ? result.value : [],
         );
         const failedHostIds = new Set(
-          settled.flatMap((result, index) =>
-            result.status === "rejected" ? [hosts[index]!.id] : [],
-          ),
+          settled.flatMap((result, index) => {
+            if (result.status !== "rejected") return [];
+            const reason = result.reason;
+            bb.log?.warn(
+              `Antigravity usage provider discovery failed for host ${hosts[index]!.id}: ${reason instanceof Error ? reason.message : String(reason)}`,
+            );
+            return [hosts[index]!.id];
+          }),
         );
         const ids = new Set(resources.map((resource) => resource.id));
         for (const id of cache.keys()) {

@@ -324,3 +324,23 @@ it("offers mini apps and saved files under the one Apps label in @mentions", asy
     await saved.harness.lifecycle.dispose();
   }
 });
+
+it("stops a sleeping watch cleanly when disposed and evicts expired RateLimit keys", async () => {
+  await withHost(async (host) => {
+    const id = /id (mini_[0-9a-f]{16})/.exec(text(await tool(host, "minis_create", { name: "WatchTest", files: APP })))![1]!;
+    const watching = tool(host, "minis_live", { miniId: id, op: "events", wait: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    host.minis.dispose();
+    const out = text(await watching);
+    expect(out).toContain("0 event(s)");
+  });
+
+  const { RateLimit } = await import("./server/net");
+  let clock = 1_000_000;
+  const limit = new RateLimit(5, () => clock);
+  for (let i = 0; i < 10; i++) limit.take(`old_${i}`, "writes");
+  clock += 61_000;
+  limit.take("fresh", "writes");
+  const hits = (limit as unknown as { hits: Map<string, number[]> }).hits;
+  expect([...hits.keys()]).toEqual(["fresh"]);
+});
