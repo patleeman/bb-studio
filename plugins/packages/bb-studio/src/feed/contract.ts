@@ -280,8 +280,10 @@ export const feedClientContract = defineRpcContract({
   /** Undo for Snooze, Done and Dismiss: the item is open again. */
   "feed.reopen": { input: itemInput, output: itemOutput },
   /**
-   * 👍 or 👎 (null clears it). A 👎 may say what was off. Three 👎 in a row
-   * put the publisher on probation; one 👍 brings it back.
+   * 👍 or 👎 (null clears it). A 👎 may say what was off; it goes back to
+   * the publisher. Three 👎 in a row put the publisher on probation; one 👍
+   * brings it back. After a week on probation, Studio asks once in the feed
+   * whether to turn it off.
    */
   "feed.feedback": {
     input: z.object({ id, value: feedFeedback.nullable(), reason: feedDownReason.optional(), note: z.string().max(1000).optional() }),
@@ -309,7 +311,11 @@ export const feedPluginContract = defineRpcContract({
 
 /** What a plugin publisher's callback receives. */
 export const feedCallbackInput = z.object({
-  itemId: z.string(), key: z.string(), actionId: z.string(), edits: z.record(z.string(), z.unknown()),
+  itemId: z.string(), key: z.string(),
+  /** An action of the item; "feedback" for a 👎 (see `feedback`); "turned-off" when the user turned the plugin off. */
+  actionId: z.string(),
+  edits: z.record(z.string(), z.unknown()),
+  feedback: z.object({ value: z.literal("down"), reason: z.string().nullable(), note: z.string().nullable(), probation: z.boolean() }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 

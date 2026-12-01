@@ -8,10 +8,18 @@
 // publisher resolves the item when it has done the work.
 import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
+import type { FeedPublishSpec as Spec } from "./contract";
 import { validatePublish } from "./validate";
 
 export const FEED_TRIGGER_OWNER = "feed";
 export const FEED_ACTION_MARKER = "[bb feed action]";
+export const FEED_FEEDBACK_MARKER = "[bb feed feedback]";
+export const FEED_OFF_MARKER = "[bb feed off]";
+/** Studio's own items (the probation question) are published as this plugin; their actions run here. */
+export const FEED_SYSTEM: PublisherRef = { type: "plugin", id: "studio", title: "Studio" };
+/** How long a publisher stays on probation before Studio asks, once, whether to turn it off. */
+export const FEED_PROBATION_ASK_MS = 7 * 86_400_000;
+const REASONS: Record<string, string> = { kind: "don't propose this kind", draft: "wrong draft", time: "wrong time", often: "too often" };
 
 /** The part of Studio's trigger engine the feed uses. */
 export interface FeedTriggers {
@@ -62,6 +70,38 @@ export function actionMessage(item: FeedItem, actionId: string, edits: Record<st
   ].join("\n");
 }
 
+/** What a thread publisher hears when the user gives one of its items a 👎. The JSON line is for the agent. */
+export function feedbackMessage(item: FeedItem, reason: string | null, note: string | null, probation: boolean): string {
+  const why = [reason && reason !== "other" ? REASONS[reason] ?? reason : null, note].filter(Boolean).join(": ");
+  return [
+    `${FEED_FEEDBACK_MARKER} ${JSON.stringify({ itemId: item.id, key: item.key, kind: item.kind, value: "down", reason, note })}`,
+    `The user marked your feed item "${item.title}" not useful${why ? ` (${why})` : ""}. Publish fewer items like it, and change how you choose and prepare them. Don't reply to the user about it.`,
+    ...(probation ? ["You're on probation: your items are held at the bottom of the feed until the user acts on two in a row or gives one a 👍."] : []),
+  ].join("\n");
+}
+
+export function offMessage(): string {
+  return `${FEED_OFF_MARKER} The user turned off your feed items. feed_publish will refuse them; tell the user in chat only when they ask.`;
+}
+
+/** The decision item that asks whether to turn a publisher off after a week on probation. */
+export function probationQuestion(publisher: Omit<PublisherRef, "title">, title: string): Spec {
+  return {
+    key: `probation:${publisher.type}:${publisher.id}`,
+    kind: "decision",
+    title: `Turn off ${title}?`,
+    summary: `${title} has been on probation for a week: its feed items are held at the bottom.`,
+    reason: "On probation for a week",
+    payload: {
+      question: `Keep ${title}'s feed items, or turn them off?`,
+      options: [{ id: "keep", label: "Keep", detail: "Its items stay held until it earns its way back." }, { id: "off", label: "Turn off", detail: "Its open items go, and it can't publish again." }],
+      recommended: "keep",
+    },
+    primary: { id: "answer", label: "Answer" },
+    priority: "low",
+  };
+}
+
 export class FeedService {
   private readonly now: () => number;
 
@@ -92,6 +132,7 @@ export class FeedService {
   }
 
   private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null): PublishResult {
+    if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
     const spec = validatePublish(input, this.now());
     const result = this.deps.store.publish(botId, publisher, spec, { cap: FEED_PUBLISHER_CAP, callback });
     if (result.status !== "capped" && result.status !== "closed") {
@@ -170,6 +211,7 @@ export class FeedService {
     if (action.href) throw new FeedError(`${action.label} is a link; the app opens it.`);
     if (item.kind === "digest" && actionId === "undo" && typeof edits.entry !== "string") throw new FeedError("Undo needs edits.entry.");
     const merged = { ...item.edits, ...edits };
+    if (item.publisher.type === FEED_SYSTEM.type && item.publisher.id === FEED_SYSTEM.id) return this.actOnSystemItem(item, merged);
     if (Object.keys(edits).length) this.deps.store.mergeEdits(id, edits);
     if (item.state === "snoozed") { this.deps.store.setState(id, "new"); this.deps.triggers.remove(FEED_TRIGGER_OWNER, id); }
     const working = this.deps.store.startWorking(id, actionId)!;
@@ -189,6 +231,35 @@ export class FeedService {
       return this.resolve(id, false, note.slice(0, 1000))!;
     }
     return this.deps.store.get(id)!;
+  }
+
+  /** Tells a publisher something without blocking the user: a thread message, or the plugin's callback. */
+  private async tell(item: FeedItem, threadText: string, plugin: Omit<FeedCallbackInput, "itemId" | "key">): Promise<void> {
+    try {
+      if (item.publisher.type === "thread") await this.deps.sendToThread(item.publisher.id, threadText);
+      else {
+        const callback = this.deps.store.callback(item.id);
+        if (callback) await this.deps.callPlugin(item.publisher.id, callback, { itemId: item.id, key: item.key, ...plugin });
+      }
+    } catch (error) {
+      this.deps.warn?.(`feed: couldn't tell ${item.publisher.title}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Studio's own items: the probation question (Keep / Turn off). */
+  private async actOnSystemItem(item: FeedItem, edits: Record<string, unknown>): Promise<FeedItem> {
+    const match = /^probation:(thread|plugin):(.+)$/.exec(item.key);
+    if (!match) return this.resolve(item.id, true, null)!;
+    const publisher = { type: match[1] as "thread" | "plugin", id: match[2]! };
+    if (edits.choice !== "off") return this.resolve(item.id, true, "Kept")!;
+    this.deps.store.setOff(item.botId, publisher, true);
+    const open = this.deps.store.list(item.botId, ["new", "snoozed"]).filter((each) => each.publisher.type === publisher.type && each.publisher.id === publisher.id);
+    for (const each of open) { this.deps.store.setState(each.id, "dismissed"); this.deps.triggers.remove(FEED_TRIGGER_OWNER, each.id); }
+    const last = open[0] ?? null;
+    if (last) await this.tell(last, offMessage(), { actionId: "turned-off", edits: {} });
+    else if (publisher.type === "thread") await this.deps.sendToThread(publisher.id, offMessage()).catch(() => {});
+    this.deps.changed(item.botId, open.map((each) => each.id));
+    return this.resolve(item.id, true, "Turned off")!;
   }
 
   edit(id: string, edits: Record<string, unknown>): FeedItem {
@@ -230,13 +301,20 @@ export class FeedService {
     return next;
   }
 
-  feedback(id: string, value: "up" | "down" | null, reason?: string, note?: string): { item: FeedItem; probation: boolean } {
+  /** 👍 or 👎. A new 👎 goes back to the publisher with its reason, so it learns. */
+  async feedback(id: string, value: "up" | "down" | null, reason?: string, note?: string): Promise<{ item: FeedItem; probation: boolean }> {
     const item = this.open(id);
     const next = this.deps.store.setFeedback(id, value, value === "down" ? reason ?? null : null, value === "down" ? note ?? null : null)!;
-    const probation = value && value !== item.feedback
+    const changed = !!value && value !== item.feedback;
+    const probation = changed
       ? this.deps.store.signal(item.botId, item.publisher, value)
       : this.deps.store.onProbation(item.botId, item.publisher);
     this.deps.changed(item.botId, [id]);
+    if (changed && value === "down") {
+      await this.tell(item, feedbackMessage(item, reason ?? null, note ?? null, probation), {
+        actionId: "feedback", edits: {}, feedback: { value: "down", reason: reason ?? null, note: note ?? null, probation },
+      });
+    }
     return { item: next, probation };
   }
 
@@ -287,6 +365,21 @@ export class FeedService {
   sweep(): void {
     this.wake();
     this.announce(this.deps.store.expire());
+    this.askAboutProbation();
+  }
+
+  /** After a week on probation, one decision item asks whether to turn the publisher off. Asked once. */
+  askAboutProbation(): FeedItem[] {
+    const asked: FeedItem[] = [];
+    for (const due of this.deps.store.probationDue(this.now() - FEED_PROBATION_ASK_MS)) {
+      if (due.publisher.type === FEED_SYSTEM.type && due.publisher.id === FEED_SYSTEM.id) continue;
+      const title = this.deps.store.publisherTitle(due.botId, due.publisher) ?? due.publisher.id;
+      const result = this.deps.store.publish(due.botId, FEED_SYSTEM, validatePublish(probationQuestion(due.publisher, title), this.now()), { cap: Number.MAX_SAFE_INTEGER });
+      this.deps.store.markAsked(due.botId, due.publisher);
+      if (result.status !== "capped") asked.push(result.item);
+    }
+    this.announce(asked);
+    return asked;
   }
 
   private announce(items: FeedItem[]) {

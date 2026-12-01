@@ -1340,4 +1340,8 @@ export const MIGRATIONS: string[] = [
        probation_since INTEGER,
        PRIMARY KEY (bot_id, publisher_type, publisher_id)
      );`,
+  // Feed probation (src/feed/store.ts): asked_at, when Studio asked once whether to turn the publisher off;
+  // off_at, when the user turned it off (its publishes are refused).
+  `ALTER TABLE feed_publishers ADD COLUMN asked_at INTEGER;
+   ALTER TABLE feed_publishers ADD COLUMN off_at INTEGER;`,
 ];

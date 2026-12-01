@@ -92,7 +92,7 @@ export function setupFeed(deps: {
     "feed.done": ({ id }) => guard(() => ({ item: service.done(id) })),
     "feed.dismiss": ({ id }) => guard(() => ({ item: service.dismiss(id) })),
     "feed.reopen": ({ id }) => guard(() => ({ item: service.reopen(id) })),
-    "feed.feedback": ({ id, value, reason, note }) => guard(() => service.feedback(id, value, reason, note)),
+    "feed.feedback": async ({ id, value, reason, note }) => { try { return await service.feedback(id, value, reason, note); } catch (error) { return refuse(error); } },
     "feed.publish": async ({ item, botId, callback }, context) => {
       try {
         const result = await service.publishFromPlugin(pluginCaller(context), item, callback, botId);

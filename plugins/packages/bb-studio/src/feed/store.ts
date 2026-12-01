@@ -201,6 +201,35 @@ export class FeedStore {
     return row?.probation_since != null;
   }
 
+  /** Publishers on probation since `before` that Studio hasn't asked about and the user hasn't turned off. */
+  probationDue(before: number): { botId: string; publisher: Omit<PublisherRef, "title">; since: number }[] {
+    return (this.db.prepare("SELECT bot_id, publisher_type, publisher_id, probation_since FROM feed_publishers WHERE probation_since IS NOT NULL AND probation_since <= ? AND asked_at IS NULL AND off_at IS NULL")
+      .all(before) as { bot_id: string; publisher_type: "thread" | "plugin"; publisher_id: string; probation_since: number }[])
+      .map((row) => ({ botId: row.bot_id, publisher: { type: row.publisher_type, id: row.publisher_id }, since: row.probation_since }));
+  }
+
+  markAsked(botId: string, publisher: Omit<PublisherRef, "title">): void {
+    this.publisherRow(botId, publisher);
+    this.db.prepare("UPDATE feed_publishers SET asked_at = ? WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?").run(this.now(), botId, publisher.type, publisher.id);
+  }
+
+  /** Turns a publisher off in a Bot's feed (its publishes are refused), or back on. */
+  setOff(botId: string, publisher: Omit<PublisherRef, "title">, off: boolean): void {
+    this.publisherRow(botId, publisher);
+    this.db.prepare("UPDATE feed_publishers SET off_at = ? WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?").run(off ? this.now() : null, botId, publisher.type, publisher.id);
+  }
+
+  isOff(botId: string, publisher: Omit<PublisherRef, "title">): boolean {
+    const row = this.db.prepare("SELECT off_at FROM feed_publishers WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ?").get(botId, publisher.type, publisher.id) as { off_at: number | null } | undefined;
+    return row?.off_at != null;
+  }
+
+  /** The name a publisher's latest item carries. */
+  publisherTitle(botId: string, publisher: Omit<PublisherRef, "title">): string | null {
+    return (this.db.prepare("SELECT publisher_title FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? ORDER BY updated_at DESC LIMIT 1")
+      .get(botId, publisher.type, publisher.id) as { publisher_title: string } | undefined)?.publisher_title ?? null;
+  }
+
   /**
    * Records a signal about a publisher and answers whether it is on
    * probation after it. 👎 counts toward probation (FEED_PROBATION_DOWNS in

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import { FEED_PUBLISHER_CAP, feedRpcContract, type FeedCallbackInput, type FeedPublishSpec } from "./contract";
-import { FEED_ACTION_MARKER, FEED_TRIGGER_OWNER, FeedError, FeedService } from "./service";
+import { FEED_ACTION_MARKER, FEED_FEEDBACK_MARKER, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FeedError, FeedService } from "./service";
 import { FeedStore } from "./store";
 import { FeedValidationError, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
@@ -231,15 +231,15 @@ describe("FeedService", () => {
     const ids: string[] = [];
     for (let n = 0; n < 4; n++) ids.push(((await env.feed.publishFromThread("thr_a", email({ key: `k${n}` }))) as { item: { id: string } }).item.id);
     await env.feed.publishFromThread("thr_b", email({ key: "other" }));
-    expect(env.feed.feedback(ids[0]!, "down", "kind").probation).toBe(false);
-    expect(env.feed.feedback(ids[1]!, "down").probation).toBe(false);
-    expect(env.feed.feedback(ids[2]!, "down").probation).toBe(true);
+    expect((await env.feed.feedback(ids[0]!, "down", "kind")).probation).toBe(false);
+    expect((await env.feed.feedback(ids[1]!, "down")).probation).toBe(false);
+    expect((await env.feed.feedback(ids[2]!, "down")).probation).toBe(true);
     const held = env.feed.overview();
     expect(held.items.map((item) => item.key)).toEqual(["other"]);
     expect(held.held).toHaveLength(1);
     expect(held.held[0]!.publisher.id).toBe("thr_a");
     expect(held.held[0]!.items).toHaveLength(4);
-    expect(env.feed.feedback(ids[3]!, "up").probation).toBe(false);
+    expect((await env.feed.feedback(ids[3]!, "up")).probation).toBe(false);
     expect(env.feed.overview().held).toHaveLength(0);
   });
 
@@ -261,7 +261,7 @@ describe("FeedService", () => {
     env.feed.feedback(ids[0]!, "down");
     env.feed.feedback(ids[1]!, "down");
     await env.feed.act(ids[2]!, "send");
-    expect(env.feed.feedback(ids[3]!, "down").probation).toBe(false);
+    expect((await env.feed.feedback(ids[3]!, "down")).probation).toBe(false);
   });
 
   it("orders high priority first, then newest", async () => {
@@ -304,5 +304,89 @@ describe("feed tools in sessions", () => {
       expect(scope.loaded, kind).toEqual(expect.arrayContaining(["feed_publish", "feed_update", "feed_resolve"]));
     }
     expect(scopeTools({ kind: "classifier", full, providerId: "codex", lean: false, deferSupported: true }).loaded).toEqual([]);
+  });
+});
+
+describe("👎 goes back to the publisher", () => {
+  it("tells the thread once, with the reason and probation", async () => {
+    const env = setup();
+    const ids: string[] = [];
+    for (let n = 0; n < 4; n++) ids.push(((await env.feed.publishFromThread("thr_a", email({ key: `k${n}` }))) as { item: { id: string } }).item.id);
+    await env.feed.feedback(ids[0]!, "down", "draft", "Too formal");
+    expect(env.sent).toHaveLength(1);
+    const [line, text] = env.sent[0]!.text.split("\n");
+    expect(env.sent[0]!.threadId).toBe("thr_a");
+    expect(line!.startsWith(FEED_FEEDBACK_MARKER)).toBe(true);
+    expect(JSON.parse(line!.slice(FEED_FEEDBACK_MARKER.length))).toMatchObject({ itemId: ids[0], value: "down", reason: "draft", note: "Too formal" });
+    expect(text).toContain("wrong draft: Too formal");
+    // The same 👎 again, a 👍, or clearing it sends nothing.
+    await env.feed.feedback(ids[0]!, "down", "draft");
+    await env.feed.feedback(ids[1]!, "up");
+    await env.feed.feedback(ids[1]!, null);
+    expect(env.sent).toHaveLength(1);
+    // The 👍 broke the streak: three more 👎 put it on probation, and the third message says so.
+    await env.feed.feedback(ids[1]!, "down");
+    await env.feed.feedback(ids[2]!, "down", "often");
+    expect(env.sent.at(-1)!.text).not.toContain("You're on probation");
+    await env.feed.feedback(ids[3]!, "down");
+    expect(env.sent.at(-1)!.text).toContain("You're on probation");
+  });
+
+  it("calls a plugin publisher's callback with the feedback", async () => {
+    const env = setup();
+    const custom = email({ key: "delivery:1", kind: "custom", primary: { id: "redirect", label: "Leave with a neighbor" }, secondary: [], payload: { card: { type: "html", html: "<p>Thu</p>" } } });
+    const { item } = await env.feed.publishFromPlugin("deliveries", custom, "deliveries.feed.act") as { item: { id: string } };
+    await env.feed.feedback(item.id, "down", "time");
+    expect(env.calls).toEqual([{ pluginId: "deliveries", method: "deliveries.feed.act", input: { itemId: item.id, key: "delivery:1", actionId: "feedback", edits: {}, feedback: { value: "down", reason: "time", note: null, probation: false } } }]);
+  });
+
+  it("keeps the 👎 when the publisher can't be told", async () => {
+    const env = setup();
+    const { item } = await env.feed.publishFromThread("thr_a", email()) as { item: { id: string } };
+    env.failSend(new Error("thread archived"));
+    expect((await env.feed.feedback(item.id, "down")).item.feedback).toBe("down");
+  });
+});
+
+describe("after a week on probation", () => {
+  const DAY = 86_400_000;
+  async function onProbation() {
+    const env = setup();
+    const ids: string[] = [];
+    for (let n = 0; n < 4; n++) ids.push(((await env.feed.publishFromThread("thr_a", email({ key: `k${n}` }))) as { item: { id: string } }).item.id);
+    for (const id of ids.slice(0, 3)) await env.feed.feedback(id, "down");
+    return { env, ids };
+  }
+  const question = (env: ReturnType<typeof setup>) => env.feed.overview().items.find((item) => item.publisher.id === FEED_SYSTEM.id);
+
+  it("asks once, with Keep and Turn off", async () => {
+    const { env } = await onProbation();
+    env.clock.now += 6 * DAY;
+    env.feed.sweep();
+    expect(question(env)).toBeUndefined();
+    env.clock.now += DAY;
+    env.feed.sweep();
+    const asked = question(env)!;
+    expect(asked).toMatchObject({ kind: "decision", key: "probation:thread:thr_a", title: "Turn off Inbox sweep?" });
+    expect((asked.payload as { options: { id: string }[] }).options.map((option) => option.id)).toEqual(["keep", "off"]);
+    await env.feed.act(asked.id, "answer", { choice: "keep" });
+    expect(env.store.get(asked.id)?.state).toBe("done");
+    env.clock.now += 30 * DAY;
+    env.feed.sweep();
+    expect(question(env)).toBeUndefined();
+    expect(env.store.isOff("bot_main", { type: "thread", id: "thr_a" })).toBe(false);
+  });
+
+  it("Turn off dismisses its items, tells it, and refuses its publishes", async () => {
+    const { env, ids } = await onProbation();
+    env.clock.now += 8 * DAY;
+    env.feed.sweep();
+    const sentBefore = env.sent.length;
+    await env.feed.act(question(env)!.id, "answer", { choice: "off" });
+    expect(env.store.get(ids[3]!)?.state).toBe("dismissed");
+    expect(env.feed.overview().held).toHaveLength(0);
+    expect(env.sent.slice(sentBefore).map((message) => message.text)).toEqual([expect.stringContaining(FEED_OFF_MARKER)]);
+    await expect(env.feed.publishFromThread("thr_a", email({ key: "new" }))).rejects.toThrow(/turned off/);
+    expect((await env.feed.publishFromThread("thr_b", email({ key: "new" }))).status).toBe("created");
   });
 });
