@@ -23,12 +23,12 @@ const failure = (error: unknown) => {
 export function registerFeedTools(bb: Pick<BbPluginApi, "agents">, feed: () => FeedService) {
   bb.agents.registerTool({
     name: "feed_publish",
-    description: `Put a prepared item in the user's feed (Home), or update yours with the same key. Only items the user can act on in one tap: a typed payload with the work done (a draft, an answer, a change) and a primary action you will perform when they tap it. You get "${FEED_ACTION_MARKER}" in this thread then; do it and call feed_resolve. Payload shape per kind, examples and rules: studio skill, "Publishing to the feed". At most ${FEED_PUBLISHER_CAP} open items per thread. Don't repeat feed items in chat.`,
+    description: `Put a prepared item in the user's feed (Home), or update yours with the same key. Only items the user can act on in one tap: a typed payload with the work done (a draft, an answer, a change) and a primary action you will perform when they tap it. You get "${FEED_ACTION_MARKER}" in this thread then (a runner or scheduled automation: in its current run); do it and call feed_resolve. Payload shape per kind, examples and rules: studio skill, "Publishing to the feed". At most ${FEED_PUBLISHER_CAP} open items per thread. Don't repeat feed items in chat.`,
     parameters: feedPublishSpec.extend({ payload: z.record(z.string(), z.unknown()).describe("The kind's payload (see the studio skill)") }),
     execute: async (input, ctx) => {
       try {
         const result = await feed().publishFromThread(ctx.threadId, input);
-        if (result.status === "capped") return `Not published: you have ${result.open} open items in the feed (the limit is ${FEED_PUBLISHER_CAP}). Resolve or update one first.\n${feed().store.openOf({ type: "thread", id: ctx.threadId }).map(line).join("\n")}`;
+        if (result.status === "capped") return `Not published: you have ${result.open} open items in the feed (the limit is ${FEED_PUBLISHER_CAP}). Resolve or update one first.\n${(await feed().openOfThread(ctx.threadId)).map(line).join("\n")}`;
         if (result.status === "closed") return `Not published: the user already closed ${result.item.id} (${result.item.state}). Use a new key for a new occurrence.`;
         return `${result.status === "created" ? "Published" : result.status === "reopened" ? "Published again" : "Updated"}: ${line(result.item)}`;
       } catch (error) { return failure(error); }
@@ -63,7 +63,7 @@ export function registerFeedTools(bb: Pick<BbPluginApi, "agents">, feed: () => F
       if (!id && !key) return "Give id or key.";
       if (!ok && !note?.trim()) return "Say what went wrong in note.";
       try {
-        const item = feed().resolveFromThread(ctx.threadId, { id, key }, ok, note?.trim() || null);
+        const item = await feed().resolveFromThread(ctx.threadId, { id, key }, ok, note?.trim() || null);
         return ok ? `Resolved ${item.id}.` : `Marked ${item.id} failed; it stays in the feed with your note.`;
       } catch (error) { return failure(error); }
     },

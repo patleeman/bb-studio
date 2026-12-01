@@ -1349,4 +1349,35 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX feed_items_snooze ON feed_items (state, snooze_until);
    CREATE INDEX feed_items_expiry ON feed_items (state, expires_at);
    CREATE INDEX feed_items_working ON feed_items (working_at) WHERE working_action IS NOT NULL;`,
+  // Feed routing and close callbacks (src/feed/store.ts), after the shipped feed (src/feed/migration.test.ts
+  // upgrades a database built by the shipped migrations; existing items get thread_id NULL, notify_close 0): thread_id, the thread that last published the item
+  // (a runner's or automation's run thread; a thread publisher's own id); notify_close, the publisher asked to
+  // hear when the user closes it without acting. feed_route_threads: threads known to run for a scheduled
+  // publisher (a verified automation run, or a thread Studio started for it), with their Bot; spawned = 1 for
+  // Studio's own. feed_automations: an automation's project, from a verified run. feed_pending: signals for a
+  // scheduled publisher with no live thread (a close, a 👎), delivered with its next action or run.
+  `ALTER TABLE feed_items ADD COLUMN thread_id TEXT;
+   ALTER TABLE feed_items ADD COLUMN notify_close INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE IF NOT EXISTS feed_route_threads (
+       thread_id TEXT PRIMARY KEY,
+       publisher_type TEXT NOT NULL,
+       publisher_id TEXT NOT NULL,
+       bot_id TEXT,
+       spawned INTEGER NOT NULL DEFAULT 0,
+       created_at INTEGER NOT NULL
+     );
+   CREATE INDEX IF NOT EXISTS feed_route_threads_publisher ON feed_route_threads (publisher_type, publisher_id, created_at);
+   CREATE TABLE IF NOT EXISTS feed_automations (
+       automation_id TEXT PRIMARY KEY,
+       project_id TEXT NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE TABLE IF NOT EXISTS feed_pending (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       publisher_type TEXT NOT NULL,
+       publisher_id TEXT NOT NULL,
+       text TEXT NOT NULL,
+       created_at INTEGER NOT NULL
+     );
+   CREATE INDEX IF NOT EXISTS feed_pending_publisher ON feed_pending (publisher_type, publisher_id, id);`,
 ];

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
-import { FEED_PUBLISHER_CAP, feedRpcContract, type FeedCallbackInput, type FeedPublishSpec } from "./contract";
-import { FEED_ACTION_MARKER, FEED_FEEDBACK_MARKER, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedService } from "./service";
+import { FEED_PUBLISHER_CAP, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
+import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, FEED_FEEDBACK_MARKER, FEED_GONE_NOTE, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedPublisherGone, FeedService, type FeedDeps } from "./service";
 import { FeedStore } from "./store";
 import { FeedValidationError, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
@@ -29,7 +29,7 @@ const email = (overrides: Partial<FeedPublishSpec> = {}): FeedPublishSpec => ({
   ...overrides,
 });
 
-function setup() {
+function setup(extra: Partial<FeedDeps> = {}) {
   const db = migratedSqlDb();
   const clock = { now: T0 };
   const now = () => clock.now;
@@ -50,6 +50,7 @@ function setup() {
     callPlugin: async (pluginId, method, input) => { calls.push({ pluginId, method, input }); },
     changed: (botId, itemIds) => changes.push({ botId, itemIds }),
     startOfDay: () => T0 - 15 * HOUR,
+    ...extra,
   });
   return { db, clock, engine, store, feed, sent, calls, changes, failSend: (error: Error | null) => { failSend = error; } };
 }
@@ -154,7 +155,7 @@ describe("FeedService", () => {
     expect(JSON.parse(marker!.slice(FEED_ACTION_MARKER.length))).toEqual({ itemId: item.id, key: "mail:1", kind: "email", actionId: "send" });
     expect(rest.join("\n")).toMatch(/feed_resolve/);
     expect(editsBlock(env.sent[0]!.text)).toEqual({ "draft.body": "Thursday works.", "draft.subject": "Re: Venue" });
-    const resolved = env.feed.resolveFromThread("thr_a", { id: item.id }, true, null);
+    const resolved = await env.feed.resolveFromThread("thr_a", { id: item.id }, true, null);
     expect(resolved.state).toBe("done");
     expect(resolved.working).toBeNull();
     expect(env.feed.overview().doneToday).toBe(1);
@@ -162,13 +163,13 @@ describe("FeedService", () => {
 
   it("only lets a thread resolve its own items", async () => {
     const { item } = await env.feed.publishFromThread("thr_a", email()) as { item: { id: string } };
-    expect(() => env.feed.resolveFromThread("thr_b", { id: item.id }, true, null)).toThrow(FeedError);
+    await expect(env.feed.resolveFromThread("thr_b", { id: item.id }, true, null)).rejects.toThrow(FeedError);
   });
 
   it("keeps a failed action open with the reason", async () => {
     const { item } = await env.feed.publishFromThread("thr_a", email()) as { item: { id: string } };
     await env.feed.act(item.id, "send");
-    const failed = env.feed.resolveFromThread("thr_a", { key: "mail:1" }, false, "Mail refused the address");
+    const failed = await env.feed.resolveFromThread("thr_a", { key: "mail:1" }, false, "Mail refused the address");
     expect(failed.state).toBe("new");
     expect(failed.outcome).toMatchObject({ ok: false, note: "Mail refused the address" });
   });
@@ -485,7 +486,7 @@ describe("review fixes", () => {
     const { item } = await env.feed.publishFromThread("thr_a", email()) as { item: { id: string } };
     env.feed.edit(item.id, { "draft.body": "my words" });
     await env.feed.act(item.id, "send");
-    env.feed.resolveFromThread("thr_a", { id: item.id }, false, "bounced");
+    await env.feed.resolveFromThread("thr_a", { id: item.id }, false, "bounced");
     const updated = await env.feed.updateFromThread("thr_a", { id: item.id }, { payload: { ...email().payload, draft: { body: "new draft" } } });
     expect(updated.edits).toEqual({});
     expect(updated.outcome).toBeNull();
@@ -552,7 +553,7 @@ describe("re-review fixes", () => {
   it("a failed resolve never reopens a closed item", async () => {
     const { env, id } = await working();
     env.db.prepare("UPDATE feed_items SET state = 'dismissed' WHERE id = ?").run(id);
-    const resolved = env.feed.resolveFromThread("thr_a", { id }, false, "late failure");
+    const resolved = await env.feed.resolveFromThread("thr_a", { id }, false, "late failure");
     expect(resolved.state).toBe("dismissed");
     expect(resolved.outcome?.note).toBe("late failure");
   });
@@ -581,6 +582,200 @@ describe("re-review fixes", () => {
       expect((await env.feed.feedback(asked.item.id, "down")).probation).toBe(false);
     }
     expect(store.onProbation("bot_main", FEED_SYSTEM)).toBe(false);
+    expect(env.sent).toHaveLength(0);
+  });
+});
+
+/**
+ * A runner "run_comms" whose run threads come and go (thr_run1, then
+ * thr_run2), an archivable ordinary thread, and a plugin publisher.
+ */
+function scheduledSetup() {
+  const archived = new Set<string>();
+  const runThreads = new Map<string, string>([["thr_run1", "run_comms"], ["thr_run2", "run_comms"]]);
+  const runner = { live: "thr_run1" as string | null, exists: true, started: [] as string[] };
+  const env = setup({
+    scheduledPublisher: async (threadId) => runThreads.has(threadId) ? { type: "runner", id: runThreads.get(threadId)!, title: "Comms" } : null,
+    liveThread: async (publisher, { create }) => {
+      if (publisher.type !== "runner" || !runner.exists) throw new FeedPublisherGone();
+      if (runner.live && !archived.has(runner.live)) return { threadId: runner.live, delivered: false };
+      // No live thread: only the user's action starts one, as the runner's rescue does.
+      if (!create) return null;
+      const started = `thr_started${runner.started.length + 1}`;
+      runner.started.push(started);
+      runThreads.set(started, "run_comms");
+      runner.live = started;
+      return { threadId: started, delivered: false };
+    },
+    threadGone: async (threadId) => archived.has(threadId),
+  });
+  /** Publishes from a thread; the item it made or updated. */
+  const publish = async (threadId: string, spec: FeedPublishSpec) => {
+    const result = await env.feed.publishFromThread(threadId, spec);
+    if (result.status === "capped") throw new Error("capped");
+    return result;
+  };
+  return { ...env, archived, runThreads, runner, publish };
+}
+
+describe("routing for scheduled publishers", () => {
+  it("a runner's item from an archived run reaches the runner's current thread, with its key and payload", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_run1", email());
+    expect(item.publisher).toEqual({ type: "runner", id: "run_comms", title: "Comms" });
+    // The next run starts a new thread and the old one is archived.
+    env.archived.add("thr_run1");
+    env.runner.live = "thr_run2";
+    const acted = await env.feed.act(item.id, "send", { "draft.body": "Thursday works." });
+    expect(acted.working).toMatchObject({ actionId: "send" });
+    expect(env.sent).toHaveLength(1);
+    expect(env.sent[0]!.threadId).toBe("thr_run2");
+    const text = env.sent[0]!.text;
+    expect(JSON.parse(text.split("\n")[0]!.slice(FEED_ACTION_MARKER.length))).toEqual({ itemId: item.id, key: "mail:1", kind: "email", actionId: "send" });
+    expect(text).toMatch(/an earlier run of yours/);
+    const block = /```json feed-item\n([\s\S]*?)\n```/.exec(text);
+    expect(JSON.parse(block![1]!)).toMatchObject({ key: "mail:1", kind: "email", payload: { subject: "Venue for Thursday" } });
+    // The new run resolves it as the runner.
+    expect((await env.feed.resolveFromThread("thr_run2", { id: item.id }, true, null)).state).toBe("done");
+  });
+
+  it("a runner's runs share one publisher: the same key updates, and another thread can't resolve it", async () => {
+    const env = scheduledSetup();
+    const first = await env.publish("thr_run1", email());
+    const again = await env.publish("thr_run2", email({ title: "Reply to Dana (new reply)" }));
+    expect(again.status).toBe("updated");
+    expect(again.item.id).toBe(first.item.id);
+    await expect(env.feed.resolveFromThread("thr_other", { id: first.item.id }, true, null)).rejects.toThrow(FeedError);
+  });
+
+  it("a runner with no live thread gets one started, which then resolves the item", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_run1", email());
+    env.archived.add("thr_run1");
+    await env.feed.act(item.id, "send");
+    expect(env.runner.started).toEqual(["thr_started1"]);
+    expect(env.sent[0]!.threadId).toBe("thr_started1");
+    // That thread isn't one the runner knows yet; the feed recorded it as the runner's.
+    expect((await env.feed.resolveFromThread("thr_started1", { id: item.id }, true, null)).state).toBe("done");
+  });
+
+  it("a run thread still resolves and updates what it published as a thread before runners had their own identity", async () => {
+    const env = scheduledSetup();
+    const legacy = env.store.publish("bot_main", { type: "thread", id: "thr_run1", title: "Comms" }, validatePublish(email(), T0), { cap: 5 });
+    if (legacy.status === "capped") throw new Error("capped");
+    const updated = await env.feed.updateFromThread("thr_run1", { key: "mail:1" }, { title: "Reply to Dana (moved)" });
+    expect(updated).toMatchObject({ id: legacy.item.id, publisher: { type: "thread", id: "thr_run1" } });
+    expect((await env.feed.resolveFromThread("thr_run1", { id: legacy.item.id }, true, null)).state).toBe("done");
+  });
+
+  it("an ordinary thread's items still go to that thread", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email());
+    expect(item.publisher.type).toBe("thread");
+    await env.feed.act(item.id, "send");
+    expect(env.sent[0]!.threadId).toBe("thr_a");
+    expect(env.sent[0]!.text).not.toMatch(/feed-item/);
+  });
+
+  it("an archived ordinary thread isn't woken: Publisher is gone, and Done works", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email());
+    env.archived.add("thr_a");
+    const acted = await env.feed.act(item.id, "send");
+    expect(env.sent).toHaveLength(0);
+    expect(acted.working).toBeNull();
+    expect(acted.state).toBe("new");
+    expect(acted.outcome).toMatchObject({ ok: false, note: FEED_GONE_NOTE, gone: true });
+    expect(env.feed.done(item.id).state).toBe("done");
+    expect(env.sent).toHaveLength(0);
+  });
+
+  it("a deleted runner is gone too", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_run1", email());
+    env.runner.exists = false;
+    expect((await env.feed.act(item.id, "send")).outcome).toMatchObject({ gone: true });
+    expect(env.sent).toHaveLength(0);
+  });
+
+  it("feedback to a runner reaches its live thread; to an archived thread it isn't sent", async () => {
+    const env = scheduledSetup();
+    const runnerItem = (await env.publish("thr_run1", email())).item;
+    const threadItem = (await env.publish("thr_a", email())).item;
+    env.archived.add("thr_run1");
+    env.archived.add("thr_a");
+    env.runner.live = "thr_run2";
+    await env.feed.feedback(runnerItem.id, "down", "draft");
+    await env.feed.feedback(threadItem.id, "down", "draft");
+    expect(env.sent.map((each) => each.threadId)).toEqual(["thr_run2"]);
+  });
+});
+
+describe("the close callback (notifyOnClose)", () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const closedLine = (text: string) => JSON.parse(text.split("\n")[0]!.slice(FEED_CLOSED_MARKER.length));
+
+  it("tells the thread when the user taps Done (its label), and it isn't an action", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
+    const done = env.feed.done(item.id);
+    expect(done.state).toBe("done");
+    expect(done.working).toBeNull();
+    await flush();
+    expect(env.sent).toHaveLength(1);
+    expect(env.sent[0]!.threadId).toBe("thr_a");
+    expect(env.sent[0]!.text.startsWith(FEED_CLOSED_MARKER)).toBe(true);
+    expect(closedLine(env.sent[0]!.text)).toEqual({ itemId: item.id, key: "mail:1", kind: "email", how: "done", label: "Archive" });
+    expect(env.sent[0]!.text).toMatch(/don't call feed_resolve/);
+    expect(env.store.get(item.id)!.working).toBeNull();
+  });
+
+  it("tells on Dismiss and on expiry, once, and never without notifyOnClose", async () => {
+    const env = scheduledSetup();
+    const dismissed = (await env.publish("thr_a", email({ key: "a", notifyOnClose: true }))).item;
+    const expiring = (await env.publish("thr_a", email({ key: "b", notifyOnClose: true, expiresAt: T0 + HOUR }))).item;
+    const quiet = (await env.publish("thr_a", email({ key: "c" }))).item;
+    env.feed.dismiss(dismissed.id);
+    env.feed.dismiss(dismissed.id);
+    env.feed.done(quiet.id);
+    env.clock.now = T0 + 2 * HOUR;
+    env.feed.sweep();
+    await flush();
+    expect(env.sent.map((each) => closedLine(each.text))).toEqual([
+      { itemId: dismissed.id, key: "a", kind: "email", how: "dismissed" },
+      { itemId: expiring.id, key: "b", kind: "email", how: "expired" },
+    ]);
+  });
+
+  it("keeps notifyOnClose across feed_update", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
+    await env.feed.updateFromThread("thr_a", { id: item.id }, { title: "Reply to Dana (moved)" });
+    env.feed.done(item.id);
+    await flush();
+    expect(env.sent).toHaveLength(1);
+  });
+
+  it("goes to a runner's live thread with the item, and to a plugin's callback", async () => {
+    const env = scheduledSetup();
+    const runnerItem = (await env.publish("thr_run1", email({ notifyOnClose: true }))).item;
+    env.archived.add("thr_run1");
+    env.runner.live = "thr_run2";
+    env.feed.done(runnerItem.id);
+    const pluginItem = (await env.feed.publishFromPlugin("deliveries", email({ key: "p", notifyOnClose: true }), "deliveries.act") as { item: FeedItem }).item;
+    env.feed.done(pluginItem.id);
+    await flush();
+    expect(env.sent[0]!.threadId).toBe("thr_run2");
+    expect(env.sent[0]!.text).toMatch(/```json feed-item/);
+    expect(env.calls).toEqual([{ pluginId: "deliveries", method: "deliveries.act", input: { itemId: pluginItem.id, key: "p", actionId: "closed", edits: {}, closed: { kind: "email", how: "done" } } }]);
+  });
+
+  it("doesn't wake an archived thread to tell it", async () => {
+    const env = scheduledSetup();
+    const { item } = await env.publish("thr_a", email({ notifyOnClose: true }));
+    env.archived.add("thr_a");
+    env.feed.done(item.id);
+    await flush();
     expect(env.sent).toHaveLength(0);
   });
 });
