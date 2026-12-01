@@ -167,6 +167,7 @@ export function registerBringOverRoutes(
   }
 
   app.get("/fork/bring-over", async (context) => {
+    requireUi(context, "list");
     const sourceDataDir = await bringOverSource(dataDir(), process.env);
     if (sourceDataDir === null) return context.json({ available: false });
     if (context.req.query("summary") !== undefined) {
@@ -210,6 +211,7 @@ export function registerBringOverRoutes(
   });
 
   app.get("/fork/bring-over/projects/:projectId/threads", async (context) => {
+    requireUi(context, "projects/threads");
     const snap = await snapshot();
     const db = openSnapshot(snap);
     try {
@@ -314,9 +316,10 @@ export function registerBringOverRoutes(
     return context.json(job, 202);
   });
 
-  app.get("/fork/bring-over/jobs/current", (context) =>
-    context.json({ job: currentBringOverJob(dataDir()) }),
-  );
+  app.get("/fork/bring-over/jobs/current", (context) => {
+    requireUi(context, "jobs/current");
+    return context.json({ job: currentBringOverJob(dataDir()) });
+  });
 
   app.post("/fork/bring-over/jobs/current/cancel", (context) => {
     requireUi(context, "cancel");
@@ -332,6 +335,7 @@ export function registerBringOverRoutes(
   };
 
   app.get("/fork/bring-over/studio-data", async (context) => {
+    requireUi(context, "studio-data/status");
     const sourceDataDir = await bringOverSource(dataDir(), process.env);
     return context.json(
       sourceDataDir === null
