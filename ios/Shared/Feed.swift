@@ -19,6 +19,27 @@ extension Studio.FeedItem {
         return nil
     }
 
+    /// What the card shows chosen before the user touches it, so it is what the
+    /// primary action sends: a decision's recommended option. Saved and typed
+    /// edits go on top (the plugin's `defaultEdits`).
+    public var defaultEdits: [String: StudioJSONValue] {
+        guard kind == .decision, let recommended = payload?["recommended"]?.stringValue, !recommended.isEmpty else { return [:] }
+        return ["choice": .string(recommended)]
+    }
+
+    /// Why the primary action can't go yet with these edits (defaults included),
+    /// or nil: a decision needs a choice, and "Something else" its words (the plugin's `primaryBlocked`).
+    public func primaryBlocked(_ edits: [String: JSONValue]) -> String? {
+        guard kind == .decision else { return nil }
+        guard case .string(let choice)? = edits["choice"], !choice.isEmpty else { return "Pick an option first." }
+        if choice == "other" {
+            guard case .string(let note)? = edits["note"], !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return "Write your answer first."
+            }
+        }
+        return nil
+    }
+
     /// Decodes a JSON value as a generated type (whole-number doubles as Ints).
     public static func decode<T: Decodable>(_ type: T.Type, from value: StudioJSONValue) -> T? {
         guard let data = try? JSONEncoder().encode(value) else { return nil }

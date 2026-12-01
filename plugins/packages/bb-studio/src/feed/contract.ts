@@ -185,7 +185,7 @@ export type FeedState = z.infer<typeof feedState>;
 export const feedFeedback = z.enum(["up", "down"]);
 export const feedDownReason = z.enum(["kind", "draft", "time", "often", "other"]);
 
-/** What the publisher said when it resolved the item. `gone`: the publisher's thread was archived or deleted, so only Done is left. */
+/** What the publisher said when it resolved the item. `gone`: the action found the publisher's thread archived or deleted; Try again checks again (the thread may be back). */
 const feedOutcome = z.object({ ok: z.boolean(), note: z.string().max(1000).nullable(), at: ms, gone: z.boolean().optional() });
 
 /** One feed item as clients see it. */
@@ -331,12 +331,14 @@ export const feedCallbackInput = z.object({
   /**
    * An action of the item; "feedback" for a 👎 (see `feedback`); "turned-off"
    * when the user turned the plugin off; "closed" when an item published with
-   * notifyOnClose was closed without acting (see `closed`).
+   * notifyOnClose was closed without acting (see `closed`); "reopened" when
+   * the user undid that Done or Dismiss (see `reopened`).
    */
   actionId: z.string(),
   edits: z.record(z.string(), z.unknown()),
   feedback: z.object({ value: z.literal("down"), reason: z.string().nullable(), note: z.string().nullable(), probation: z.boolean() }).optional(),
   closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
+  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 

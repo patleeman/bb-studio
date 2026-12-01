@@ -170,6 +170,38 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertFalse(any("feedOption-area").isSelected)
     }
 
+    /// The suggested option shows chosen untouched, so Answer sends it (the demo,
+    /// like a publisher, refuses an answer with no choice).
+    func testAnsweringUntouchedSendsTheSuggestedOption() throws {
+        launch(["-qaFeedOpen", "fd_decision"])
+        let area = any("feedOption-area")
+        XCTAssertTrue(area.waitForExistence(timeout: 30))
+        XCTAssertTrue(area.isSelected, "the suggested option, shown chosen")
+        let choose = any("feedPrimary")
+        XCTAssertTrue(choose.isEnabled, "Answer is on: there is a choice")
+        choose.tap()
+        XCTAssertTrue(any("feedTopCard").waitForExistence(timeout: 10), "sent, and back on Home")
+        XCTAssertFalse(any("feedFailure").exists, "the demo took the answer: it carried a choice")
+    }
+
+    /// A gone publisher: the note, and Try again (the thread may be back);
+    /// picking again clears the stale note.
+    func testGonePublisherOffersTryAgainAndAPickClearsTheNote() throws {
+        launch(["-qaFeedOpen", "fd_decision", "-qaFeedDemoGone", "fd_decision"])
+        let choose = any("feedPrimary")
+        XCTAssertTrue(choose.waitForExistence(timeout: 30))
+        choose.tap()
+        let outcome = any("feedOutcome")
+        XCTAssertTrue(outcome.waitForExistence(timeout: 10), "the failure stays on the item")
+        XCTAssertTrue(outcome.label.contains("Publisher is gone"))
+        XCTAssertEqual(choose.label, "Try again")
+        XCTAssertTrue(any("feedDone").exists, "Done is still there")
+        shot("decision-gone")
+        any("feedOption-week").tap()
+        XCTAssertTrue(outcome.waitForNonExistence(timeout: 5), "picking again clears the stale note")
+        XCTAssertEqual(choose.label, "Choose")
+    }
+
     // MARK: The Duo
 
     func testFoldedDuoKeepsEveryControlByTheThumb() throws {

@@ -168,7 +168,7 @@ struct FeedItemBar: View {
                 HStack {
                     Button("Done") { editing = false }.font(.body.weight(.medium)).accessibilityIdentifier("feedEditDone")
                     Spacer()
-                    FeedPrimaryButton(item: item, runner: runner)
+                    FeedPrimaryButton(item: item, store: store, runner: runner)
                 }
             } else {
                 FeedActionsRow(item: item, store: store, primaryTrailing: true, secondaryInMenu: false, runner: runner, askWhy: {})

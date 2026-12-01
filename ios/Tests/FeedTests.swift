@@ -387,3 +387,70 @@ final class FeedCardHTMLTests: XCTestCase {
 
 /// Lets the invite test name the generated enum's `none` without clashing with Optional.none.
 private typealias FeedInviteResponse = Studio.FeedInvitePayloadResponse
+
+/// What a decision's Answer sends: exactly what the card shows chosen.
+@MainActor
+final class FeedDecisionAnswerTests: XCTestCase {
+    private func decision(recommended: String? = "area", edits: String = "{}", outcome: String = "null") throws -> Studio.FeedItem {
+        let recommendation = recommended.map { #","recommended":"\#($0)""# } ?? ""
+        let json = """
+        {"id":"fi_d","botId":"bot_a","publisher":{"type":"thread","id":"thr_a","title":"Runner"},"key":"k","kind":"decision",
+         "title":"Which format?","summary":"A summary","reason":null,
+         "payload":{"question":"Which format?","options":[{"id":"area","label":"By area"},{"id":"week","label":"By week"}]\(recommendation),"allowOther":true},
+         "primary":{"id":"answer","label":"Answer"},"secondary":[{"id":"later","label":"Ask me later"}],
+         "doneLabel":null,"link":null,"priority":"normal","state":"new","snoozeUntil":null,"expiresAt":null,
+         "createdAt":1796143350125,"updatedAt":1796143350125,"feedback":null,"edits":\(edits),"working":null,"outcome":\(outcome)}
+        """
+        return try JSONDecoder().decode(Studio.FeedItem.self, from: Data(json.utf8))
+    }
+
+    private func store() -> FeedStore { FeedStore(botId: "bot_a", client: BBClient(baseURL: URL(string: "https://feed.invalid")!)) }
+
+    func testAnUntouchedCardSendsTheRecommendedOption() throws {
+        let item = try decision()
+        let store = store()
+        XCTAssertEqual(store.editText(item, "choice"), "area", "shown chosen")
+        XCTAssertEqual(store.sendEdits(item, action: "answer"), ["choice": .string("area")], "and sent")
+        XCTAssertNil(store.primaryBlocked(item))
+    }
+
+    func testThePicksWinAndASecondaryGetsNoDefault() throws {
+        let store = store()
+        let saved = try decision(edits: #"{"choice":"week"}"#)
+        XCTAssertEqual(store.sendEdits(saved, action: "answer"), ["choice": .string("week")])
+        let item = try decision()
+        store.setEdit(item, "choice", .string("week"))
+        XCTAssertEqual(store.editText(item, "choice"), "week")
+        XCTAssertEqual(store.sendEdits(item, action: "answer"), ["choice": .string("week")])
+        XCTAssertEqual(try self.store().sendEdits(decision(), action: "later"), [:], "a secondary gets only what was picked")
+    }
+
+    func testAnswerIsOffUntilThereIsAChoice() throws {
+        let store = store()
+        let item = try decision(recommended: nil)
+        XCTAssertNil(store.editText(item, "choice"), "nothing shown chosen")
+        XCTAssertNotNil(store.primaryBlocked(item))
+        store.setEdit(item, "choice", .string("other"))
+        XCTAssertNotNil(store.primaryBlocked(item), "Something else needs its words")
+        store.setEdit(item, "note", .string("Both, as a table"))
+        XCTAssertNil(store.primaryBlocked(item))
+        XCTAssertNil(try store.primaryBlocked(decision(recommended: nil, edits: #"{"choice":"week"}"#)))
+    }
+
+    func testPickingAgainClearsAFailedNote() throws {
+        let store = store()
+        let item = try decision(outcome: #"{"ok":false,"note":"Your answer came through without a chosen option.","at":5}"#)
+        XCTAssertNotNil(store.failedOutcome(item))
+        store.setEdit(item, "choice", .string("week"))
+        XCTAssertNil(store.failedOutcome(item), "stale once the user picks again")
+        let later = try decision(outcome: #"{"ok":false,"note":"Publisher is gone.","at":9,"gone":true}"#)
+        XCTAssertNotNil(store.failedOutcome(later), "a new failure shows")
+    }
+
+    func testOnlyDecisionsHaveDefaults() throws {
+        let json = #"{"id":"fi_e","kind":"email","payload":{"recommended":"x"},"primary":{"id":"send","label":"Send"}}"#
+        let email = try JSONDecoder().decode(Studio.FeedItem.self, from: Data(json.utf8))
+        XCTAssertEqual(email.defaultEdits, [:])
+        XCTAssertNil(email.primaryBlocked([:]))
+    }
+}

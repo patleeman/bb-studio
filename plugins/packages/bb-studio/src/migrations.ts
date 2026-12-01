@@ -1380,4 +1380,7 @@ export const MIGRATIONS: string[] = [
        created_at INTEGER NOT NULL
      );
    CREATE INDEX IF NOT EXISTS feed_pending_publisher ON feed_pending (publisher_type, publisher_id, id);`,
+  // Feed reopen notices (src/feed/service.ts): told_closed, the publisher was told this item closed
+  // (notifyOnClose); Undo tells it the reopen only then, and clears it.
+  `ALTER TABLE feed_items ADD COLUMN told_closed INTEGER NOT NULL DEFAULT 0;`,
 ];

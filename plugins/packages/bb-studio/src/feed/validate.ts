@@ -128,3 +128,26 @@ export function validateEdits(item: Pick<FeedItem, "kind" | "payload">, edits: R
   if (problems.length) throw new FeedValidationError(problems);
   return clean;
 }
+
+/**
+ * What a card shows chosen before the user touches it, so it is what the
+ * primary action sends: a decision's recommended option. Saved and typed
+ * edits go on top.
+ */
+export function defaultEdits(item: Pick<FeedItem, "kind" | "payload">): Record<string, unknown> {
+  if (item.kind !== "decision") return {};
+  const recommended = (item.payload as { recommended?: unknown }).recommended;
+  return typeof recommended === "string" && recommended ? { choice: recommended } : {};
+}
+
+/**
+ * Why the primary action can't go yet with these edits (defaults included),
+ * or null: a decision needs a choice, and "Something else" needs its words.
+ */
+export function primaryBlocked(item: Pick<FeedItem, "kind" | "payload">, edits: Record<string, unknown>): string | null {
+  if (item.kind !== "decision") return null;
+  const choice = edits.choice;
+  if (typeof choice !== "string" || !choice) return "Pick an option first.";
+  if (choice === "other" && !(typeof edits.note === "string" && edits.note.trim())) return "Write your answer first.";
+  return null;
+}
