@@ -1344,4 +1344,9 @@ export const MIGRATIONS: string[] = [
   // off_at, when the user turned it off (its publishes are refused).
   `ALTER TABLE feed_publishers ADD COLUMN asked_at INTEGER;
    ALTER TABLE feed_publishers ADD COLUMN off_at INTEGER;`,
+  // Feed reads: done today per Bot, the minute sweep (wake, expiry, stuck actions).
+  `CREATE INDEX feed_items_closed ON feed_items (bot_id, state, closed_at);
+   CREATE INDEX feed_items_snooze ON feed_items (state, snooze_until);
+   CREATE INDEX feed_items_expiry ON feed_items (state, expires_at);
+   CREATE INDEX feed_items_working ON feed_items (working_at) WHERE working_action IS NOT NULL;`,
 ];

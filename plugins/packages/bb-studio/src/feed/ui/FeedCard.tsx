@@ -39,12 +39,12 @@ export interface FeedCardProps {
   onDone(): void;
   onFeedback(value: "up" | "down" | null, reason?: DownReason, note?: string): void;
   onOpen(href: string, title: string): void;
-  /** Registers the card's edits so ⌘↵ sends them with the primary action. */
-  editsRef?: { current: Edits };
+  /** The page's ⌘↵: the primary action as its button runs it (confirm, the edits, no trailing save). */
+  controlRef?: { current: { primary(): void } | null };
   now?: number;
 }
 
-export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onDone, onFeedback, onOpen, editsRef, now = Date.now() }: FeedCardProps) {
+export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onDone, onFeedback, onOpen, controlRef, now = Date.now() }: FeedCardProps) {
   const [edits, setEdits] = useState<Edits>(item.edits);
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState<DownReason | null>(null);
@@ -55,7 +55,6 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   // Another device's edits arrive with the item; the user's own stay ahead of them.
   useEffect(() => { setEdits({ ...item.edits, ...pending.current }); }, [item.edits]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  if (editsRef) editsRef.current = edits;
 
   const flush = () => {
     if (timer.current) clearTimeout(timer.current);
@@ -80,6 +79,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   };
 
   const busy = !!item.working;
+  if (controlRef) controlRef.current = { primary: () => { if (!busy) runAction(item.primary); } };
   const failed = item.outcome && !item.outcome.ok ? item.outcome.note : null;
 
   if (item.feedback === "down" && !asking) {
@@ -115,7 +115,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
         {item.link ? <button type="button" className={BTN} data-testid="feed-link" onClick={() => onOpen(item.link!.href, item.link!.label)}>{item.link.label}</button> : null}
         <DropdownMenu open={snoozeOpen} onOpenChange={onSnoozeOpenChange}>
           <DropdownMenuTrigger asChild>
-            <button type="button" className={BTN} data-testid="feed-snooze" disabled={busy}>Snooze<Icon name="ChevronDown" className="size-3" /></button>
+            <button type="button" className={BTN} data-testid="feed-snooze">Snooze<Icon name="ChevronDown" className="size-3" /></button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             {snoozeChoices(now).map((choice) => <DropdownMenuItem key={choice.id} data-testid={`feed-snooze-${choice.id}`} onSelect={() => onSnooze(choice.until)}>{choice.label}</DropdownMenuItem>)}
@@ -123,7 +123,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
             <DropdownMenuItem data-testid="feed-snooze-pick" onSelect={onPickTime}>Pick a time…</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <button type="button" className={BTN} data-testid="feed-done" disabled={busy} onClick={onDone}>{item.doneLabel ?? "Done"}</button>
+        <button type="button" className={BTN} data-testid="feed-done" onClick={onDone}>{item.doneLabel ?? "Done"}</button>
         <span className="flex-1" />
         <button type="button" className={ICON_BTN} aria-label="Useful" aria-pressed={item.feedback === "up"} onClick={() => onFeedback(item.feedback === "up" ? null : "up")}><Icon name="studio/thumb" className="size-3.5" /></button>
         <button type="button" className={ICON_BTN} aria-label="Not useful" aria-pressed={asking || item.feedback === "down"} data-testid="feed-down" onClick={() => setAsking((open) => !open)}><Icon name="studio/thumb" className="size-3.5 rotate-180" /></button>

@@ -1,16 +1,21 @@
-// A publisher's custom card. HTML runs in a sandboxed frame: scripts but no
-// same origin, and a CSP with no network (no fetch, images only as data:).
-// The card gets its `data` by postMessage and may post edits back
-// ({ type: "feed-edits", edits }); it can't post actions, which only the
-// frame's buttons send.
+// A publisher's custom card, in one of two forms.
 //
-// A mini app card runs the app's current version in the mini frame
+// HTML: static. A plugin can't stop a frame that runs scripts from
+// navigating itself (CSP has no working control for it), and a navigation can
+// carry data out in its URL. So the card runs no scripts: the frame's sandbox
+// has no allow-scripts, the HTML is cleaned (no script, meta refresh, base,
+// form, embedded frames, or link targets), and the CSP blocks every load but
+// inline styles and data: images. It can't edit or act.
+//
+// Mini app: interactive. It runs the app's current version in the mini frame
 // (src/minis/server/frame.ts: opaque origin, connect-src 'none') in card mode
 // (`card=1`: none of the app's saved state, no approved image hosts). This
-// relay is its only host: the card's data arrives as `playground.state`, and
-// `playground.emit("feed-edits", { … })` sends edits. Every call (db, fetch,
-// bb.*), save, send and expose is refused or ignored, so the card reaches
-// nothing and can't act.
+// relay is its only host. Messages count only from that frame's window with
+// the opaque origin "null"; the item's data is sent once, at the first ready;
+// `playground.emit("feed-edits", { … })` sends edits, which the server checks
+// against the fields the payload declares editable. Every call (db, fetch,
+// bb.*) is refused; save, send and expose are ignored. A frame that loads a
+// second document (it navigated) is closed.
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
@@ -21,44 +26,55 @@ import type { feedPayloadSchemas } from "../contract";
 
 type CustomPayload = z.output<(typeof feedPayloadSchemas)["custom"]>;
 
-export const CUSTOM_CARD_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+export const CUSTOM_CARD_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'";
 const MAX_HEIGHT = 480;
+const DROP = "script, noscript, meta, base, link, form, iframe, frame, frameset, object, embed, portal, template, svg script";
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-/** The frame's document: the publisher's HTML behind a no-network CSP, with a tiny bridge. */
+/** The publisher's HTML with nothing that runs, loads or navigates: no scripts, refresh, base, forms, embeds, handlers or link targets. */
+export function sanitizeCardHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  for (const node of doc.querySelectorAll(DROP)) node.remove();
+  for (const element of doc.body.querySelectorAll("*")) {
+    for (const attribute of [...element.attributes]) {
+      const name = attribute.name.toLowerCase();
+      if (name.startsWith("on") || name === "href" || name === "xlink:href" || name === "target" || name === "action" || name === "formaction" || name === "srcdoc" || name === "ping") element.removeAttribute(attribute.name);
+      else if ((name === "src" || name === "srcset" || name === "poster" || name === "background") && !/^\s*data:image\//i.test(attribute.value)) element.removeAttribute(attribute.name);
+      else if (name === "style" && /url\s*\(/i.test(attribute.value)) element.removeAttribute(attribute.name);
+    }
+  }
+  return doc.body.innerHTML;
+}
+
+/** The frame's document: the cleaned HTML behind a CSP that loads nothing. */
 export function customCardDocument(html: string): string {
-  const bridge = `<script>(function(){var data=null;window.feed={get data(){return data},edit:function(edits){parent.postMessage({type:"feed-edits",edits:edits},"*")}};addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.type==="feed-data"){data=e.data.data;dispatchEvent(new CustomEvent("feed-data",{detail:data}))}});})();</script>`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CUSTOM_CARD_CSP}"><style>html,body{margin:0;font:13px/1.45 system-ui,sans-serif;color:#ecebe6;background:transparent}</style>${bridge}</head><body>${html}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CUSTOM_CARD_CSP}"><style>html,body{margin:0;font:13px/1.45 system-ui,sans-serif;color:#ecebe6;background:transparent}</style></head><body>${sanitizeCardHtml(html)}</body></html>`;
 }
 
-/** Edits a card posted, or null when the message isn't one (wrong frame, wrong shape). */
-export function cardEdits(event: Pick<MessageEvent, "source" | "data">, frame: Window | null, checked = false): Record<string, unknown> | null {
-  if (!checked && (!frame || event.source !== frame)) return null;
-  const data = event.data as { type?: unknown; edits?: unknown } | null;
-  if (!data || data.type !== "feed-edits" || !data.edits || typeof data.edits !== "object" || Array.isArray(data.edits)) return null;
-  const edits = Object.fromEntries(Object.entries(data.edits as Record<string, unknown>).slice(0, 50));
-  return JSON.stringify(edits).length <= 20_000 ? edits : null;
+/** Edits a card posted, or null: not a plain object, too big, unserializable (circular, BigInt), or prototype keys. */
+export function cardEdits(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return null;
+  const edits = Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([key]) => !FORBIDDEN_KEYS.has(key)).slice(0, 50));
+  try {
+    return JSON.stringify(edits).length <= 20_000 ? edits : null;
+  } catch {
+    return null;
+  }
 }
+
+/** Whether a message comes from this card frame: its window, with the opaque origin a sandboxed document has. */
+export const fromCardFrame = (event: Pick<MessageEvent, "source" | "origin">, frame: Window | null | undefined) => !!frame && event.source === frame && event.origin === "null";
 
 export function CustomCard({ itemId, payload, onEdits }: { itemId: string; payload: CustomPayload; onEdits(edits: Record<string, unknown>): void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
   const onEditsRef = useRef(onEdits);
   onEditsRef.current = onEdits;
-  useEffect(() => {
-    const listen = (event: MessageEvent) => {
-      const edits = cardEdits(event, frame.current?.contentWindow ?? null);
-      if (edits) onEditsRef.current(edits);
-    };
-    window.addEventListener("message", listen);
-    return () => window.removeEventListener("message", listen);
-  }, []);
   if (payload.card.type === "mini") {
-    return <MiniCardFrame miniId={payload.card.miniId} data={payload.data ?? null} height={payload.height} onEdits={(edits) => onEditsRef.current(edits)} />;
+    return <MiniCardFrame key={itemId} miniId={payload.card.miniId} data={payload.data ?? null} height={payload.height} onEdits={(edits) => onEditsRef.current(edits)} />;
   }
-  const send = () => frame.current?.contentWindow?.postMessage({ type: "feed-data", data: payload.data ?? null }, "*");
   return (
     <div className="overflow-hidden rounded-md border border-border bg-muted/30">
-      <iframe ref={frame} key={itemId} title="Custom card" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={customCardDocument(payload.card.html)}
-        onLoad={send} data-testid="feed-custom-frame" className="block w-full border-0" style={{ height: Math.min(payload.height ?? 180, MAX_HEIGHT) }} />
+      <iframe key={itemId} title="Custom card" sandbox="" referrerPolicy="no-referrer" srcDoc={customCardDocument(payload.card.html)}
+        data-testid="feed-custom-frame" className="block w-full border-0" style={{ height: Math.min(payload.height ?? 180, MAX_HEIGHT) }} />
       <p className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] text-muted-foreground">Sandboxed card</p>
     </div>
   );
@@ -80,7 +96,7 @@ export function miniCardRelay(data: unknown): CardRelay {
     case "size": return typeof message.height === "number" && Number.isFinite(message.height) ? { kind: "size", height: Math.round(message.height) } : null;
     case "emit": {
       if (message.name !== "feed-edits") return null;
-      const edits = cardEdits({ source: null, data: { type: "feed-edits", edits: message.data } } as never, null, true);
+      const edits = cardEdits(message.data);
       return edits ? { kind: "edits", edits } : null;
     }
     case "call": return typeof message.id === "number" ? { kind: "refuse", id: message.id, error: "A feed card can't reach data, the network or the app." } : null;
@@ -98,6 +114,9 @@ function MiniCardFrame({ miniId, data, height, onEdits }: { miniId: string; data
   dataRef.current = data;
   const editsRef = useRef(onEdits);
   editsRef.current = onEdits;
+  const sent = useRef(false);
+  const loads = useRef(0);
+  const [left, setLeft] = useState(false);
   useEffect(() => {
     let live = true;
     rpc.call("minis.get", { id: miniId }).then(
@@ -109,10 +128,10 @@ function MiniCardFrame({ miniId, data, height, onEdits }: { miniId: string; data
   useEffect(() => {
     const post = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ type: MINI_MESSAGE, ...message }, "*");
     const listen = (event: MessageEvent) => {
-      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      if (!fromCardFrame(event, frame.current?.contentWindow)) return;
       const relay = miniCardRelay(event.data);
       if (!relay) return;
-      if (relay.kind === "ready") post({ op: "state", state: dataRef.current });
+      if (relay.kind === "ready") { if (!sent.current) { sent.current = true; post({ op: "state", state: dataRef.current }); } }
       else if (relay.kind === "size") setFitted(relay.height);
       else if (relay.kind === "edits") editsRef.current(relay.edits);
       else post({ op: "reply", id: relay.id, ok: false, error: relay.error });
@@ -120,12 +139,14 @@ function MiniCardFrame({ miniId, data, height, onEdits }: { miniId: string; data
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
   }, []);
+  if (left) return <p className="text-[13px] text-muted-foreground" data-testid="feed-custom-left">This card tried to leave its frame and was closed.</p>;
   if (mini === "missing") return <p className="text-[13px] text-muted-foreground" data-testid="feed-custom-missing">The card's app is gone.</p>;
   if (!mini) return <div className="h-24 rounded-md bg-muted/30" />;
   const shown = Math.min(MAX_HEIGHT, Math.max(80, fitted ?? height ?? 180));
   return (
     <div className="overflow-hidden rounded-md border border-border bg-muted/30">
       <iframe ref={frame} title={mini.name} src={`${frameUrl(miniId, mini.versionId, dark ? "dark" : "light")}&card=1`}
+        onLoad={() => { loads.current += 1; if (loads.current > 1) setLeft(true); }}
         sandbox="allow-scripts" referrerPolicy="no-referrer" data-testid="feed-custom-mini" className="block w-full border-0 bg-transparent" style={{ height: shown }} />
       <p className="px-3 py-1.5 text-[11px] text-muted-foreground">Sandboxed card</p>
     </div>

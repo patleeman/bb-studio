@@ -270,7 +270,11 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // The feed (src/feed/): its tools come after the others so the earlier order, and prompt caches, stay.
-  setupFeed({ bb, db, triggers, getBots: () => botsCore.bots, getThreadStore: () => botThreadsWiring.botThreads.store });
+  setupFeed({
+    bb, db, triggers, getBots: () => botsCore.bots, getThreadStore: () => botThreadsWiring.botThreads.store,
+    runnerBot: (threadId) => runnersWiring.runners.forThread(threadId)?.bot_id ?? null,
+    sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
+  });
 
   agentConfig.registerMergedTools();
 

@@ -85,6 +85,10 @@ export class FeedStore {
    * it is. A new item past the publisher's cap is refused.
    */
   publish(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: { cap: number; callback?: string | null }): PublishResult {
+    return this.db.transaction(() => this.publishNow(botId, publisher, spec, options))();
+  }
+
+  private publishNow(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: { cap: number; callback?: string | null }): PublishResult {
     const now = this.now();
     const existing = this.byKey(botId, publisher, spec.key);
     if (existing && (existing.state === "done" || existing.state === "dismissed")) return { status: "closed", item: existing };
@@ -100,9 +104,12 @@ export class FeedStore {
     };
     if (existing) {
       const reopen = existing.state === "expired";
+      // New facts replace the user's edits of the old ones, and a failed attempt's note no longer applies.
+      const payloadChanged = JSON.stringify(existing.payload) !== fields.payload;
       this.db.prepare(`UPDATE feed_items SET publisher_title = @publisher_title, kind = @kind, title = @title, summary = @summary, reason = @reason,
           payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, link = @link,
-          priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), updated_at = @now
+          priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), updated_at = @now,
+          outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}'" : ""}
           ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL" : ""}
         WHERE id = @id`).run({ ...fields, now, id: existing.id });
       return { status: reopen ? "reopened" : "updated", item: this.get(existing.id)! };
@@ -127,13 +134,23 @@ export class FeedStore {
   }
 
   mergeEdits(id: string, edits: Record<string, unknown>): FeedItem | null {
-    const item = this.get(id);
-    if (!item) return null;
-    return this.update(id, "edits = @edits", { edits: JSON.stringify({ ...item.edits, ...edits }) });
+    return this.db.transaction(() => {
+      const item = this.get(id);
+      if (!item) return null;
+      return this.update(id, "edits = @edits", { edits: JSON.stringify({ ...item.edits, ...edits }) });
+    })();
   }
 
+  /** Marks an action as sent; null when one is already working (single flight). */
   startWorking(id: string, actionId: string): FeedItem | null {
-    return this.update(id, "working_action = @action, working_at = @now, outcome = NULL", { action: actionId });
+    const changed = this.db.prepare("UPDATE feed_items SET working_action = @action, working_at = @now, outcome = NULL, updated_at = @now WHERE id = @id AND working_action IS NULL")
+      .run({ action: actionId, now: this.now(), id }).changes;
+    return changed ? this.get(id) : null;
+  }
+
+  /** Items whose action was sent before `before` and never resolved. */
+  stuck(before: number): FeedItem[] {
+    return (this.db.prepare("SELECT * FROM feed_items WHERE working_action IS NOT NULL AND working_at <= ?").all(before) as Row[]).map(toItem);
   }
 
   /** The publisher's answer: done leaves the feed, failed stays open with the note. */
@@ -150,26 +167,42 @@ export class FeedStore {
 
   /** Snoozed items whose time came: open again. Answers their ids. */
   wake(ids?: string[]): FeedItem[] {
-    const now = this.now();
-    const rows = (ids
-      ? ids.map((id) => this.db.prepare("SELECT * FROM feed_items WHERE id = ? AND state = 'snoozed' AND snooze_until <= ?").get(id, now))
-      : this.db.prepare("SELECT * FROM feed_items WHERE state = 'snoozed' AND snooze_until <= ?").all(now)).filter(Boolean) as Row[];
-    for (const row of rows) this.setState(row.id, "new");
-    return rows.map((row) => this.get(row.id)!);
+    return this.db.transaction(() => {
+      const now = this.now();
+      const rows = (ids
+        ? ids.map((id) => this.db.prepare("SELECT * FROM feed_items WHERE id = ? AND state = 'snoozed' AND snooze_until <= ?").get(id, now))
+        : this.db.prepare("SELECT * FROM feed_items WHERE state = 'snoozed' AND snooze_until <= ?").all(now)).filter(Boolean) as Row[];
+      for (const row of rows) this.setState(row.id, "new");
+      return rows.map((row) => this.get(row.id)!);
+    })();
   }
 
   /** Open items past their expiry: expired. Answers them. */
   expire(): FeedItem[] {
-    const rows = this.db.prepare("SELECT * FROM feed_items WHERE state IN ('new','snoozed') AND expires_at IS NOT NULL AND expires_at <= ?").all(this.now()) as Row[];
-    for (const row of rows) this.setState(row.id, "expired");
-    return rows.map((row) => this.get(row.id)!);
+    return this.db.transaction(() => {
+      const rows = this.db.prepare("SELECT * FROM feed_items WHERE state IN ('new','snoozed') AND expires_at IS NOT NULL AND expires_at <= ?").all(this.now()) as Row[];
+      for (const row of rows) this.setState(row.id, "expired");
+      return rows.map((row) => this.get(row.id)!);
+    })();
   }
 
   /** Items in these states for a Bot, high priority first, then newest. */
   list(botId: string, states: FeedState[]): FeedItem[] {
     const marks = states.map(() => "?").join(",");
     const order = states.length === 1 && states[0] === "snoozed" ? "snooze_until ASC" : `${PRIORITY_ORDER}, created_at DESC`;
-    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) ORDER BY ${order}`).all(botId, ...states) as Row[]).map(toItem);
+    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) ORDER BY ${order}`).all(botId, ...states, this.now()) as Row[]).map(toItem);
+  }
+
+  /** Open (new) items for the sidebar's count, held publishers' left out. */
+  count(botId: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items i LEFT JOIN feed_publishers p ON p.bot_id = i.bot_id AND p.publisher_type = i.publisher_type AND p.publisher_id = i.publisher_id
+      WHERE i.bot_id = ? AND i.state = 'new' AND (i.expires_at IS NULL OR i.expires_at > ?) AND p.probation_since IS NULL`).get(botId, this.now()) as { n: number }).n;
+  }
+
+  /** "type:id" of a Bot's publishers on probation, in one query. */
+  onProbationSet(botId: string): Set<string> {
+    return new Set((this.db.prepare("SELECT publisher_type, publisher_id FROM feed_publishers WHERE bot_id = ? AND probation_since IS NOT NULL").all(botId) as { publisher_type: string; publisher_id: string }[])
+      .map((row) => `${row.publisher_type}:${row.publisher_id}`));
   }
 
   /** Items a publisher holds open, for the agent tools. */
@@ -237,7 +270,11 @@ export class FeedStore {
    * (FEED_PROBATION_RECOVERY in a row) and breaks a 👎 streak. Done without
    * acting is no signal.
    */
-  signal(botId: string, publisher: Omit<PublisherRef, "title">, signal: "up" | "down" | "acted"): boolean {
+  signal(botId: string, publisher: Omit<PublisherRef, "title">, signal: "up" | "down" | "acted" | "undo-down"): boolean {
+    return this.db.transaction(() => this.signalNow(botId, publisher, signal))();
+  }
+
+  private signalNow(botId: string, publisher: Omit<PublisherRef, "title">, signal: "up" | "down" | "acted" | "undo-down"): boolean {
     const row = this.publisherRow(botId, publisher);
     let { downs_in_row: downs, acted_in_row: acted, probation_since: since } = row;
     if (signal === "down") {
@@ -245,6 +282,10 @@ export class FeedStore {
       if (downs >= FEED_PROBATION_DOWNS && since == null) since = this.now();
     } else if (signal === "up") {
       downs = 0; acted = 0; since = null;
+    } else if (signal === "undo-down") {
+      // Undo of a 👎: it no longer counts, and probation it caused ends.
+      downs = Math.max(0, downs - 1);
+      if (since != null && downs < FEED_PROBATION_DOWNS) since = null;
     } else {
       downs = 0; acted += 1;
       if (since != null && acted >= FEED_PROBATION_RECOVERY) { since = null; acted = 0; }

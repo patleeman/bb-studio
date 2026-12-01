@@ -20,6 +20,10 @@ export function setupFeed(deps: {
   triggers: FeedTriggers;
   getBots: () => Bots;
   getThreadStore: () => BotThreads;
+  /** A runner's Bot, by its thread (src/runners.ts). */
+  runnerBot: (threadId: string) => string | null;
+  /** A side thread's Bot (src/bot/side-threads.ts). */
+  sideThreadBot: (threadId: string) => string | null;
 }) {
   const { bb } = deps;
   const store = new FeedStore(deps.db);
@@ -51,7 +55,9 @@ export function setupFeed(deps: {
   const service = new FeedService({
     store,
     triggers: deps.triggers,
-    botForThread: (threadId) => deps.getBots().forThread(threadId)?.id ?? deps.getThreadStore().get(threadId)?.botId ?? null,
+    // A thread's Bot: its Main, a conversation or worker, a runner, or a side thread. Any other thread has no feed.
+    botForThread: (threadId) => deps.getBots().forThread(threadId)?.id ?? deps.getThreadStore().get(threadId)?.botId
+      ?? deps.runnerBot(threadId) ?? deps.sideThreadBot(threadId) ?? null,
     defaultBot: () => deps.getBots().stored()?.id ?? null,
     botExists: (botId) => !!deps.getBots().stored(botId),
     threadTitle: async (threadId) => {
@@ -83,16 +89,22 @@ export function setupFeed(deps: {
     return caller.pluginId;
   };
 
+  // The user's verbs and reads are for the user's own clients (the app, the phone, the CLI): another
+  // plugin could otherwise act on, read, close or rate any publisher's items.
+  const userClient = (context: { experimental_caller?: { kind: string } } | undefined) => {
+    if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may read the feed or act on it." });
+  };
   bb.rpc.register(feedRpcContract, {
-    "feed.overview": ({ botId }) => service.overview(botId),
-    "feed.item.get": ({ id }) => ({ item: store.get(id) }),
-    "feed.act": async ({ id, actionId, edits }) => { try { return { item: await service.act(id, actionId, edits ?? {}) }; } catch (error) { return refuse(error); } },
-    "feed.edit": ({ id, edits }) => guard(() => ({ item: service.edit(id, edits) })),
-    "feed.snooze": ({ id, until }) => guard(() => ({ item: service.snooze(id, until) })),
-    "feed.done": ({ id }) => guard(() => ({ item: service.done(id) })),
-    "feed.dismiss": ({ id }) => guard(() => ({ item: service.dismiss(id) })),
-    "feed.reopen": ({ id }) => guard(() => ({ item: service.reopen(id) })),
-    "feed.feedback": async ({ id, value, reason, note }) => { try { return await service.feedback(id, value, reason, note); } catch (error) { return refuse(error); } },
+    "feed.overview": ({ botId }, context) => { userClient(context); return service.overview(botId); },
+    "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
+    "feed.item.get": ({ id }, context) => { userClient(context); return { item: store.get(id) }; },
+    "feed.act": async ({ id, actionId, edits }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}) }; } catch (error) { return refuse(error); } },
+    "feed.edit": ({ id, edits }, context) => { userClient(context); return guard(() => ({ item: service.edit(id, edits) })); },
+    "feed.snooze": ({ id, until }, context) => { userClient(context); return guard(() => ({ item: service.snooze(id, until) })); },
+    "feed.done": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.done(id) })); },
+    "feed.dismiss": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.dismiss(id) })); },
+    "feed.reopen": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.reopen(id) })); },
+    "feed.feedback": async ({ id, value, reason, note }, context) => { userClient(context); try { return await service.feedback(id, value, reason, note); } catch (error) { return refuse(error); } },
     "feed.publish": async ({ item, botId, callback }, context) => {
       try {
         const result = await service.publishFromPlugin(pluginCaller(context), item, callback, botId);
@@ -105,5 +117,6 @@ export function setupFeed(deps: {
   });
 
   registerFeedTools(bb, () => service);
+  bb.onDispose(() => { if (timer) clearTimeout(timer); timer = null; pending.clear(); });
   return { feed: service };
 }

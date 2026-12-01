@@ -173,6 +173,7 @@ public enum Studio {
     public static let threadWorkbenchMutate = "threadWorkbenchMutate"
     public static let threadWorkbenchShown = "threadWorkbenchShown"
     public static let feed_overview = "feed.overview"
+    public static let feed_count = "feed.count"
     public static let feed_item_get = "feed.item.get"
     public static let feed_act = "feed.act"
     public static let feed_edit = "feed.edit"
@@ -288,6 +289,8 @@ public enum Studio {
   public typealias ThreadWorkbenchMutate = ThreadWorkbenchMutateOutput
 
   public typealias FeedOverview = FeedOverviewOutput
+
+  public typealias FeedCount = FeedCountOutput
 
   public typealias FeedItemGet = FeedItemGetOutput
 
@@ -1149,14 +1152,53 @@ public enum Studio {
     }
   }
 
+  public enum FeedCustomPayloadEditableValueType: Sendable, Hashable, Codable {
+    case string
+    case number
+    case boolean
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "string": self = .string
+      case "number": self = .number
+      case "boolean": self = .boolean
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .string: try container.encode("string")
+      case .number: try container.encode("number")
+      case .boolean: try container.encode("boolean")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedCustomPayloadEditableValue: Sendable, Hashable, Codable {
+    public var type: FeedCustomPayloadEditableValueType?
+    public var max: Int?
+
+    public init(type: FeedCustomPayloadEditableValueType? = nil, max: Int? = nil) {
+      self.type = type
+      self.max = max
+    }
+  }
+
   public struct FeedCustomPayload: Sendable, Hashable, Codable {
     public var card: StudioJSONValue?
     public var data: StudioJSONValue?
+    public var editable: [String: FeedCustomPayloadEditableValue]?
     public var height: Int?
 
-    public init(card: StudioJSONValue? = nil, data: StudioJSONValue? = nil, height: Int? = nil) {
+    public init(card: StudioJSONValue? = nil, data: StudioJSONValue? = nil, editable: [String: FeedCustomPayloadEditableValue]? = nil, height: Int? = nil) {
       self.card = card
       self.data = data
+      self.editable = editable
       self.height = height
     }
   }
@@ -5505,6 +5547,24 @@ public enum Studio {
       self.held = held
       self.snoozed = snoozed
       self.doneToday = doneToday
+    }
+  }
+
+  public struct FeedCountInput: Sendable, Hashable, Codable {
+    public var botId: String?
+
+    public init(botId: String? = nil) {
+      self.botId = botId
+    }
+  }
+
+  public struct FeedCountOutput: Sendable, Hashable, Codable {
+    public var botId: String?
+    public var count: Int?
+
+    public init(botId: String? = nil, count: Int? = nil) {
+      self.botId = botId
+      self.count = count
     }
   }
 

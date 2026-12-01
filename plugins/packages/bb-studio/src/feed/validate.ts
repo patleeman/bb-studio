@@ -3,12 +3,14 @@
 // perform. "Look at this" items (flag-only) are refused with a reason the
 // publisher can fix.
 import { z } from "zod";
-import { feedPayloadSchemas, feedPublishSpec, type FeedPublishSpec } from "./contract";
+import { feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedPublishSpec } from "./contract";
 
 /** Frame actions every item has; a publisher's action can't reuse their ids. */
 const RESERVED_IDS = new Set(["snooze", "done", "dismiss", "feedback", "reopen", "edit"]);
 /** A primary action that only points at the item doesn't prepare anything. */
 const FLAG_ONLY = /^(open|view|see|look|read|check|review|ok|okay|got it|acknowledge|ack|noted|fyi|done|dismiss|close)( it| this| more)?[.!]?$/i;
+/** An http(s) URL or an app path (not protocol-relative). */
+const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
 /** Actions that send a prepared reply need the draft they send. */
 const SENDS = new Set(["send", "reply", "nudge", "respond"]);
 
@@ -43,9 +45,9 @@ export function validatePublish(input: unknown, now: number): FeedPublishSpec {
     problems.push(`A primary action like "${spec.primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
   }
   for (const action of actions) {
-    if (action.href && !/^(https?:|\/|bb:)/i.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
+    if (action.href && !SAFE_HREF.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
   }
-  if (spec.link && !/^(https?:|\/|bb:)/i.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
+  if (spec.link && !SAFE_HREF.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
   if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
 
   if (payload.success) problems.push(...kindProblems(spec, payload.data as Record<string, unknown>));
@@ -69,9 +71,71 @@ function kindProblems(spec: FeedPublishSpec, payload: Record<string, unknown>): 
   if ((spec.kind === "event" || spec.kind === "invite") && (payload.end as number) < (payload.start as number)) {
     problems.push("payload.end is before payload.start.");
   }
+  if (spec.kind === "custom") {
+    const card = payload.card as { type: string };
+    if (card.type === "html" && payload.editable) problems.push("Only a mini card can edit: an HTML card is static.");
+  }
   if (spec.kind === "digest") {
     const entries = (payload.entries as { id: string }[]).map((entry) => entry.id);
     if (new Set(entries).size !== entries.length) problems.push("Each digest entry needs its own id.");
   }
   return problems;
+}
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const text = (max: number) => (value: unknown) => typeof value === "string" && value.length <= max;
+const DRAFT = { "draft.body": text(20_000), "draft.subject": text(500) };
+
+/**
+ * The fields the user may edit in place, per kind, with a check of each
+ * value. Edits travel to the publisher as data, so nothing else gets through.
+ */
+export function editableFields(item: Pick<FeedItem, "kind" | "payload">): Record<string, (value: unknown) => boolean> | ((key: string) => ((value: unknown) => boolean) | null) {
+  const payload = item.payload as Record<string, unknown>;
+  switch (item.kind) {
+    case "email": return DRAFT;
+    case "waiting": return DRAFT;
+    case "github_pr": return { "draft.body": text(20_000) };
+    case "suggested_schedule": return { schedule: text(200), prompt: text(10_000) };
+    case "decision": {
+      const ids = new Set((payload.options as { id: string }[] | undefined ?? []).map((option) => option.id));
+      if (payload.allowOther) ids.add("other");
+      return { choice: (value) => typeof value === "string" && ids.has(value), note: text(2000) };
+    }
+    case "digest": {
+      const ids = new Set((payload.entries as { id: string }[] | undefined ?? []).map((entry) => entry.id));
+      return { entry: (value) => typeof value === "string" && ids.has(value) };
+    }
+    case "task": {
+      const count = (payload.checklist as unknown[] | undefined)?.length ?? 0;
+      return (key) => {
+        const match = /^checklist\.(\d+)\.done$/.exec(key);
+        return match && Number(match[1]) < count ? (value) => typeof value === "boolean" : null;
+      };
+    }
+    case "custom": {
+      const declared = (payload.editable ?? {}) as Record<string, { type: "string" | "number" | "boolean"; max?: number }>;
+      return Object.fromEntries(Object.entries(declared).map(([key, field]) => [key, (value: unknown) =>
+        field.type === "string" ? typeof value === "string" && value.length <= (field.max ?? 500)
+          : field.type === "number" ? typeof value === "number" && Number.isFinite(value)
+            : typeof value === "boolean"]));
+    }
+    default: return {};
+  }
+}
+
+/** Checks edits against the item's editable fields; throws FeedValidationError naming what isn't allowed. */
+export function validateEdits(item: Pick<FeedItem, "kind" | "payload">, edits: Record<string, unknown>): Record<string, unknown> {
+  const fields = editableFields(item);
+  const check = (key: string) => (typeof fields === "function" ? fields(key) : Object.hasOwn(fields, key) ? fields[key]! : null);
+  const problems: string[] = [];
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(edits)) {
+    const ok = !FORBIDDEN_KEYS.has(key) && check(key);
+    if (!ok) { problems.push(`"${key.slice(0, 60)}" isn't an editable field of a ${item.kind} item.`); continue; }
+    if (!ok(value)) { problems.push(`"${key}" has a value it can't take.`); continue; }
+    clean[key] = value;
+  }
+  if (problems.length) throw new FeedValidationError(problems);
+  return clean;
 }

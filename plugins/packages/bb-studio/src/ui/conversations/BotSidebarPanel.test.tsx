@@ -462,7 +462,7 @@ describe("the Bot's space (round 7)", () => {
   });
 
   it("lists the Bot's pages as three rows, Home, Memory and Library, opens each, and selects the one on screen", async () => {
-    state.live["feed.overview:cos"] = { botId: "cos", items: [{ id: "fd_1" }, { id: "fd_2" }], held: [], snoozed: [], doneToday: 0 };
+    state.live["feed.count:cos"] = { botId: "cos", count: 2 };
     await mount();
     expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library"]);
     expect($('[data-testid="space-page-home-count"]')?.textContent).toBe("2");

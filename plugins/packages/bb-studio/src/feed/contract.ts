@@ -106,7 +106,7 @@ export const feedPayloadSchemas = {
     number: z.number().int().min(1),
     title: text(500),
     author: text(200).optional(),
-    url: z.string().url().optional(),
+    url: z.string().url().regex(/^https?:\/\//i, "Use an http(s) URL.").optional(),
     state: z.enum(["open", "draft", "merged", "closed"]).optional(),
     comment: z.object({ author: text(200), body: z.string().max(20_000), path: z.string().max(500).optional(), line: z.number().int().min(1).optional() }).optional(),
     checks: z.object({ passed: z.number().int().min(0), failed: z.number().int().min(0), pending: z.number().int().min(0) }).optional(),
@@ -147,6 +147,15 @@ export const feedPayloadSchemas = {
       z.object({ type: z.literal("mini"), miniId: id }),
     ]),
     data: z.unknown().optional(),
+    /**
+     * The fields a mini card may edit (edits it posts with
+     * playground.emit("feed-edits", …)); anything else it posts is refused.
+     */
+    editable: z.record(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/), z.object({
+      type: z.enum(["string", "number", "boolean"]),
+      /** A string's longest length (default 500). */
+      max: z.number().int().min(1).max(5000).optional(),
+    })).refine((fields) => Object.keys(fields).length <= 20, { message: "At most 20 editable fields." }).optional(),
     /** Preferred height in CSS pixels; the frame caps it. */
     height: z.number().int().min(40).max(800).optional(),
   }),
@@ -258,6 +267,8 @@ export const feedClientContract = defineRpcContract({
       doneToday: z.number().int().min(0),
     }),
   },
+  /** How many items wait in a Bot's feed (the sidebar's Home count); held publishers' items don't count. */
+  "feed.count": { input: botInput, output: z.object({ botId: z.string().nullable(), count: z.number().int().min(0) }) },
   /** One item in any state; null when it is gone. */
   "feed.item.get": { input: itemInput, output: z.object({ item: feedItem.nullable() }) },
   /**

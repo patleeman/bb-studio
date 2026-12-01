@@ -52,7 +52,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const [picking, setPicking] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const editsRef = useRef<Edits>({});
+  const controlRef = useRef<{ primary(): void } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const now = Date.now();
 
@@ -95,23 +95,30 @@ export default function FeedPage({ botId }: { botId?: string }) {
     if (ref) open("href" in ref ? { ...ref, title } : ref, { target: "workbench" });
   };
 
+  // One listener for the page's life; it reads the latest render through a ref.
+  const keys = useRef({ focused, ids, picking, snoozeOpen, done });
+  keys.current = { focused, ids, picking, snoozeOpen, done };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const { focused: item, ids: list, picking: busy, snoozeOpen: menuOpen, done: finish } = keys.current;
       const key = feedKey(event);
-      if (!key || !focused || picking) return;
+      if (!key || !item || busy) return;
+      // The open Snooze menu owns the arrows and letters.
+      if (menuOpen) return;
       event.preventDefault();
       if (key === "next" || key === "previous") {
-        const to = moveFocus(ids, focused.id, key);
+        const to = moveFocus(list, item.id, key);
         setFocus(to);
         listRef.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.scrollIntoView?.({ block: "nearest" });
       } else if (key === "primary") {
-        if (!focused.working && !focused.primary.href) void act(focused, focused.primary.id, editsRef.current);
+        // As the button does: its confirm, the card's edits, no trailing save; nothing while working or for a link.
+        if (!item.primary.href) controlRef.current?.primary();
       } else if (key === "snooze") setSnoozeOpen(true);
-      else if (key === "done") void done(focused);
+      else if (key === "done") void finish(item);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   const count = items.length;
   const loaded = overview.data != null;
@@ -166,7 +173,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
           </section>
           <section className="flex min-w-0 max-w-[620px] flex-1 flex-col gap-3.5" aria-label="Focused item">
             {error ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
-            {focused ? <FeedCard key={focused.id} item={focused} now={now} editsRef={editsRef}
+            {focused ? <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef}
               snoozeOpen={snoozeOpen} onSnoozeOpenChange={setSnoozeOpen}
               onAct={(actionId, edits) => void act(focused, actionId, edits)}
               onEdit={(edits) => edit(focused, edits)}

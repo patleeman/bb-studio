@@ -35,7 +35,7 @@ vi.mock("../../kit/ui/dropdown-menu", () => ({
 
 const { FeedCard } = await import("./FeedCard");
 const { default: FeedPage, greeting, readyLine } = await import("./FeedPage");
-const { customCardDocument, cardEdits, CUSTOM_CARD_CSP, miniCardRelay } = await import("./CustomCard");
+const { customCardDocument, cardEdits, CUSTOM_CARD_CSP, fromCardFrame, miniCardRelay, sanitizeCardHtml } = await import("./CustomCard");
 const { feedKey, moveFocus, focusAfterLeaving } = await import("./keys");
 const { snoozeChoices } = await import("./snooze");
 
@@ -135,6 +135,9 @@ describe("renderers", () => {
     card(feedItem("email", { working: { actionId: "send", at: 1 } }));
     expect($<HTMLButtonElement>("[data-testid=feed-primary]")?.textContent).toBe("Working…");
     expect($<HTMLButtonElement>("[data-testid=feed-primary]")?.disabled).toBe(true);
+    // A stuck item can still be snoozed or closed.
+    expect($<HTMLButtonElement>("[data-testid=feed-done]")?.disabled).toBe(false);
+    expect($<HTMLButtonElement>("[data-testid=feed-snooze]")?.disabled).toBe(false);
     card(feedItem("email", { outcome: { ok: false, note: "Mail refused the address", at: 1 } }));
     expect($("[data-testid=feed-failed]")?.textContent).toBe("Mail refused the address");
     expect($("[data-testid=feed-primary]")?.textContent).toBe("Try again: Send");
@@ -160,20 +163,44 @@ describe("renderers", () => {
 });
 
 describe("custom card", () => {
-  it("runs behind a no-network CSP in a sandbox without same origin", () => {
+  it("is static: no scripts in its sandbox, and a CSP that loads nothing and blocks base and forms", () => {
     card(feedItem("custom"));
     const frame = $<HTMLIFrameElement>("[data-testid=feed-custom-frame]")!;
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("sandbox")).toBe("");
     expect(customCardDocument("<b>x</b>")).toContain(`content="${CUSTOM_CARD_CSP}"`);
-    expect(CUSTOM_CARD_CSP).toContain("default-src 'none'");
-    expect(CUSTOM_CARD_CSP).not.toMatch(/connect-src|https?:/);
+    for (const rule of ["default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"]) expect(CUSTOM_CARD_CSP).toContain(rule);
+    expect(CUSTOM_CARD_CSP).not.toMatch(/script-src|connect-src|https?:/);
   });
 
-  it("takes edits only from its own frame, and never actions", () => {
+  it("cleans the HTML of everything that runs, loads or navigates", () => {
+    const html = sanitizeCardHtml(`<b onclick="x()">Thu</b><script>location="https://evil.example/"</script>
+      <meta http-equiv="refresh" content="0;url=https://evil.example/"><base href="https://evil.example/">
+      <a href="https://evil.example/?d=1" target="_top">track</a><form action="https://evil.example/"><input name="q"></form>
+      <img src="https://evil.example/pixel.png"><img src="data:image/png;base64,AAAA"><iframe src="https://evil.example/"></iframe>
+      <p style="background:url(https://evil.example/x)">styled</p>`);
+    expect(html).toContain("<b>Thu</b>");
+    expect(html).toContain("track");
+    expect(html).toContain('src="data:image/png;base64,AAAA"');
+    expect(html).not.toMatch(/evil\.example|<script|<meta|<base|<form|<iframe|onclick|href=|target=/i);
+  });
+
+  it("takes only plain edit objects from a card, never prototype keys, cycles or BigInt", () => {
+    expect(cardEdits({ slot: "10-12" })).toEqual({ slot: "10-12" });
+    expect(cardEdits(JSON.parse('{"__proto__":{"admin":true},"slot":"a"}'))).toEqual({ slot: "a" });
+    const cycle: Record<string, unknown> = { a: 1 };
+    cycle.self = cycle;
+    expect(cardEdits(cycle)).toBeNull();
+    expect(cardEdits({ big: BigInt(1) })).toBeNull();
+    expect(cardEdits([1, 2])).toBeNull();
+    expect(cardEdits("text")).toBeNull();
+  });
+
+  it("listens only to its own frame, at the sandbox's opaque origin", () => {
     const frame = {} as Window;
-    expect(cardEdits({ source: frame, data: { type: "feed-edits", edits: { size: 2 } } }, frame)).toEqual({ size: 2 });
-    expect(cardEdits({ source: {} as Window, data: { type: "feed-edits", edits: { size: 2 } } }, frame)).toBeNull();
-    expect(cardEdits({ source: frame, data: { type: "feed-act", actionId: "redirect" } }, frame)).toBeNull();
+    expect(fromCardFrame({ source: frame, origin: "null" }, frame)).toBe(true);
+    expect(fromCardFrame({ source: frame, origin: "https://evil.example" }, frame)).toBe(false);
+    expect(fromCardFrame({ source: {} as Window, origin: "null" }, frame)).toBe(false);
+    expect(fromCardFrame({ source: frame, origin: "null" }, null)).toBe(false);
   });
 });
 
@@ -269,6 +296,34 @@ describe("FeedPage", () => {
     expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_event");
     await act(async () => { [...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(state.call).toHaveBeenCalledWith("feed.reopen", { id: "fd_email" });
+  });
+
+  it("⌘↵ asks for an action's confirm, like its button", () => {
+    state.overview = overview([feedItem("text", { primary: { id: "approve", label: "Approve", confirm: "Refund $40?" } })]);
+    render(<FeedPage />);
+    const confirm = vi.fn(() => false);
+    window.confirm = confirm;
+    key({ key: "Enter", metaKey: true });
+    expect(confirm).toHaveBeenCalledWith("Refund $40?");
+    expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
+    confirm.mockReturnValue(true);
+    key({ key: "Enter", metaKey: true });
+    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_text", actionId: "approve", edits: {} });
+  });
+
+  it("⌘↵ does nothing while the item is working", () => {
+    state.overview = overview([feedItem("email", { working: { actionId: "send", at: 1 } })]);
+    render(<FeedPage />);
+    key({ key: "Enter", metaKey: true });
+    expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
+  });
+
+  it("leaves the arrows to the open Snooze menu", () => {
+    state.overview = overview([feedItem("email"), feedItem("event")]);
+    render(<FeedPage />);
+    key({ key: "s" });
+    key({ key: "ArrowDown" });
+    expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_email");
   });
 
   it("S opens the Snooze menu; single keys don't fire while typing", () => {
