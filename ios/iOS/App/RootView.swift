@@ -147,7 +147,6 @@ struct RouteDestination: View {
         case .page: threadsAndTools.studioStar(route)
         case .thread, .pages, .automations, .automation, .botAutomation, .usage, .archived: threadsAndTools
         case .visualChats, .visualChat: visualChat
-        case .terminals: studioItems
         default: studioItems.studioStar(route)
         }
     }
@@ -173,7 +172,6 @@ struct RouteDestination: View {
         case .artifact(let id): ArtifactView(id: id)
         case .design(let id): DesignView(id: id).id(id)
         case .mini(let id): MiniAppView(id: id).id(id)
-        case .terminals(let scope, let title): TerminalsView(scope: scope, title: title)
         default: EmptyView()
         }
     }

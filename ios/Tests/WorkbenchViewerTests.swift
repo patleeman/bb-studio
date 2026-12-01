@@ -5,8 +5,9 @@ import XCTest
 @MainActor
 final class WorkbenchViewerTests: XCTestCase {
     private func tab(_ kind: String, id: String? = nil, path: String? = nil, environmentId: String? = nil, url: String? = nil,
-                     support: WorkbenchTab.Support = .native) -> WorkbenchTab {
-        WorkbenchTab(id: "t", ref: .init(kind: kind, id: id, path: path, environmentId: environmentId, url: url), title: "T", support: support)
+                     terminalId: String? = nil, support: WorkbenchTab.Support = .native) -> WorkbenchTab {
+        WorkbenchTab(id: "t", ref: .init(kind: kind, id: id, path: path, environmentId: environmentId, url: url, terminalId: terminalId),
+                     title: "T", support: support)
     }
 
     func testEveryKindHasItsView() {
@@ -21,7 +22,9 @@ final class WorkbenchViewerTests: XCTestCase {
         XCTAssertEqual(WorkbenchTabKind(tab("diff")), .diff(path: nil))
         XCTAssertEqual(WorkbenchTabKind(tab("browser", url: "https://example.com", support: .web)), .browser(URL(string: "https://example.com")!))
         XCTAssertEqual(WorkbenchTabKind(tab("browser", url: "javascript:alert(1)", support: .web)), .unsafeLink)
-        XCTAssertEqual(WorkbenchTabKind(tab("terminal")), .terminal)
+        XCTAssertEqual(WorkbenchTabKind(tab("terminal", terminalId: "term_1")), .terminal("term_1"), "a terminal tab is its own terminal")
+        XCTAssertEqual(WorkbenchTabKind(tab("terminal")), .incomplete, "a terminal tab names its terminal")
+        XCTAssertEqual(WorkbenchTabKind(tab("terminal", terminalId: "")), .incomplete)
         XCTAssertEqual(WorkbenchTabKind(tab("worker", id: "thr_1")), .thread("thr_1", worker: true))
         XCTAssertEqual(WorkbenchTabKind(tab("vscode", support: .desktopOnly)), .desktopOnly)
         XCTAssertEqual(WorkbenchTabKind(tab("memory", support: .web)), .web)

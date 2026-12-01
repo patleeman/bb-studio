@@ -917,22 +917,20 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         shot("message-sent-time")
     }
 
-    /// Opens terminals from a scratch thread's menu, named by
-    /// `TEST_RUNNER_BBGO_QA_QUEUE_THREAD`, never a real one.
+    /// Starts a terminal from a scratch thread's Workbench menu, named by
+    /// `TEST_RUNNER_BBGO_QA_QUEUE_THREAD`, never a real one: it opens as its
+    /// own tab, runs a command, and closing it closes the tab.
     func testTerminal() throws {
         try requireQAServer()
         app.launchStaged(server: qaServer)
         guard let id = ProcessInfo.processInfo.environment["BBGO_QA_QUEUE_THREAD"] else { throw XCTSkip("no scratch thread") }
         app.open(URL(string: "bbstudio://thread/\(id)")!)
-        let more = app.buttons["More"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 15), "thread")
-        more.tap()
-        app.buttons["Terminals"].tap()
-        let create = app.buttons["newTerminal"]
-        XCTAssertTrue(create.waitForExistence(timeout: 10), "terminal list")
-        create.tap()
-        let canvas = app.descendants(matching: .any)["terminalCanvas"]
-        XCTAssertTrue(canvas.waitForExistence(timeout: 10), "terminal screen")
+        let workbench = app.descendants(matching: .any)["workbenchButton"].firstMatch
+        XCTAssertTrue(workbench.waitForExistence(timeout: 15), "thread")
+        workbench.press(forDuration: 1.0)
+        app.buttons["Start terminal"].tap()
+        let canvas = app.textViews.matching(NSPredicate(format: "identifier BEGINSWITH 'terminal-'")).firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 15), "the terminal's tab")
         let connecting = app.staticTexts["Connecting…"]
         let deadline = Date().addingTimeInterval(15)
         while connecting.exists && Date() < deadline { sleep(1) }
@@ -942,16 +940,14 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         app.typeText("echo bbgo-qa-$((6*7))\n")
         sleep(3)
         shot("terminal-shell")
-        app.buttons["Terminal actions"].tap()
-        XCTAssertTrue(app.buttons["Close Terminal"].waitForExistence(timeout: 5), "menu")
+        app.openConversationMenu()
+        XCTAssertTrue(app.buttons["Close Terminal"].waitForExistence(timeout: 5), "its actions in the conversation's menu")
         shot("terminal-menu")
         app.buttons["Close Terminal"].tap()
         let confirm = app.buttons["Close Terminal"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
-        XCTAssertTrue(create.waitForExistence(timeout: 10), "back on the list")
-        sleep(1)
-        shot("terminal-list")
+        XCTAssertTrue(canvas.waitForNonExistence(timeout: 10), "the tab closed with it")
     }
 
     /// A reply's `::inline-vis` directives on a scratch thread named by
