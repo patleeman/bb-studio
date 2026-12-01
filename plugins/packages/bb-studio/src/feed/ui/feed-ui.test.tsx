@@ -100,6 +100,14 @@ describe("renderers", () => {
     expect(onAct).toHaveBeenCalledWith("send", { "draft.body": "Yes to all three. Talk Friday." });
   });
 
+  it("keeps the draft open after it loses focus, so the actions row doesn't move under the pointer", () => {
+    card(feedItem("email"));
+    click($("[data-testid=feed-draft] button"));
+    const textarea = $<HTMLTextAreaElement>("[data-testid=feed-draft] textarea")!;
+    act(() => { textarea.dispatchEvent(new FocusEvent("blur", { bubbles: true })); textarea.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect($("[data-testid=feed-draft] textarea")).not.toBeNull();
+  });
+
   it("sends a decision's choice", () => {
     const { onAct } = card(feedItem("decision"));
     click(container.querySelectorAll("input[type=radio]")[1]!);

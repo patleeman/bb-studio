@@ -10,8 +10,8 @@ import { FeedBody, type Edits } from "./renderers";
 import { snoozeChoices } from "./snooze";
 
 export const KIND_ICONS: Record<FeedItem["kind"], string> = {
-  email: "Mail", event: "Calendar", invite: "CalendarCheck", task: "CircleCheck", waiting: "Hourglass", digest: "ListChecks",
-  github_pr: "GitPullRequest", diff: "FileDiff", suggested_schedule: "Clock", decision: "Split", text: "FileText", custom: "Box",
+  email: "Mail", event: "Calendar", invite: "CalendarCheckOut02", task: "CircleCheck", waiting: "Clock", digest: "ListTodo",
+  github_pr: "GitPullRequest", diff: "FileDiff", suggested_schedule: "TimeSchedule", decision: "MessageQuestion", text: "FileText", custom: "PackageReceive",
 };
 
 const DOWN_REASONS = [
@@ -125,8 +125,8 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
         </DropdownMenu>
         <button type="button" className={BTN} data-testid="feed-done" disabled={busy} onClick={onDone}>{item.doneLabel ?? "Done"}</button>
         <span className="flex-1" />
-        <button type="button" className={ICON_BTN} aria-label="Useful" aria-pressed={item.feedback === "up"} onClick={() => onFeedback(item.feedback === "up" ? null : "up")}><Icon name="ThumbsUp" className="size-3.5" /></button>
-        <button type="button" className={ICON_BTN} aria-label="Not useful" aria-pressed={asking || item.feedback === "down"} data-testid="feed-down" onClick={() => setAsking((open) => !open)}><Icon name="ThumbsDown" className="size-3.5" /></button>
+        <button type="button" className={ICON_BTN} aria-label="Useful" aria-pressed={item.feedback === "up"} onClick={() => onFeedback(item.feedback === "up" ? null : "up")}><Icon name="studio/thumb" className="size-3.5" /></button>
+        <button type="button" className={ICON_BTN} aria-label="Not useful" aria-pressed={asking || item.feedback === "down"} data-testid="feed-down" onClick={() => setAsking((open) => !open)}><Icon name="studio/thumb" className="size-3.5 rotate-180" /></button>
       </footer>
       {asking ? (
         <form className="mx-3.5 mb-3.5 rounded-md border border-border bg-muted/40 px-3.5 py-3" data-testid="feed-down-form"

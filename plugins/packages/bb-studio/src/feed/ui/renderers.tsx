@@ -44,15 +44,20 @@ function Person({ name, detail, at }: { name: string; detail?: string | undefine
   );
 }
 
-/** A prepared draft: read as text, click to edit in place. */
+/**
+ * A prepared draft: read as text, click to edit in place. It stays an editor
+ * once opened, sized to its text, so leaving it never moves the actions row
+ * under the pointer (a click on Send would land on nothing).
+ */
 export function DraftBox({ label, value, onChange, disabled }: { label: string; value: string; onChange(value: string): void; disabled: boolean }) {
   const [editing, setEditing] = useState(false);
   return (
     <div className={`mt-3 px-3 py-2.5 ${SUNK}`} data-testid="feed-draft">
       <div className={`mb-1.5 text-[11.5px] ${MUTED}`}>{label}</div>
       {editing ? (
-        <textarea aria-label={label} autoFocus disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)} onBlur={() => setEditing(false)}
-          className="min-h-28 w-full resize-y bg-transparent text-[13.5px] leading-relaxed outline-none" />
+        <textarea aria-label={label} autoFocus disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)}
+          rows={Math.max(2, value.split("\n").length + Math.floor(value.length / 90))}
+          className="block w-full resize-y bg-transparent text-[13.5px] leading-relaxed outline-none" />
       ) : (
         <button type="button" disabled={disabled} onClick={() => setEditing(true)} className="block w-full whitespace-pre-wrap text-left text-[13.5px] leading-relaxed text-foreground/90 focus-visible:outline-none">
           {value || <span className={MUTED}>Write a reply</span>}

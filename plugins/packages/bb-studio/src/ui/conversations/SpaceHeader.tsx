@@ -129,7 +129,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
         </DropdownMenu>
       </div>
       <nav aria-label="Bot pages" className="mt-2 flex flex-col gap-px">
-        {row("home", "Home", <Icon name="House" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
+        {row("home", "Home", <Icon name="studio/home" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
         {row("memory", "Memory", <span className="text-sm leading-none">◈</span>)}
         {row("library", "Library", <Icon name="studio/library" className="size-4" />)}
       </nav>

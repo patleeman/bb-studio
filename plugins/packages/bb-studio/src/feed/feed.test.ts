@@ -294,3 +294,15 @@ describe("the studio skill's feed section", () => {
     for (const kind of Object.keys(EXAMPLES)) expect(section).toContain(`| \`${kind}\` |`);
   });
 });
+
+describe("feed tools in sessions", () => {
+  it("loads feed_publish, feed_update and feed_resolve for Main, conversations, workers and runners", async () => {
+    const { scopeTools } = await import("../tool-scope");
+    const full = ["pages_read", "feed_publish", "feed_update", "feed_resolve", "design_rename"];
+    for (const kind of ["main", "conversation", "worker", "runner"] as const) {
+      const scope = scopeTools({ kind, full, providerId: "codex", lean: false, deferSupported: true });
+      expect(scope.loaded, kind).toEqual(expect.arrayContaining(["feed_publish", "feed_update", "feed_resolve"]));
+    }
+    expect(scopeTools({ kind: "classifier", full, providerId: "codex", lean: false, deferSupported: true }).loaded).toEqual([]);
+  });
+});

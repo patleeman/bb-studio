@@ -131,7 +131,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
           <h1 className="text-[26px] font-medium">Nothing needs you.</h1>
           {overview.data!.doneToday ? <p className="mt-2 text-sm text-muted-foreground">You cleared {overview.data!.doneToday} today.</p> : null}
           {snoozed.length ? <button type="button" className="mt-5 inline-flex items-center gap-1.5 text-[12.5px] text-muted-foreground hover:text-foreground" onClick={() => setShowSnoozed((shown) => !shown)}>
-            <Icon name="Moon" className="size-3.5" />{snoozed.length} snoozed
+            <Icon name="studio/moon" className="size-3.5" />{snoozed.length} snoozed
           </button> : null}
           {showSnoozed ? <SnoozedList items={snoozed} now={now} onWake={(item) => void reopen(item)} /> : null}
         </section>
@@ -149,7 +149,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
               {held.map((group) => (
                 <div key={`${group.publisher.type}:${group.publisher.id}`} className="mt-1.5 border-t border-border pt-1.5" data-testid="feed-held">
                   <div className="flex items-center gap-2.5 px-2.5 py-2 text-[12.5px] text-muted-foreground">
-                    <Icon name="CirclePause" className="size-3.5" />
+                    <Icon name="Pause" className="size-3.5" />
                     <span><b className="font-medium text-foreground/80">{group.publisher.title}</b> · {group.items.length} held</span>
                     <span className="flex-1" />
                     <button type="button" onClick={() => setShowHeld((shown) => !shown)} className="hover:text-foreground">{showHeld ? "Hide" : "Show"}</button>
@@ -159,7 +159,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
               ))}
             </div>
             {snoozed.length ? <button type="button" className="mt-3 inline-flex items-center gap-1.5 px-2.5 text-[12px] text-muted-foreground hover:text-foreground" onClick={() => setShowSnoozed((shown) => !shown)} data-testid="feed-snoozed-link">
-              <Icon name="Moon" className="size-3.5" />{snoozed.length} snoozed
+              <Icon name="studio/moon" className="size-3.5" />{snoozed.length} snoozed
             </button> : null}
             {showSnoozed ? <SnoozedList items={snoozed} now={now} onWake={(item) => void reopen(item)} /> : null}
             <p className="mt-4 px-2.5 text-xs text-muted-foreground" aria-hidden><Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>⌘↵</Kbd> act · <Kbd>S</Kbd> snooze · <Kbd>E</Kbd> done</p>
@@ -185,7 +185,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
       )}
       {toast ? (
         <div role="status" data-testid="feed-toast" className="fixed right-5 bottom-5 z-50 flex h-11 items-center gap-3 rounded-lg bg-popover pr-2 pl-3.5 text-[13px] text-popover-foreground shadow-lg ring-1 ring-border">
-          <Icon name="Moon" className="size-3.5 text-muted-foreground" />
+          <Icon name="studio/moon" className="size-3.5 text-muted-foreground" />
           <b className="font-medium">{toast.text}</b>
           {toast.undo ? <button type="button" className="px-2 font-semibold text-primary" onClick={() => { toast.undo?.(); setToast(null); }}>Undo</button> : null}
           <button type="button" aria-label="Dismiss" className="grid size-6 place-items-center text-muted-foreground" onClick={() => setToast(null)}><Icon name="X" className="size-3" /></button>
