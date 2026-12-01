@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// These fixtures are also strictly validated against the generated JSON schemas by

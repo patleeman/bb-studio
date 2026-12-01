@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import UIKit
+@testable import BBShared
 @testable import BBStudio
 
 @MainActor

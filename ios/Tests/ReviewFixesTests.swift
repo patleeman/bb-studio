@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Code review fixes: links that come before the Bots load (M7), plain bb

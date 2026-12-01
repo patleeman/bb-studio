@@ -15,6 +15,30 @@ public struct PageMeta: Codable, Identifiable, Hashable, Sendable {
     public var updatedBy: String?
     public var archived: Bool?
 
+    public init(
+        id: String,
+        projectId: String? = nil,
+        parentId: String? = nil,
+        title: String? = nil,
+        icon: String? = nil,
+        position: Double? = nil,
+        createdAt: Double? = nil,
+        updatedAt: Double? = nil,
+        updatedBy: String? = nil,
+        archived: Bool? = nil
+    ) {
+        self.id = id
+        self.projectId = projectId
+        self.parentId = parentId
+        self.title = title
+        self.icon = icon
+        self.position = position
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.updatedBy = updatedBy
+        self.archived = archived
+    }
+
     public var displayTitle: String {
         let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return title.isEmpty ? "Untitled" : title
@@ -72,6 +96,14 @@ public struct PageCommentThread: Decodable, Identifiable, Hashable, Sendable {
         public var authorName: String
         public var text: String
         public var createdAt: Double
+
+        public init(id: String, author: String, authorName: String, text: String, createdAt: Double) {
+            self.id = id
+            self.author = author
+            self.authorName = authorName
+            self.text = text
+            self.createdAt = createdAt
+        }
     }
 
     public var id: String
@@ -81,12 +113,26 @@ public struct PageCommentThread: Decodable, Identifiable, Hashable, Sendable {
     public var quote: String
     public var comments: [Comment]
     public var updatedAt: Double
+
+    public init(id: String, resolved: Bool, blockId: String? = nil, quote: String, comments: [Comment], updatedAt: Double) {
+        self.id = id
+        self.resolved = resolved
+        self.blockId = blockId
+        self.quote = quote
+        self.comments = comments
+        self.updatedAt = updatedAt
+    }
 }
 
 /// A block with text that a new comment can be anchored to.
 public struct PageTextBlock: Decodable, Identifiable, Hashable, Sendable {
     public var id: String
     public var text: String
+
+    public init(id: String, text: String) {
+        self.id = id
+        self.text = text
+    }
 }
 
 /// The last page tree, for opening instantly and offline.
@@ -94,6 +140,11 @@ public struct PagesSnapshot: Codable, Sendable {
     public static let cacheKey = "pages-tree"
     public var pages: [PageMeta]
     public var projectNames: [String: String]
+
+    public init(pages: [PageMeta], projectNames: [String: String]) {
+        self.pages = pages
+        self.projectNames = projectNames
+    }
 }
 
 // MARK: Pages

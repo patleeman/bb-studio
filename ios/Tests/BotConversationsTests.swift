@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 final class BotConversationsTests: XCTestCase {

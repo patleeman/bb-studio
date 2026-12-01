@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The Workbench's pure parts: loaded views, links, the contract, which tab shows, New tab's refs.

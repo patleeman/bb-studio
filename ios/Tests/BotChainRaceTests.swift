@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The Bot chat's earlier threads load above it while the chain can change

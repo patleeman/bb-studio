@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The composer's one indicator while you dictate or talk, and the voice clock it ticks on.

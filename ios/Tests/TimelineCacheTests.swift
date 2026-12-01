@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The Bot chat (and every thread) draws its cached rows at once, merges the

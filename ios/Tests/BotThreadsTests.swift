@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The Bot's threads, grouped and labeled as on the desktop Bots sidebar.

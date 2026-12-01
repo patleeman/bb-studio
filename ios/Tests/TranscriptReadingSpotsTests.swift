@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// A transcript rebuilt in place (the Duo folding, the window resizing)

@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The one list's Projects: BB's threads that belong to no Bot, by project.

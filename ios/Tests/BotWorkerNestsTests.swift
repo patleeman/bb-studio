@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// One list of workers under each conversation (Studio's src/worker-order.ts):

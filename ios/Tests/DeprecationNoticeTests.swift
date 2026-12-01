@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// A new Codex fork (a Bot's side thread) opens with Codex's deprecation

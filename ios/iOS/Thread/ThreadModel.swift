@@ -268,6 +268,10 @@ final class ThreadModel: ObservableObject {
             BurstDemo.run(self)
         }
         #endif
+        if let listener {
+            realtime?.removeListener(listener)
+            self.listener = nil
+        }
         boundClient = client
         realtime = app.realtime
         app.realtime.subscribeThread(threadId)
@@ -316,7 +320,10 @@ final class ThreadModel: ObservableObject {
         refreshTask = nil
         pending = []
         realtime?.unsubscribeThread(threadId)
-        if let listener { realtime?.removeListener(listener) }
+        if let listener {
+            realtime?.removeListener(listener)
+            self.listener = nil
+        }
     }
 
     private var client: BBClient? { boundClient }
@@ -736,10 +743,12 @@ final class ThreadModel: ObservableObject {
         guard let client,
               (UserDefaults.standard.string(forKey: ServerScope.key("runningPlugins", serverURL: serverURL)) ?? "").split(separator: ",").contains("plannotator")
         else { return }
-        if let review = try? await client.activePlanReview(threadId) {
-            planReview = review
-        } else {
+        do {
+            planReview = try await client.activePlanReview(threadId)
+        } catch where (error as? BBError)?.status == 404 {
             planReview = nil
+        } catch {
+            // Keep existing planReview on transient network errors.
         }
     }
 

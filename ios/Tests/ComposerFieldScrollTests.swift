@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The composer's field scrolls only when its text is taller than the frame

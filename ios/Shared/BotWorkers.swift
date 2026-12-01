@@ -6,6 +6,11 @@ public struct WorkerInfo: Equatable, Hashable, Sendable {
     public struct Owner: Equatable, Hashable, Sendable {
         public var threadId: String
         public var title: String
+
+        public init(threadId: String, title: String) {
+            self.threadId = threadId
+            self.title = title
+        }
     }
 
     public var threadId: String
@@ -111,7 +116,7 @@ public struct WorkerInfo: Equatable, Hashable, Sendable {
         return interactions.filter { $0.payload.kind != "approval" }
     }
 
-    static func age(_ at: Double, now: Date) -> String {
+    public static func age(_ at: Double, now: Date) -> String {
         let minutes = max(0, now.timeIntervalSince1970 * 1000 - at) / 60_000
         if minutes < 1 { return "now" }
         if minutes < 60 { return "\(Int(minutes))m" }

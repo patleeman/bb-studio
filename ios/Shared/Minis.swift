@@ -298,7 +298,7 @@ public enum MiniRelay {
     }
 
     /// JavaScript's `String(value)` for the values a frame sends as ids and names.
-    static func jsString(_ value: OrderedJSON?) -> String {
+    public static func jsString(_ value: OrderedJSON?) -> String {
         switch value {
         case nil: "undefined"
         case .null?: "null"

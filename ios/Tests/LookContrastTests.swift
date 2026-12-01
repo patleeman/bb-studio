@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Round 5, change 5: every theme's text steps read on its canvas, and its

@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// The Workbench menu's add section: the desktop's New actions in its order, what each makes, and Open link's addresses.

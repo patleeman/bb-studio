@@ -148,6 +148,7 @@ final class WebRTCLiveTransport: NSObject, LivePeer {
     }
 
     func close() {
+        finishGathering()
         meter?.cancel()
         channel?.close()
         peer?.close()

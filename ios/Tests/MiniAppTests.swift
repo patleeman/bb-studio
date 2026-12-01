@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Studio mini apps on the phone: decoding, the frame URL and host page, and

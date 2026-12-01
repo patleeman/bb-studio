@@ -1,6 +1,7 @@
 import AVFAudio
 import WebRTC
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 // Nov 4: hands-free voice lost its sound mid-session, played on the earpiece, and

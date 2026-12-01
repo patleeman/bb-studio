@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Files outside the workspace (`/tmp/shot.png`) load from BB's host-files

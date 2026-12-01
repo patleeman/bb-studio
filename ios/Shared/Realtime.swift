@@ -15,6 +15,7 @@ public enum RealtimeEvent: Sendable {
 public final class BBRealtime {
     private let client: BBClient
     private var task: URLSessionWebSocketTask?
+    private var reconnectTask: Task<Void, Never>?
     private var subscriptions: [String: JSONValue] = [:]
     private var listeners: [UUID: (RealtimeEvent) -> Void] = [:]
     private var backoff = ReconnectBackoff()
@@ -34,6 +35,8 @@ public final class BBRealtime {
     public func start() {
         guard !running else { return }
         running = true
+        reconnectTask?.cancel()
+        reconnectTask = nil
         backoff = ReconnectBackoff()
         dropped = false
         connect()
@@ -44,6 +47,8 @@ public final class BBRealtime {
 
     public func stop() {
         running = false
+        reconnectTask?.cancel()
+        reconnectTask = nil
         pingTimer?.invalidate()
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
@@ -145,8 +150,11 @@ public final class BBRealtime {
         // that stayed up a while starts over from a short wait.
         let delay = backoff.delay(afterUptime: connectedAt.map { Date().timeIntervalSince($0) })
         connectedAt = nil
-        Task { @MainActor in
+        reconnectTask?.cancel()
+        reconnectTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.reconnectTask = nil
             self.connect()
         }
     }

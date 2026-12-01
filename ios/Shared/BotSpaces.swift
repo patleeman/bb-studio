@@ -32,7 +32,7 @@ public struct BotSpace: Codable, Hashable, Sendable, Identifiable {
 
     public var paused: Bool { state == "paused" || state == "stopped" }
 
-    init?(_ wire: Studio.BotSpacesOutputBotsItem) {
+    public init?(_ wire: Studio.BotSpacesOutputBotsItem) {
         guard let id = wire.id, !id.isEmpty else { return nil }
         self.id = id
         name = wire.name ?? BotInfo.defaultName
@@ -84,7 +84,7 @@ public struct BotSpaces: Codable, Hashable, Sendable {
     public var bots: [BotSpace]
     public var currentBotId: String?
 
-    init(_ wire: Studio.BotSpacesOutput) {
+    public init(_ wire: Studio.BotSpacesOutput) {
         bots = (wire.bots ?? []).compactMap(BotSpace.init)
         currentBotId = wire.currentBotId
     }
@@ -282,7 +282,7 @@ public struct BotThreadsView: Codable, Hashable, Sendable {
     public var hiddenToday: Int
     public var olderConversations: Int
 
-    init(_ wire: Studio.BotThreadsViewOutput) {
+    public init(_ wire: Studio.BotThreadsViewOutput) {
         botId = wire.botId
         conversations = (wire.conversations ?? []).compactMap(BotConversation.init)
         workers = (wire.workers ?? []).compactMap(BotWorker.init)
@@ -326,7 +326,7 @@ public enum BotSpacesSupport: String, Codable, Sendable {
         AppGroup.defaults.bool(forKey: errorKey(serverURL))
     }
 
-    static func rememberErrorAnswer(_ value: Bool, serverURL: URL) {
+    public static func rememberErrorAnswer(_ value: Bool, serverURL: URL) {
         if value {
             AppGroup.defaults.set(true, forKey: errorKey(serverURL))
         } else {
@@ -334,7 +334,7 @@ public enum BotSpacesSupport: String, Codable, Sendable {
         }
     }
 
-    static func store(_ value: BotSpacesSupport, serverURL: URL) {
+    public static func store(_ value: BotSpacesSupport, serverURL: URL) {
         if value == .unknown {
             AppGroup.defaults.removeObject(forKey: key(serverURL))
         } else {
@@ -382,7 +382,7 @@ extension BBClient {
 }
 
 extension Studio.BotThreadsChangedEvent {
-    init?(signal event: RealtimeEvent) {
+    public init?(signal event: RealtimeEvent) {
         guard case .pluginSignal("studio", Studio.Channel.bot_threads_changed, let payload) = event,
             let botId = payload["botId"]?.stringValue, !botId.isEmpty
         else { return nil }

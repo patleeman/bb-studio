@@ -116,14 +116,14 @@ public struct StudioItem: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension StudioItem {
-    init(page: PageMeta) {
+    public init(page: PageMeta) {
         self.init(
             pluginId: "pages", itemId: page.id, kind: "page", title: page.title ?? "", icon: page.emoji,
             projectId: page.projectId, parentId: page.parentId, createdAt: page.createdAt ?? 0,
             updatedAt: page.updatedAt ?? page.createdAt ?? 0, href: "/plugins/studio/studio/pages/\(page.id)")
     }
 
-    init(recording: Recording) {
+    public init(recording: Recording) {
         var facts = [Fact(id: "length", value: Self.clock(recording.durationMs))]
         if let words = recording.wordCount { facts.append(Fact(id: "words", value: words.formatted())) }
         let badge: Badge? =
@@ -140,7 +140,7 @@ extension StudioItem {
             href: "/plugins/studio/studio/recordings/\(recording.id)")
     }
 
-    init(drawing: DrawingSummary) {
+    public init(drawing: DrawingSummary) {
         self.init(
             pluginId: "excalidraw", itemId: drawing.id, kind: "drawing", title: drawing.name,
             createdAt: drawing.createdAt, updatedAt: drawing.updatedAt,
@@ -152,7 +152,7 @@ extension StudioItem {
     }
 
     /// `65_000` → `1:05`.
-    static func clock(_ ms: Double) -> String {
+    public static func clock(_ ms: Double) -> String {
         let total = max(0, Int(ms / 1000))
         let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
@@ -190,10 +190,10 @@ public struct StudioKindInfo: Codable, Hashable, Sendable {
 }
 
 /// Studio's starred items, newest-starred first.
-enum StudioStars {
+public enum StudioStars {
     /// The list after starring or unstarring `item` at `now` (ms). Starring a
     /// starred item again keeps its place, as the server keeps its time.
-    static func toggled(_ starred: [StudioItem], _ item: StudioItem, on: Bool, now: Double) -> [StudioItem] {
+    public static func toggled(_ starred: [StudioItem], _ item: StudioItem, on: Bool, now: Double) -> [StudioItem] {
         var list = starred.filter { $0.id != item.id }
         guard on else { return list }
         var entry = starred.first { $0.id == item.id } ?? item
@@ -203,7 +203,7 @@ enum StudioStars {
     }
 
     /// Newest-starred first; ties keep their order.
-    static func sorted(_ starred: [StudioItem]) -> [StudioItem] {
+    public static func sorted(_ starred: [StudioItem]) -> [StudioItem] {
         starred.enumerated()
             .sorted { a, b in
                 let (x, y) = (a.element.starredAt ?? 0, b.element.starredAt ?? 0)
@@ -265,6 +265,13 @@ public struct StudioSnapshot: Codable, Sendable {
     public var tags: [StudioTag]?
     /// Nil when the Studio plugin predates stars.
     public var starred: [StudioItem]?
+
+    public init(items: [StudioItem], kinds: [StudioKindInfo]? = nil, tags: [StudioTag]? = nil, starred: [StudioItem]? = nil) {
+        self.items = items
+        self.kinds = kinds
+        self.tags = tags
+        self.starred = starred
+    }
 }
 
 extension BBClient {

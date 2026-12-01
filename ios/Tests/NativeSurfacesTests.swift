@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Plan step 12: the Bot Live Activity's state, the widgets on Bot spaces,

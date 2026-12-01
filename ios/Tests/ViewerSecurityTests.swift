@@ -1,5 +1,6 @@
 import WebKit
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Round 7 review (B4, B5, S1): agent-written HTML stays on its own document,

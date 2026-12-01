@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Round 7: the page viewer's pure parts, each feature at desktop parity.

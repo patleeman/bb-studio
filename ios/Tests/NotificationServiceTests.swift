@@ -40,7 +40,10 @@ final class NotificationServiceTests: XCTestCase {
         let newest = NotificationChoiceCategory.makeCategory(choices: ["Fresh"], freeText: false)
 
         let merged = NotificationChoiceCategory.mergedCategories(existing: existing, adding: newest)
-        XCTAssertEqual(merged.map(\.identifier).sorted(), ["BB_CHOICE.Fresh", "BB_LOOP"])
+        let dynamic = merged.filter { $0.identifier.hasPrefix(NotificationChoiceCategory.prefix) }
+        XCTAssertEqual(dynamic.count, NotificationChoiceCategory.maxDynamicCount)
+        XCTAssertTrue(merged.contains(where: { $0.identifier == "BB_LOOP" }))
+        XCTAssertTrue(merged.contains(where: { $0.identifier == "BB_CHOICE.Fresh" }))
     }
 
     func testDidReceiveLeavesNonChoiceRequestsUnchanged() {

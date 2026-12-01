@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// A message's text as it reads (`MarkdownAttributed`): what in-place

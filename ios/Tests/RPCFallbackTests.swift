@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Studio's kinds are called on Studio only; there is no fallback to the retired plugins.

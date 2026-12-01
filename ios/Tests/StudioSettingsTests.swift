@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Studio's own settings moved out of BB's plugin settings into `settings.get`;

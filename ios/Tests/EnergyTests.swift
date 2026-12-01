@@ -1,4 +1,5 @@
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Policies that keep the app from waking the radio and CPU when nothing changed.

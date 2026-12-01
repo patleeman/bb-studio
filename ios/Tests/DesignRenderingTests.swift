@@ -1,5 +1,6 @@
 import WebKit
 import XCTest
+@testable import BBShared
 @testable import BBStudio
 
 /// Round 7 review (S8, S9): exports name files safely, a page load ends once on

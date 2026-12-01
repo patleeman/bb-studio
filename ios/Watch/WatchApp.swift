@@ -1,3 +1,4 @@
+@_exported import BBShared
 import SwiftUI
 import WatchKit
 import WidgetKit
