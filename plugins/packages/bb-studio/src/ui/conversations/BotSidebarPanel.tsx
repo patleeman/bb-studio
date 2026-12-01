@@ -58,6 +58,8 @@ import { DefaultModelDialog } from "../bot/DefaultModel";
 import { newConversationPath } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { resumeWord, SpaceHeader, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
+import { FEED_SUBPATH } from "../../feed/ui/route";
+import { useFeedCount } from "../../feed/ui/use-feed-count";
 import { useAppMode } from "./app-mode";
 import { accentOf } from "../../theme/engine";
 import { publishSceneSignals, workerSlots } from "../../theme/signals";
@@ -428,9 +430,11 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const workerRow = useMemo(() => ({ now, onOpen: openWorker, providers, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, openWorker, providers, rowTargets, slots]);
   const botRow = list.data?.bots.find((each) => each.id === bot?.id);
   const running = workers.filter((row) => row.status === "running").length + conversations.filter((row) => row.running).length;
+  const feedCount = useFeedCount(bot?.id ?? null);
   const openPage = (next: SpacePage) => {
     if (!bot) return;
-    if (next === "memory") toPanel(`${MEMORY_SUBPATH}/${encodeURIComponent(bot.id)}`);
+    if (next === "home") toPanel(`${FEED_SUBPATH}/${encodeURIComponent(bot.id)}`);
+    else if (next === "memory") toPanel(`${MEMORY_SUBPATH}/${encodeURIComponent(bot.id)}`);
     else if (next === "skills") toPanel(skillsPagePath(bot.id));
     else if (next === "library") toPanel();
     else if (next === "automations") { navigate.toPluginPanel("automations"); onNavigate(); }
@@ -454,7 +458,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     <nav aria-label={bot ? bot.name : "Bot"} data-testid="bot-sidebar" ref={navRef} onWheel={onWheel} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
-      <SpaceHeader bot={bot} line={welcome.data?.pending && welcome.data.problem ? welcome.data.problem : botRow?.mainProblem ?? spaceLine(botRow, running)} resume={resumeWord(botRow)} chooseModel={!!botRow?.mainNeedsModel} glass={glass} page={page} onPage={openPage}
+      <SpaceHeader feedCount={feedCount} bot={bot} line={welcome.data?.pending && welcome.data.problem ? welcome.data.problem : botRow?.mainProblem ?? spaceLine(botRow, running)} resume={resumeWord(botRow)} chooseModel={!!botRow?.mainNeedsModel} glass={glass} page={page} onPage={openPage}
         menu={{
           resume: () => {
             if (!bot) return;

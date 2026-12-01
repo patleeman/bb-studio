@@ -15,7 +15,7 @@ if (process.argv.some((arg) => arg.startsWith("--") && arg !== "--check")) {
 }
 
 const plugins = [
-  ["studio", "Studio", "../packages/bb-studio/src/public-contract.ts", "rpcContract", "realtimeEvents"],
+  ["studio", "Studio", "../packages/bb-studio/src/public-contract.ts", "rpcContract", "realtimeEvents", "swiftPinned"],
   ["mobile", "Mobile", "../packages/bb-studio-mobile/server.ts", "mobileContract"],
   ["studio-visual-chat", "VisualChat", "../packages/bb-studio-visual-chat/src/contract.ts", "canvasContract"],
 ];
@@ -74,7 +74,7 @@ async function collectSwiftReferences(iosRoot, namespace) {
   return { methods, channels, types };
 }
 
-function swiftSource(namespace, methods, itemSchema, events, usedRefs = null) {
+function swiftSource(namespace, methods, itemSchema, events, usedRefs = null, types = {}) {
   const declarations = [];
   const usedNames = new Set();
   const defTypes = new Map();
@@ -156,6 +156,13 @@ function swiftSource(namespace, methods, itemSchema, events, usedRefs = null) {
     }
     return false;
   };
+  // Pinned types first, so methods that share one (by its schema id) use its name.
+  for (const [name, schema] of Object.entries(types)) {
+    const { $schema: _s, id: _id, $defs: _d, ...shape } = schema;
+    const type = typeFor(shape, name, schema);
+    defTypes.set(JSON.stringify(shape), type);
+    if (type !== name) aliases.push(`  public typealias ${name} = ${type}`);
+  }
   const activeMethods = [];
   for (const [method, pair] of Object.entries(methods)) {
     const methodIdent = identifier(method).replaceAll("`", "");
@@ -210,7 +217,7 @@ const jsonValueSource = `\n/// A JSON value used when a contract accepts arbitra
 
 const item = schemaOf(studioSchemas(z).item, "output");
 const documents = new Map();
-for (const [pluginId, namespace, path, exportName, eventsName] of plugins) {
+for (const [pluginId, namespace, path, exportName, eventsName, pinnedName] of plugins) {
   const mod = await import(new URL(path, import.meta.url));
   const contract = mod[exportName];
   if (!contract) throw new Error(`Missing ${exportName} in ${path}`);
@@ -219,11 +226,25 @@ for (const [pluginId, namespace, path, exportName, eventsName] of plugins) {
   }]));
   if (eventsName && !mod[eventsName]) throw new Error(`Missing ${eventsName} in ${path}`);
   const events = eventsName ? Object.fromEntries(Object.entries(mod[eventsName]).map(([channel, value]) => [channel, schemaOf(value, "output")])) : null;
-  const document = { pluginId, methods, ...(events ? { events } : {}), ...(pluginId === "studio" ? { StudioItem: item } : {}) };
+  // Pinned: generated before native code uses them (methods, channels, extra types).
+  const pinned = pinnedName ? mod[pinnedName] : null;
+  if (pinnedName && !pinned) throw new Error(`Missing ${pinnedName} in ${path}`);
+  const types = pinned ? Object.fromEntries(Object.entries(pinned.types ?? {}).map(([name, value]) => [name, schemaOf(value, "output")])) : {};
+  const document = { pluginId, methods, ...(events ? { events } : {}), ...(pluginId === "studio" ? { StudioItem: item } : {}), ...(Object.keys(types).length ? { types } : {}) };
   documents.set(pluginId, { namespace, ...document });
   await output(`contracts/${pluginId}.schema.json`, `${JSON.stringify(document, null, 2)}\n`);
   const usedRefs = namespace === "Studio" ? await collectSwiftReferences(resolve(root, iosApp), namespace) : null;
-  await output(`${swiftDir}/${namespace}Contract.swift`, swiftSource(namespace, document.methods, document.StudioItem, document.events, usedRefs));
+  if (usedRefs && pinned) {
+    for (const method of pinned.methods ?? []) {
+      usedRefs.methods.add(identifier(method).replaceAll("`", ""));
+      usedRefs.types.add(`${pascal(method)}Input`).add(`${pascal(method)}Output`);
+    }
+    for (const channel of pinned.channels ?? []) {
+      usedRefs.channels.add(identifier(channel).replaceAll("`", ""));
+      usedRefs.types.add(`${pascal(channel)}Event`);
+    }
+  }
+  await output(`${swiftDir}/${namespace}Contract.swift`, swiftSource(namespace, document.methods, document.StudioItem, document.events, usedRefs, types));
   console.log(`${check ? "Checked" : "Generated"} ${pluginId}: ${Object.keys(document.methods).length} methods${events ? `, ${Object.keys(events).length} realtime events` : ""}`);
 }
 const native = await nativeRpcInventory(resolve(root, ".."), resolve(root, iosApp), resolve(root, "../marketplace.json"), documents);

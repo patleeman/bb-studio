@@ -72,6 +72,7 @@ import { ConversationPage } from "./src/chat/ui/ConversationComposer";
 import { HostRouteBridge, openAppPath, registerWorkspaceProvider, RetainedPanels, retainPanel, StudioBarSlot, usePathname, WORKSPACE_PATH } from "./src/kit/app/index";
 import { BUILTIN_ROUTES, builtinSegment, CHATS_PATH, legacyChatPath, STUDIO_ROOT } from "./src/builtins";
 import { MEMORY_SUBPATH, memoryBotFromPath } from "./src/memory/shared";
+import { FEED_SUBPATH, feedBotFromPath } from "./src/feed/ui/route";
 
 /** The apps family's segment: /plugins/studio/studio/apps/<id> opens any app type. */
 const APPS_SEGMENT = "apps";
@@ -189,6 +190,8 @@ const MemoryView = lazy(() => import("./src/memory/ui/MemoryView"));
 /** What the Bot sidebar leaves out, and finished conversations (src/ui/conversations/OlderPage.tsx). */
 const OlderPage = lazy(() => import("./src/ui/conversations/OlderPage"));
 const SkillsPage = lazy(() => import("./src/ui/skills/SkillsPage"));
+/** Home: the Bot's feed (src/feed/ui), loaded when it first opens. */
+const FeedPage = lazy(() => import("./src/feed/ui/FeedPage"));
 
 /** The Studio app: links in it open as Studio tabs (src/ui/studio-open.tsx). */
 function StudioRoot({ subPath }: { subPath: string }) {
@@ -201,6 +204,8 @@ function StudioRootView({ subPath }: { subPath: string }) {
   if (path === "") return <LibraryPage />;
   if (path === "browse") return hasGlobalWorkbench ? <><GlobalItemOpener /><StudioPanel /></> : <StudioWorkspace />;
   if (path === SETUP_SUBPATH) return <SetupPage />;
+  // Home, the feed: `home` (the current Bot) or `home/<botId>`.
+  if (path === FEED_SUBPATH || path.startsWith(`${FEED_SUBPATH}/`)) return <Suspense fallback={null}><FeedPage botId={feedBotFromPath(path)} /></Suspense>;
   // The Bot page: the selected Bot's Info, or the create flow; its chat and
   // threads open as BB threads, with the Bots list in BB's sidebar.
   if (path === BOT_SUBPATH || path.startsWith(`${BOT_SUBPATH}/`)) return <BotPanel />;

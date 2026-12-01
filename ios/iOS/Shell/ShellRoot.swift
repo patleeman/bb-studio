@@ -304,6 +304,8 @@ struct ShellDestination: View {
         case .settings: SettingsView()
         case .memorySkill(let botId, let name): MemorySkillRoute(botId: botId, name: name)
         case .memoryNewSkill(let botId): NewSkillScreen(store: MemoryStore.shared(botId: botId, client: app.client))
+        case .feedItem(let id): FeedItemScreen(itemId: id, store: FeedStore.shared(botId: bot.id, client: app.client))
+        case .feedSnoozed: FeedSnoozedScreen(store: FeedStore.shared(botId: bot.id, client: app.client))
         case .newConversation(let text):
             NewThreadView(text: text, botId: bot.id, keepsDraft: true) { id, botId in started(id, botId: botId) }
         default:
