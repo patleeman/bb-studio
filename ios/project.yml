@@ -113,6 +113,7 @@ targets:
         INFOPLIST_FILE: Widgets/Info.plist
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_ENTITLEMENTS: Widgets/BBStudioWidgets.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BBSTUDIO_WIDGET_EXTENSION"
   BBStudioWatch:
     type: application
     platform: watchOS

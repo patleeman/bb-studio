@@ -1,3 +1,4 @@
+#if DEBUG || BBSTUDIO_WIDGET_EXTENSION
 import AppIntents
 import SwiftUI
 import WidgetKit
@@ -281,3 +282,4 @@ struct WorkWidgetView: View {
         .padding(4)
     }
 }
+#endif

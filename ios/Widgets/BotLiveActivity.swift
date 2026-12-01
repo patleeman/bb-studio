@@ -1,3 +1,4 @@
+#if DEBUG || BBSTUDIO_WIDGET_EXTENSION
 import ActivityKit
 import SwiftUI
 import WidgetKit
@@ -200,3 +201,4 @@ struct BotActivityDecisions: View {
         .tint(tint)
     }
 }
+#endif
