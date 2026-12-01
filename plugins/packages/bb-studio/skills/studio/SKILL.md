@@ -236,8 +236,18 @@ item.
    When the item stops mattering, call `feed_resolve { ok: true }` or give it
    `expiresAt` up front.
 
-Snooze, Done, Dismiss and 👍/👎 are the user's; you aren't told about them.
-Done without acting is not a 👎.
+4. A 👎 comes back to you as a message that starts with `[bb feed feedback]`
+   and a JSON line: `{ itemId, key, kind, value: "down", reason, note }`.
+   `reason` is `kind` (don't propose this kind), `draft` (wrong draft),
+   `time` (wrong time), `often` (too often) or `other`. Learn from it: change
+   what you publish and how you prepare it. Don't answer the user about it.
+5. `[bb feed off]` means the user turned your feed items off: `feed_publish`
+   refuses them from then on.
+
+Snooze, Done, Dismiss and 👍 are the user's; you aren't told about them.
+Done without acting is not a 👎. A plugin publisher gets the same signals
+through its callback: `actionId: "feedback"` with
+`feedback: { value, reason, note, probation }`, and `actionId: "turned-off"`.
 
 ### Quality rules
 
@@ -253,7 +263,8 @@ Done without acting is not a 👎.
   a `digest`.
 - **Probation.** Three 👎 in a row put a publisher on probation: its items
   are held at the bottom, folded under its name. One 👍, or two acted-on
-  items in a row, bring it back.
+  items in a row, bring it back. After a week on probation, Studio asks the
+  user once in the feed whether to keep the publisher or turn it off.
 - **Say it once.** Main and conversations don't repeat what is in the feed.
   Point at Home instead of restating an item.
 - `title` is one plain line; `summary` is a plain fallback the lock screen
@@ -330,10 +341,17 @@ What was handled, each undoable:
   "primary": { "id": "keep", "label": "Keep all" }, "secondary": [{ "id": "undo", "label": "Undo all" }] }
 ```
 
-A custom card is sandboxed: no network, images only as `data:` URLs. Its
-script reads `window.feed.data` (or listens for the `feed-data` event) and
-may call `window.feed.edit({ … })`; it can't send actions, which only the
-frame's buttons do.
+A custom card is sandboxed: no network, images only as `data:` URLs, and it
+can't send actions, which only the frame's buttons do.
+
+- An HTML card's script reads `window.feed.data` (or listens for the
+  `feed-data` event) and may call `window.feed.edit({ … })`.
+- A mini app card (`{ type: "mini", miniId }`) runs the app's current
+  version. It gets the item's `data` as `playground.state` (and
+  `playground.onState`) and sends edits with
+  `playground.emit("feed-edits", { … })`. It starts without the app's saved
+  state, and every other call (`playground.db`, `playground.fetch`,
+  `playground.bb`, `save`, `send`) is refused or ignored.
 
 ## Conversations and workers
 

@@ -216,6 +216,19 @@ describe("mini apps on Studio", () => {
     });
   });
 
+  it("serves a feed card frame (card=1) without the app's saved state", async () => {
+    await withHost(async (host) => {
+      const id = /id (mini_[0-9a-f]{16})/.exec(text(await tool(host, "minis_create", { name: "Board", files: APP })))![1]!;
+      const { mini } = await call(host, "minis.get", { id });
+      await call(host, "minis.live.save", { id, clientId: "client_1", state: { kept: "saved-state-marker" } });
+      const plain = await (await host.harness.behavior.fetchHttp("GET", `/minis/frame?mini=${id}&version=${mini.versionId}&theme=dark`)).text();
+      expect(plain).toContain("saved-state-marker");
+      const card = await host.harness.behavior.fetchHttp("GET", `/minis/frame?mini=${id}&version=${mini.versionId}&theme=dark&card=1`);
+      expect(card.headers.get("content-security-policy")).toContain("connect-src 'none'");
+      expect(await card.text()).not.toContain("saved-state-marker");
+    });
+  });
+
   it("won't save source that doesn't compile, and keeps the last good version", async () => {
     await withHost(async (host) => {
       const id = /id (mini_[0-9a-f]{16})/.exec(text(await tool(host, "minis_create", { name: "Board", files: APP })))![1]!;

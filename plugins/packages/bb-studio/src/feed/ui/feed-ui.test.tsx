@@ -10,10 +10,13 @@ const state = vi.hoisted(() => ({
   call: vi.fn(async (_method: string, _input: unknown) => ({ probation: false }) as unknown),
   refresh: vi.fn(),
   open: vi.fn(),
+  miniCall: vi.fn(async (_method: string, _input: unknown) => ({ mini: { versionId: "ver_1", name: "Tracker" } }) as unknown),
+  rpc: { call: (method: string, input: unknown) => state.miniCall(method, input) },
 }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   Markdown: ({ content }: { content: string }) => <div data-markdown>{content}</div>,
   useRealtime: () => {},
+  useRpc: () => state.rpc,
 }));
 vi.mock("../../kit/ui/icon", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
 vi.mock("../../ui/live", () => ({
@@ -32,7 +35,7 @@ vi.mock("../../kit/ui/dropdown-menu", () => ({
 
 const { FeedCard } = await import("./FeedCard");
 const { default: FeedPage, greeting, readyLine } = await import("./FeedPage");
-const { customCardDocument, cardEdits, CUSTOM_CARD_CSP } = await import("./CustomCard");
+const { customCardDocument, cardEdits, CUSTOM_CARD_CSP, miniCardRelay } = await import("./CustomCard");
 const { feedKey, moveFocus, focusAfterLeaving } = await import("./keys");
 const { snoozeChoices } = await import("./snooze");
 
@@ -171,6 +174,33 @@ describe("custom card", () => {
     expect(cardEdits({ source: frame, data: { type: "feed-edits", edits: { size: 2 } } }, frame)).toEqual({ size: 2 });
     expect(cardEdits({ source: {} as Window, data: { type: "feed-edits", edits: { size: 2 } } }, frame)).toBeNull();
     expect(cardEdits({ source: frame, data: { type: "feed-act", actionId: "redirect" } }, frame)).toBeNull();
+  });
+});
+
+describe("mini app card", () => {
+  it("runs the mini's current version in card mode, sandboxed", async () => {
+    await act(async () => { root.render(<FeedCard item={feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" }, data: { eta: "Thu" } } })} onAct={vi.fn()} onEdit={vi.fn()} onSnooze={vi.fn()} onPickTime={vi.fn()} onDone={vi.fn()} onFeedback={vi.fn()} onOpen={vi.fn()} />); });
+    expect(state.miniCall).toHaveBeenCalledWith("minis.get", { id: "mini_0123456789abcdef" });
+    const frame = $<HTMLIFrameElement>("[data-testid=feed-custom-mini]")!;
+    expect(frame.getAttribute("src")).toMatch(/\/minis\/frame\?mini=mini_0123456789abcdef&version=ver_1&theme=(light|dark)&card=1$/);
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  });
+
+  it("relays edits, size and ready, and refuses every call", () => {
+    const message = (data: Record<string, unknown>) => ({ type: "bb-mini", ...data });
+    expect(miniCardRelay(message({ op: "ready" }))).toEqual({ kind: "ready" });
+    expect(miniCardRelay(message({ op: "size", height: 212.4 }))).toEqual({ kind: "size", height: 212 });
+    expect(miniCardRelay(message({ op: "emit", name: "feed-edits", data: { slot: "10-12" } }))).toEqual({ kind: "edits", edits: { slot: "10-12" } });
+    expect(miniCardRelay(message({ op: "emit", name: "other", data: {} }))).toBeNull();
+    for (const method of ["fetch", "db.insert", "bb.open", "bb.threads.list"]) expect(miniCardRelay(message({ op: "call", id: 7, method, params: {} }))).toMatchObject({ kind: "refuse", id: 7 });
+    for (const op of ["save", "send", "expose"]) expect(miniCardRelay(message({ op, state: {}, label: "x", data: {}, actions: ["go"] }))).toBeNull();
+    expect(miniCardRelay({ type: "other", op: "ready" })).toBeNull();
+  });
+
+  it("says when the app is gone", async () => {
+    state.miniCall.mockResolvedValueOnce({ mini: null });
+    await act(async () => { root.render(<FeedCard item={feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" } } })} onAct={vi.fn()} onEdit={vi.fn()} onSnooze={vi.fn()} onPickTime={vi.fn()} onDone={vi.fn()} onFeedback={vi.fn()} onOpen={vi.fn()} />); });
+    expect($("[data-testid=feed-custom-missing]")).not.toBeNull();
   });
 });
 
