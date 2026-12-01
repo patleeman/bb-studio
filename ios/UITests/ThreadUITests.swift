@@ -313,7 +313,7 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         for (chip, name) in [("Pages", "page"), ("Recordings", "recording"), ("Dictations", "dictation"), ("Whiteboards", "drawing"), ("Apps", "app")] {
             let button = app.buttons[chip].firstMatch
             guard button.waitForExistence(timeout: 3) else { continue }
-            button.tap()
+            tapChip(button, chip)
             sleep(1)
             shot("studio-\(name)s")
             // Items only: the quick-action tiles start real recordings.
@@ -327,7 +327,7 @@ final class ThreadUITests: ServerIsolatedUITestCase {
                 sleep(1)
             }
             let chipAgain = app.buttons[chip].firstMatch
-            if chipAgain.waitForExistence(timeout: 3) { chipAgain.tap() }
+            if chipAgain.waitForExistence(timeout: 3) { tapChip(chipAgain, chip) }
         }
         let search = studioSearchField()
         if search.waitForExistence(timeout: 3) {
@@ -906,14 +906,28 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         app.launchStaged(server: qaServer)
         let sentId = ProcessInfo.processInfo.environment["BBGO_QA_SENT_THREAD"] ?? threadId
         app.open(URL(string: "bbstudio://thread/\(sentId)")!)
-        let texts = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "(?s).{20,}"))
-        XCTAssertTrue(texts.firstMatch.waitForExistence(timeout: 15), "messages")
-        sleep(2)
-        let message = try XCTUnwrap(texts.allElementsBoundByIndex.last { $0.isHittable }, "a message on screen")
+        // The sent thread's seeded message (scripts/staged-server.mjs): a known
+        // message, never a notice, a shelf card ("The last turn failed") or an
+        // error row ("Provider connection failed"), which are long texts too.
+        let transcript = app.collectionViews.firstMatch
+        let seeded = transcript.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Staged QA sent message'")).firstMatch
+        let message: XCUIElement
+        if seeded.waitForExistence(timeout: 15) {
+            message = seeded
+        } else {
+            // A real server's thread: its last long text that isn't a notice.
+            let texts = transcript.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "(?s).{20,}"))
+            XCTAssertTrue(texts.firstMatch.waitForExistence(timeout: 5), "messages")
+            let notices = transcript.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'notice-'")).allElementsBoundByIndex.map(\.frame)
+            message = try XCTUnwrap(texts.allElementsBoundByIndex.last { text in
+                text.isHittable && !notices.contains { $0.intersects(text.frame) }
+            }, "a message on screen")
+        }
+        XCTAssertTrue(wait(5) { message.isHittable }, "the message on screen")
         message.press(forDuration: 1)
-        let sent = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Sent '")).firstMatch
-        let button = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Sent '")).firstMatch
-        XCTAssertTrue(sent.waitForExistence(timeout: 5) || button.exists, "sent time in the menu")
+        let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Sent '")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5), "sent time in the menu")
         shot("message-sent-time")
     }
 
@@ -1163,6 +1177,22 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         }.resume()
         wait(for: [done], timeout: 15)
         return result
+    }
+
+    /// Taps a Studio filter chip, scrolling the chip row sideways first: on a
+    /// phone the last chips start off-screen.
+    private func tapChip(_ button: XCUIElement, _ chip: String) {
+        // By frame: isHittable itself fails on an element with no on-screen point.
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<5 where !window.contains(button.frame) {
+            let frame = button.frame
+            let dx: CGFloat = frame.midX > window.midX ? -160 : 160
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.midX, dy: frame.midY))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: dx, dy: 0)))
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(window.contains(button.frame), "\(chip) chip on screen: \(button.frame)")
+        button.tap()
     }
 
     private func wait(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
