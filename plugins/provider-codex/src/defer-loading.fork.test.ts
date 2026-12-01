@@ -43,10 +43,19 @@ describe("deferred dynamic tools (defer-loading.fork.ts)", () => {
     expect(toCodexDynamicTools(tools)?.map((spec) => spec.type)).toEqual(["function", "namespace"]);
   });
 
-  it("leaves a schema without a usable marker as it is", () => {
-    expect(forkCodexDeferLoading({ type: "object", [FORK_DEFER_LOADING_KEY]: "bad name!" })).toEqual({ inputSchema: { type: "object", [FORK_DEFER_LOADING_KEY]: "bad name!" } });
-    expect(forkCodexDeferLoading({ type: "object", [FORK_DEFER_LOADING_KEY]: false })).toEqual({ inputSchema: { type: "object", [FORK_DEFER_LOADING_KEY]: false } });
+  it("always strips the vendor key even when the marker is false or invalid, and leaves non-objects as they are", () => {
+    expect(forkCodexDeferLoading({ type: "object", [FORK_DEFER_LOADING_KEY]: "bad name!" })).toEqual({ inputSchema: { type: "object" } });
+    expect(forkCodexDeferLoading({ type: "object", [FORK_DEFER_LOADING_KEY]: false })).toEqual({ inputSchema: { type: "object" } });
     expect(forkCodexDeferLoading(null)).toEqual({ inputSchema: null });
     expect(toCodexDynamicTools(undefined)).toBeUndefined();
+
+    forkNoteCodexVersion(DEFER_LOADING_MIN_CODEX);
+    expect(toCodexDynamicTools([
+      { name: "eager_false", description: "Explicitly eager.", inputSchema: { type: "object", [FORK_DEFER_LOADING_KEY]: false } },
+      { name: "eager_invalid", description: "Invalid namespace.", inputSchema: { type: "object", [FORK_DEFER_LOADING_KEY]: "bad name!" } },
+    ])).toEqual([
+      { type: "function", name: "eager_false", description: "Explicitly eager.", inputSchema: { type: "object" } },
+      { type: "function", name: "eager_invalid", description: "Invalid namespace.", inputSchema: { type: "object" } },
+    ]);
   });
 });
