@@ -23,7 +23,7 @@ a macOS microphone prompt.
 | Piece | Where |
 | --- | --- |
 | Studio relay: `voiceLive.*` RPCs, session start (GPT-Live SDP exchange or a Realtime client secret), the tool layer with the eyes-free rules, the voice thread, replies, the cap | [`packages/bb-studio/src/voice/live/`](../../packages/bb-studio/src/voice/live/) |
-| Prices: the Realtime table restored from the retired Call, plus GPT-Live's per-second price | [`bot-prices.ts`](../../packages/bb-studio/src/bot-prices.ts) |
+| Prices: the Realtime table restored from the retired Call, plus GPT-Live's per-second price | [`bot-prices.ts`](../../packages/bb-studio/src/bot/prices.ts) |
 | iOS core (Swift 6 clean, no app imports): wire events, session state machine, audio session config | [`ios/iOS/VoiceLive/Core/`](../../../ios/iOS/VoiceLive/Core/) |
 | iOS app: WebRTC and mock transports, controller, screen, `-qaVoiceLive` demo states | [`ios/iOS/VoiceLive/`](../../../ios/iOS/VoiceLive/) |
 | Talk dictation's Bluetooth fix (HFP) | [`TalkRecorder.swift`](../../../ios/iOS/Talk/TalkRecorder.swift) |
