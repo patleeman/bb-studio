@@ -18,7 +18,7 @@ export interface MockFastmail {
 
 export function createEvil(): Promise<{ base: string; hits: { method: string; url: string; auth: boolean }[]; close(): Promise<void> }>;
 
-export function createMock(options?: { token?: string; user?: string; password?: string }): Promise<MockFastmail>;
+export function createMock(options?: { token?: string; user?: string; password?: string; maxObjectsInGet?: number }): Promise<MockFastmail>;
 
 export function ics(options: {
   uid: string; summary?: string; start: number; end: number;

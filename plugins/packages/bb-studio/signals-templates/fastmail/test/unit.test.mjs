@@ -121,7 +121,7 @@ const baseEmail = {
   id: "M1", threadId: "T1", mailboxIds: { inbox: true }, keywords: {}, from: [{ name: "Ines Varga", email: "Ines@Example.test" }],
   to: [{ email: ME }], cc: [], subject: "Renewal questions", preview: "Pricing, seats, export API",
   receivedAt: new Date(NOW).toISOString(), messageId: ["m1@example.test"], inReplyTo: ["m0@example.test"],
-  "header:List-Id:asText": null, "header:List-Unsubscribe:asText": null, "header:Auto-Submitted:asText": null, "header:Precedence:asText": null,
+  "header:List-Id:asText": null, "header:List-Unsubscribe": null, "header:Auto-Submitted:asText": null, "header:Precedence:asText": null,
 };
 const mailCtx = { roles, me, repliesToMe: new Set(), link: "https://app.fastmail.com/mail/Inbox/{threadId}.{emailId}" };
 
