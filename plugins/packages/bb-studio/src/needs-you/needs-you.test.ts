@@ -51,6 +51,7 @@ function setup() {
     projectOf: async () => "proj_1",
     notify: async (input) => { await host.bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", input } as never); },
     pushing: (conversationId) => order.push(`pushing:${conversationId}`),
+    needsYouCount: (botId) => feed.home(botId).needsYou,
     defaultProjectId: "proj_personal",
   });
   const ref = { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER };
@@ -153,7 +154,8 @@ describe("BB's questions and approvals are asks of their own", () => {
     await t.check();
     await t.check();
     expect([t.open().length, t.notified.length]).toEqual([1, 1]);
-    expect(t.notified[0]).toMatchObject({ conversationId: "thr_main", coalesceKey: `needs-you:${t.open()[0]!.id}`, quietsReply: false });
+    // The badge is the Bot's Needs-you count, the new item counted.
+    expect(t.notified[0]).toMatchObject({ conversationId: "thr_main", coalesceKey: `needs-you:${t.open()[0]!.id}`, quietsReply: false, badge: 1 });
   });
 
   it("pushes a hidden worker's question about Main when its conversation is gone, and nothing when the thread is muted", async () => {

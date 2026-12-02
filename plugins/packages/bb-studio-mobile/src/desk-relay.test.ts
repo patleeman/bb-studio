@@ -55,7 +55,7 @@ async function relay() {
     headers: { "content-type": "application/json" },
   })).json();
   const needsYou = (threadId: string, title: string, feedItemId: string) => host.harness.behavior.callRpc("notify", {
-    title, body: "Pick a hotel", kind: "needs-you", threadId, conversationId: threadId, botId: "bot_1", projectId: "proj_demo", feedItemId, coalesceKey: `needs-you:${feedItemId}`,
+    title, body: "Pick a hotel", kind: "needs-you", threadId, conversationId: threadId, botId: "bot_1", projectId: "proj_demo", feedItemId, coalesceKey: `needs-you:${feedItemId}`, badge: 2,
   });
   const beat = (state: "active" | "away", clientId = "desktop-test1") => host.harness.behavior.callRpc("desk_beat", { clientId, state, source: "system" });
   const status = async () => (await host.harness.behavior.callRpc("push_status", null) as { deskHold: unknown }).deskHold;
@@ -112,7 +112,7 @@ describe("hold phone notifications while at the desk", () => {
       await host.beat("away");
       await host.settle();
       expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Trip", "2 updates while you were away"]);
-      expect(host.sent[0]).toMatchObject({ kind: "needs-you", feedItemId: "fd_1" });
+      expect(host.sent[0]).toMatchObject({ kind: "needs-you", feedItemId: "fd_1", aps: { category: "BB_NEEDS_YOU", badge: 2 } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 

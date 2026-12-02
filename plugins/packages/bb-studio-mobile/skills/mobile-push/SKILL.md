@@ -41,6 +41,7 @@ is dropped: Studio sends that one under the worker's conversation. It adds `inte
 | `BB_CHOICE` | One single-select question with options | A button per option (up to 6), plus Other… when free text is allowed |
 | `BB_QUESTION` | Any other ask-user question | Answer (text) |
 | `BB_REPLY` | `turn-finished` with a thread (a reply, the Bot's messages included) | Reply (text), sent to the thread |
+| `BB_NEEDS_YOU` | `needs-you` with a `feedItemId` (Studio's push for a Feed item that needs the user) | Handled, Snooze 1 hour; a tap opens the item |
 | None | `thread-error`, or no thread | Tap to open the thread |
 
 For `BB_CHOICE`, the push also carries `choices` (option labels) and

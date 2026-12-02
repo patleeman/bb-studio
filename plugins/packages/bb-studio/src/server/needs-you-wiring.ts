@@ -58,6 +58,7 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
     projectOf: async (threadId) => ((await bb.sdk.threads.get({ threadId }).catch(() => null)) as { projectId?: string | null } | null)?.projectId ?? null,
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
     pushing,
+    needsYouCount: (botId) => feed.home(botId).needsYou,
     defaultProjectId: PERSONAL_PROJECT_ID,
   });
 
