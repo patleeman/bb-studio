@@ -1,7 +1,7 @@
 import type { ExperimentalPluginRpcCaller } from "@get-bb/plugin-sdk";
 import {
   UI_TOKEN_HEADER,
-  uiTokenMatches,
+  isAppWindowRequest,
 } from "../fork-import/bring-over/ui-token.js";
 
 /**
@@ -30,7 +30,7 @@ export function forkAppWindowCaller(
   if (caller.kind !== "client") return caller;
   if (header(CALLER_THREAD_HEADER) !== undefined) return caller;
   if (header(CLI_HEADER) !== undefined) return caller;
-  if (!uiTokenMatches(header(UI_TOKEN_HEADER))) return caller;
+  if (!isAppWindowRequest(header(UI_TOKEN_HEADER))) return caller;
   const flagged: ForkPluginRpcCaller = {
     kind: "client",
     studioAppWindow: true,
