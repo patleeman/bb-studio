@@ -1,6 +1,7 @@
 import {
+  beginServerExportTimeout,
+  endServerExportTimeout,
   parseServerExportTimeout,
-  withServerExportTimeout,
 } from "./server-export-timeout.fork.js";
 import { outputJson, reportCommandResult } from "../command-result.js";
 import { createHash, randomBytes } from "node:crypto";
@@ -72,7 +73,6 @@ interface ServerMoveCancelCommandOptions extends JsonCommandOptions {
 
 interface ServerExportCommandOptions extends JsonCommandOptions {
   out: string;
-  timeout?: number;
 }
 
 interface LocalServerCommandOptions extends JsonCommandOptions {
@@ -401,11 +401,13 @@ export function registerServerCommands(
       parseServerExportTimeout,
     )
     .option("--json", "Print machine-readable JSON output")
+    .hook("preAction", beginServerExportTimeout)
+    .hook("postAction", endServerExportTimeout)
     .action(
       action(async (opts: ServerExportCommandOptions) => {
         const outPath = resolve(opts.out);
         await assertWritableOutPath(outPath);
-        const exported = await withServerExportTimeout(opts.timeout, () => withSigint(async (signal) => {
+        const exported = await withSigint(async (signal) => {
           const response = await callServerMoveRoute(() =>
             createCliBbSdk(getUrl()).experimental_server.export({ signal }),
           );
@@ -415,7 +417,7 @@ export function registerServerCommands(
             expectedSha256: response.sha256,
           });
           return { sizeBytes, sha256: response.sha256 };
-        }, "Stopped the export."));
+        }, "Stopped the export.");
         const result = {
           path: outPath,
           sizeBytes: exported.sizeBytes,
