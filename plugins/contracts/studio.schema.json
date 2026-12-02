@@ -50389,6 +50389,81 @@
         }
       }
     },
+    "feed.recipients.search": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "actionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id",
+          "actionId",
+          "query"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "people": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/FeedRecipient"
+            }
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "people",
+          "available",
+          "note"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+          "FeedRecipient": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "address": {
+                "type": "string",
+                "maxLength": 320,
+                "pattern": "^[^\\s@<>,;]+@[^\\s@<>,;]+\\.[^\\s@<>,;]+$"
+              }
+            },
+            "required": [
+              "address"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
     "feed.edit": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

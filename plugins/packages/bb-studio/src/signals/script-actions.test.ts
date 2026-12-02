@@ -107,6 +107,59 @@ describe("running a script action", () => {
   });
 });
 
+describe("a recipients lookup", () => {
+  // Answers people for the query, or sleeps / fails as the query asks.
+  const LOOKUP = `${READ_STDIN}
+import { writeFileSync } from "node:fs";
+const input = await readInput();
+writeFileSync("looked.json", JSON.stringify({ argv: process.argv.slice(2), input }));
+const q = input.lookup?.query ?? "";
+if (q === "slow") await new Promise((done) => setTimeout(done, 5_000));
+if (q === "broken") { process.stderr.write("it broke\\n"); process.exit(3); }
+if (q === "none") { process.stdout.write(JSON.stringify({ ok: true, available: false, people: [], note: "No contacts here." })); process.exit(0); }
+process.stdout.write(JSON.stringify({ ok: true, available: true, people: [{ name: "Ines Varga", address: "ines@example.test" }, "junk"], note: null }) + "\\n");`;
+  const lookup = async (actionMs = 30_000) => {
+    const staged = await stage(actionMs);
+    script(join(staged.dir, "actions", "contacts"), LOOKUP);
+    const look = (query: string, overrides: Partial<Parameters<SignalsService["runLookup"]>[0]> = {}) =>
+      staged.signals.runLookup({ item: staged.item, actionId: "forward", script: "contacts", query, ...overrides });
+    const looked = () => JSON.parse(readFileSync(join(staged.dir, "looked.json"), "utf8"));
+    return { ...staged, look, looked };
+  };
+
+  it("runs the card source's script with lookup and the query on stdin, and passes its people on for the feed to check", async () => {
+    const { look, looked, item } = await lookup();
+    expect(await look("ines")).toEqual({ people: [{ name: "Ines Varga", address: "ines@example.test" }, "junk"], available: true, note: null });
+    expect(looked()).toEqual({ argv: ["lookup"], input: { source: "mail", action: "lookup", actionId: "forward", lookup: { kind: "recipients", query: "ines" }, item: { key: item.key, kind: "email" } } });
+    expect(await look("none")).toEqual({ people: [], available: false, note: "No contacts here." });
+  });
+
+  it("a failed or slow lookup answers nobody, with why", async () => {
+    const { look } = await lookup(400);
+    expect(await look("broken")).toEqual({ people: [], available: true, note: "it broke" });
+    const started = Date.now();
+    expect(await look("slow")).toEqual({ people: [], available: true, note: "The lookup timed out." });
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
+  it("isn't held by the card's running action, and runs at most two at once per card", async () => {
+    const { look, call } = await lookup();
+    const acting = call({ edits: { test: { sleep: 1_500 } } });
+    expect((await look("ines")).people).toHaveLength(2);
+    // Two slow ones still running (the service's dispose stops them): a third waits for the next letter.
+    void look("slow"); void look("slow");
+    expect(await look("ines")).toEqual({ people: [], available: true, note: "Still looking up the last few letters." });
+    expect((await acting).ok).toBe(true);
+  });
+
+  it("only Signals' own cards, and the same script rules as actions", async () => {
+    const { look, item } = await lookup();
+    expect(await look("ines", { item: { ...item, publisher: { type: "plugin", id: "someone-else", title: "X" } } })).toEqual({ people: [], available: true, note: "Only a Signals source's cards run its scripts." });
+    expect((await look("ines", { script: "../rules" })).people).toEqual([]);
+    expect(await look("ines", { item: { ...item, key: "signals:mail:mail:M2" } })).toMatchObject({ people: [], note: "Signals no longer has the source of this card." });
+  });
+});
+
 describe("refusals", () => {
   it("only Signals' own cards, with a key it gave and a card it published", async () => {
     const { call, item } = await stage();

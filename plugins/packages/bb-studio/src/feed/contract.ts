@@ -239,11 +239,19 @@ export const feedItemAction = z.object({
 }).meta({ id: "FeedItemAction" });
 export type FeedItemAction = z.infer<typeof feedItemAction>;
 
+/** Someone an action that asks for recipients can go to: a name (optional) and one full address. */
+export const feedRecipient = z.object({ name: z.string().trim().max(200).optional(), address }).meta({ id: "FeedRecipient" });
+export type FeedRecipient = z.infer<typeof feedRecipient>;
+/** The most people a recipients lookup answers (and a Forward takes). */
+export const FEED_RECIPIENTS_MAX = 20;
+/** The longest query a recipients lookup takes. */
+export const FEED_RECIPIENTS_QUERY_MAX = 100;
+
 /** What the user gave an action that asks: Won't do's reason, Forward's recipients and note. Data, never instructions. */
 export const feedActionInput = z.object({
   reason: z.string().trim().max(FEED_WONT_DO_REASON_MAX).optional(),
   forward: z.object({
-    to: z.array(z.object({ name: z.string().trim().max(200).optional(), address })).min(1).max(20),
+    to: z.array(z.object({ name: z.string().trim().max(200).optional(), address })).min(1).max(FEED_RECIPIENTS_MAX),
     note: z.string().max(2000).optional(),
   }).optional(),
 });
@@ -402,6 +410,18 @@ export const feedClientContract = defineRpcContract({
     input: z.object({ id, actionId: text(60), edits: z.record(z.string(), z.unknown()).optional(), input: feedActionInput.optional() }),
     output: itemOutput,
   },
+  /**
+   * Forward's recipients as the user types: the people the card's publisher
+   * finds for `query` (a Signals source's action script, run read-only; the
+   * Fastmail one searches the user's contacts). Names and addresses only, at
+   * most 20; the client lists them after the card's own suggestions
+   * (payload.forwardTo). `available` false: this card's publisher has no
+   * lookup (the client stops asking for this card). Sends nothing.
+   */
+  "feed.recipients.search": {
+    input: z.object({ id, actionId: text(60), query: z.string().max(FEED_RECIPIENTS_QUERY_MAX) }),
+    output: z.object({ people: z.array(feedRecipient).max(FEED_RECIPIENTS_MAX), available: z.boolean(), note: z.string().nullable() }),
+  },
   /** Saves edits without acting (a draft typed on one device shows on the other; a custom card's edits). */
   "feed.edit": { input: z.object({ id, edits: z.record(z.string(), z.unknown()) }), output: itemOutput },
   /** Hides the item until `until` (ms); it comes back then. */
@@ -494,6 +514,13 @@ export interface FeedScriptCall {
 export interface FeedScriptResult { ok: boolean; note: string | null; outcome: string | null }
 /** Runs a script action; never throws (a refusal is `{ ok: false, note }`). */
 export type FeedScriptRunner = (call: FeedScriptCall) => Promise<FeedScriptResult>;
+
+/** What Studio gives a recipients lookup (feed.recipients.search): the card, its action that asks, and the query. */
+export interface FeedLookupCall { item: FeedItem; actionId: string; script: string; query: string }
+/** The lookup's answer, unchecked: the feed keeps only full addresses, once each, at most 20. */
+export interface FeedLookupResult { people: unknown[]; available: boolean; note: string | null }
+/** Looks up recipients; never throws (a failure is `{ people: [], note }`). */
+export type FeedLookupRunner = (call: FeedLookupCall) => Promise<FeedLookupResult>;
 
 /** Realtime: the feed of `botId` changed; clients reload the overview (or the named items). */
 export const feedChanged = z.object({ botId: z.string(), itemIds: z.array(z.string()) });

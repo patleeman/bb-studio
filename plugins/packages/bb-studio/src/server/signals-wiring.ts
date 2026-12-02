@@ -98,6 +98,8 @@ export function setupSignals(deps: {
 
   // A script action on a Signals card runs the publishing source's actions/<script> (src/signals/script-actions.ts).
   deps.feed.setScriptRunner(SIGNALS_PLUGIN_ID, (call) => service.runScriptAction(call));
+  // Forward's recipients as the user types: the same script, read-only, in lookup mode.
+  deps.feed.setLookupRunner(SIGNALS_PLUGIN_ID, (call) => service.runLookup(call));
 
   // Draft reply on a Signals card wakes the source's owner (SignalsService.askForDraft); it hands the draft back here.
   bb.agents.registerTool({
@@ -130,6 +132,7 @@ export function setupSignals(deps: {
     if (timer) clearTimeout(timer);
     unregister();
     deps.feed.setScriptRunner(SIGNALS_PLUGIN_ID, null);
+    deps.feed.setLookupRunner(SIGNALS_PLUGIN_ID, null);
     await service.dispose();
   });
   return { signals: service };

@@ -3,12 +3,13 @@
 // runs (Won't do's reason, Forward's recipients, a confirm that names who
 // asks), and the keyboard's letters. The view says what running means
 // (onAct, onOpen, the Snooze menu); these parts decide which step comes next.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../kit/ui/icon";
+import { useCall } from "../../ui/live";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../kit/ui/dropdown-menu";
-import { FEED_WONT_DO_REASON_MAX, type FeedActionInput, type FeedItem, type FeedItemAction } from "../contract";
+import { FEED_RECIPIENTS_MAX, FEED_WONT_DO_REASON_MAX, type FeedActionInput, type FeedItem, type FeedItemAction, type FeedRecipient } from "../contract";
 import { isStudioAction, WONT_DO_ID } from "../actions";
 import { snoozeChoices } from "./snooze";
 
@@ -206,23 +207,67 @@ function ReasonPanel({ action, onSend, onCancel }: { action: FeedItemAction; onS
 }
 
 const ADDRESS = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+/** How long typing pauses before the contacts lookup runs, and the shortest text it looks up. */
+export const LOOKUP_DEBOUNCE_MS = 250;
+export const LOOKUP_MIN = 2;
+/** The most people the list under the field shows: the publisher's suggestions first, then the lookup's. */
+const SHOWN = 8;
 
-/** Forward's recipients: the publisher's suggestions (payload.forwardTo) or typed addresses, and an optional note. */
+/**
+ * The publisher's lookup for what's typed (feed.recipients.search: Fastmail
+ * contacts), after a pause; an answer for older text is dropped. Once the
+ * publisher says it has none, it isn't asked again for this panel.
+ */
+function useRecipientLookup(item: FeedItem, action: FeedItemAction, typed: string) {
+  const call = useCall();
+  const [found, setFound] = useState<{ query: string; people: FeedRecipient[] }>({ query: "", people: [] });
+  const [off, setOff] = useState<string | null>(null);
+  const asked = useRef(0);
+  const query = typed.trim();
+  const usable = action.type === "script" && off === null && query.length >= LOOKUP_MIN;
+  useEffect(() => {
+    if (!usable) return;
+    const mine = ++asked.current;
+    const timer = setTimeout(() => {
+      void call("feed.recipients.search", { id: item.id, actionId: action.id, query }).then((answer) => {
+        if (mine !== asked.current) return;
+        if (!answer.available) { setOff(answer.note ?? ""); return; }
+        setFound({ query, people: answer.people });
+      }, () => { /* the typed address still works */ });
+    }, LOOKUP_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [call, item.id, action.id, query, usable]);
+  return { people: usable && found.query === query ? found.people : [], note: off || null };
+}
+
+/** Forward's recipients: the publisher's suggestions (payload.forwardTo), then its lookup's (contacts) as you type, or typed addresses; and an optional note. */
 function RecipientsPanel({ item, action, onNext, onCancel }: { item: FeedItem; action: FeedItemAction; onNext(input: NonNullable<FeedActionInput["forward"]>): void; onCancel(): void }) {
   const suggested = Array.isArray(item.payload.forwardTo) ? (item.payload.forwardTo as { name?: string; address: string }[]).filter((each) => typeof each?.address === "string") : [];
   const [to, setTo] = useState<{ name?: string; address: string }[]>([]);
   const [typed, setTyped] = useState("");
   const [note, setNote] = useState("");
+  const lookup = useRecipientLookup(item, action, typed);
   const has = (address: string) => to.some((each) => each.address.toLowerCase() === address.toLowerCase());
-  const add = (entry: { name?: string; address: string }) => { if (!has(entry.address)) setTo((list) => [...list, entry]); };
+  const full = to.length >= FEED_RECIPIENTS_MAX;
+  const add = (entry: { name?: string; address: string }) => { if (!has(entry.address) && !full) setTo((list) => [...list, entry]); };
   const addTyped = () => { const address = typed.trim(); if (ADDRESS.test(address)) { add({ address }); setTyped(""); } };
   const valid = to.length > 0 || ADDRESS.test(typed.trim());
+  const matching = suggested.filter((each) => !has(each.address) && (!typed.trim() || `${each.name ?? ""} ${each.address}`.toLowerCase().includes(typed.trim().toLowerCase()))).slice(0, 5);
+  const listed = new Set(matching.map((each) => each.address.toLowerCase()));
+  const contacts = lookup.people.filter((each) => !has(each.address) && !listed.has(each.address.toLowerCase())).slice(0, SHOWN - matching.length);
+  const option = (each: { name?: string; address: string }, testId: string) => (
+    <button key={each.address} type="button" data-testid={testId} disabled={full} onClick={() => { add(each); setTyped(""); }}
+      className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-state-hover disabled:opacity-50">
+      <span className="font-medium">{each.name ?? each.address}</span>{each.name ? <span className="text-muted-foreground">{each.address}</span> : null}
+    </button>
+  );
   return (
-    <form className={PANEL} data-testid="feed-recipients-form"
+    // noValidate: a name typed to look up isn't an address yet; Next checks the address itself.
+    <form className={PANEL} data-testid="feed-recipients-form" noValidate
       onSubmit={(event) => {
         event.preventDefault();
         const address = typed.trim();
-        const all = ADDRESS.test(address) && !has(address) ? [...to, { address }] : to;
+        const all = ADDRESS.test(address) && !has(address) && !full ? [...to, { address }] : to;
         if (all.length) onNext({ to: all, ...(note.trim() ? { note: note.trim() } : {}) });
       }}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onCancel(); } }}>
@@ -240,12 +285,10 @@ function RecipientsPanel({ item, action, onNext, onCancel }: { item: FeedItem; a
       <input value={typed} onChange={(event) => setTyped(event.target.value)} autoFocus type="email" placeholder="Name or address" aria-label="Recipient address"
         onKeyDown={(event) => { if (event.key === ",") { event.preventDefault(); addTyped(); } }}
         className={`${FIELD} w-full`} />
-      {suggested.filter((each) => !has(each.address) && (!typed.trim() || `${each.name ?? ""} ${each.address}`.toLowerCase().includes(typed.trim().toLowerCase()))).slice(0, 5).map((each) => (
-        <button key={each.address} type="button" data-testid="feed-recipient-suggestion" onClick={() => { add(each); setTyped(""); }}
-          className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-state-hover">
-          <span className="font-medium">{each.name ?? each.address}</span>{each.name ? <span className="text-muted-foreground">{each.address}</span> : null}
-        </button>
-      ))}
+      {full ? <p className="mt-1 text-[12px] text-muted-foreground" data-testid="feed-recipients-full">{action.label} to at most {FEED_RECIPIENTS_MAX} people.</p> : null}
+      {matching.map((each) => option(each, "feed-recipient-suggestion"))}
+      {contacts.map((each) => option(each, "feed-recipient-contact"))}
+      {lookup.note ? <p className="mt-1 text-[12px] text-muted-foreground" data-testid="feed-recipients-lookup-note">{lookup.note}</p> : null}
       <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={2000} placeholder="Add a note (optional)" aria-label="Note" className={`${FIELD} mt-2 w-full`} />
       <div className="mt-2.5 flex justify-end gap-2">
         <button type="button" className={FEED_BTN} onClick={onCancel}>Cancel</button>

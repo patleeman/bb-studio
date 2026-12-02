@@ -1315,6 +1315,46 @@ describe("actions", () => {
     await expect(env.feed.act(second.id, "archive")).rejects.toThrow(/can't run Archive now/);
   });
 
+  it("looks up Forward's recipients through the publisher's lookup, keeping only full addresses, once each, at most 20", async () => {
+    const env = setup();
+    const asked: { actionId: string; script: string; query: string }[] = [];
+    let answer: { people: unknown[]; available: boolean; note: string | null } = {
+      people: [
+        { name: "  Ines Varga ", address: "ines@example.com" }, { address: "INES@example.com" }, { address: "no-dot@localhost" },
+        { name: "x".repeat(300), address: "long@example.com" }, "junk", { address: "a@b.com, c@d.com" },
+        ...Array.from({ length: 30 }, (_, i) => ({ address: `p${i}@example.com` })),
+      ],
+      available: true, note: null,
+    };
+    env.feed.setScriptRunner("studio-signals", async () => ({ ok: true, note: null, outcome: null }));
+    env.feed.setLookupRunner("studio-signals", async (call) => { asked.push({ actionId: call.actionId, script: call.script, query: call.query }); return answer; });
+    const spec = mail({ actions: ["send", { id: "archive", type: "script", script: "mail" }, { id: "forward", type: "script", script: "mail" }], finish: "archive" });
+    const item = made(await env.feed.publishFromStudio("studio-signals", spec, "cb", undefined, null));
+    const found = await env.feed.searchRecipients(item.id, "forward", "  in\nes ");
+    expect(asked).toEqual([{ actionId: "forward", script: "mail", query: "in es" }]);
+    expect(found.available).toBe(true);
+    expect(found.people.slice(0, 2)).toEqual([{ name: "Ines Varga", address: "ines@example.com" }, { address: "p0@example.com" }]);
+    expect(found.people).toHaveLength(20);
+    // Nothing typed: the publisher isn't asked.
+    expect(await env.feed.searchRecipients(item.id, "forward", "   ")).toEqual({ people: [], available: true, note: null });
+    expect(asked).toHaveLength(1);
+    answer = { people: [], available: false, note: "No contacts for this token." };
+    expect(await env.feed.searchRecipients(item.id, "forward", "ines")).toEqual({ people: [], available: false, note: "No contacts for this token." });
+    // Only an action that asks for recipients, on an open item.
+    await expect(env.feed.searchRecipients(item.id, "archive", "ines")).rejects.toThrow(/doesn't ask for recipients/);
+    await expect(env.feed.searchRecipients(item.id, "nope", "ines")).rejects.toThrow(/has no action nope/);
+    // A runner that throws answers nobody, with why.
+    env.feed.setLookupRunner("studio-signals", async () => { throw new Error("boom"); });
+    expect(await env.feed.searchRecipients(item.id, "forward", "ines")).toEqual({ people: [], available: true, note: "Couldn't look up recipients: boom" });
+    // Without a lookup (Signals stopped), or for an agent Forward, there's nothing to look up.
+    env.feed.setLookupRunner("studio-signals", null);
+    expect(await env.feed.searchRecipients(item.id, "forward", "ines")).toEqual({ people: [], available: false, note: null });
+    const threadMail = made(await env.feed.publishFromThread("thr_a", mail({ key: "mail:t" })));
+    expect(await env.feed.searchRecipients(threadMail.id, "forward", "ines")).toEqual({ people: [], available: false, note: null });
+    env.feed.dismiss(item.id);
+    await expect(env.feed.searchRecipients(item.id, "forward", "ines")).rejects.toThrow(/This item is dismissed/);
+  });
+
   it("feed.done runs the finish when it closes the item, for older clients", async () => {
     const env = setup();
     const result = await env.feed.publishFromThread("thr_a", { ...EXAMPLES.task, key: "t", primary: undefined, doneLabel: undefined, notifyOnClose: true });

@@ -14,7 +14,7 @@ import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
 import { localDay, quietUntil } from "./quiet";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type RulesDeps, type Ruling } from "./rules";
 import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type Timing } from "./supervisor";
-import { idempotencyKey, readAnswer, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
+import { idempotencyKey, LOOKUP_TIMEOUT_MS, LOOKUPS_PER_CARD, readAnswer, readLookup, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
 import { rowEvent, SignalsStore, type DigestEntry, type EventRow } from "./store";
 
 export const SIGNALS_PUBLISHER = { id: "signals", title: "Signals" } as const;
@@ -165,6 +165,8 @@ export class SignalsService {
   private readonly inFlight = new Map<string, { cleared: boolean }>();
   /** Cards with a script action running now: one at a time per card. */
   private readonly acting = new Set<string>();
+  /** Recipients lookups running, by item id. */
+  private readonly looking = new Map<string, number>();
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
@@ -634,15 +636,9 @@ export class SignalsService {
   async runScriptAction(call: FeedScriptCall): Promise<FeedScriptResult> {
     const refuse = (note: string): FeedScriptResult => ({ ok: false, note, outcome: null });
     const { item } = call;
-    if (item.publisher.type !== "plugin" || item.publisher.id !== SIGNALS_PUBLISHER_ID) return refuse("Only a Signals source's cards run its scripts.");
-    if (!SCRIPT_NAME.test(call.script)) return refuse(`${String(call.script).slice(0, 64)}: not a script name.`);
-    const match = this.cardEvent(item.key);
-    if (!match || match.row.result !== "card") return refuse("Signals no longer has the source of this card.");
-    const { entry, row } = match;
-    if (entry.error) return refuse(`${entry.id}: ${entry.error}`);
-    if (!entry.config?.enabled) return refuse(`${entry.config?.name ?? entry.id} is turned off in Signals.`);
-    const path = actionPath(entry.dir, call.script);
-    if (typeof path !== "string") return refuse(path.error);
+    const found = this.cardScript(item, call.script);
+    if ("refused" in found) return refuse(found.refused);
+    const { entry, row, path } = found;
     if (this.acting.has(item.id)) return refuse("An action is already running on this card.");
     this.acting.add(item.id);
     const log = this.supervisors.get(entry.id)?.log;
@@ -664,6 +660,57 @@ export class SignalsService {
     } finally {
       this.acting.delete(item.id);
     }
+  }
+
+  /**
+   * A recipients lookup for a card's script action that asks for them
+   * (Forward's contacts, as the user types): the same actions/<script>, run
+   * with "lookup" and {lookup: {kind: "recipients", query}} on stdin, which
+   * only reads. Not one-at-a-time with the card's action (a lookup never
+   * changes anything), but at most LOOKUPS_PER_CARD at once per card;
+   * LOOKUP_TIMEOUT_MS. The query isn't logged. Never throws.
+   */
+  async runLookup(call: FeedLookupCall): Promise<FeedLookupResult> {
+    const none = (note: string | null, available = true): FeedLookupResult => ({ people: [], available, note });
+    const { item } = call;
+    const found = this.cardScript(item, call.script);
+    if ("refused" in found) return none(found.refused);
+    const { entry, path } = found;
+    const running = this.looking.get(item.id) ?? 0;
+    if (running >= LOOKUPS_PER_CARD) return none("Still looking up the last few letters.");
+    this.looking.set(item.id, running + 1);
+    const log = this.supervisors.get(entry.id)?.log;
+    try {
+      const run = await runToEnd({
+        path, args: ["lookup"], cwd: entry.dir, env: this.env(entry), timeoutMs: Math.min(this.actionMs, LOOKUP_TIMEOUT_MS), maxStdout: ACTION_MAX_STDOUT,
+        input: JSON.stringify({ source: entry.id, action: "lookup", actionId: call.actionId, lookup: { kind: "recipients", query: call.query }, item: { key: item.key, kind: item.kind } }),
+        onStderr: (text) => log?.write(text), register: (handle) => this.track(handle),
+      });
+      return readLookup(run, lastLine);
+    } catch (error) {
+      return none(`The lookup couldn't run: ${(error as Error)?.message ?? error}`.slice(0, 300));
+    } finally {
+      const left = (this.looking.get(item.id) ?? 1) - 1;
+      if (left > 0) this.looking.set(item.id, left); else this.looking.delete(item.id);
+    }
+  }
+
+  /**
+   * The script a card's action names, in the actions/ folder of the source
+   * that published the card: found from the card's publisher and Signals' own
+   * key for it, never from its payload.
+   */
+  private cardScript(item: FeedItem, script: string): { entry: SourceEntry; row: EventRow; path: string } | { refused: string } {
+    if (item.publisher.type !== "plugin" || item.publisher.id !== SIGNALS_PUBLISHER_ID) return { refused: "Only a Signals source's cards run its scripts." };
+    if (!SCRIPT_NAME.test(script)) return { refused: `${String(script).slice(0, 64)}: not a script name.` };
+    const match = this.cardEvent(item.key);
+    if (!match || match.row.result !== "card") return { refused: "Signals no longer has the source of this card." };
+    const { entry, row } = match;
+    if (entry.error) return { refused: `${entry.id}: ${entry.error}` };
+    if (!entry.config?.enabled) return { refused: `${entry.config?.name ?? entry.id} is turned off in Signals.` };
+    const path = actionPath(entry.dir, script);
+    if (typeof path !== "string") return { refused: path.error };
+    return { entry, row, path };
   }
 
   private cardEvent(key: string): { entry: SourceEntry; row: EventRow } | null {

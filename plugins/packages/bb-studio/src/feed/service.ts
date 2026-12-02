@@ -22,8 +22,8 @@
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
 import {
-  FEED_PUBLISHER_CAP, FEED_WONT_DO_REASON_MAX, feedOutcomeName,
-  type FeedActionInput, type FeedCallbackInput, type FeedItem, type FeedItemAction, type FeedPublishSpec, type FeedScriptRunner,
+  FEED_PUBLISHER_CAP, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedOutcomeName, feedRecipient,
+  type FeedActionInput, type FeedCallbackInput, type FeedItem, type FeedItemAction, type FeedLookupRunner, type FeedPublishSpec, type FeedRecipient, type FeedScriptRunner,
 } from "./contract";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
@@ -252,6 +252,8 @@ export class FeedService {
   private readonly chains = new Map<string, Promise<void>>();
   /** Plugin publishers whose script actions Studio runs in process (Signals), by plugin id. */
   private readonly scriptRunners = new Map<string, FeedScriptRunner>();
+  /** The same publishers' recipients lookups (Forward's contacts), by plugin id. */
+  private readonly lookupRunners = new Map<string, FeedLookupRunner>();
 
   constructor(private readonly deps: FeedDeps) {
     this.now = deps.now ?? Date.now;
@@ -267,6 +269,48 @@ export class FeedService {
    */
   setScriptRunner(publisherId: string, runner: FeedScriptRunner | null): void {
     if (runner) this.scriptRunners.set(publisherId, runner); else this.scriptRunners.delete(publisherId);
+  }
+
+  /** Lets the same publishers look up recipients for their script actions that ask for them (null takes it away). */
+  setLookupRunner(publisherId: string, runner: FeedLookupRunner | null): void {
+    if (runner) this.lookupRunners.set(publisherId, runner); else this.lookupRunners.delete(publisherId);
+  }
+
+  /**
+   * Forward's recipients for `query` from the card's publisher: only an open
+   * item's script action that asks for recipients, from a publisher with a
+   * lookup. What comes back is checked as Forward's input is: a full address,
+   * once each, a name of at most 200, at most 20 people.
+   */
+  async searchRecipients(id: string, actionId: string, query: string): Promise<{ people: FeedRecipient[]; available: boolean; note: string | null }> {
+    const item = this.open(id);
+    if (item.state !== "new" && item.state !== "snoozed") throw new FeedError(`This item is ${item.state}.`, "closed");
+    const action = item.actions.find((candidate) => candidate.id === actionId);
+    if (!action) throw new FeedError(`This item has no action ${actionId}.`);
+    if (action.asks !== "recipients") throw new FeedError(`${action.label} doesn't ask for recipients.`);
+    const runner = action.type === "script" && action.script && item.publisher.type === "plugin" ? this.lookupRunners.get(item.publisher.id) : undefined;
+    if (!runner) return { people: [], available: false, note: null };
+    const asked = query.replace(/\s+/g, " ").trim().slice(0, FEED_RECIPIENTS_QUERY_MAX);
+    if (!asked) return { people: [], available: true, note: null };
+    let result: Awaited<ReturnType<FeedLookupRunner>>;
+    try {
+      result = await runner({ item, actionId, script: action.script!, query: asked });
+    } catch (error) {
+      result = { people: [], available: true, note: `Couldn't look up recipients: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    const seen = new Set<string>();
+    const people: FeedRecipient[] = [];
+    for (const each of Array.isArray(result.people) ? result.people : []) {
+      const parsed = feedRecipient.safeParse(each);
+      if (!parsed.success) continue;
+      const { name, address } = parsed.data;
+      if (seen.has(address.toLowerCase())) continue;
+      seen.add(address.toLowerCase());
+      people.push({ ...(name ? { name } : {}), address });
+      if (people.length === FEED_RECIPIENTS_MAX) break;
+    }
+    const note = typeof result.note === "string" && result.note.trim() ? result.note.replace(/\s+/g, " ").trim().slice(0, 300) : null;
+    return { people, available: result.available !== false, note };
   }
 
   // Publishers --------------------------------------------------------------
