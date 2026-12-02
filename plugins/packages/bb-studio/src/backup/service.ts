@@ -13,7 +13,12 @@ import { ADDONS } from "../setup-addons";
 import { extractEntries, readEntry, readZip, zipDirectory, type ZipLimits, DEFAULT_LIMITS } from "./zip";
 
 /** The kinds built into Studio whose items a backup holds, by their old add-on ids, in restore order. */
-export const BACKUP_ADDONS = ["pages", "talk", "excalidraw", "artifacts", "design", "dashboards"] as const;
+export const BACKUP_ADDONS = ["pages", "talk", "excalidraw", "artifacts", "design"] as const;
+
+/** Sections an older backup may hold for kinds BB Studio no longer has: skipped on restore, with nothing left to do. */
+const REMOVED_SECTIONS: Readonly<Record<string, string>> = {
+  dashboards: "Dashboards were removed from BB Studio, so this section isn't restored.",
+};
 
 /** What a backup leaves out, on purpose. Written into every manifest. */
 export const NOT_INCLUDED = [
@@ -267,6 +272,11 @@ export class BackupService {
             } catch (error) {
               sections.push({ ...base, status: "failed", reason: message(error), report: null });
             }
+            continue;
+          }
+          const removed = REMOVED_SECTIONS[section.pluginId];
+          if (removed) {
+            sections.push({ ...base, status: "skipped", reason: removed, report: null });
             continue;
           }
           const builtin = this.deps.builtins?.[section.pluginId];

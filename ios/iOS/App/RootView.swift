@@ -146,7 +146,6 @@ struct RouteDestination: View {
         switch route {
         case .page: threadsAndTools.studioStar(route)
         case .thread, .pages, .automations, .automation, .botAutomation, .usage, .archived: threadsAndTools
-        case .visualChats, .visualChat: visualChat
         default: studioItems.studioStar(route)
         }
     }
@@ -172,14 +171,6 @@ struct RouteDestination: View {
         case .artifact(let id): ArtifactView(id: id)
         case .design(let id): DesignView(id: id).id(id)
         case .mini(let id): MiniAppView(id: id).id(id)
-        default: EmptyView()
-        }
-    }
-
-    @ViewBuilder private var visualChat: some View {
-        switch route {
-        case .visualChats: VisualChatListView()
-        case .visualChat(let threadId): VisualChatScreen(threadId: threadId).id(threadId ?? "new")
         default: EmptyView()
         }
     }

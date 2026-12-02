@@ -4,7 +4,6 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { ArtifactStore } from "./artifacts/server/store";
-import { DashboardStore } from "./dashboards/server/store";
 import { designBackupHandlers } from "./design/server/backup";
 import { DesignStore } from "./design/server/store";
 import { DrawingStore } from "./draw/server/store";
@@ -139,12 +138,13 @@ describe("the item index check", () => {
   });
 });
 
-describe("a dashboard in the index", () => {
+describe("an old dashboard in the index", () => {
   it("is not listed or found, and the check drops its row", () => {
     const db = database();
     const index = new ItemIndex(db);
-    const dashboard = new DashboardStore(db).create({ name: "Ops", projectId: null, by: "user" });
-    expect(index.get(dashboard.id)).toBeNull();
+    // Dashboards are removed; their table stays, and its old trigger still writes an items row.
+    db.prepare("INSERT INTO dashboards (id, name, project_id, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)").run("dsh_0123456789abcdef", "Ops", null, 1, 1, "user");
+    expect(index.get("dsh_0123456789abcdef")).toBeNull();
     expect(index.list({ family: "app" })).toEqual([]);
     expect(index.heal()).toEqual({ written: 0, removed: 1 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM items").get()).toEqual({ n: 0 });

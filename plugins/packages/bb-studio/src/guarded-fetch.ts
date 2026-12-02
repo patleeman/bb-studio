@@ -1,6 +1,6 @@
 // One request to a public address, for every URL Studio's server fetches on
 // someone else's behalf: a mini app's `playground.fetch`, a page's link
-// preview, a dashboard's url source.
+// preview.
 //
 // The host is resolved once, every address it resolves to must be public
 // (not this machine, a private network, link-local or cloud metadata), and

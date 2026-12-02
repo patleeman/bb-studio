@@ -1,9 +1,0 @@
-/* The ticker scrolls its two copies of the strip; with reduced motion it
-   doesn't move and scrolls by hand instead. */
-@keyframes dashboard-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-.dashboard-ticker-track { animation: dashboard-ticker linear infinite; }
-.dashboard-ticker:hover .dashboard-ticker-track { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-  .dashboard-ticker { overflow-x: auto; }
-  .dashboard-ticker-track { animation: none; }
-}

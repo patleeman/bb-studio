@@ -4,12 +4,9 @@
 // (`useBbNavigate().experimental_workbench`), it opens there, in a pane and
 // at a place in its tab strip when given one; elsewhere the thread (or the
 // Studio page) is asked to open it in its own side panel, as before.
-// Another plugin's tab (a Visual Chat board, a workflow run) opens through
-// the workbench API's `tab.pluginId`, which bb allows for tabs registered with
-// `experimental_openableByPlugins`. On a BB from before that, Studio asks
-// Visual Chat over a window event (PLUGIN_TAB_EVENT), which Visual Chat's own
-// overlay answers (packages/bb-studio-visual-chat/src/board-tab.tsx).
-import type { JsonValue } from "@get-bb/plugin-sdk/app";
+// Another plugin's tab (a workflow run) opens through the workbench API's
+// `tab.pluginId`, which bb allows for tabs registered with
+// `experimental_openableByPlugins`.
 import { workbenchOf } from "../kit/app/host-sdk";
 import { requestThreadTab } from "../kit/app/thread-panel";
 import { STUDIO_PLUGIN, tabOpenFor, type StudioTabOpen, type TabRef } from "../tab-kinds";
@@ -28,46 +25,12 @@ export interface OpenPlace {
   focus?: boolean;
 }
 
-/** The window event Studio asks another of BB Studio's plugins to open one of its own tabs with. */
-export const PLUGIN_TAB_EVENT = "bb-studio:open-plugin-tab";
-const PLUGIN_TAB_TIMEOUT_MS = 3_500;
-
-export interface PluginTabRequest {
-  pluginId: string;
-  tabId: string;
-  params: JsonValue | null;
-  title: string;
-  threadId: string | null;
-  options: { focus: boolean; pane?: PanePlace; index?: number };
-  /** Set by the plugin that takes the request, at once. */
-  taken: boolean;
-  /** The opened tab's key, or null when it didn't open. */
-  reply(key: string | null): void;
-}
-
 let navigator: object | null = null;
 
 /** BB's navigation for opens from outside React (a drop, a New Tab row); set by an always-mounted bridge. */
 export function setTabNavigator(next: object | null): () => void {
   navigator = next;
   return () => { if (navigator === next) navigator = null; };
-}
-
-/** Asks the plugin that owns `open` to open it. Null when no plugin took it or it didn't open. */
-export function requestPluginTab(open: StudioTabOpen, place: OpenPlace, target: EventTarget | null = typeof window === "undefined" ? null : window): Promise<string | null> {
-  if (!target) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (key: string | null) => { if (!done) { done = true; clearTimeout(timer); resolve(key); } };
-    const timer = setTimeout(() => finish(null), PLUGIN_TAB_TIMEOUT_MS);
-    const detail: PluginTabRequest = {
-      pluginId: open.pluginId, tabId: open.tabId, params: open.params, title: open.title, threadId: place.threadId,
-      options: { focus: place.focus !== false, ...(place.pane !== undefined ? { pane: place.pane } : {}), ...(place.index !== undefined ? { index: place.index } : {}) },
-      taken: false, reply: finish,
-    };
-    target.dispatchEvent(new CustomEvent(PLUGIN_TAB_EVENT, { detail }));
-    if (!detail.taken) finish(null);
-  });
 }
 
 export interface OpenDeps {
@@ -77,7 +40,6 @@ export interface OpenDeps {
   pageWorkbench?(): { open(spec: unknown, options: object): Promise<string | null> } | null;
   requestThreadTab: typeof requestThreadTab;
   requestPageTab: typeof requestPageTab;
-  requestPluginTab: typeof requestPluginTab;
   noteOpened(ref: TabRef): void;
 }
 
@@ -97,7 +59,7 @@ export function pageWorkbenchOf(navigate: object, pathname?: string) {
 const defaultDeps = (): OpenDeps => ({
   workbench: (threadId) => (navigator ? workbenchOf(navigator, threadId) : null),
   pageWorkbench: () => (navigator ? pageWorkbenchOf(navigator) : null),
-  requestThreadTab, requestPageTab, requestPluginTab, noteOpened: (ref) => noteOpenedTab(ref),
+  requestThreadTab, requestPageTab, noteOpened: (ref) => noteOpenedTab(ref),
 });
 
 /**
@@ -119,8 +81,7 @@ export async function openStudioTab(open: StudioTabOpen, place: OpenPlace, deps:
   const where = { ...(place.pane !== undefined ? { pane: place.pane } : {}), ...(place.index !== undefined ? { index: place.index } : {}) };
   if (open.pluginId !== STUDIO_PLUGIN) {
     const spec = { kind: "tab", tab: { id: open.tabId, pluginId: open.pluginId }, ...(open.params !== null ? { params: open.params } : {}), title: open.title };
-    return (wb && ((await wb.open(spec, { focus, ...where })) !== null || (Object.keys(where).length > 0 && (await wb.open(spec, { focus })) !== null)))
-      || (await deps.requestPluginTab(open, place)) !== null;
+    return !!wb && ((await wb.open(spec, { focus, ...where })) !== null || (Object.keys(where).length > 0 && (await wb.open(spec, { focus })) !== null));
   }
   const spec = { kind: "tab", tab: { id: open.tabId }, ...(open.params !== null ? { params: open.params } : {}), title: open.title };
   // BB declines a place it can't make (pane 2 of one, a narrow window's drawer): then it opens where tabs open.

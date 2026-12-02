@@ -153,9 +153,7 @@ struct RelatedSection: View {
     @ViewBuilder
     private func relatedItem(_ plugin: String?, _ id: String?, label: String) -> some View {
         if let plugin, let id {
-            if plugin == "dashboards" {
-                Label("\(label): opens in BB on your Mac", systemImage: "link").foregroundStyle(.secondary)
-            } else if let route = Self.route(plugin, id) {
+            if let route = Self.route(plugin, id) {
                 NavigationLink(value: route) { Label(label, systemImage: "link") }
             } else {
                 Label("\(label): \(plugin)", systemImage: "link")

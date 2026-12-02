@@ -93,7 +93,7 @@ are unchanged, and old `bbgo://` links still open.
 | Spotlight indexes open threads and Studio pages, recordings, whiteboards, and artifacts; removed items leave search. Handoff opens the current thread in the Mac browser | `iOS/App/Spotlight.swift` |
 | Share extension: send text, links, images, and files to a Bot's conversation: Main by default, any of its open conversations, or New conversation (`bot_conversation_start`), with a Bot picker when there are several (the last one is remembered). No project picker. On a Studio without Bot spaces: a recent thread, or a new thread in the remembered project | `Share/` |
 | URL scheme `bbstudio://thread/<id>`, `reply/<id>` (opens the thread and its reply), `page/<id>`, `automations`, `usage`, `archived`, `studio` (also `talk`, `pages`), `drawing[/<id>]` (also `drawings`; both open Studio on Whiteboards, and an id opens that whiteboard), `artifact/<id>`, `design/<id>`, `recording/<id>`, `new`, `capture`, `dictate`, `record`, `write`, `handsfree` (hands-free voice), `bots` (the list), `bot[/<id>]` (also `chief`, and the old `web`, for the primary bot), `bot-talk` (also `chief-talk`; opens hands-free voice and starts it, or ends it), `settings`. Links with the old `bbgo://` scheme still open | `AppModel.handle` |
-| BB links (`bb://<kind>/<id>`, desktop's router ported to Swift, `iOS/App/Links.swift`): in replies, pages and cards, `bb://`, `::page{…}`-style directives, `page:`/`thread:` references and BB's own addresses open natively, checked first with `links.resolve` ("Not found: …" when gone). `bbstudio://<kind>/<id>` is the same link for every kind (conversation, worker, bot, the five Bot pages, automation, todo, record, page, whiteboard, design, app, artifact, recording, board; a dashboard link says it opens on the Mac); with the Bot's list as home they open in it, threads included. Files and diffs open from their thread, browser links in Safari; VS Code, terminals and workflow runs say where they open. `bb` itself isn't registered with iOS, so it never clashes with BB's own app | `iOS/App/Links.swift`, `iOS/App/AppModel.swift` |
+| BB links (`bb://<kind>/<id>`, desktop's router ported to Swift, `iOS/App/Links.swift`): in replies, pages and cards, `bb://`, `::page{…}`-style directives, `page:`/`thread:` references and BB's own addresses open natively, checked first with `links.resolve` ("Not found: …" when gone). `bbstudio://<kind>/<id>` is the same link for every kind (conversation, worker, bot, the five Bot pages, automation, todo, record, page, whiteboard, design, app, artifact, recording); with the Bot's list as home they open in it, threads included. Files and diffs open from their thread, browser links in Safari; VS Code, terminals and workflow runs say where they open. `bb` itself isn't registered with iOS, so it never clashes with BB's own app | `iOS/App/Links.swift`, `iOS/App/AppModel.swift` |
 | A Live Activity while a Talk recording is in progress | `Widgets/ItemActivities.swift`, `iOS/App/LiveItems.swift` |
 | A Bot Live Activity and Dynamic Island (design 10e), only while a turn you started from the phone runs or asks you something: a message sent from the app, a new conversation, or a question about a worker (`PhoneTurns`, kept 30 minutes; a scheduled send doesn't count). It shows status only: the presence still, the conversation and its state ("Main · Thinking…"), and what needs you in amber, never an old line or a `[PASS]`; the expanded island has Deny and Approve for a worker approval (`bot_worker_approval_resolve`); a tap opens the conversation. Workers alone never start or keep one. It counts a just-sent turn as running for 20 seconds until BB says so, and ends at once when the turn finishes, since the reply's notification says so. While the app is open it starts and updates them from `bot_spaces` and `bot_threads_view`; it registers its push-to-start token per Bot and each activity's update token with the relay (`live_activity_register`), so Studio can update and end them while the app is closed. Studio's side is specified in [docs/live-activity-server.md](docs/live-activity-server.md) and not built yet. `-qaStateDemo widgets-live` draws the views | `LiveActivity/BotActivityAttributes.swift`, `iOS/App/BotLiveActivities.swift`, `Widgets/BotLiveActivity.swift`, `Shared/PhoneTurns.swift` |
 | Shortcuts can select threads and pages; open a page, send to a thread, and start a Talk recording | `iOS/App/StudioIntents.swift` |
@@ -207,40 +207,6 @@ wait while dictation still has words on the way.
 
 Debug builds show these with no server: `-qaBotDemo chat -qaNotesDemo
 draft|chip|editor|keep|discard` (`iOS/Thread/NotesDemo.swift`).
-
-## Visual Chat
-
-With the Visual Chat plugin (`studio-visual-chat`) running, the Studio tab has
-a Visual Chat card. It opens the chats (`canvas.list`) and New chat; a chat is
-the board, filling the screen, over one chat line at the bottom: the caption
-(two lines), ‹ › through the versions (`canvas.version`, `canvas.view`), the
-field, Talk's dictation and Send. A new chat and every message go out with the
-screen the user is on (`client: { kind, width, height }`: a phone, the folded
-or open Duo), so the agent composes for it. It runs on the chat's default model
-(Sonnet 5.5); there's no model picker, and hands-free voice comes later.
-
-The board is drawn by the plugin's own renderer, the same code as the desktop
-page (`canvas.renderer`: one script, kept on disk per server by its version
-and checked against it, so it downloads only when the plugin changes). It runs
-in a web view whose top document is the app's: a small host page on a
-`https://visual-chat.invalid/` origin that's never fetched, with no stored data
-(`.nonPersistent()`). The agent's page is in the same sandboxed frame as on the
-desktop (`allow-scripts`, an opaque origin), and maps, videos, songs and
-webpage parts are frames beside it, placed by the renderer. The top document
-never navigates; it reaches the app only through four bridge messages
-(`ready`, `open`, `webpage`, `rendered`, parsed strictly and only from the top
-frame). Open on a webpage part, and a link from an embed's popup, open in
-Safari's view. The page the agent is writing streams in from the plugin's
-realtime channel, as on the desktop, and the board lands on the finished page.
-A board from before pages (items) isn't drawn on the phone.
-On the folded Duo's outer screen the chat hides the navigation bar, whose
-buttons iOS would put in the right-hand column, and draws its own header row:
-back beside the title, as on an iPhone. The clock's column on the right is a
-real safe-area inset there, so the board and the chat line run up to it and
-leave it clear. The chat list keeps the app's usual column.
-
-`VisualChatStillsUITests` takes the stills from a staged BB
-(`TEST_RUNNER_BBGO_QA_SERVER`; see the test for its other settings).
 
 ## Dictation and hands-free voice
 

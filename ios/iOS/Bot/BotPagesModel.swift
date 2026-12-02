@@ -262,7 +262,7 @@ struct FinishedConversation: Equatable {
 extension BBClient {
     func botLibrary(botId: String?) async throws -> [BotLibraryItem] {
         let output: Studio.BotLibraryOutput = try await rpc("studio", Studio.Method.bot_library, Self.scoped(botId))
-        return (output.items ?? []).compactMap(BotLibraryItem.init).filter { $0.pluginId != "dashboards" }
+        return (output.items ?? []).compactMap(BotLibraryItem.init)
     }
 
     func botArchive(botId: String?) async throws -> ArchiveData {

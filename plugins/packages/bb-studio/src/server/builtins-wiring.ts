@@ -4,7 +4,6 @@ import { displayTitle as artifactTitle, versionType as artifactVersionType } fro
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import { registerCode } from "../code/server";
-import { registerDashboards } from "../dashboards/server";
 import { registerDecisions } from "../decisions/server";
 import { registerDesign } from "../design/server";
 import { moveOrphanDrawings, registerDraw } from "../draw/server";
@@ -50,7 +49,7 @@ export interface BuiltinsWiringDeps {
 
 /**
  * Registers all built-in Studio kinds (artifacts, whiteboards, designs,
- * dashboards, mini apps, code, workbench, pages, recordings), settings,
+ * mini apps, code, workbench, pages, recordings), settings,
  * decisions, explore, reactions import, skills registry gate,
  * kind settings, and the StudioHub instance.
  */
@@ -76,8 +75,6 @@ export async function setupBuiltins({
   bb.onDispose(() => drawings.dispose());
   const designs = registerDesign(bb, db, services, notifyBuiltin);
   bb.onDispose(() => designs.dispose());
-  const dashboards = registerDashboards(bb, db, notifyBuiltin);
-  bb.onDispose(() => dashboards.dispose());
   // Mini apps' `playground.bb.studio.list` reads the collection through the hub, made below.
   const minis = registerMinis(bb, db, services, notifyBuiltin, {
     appCards: () => appCards,
@@ -220,7 +217,6 @@ export async function setupBuiltins({
     artifacts,
     drawings,
     designs,
-    dashboards,
     minis,
     settings,
     studioSettings,

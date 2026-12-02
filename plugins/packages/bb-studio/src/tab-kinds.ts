@@ -19,7 +19,6 @@ import { CODE_ICON, CODE_TAB } from "./kit/code-contract";
 import { STUDIO_TAB, TAB_KINDS, type TabKind as StudioTabKind } from "./ui/studio-tab/model";
 
 export const STUDIO_PLUGIN = "studio";
-export const VISUAL_CHAT_PLUGIN = "studio-visual-chat";
 /** bb's bundled Workflows plugin, whose `workflow-run` tab (`{ runId }`) other plugins may open. */
 export const WORKFLOWS_PLUGIN = "workflows";
 export const WORKFLOW_RUN_TAB = "workflow-run";
@@ -37,14 +36,11 @@ export const TAB_IDS = {
   archive: "archive",
   automation: "automation",
   todo: "todo",
-  /** Visual Chat's own tab (packages/bb-studio-visual-chat): a board, `{ threadId }`. */
-  board: "board",
 } as const;
 
 export type TabKindId =
   | "conversation" | "worker" | "bot"
   | "page" | "whiteboard" | "design" | "app" | "artifact" | "recording"
-  | "board"
   | "memory" | "skills" | "library" | "automations" | "archive"
   | "automation" | "todo"
   | "vscode"
@@ -67,8 +63,8 @@ export type TabOpen =
   | { via: "studio"; tabId: string }
   /**
    * Another plugin's tab that it lets other plugins open
-   * (`experimental_openableByPlugins`): Visual Chat's board, bb's workflow
-   * run. The workbench API opens it with `tab.pluginId`.
+   * (`experimental_openableByPlugins`): bb's workflow run. The workbench
+   * API opens it with `tab.pluginId`.
    */
   | { via: "plugin"; pluginId: string; tabId: string }
   /** bb's own tab, opened through the workbench API's own spec, or not at all from a plugin. */
@@ -84,8 +80,6 @@ export type Listing =
   | "bot-threads"
   /** Studio's items index and search index. */
   | "items"
-  /** Visual Chat's boards (its `canvas.list`). */
-  | "boards"
   /** The Bots, by name. */
   | "bots"
   /** This window's record of the tabs of this kind opened last (src/ui/opened-tabs.ts); search matches the kind's name. */
@@ -103,7 +97,7 @@ export interface TabKindEntry {
   /** A bb icon name. */
   icon: string;
   /** Whose kind it is. */
-  owner: "studio" | "visual-chat" | "bb";
+  owner: "studio" | "bb";
   /** What names one: a thread id, an item id, a Bot id, a workflow run id; "none" for a page of which there is one. */
   ref: "thread" | "item" | "bot" | "entry" | "run" | "none" | "path" | "url";
   open: TabOpen;
@@ -179,11 +173,6 @@ export const TAB_KIND_REGISTRY: readonly TabKindEntry[] = [
   item("app", "App", "Apps", "AppWindow", { newTab: "added", recent: "added", workbenchOpen: "added" }, true),
   item("artifact", "Artifact", "Apps", "studio/artifact", { newTab: "added", recent: "added", workbenchOpen: "added" }, false),
   item("recording", "Recording", "Recordings", "Mic", { newTab: "added", recent: "added", workbenchOpen: "added", sidebarDrag: { na: "The Library lists no recordings; drag one from the New Tab page's Recent or search, or Talk's Recordings page." } }, false),
-  {
-    id: "board", name: "Visual Chat board", plural: "Visual Chat boards", icon: "AppWindow", owner: "visual-chat", ref: "thread", open: { via: "plugin", pluginId: VISUAL_CHAT_PLUGIN, tabId: TAB_IDS.board },
-    actions: [], dragFrom: null, recents: "boards", agentType: "board",
-    surfaces: { newTab: "had", recent: "had", sidebarDrag: { na: "Boards have no row in Studio's sidebar; drag one from the New Tab page's Recent or search." }, workbenchOpen: "added", chatLink: "had" },
-  },
   botPage("memory", "Memory", "Brain", TAB_IDS.memory),
   botPage("skills", "Skills", "Toolbox", TAB_IDS.skills, "added"),
   botPage("library", "Library", "studio/library", TAB_IDS.library),
@@ -236,7 +225,6 @@ export type MobileSupport = "native" | "web" | "desktopOnly";
 export const MOBILE_SUPPORT: Readonly<Record<TabKindId, MobileSupport>> = {
   conversation: "native", worker: "native", bot: "web",
   page: "native", whiteboard: "native", design: "native", app: "native", artifact: "native", recording: "web",
-  board: "web",
   memory: "web", skills: "web", library: "web", automations: "web", archive: "web",
   automation: "web", todo: "web",
   vscode: "desktopOnly",
@@ -262,8 +250,8 @@ const studioTabKind = (kind: TabKindId) => ITEM_KINDS.find((each) => each.id ===
 export interface StudioTabOpen { pluginId: string; tabId: string; params: JsonValue | null; title: string }
 
 /**
- * The tab that shows `ref`: Studio's (or Visual Chat's) action tab and its
- * params. Null for bb's own kinds, an item id that isn't the kind's, and a
+ * The tab that shows `ref`: Studio's action tab (or another plugin's tab)
+ * and its params. Null for bb's own kinds, an item id that isn't the kind's, and a
  * kind that needs an id without one.
  */
 export function tabOpenFor(ref: TabRef, title?: string | null): StudioTabOpen | null {
@@ -294,12 +282,8 @@ const stringField = (params: JsonValue | null | undefined, key: string): string 
   return typeof value === "string" && value ? value : null;
 };
 
-/** What one of Studio's (or Visual Chat's) workbench tabs shows; null for other tabs and the pickers (no params). A thread tab is a conversation. */
+/** What one of Studio's (or Workflows') workbench tabs shows; null for other tabs and the pickers (no params). A thread tab is a conversation. */
 export function refOfTab(tab: { pluginId: string; tabId: string; params: JsonValue | null | undefined }): TabRef | null {
-  if (tab.pluginId === VISUAL_CHAT_PLUGIN) {
-    const threadId = tab.tabId === TAB_IDS.board ? stringField(tab.params, "threadId") : null;
-    return threadId ? { kind: "board", id: threadId } : null;
-  }
   if (tab.pluginId === WORKFLOWS_PLUGIN) {
     const runId = tab.tabId === WORKFLOW_RUN_TAB ? stringField(tab.params, "runId") : null;
     return runId ? { kind: "workflow", id: runId } : null;
@@ -331,7 +315,6 @@ export function pathFor(ref: TabRef): string | null {
   switch (ref.kind) {
     case "conversation": case "worker": return id ? `/threads/${enc(id)}` : null;
     case "bot": return id ? `${STUDIO_ROOT}/bot/${enc(id)}` : null;
-    case "board": return id ? `/plugins/${VISUAL_CHAT_PLUGIN}/canvas/${enc(id)}` : null;
     case "memory": return `${STUDIO_ROOT}/memory${id ? `/${enc(id)}` : ""}`;
     case "skills": return `${STUDIO_ROOT}/skills${id ? `/${enc(id)}` : ""}`;
     case "library": return STUDIO_ROOT;
@@ -353,14 +336,12 @@ const THREAD_PATH = /^\/(?:projects\/[^/?#]+\/)?threads\/([^/?#]+)(?:\/|$)/;
 /**
  * What an address in the main view shows, in registry terms: a thread (a
  * conversation), a Studio item under any of its own addresses, a Bot, a
- * Bot page, a board or VS Code. Null for every other address.
+ * Bot page or VS Code. Null for every other address.
  */
 export function refOfPath(pathname: string): TabRef | null {
   const path = (pathname.split(/[?#]/)[0] ?? "").replace(/\/+$/, "");
   const thread = THREAD_PATH.exec(path);
   if (thread) { const id = decode(thread[1]!); return id ? { kind: "conversation", id } : null; }
-  const board = new RegExp(`^/plugins/${VISUAL_CHAT_PLUGIN}/canvas/([^/]+)$`).exec(path);
-  if (board) { const id = decode(board[1]!); return id && id !== "new" ? { kind: "board", id } : null; }
   if (path === "/plugins/studio/automations") return { kind: "automations", id: null };
   if (path === "/plugins/studio/vscode" || path.startsWith("/plugins/studio/vscode/")) return { kind: "vscode", id: null };
   if (path === STUDIO_ROOT) return { kind: "library", id: null };

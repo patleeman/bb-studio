@@ -4,7 +4,7 @@
 // ---- The launch page --------------------------------------------------------
 export const launchPage = {
   title: "orbit-web 2.4: launch plan",
-  body: ({ mini, recording, artifact, dashboard }) => [
+  body: ({ mini, recording, artifact }) => [
     "> [!TIP] 2.4 ships Thursday. Offline sync is the headline; search on large workspaces is the second story.",
     "",
     "```stats",
@@ -47,8 +47,6 @@ export const launchPage = {
     "```embed",
     JSON.stringify({ kind: "artifact", target: artifact, title: "Search latency report" }),
     "```",
-    "",
-    "Live numbers are on the [orbit-web health](/plugins/studio/studio/dashboards/" + dashboard + ") dashboard.",
   ].join("\n"),
 };
 
@@ -112,26 +110,6 @@ export const design = {
   }],
   comments: [{ screen: "r1s1", selector: ".card:nth-of-type(2) .pill", text: "● Up to date", body: "Show the time of the last sync here too." }],
 };
-
-// ---- The dashboard -------------------------------------------------------------
-export const dashboardWidgets = [
-  { type: "stat", title: "Weekly active teams", x: 0, y: 0, w: 3, h: 4, source: { kind: "static", data: { value: 1284, delta: "+6%", trend: "up", series: [1050, 1102, 1131, 1170, 1199, 1212, 1284] } } },
-  { type: "stat", title: "Sync conflicts", x: 3, y: 0, w: 3, h: 4, options: { unit: "%", decimals: 1, invert: true }, source: { kind: "static", data: { value: 0.4, delta: "-1.1 pts", trend: "down", series: [1.9, 1.6, 1.4, 1.1, 0.8, 0.6, 0.4] } } },
-  { type: "stat", title: "p95 search", x: 6, y: 0, w: 3, h: 4, options: { unit: " ms", invert: true }, source: { kind: "static", data: { value: 180, delta: "-62%", trend: "down", series: [480, 470, 455, 300, 240, 200, 180] } } },
-  { type: "progress", title: "2.4 checklist", x: 9, y: 0, w: 3, h: 4, options: { style: "gauge" }, source: { kind: "static", data: { value: 3, max: 6, label: "3 of 6 done" } } },
-  { type: "line", title: "Errors per 1k sessions", x: 0, y: 4, w: 6, h: 8, options: { x: "day", series: ["2.3", "2.4 beta"] }, source: { kind: "static", data: [
-    { day: "Mon", "2.3": 4.1, "2.4 beta": 3.2 }, { day: "Tue", "2.3": 4.4, "2.4 beta": 2.9 }, { day: "Wed", "2.3": 3.9, "2.4 beta": 2.1 },
-    { day: "Thu", "2.3": 4.2, "2.4 beta": 1.8 }, { day: "Fri", "2.3": 4.0, "2.4 beta": 1.6 }, { day: "Sat", "2.3": 3.7, "2.4 beta": 1.2 }, { day: "Sun", "2.3": 3.8, "2.4 beta": 1.1 },
-  ] } },
-  { type: "bar", title: "Beta teams by plan", x: 6, y: 4, w: 6, h: 8, options: { x: "plan", series: ["Teams"] }, source: { kind: "static", data: [
-    { plan: "Free", Teams: 64 }, { plan: "Team", Teams: 101 }, { plan: "Business", Teams: 39 }, { plan: "Enterprise", Teams: 8 },
-  ] } },
-  { type: "table", title: "Open beta issues", x: 0, y: 12, w: 8, h: 7, source: { kind: "static", data: { columns: ["Issue", "Area", "Teams", "Owner"], rows: [
-    ["Attachments re-download after sync", "Sync", 7, "Scout"], ["Search misses notes edited offline", "Search", 4, "Atlas"],
-    ["Conflict prompt on unchanged note", "Sync", 3, "Atlas"], ["Toolbar overlaps on small windows", "Editor", 2, "Juniper"],
-  ] } } },
-  { type: "note", title: "This week", x: 8, y: 12, w: 4, h: 7, options: { markdown: "**Thursday:** 2.4 to everyone at 10:00.\n\n**Wednesday noon:** changelog review.\n\nRoll back if sync conflicts pass **1%**." } },
-];
 
 // ---- The mini app ------------------------------------------------------------
 export const mini = {

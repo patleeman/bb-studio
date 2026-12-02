@@ -59,7 +59,6 @@ const recordingDeps = (opened: unknown[], workbench = true): OpenDeps => ({
   workbench: (threadId) => (workbench ? { open: async (spec, options) => { opened.push([threadId, spec, options]); return "k1"; } } : null),
   requestThreadTab: async (threadId, open) => { opened.push(["request", threadId, open]); return true; },
   requestPageTab: async (open) => { opened.push(["page", open]); return true; },
-  requestPluginTab: async (open, place) => { opened.push(["plugin", open.tabId, place]); return "kb"; },
   noteOpened: (ref) => { if (keepsOpened(ref.kind)) opened.push(["noted", ref.kind]); },
 });
 
@@ -76,16 +75,8 @@ describe("drops on the workbench's panes", () => {
     expect(opened).toEqual([["thr_9", { kind: "tab", tab: { id: "memory" }, params: { botId: "bot_main" }, title: "Memory" }, { focus: true, pane: "new" }], ["noted", "memory"]]);
   });
 
-  it("opens a board as Visual Chat's tab, asking Visual Chat where BB declines another plugin's tab, and the thread's own panel where BB has no workbench API", async () => {
+  it("opens in the thread's own panel where BB has no workbench API", async () => {
     const opened: unknown[] = [];
-    const board = refDragItem({ kind: "board", id: "thr_b" }, "Election night")!;
-    await dropItem(board, { zone: "workbench", threadId: "thr_9", pane: 2 }, undefined, recordingDeps(opened));
-    expect(opened).toEqual([["thr_9", { kind: "tab", tab: { id: "board", pluginId: "studio-visual-chat" }, params: { threadId: "thr_b" }, title: "Election night" }, { focus: true, pane: 2 }]]);
-    opened.length = 0;
-    const declining: OpenDeps = { ...recordingDeps(opened), workbench: () => ({ open: async (_spec, options) => { opened.push(["declined", options]); return null; } }) };
-    await dropItem(board, { zone: "workbench", threadId: "thr_9", pane: 2 }, undefined, declining);
-    expect(opened).toEqual([["declined", { focus: true, pane: 2 }], ["declined", { focus: true }], ["plugin", "board", { threadId: "thr_9", pane: 2 }]]);
-    opened.length = 0;
     await dropItem(docDragItem({ id: PAGE, title: "Plan" }), { zone: "workbench", threadId: "thr_9", pane: 1, index: 0 }, undefined, recordingDeps(opened, false));
     expect(opened).toEqual([["request", "thr_9", { actionId: "studio", title: "Plan", params: { kind: "page", id: PAGE } }]]);
   });

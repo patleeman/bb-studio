@@ -243,7 +243,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb, db, changes, itemIndex, searchIndex: hubWiring.searchIndex, kindSettings: builtins.kindSettings,
     refreshRoutes: builtins.refreshRoutes, reactionsImport: builtins.reactionsImport,
     pages: builtins.pages, artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
-    recordings: builtins.recordings, dashboards: builtins.dashboards, minis: builtins.minis,
+    recordings: builtins.recordings, minis: builtins.minis,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
     moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier,

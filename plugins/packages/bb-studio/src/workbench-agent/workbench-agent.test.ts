@@ -346,24 +346,22 @@ describe("two workbench panes", () => {
     expect(state.layout).toEqual({ panel: "open", widthPercent: 40, conversation: "shown" });
   });
 
-  it("reads BB's layout as a pane count and widths, and asks Visual Chat for its board only where BB declines it", async () => {
+  it("reads BB's layout as a pane count and widths, and opens another plugin's tab through BB", async () => {
     const opened: unknown[] = [];
     const host: HostWorkbenchLike = {
       list: () => ({ open: true, selectedKey: "a", tabs: [] }),
-      // A BB from before experimental_openableByPlugins: it knows no "board" tab of Studio's.
-      open: async (spec) => { opened.push(["bb", spec]); return spec.kind === "tab" && spec.tab.id === "board" ? null : "k"; },
+      open: async (spec) => { opened.push(["bb", spec]); return "k"; },
       close: () => true, focus: () => true, isTyping: () => false, arrange: () => true,
       layout: () => ({ panel: "open", widthPercent: 50, conversation: "shown", panes: [{ tabs: ["a"], widthPercent: 30 }, { tabs: ["b", "c"], widthPercent: 70 }] }),
     };
-    const wb = adaptWorkbench(host, async (spec, options) => { opened.push(["sibling", spec.tab, options]); return "board-key"; });
+    const wb = adaptWorkbench(host);
     expect(wb.layout()).toEqual({ panel: "open", widthPercent: 50, conversation: "shown", panes: 2, paneWidths: [30, 70] });
     expect([wb.paneOf!("a"), wb.paneOf!("c"), wb.paneOf!("z")]).toEqual([1, 2, null]);
     expect(adaptLayout({ panel: "closed", widthPercent: 40, conversation: "shown" })).toEqual({ panel: "closed", widthPercent: 40, conversation: "shown" });
-    expect(await wb.open({ kind: "tab", tab: { id: "board", pluginId: "studio-visual-chat" }, params: { threadId: "thr_b" } }, { focus: true, pane: 2 })).toBe("board-key");
+    expect(await wb.open({ kind: "tab", tab: { id: "workflow-run", pluginId: "workflows" }, params: { runId: "wfr_0123abcd" } }, { focus: true, pane: 2 })).toBe("k");
     expect(await wb.open({ kind: "tab", tab: { id: "studio" } }, { focus: true })).toBe("k");
     expect(opened).toEqual([
-      ["bb", { kind: "tab", tab: { id: "board", pluginId: "studio-visual-chat" }, params: { threadId: "thr_b" } }],
-      ["sibling", { id: "board", pluginId: "studio-visual-chat" }, { focus: true, pane: 2 }],
+      ["bb", { kind: "tab", tab: { id: "workflow-run", pluginId: "workflows" }, params: { runId: "wfr_0123abcd" } }],
       ["bb", { kind: "tab", tab: { id: "studio" } }],
     ]);
   });
@@ -381,11 +379,10 @@ describe("workbench (op: open)'s types come from the tab kinds registry", () => 
     expect(TAB_KIND_REGISTRY.filter((entry) => entry.surfaces.workbenchOpen !== "had" && entry.surfaces.workbenchOpen !== "added").map((entry) => entry.id)).toEqual(["terminal"]);
   });
 
-  it("opens every Studio kind as its tab, and a board as Visual Chat's", async () => {
-    const deps = { threadTitle: async (id: string) => (id === "thr_b" ? "Election night" : null), itemTitle: (id: string) => (id === "art_0123456789abcdef" ? "Sales" : null), botName: (id: string) => (id === "bot_main" ? "Chief of Staff" : null), entryTitle: async (kind: string, id: string) => (`${kind}/${id}` === "todo/loop_1" ? "Pay the bill" : `${kind}/${id}` === "automation/bot_main:heartbeat" ? "Check-in" : null) } as unknown as WorkbenchToolDeps;
+  it("opens every Studio kind as its tab, and a workflow run as Workflows'", async () => {
+    const deps = { threadTitle: async () => null, itemTitle: (id: string) => (id === "art_0123456789abcdef" ? "Sales" : null), botName: (id: string) => (id === "bot_main" ? "Chief of Staff" : null), entryTitle: async (kind: string, id: string) => (`${kind}/${id}` === "todo/loop_1" ? "Pay the bill" : `${kind}/${id}` === "automation/bot_main:heartbeat" ? "Check-in" : null) } as unknown as WorkbenchToolDeps;
     const spec = async (input: object) => { const op = await openOp(input as never, "thr_1", deps); return typeof op === "string" ? op : op.type === "open" ? op.spec : op; };
     expect(await spec({ type: "artifact", id: "art_0123456789abcdef" })).toEqual({ kind: "tab", tab: { id: "studio" }, params: { kind: "artifact", id: "art_0123456789abcdef" }, title: "Sales" });
-    expect(await spec({ type: "board", id: "thr_b" })).toEqual({ kind: "tab", tab: { id: "board", pluginId: "studio-visual-chat" }, params: { threadId: "thr_b" }, title: "Election night" });
     expect(await spec({ type: "bot", id: "bot_main" })).toEqual({ kind: "tab", tab: { id: "bot" }, params: { botId: "bot_main" }, title: "Chief of Staff" });
     expect(await spec({ type: "archive", id: "bot_main" })).toEqual({ kind: "tab", tab: { id: "archive" }, params: { botId: "bot_main" }, title: "Conversations" });
     expect(await spec({ type: "vscode" })).toEqual({ kind: "tab", tab: { id: "code" }, title: "VS Code" });
@@ -484,13 +481,13 @@ describe("a tab in a window of its own", () => {
       { key: "new", title: "New Tab", closable: true, detail: { kind: "new-tab" } },
       { key: "fixed", title: "Bot", closable: false, detail: { kind: "plugin", pluginId: "studio", tab: { id: "bot" }, params: null } },
       { key: "web", title: "Docs", closable: true, detail: { kind: "browser", url: "https://example.com" } },
-      { key: "board", title: "Election night", closable: true, detail: { kind: "plugin", pluginId: "studio-visual-chat", tab: { id: "board" }, params: { threadId: "thr_b" } } },
+      { key: "run", title: "Nightly run", closable: true, detail: { kind: "plugin", pluginId: "workflows", tab: { id: "workflow-run" }, params: { runId: "wfr_0123abcd" } } },
     );
     for (const key of ["term", "info", "new", "fixed", "web"]) expect(await call("workbench_tab", { action: "pop_out", key })).toMatch(/can't open in a window of its own\. Pages, whiteboards/);
     expect(popped).toEqual([]);
     expect(await call("workbench_tab", { action: "pop_out", key: "gone" })).toBe('No tab has key "gone". Call workbench (op: list) for the current keys.');
-    expect(await call("workbench_tab", { action: "pop_out", key: "board" })).toBe('Opened "Election night" in a window of its own. Its Return to workbench button puts it back.');
-    expect(popped).toEqual(["board"]);
+    expect(await call("workbench_tab", { action: "pop_out", key: "run" })).toBe('Opened "Nightly run" in a window of its own. Its Return to workbench button puts it back.');
+    expect(popped).toEqual(["run"]);
   });
 
   it("stays in the workbench while the user types, where BB declines, and on a BB without windows", async () => {

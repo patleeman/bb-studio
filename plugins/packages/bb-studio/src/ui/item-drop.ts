@@ -1,5 +1,5 @@
 // BB's own surfaces as drop targets for anything the tab kinds registry
-// knows (src/tab-kinds.ts): a thread, a document, a Bot, a Bot page, a board,
+// knows (src/tab-kinds.ts): a thread, a document, a Bot, a Bot page, a workflow run,
 // or a tab dragged from a side panel (`slots.experimental_itemDrop`, the
 // fork), and BB's own drag helpers lent to src/kit/app/item-drag.ts. Read by
 // name as src/kit/app/host-sdk.ts does: on a BB without them nothing here is
@@ -27,7 +27,7 @@ import { itemKindOf } from "./item-target";
 import { requestThreadTab } from "../kit/app/thread-panel";
 import { noteOpenedTab } from "./opened-tabs";
 import { requestPageTab } from "./page-tab-requests";
-import { openTabRef, requestPluginTab, type OpenDeps, type PanePlace } from "./tab-open";
+import { openTabRef, type OpenDeps, type PanePlace } from "./tab-open";
 
 /** One of BB's own surfaces as a drop target. */
 export type ItemDropTarget =
@@ -135,7 +135,7 @@ export async function dropItem(item: DragItem, target: ItemDropTarget, open: (pa
 export function depsForTarget(target: Extract<ItemDropTarget, { zone: "workbench" }>, deps?: OpenDeps): OpenDeps | undefined {
   const open = target.open;
   if (typeof open !== "function") return deps;
-  const base: OpenDeps = deps ?? { workbench: () => null, requestThreadTab, requestPageTab, requestPluginTab, noteOpened: (ref) => noteOpenedTab(ref) };
+  const base: OpenDeps = deps ?? { workbench: () => null, requestThreadTab, requestPageTab, noteOpened: (ref) => noteOpenedTab(ref) };
   return { ...base, workbench: () => ({ open: (spec, options) => open.call(target, spec, options) }) };
 }
 
