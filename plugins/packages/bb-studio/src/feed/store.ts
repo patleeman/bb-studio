@@ -2,11 +2,13 @@
 // no routing, timers or realtime here (src/feed/service.ts does those).
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { ensureTables, FEED_REPLIES_TABLE } from "../schema-columns";
+import { ENSURED_COLUMNS, ensureColumns, ensureTables, FEED_REPLIES_TABLE } from "../schema-columns";
+import { type LegacyClose, legacyFields, resolveActions, swipeOf } from "./actions";
 import {
   FEED_PROBATION_DOWNS, FEED_PROBATION_RECOVERY,
-  type FeedAction, type FeedItem, type FeedPublishSpec, type FeedState,
+  type FeedAction, type FeedActionSpec, type FeedItem, type FeedItemAction, type FeedState,
 } from "./contract";
+import type { CheckedPublish } from "./validate";
 
 /** A publisher: a thread, a plugin, or a runner or automation whose run threads come and go (src/feed/service.ts). */
 export interface PublisherRef { type: "thread" | "plugin" | "runner" | "automation"; id: string; title: string }
@@ -19,12 +21,52 @@ interface Row {
   created_at: number; updated_at: number; closed_at: number | null;
   feedback: "up" | "down" | null; feedback_reason: string | null; feedback_note: string | null;
   edits: string; working_action: string | null; working_at: number | null; outcome: string | null; callback: string | null;
-  thread_id: string | null; notify_close: number;
+  thread_id: string | null; notify_close: number; close_reason: string | null;
+  action_list: string | null; closed_as: string | null;
+}
+
+/**
+ * The card's actions as saved (action_list): what the publisher gave
+ * (`given`, so feed_update keeps relying on the kind's defaults; null for the
+ * older primary / secondary / doneLabel) and what they resolved to.
+ */
+interface SavedActions {
+  given: { actions?: (string | FeedActionSpec)[]; finish?: string | null } | null;
+  actions: FeedItemAction[];
+  finish: string | null;
+}
+
+/** States that close an item for good: publishing its key again leaves it closed. */
+const FINAL_STATES: readonly FeedState[] = ["done", "dismissed", "wont_do"];
+const CLOSED_STATES: readonly FeedState[] = ["done", "dismissed", "expired", "wont_do"];
+
+/** Per publisher (`type:id`), its older agent action that now closes the item (FeedStoreOptions.legacyCloses). */
+type LegacyCloses = Readonly<Record<string, LegacyClose>>;
+
+export interface FeedStoreOptions {
+  /**
+   * Publishers whose items saved before actions carry an agent action that
+   * their new items make a close (Needs you's Handled), keyed `type:id`: read
+   * as that close and the finish, so a tap closes at once instead of waiting.
+   */
+  legacyCloses?: LegacyCloses;
+}
+
+/** A row's actions: saved, or (a row from before actions) made from its older fields. */
+function actionsOf(row: Row, payload: Record<string, unknown>, legacyCloses: LegacyCloses): Pick<SavedActions, "actions" | "finish"> {
+  if (row.action_list) { const saved = JSON.parse(row.action_list) as SavedActions; return { actions: saved.actions, finish: saved.finish }; }
+  const resolved = resolveActions({
+    kind: row.kind, payload, primary: JSON.parse(row.primary_action) as FeedAction, secondary: JSON.parse(row.secondary) as FeedAction[], doneLabel: row.done_label,
+    legacyClose: legacyCloses[`${row.publisher_type}:${row.publisher_id}`],
+  });
+  return { actions: resolved.actions, finish: resolved.finish };
 }
 
 const PRIORITY_ORDER = "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END";
 
-function toItem(row: Row): FeedItem {
+function toItem(row: Row, legacyCloses: LegacyCloses): FeedItem {
+  const payload = JSON.parse(row.payload) as Record<string, unknown>;
+  const { actions, finish } = actionsOf(row, payload, legacyCloses);
   return {
     id: row.id,
     botId: row.bot_id,
@@ -34,7 +76,10 @@ function toItem(row: Row): FeedItem {
     title: row.title,
     summary: row.summary,
     reason: row.reason,
-    payload: JSON.parse(row.payload),
+    payload,
+    actions,
+    finish,
+    swipe: swipeOf(row.kind, payload, actions, finish),
     primary: JSON.parse(row.primary_action) as FeedAction,
     secondary: JSON.parse(row.secondary) as FeedAction[],
     doneLabel: row.done_label,
@@ -49,6 +94,8 @@ function toItem(row: Row): FeedItem {
     edits: JSON.parse(row.edits),
     working: row.working_action ? { actionId: row.working_action, at: row.working_at ?? row.updated_at } : null,
     outcome: row.outcome ? JSON.parse(row.outcome) : null,
+    closeReason: row.close_reason ?? null,
+    closedAs: CLOSED_STATES.includes(row.state) ? row.closed_as ?? row.state : null,
   };
 }
 
@@ -69,16 +116,22 @@ export interface PublishOptions {
 
 export type PublishResult =
   | { status: "created" | "updated" | "reopened"; item: FeedItem }
-  /** The user closed it (Done or Dismiss) or the publisher resolved it: a new occurrence needs a new key. */
+  /** The user closed it (Done, Won't do or Dismiss) or the publisher resolved it: a new occurrence needs a new key. */
   | { status: "closed"; item: FeedItem }
   | { status: "capped"; open: number };
 
 const FEED_REPLY_KEEP_MS = 7 * 24 * 60 * 60_000;
 
 export class FeedStore {
-  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+  private readonly legacyCloses: LegacyCloses;
+
+  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now, options: FeedStoreOptions = {}) {
     ensureTables(db, [FEED_REPLIES_TABLE]);
+    ensureColumns(db, { feed_items: ENSURED_COLUMNS.feed_items! });
+    this.legacyCloses = options.legacyCloses ?? {};
   }
+
+  private toItem = (row: Row): FeedItem => toItem(row, this.legacyCloses);
 
   /** Studio sent a Feed action carrying words the user typed; BB gave its request this sequence in the thread. */
   recordReply(threadId: string, sequence: number): void {
@@ -94,19 +147,25 @@ export class FeedStore {
 
   get(id: string): FeedItem | null {
     const row = this.db.prepare("SELECT * FROM feed_items WHERE id = ?").get(id) as Row | undefined;
-    return row ? toItem(row) : null;
+    return row ? this.toItem(row) : null;
   }
 
   byKey(botId: string, publisher: Omit<PublisherRef, "title">, key: string): FeedItem | null {
     const row = this.db.prepare("SELECT * FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND key = ?")
       .get(botId, publisher.type, publisher.id, key) as Row | undefined;
-    return row ? toItem(row) : null;
+    return row ? this.toItem(row) : null;
   }
 
   /** The thread that last published the item, and whether the publisher asked to hear when it closes. */
   delivery(id: string): { threadId: string | null; notifyClose: boolean } | null {
     const row = this.db.prepare("SELECT thread_id, notify_close FROM feed_items WHERE id = ?").get(id) as { thread_id: string | null; notify_close: number } | undefined;
     return row ? { threadId: row.thread_id, notifyClose: !!row.notify_close } : null;
+  }
+
+  /** What the publisher gave for the item's actions (feed_update keeps it); null for the older primary / secondary / doneLabel. */
+  givenActions(id: string): SavedActions["given"] {
+    const row = this.db.prepare("SELECT action_list FROM feed_items WHERE id = ?").get(id) as { action_list: string | null } | undefined;
+    return row?.action_list ? (JSON.parse(row.action_list) as SavedActions).given : null;
   }
 
   /**
@@ -180,24 +239,29 @@ export class FeedStore {
   /**
    * Inserts or updates by key. An open item is updated in place (a snoozed
    * one stays snoozed); an expired one opens again; a closed one is left as
-   * it is. A new item past the publisher's cap is refused.
+   * it is (FINAL_STATES). A new item past the publisher's cap is refused.
    */
-  publish(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: PublishOptions): PublishResult {
+  publish(botId: string, publisher: PublisherRef, spec: CheckedPublish, options: PublishOptions): PublishResult {
     return this.db.transaction(() => this.publishNow(botId, publisher, spec, options))();
   }
 
-  private publishNow(botId: string, publisher: PublisherRef, spec: FeedPublishSpec, options: PublishOptions): PublishResult {
+  private publishNow(botId: string, publisher: PublisherRef, spec: CheckedPublish, options: PublishOptions): PublishResult {
     const now = this.now();
     const existing = this.byKey(botId, publisher, spec.key);
-    if (existing && (existing.state === "done" || existing.state === "dismissed")) return { status: "closed", item: existing };
+    if (existing && FINAL_STATES.includes(existing.state)) return { status: "closed", item: existing };
     if ((!existing || existing.state === "expired") && options.capGroup !== null) {
       const open = this.openCount(botId, publisher, options.capGroup);
       if (open >= options.cap) return { status: "capped", open };
     }
+    // Clients that know only primary / secondary / doneLabel still get them, made from the actions when the publisher gave those.
+    const { actions, finish } = spec.resolved;
+    const legacy = spec.primary ? { primary: spec.primary, secondary: spec.secondary ?? [], doneLabel: spec.doneLabel ?? null } : legacyFields(actions, finish);
+    const given = spec.primary ? null : { ...(spec.actions ? { actions: spec.actions } : {}), ...(spec.finish !== undefined ? { finish: spec.finish } : {}) };
     const fields = {
       publisher_title: publisher.title, kind: spec.kind, title: spec.title, summary: spec.summary, reason: spec.reason ?? null,
-      payload: JSON.stringify(spec.payload), primary_action: JSON.stringify(spec.primary), secondary: JSON.stringify(spec.secondary ?? []),
-      done_label: spec.doneLabel ?? null, link: spec.link ? JSON.stringify(spec.link) : null, priority: spec.priority ?? "normal",
+      payload: JSON.stringify(spec.payload), primary_action: JSON.stringify(legacy.primary), secondary: JSON.stringify(legacy.secondary),
+      done_label: legacy.doneLabel, action_list: JSON.stringify({ given, actions, finish } satisfies SavedActions),
+      link: spec.link ? JSON.stringify(spec.link) : null, priority: spec.priority ?? "normal",
       expires_at: spec.expiresAt ?? null, callback: options.callback ?? null,
       thread_id: options.threadId ?? null, notify_close: spec.notifyOnClose ? 1 : 0,
     };
@@ -206,18 +270,18 @@ export class FeedStore {
       // New facts replace the user's edits of the old ones, and a failed attempt's note no longer applies.
       const payloadChanged = JSON.stringify(existing.payload) !== fields.payload;
       this.db.prepare(`UPDATE feed_items SET publisher_title = @publisher_title, kind = @kind, title = @title, summary = @summary, reason = @reason,
-          payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, link = @link,
+          payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, action_list = @action_list, link = @link,
           priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), thread_id = COALESCE(@thread_id, thread_id), notify_close = @notify_close, updated_at = @now,
           outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}'" : ""}
-          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL, told_closed = 0" : ""}
+          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, closed_as = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL, told_closed = 0" : ""}
         WHERE id = @id`).run({ ...fields, now, id: existing.id });
       return { status: reopen ? "reopened" : "updated", item: this.get(existing.id)! };
     }
     const id = `fd_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     this.db.prepare(`INSERT INTO feed_items (id, bot_id, publisher_type, publisher_id, publisher_title, key, kind, title, summary, reason,
-        payload, primary_action, secondary, done_label, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback, thread_id, notify_close)
+        payload, primary_action, secondary, done_label, action_list, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback, thread_id, notify_close)
       VALUES (@id, @bot_id, @publisher_type, @publisher_id, @publisher_title, @key, @kind, @title, @summary, @reason,
-        @payload, @primary_action, @secondary, @done_label, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback, @thread_id, @notify_close)`)
+        @payload, @primary_action, @secondary, @done_label, @action_list, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback, @thread_id, @notify_close)`)
       .run({ ...fields, id, bot_id: botId, publisher_type: publisher.type, publisher_id: publisher.id, key: spec.key, now });
     return { status: "created", item: this.get(id)! };
   }
@@ -227,11 +291,16 @@ export class FeedStore {
     return this.get(id);
   }
 
-  /** Moves an item to a state. Closing it (done, dismissed, expired) ends any action in flight. */
-  setState(id: string, state: FeedState, snoozeUntil: number | null = null): FeedItem | null {
+  /**
+   * Moves an item to a state. Closing it (done, dismissed, expired, wont_do)
+   * ends any action in flight and records how it ended: `close.outcome`
+   * (a close action's: archived, handled…), else the state. `close.reason`
+   * is Won't do's; any other move clears both.
+   */
+  setState(id: string, state: FeedState, snoozeUntil: number | null = null, close: { reason?: string | null; outcome?: string | null } = {}): FeedItem | null {
     const open = state === "new" || state === "snoozed";
-    return this.update(id, `state = @state, snooze_until = @snooze, closed_at = @closed${open ? "" : ", working_action = NULL, working_at = NULL"}`,
-      { state, snooze: snoozeUntil, closed: open ? null : this.now() });
+    return this.update(id, `state = @state, snooze_until = @snooze, closed_at = @closed, closed_as = @as, close_reason = @reason${open ? "" : ", working_action = NULL, working_at = NULL"}`,
+      { state, snooze: snoozeUntil, closed: open ? null : this.now(), as: open ? null : close.outcome ?? state, reason: state === "wont_do" ? close.reason ?? null : null });
   }
 
   mergeEdits(id: string, edits: Record<string, unknown>): FeedItem | null {
@@ -267,14 +336,21 @@ export class FeedStore {
 
   /** Items whose action was sent before `before` and never resolved. */
   stuck(before: number): FeedItem[] {
-    return (this.db.prepare("SELECT * FROM feed_items WHERE working_action IS NOT NULL AND working_at <= ? AND state IN ('new','snoozed')").all(before) as Row[]).map(toItem);
+    return (this.db.prepare("SELECT * FROM feed_items WHERE working_action IS NOT NULL AND working_at <= ? AND state IN ('new','snoozed')").all(before) as Row[]).map(this.toItem);
   }
 
-  /** The publisher's answer: done leaves the feed; failed keeps the item where it is (open with the note; a closed item stays closed). */
-  resolve(id: string, ok: boolean, note: string | null, gone = false): FeedItem | null {
-    const outcome = JSON.stringify({ ok, note, at: this.now(), ...(gone ? { gone: true } : {}) });
-    return ok
-      ? this.update(id, "state = 'done', snooze_until = NULL, closed_at = @now, working_action = NULL, working_at = NULL, outcome = @outcome", { outcome })
+  /**
+   * The publisher's answer: done leaves the feed as `closedAs` (the action's
+   * outcome, else done); failed, or done with `keepOpen` (Draft reply: the
+   * work came with an update), keeps the item where it is (open with the
+   * note; a closed item stays closed). A Won't do item stays Won't do: the
+   * user's word on it isn't turned into Done.
+   */
+  resolve(id: string, ok: boolean, note: string | null, options: { gone?: boolean; keepOpen?: boolean; closedAs?: string | null } = {}): FeedItem | null {
+    const outcome = JSON.stringify({ ok, note, at: this.now(), ...(options.gone ? { gone: true } : {}) });
+    const close = ok && !options.keepOpen && this.get(id)?.state !== "wont_do";
+    return close
+      ? this.update(id, "state = 'done', snooze_until = NULL, closed_at = @now, closed_as = @as, working_action = NULL, working_at = NULL, outcome = @outcome", { outcome, as: options.closedAs ?? "done" })
       : this.update(id, "working_action = NULL, working_at = NULL, outcome = @outcome", { outcome });
   }
 
@@ -282,7 +358,7 @@ export class FeedStore {
   latestOf(botId: string, publisher: Omit<PublisherRef, "title">): FeedItem | null {
     const row = this.db.prepare("SELECT * FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? ORDER BY updated_at DESC LIMIT 1")
       .get(botId, publisher.type, publisher.id) as Row | undefined;
-    return row ? toItem(row) : null;
+    return row ? this.toItem(row) : null;
   }
 
   setFeedback(id: string, value: "up" | "down" | null, reason: string | null, note: string | null): FeedItem | null {
@@ -314,7 +390,7 @@ export class FeedStore {
   list(botId: string, states: FeedState[]): FeedItem[] {
     const marks = states.map(() => "?").join(",");
     const order = states.length === 1 && states[0] === "snoozed" ? "snooze_until ASC" : `${PRIORITY_ORDER}, created_at DESC`;
-    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) ORDER BY ${order}`).all(botId, ...states, this.now()) as Row[]).map(toItem);
+    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) ORDER BY ${order}`).all(botId, ...states, this.now()) as Row[]).map(this.toItem);
   }
 
   /** Open (new) items for the sidebar's count, held publishers' left out. */
@@ -332,11 +408,25 @@ export class FeedStore {
   /** Items a publisher holds open, for the agent tools. */
   openOf(publisher: Omit<PublisherRef, "title">): FeedItem[] {
     return (this.db.prepare(`SELECT * FROM feed_items WHERE publisher_type = ? AND publisher_id = ? AND state IN ('new','snoozed') ORDER BY created_at DESC`)
-      .all(publisher.type, publisher.id) as Row[]).map(toItem);
+      .all(publisher.type, publisher.id) as Row[]).map(this.toItem);
   }
 
+  /** Items done since `since` (Done, a close action, or resolved); Won't do and Dismiss don't count. */
   doneSince(botId: string, since: number): number {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND state = 'done' AND closed_at >= ?").get(botId, since) as { n: number }).n;
+  }
+
+  /** Items closed since `since`, counted by how they ended (archived, sent, wont_do, dismissed…). */
+  outcomesSince(botId: string, since: number): Record<string, number> {
+    const rows = this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
+      WHERE bot_id = ? AND state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? GROUP BY 1`).all(botId, since) as { outcome: string; n: number }[];
+    // A script's "already_archived" (done before the user got to it) counts as archived.
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      const outcome = row.outcome.replace(/^already_(?=[a-z])/, "");
+      counts[outcome] = (counts[outcome] ?? 0) + row.n;
+    }
+    return counts;
   }
 
   // Probation -------------------------------------------------------------
@@ -392,7 +482,7 @@ export class FeedStore {
    * probation after it. 👎 counts toward probation (FEED_PROBATION_DOWNS in
    * a row); 👍 ends it; acting on an item counts toward recovery
    * (FEED_PROBATION_RECOVERY in a row) and breaks a 👎 streak. Done without
-   * acting is no signal.
+   * acting and Won't do are no signal.
    */
   signal(botId: string, publisher: Omit<PublisherRef, "title">, signal: "up" | "down" | "acted" | "undo-down"): boolean {
     return this.db.transaction(() => this.signalNow(botId, publisher, signal))();

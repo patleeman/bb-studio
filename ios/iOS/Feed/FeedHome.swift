@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The feed on Home (3a, option A), above the conversations: "N things are
-/// ready", the top item as a card on a stack (swipe right for Done, left to
-/// snooze, tap to open), then "N snoozed". The folded Duo lists the next
+/// ready", the top item as a card on a stack (swipe right for its finish,
+/// left to snooze or say Won't do, tap to open), then "N snoozed". The folded Duo lists the next
 /// items under the card (4a). As the open Duo's Home column, the items are
 /// rows and the one tapped opens on the right page. With nothing open it's
 /// "Nothing needs you". A server without the feed shows none of it.
@@ -82,7 +82,7 @@ struct FeedStackSection: View {
             if folded {
                 ForEach(items.dropFirst().prefix(4), id: \.id) { item in FeedRow(item: item) }
             } else if !items.isEmpty {
-                Text("Swipe right for Done, left to snooze, tap to open")
+                Text("Swipe right to finish, left to snooze, tap to open")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
@@ -124,9 +124,11 @@ struct FeedHomeCard: View {
     let primaryTrailing: Bool
     let stacked: Bool
     @State private var askingWhy = false
+    @State private var asks = FeedAsks()
     @EnvironmentObject private var app: AppModel
 
     var body: some View {
+        let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks)
         VStack(alignment: .leading, spacing: 12) {
             Button { FeedNav.open(item.id ?? "") } label: {
                 FeedCardContent(context: FeedContext(item: item, store: store, full: false), position: position)
@@ -137,8 +139,7 @@ struct FeedHomeCard: View {
             if askingWhy {
                 FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false }, sent: { askingWhy = false })
             } else {
-                FeedActionsRow(item: item, store: store, primaryTrailing: primaryTrailing,
-                               runner: FeedActionRunner(item: item, store: store, app: app)) { askingWhy = true }
+                FeedActionsRow(item: item, store: store, primaryTrailing: primaryTrailing, runner: runner) { askingWhy = true }
             }
         }
         .padding(.horizontal, 16)
@@ -149,6 +150,7 @@ struct FeedHomeCard: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .modifier(FeedSwipes(item: item, store: store))
+        .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feedTopCard")
     }
@@ -174,17 +176,25 @@ struct FeedStackBackground: View {
     }
 }
 
-/// Swipe right for Done, left to snooze (Later today, or the menu's first time).
+/// Swipe right for the finish (Archive, Complete), or both of an invite's
+/// answers; left to snooze (Later today, or the menu's first time) or say
+/// Won't do, which asks its reason.
 struct FeedSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
+    @State private var asks = FeedAsks()
+    @EnvironmentObject private var app: AppModel
 
     func body(content: Content) -> some View {
+        let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks)
+        let right = item.swipeRight
         content
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                Button { store.done(item) } label: { Label(item.doneLabel ?? "Done", systemImage: FeedKindStyle.doneSymbol(item.doneLabel)) }
-                    .tint(.green)
-                    .accessibilityIdentifier("feedSwipeDone")
+            .swipeActions(edge: .leading, allowsFullSwipe: right.count == 1) {
+                ForEach(right) { action in
+                    Button { runner.run(action) } label: { Label(action.label, systemImage: FeedKindStyle.actionSymbol(action)) }
+                        .tint(action.id == right.first?.id ? .green : .orange)
+                        .accessibilityIdentifier("feedSwipe-\(action.id)")
+                }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 if let first = FeedSnooze.choices(now: Date()).first {
@@ -192,7 +202,13 @@ struct FeedSwipes: ViewModifier {
                         .tint(.indigo)
                         .accessibilityIdentifier("feedSwipeSnooze")
                 }
+                if let wontDo = item.wontDoAction {
+                    Button { runner.run(wontDo) } label: { Label(wontDo.label, systemImage: "nosign") }
+                        .tint(.gray)
+                        .accessibilityIdentifier("feedSwipeWontDo")
+                }
             }
+            .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
     }
 }
 

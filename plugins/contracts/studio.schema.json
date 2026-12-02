@@ -48937,6 +48937,17 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "outcomesToday": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
           }
         },
         "required": [
@@ -48944,7 +48955,8 @@
           "items",
           "held",
           "snoozed",
-          "doneToday"
+          "doneToday",
+          "outcomesToday"
         ],
         "additionalProperties": false,
         "$defs": {
@@ -48998,6 +49010,24 @@
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "primary": {
                 "type": "object",
@@ -49108,7 +49138,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -49230,6 +49261,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -49242,6 +49285,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -49255,7 +49301,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -49282,6 +49330,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -49409,6 +49506,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -49518,7 +49633,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -49640,6 +49756,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -49652,6 +49780,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -49665,7 +49796,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -49694,6 +49827,55 @@
               "title"
             ],
             "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
+            ],
+            "additionalProperties": false
           }
         }
       }
@@ -49719,6 +49901,49 @@
               "type": "string"
             },
             "additionalProperties": {}
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "forward": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "address": {
+                          "type": "string",
+                          "maxLength": 320,
+                          "pattern": "^[^\\s@<>,;]+@[^\\s@<>,;]+\\.[^\\s@<>,;]+$"
+                        }
+                      },
+                      "required": [
+                        "address"
+                      ]
+                    }
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "to"
+                ]
+              }
+            }
           }
         },
         "required": [
@@ -49790,6 +50015,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -49899,7 +50142,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -50021,6 +50265,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -50033,6 +50289,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -50046,7 +50305,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -50073,6 +50334,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -50166,6 +50476,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -50275,7 +50603,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -50397,6 +50726,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -50409,6 +50750,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -50422,7 +50766,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -50449,6 +50795,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -50540,6 +50935,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -50649,7 +51062,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -50771,6 +51185,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -50783,6 +51209,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -50796,7 +51225,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -50823,6 +51254,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -50908,6 +51388,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -51017,7 +51515,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -51139,6 +51638,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -51151,6 +51662,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -51164,7 +51678,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -51191,6 +51707,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -51276,6 +51841,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -51385,7 +51968,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -51507,6 +52091,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -51519,6 +52115,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -51532,7 +52131,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -51559,6 +52160,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -51644,6 +52294,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -51753,7 +52421,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -51875,6 +52544,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -51887,6 +52568,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -51900,7 +52584,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -51927,6 +52613,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -52045,6 +52780,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -52154,7 +52907,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -52276,6 +53030,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -52288,6 +53054,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -52301,7 +53070,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -52328,6 +53099,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -52384,6 +53204,95 @@
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "actions": {
+                "minItems": 1,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[a-z][a-z0-9_.-]*$"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60,
+                          "pattern": "^[a-z][a-z0-9_.-]*$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[^\\r\\n]*$"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "agent",
+                            "script",
+                            "link",
+                            "close"
+                          ]
+                        },
+                        "href": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "script": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                        },
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[a-z]$"
+                        },
+                        "confirm": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300,
+                          "pattern": "^[^\\r\\n]*$"
+                        },
+                        "asks": {
+                          "type": "string",
+                          "enum": [
+                            "reason",
+                            "recipients"
+                          ]
+                        },
+                        "irreversible": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "finish": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60,
+                    "pattern": "^[a-z][a-z0-9_.-]*$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "primary": {
                 "type": "object",
@@ -52482,7 +53391,7 @@
                 "maximum": 9007199254740991
               },
               "notifyOnClose": {
-                "description": "Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action.",
+                "description": "Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action. Won't do is always told.",
                 "type": "boolean"
               }
             },
@@ -52491,8 +53400,7 @@
               "kind",
               "title",
               "summary",
-              "payload",
-              "primary"
+              "payload"
             ]
           },
           "botId": {
@@ -52520,6 +53428,12 @@
           },
           "created": {
             "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -52578,6 +53492,24 @@
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "primary": {
                 "type": "object",
@@ -52688,7 +53620,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -52810,6 +53743,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -52822,6 +53767,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -52835,7 +53783,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -52864,6 +53814,55 @@
               "title"
             ],
             "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
+            ],
+            "additionalProperties": false
           }
         }
       }
@@ -52889,6 +53888,9 @@
           "note": {
             "type": "string",
             "maxLength": 1000
+          },
+          "keepOpen": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -52967,6 +53969,24 @@
                 },
                 "additionalProperties": {}
               },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FeedItemAction"
+                }
+              },
+              "finish": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "swipe": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "primary": {
                 "type": "object",
                 "properties": {
@@ -53076,7 +54096,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -53198,6 +54219,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closedAs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -53210,6 +54243,9 @@
               "summary",
               "reason",
               "payload",
+              "actions",
+              "finish",
+              "swipe",
               "primary",
               "secondary",
               "doneLabel",
@@ -53223,7 +54259,9 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason",
+              "closedAs"
             ],
             "additionalProperties": false
           },
@@ -53250,6 +54288,55 @@
               "type",
               "id",
               "title"
+            ],
+            "additionalProperties": false
+          },
+          "FeedItemAction": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "script",
+                  "link",
+                  "close",
+                  "snooze"
+                ]
+              },
+              "href": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "confirm": {
+                "type": "string"
+              },
+              "asks": {
+                "type": "string",
+                "enum": [
+                  "reason",
+                  "recipients"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
           }
@@ -53588,6 +54675,24 @@
               },
               "additionalProperties": {}
             },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FeedItemAction"
+              }
+            },
+            "finish": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "swipe": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "primary": {
               "type": "object",
               "properties": {
@@ -53697,7 +54802,8 @@
                 "done",
                 "snoozed",
                 "dismissed",
-                "expired"
+                "expired",
+                "wont_do"
               ]
             },
             "snoozeUntil": {
@@ -53819,6 +54925,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "closeReason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closedAs": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -53831,6 +54949,9 @@
             "summary",
             "reason",
             "payload",
+            "actions",
+            "finish",
+            "swipe",
             "primary",
             "secondary",
             "doneLabel",
@@ -53844,7 +54965,9 @@
             "feedback",
             "edits",
             "working",
-            "outcome"
+            "outcome",
+            "closeReason",
+            "closedAs"
           ],
           "additionalProperties": false
         },
@@ -53871,6 +54994,55 @@
             "type",
             "id",
             "title"
+          ],
+          "additionalProperties": false
+        },
+        "FeedItemAction": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "script",
+                "link",
+                "close",
+                "snooze"
+              ]
+            },
+            "href": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": "string"
+            },
+            "asks": {
+              "type": "string",
+              "enum": [
+                "reason",
+                "recipients"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "label",
+            "type"
           ],
           "additionalProperties": false
         }
@@ -53940,6 +55112,76 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "mail": {
+          "type": "object",
+          "properties": {
+            "emailId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 2000,
+              "pattern": "^https:\\/\\/"
+            }
+          },
+          "required": [
+            "emailId"
+          ],
+          "additionalProperties": false
+        },
+        "replyTo": {
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "address": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 320
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "forwardTo": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "address": {
+                "type": "string",
+                "maxLength": 320,
+                "pattern": "^[^\\s@<>,;]+@[^\\s@<>,;]+\\.[^\\s@<>,;]+$"
+              }
+            },
+            "required": [
+              "address"
+            ],
+            "additionalProperties": false
+          }
         },
         "draft": {
           "type": "object",

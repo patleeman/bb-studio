@@ -99,6 +99,25 @@ enum FeedKindStyle {
         }
     }
 
+    /// An action's glyph in ⋯ and on a swipe, by what it does.
+    static func actionSymbol(_ action: FeedCardAction) -> String {
+        if action.id == FeedCardAction.wontDoId { return "nosign" }
+        switch action.outcome ?? action.id {
+        case "archived", "archive": return "archivebox"
+        case "forwarded", "forward": return "arrowshape.turn.up.right"
+        case "read": return "envelope.open"
+        case "accepted", "accept": return "checkmark.circle"
+        case "declined", "decline": return "xmark.circle"
+        case "tentative", "maybe": return "questionmark.circle"
+        default: break
+        }
+        switch action.kind {
+        case .link: return "arrow.up.right.square"
+        case .close: return doneSymbol(action.label)
+        default: return "arrow.up.forward.circle"
+        }
+    }
+
     /// Done's glyph: Archive files it away; anything else checks it off.
     static func doneSymbol(_ label: String?) -> String {
         switch label?.lowercased() {

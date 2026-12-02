@@ -44,8 +44,8 @@ enum FeedNav {
     }
 }
 
-/// An item opened whole (3b): its card at full size, its link and
-/// secondaries, 👍/👎, and the actions in a bottom bar. While its draft has
+/// An item opened whole (3b): its card at full size, its link, 👍/👎, and
+/// the actions in a bottom bar (the first two and ⋯). While its draft has
 /// the keyboard the bar is Done and the primary, kept above the keyboard.
 struct FeedItemScreen: View {
     let itemId: String
@@ -103,7 +103,7 @@ struct FeedItemPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 if item.state != .new { FeedStateBanner(item: item, store: store) }
                 FeedCardContent(context: FeedContext(item: item, store: store, full: true))
-                FeedLinks(item: item, store: store, sent: leave)
+                FeedLinks(item: item)
                 if open {
                     if askingWhy {
                         FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false })
@@ -125,44 +125,33 @@ struct FeedItemPage: View {
     }
 }
 
-/// The deep view (`link`) and the secondaries, under the card.
+/// The deep view (`link`), under the card.
 struct FeedLinks: View {
     let item: Studio.FeedItem
-    let store: FeedStore
-    let sent: () -> Void
     @EnvironmentObject private var app: AppModel
 
     var body: some View {
-        let secondaries = FeedActionSpec.secondary(item)
-        if item.link?.href != nil || !secondaries.isEmpty {
-            HStack(spacing: 8) {
-                if let link = item.link, let href = link.href {
-                    Button { FeedNav.follow(href, app: app) } label: { Label(link.label ?? "Open", systemImage: "arrow.up.right") }
-                        .accessibilityIdentifier("feedLink")
-                }
-                ForEach(secondaries) { action in
-                    Button(action.label) { FeedActionRunner(item: item, store: store, app: app, sent: sent).run(action) }
-                        .accessibilityIdentifier("feedSecondary-\(action.id)")
-                }
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .font(.subheadline)
-            .disabled(item.working != nil)
+        if let link = item.link, let href = link.href {
+            Button { FeedNav.follow(href, app: app) } label: { Label(link.label ?? "Open", systemImage: "arrow.up.right") }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .font(.subheadline)
+                .accessibilityIdentifier("feedLink")
         }
     }
 }
 
-/// The bottom bar: Snooze, Done, ⋯ and the primary last; while editing, Done (the keyboard) and the primary.
+/// The bottom bar: the second action, ⋯ and the primary last; while editing, Done (the keyboard) and the primary.
 struct FeedItemBar: View {
     let item: Studio.FeedItem
     let store: FeedStore
     @Binding var editing: Bool
     let sent: () -> Void
+    @State private var asks = FeedAsks()
     @EnvironmentObject private var app: AppModel
 
     var body: some View {
-        let runner = FeedActionRunner(item: item, store: store, app: app, sent: sent)
+        let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks, sent: sent)
         Group {
             if editing {
                 HStack {
@@ -171,12 +160,13 @@ struct FeedItemBar: View {
                     FeedPrimaryButton(item: item, store: store, runner: runner)
                 }
             } else {
-                FeedActionsRow(item: item, store: store, primaryTrailing: true, secondaryInMenu: false, runner: runner, askWhy: {})
+                FeedActionsRow(item: item, store: store, primaryTrailing: true, feedbackInMenu: false, runner: runner, askWhy: {})
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.bar)
+        .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feedItemBar")
     }
@@ -189,10 +179,10 @@ struct FeedStateBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: item.state == .snoozed ? "moon" : "checkmark.circle")
+            Image(systemName: item.state == .snoozed ? "moon" : item.state == .wont_do ? "nosign" : "checkmark.circle")
             Text(text).font(.subheadline)
             Spacer(minLength: 4)
-            if item.state == .snoozed || item.state == .done || item.state == .dismissed {
+            if item.state == .snoozed || item.state == .done || item.state == .dismissed || item.state == .wont_do {
                 Button("Bring back") { Task { await store.reopen(item.id ?? "") } }
                     .font(.subheadline.weight(.medium))
                     .accessibilityIdentifier("feedBringBack")
@@ -206,7 +196,8 @@ struct FeedStateBanner: View {
     private var text: String {
         switch item.state {
         case .snoozed: FeedTime.date(item.snoozeUntil).map { "Snoozed · " + FeedSnooze.toast($0, now: Date()) } ?? "Snoozed"
-        case .done: "Done"
+        case .done: FeedCardAction.outcomeWords(item.closedAs ?? "done")
+        case .wont_do: item.closeReason.map { "Won't do · \($0)" } ?? "Won't do"
         case .dismissed: "Dismissed"
         case .expired: "Expired"
         default: ""

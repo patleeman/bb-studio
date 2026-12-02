@@ -3,22 +3,32 @@
 // perform. "Look at this" items (flag-only) are refused with a reason the
 // publisher can fix.
 import { z } from "zod";
-import { feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedPublishSpec } from "./contract";
+import { isStudioAction, LEGACY_DONE_ID, resolveActions, SAFE_HREF } from "./actions";
+import { feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedItemAction, type FeedPublishSpec } from "./contract";
 
-/** Frame actions every item has; a publisher's action can't reuse their ids. */
-const RESERVED_IDS = new Set(["snooze", "done", "dismiss", "feedback", "reopen", "edit"]);
+export { SAFE_HREF } from "./actions";
+
+/** Frame verbs and the older Done; a publisher's action can't take their ids. */
+const RESERVED_IDS = new Set(["done", "dismiss", "feedback", "reopen", "edit"]);
 /** A primary action that only points at the item doesn't prepare anything. */
 const FLAG_ONLY = /^(open|view|see|look|read|check|review|ok|okay|got it|acknowledge|ack|noted|fyi|done|dismiss|close)( it| this| more)?[.!]?$/i;
-/** An http(s) URL or an app path (not protocol-relative). */
-export const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
-/**
- * The one link primary: an event's https call link ("Join"). The client opens it on the device
- * showing the card and marks the item done; it never goes to the publisher.
- */
-export const linkPrimaryAllowed = (spec: { kind: string; primary: { href?: string } }) =>
-  spec.kind === "event" && /^https:\/\/\S+$/i.test(spec.primary.href ?? "");
+/** The one link primary: an event's https call link ("Join"), opened on the device showing the card. */
+const callLink = (kind: string, action: { href?: string | undefined }) => kind === "event" && /^https:\/\/\S+$/i.test(action.href ?? "");
 /** Actions that send a prepared reply need the draft they send. */
 const SENDS = new Set(["send", "reply", "nudge", "respond"]);
+/** Kinds whose card shows the draft a send action sends. */
+const DRAFT_KINDS = new Set(["email", "waiting", "github_pr"]);
+/** Outcomes that reach someone or something outside Studio, and can't be taken back. */
+const OUTWARD_OUTCOMES = new Set(["sent", "forwarded", "merged", "published", "posted", "paid", "deleted", "submitted", "deployed", "released"]);
+/** An action whose id starts with one of these verbs does the same (send_wire, sendinvoice, paynow). */
+const OUTWARD_VERBS = [...SENDS, "forward", "merge", "publish", "post", "pay", "delete", "submit", "deploy", "release", "transfer"];
+/** The kinds' own sends of the draft the card shows (email's Send reply, waiting's Send nudge, a PR's Reply). */
+const DRAFT_SENDS = new Set(["send", "nudge", "reply"]);
+/** Whether an action reaches outside Studio: by its id's leading verb, or its outcome (already_sent counts as sent). */
+const outward = (action: FeedItemAction) => {
+  const id = action.id.toLowerCase();
+  return OUTWARD_VERBS.some((verb) => id.startsWith(verb)) || OUTWARD_OUTCOMES.has((action.outcome ?? "").replace(/^already_/, ""));
+};
 
 export class FeedValidationError extends Error {
   constructor(readonly problems: string[]) {
@@ -32,8 +42,11 @@ const zodProblems = (error: z.ZodError, prefix: string) => error.issues.map((iss
   return `${path ? `${path}: ` : ""}${issue.message}.`;
 });
 
-/** Checks a publish spec; answers it with the payload as its kind parsed it, or throws FeedValidationError. */
-export function validatePublish(input: unknown, now: number): FeedPublishSpec {
+/** A publish spec that passed: its payload as the kind parsed it, and the card's actions as resolved (src/feed/actions.ts). */
+export type CheckedPublish = FeedPublishSpec & { resolved: { actions: FeedItemAction[]; finish: string | null; warnings: string[] } };
+
+/** Checks a publish spec; answers it with its payload parsed and its actions resolved, or throws FeedValidationError. */
+export function validatePublish(input: unknown, now: number): CheckedPublish {
   const parsed = feedPublishSpec.safeParse(input);
   if (!parsed.success) throw new FeedValidationError(zodProblems(parsed.error, ""));
   const spec = parsed.data;
@@ -41,34 +54,77 @@ export function validatePublish(input: unknown, now: number): FeedPublishSpec {
 
   const payload = feedPayloadSchemas[spec.kind].safeParse(spec.payload);
   if (!payload.success) problems.push(...zodProblems(payload.error, "payload"));
+  const data = (payload.success ? payload.data : spec.payload) as Record<string, unknown>;
 
-  const actions = [spec.primary, ...(spec.secondary ?? [])];
-  const ids = actions.map((action) => action.id);
-  if (new Set(ids).size !== ids.length) problems.push("Each action needs its own id.");
-  for (const id of ids) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
-  if (spec.primary.href && !linkPrimaryAllowed(spec)) {
-    problems.push("The primary action must be something you do for the user, not a link (only an event's https call link may be). Put links in secondary or link.");
+  const given = [...(spec.primary ? [spec.primary] : []), ...(spec.secondary ?? []), ...(spec.actions ?? []).map((entry) => (typeof entry === "string" ? { id: entry } : entry))];
+  for (const id of new Set(given.map((action) => action.id))) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
+  if ((spec.primary || spec.secondary) && given.some((action) => isStudioAction(action.id))) problems.push("snooze and wont_do are Studio's: list them in actions, not primary or secondary.");
+  for (const action of [spec.primary, ...(spec.secondary ?? [])]) {
+    if (action?.href && !SAFE_HREF.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
   }
-  if (FLAG_ONLY.test(spec.primary.label) || FLAG_ONLY.test(spec.primary.id)) {
-    problems.push(`A primary action like "${spec.primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
-  }
-  for (const action of actions) {
-    if (action.href && !SAFE_HREF.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
-  }
+  const resolved = resolveActions({ kind: spec.kind, payload: data, actions: spec.actions, finish: spec.finish, primary: spec.primary, secondary: spec.secondary, doneLabel: spec.doneLabel });
+  problems.push(...resolved.problems);
+  if (!resolved.problems.length) problems.push(...primaryProblems(spec.kind, resolved.actions));
   if (spec.link && !SAFE_HREF.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
   if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
 
-  if (payload.success) problems.push(...kindProblems(spec, payload.data as Record<string, unknown>));
+  if (payload.success) problems.push(...kindProblems(spec, data, resolved.actions));
+  if (!resolved.problems.length) problems.push(...confirmProblems(spec, data, resolved.actions));
   if (problems.length) throw new FeedValidationError(problems);
-  return { ...spec, payload: payload.data as Record<string, unknown> };
+  return { ...spec, payload: data, resolved: { actions: resolved.actions, finish: resolved.finish, warnings: resolved.warnings } };
 }
 
-function kindProblems(spec: FeedPublishSpec, payload: Record<string, unknown>): string[] {
+/**
+ * The first action is the card's primary: something the publisher does for
+ * the user. Not Studio's Snooze or Won't do, not a plain link (an event's
+ * https call link aside, or a link a working action follows), and not a
+ * label that only flags the item.
+ */
+function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
+  const primary = actions[0];
+  if (!primary || isStudioAction(primary.id) || primary.type === "snooze") {
+    return ["The card needs an action you perform for the user first (a send, an answer, a change); Snooze and Won't do can't be the only ones."];
+  }
   const problems: string[] = [];
-  const sends = SENDS.has(spec.primary.id);
+  // A link may lead (Answer: open the thread) only when a later action does the work (Handled).
+  const works = actions.some((action) => !isStudioAction(action.id) && action.id !== LEGACY_DONE_ID && (action.type === "agent" || action.type === "script" || action.type === "close"));
+  if (primary.type === "link" && !callLink(kind, primary) && !works) {
+    problems.push("The primary action must be something you do for the user, not a link (only an event's https call link may be, or a link followed by an action that does the work). Put links later in the list, or in link.");
+  }
+  if (FLAG_ONLY.test(primary.label) || FLAG_ONLY.test(primary.id)) {
+    problems.push(`A primary action like "${primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
+  }
+  return problems;
+}
+
+/**
+ * An outward action (it sends, forwards, merges, or the publisher marks it
+ * irreversible) asks first: it needs a confirm. Forward confirms by itself,
+ * naming its recipients, and the kind's own send on a card that shows its
+ * draft (send, nudge, reply; outcome sent or none) has the draft as its
+ * confirmation.
+ */
+function confirmProblems(spec: FeedPublishSpec, payload: Record<string, unknown>, actions: FeedItemAction[]): string[] {
+  const irreversible = new Set((spec.actions ?? []).flatMap((entry) => (typeof entry === "object" && entry.irreversible ? [entry.id] : [])));
+  const draftShown = DRAFT_KINDS.has(spec.kind) && !!(payload.draft as { body?: string } | undefined)?.body?.trim();
+  const problems: string[] = [];
+  for (const action of actions) {
+    if (action.type === "snooze" || action.confirm || isStudioAction(action.id)) continue;
+    if (irreversible.has(action.id)) { problems.push(`${action.id}: an irreversible action needs a confirm.`); continue; }
+    if (!outward(action) || action.asks === "recipients") continue;
+    if (draftShown && DRAFT_SENDS.has(action.id) && (!action.outcome || action.outcome === "sent")) continue;
+    problems.push(`${action.id}: it reaches outside Studio, so it needs a confirm (only a send whose draft the card shows goes without one).`);
+  }
+  return problems;
+}
+
+function kindProblems(spec: FeedPublishSpec, payload: Record<string, unknown>, actions: FeedItemAction[]): string[] {
+  const problems: string[] = [];
   const draftBody = (payload.draft as { body?: string } | undefined)?.body?.trim();
-  if ((spec.kind === "email" || spec.kind === "waiting" || spec.kind === "github_pr") && sends && !draftBody) {
-    problems.push(`A "${spec.primary.id}" action needs payload.draft.body: write the draft the user sends.`);
+  if ((spec.kind === "email" || spec.kind === "waiting" || spec.kind === "github_pr") && !draftBody) {
+    for (const action of actions) {
+      if (SENDS.has(action.id) && (action.type === "agent" || action.type === "script")) problems.push(`A "${action.id}" action needs payload.draft.body: write the draft the user sends.`);
+    }
   }
   if (spec.kind === "decision") {
     const options = (payload.options as { id: string }[]).map((option) => option.id);
