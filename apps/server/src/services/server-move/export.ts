@@ -90,6 +90,7 @@ export async function exportServerArchive(
           const copied = await snapshotServerFile(
             file.absolutePath,
             snapshotPath,
+            { name: file.path, logger: args.logger },
           );
           if (copied === "copied") {
             files.push({ archivePath: file.path, sourcePath: snapshotPath });
