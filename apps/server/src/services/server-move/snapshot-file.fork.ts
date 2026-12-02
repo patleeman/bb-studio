@@ -7,10 +7,11 @@
 //
 // One copy is one open file: a writer that replaces the file by rename does
 // not affect it. A writer that rewrites the file in place can tear the copy,
-// so the copy is checked against the source's size and change time before
-// and after, and taken again when they moved.
+// so the copy is checked against the source's size and modification time
+// before and after, and taken again when they moved. Not ctime: it also moves
+// when a writer renames over the file, which leaves the open copy intact.
 import { constants, type BigIntStats } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const COPY_CHUNK_BYTES = 256 * 1024;
@@ -30,8 +31,7 @@ function sameVersion(left: BigIntStats, right: BigIntStats): boolean {
   return (
     left.ino === right.ino &&
     left.size === right.size &&
-    left.mtimeNs === right.mtimeNs &&
-    left.ctimeNs === right.ctimeNs
+    left.mtimeNs === right.mtimeNs
   );
 }
 
@@ -78,15 +78,29 @@ async function copyOnce(
         if (bytesRead === 0) {
           break;
         }
-        await destination.write(buffer, 0, bytesRead);
+        let written = 0;
+        while (written < bytesRead) {
+          const { bytesWritten } = await destination.write(
+            buffer,
+            written,
+            bytesRead - written,
+          );
+          if (bytesWritten === 0) {
+            throw new Error(`Could not write the snapshot of ${sourcePath}`);
+          }
+          written += bytesWritten;
+        }
         position += bytesRead;
       }
+      const after = await source.stat({ bigint: true });
+      if (!sameVersion(before, after)) {
+        return "changed";
+      }
       await destination.chmod(mode);
+      return "copied";
     } finally {
       await destination.close();
     }
-    const after = await source.stat({ bigint: true });
-    return sameVersion(before, after) ? "copied" : "changed";
   } finally {
     await source.close();
   }
@@ -100,10 +114,21 @@ async function copyOnce(
 export async function snapshotServerFile(
   sourcePath: string,
   destinationPath: string,
+  vanished?: {
+    name: string;
+    logger: { warn(object: object, message: string): void };
+  },
 ): Promise<SnapshotFileResult> {
   await mkdir(dirname(destinationPath), { recursive: true });
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const result = await copyOnce(sourcePath, destinationPath);
+    if (result === "missing") {
+      await rm(destinationPath, { force: true });
+      vanished?.logger.warn(
+        { path: vanished.name },
+        "Server export left out a file that disappeared during the export",
+      );
+    }
     if (result !== "changed") {
       return result;
     }
