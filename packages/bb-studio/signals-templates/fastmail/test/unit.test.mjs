@@ -1,12 +1,13 @@
 // Unit tests for the parsers and rules: node --test test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify, fingerprint, pruneIndex, soonEvents } from "../lib/calendar.mjs";
+import { calendarCards, calendarSyncEvent, cardChanges, classify, fingerprint, inSeries, instanceOf, pruneIndex, soonEvents } from "../lib/calendar.mjs";
+import { placeHash } from "../lib/util.mjs";
 import { responses, tag } from "../lib/caldav.mjs";
 import { conferenceLink, parseEvents, parseLine, setPartstat, unfold, zonedToUtc } from "../lib/ical.mjs";
 import { sseParser } from "../lib/jmap.mjs";
-import { sentAddresses, toMailEvent } from "../lib/mail.mjs";
-import { automatedReason, decide, decideCalendar, decideMail } from "../lib/rules.mjs";
+import { mailCards, mailSyncEvent, sentAddresses, toMailEvent } from "../lib/mail.mjs";
+import { automatedReason, decide, decideCalendar, decideCalendarSync, decideMail, decideMailSync } from "../lib/rules.mjs";
 import { ics } from "./mock-fastmail.mjs";
 
 const ME = "user@example.test";
@@ -399,4 +400,183 @@ test("mail event: Reply-To addresses go in data.replyTo", () => {
   const email = { id: "E9", threadId: "T9", mailboxIds: { "mb-inbox": true }, keywords: {}, from: [{ name: "Sam", email: "sam@example.test" }], replyTo: [{ name: "List", email: "list@example.test" }], subject: "Hi", preview: "", receivedAt: "2026-01-01T00:00:00Z" };
   assert.deepEqual(toMailEvent(email, ctx).data.replyTo, ["list@example.test"]);
   assert.deepEqual(toMailEvent({ ...email, replyTo: null }, ctx).data.replyTo, []);
+});
+
+// ---- Changes made in Fastmail to open cards
+
+test("mailCards reads cards.json's email cards (their ref); mailSyncEvent names the card and the change", () => {
+  const cards = mailCards([
+    { id: "mail:E1", kind: "mail.new", unread: true, working: false, at: 5, ref: { emailId: "E1", threadId: "T1", subject: "Hi", mailboxIds: ["mb-inbox"] } },
+    { id: "mail:E2", kind: "mail.new", working: true, ref: { emailId: "E2" } },
+    { id: "mail:E3", kind: "mail.new", data: { emailId: "E3" } }, // no ref: an older card, not checked
+    { id: "soon:x:1", kind: "cal.soon", ref: { uid: "x" } },
+  ]);
+  assert.deepEqual(cards, [{ id: "mail:E1", emailId: "E1", threadId: "T1", mailboxIds: ["mb-inbox"], unread: true, at: 5, subject: "Hi" }]);
+  const e = mailSyncEvent(cards[0], "archived", { now: NOW });
+  assert.deepEqual(e, { kind: "mail.sync", id: "mailsync:mail:E1:archived", at: NOW, summary: "Archived in Fastmail: Hi", data: { card: "mail:E1", change: "archived", emailId: "E1", threadId: "T1" } });
+  assert.equal(mailSyncEvent(cards[0], "read", { now: NOW, stamp: "42" }).id, "mailsync:mail:E1:read:42");
+  assert.deepEqual(mailSyncEvent(cards[0], "filed", { now: NOW, extra: { folder: "Receipts" } }).data.folder, "Receipts");
+});
+
+test("the email card's ref holds ids and the subject only: no body, no addresses", () => {
+  const event = toMailEvent({ id: "M9", threadId: "T9", mailboxIds: { "mb-inbox": true }, from: [{ name: "Sam", email: "sam@example.test" }], subject: "Hi", preview: "secret preview",
+    textBody: [{ partId: "1", type: "text/plain" }], bodyValues: { 1: { value: "secret body" } }, receivedAt: new Date(NOW).toISOString() },
+  { roles: new Map([["mb-inbox", "inbox"]]), me, repliesToMe: new Set(), link: null });
+  const r = decideMail(event, { settings: { mailCards: true }, known: new Set(["sam@example.test"]) });
+  assert.deepEqual(r.card.ref, { emailId: "M9", threadId: "T9", mailboxIds: ["mb-inbox"], subject: "Hi" });
+});
+
+test("placeOf: Trash deletes, Junk is junk, Archive or only Sent/All archives, Snoozed snoozes, another folder files; the Inbox or no move is nothing", async () => {
+  const { MailSync } = await import("../lib/mail.mjs");
+  const mail = new MailSync({ jmap: {}, cache: { read: () => ({}) }, settings: {}, log: () => {} });
+  const boxes = [["in", "inbox", "Inbox"], ["sent", "sent", "Sent"], ["all", "all", "All Mail"], ["arc", "archive", "Archive"], ["tr", "trash", "Trash"], ["junk", "junk", "Spam"], ["snz", null, "Snoozed"], ["rec", null, "Receipts"]];
+  mail.roles = new Map(boxes.map(([id, role]) => [id, role]));
+  mail.names = new Map(boxes.map(([id, , name]) => [id, name]));
+  mail.inboxId = "in";
+  const at = (...ids) => Object.fromEntries(ids.map((id) => [id, true]));
+  assert.equal(mail.placeOf(at("in"), ["in"]), null);
+  assert.equal(mail.placeOf(at("in", "rec"), ["in"]), null);
+  assert.deepEqual(mail.placeOf(at("tr"), ["in"]), { change: "deleted" });
+  assert.deepEqual(mail.placeOf(at("junk"), ["in"]), { change: "junk" });
+  assert.deepEqual(mail.placeOf(at("arc"), ["in"]), { change: "archived" });
+  assert.deepEqual(mail.placeOf(at("all", "sent"), ["in"]), { change: "archived" });
+  assert.deepEqual(mail.placeOf({}, ["in"]), { change: "archived" });
+  assert.deepEqual(mail.placeOf(at("snz"), ["in"]), { change: "snoozed" });
+  assert.deepEqual(mail.placeOf(at("rec"), ["in"]), { change: "filed", folder: "Receipts" });
+  // A card for mail a rule filed straight to Receipts: still there is nothing; to Archive is archived.
+  assert.equal(mail.placeOf(at("rec"), ["rec"]), null);
+  assert.deepEqual(mail.placeOf(at("arc"), ["rec"]), { change: "archived" });
+  assert.equal(mail.placeOf(at("in"), null), null); // no mailboxes known: the Inbox is assumed
+});
+
+test("decideMailSync: read marks the card read and keeps it; archived, deleted and replied close it in Fastmail", () => {
+  const ev = (change) => ({ kind: "mail.sync", id: `s:${change}`, data: { card: "mail:E1", change } });
+  assert.deepEqual(decideMailSync(ev("read")), { id: "s:read", result: "drop", note: "read in Fastmail", updates: [{ id: "mail:E1", read: true }] });
+  for (const change of ["archived", "deleted", "replied"]) {
+    assert.deepEqual(decideMailSync(ev(change)), { id: `s:${change}`, result: "drop", note: `${change} in Fastmail`, updates: [{ id: "mail:E1", close: change, note: "in Fastmail" }] });
+  }
+  assert.deepEqual(decideMailSync(ev("starred")), { id: "s:starred", result: "drop", note: "unknown mail change" });
+  for (const change of ["junk", "forwarded"]) assert.deepEqual(decideMailSync(ev(change)).updates, [{ id: "mail:E1", close: change, note: "in Fastmail" }]);
+  assert.deepEqual(decideMailSync({ ...ev("filed"), data: { card: "mail:E1", change: "filed", folder: "Receipts" } }).updates, [{ id: "mail:E1", close: "filed", note: "in Receipts in Fastmail" }]);
+  // Snoozed: the card sleeps until the message wakes; with no wake time it stays.
+  assert.deepEqual(decideMailSync({ ...ev("snoozed"), data: { card: "mail:E1", change: "snoozed", until: NOW + HOUR } }, { now: NOW }).updates, [{ id: "mail:E1", snooze: NOW + HOUR }]);
+  assert.equal(decideMailSync({ ...ev("snoozed"), data: { card: "mail:E1", change: "snoozed" } }, { now: NOW }).updates, undefined);
+  // Through decide, like the rules script.
+  assert.deepEqual(decide({ now: NOW, events: [ev("read")] }, { settings }).results[0].updates, [{ id: "mail:E1", read: true }]);
+});
+
+const calCard = (kind, extra = {}) => ({
+  id: kind === "cal.soon" ? `soon:u1:${NOW + 10 * MIN}` : "cal:u1:abc", kind, key: "k", state: "open", unread: true, working: false, at: NOW,
+  ref: { uid: "u1", href: "/dav/calendars/user/me/personal/u1.ics", calendarHref: "/dav/calendars/user/me/personal/", start: NOW + 10 * MIN, end: NOW + 25 * MIN,
+    title: "Standup", place: placeHash("https://meet.google.com/abc"), ...extra },
+});
+const standupIcs = (opts = {}) => ics({ uid: "u1", summary: "Standup", start: NOW + 10 * MIN, end: NOW + 25 * MIN, description: "https://meet.google.com/abc", ...opts });
+const changesFor = (card, data, extra = {}) => cardChanges({
+  cards: calendarCards([card]), objects: new Map(data ? [[card.ref.href, { href: card.ref.href, etag: "e2", data }]] : []), removed: new Set(), ctx: { me, tz: "UTC", now: NOW }, ...extra,
+});
+
+test("cardChanges: moved, edited, cancelled, gone, answered, declined; an unchanged or unlooked card is left out", () => {
+  const soon = calCard("cal.soon");
+  assert.deepEqual(changesFor(soon, standupIcs()), []);
+  assert.deepEqual(changesFor(soon, null), []); // not looked at this run
+  const moved = changesFor(soon, standupIcs({ start: NOW + 5 * MIN, end: NOW + 20 * MIN }));
+  assert.equal(moved[0].change, "moved");
+  assert.equal(moved[0].ev.start, NOW + 5 * MIN);
+  assert.equal(changesFor(soon, standupIcs({ summary: "Daily standup" }))[0].change, "edited");
+  // A long place shows clipped on the card: the same event is no edit.
+  const long = "Room 1, ".repeat(50);
+  assert.deepEqual(changesFor(calCard("cal.soon", {}), standupIcs({ location: long }), {}).map((c) => c.change), ["edited"]);
+  assert.deepEqual(changesFor(calCard("cal.soon", { place: placeHash(`${long.slice(0, 299)}…`) }), standupIcs({ location: long })), []);
+  assert.equal(changesFor(soon, standupIcs({ status: "CANCELLED" }))[0].change, "cancelled");
+  const gone = cardChanges({ cards: calendarCards([soon]), objects: new Map(), removed: new Set([soon.ref.href]), ctx: { me, tz: "UTC" } });
+  assert.deepEqual(gone.map((c) => c.change), ["cancelled"]);
+  const declined = ics({ uid: "u1", summary: "Standup", start: NOW + 10 * MIN, end: NOW + 25 * MIN, description: "https://meet.google.com/abc", organizer: { name: "Org", address: "org@example.test" }, attendees: [{ name: "Me", address: ME, partstat: "DECLINED" }] });
+  assert.equal(changesFor(soon, declined)[0].change, "declined");
+  const invite = calCard("cal.invite");
+  const answered = changesFor(invite, declined.replace("DECLINED", "ACCEPTED"));
+  assert.deepEqual([answered[0].change, answered[0].ev.myStatus], ["answered", "accepted"]);
+  assert.deepEqual(changesFor(invite, declined.replace("DECLINED", "NEEDS-ACTION")), []);
+});
+
+test("cardChanges: an event moved to another calendar (gone here, the same UID there) is the same event, never cancelled", () => {
+  const soon = calCard("cal.soon");
+  const there = { href: "/dav/calendars/user/me/work/u1.ics", etag: "w1", data: standupIcs() };
+  const same = cardChanges({ cards: calendarCards([soon]), objects: new Map([[there.href, there]]), removed: new Set([soon.ref.href]), ctx: { me, tz: "UTC" } });
+  assert.deepEqual(same.map((c) => [c.change, c.obj.href]), [["edited", there.href]]);
+  const later = { ...there, data: standupIcs({ start: NOW + 5 * MIN, end: NOW + 20 * MIN }) };
+  assert.deepEqual(cardChanges({ cards: calendarCards([soon]), objects: new Map([[there.href, later]]), removed: new Set([soon.ref.href]), ctx: { me, tz: "UTC" } }).map((c) => c.change), ["moved"]);
+  // And the event for it carries the new href, so the card's ref follows it.
+  const e = calendarSyncEvent(same[0], { name: "Work", href: "/dav/calendars/user/me/work/" }, { now: NOW, tz: "UTC" });
+  assert.deepEqual([e.data.href, e.data.calendarHref, e.data.calendar], [there.href, "/dav/calendars/user/me/work/", "Work"]);
+  assert.equal(decideCalendarSync(e, { now: NOW }).updates[0].card.ref.href, there.href);
+});
+
+test("inSeries and instanceOf: a series shortened with UNTIL or COUNT ends its later occurrences", () => {
+  const day = (n) => NOW + n * 24 * HOUR;
+  const master = (rrule, start = day(-3)) => ({ uid: "s1", recurrenceId: null, start, end: start + 30 * MIN, tz: "UTC", recurring: true, rrule, exdates: [], status: "CONFIRMED" });
+  assert.equal(inSeries(master("FREQ=DAILY"), day(5)), true);
+  assert.equal(inSeries(master(`FREQ=DAILY;UNTIL=${stamp(day(1))}`), day(1)), true);
+  assert.equal(inSeries(master(`FREQ=DAILY;UNTIL=${stamp(day(1))}`), day(2)), false);
+  assert.equal(inSeries(master(`FREQ=DAILY;UNTIL=${stamp(day(1)).slice(0, 8)}`), day(1)), true); // a DATE: the whole day
+  assert.equal(inSeries(master(`FREQ=DAILY;UNTIL=${stamp(day(1)).slice(0, 8)}`), day(2)), false);
+  assert.equal(inSeries(master("FREQ=DAILY;COUNT=4"), day(0)), true); // the 4th: -3, -2, -1, 0
+  assert.equal(inSeries(master("FREQ=DAILY;COUNT=3"), day(0)), false);
+  assert.equal(inSeries(master("FREQ=DAILY;INTERVAL=3;COUNT=2"), day(0)), true); // -3, 0
+  assert.equal(inSeries(master("FREQ=DAILY;INTERVAL=3;COUNT=1"), day(0)), false);
+  // Weekly on two days: Mon 30 Nov and Wed 2 Dec 2026 are the 1st and 2nd.
+  const mon = Date.UTC(2026, 10, 30, 15);
+  assert.equal(inSeries(master("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=2", mon), mon + 2 * 24 * HOUR), true);
+  assert.equal(inSeries(master("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=2", mon), mon + 7 * 24 * HOUR), false);
+  assert.equal(inSeries(master("FREQ=MONTHLY;BYMONTHDAY=2;COUNT=1"), day(30)), true); // too complex to count here: kept
+  const card = { uid: "s1", recurrenceId: NOW };
+  const series = (rrule) => parseEvents(`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s1\r\nDTSTART:${stamp(day(-3))}\r\nDTEND:${stamp(day(-3) + 30 * MIN)}\r\nRRULE:${rrule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`, { me });
+  assert.equal(instanceOf(series("FREQ=DAILY;COUNT=10"), card, null).status, "CONFIRMED");
+  assert.equal(instanceOf(series("FREQ=DAILY;COUNT=2"), card, null).status, "CANCELLED");
+  assert.equal(instanceOf(series(`FREQ=DAILY;UNTIL=${stamp(day(-1))}`), card, null).status, "CANCELLED");
+});
+
+test("instanceOf: an occurrence is its override, else the series moved by as much as its start, unless an EXDATE removed it", () => {
+  const card = { uid: "s1", recurrenceId: NOW };
+  const series = (start, extra = "") => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s1\r\nDTSTART:${stamp(start)}\r\nDTEND:${stamp(start + 30 * MIN)}\r\nRRULE:FREQ=DAILY\r\n${extra}END:VEVENT\r\n`;
+  const override = (start) => `BEGIN:VEVENT\r\nUID:s1\r\nRECURRENCE-ID:${stamp(NOW)}\r\nDTSTART:${stamp(start)}\r\nDTEND:${stamp(start + 30 * MIN)}\r\nEND:VEVENT\r\n`;
+  const parse = (text) => parseEvents(`${text}END:VCALENDAR\r\n`, { me });
+  assert.equal(instanceOf(parse(series(NOW - 24 * HOUR) + override(NOW + HOUR)), card, null).start, NOW + HOUR);
+  assert.equal(instanceOf(parse(series(NOW - 24 * HOUR, `EXDATE:${stamp(NOW)}\r\n`)), card, null).status, "CANCELLED");
+  // The whole series moved 15 minutes later: so did this occurrence.
+  assert.equal(instanceOf(parse(series(NOW - 24 * HOUR + 15 * MIN)), card, { start: NOW - 24 * HOUR }).start, NOW + 15 * MIN);
+  assert.equal(instanceOf(parse(series(NOW - 24 * HOUR)), { uid: "other", recurrenceId: null }, null), null);
+});
+const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+
+test("calendarSyncEvent carries the card, the change and the event as it is now; its id follows the object's ETag", () => {
+  const [change] = changesFor(calCard("cal.soon"), standupIcs({ start: NOW + 5 * MIN, end: NOW + 20 * MIN }));
+  const e = calendarSyncEvent(change, { name: "Personal", href: "/cal/" }, { now: NOW, tz: "UTC" });
+  assert.equal(e.kind, "cal.sync");
+  assert.match(e.id, /^calsync:[0-9a-f]+:moved:[0-9a-f]+$/);
+  assert.equal(e.summary, "Moved in Fastmail: Standup — Wed 2 Dec, 15:05–15:20");
+  assert.deepEqual([e.data.card, e.data.cardKind, e.data.start, e.data.minutes, e.data.title], [`soon:u1:${NOW + 10 * MIN}`, "cal.soon", NOW + 5 * MIN, 5, "Standup"]);
+  assert.deepEqual(e.data.previous, { start: NOW + 10 * MIN, end: NOW + 25 * MIN });
+  const again = calendarSyncEvent({ ...change, obj: { ...change.obj, etag: "e3" } }, null, { now: NOW, tz: "UTC" });
+  assert.notEqual(again.id, e.id);
+});
+
+test("decideCalendarSync: a soon card moves with its meeting, or closes past 2 h; an invite moves; answers and cancels close", () => {
+  const sync = (data) => ({ kind: "cal.sync", id: "cs", summary: "Moved in Fastmail: Standup — x", data: { card: "soon:u1:1", cardKind: "cal.soon", title: "Standup", conference: "https://meet.google.com/abc", attendees: [], ...data } });
+  const near = decideCalendarSync(sync({ change: "moved", start: NOW + 5 * MIN, end: NOW + 20 * MIN }), { now: NOW });
+  assert.equal(near.result, "drop");
+  assert.equal(near.updates[0].id, "soon:u1:1");
+  assert.deepEqual([near.updates[0].card.title, near.updates[0].card.payload.start, near.updates[0].card.expiresAt], ["Standup in 5 min", NOW + 5 * MIN, NOW + 20 * MIN]);
+  assert.deepEqual(decideCalendarSync(sync({ change: "moved", start: NOW + 3 * HOUR, end: NOW + 4 * HOUR }), { now: NOW }).updates, [{ id: "soon:u1:1", close: "moved", note: "in Fastmail" }]);
+  assert.deepEqual(decideCalendarSync(sync({ change: "cancelled", start: NOW, end: NOW }), { now: NOW }).updates, [{ id: "soon:u1:1", close: "cancelled", note: "in Fastmail" }]);
+  assert.deepEqual(decideCalendarSync(sync({ change: "declined" }), { now: NOW }).updates, [{ id: "soon:u1:1", close: "declined", note: "in Fastmail" }]);
+  const inv = (data) => sync({ card: "cal:u1:abc", cardKind: "cal.invite", organizer: { name: "Org", address: "org@example.test" }, ...data });
+  const moved = decideCalendarSync(inv({ change: "moved", start: NOW + 5 * HOUR, end: NOW + 6 * HOUR }), { now: NOW });
+  assert.deepEqual([moved.updates[0].card.kind, moved.updates[0].card.title, moved.updates[0].card.payload.start, moved.updates[0].card.action], ["invite", "Invite: Standup", NOW + 5 * HOUR, "answer-invite"]);
+  assert.deepEqual(decideCalendarSync(inv({ change: "answered", myStatus: "tentative" }), { now: NOW }).updates, [{ id: "cal:u1:abc", close: "tentative", note: "in Fastmail" }]);
+});
+
+test("decideCalendar: Home's wake for a moved or cancelled meeting says what to do with its own Now & next item", () => {
+  const moved = decideCalendar(calEvent("cal.changed", NOW + HOUR, { previous: { start: NOW + 2 * HOUR, end: NOW + 3 * HOUR } }), { settings, now: NOW });
+  assert.equal(moved.note, "within 2 h; moved in Fastmail: update your Now & next item to the new time (data.previous has the old one)");
+  assert.match(decideCalendar(calEvent("cal.cancelled", NOW + 5 * HOUR), { settings, now: NOW }).note, /^within 24 h; cancelled in Fastmail: close your Now & next item/);
 });

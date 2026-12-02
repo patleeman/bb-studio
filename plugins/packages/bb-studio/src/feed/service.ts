@@ -474,11 +474,12 @@ export class FeedService {
     return resolved;
   }
 
-  /** feed.resolve from a plugin, by key. */
-  resolveFromPlugin(pluginId: string, key: string, ok: boolean, note: string | null, botId?: string, keepOpen = false): FeedItem | null {
+  /** feed.resolve from a plugin, by key. `outcome`: what it closes as (Studio's own publishers: Signals' rule updates). */
+  resolveFromPlugin(pluginId: string, key: string, ok: boolean, note: string | null, botId?: string, keepOpen = false, outcome?: string): FeedItem | null {
     const target = botId ?? this.deps.defaultBot();
     const item = target ? this.deps.store.byKey(target, { type: "plugin", id: pluginId }, key) : null;
-    return item ? this.resolve(item.id, ok, note, { keepOpen }) : null;
+    const closeAs = outcome && feedOutcomeName.safeParse(outcome).success ? outcome : null;
+    return item ? this.resolve(item.id, ok, note, { keepOpen, ...(closeAs ? { outcome: closeAs } : {}) }) : null;
   }
 
   /** One of the thread's items: its own, or its runner's or automation's (any run's). */

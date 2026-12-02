@@ -1,4 +1,5 @@
 // Fastmail mail: turning JMAP Email objects into Signals events, and the Email/changes sync.
+import { USING_MAIL } from "./jmap.mjs";
 import { clip, lower } from "./util.mjs";
 
 // Header forms follow RFC 8621 §4.1.2: List-Unsubscribe may only be fetched Raw or asURLs (asText is
@@ -71,6 +72,7 @@ export function toMailEvent(email, ctx) {
       // Where a reply goes when it isn't the sender (Send reply uses Reply-To, else From).
       replyTo: (email.replyTo ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       mailboxRoles: roles.filter(Boolean),
+      mailboxIds: Object.keys(email.mailboxIds ?? {}).slice(0, 20),
       listId: clip(email["header:List-Id:asText"], 300) || null,
       listUnsubscribe: Boolean(email[LIST_UNSUBSCRIBE]?.trim()),
       autoSubmitted: clip(email["header:Auto-Submitted:asText"], 60) || null,
@@ -95,6 +97,48 @@ export function sentAddresses(emails) {
 }
 
 export const RECENT_MAX = 200;
+
+// Changes made in Fastmail to the mail behind open email cards ------------------------------------
+
+/** What a change in Fastmail does to an email card, strongest first (one change per card). */
+export const MAIL_CHANGES = ["deleted", "replied", "forwarded", "junk", "archived", "filed", "snoozed", "read"];
+const CHANGE_WORDS = { deleted: "Deleted", replied: "Replied", forwarded: "Forwarded", junk: "Junk", archived: "Archived", filed: "Filed", snoozed: "Snoozed", read: "Read" };
+/** The JMAP snooze extension (a draft); when the session offers it, Email/get gives `snoozed.until`. */
+export const SNOOZE_CAP = "urn:ietf:params:jmap:mail:snooze";
+
+/**
+ * This source's open email cards (from readCards; the card's `ref`, which the rules put there):
+ * [{id, emailId, threadId, mailboxIds, unread, at, subject}]. Cards with an action running are left
+ * out: the action settles them.
+ */
+export function mailCards(cards) {
+  return cards
+    .filter((c) => c.kind === "mail.new" && typeof c.ref?.emailId === "string" && !c.working)
+    .map((c) => ({
+      id: c.id, emailId: c.ref.emailId, threadId: typeof c.ref.threadId === "string" ? c.ref.threadId : null,
+      mailboxIds: Array.isArray(c.ref.mailboxIds) ? c.ref.mailboxIds.filter((m) => typeof m === "string") : null,
+      unread: c.unread !== false, at: typeof c.at === "number" ? c.at : 0, subject: clip(c.ref.subject || "(no subject)", 300),
+    }));
+}
+
+/**
+ * A mail.sync event: the mail behind an open card changed in Fastmail. The rules turn it into an
+ * update of that card. `stamp` (the Email state) makes a later read after an unread a new event.
+ * `extra`: {folder} for filed, {until} for snoozed.
+ */
+export function mailSyncEvent(card, change, { now = Date.now(), stamp = null, extra = {} } = {}) {
+  const again = (change === "read" || change === "snoozed") && stamp ? `:${stamp}` : "";
+  return {
+    kind: "mail.sync",
+    id: clip(`mailsync:${card.id}:${change}${again}`, 200),
+    at: now,
+    summary: clip(`${CHANGE_WORDS[change]} in Fastmail: ${card.subject}`, 1000),
+    data: { card: card.id, change, emailId: card.emailId, threadId: card.threadId, ...extra },
+  };
+}
+
+const msgId = (id) => lower(String(id ?? "").replace(/^<|>$/g, ""));
+const FORWARD = /^\s*(?:fwd?|fw)\s*:/i;
 
 /**
  * The people the user sent mail to, newest first, one entry each ({address, name, at, forward}:
@@ -133,7 +177,9 @@ export class MailSync {
   async loadMailboxes() {
     const { list } = await this.jmap.one("Mailbox/get", { properties: ["id", "role", "name"] });
     this.roles = new Map(list.map((m) => [m.id, m.role ?? null]));
+    this.names = new Map(list.map((m) => [m.id, m.name ?? ""]));
     this.sentId = list.find((m) => m.role === "sent")?.id ?? null;
+    this.inboxId = list.find((m) => m.role === "inbox")?.id ?? null;
   }
 
   me() {
@@ -171,6 +217,118 @@ export class MailSync {
     this.cache.write({ ...c, me: [...own], addresses: [...known], recent: recentRecipients(emails, own, c.recent ?? []) });
   }
 
+  /**
+   * What a message's mailboxes now say about its card, against the mailboxes it was in when the card
+   * was made (`was`; null: the Inbox): null while it is where it was, or back in the Inbox; else
+   * {change, folder?}. Trash: deleted. Junk: junk. Archive, or nothing left but Sent or All Mail:
+   * archived. Fastmail's Snoozed mailbox (role or name "Snoozed"): snoozed. Any other folder: filed.
+   */
+  placeOf(mailboxIds, was) {
+    const now = Object.keys(mailboxIds ?? {});
+    const before = new Set(was ?? (this.inboxId ? [this.inboxId] : []));
+    if (now.length === before.size && now.every((id) => before.has(id))) return null;
+    if (this.inboxId && now.includes(this.inboxId)) return null;
+    const role = (id) => this.roles.get(id) ?? null;
+    if (now.some((id) => role(id) === "trash")) return { change: "deleted" };
+    if (now.some((id) => role(id) === "junk")) return { change: "junk" };
+    if (now.some((id) => role(id) === "archive") || now.every((id) => role(id) === "sent" || role(id) === "all")) return { change: "archived" };
+    if (now.some((id) => role(id) === "snoozed" || lower(this.names?.get(id)) === "snoozed")) return { change: "snoozed" };
+    const folder = now.find((id) => !before.has(id) && !role(id)) ?? now.find((id) => !role(id)) ?? now[0];
+    return { change: "filed", folder: clip(this.names?.get(folder) || "a folder", 60) };
+  }
+
+  /**
+   * When a snoozed message wakes (ms), from the JMAP snooze extension's `snoozed.until`; null when
+   * the session doesn't offer it or the message has none.
+   */
+  async snoozedUntil(ids) {
+    const out = new Map();
+    if (!ids.length || !this.jmap.session?.capabilities?.[SNOOZE_CAP]) return out;
+    const [[, res]] = await this.jmap.call([["Email/get", { accountId: this.jmap.accountId, ids, properties: ["id", "snoozed"] }, "0"]], [...USING_MAIL, SNOOZE_CAP]);
+    for (const e of res?.list ?? []) {
+      const until = Date.parse(e.snoozed?.until ?? "");
+      if (Number.isFinite(until)) out.set(e.id, until);
+    }
+    return out;
+  }
+
+  /**
+   * What happened in Fastmail to the mail behind open cards (mailCards): [{card, change, extra}], one
+   * change per card (MAIL_CHANGES). `touched`: the Email ids created or updated since the last look
+   * (null: check everything, for a resync); `destroyed`: the ids destroyed. Reads only.
+   * - deleted: the message is gone, or in Trash; junk, archived, filed, snoozed: see placeOf;
+   * - replied: a message from the user, in Sent and not a draft, on the card's thread, at or after
+   *   the card's, to the card's sender or Reply-To, or answering the card's message (In-Reply-To or
+   *   References) — forwarded instead when it went to someone else with a Fwd: subject;
+   * - read: $seen while the card is unread.
+   */
+  async checkCards(cards, { touched = null, destroyed = new Set(), now = Date.now() } = {}) {
+    if (!cards.length) return [];
+    if (!this.roles) await this.loadMailboxes();
+    const found = new Map();
+    const set = (card, change, extra = {}) => {
+      const prev = found.get(card.id);
+      if (!prev || MAIL_CHANGES.indexOf(change) < MAIL_CHANGES.indexOf(prev.change)) found.set(card.id, { change, extra });
+    };
+    for (const c of cards) if (destroyed.has(c.emailId)) set(c, "deleted");
+    const own = cards.filter((c) => !destroyed.has(c.emailId) && (touched === null || touched.has(c.emailId)));
+
+    // Replies the user sent from Fastmail, on the open cards' threads: the candidates first.
+    const open = cards.filter((c) => c.threadId && !destroyed.has(c.emailId));
+    const threadIds = [...new Set(open.map((c) => c.threadId))];
+    const cardIds = new Set(cards.map((c) => c.emailId));
+    const candidates = [];
+    if (threadIds.length && (touched === null || touched.size) && this.sentId) {
+      for (const t of await this.jmap.getAll("Thread", threadIds)) {
+        for (const id of (t.emailIds ?? []).slice(-50)) if (!cardIds.has(id) && (touched === null || touched.has(id))) candidates.push(id);
+      }
+    }
+    // The cards' own messages: where they are now, and (for replies) who sent them and their Message-ID.
+    const look = [...new Set([...own, ...(candidates.length ? open : [])].map((c) => c.emailId))];
+    const mine = new Map(look.length
+      ? (await this.jmap.getAll("Email", look, ["id", "mailboxIds", "keywords", "messageId", "from", "replyTo"])).map((e) => [e.id, e])
+      : []);
+    const snoozed = [];
+    for (const c of own) {
+      const e = mine.get(c.emailId);
+      if (!e) { set(c, "deleted"); continue; }
+      const place = this.placeOf(e.mailboxIds, c.mailboxIds);
+      if (place?.change === "snoozed") snoozed.push(c);
+      else if (place) set(c, place.change, place.folder ? { folder: place.folder } : {});
+      else if (e.keywords?.$seen && c.unread) set(c, "read");
+    }
+    if (snoozed.length) {
+      const until = await this.snoozedUntil(snoozed.map((c) => c.emailId));
+      // With no wake time known, the card stays as it is.
+      for (const c of snoozed) if ((until.get(c.emailId) ?? 0) > now) set(c, "snoozed", { until: until.get(c.emailId) });
+    }
+    if (candidates.length) {
+      const me = this.me();
+      const emails = await this.jmap.getAll("Email", candidates, ["id", "threadId", "mailboxIds", "keywords", "from", "to", "cc", "bcc", "subject", "receivedAt", "inReplyTo", "references"]);
+      for (const e of emails) {
+        if (e.keywords?.$draft || !e.mailboxIds?.[this.sentId] || !(e.from ?? []).some((p) => me.has(lower(p.email)))) continue;
+        const at = Date.parse(e.receivedAt) || 0;
+        const recipients = [...(e.to ?? []), ...(e.cc ?? []), ...(e.bcc ?? [])].map((p) => lower(p.email)).filter(Boolean);
+        const refs = new Set([...(e.inReplyTo ?? []), ...(e.references ?? [])].map(msgId));
+        for (const c of open) {
+          const card = mine.get(c.emailId);
+          if (c.threadId !== e.threadId || at < c.at || !card) continue;
+          const senders = new Set([...(card.from ?? []), ...(card.replyTo ?? [])].map((p) => lower(p.email)).filter(Boolean));
+          const answers = (card.messageId ?? []).some((id) => refs.has(msgId(id)));
+          if (recipients.some((r) => senders.has(r))) set(c, "replied");
+          else if (answers) set(c, FORWARD.test(e.subject ?? "") ? "forwarded" : "replied");
+        }
+      }
+    }
+    return cards.filter((c) => found.has(c.id)).map((card) => ({ card, ...found.get(card.id) }));
+  }
+
+  /** mail.sync events for every open card checked against Fastmail now (after a lost Email state). */
+  async resyncEvents(cards, stamp) {
+    const changes = await this.checkCards(cards, { touched: null });
+    return changes.map(({ card, change, extra }) => mailSyncEvent(card, change, { stamp, extra }));
+  }
+
   /** The current Email state, for a first run (no events for mail that already exists). */
   async currentState() {
     const { state } = await this.jmap.one("Email/get", { ids: [] });
@@ -195,13 +353,17 @@ export class MailSync {
   }
 
   /**
-   * Events for everything created since `state`. Returns {events, state, more}; `more`: there are
-   * changes past this pass's 20 pages (the caller runs again). When the server can't
-   * calculate changes from an old state, it starts over from now (and says so in `reset`).
+   * Events for everything created since `state`, and mail.sync events for open cards (`cards`, from
+   * mailCards) whose mail was updated or destroyed: read, archived, deleted, or replied to from
+   * Fastmail. Returns {events, state, more}; `more`: there are changes past this pass's 20 pages
+   * (the caller runs again). When the server can't calculate changes from an old state, it starts
+   * over from now (and says so in `reset`), and checks every open card against Fastmail instead.
    */
-  async changes(state) {
+  async changes(state, cards = []) {
     if (!this.roles) await this.loadMailboxes();
     const created = [];
+    const updated = [];
+    const destroyed = [];
     let since = state;
     let more = false;
     for (let page = 0; page < 20; page++) {
@@ -209,15 +371,23 @@ export class MailSync {
       try {
         res = await this.jmap.one("Email/changes", { sinceState: since, maxChanges: 200 });
       } catch (err) {
-        if (err.type === "cannotCalculateChanges") return { events: [], state: await this.currentState(), reset: true };
-        throw err;
+        if (err.type !== "cannotCalculateChanges") throw err;
+        // The state from before the check: anything that changes meanwhile comes in the next changes.
+        const now = await this.currentState();
+        return { events: await this.resyncEvents(cards, now), state: now, reset: true, checked: cards.length };
       }
       created.push(...res.created);
+      updated.push(...(res.updated ?? []));
+      destroyed.push(...(res.destroyed ?? []));
       since = res.newState;
       more = res.hasMoreChanges;
       if (!more) break;
     }
-    if (!created.length) return { events: [], state: since, more };
+    const touched = new Set([...created, ...updated]);
+    const synced = cards.length && (touched.size || destroyed.length)
+      ? (await this.checkCards(cards, { touched, destroyed: new Set(destroyed) })).map(({ card, change, extra }) => mailSyncEvent(card, change, { stamp: since, extra }))
+      : [];
+    if (!created.length) return { events: synced, state: since, more };
     const emails = await this.jmap.getAll("Email", created, [...EMAIL_PROPERTIES, ...BODY_PROPERTIES], 100, BODY_FETCH);
     const sent = emails.filter((e) => this.sentId && e.mailboxIds?.[this.sentId]);
     this.rememberSent(sent);
@@ -230,6 +400,6 @@ export class MailSync {
       .map((e) => toMailEvent(e, ctx))
       .filter(Boolean)
       .sort((a, b) => a.at - b.at);
-    return { events, state: since, more };
+    return { events: [...events, ...synced], state: since, more };
   }
 }

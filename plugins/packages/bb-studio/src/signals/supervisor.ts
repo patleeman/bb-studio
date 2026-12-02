@@ -51,6 +51,8 @@ export interface SupervisorDeps {
   /** An event over the rate limit (logged only). */
   limited(event: SignalEvent): void;
   changed(): void;
+  /** Just before the script starts (each poll run, each push start): Signals writes cards.json then. */
+  beforeRun?(): void;
   timing?: Timing;
   env?: NodeJS.ProcessEnv;
 }
@@ -114,6 +116,7 @@ export class SourceSupervisor {
     if (this.stopped) return;
     const script = scriptPath(this.dir, this.config.command[0]!);
     if (typeof script !== "string") { this.stopped = true; this.setState({ status: "error", note: script.error, connected: false }); return; }
+    try { this.deps.beforeRun?.(); } catch (error) { this.log.note(`before the run: ${(error as Error)?.message ?? error}`, this.deps.now()); }
     const cursor = readCursor(this.dir);
     const env = scriptEnv({ SIGNALS_SOURCE: this.id, SIGNALS_MODE: this.config.mode, SIGNALS_CURSOR: cursor ?? "", SIGNALS_DIR: this.dir }, this.deps.env);
     const push = this.config.mode === "push";
