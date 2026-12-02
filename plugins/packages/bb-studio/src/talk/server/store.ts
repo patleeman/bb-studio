@@ -55,7 +55,7 @@ export const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS recordings_updated ON recordings(updated_at)`,
   `ALTER TABLE recordings ADD COLUMN notes_page_id TEXT`,
   `ALTER TABLE recordings ADD COLUMN notes_items TEXT`,
-  // Call recordings (call-capture.ts): the app and STT, each piece's side, and echoes the mic heard.
+  // Call recordings (capture removed; saved calls stay readable): the app and STT, each piece's side, and echoes the mic heard.
   `ALTER TABLE recordings ADD COLUMN call TEXT;
    ALTER TABLE segments ADD COLUMN speaker TEXT;
    ALTER TABLE segments ADD COLUMN echo INTEGER NOT NULL DEFAULT 0`,
