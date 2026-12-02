@@ -75,6 +75,22 @@ The rules script reads the batch plus `settings.json` and `state/correspondents.
 | someone you've sent mail to (`state/correspondents.json`: the recipients of your last 2,000 sent messages, refreshed daily and on every message you send), or in `knownAddresses` / `knownDomains` | wake Comms, normal |
 | anyone else | ask Jev "Does this need <name>?" (wake, digest or drop); fallback digest |
 
+With `mailCards` on (the template's default for new installs; add `"mailCards": true` to an
+existing `settings.json`), the two "wake Comms" rows and Jev's "It needs a reply" answer
+publish an **email card** instead of waking Comms. The card acts on the message itself:
+
+- payload: the sender, the recipients, the subject, the message's text (`data.text`: up to 3,000
+  characters, newlines kept, an HTML-only message as rough text), and `mail: {emailId, threadId,
+  url}`. The feed adds **Open in Fastmail** from `mail.url`.
+- `forwardTo`: up to 20 suggestions for Forward's recipients: people you forwarded to recently, then
+  the people you wrote to most recently (`state/correspondents.json`'s `recent`, from Sent), never
+  the sender or you.
+- actions: **Draft reply** (it wakes Comms through Signals to write the draft; the card then offers
+  Send reply), **Archive**, **Forward** and **Mark read** (script actions: `actions/mail`, below),
+  **Snooze** and **Won't reply** (the feed's own). Archive is the finish (E, the phone's swipe).
+
+Without `mailCards`, mail that needs you wakes Comms, as before.
+
 **Calendar**:
 
 | Event | Result |
@@ -224,7 +240,7 @@ It is read-only and sends nothing.
 ## Events
 
 `mail.new` data: `emailId`, `threadId`, `messageId`, `inReplyTo`, `subject`,
-`preview`, `to`, `cc`, `mailboxRoles`, `listId`, `listUnsubscribe`,
+`preview`, `text` (the message's text, up to 3,000 characters), `to`, `cc`, `mailboxRoles`, `listId`, `listUnsubscribe`,
 `autoSubmitted`, `precedence`, `autoResponseSuppress`, `hasAttachment`,
 `isFromMe`, `repliesToMyThread`. Its summary is "<from>: <subject> — <preview>".
 The link opens the thread in Fastmail's web app.
@@ -266,7 +282,7 @@ The scripts send credentials only to Fastmail:
 All of it lives under the source folder's `state/`, which Signals doesn't
 touch. The folder is created 0700 and its files 0600. Personal data stays in the data folder:
 
-- `fastmail-mail/state/correspondents.json`: the addresses you've written to, and your own From addresses.
+- `fastmail-mail/state/correspondents.json`: the addresses you've written to, your own From addresses, and `recent`: the last 200 people you sent to (name, address, when, and whether it was a forward), for Forward's suggestions.
 - `fastmail-mail/state/*.lock`: held while a reply or forward is being sent (no content; gone when it ends, stale after 2 minutes).
 - `fastmail-calendar/state/calendar-index.json`: the last-seen version of each changed event, so the source can tell new from changed and say what a deleted event was. Ended one-off events are dropped after 7 days.
 

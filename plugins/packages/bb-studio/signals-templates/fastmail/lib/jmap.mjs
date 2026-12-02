@@ -69,12 +69,15 @@ export class Jmap {
     return Number.isInteger(n) && n > 0 ? n : 500;
   }
 
-  /** A <type>/get for any number of ids, in batches of at most `batch` and the server's maxObjectsInGet. */
-  async getAll(type, ids, properties, batch = 500) {
+  /**
+   * A <type>/get for any number of ids, in batches of at most `batch` and the server's
+   * maxObjectsInGet. `extra`: more arguments (Email/get's fetchTextBodyValues).
+   */
+  async getAll(type, ids, properties, batch = 500, extra = {}) {
     const size = Math.max(1, Math.min(batch, this.maxObjectsInGet));
     const list = [];
     for (let i = 0; i < ids.length; i += size) {
-      const res = await this.one(`${type}/get`, { ids: ids.slice(i, i + size), ...(properties ? { properties } : {}) });
+      const res = await this.one(`${type}/get`, { ids: ids.slice(i, i + size), ...(properties ? { properties } : {}), ...extra });
       list.push(...res.list);
     }
     return list;

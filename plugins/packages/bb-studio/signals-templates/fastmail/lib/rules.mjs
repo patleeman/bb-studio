@@ -38,15 +38,71 @@ const isMachine = (data, from) =>
   (lower(data.autoSubmitted) && lower(data.autoSubmitted) !== "no") || ["bulk", "junk"].includes(lower(data.precedence)) ||
   (from?.address && NO_REPLY.test(localPart(from.address)));
 
+/** At most this many suggestions for Forward's recipients. */
+export const FORWARD_SUGGESTIONS = 20;
+
+/**
+ * Forward's suggested recipients: people the user forwarded to recently, then the people they
+ * wrote to most recently (the correspondents cache's `recent`), never the sender or the user.
+ */
+export function forwardSuggestions(recent, sender) {
+  const out = [];
+  const skip = lower(sender);
+  for (const pass of [true, false]) {
+    for (const r of recent ?? []) {
+      if (out.length >= FORWARD_SUGGESTIONS) return out;
+      if (!r?.address || r.address === skip || Boolean(r.forward) !== pass || out.some((o) => o.address === r.address)) continue;
+      out.push({ ...(r.name ? { name: r.name } : {}), address: r.address });
+    }
+  }
+  return out;
+}
+
+/** The actions that run actions/mail (the feed merges these onto the email kind's defaults). */
+const mailScript = (id) => ({ id, type: "script", script: "mail" });
+
+/**
+ * The email card for a mail.new event: the message, Draft reply (it wakes Comms through Signals;
+ * no draft yet), Archive, Forward and Mark read through actions/mail, Snooze and Won't reply from
+ * the feed, Open in Fastmail from payload.mail.url. `contacts`: Forward's suggestions.
+ */
+export function emailCard(event, contacts = []) {
+  const d = event.data ?? {};
+  const from = event.from ?? { name: "Unknown sender" };
+  const subject = d.subject || "(no subject)";
+  return {
+    kind: "email",
+    title: `${from.name}: ${subject}`.slice(0, 300),
+    summary: event.summary,
+    payload: {
+      from: { name: from.name, ...(from.address ? { address: from.address } : {}) },
+      ...(d.to?.length ? { to: d.to.slice(0, 50).map((address) => ({ name: address, address })) } : {}),
+      subject: subject.slice(0, 500),
+      received: event.at,
+      body: d.text || d.preview || "",
+      mail: { emailId: d.emailId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(event.link ? { url: event.link } : {}) },
+      ...(contacts.length ? { forwardTo: contacts } : {}),
+    },
+    actions: ["draft", mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
+    finish: "archive",
+  };
+}
+
 /**
  * One mail.new event's result.
- * ctx: {settings, known: Set<address>} (known: people the user has sent mail to).
+ * ctx: {settings, known: Set<address>, recent?: the cache's recent recipients} (known: people
+ * the user has sent mail to). With settings.mailCards, mail that needs the user becomes an email
+ * card that acts on the message; otherwise it wakes Comms.
  */
-export function decideMail(event, { settings, known }) {
+export function decideMail(event, { settings, known, recent = [] }) {
   const data = event.data ?? {};
   const from = event.from ?? null;
   const comms = settings.commsOwner || undefined;
-  const wake = (note) => ({ id: event.id, result: "wake", ...(comms ? { owner: comms } : {}), priority: "normal", note });
+  const cards = settings.mailCards === true && Boolean(data.emailId);
+  const card = () => emailCard(event, forwardSuggestions(recent, from?.address));
+  const wake = (note) => (cards
+    ? { id: event.id, result: "card", priority: "normal", card: card(), note }
+    : { id: event.id, result: "wake", ...(comms ? { owner: comms } : {}), priority: "normal", note });
   if (data.isFromMe) return { id: event.id, result: "drop", note: "sent by you" };
   if (data.repliesToMyThread && !isMachine(data, from)) return wake("reply in your thread");
   const automated = automatedReason(data, from, settings);
@@ -59,7 +115,8 @@ export function decideMail(event, { settings, known }) {
     result: "ask",
     ...(comms ? { owner: comms } : {}),
     question: `Does this need ${settings.userName || "the user"}?`,
-    options: { wake: "It needs a reply or a decision", digest: "FYI only", drop: "Spam, marketing or automated" },
+    options: { [cards ? "card" : "wake"]: "It needs a reply or a decision", digest: "FYI only", drop: "Spam, marketing or automated" },
+    ...(cards ? { card: card() } : {}),
     fallback: "digest",
     note: "unknown sender",
   };
@@ -148,13 +205,13 @@ export function decideCalendar(event, { settings, now }) {
   return { id: event.id, result: "digest", note: soonest === Infinity ? "in the past" : "more than 24 h away" };
 }
 
-/** All results for a rules batch. `known` is the correspondents cache. */
-export function decide(input, { settings, known = new Set() }) {
+/** All results for a rules batch. `known` and `recent` come from the correspondents cache. */
+export function decide(input, { settings, known = new Set(), recent = [] }) {
   const now = input.now ?? Date.now();
   const results = [];
   for (const event of input.events ?? []) {
     try {
-      if (event.kind === "mail.new") results.push(decideMail(event, { settings, known }));
+      if (event.kind === "mail.new") results.push(decideMail(event, { settings, known, recent }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));
     } catch (err) {
       results.push({ id: event.id, result: "digest", note: `rules error: ${String(err.message).slice(0, 150)}` });

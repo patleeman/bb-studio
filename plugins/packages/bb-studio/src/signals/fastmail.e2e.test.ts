@@ -43,7 +43,8 @@ describe("Fastmail templates through Signals", () => {
     const calDir = join(root, "sources", "fastmail-calendar");
     writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
     writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD=${fake.password}\n`, { mode: 0o600 });
-    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1 }));
+    // Mail that needs the user wakes Comms here (mailCards off); the email card path is its own test.
+    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: false }));
     editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card" }));
     // No quiet hours in the test: they'd hold the normal-priority wakes.
     for (const dir of [mailDir, calDir]) editJson(join(dir, "source.json"), (s) => { delete s.quietHours; });

@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Jmap, SUBMISSION, USING_MAIL, USING_SUBMISSION, jmapError } from "./jmap.mjs";
+import { plainText } from "./mail.mjs";
 import { credentialsWhere, lower, readSecrets, sourceDir } from "./util.mjs";
 
 export const MAIL_ACTIONS = ["send", "forward", "archive", "read"];
@@ -279,15 +280,6 @@ export async function sendReply(jmap, { emailId, key, body, subject, to, cc, exp
     }),
   });
   return sent ? { outcome: "sent", note: `Sent to ${listOf(recipients)}`.slice(0, 300) } : { outcome: "already_sent", note: "Already sent" };
-}
-
-/** The message's text: its text/plain body, or its HTML body as rough text. */
-function plainText(email) {
-  const values = email.bodyValues ?? {};
-  const parts = (email.textBody ?? []).map((p) => ({ type: p.type, value: values[p.partId]?.value ?? "" }));
-  return parts.map((p) => (p.type === "text/html"
-    ? p.value.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
-    : p.value)).join("\n").trim();
 }
 
 const who = (list) => (list ?? []).map((p) => (p.name ? `${p.name} <${p.email}>` : p.email)).join(", ");

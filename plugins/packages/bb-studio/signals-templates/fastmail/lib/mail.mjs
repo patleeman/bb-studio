@@ -11,6 +11,21 @@ export const EMAIL_PROPERTIES = [
   "header:Precedence:asText", "header:X-Auto-Response-Suppress:asText",
 ];
 
+/** The body parts and their text, for an event's `data.text` (the card's message). */
+export const BODY_PROPERTIES = ["textBody", "bodyValues"];
+export const BODY_FETCH = { fetchTextBodyValues: true, maxBodyValueBytes: 16_000 };
+/** How much of a message's text an event carries (its data is at most 16 KB of JSON). */
+export const TEXT_MAX = 3000;
+
+/** A message's text: its text/plain body, or its HTML body as rough text; newlines kept. */
+export function plainText(email) {
+  const values = email.bodyValues ?? {};
+  const parts = (email.textBody ?? []).map((p) => ({ type: p.type, value: values[p.partId]?.value ?? "" }));
+  return parts.map((p) => (p.type === "text/html"
+    ? p.value.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    : p.value)).join("\n").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Mailbox roles whose new mail is never an event (sent mail only feeds the correspondents cache). */
 const SKIP_ROLES = new Set(["drafts", "sent", "junk", "trash"]);
 
@@ -33,6 +48,8 @@ export function toMailEvent(email, ctx) {
   const fromName = clip(from?.name || from?.email || "Unknown sender", 200);
   const subject = clip(email.subject || "(no subject)", 300);
   const preview = clip(email.preview, 400);
+  const full = plainText(email);
+  const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
   const at = Date.parse(email.receivedAt) || Date.now();
   return {
     kind: "mail.new",
@@ -48,6 +65,7 @@ export function toMailEvent(email, ctx) {
       inReplyTo: clip(first(email.inReplyTo), 300) || null,
       subject,
       preview,
+      text,
       to: (email.to ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       cc: (email.cc ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       mailboxRoles: roles.filter(Boolean),
@@ -72,6 +90,29 @@ export function sentAddresses(emails) {
     for (const p of email.from ?? []) if (p.email) me.add(lower(p.email));
   }
   return { to, me };
+}
+
+export const RECENT_MAX = 200;
+
+/**
+ * The people the user sent mail to, newest first, one entry each ({address, name, at, forward}:
+ * forward when it went out as a forward), from `emails` (sent mail) ahead of `older`. The rules
+ * offer them as Forward's recipients.
+ */
+export function recentRecipients(emails, me, older = []) {
+  const seen = new Set();
+  const out = [];
+  const sorted = [...emails].sort((a, b) => Date.parse(b.receivedAt ?? 0) - Date.parse(a.receivedAt ?? 0));
+  const fresh = sorted.flatMap((e) => [...(e.to ?? []), ...(e.cc ?? [])].map((p) => ({
+    address: lower(p.email), name: clip(p.name, 200), at: Date.parse(e.receivedAt ?? 0) || 0, forward: /^\s*fwd?:/i.test(e.subject ?? ""),
+  })));
+  for (const entry of [...fresh, ...older]) {
+    if (!entry.address || me.has(entry.address) || seen.has(entry.address)) continue;
+    seen.add(entry.address);
+    out.push(entry);
+    if (out.length >= RECENT_MAX) break;
+  }
+  return out;
 }
 
 /**
@@ -109,10 +150,10 @@ export class MailSync {
     const { ids } = await this.jmap.one("Email/query", {
       filter: { inMailbox: this.sentId }, sort: [{ property: "receivedAt", isAscending: false }], limit,
     });
-    const emails = await this.jmap.getAll("Email", ids, ["from", "to", "cc", "bcc"]);
+    const emails = await this.jmap.getAll("Email", ids, ["from", "to", "cc", "bcc", "subject", "receivedAt"]);
     const { to, me } = sentAddresses(emails);
     for (const own of me) to.delete(own);
-    this.cache.write({ refreshedAt: Date.now(), me: [...me], addresses: [...to].slice(0, 20_000) });
+    this.cache.write({ refreshedAt: Date.now(), me: [...me], addresses: [...to].slice(0, 20_000), recent: recentRecipients(emails, me) });
     this.log(`correspondents refreshed: ${to.size} addresses from ${emails.length} sent messages`);
     return true;
   }
@@ -125,7 +166,7 @@ export class MailSync {
     const known = new Set(c.addresses ?? []);
     const own = new Set([...(c.me ?? []), ...me]);
     for (const a of to) if (!own.has(a)) known.add(a);
-    this.cache.write({ ...c, me: [...own], addresses: [...known] });
+    this.cache.write({ ...c, me: [...own], addresses: [...known], recent: recentRecipients(emails, own, c.recent ?? []) });
   }
 
   /** The current Email state, for a first run (no events for mail that already exists). */
@@ -175,7 +216,7 @@ export class MailSync {
       if (!more) break;
     }
     if (!created.length) return { events: [], state: since, more };
-    const emails = await this.jmap.getAll("Email", created, EMAIL_PROPERTIES, 100);
+    const emails = await this.jmap.getAll("Email", created, [...EMAIL_PROPERTIES, ...BODY_PROPERTIES], 100, BODY_FETCH);
     const sent = emails.filter((e) => this.sentId && e.mailboxIds?.[this.sentId]);
     this.rememberSent(sent);
     const me = this.me();
