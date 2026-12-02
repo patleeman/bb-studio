@@ -186,6 +186,7 @@ with a 10 s timeout.
 | `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run. Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
 | `question`, `options`, `fallback` | `ask` only: Jev (Studio Decisions) chooses one of `options` (keys from `drop`, `digest`, `wake`, and `card` when a `card` is given too) seeing only the event's `kind`, `from`, `summary` and `at`. With no answer within 20 s, or confidence under 0.6, `fallback` applies (default: the default result). |
 | `note` | Shown in the recent-events log (≤ 200). |
+| `resolves` | Any result: ids (≤ 20) of earlier events from the same source that this one clears. Their cards are resolved ("Cleared"); a card or wake of theirs still held or batched is not sent. For "one alert per outage": the recovery event resolves the outage's event. |
 
 **The default** (no rules script, no result for the event, the script failed,
 timed out or printed bad JSON): `wake` the config's `owner` with normal
@@ -257,6 +258,9 @@ the card goes away when the source recovers, and the next episode gets a new one
 events from its `events.jsonl` after the cursor, a rules script that maps
 `kind` to a result, and an action script that echoes. Copy it to
 `sources/example/` to try Signals without any account.
+
+Health checks (a site's uptime, a service's health endpoint, a remote health command) are
+templates too: `signals-templates/health/`, documented in [signals-health.md](signals-health.md).
 
 ## Where it shows
 

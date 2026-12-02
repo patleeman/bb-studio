@@ -47,6 +47,7 @@ const resultSchema = z.object({
   options: z.partialRecord(settled, z.string().min(1).max(500)).optional(),
   fallback: settled.optional(),
   note: z.string().max(200).optional(),
+  resolves: z.array(z.string().min(1).max(200)).max(20).optional(),
 });
 type RawResult = z.infer<typeof resultSchema>;
 
@@ -58,6 +59,8 @@ export interface Ruling {
   text: string | null;
   card: CardTemplate | null;
   note: string | null;
+  /** Earlier events of the same source whose cards (or waiting wakes) this one clears, e.g. an outage's on recovery. */
+  resolves: string[];
 }
 
 export interface RulesDeps {
@@ -72,12 +75,12 @@ export interface RulesDeps {
 /** No rule decided: wake the default owner at normal priority; with no owner, the digest. */
 export function defaultRuling(config: SourceConfig, note: string | null = null): Ruling {
   return config.owner
-    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note }
-    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note };
+    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [] }
+    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [] };
 }
 
 /** A settled result: low priority turns a wake or card into the digest; a wake needs an owner. */
-function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string }, config: SourceConfig): Ruling {
+function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[] }, config: SourceConfig): Ruling {
   const priority = raw.priority ?? "normal";
   let result = raw.result;
   let note = raw.note ?? null;
@@ -85,7 +88,7 @@ function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: st
   const owner = result === "wake" ? raw.owner ?? config.owner ?? null : null;
   if (result === "wake" && !owner) { result = "digest"; note = note ?? "No owner to wake"; }
   if (result === "card" && !raw.card) { result = "digest"; note = note ?? "Card result without a card"; }
-  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note };
+  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note, resolves: raw.resolves ?? [] };
 }
 
 export async function rule(source: string, config: SourceConfig, events: SignalEvent[], deps: RulesDeps, now: number): Promise<Map<string, Ruling>> {

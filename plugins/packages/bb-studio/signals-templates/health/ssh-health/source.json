@@ -1,0 +1,10 @@
+{
+  "name": "SSH health",
+  "mode": "poll",
+  "command": ["source"],
+  "interval": 7200,
+  "timeout": 180,
+  "rules": "rules",
+  "silentAfter": 22200,
+  "enabled": true
+}

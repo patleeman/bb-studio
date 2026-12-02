@@ -1,0 +1,15 @@
+{
+  "urls": [
+    { "url": "https://example.com/", "status": 200 },
+    { "url": "https://example.com/api/health", "status": 200 }
+  ],
+  "offlineProbe": "https://1.1.1.1/",
+  "tries": 3,
+  "gapSeconds": 5,
+  "timeoutSeconds": 15,
+  "onDown": "wake",
+  "priority": "urgent",
+  "onRecovered": "digest",
+  "link": { "label": "Open site", "href": "https://example.com/" },
+  "runbook": ""
+}

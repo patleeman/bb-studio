@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// The alert card's Recheck: runs the check again; the card resolves only when the problem is gone.
+import { check } from "../lib/checks/heartbeat.mjs";
+import { runRecheck } from "../lib/health.mjs";
+
+await runRecheck(check);
