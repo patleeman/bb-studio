@@ -95,46 +95,97 @@ async function readMacKeychainSecret(): Promise<string | null> {
   }
 }
 
-async function readFallbackFileCredentials(): Promise<AntigravityCredentials | null> {
-  const home = os.homedir();
-  const candidates = [
-    path.join(home, ".gemini", "antigravity-cli", "oauth_creds.json"),
-    path.join(home, ".gemini", "oauth_creds.json"),
+const LEGACY_CREDENTIAL_FILES = [
+  [".gemini", "antigravity-cli", "oauth_creds.json"],
+  [".gemini", "oauth_creds.json"],
+] as const;
+
+/**
+ * Files where the agy CLI keeps its own sign-in. On Linux, where there is no
+ * keychain, agy 1.5.x writes the go-keyring JSON payload to
+ * `antigravity-oauth-token`. macOS reads only the keychain and then the two
+ * older `oauth_creds.json` files, as before. The provider only reads these
+ * files and never copies the token anywhere.
+ */
+export function antigravityCredentialFiles(
+  home: string,
+  platform: NodeJS.Platform,
+): string[] {
+  const legacy = LEGACY_CREDENTIAL_FILES.map((parts) =>
+    path.join(home, ...parts),
+  );
+  if (platform === "darwin") return legacy;
+  return [
+    path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+    ...legacy,
   ];
-  for (const filePath of candidates) {
+}
+
+export function parseCredentialFile(raw: string): AntigravityCredentials | null {
+  const fromKeyringFormat = parseKeyringSecret(raw);
+  if (fromKeyringFormat !== null) return fromKeyringFormat;
+
+  try {
+    const parsed = fallbackFileSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    const expired =
+      parsed.data.expiry_date !== undefined &&
+      parsed.data.expiry_date <= Date.now();
+    return {
+      accessToken: parsed.data.access_token,
+      email: parsed.data.email ?? null,
+      authMethod: null,
+      expired,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface ReadAntigravityCredentialsDeps {
+  platform?: NodeJS.Platform;
+  home?: string;
+  readKeychain?: () => Promise<string | null>;
+  readFile?: (filePath: string) => Promise<string>;
+}
+
+async function readFileCredentials(
+  home: string,
+  platform: NodeJS.Platform,
+  readFile: (filePath: string) => Promise<string>,
+): Promise<AntigravityCredentials | null> {
+  for (const filePath of antigravityCredentialFiles(home, platform)) {
     let raw: string;
     try {
-      raw = await fs.readFile(filePath, "utf8");
+      raw = await readFile(filePath);
     } catch {
       continue;
     }
-    const fromKeyringFormat = parseKeyringSecret(raw);
-    if (fromKeyringFormat !== null) return fromKeyringFormat;
-
-    try {
-      const parsed = fallbackFileSchema.safeParse(JSON.parse(raw));
-      if (!parsed.success) continue;
-      const expired =
-        parsed.data.expiry_date !== undefined &&
-        parsed.data.expiry_date <= Date.now();
-      return {
-        accessToken: parsed.data.access_token,
-        email: parsed.data.email ?? null,
-        authMethod: null,
-        expired,
-      };
-    } catch {
-      continue;
-    }
+    const parsed = parseCredentialFile(raw);
+    if (parsed !== null) return parsed;
   }
   return null;
 }
 
-export async function readAntigravityCredentials(): Promise<AntigravityCredentials | null> {
-  const secret = await readMacKeychainSecret();
-  if (secret !== null) {
-    const parsed = parseKeyringSecret(secret);
-    if (parsed !== null) return parsed;
+/**
+ * Reads the sign-in that the agy CLI already holds. On macOS agy stores it in
+ * the login keychain; on Linux it stores it in its own file under
+ * ~/.gemini/antigravity-cli. Both are read-only here.
+ */
+export async function readAntigravityCredentials(
+  deps: ReadAntigravityCredentialsDeps = {},
+): Promise<AntigravityCredentials | null> {
+  const platform = deps.platform ?? process.platform;
+  const home = deps.home ?? os.homedir();
+  const readFile =
+    deps.readFile ?? ((filePath: string) => fs.readFile(filePath, "utf8"));
+
+  if (platform === "darwin") {
+    const secret = await (deps.readKeychain ?? readMacKeychainSecret)();
+    if (secret !== null) {
+      const parsed = parseKeyringSecret(secret);
+      if (parsed !== null) return parsed;
+    }
   }
-  return readFallbackFileCredentials();
+  return readFileCredentials(home, platform, readFile);
 }
