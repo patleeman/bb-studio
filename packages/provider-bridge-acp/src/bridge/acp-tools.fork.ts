@@ -2,9 +2,8 @@
 // bb-bridge before the bridge relays it, and the trimmed schemas the agent
 // sees. See STUDIO_FORK.md, "ACP agent tools (`acp-tools`)".
 //
-// Which BB tools a session offers is decided before the bridge, per provider
-// (Studio's Tool Gateway gives each provider, each ACP agent included, its own
-// switch), and can differ between threads. The agent can read its bb-bridge
+// Which BB tools a session offers is decided before the bridge, by the plugins
+// that offer them, and can differ between threads. The agent can read its bb-bridge
 // token, so the bridge enforces that choice: a call is relayed only for the
 // thread its token was made for, and only for a tool that thread was offered.
 // Arguments are left to the tool's own validation, as upstream does.
