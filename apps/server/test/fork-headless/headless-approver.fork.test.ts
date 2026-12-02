@@ -10,6 +10,7 @@ import {
 } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import { Hono } from "hono";
@@ -146,6 +147,23 @@ function cookieValue(cookies: string, name: string): string | null {
   return null;
 }
 
+function incomingView(env: unknown) {
+  const incoming = (env as { incoming?: IncomingMessage } | undefined)
+    ?.incoming;
+  if (incoming === undefined) return null;
+  const raw = incoming.rawHeaders;
+  const pairs: [string, string][] = [];
+  for (let index = 0; index + 1 < raw.length; index += 2) {
+    pairs.push([raw[index]!.toLowerCase(), raw[index + 1]!]);
+  }
+  return {
+    cookie: incoming.headers.cookie ?? null,
+    token: incoming.headers[UI_TOKEN_HEADER] ?? null,
+    rawCookie: pairs.filter(([name]) => name === "cookie").map(([, v]) => v),
+    rawToken: pairs.filter(([name]) => name === UI_TOKEN_HEADER).length,
+  };
+}
+
 async function setup(env: Record<string, string> = ENV) {
   const dataDir = await makeTempDir();
   const app = new Hono();
@@ -170,6 +188,7 @@ async function setup(env: Record<string, string> = ENV) {
   );
   app.all("/plugins/studio/http/*", (context) =>
     context.json({
+      incoming: incomingView(context.env),
       cookie: context.req.header("cookie") ?? null,
       token: context.req.header(UI_TOKEN_HEADER) ?? null,
       appWindow: appWindow(context),
@@ -443,6 +462,7 @@ describe("headless approver sign-in", () => {
         ...(method === "POST" ? { body: "{}" } : {}),
       });
       expect(await response.json()).toEqual({
+        incoming: null,
         cookie: "theme=dark",
         token: null,
         appWindow: false,
@@ -480,10 +500,26 @@ describe("headless approver sign-in", () => {
         },
       );
       expect(await response.json()).toEqual({
+        incoming: {
+          cookie: "theme=dark",
+          token: null,
+          rawCookie: ["theme=dark"],
+          rawToken: 0,
+        },
         cookie: "theme=dark",
         token: null,
         appWindow: false,
         gate: false,
+      });
+      const bare = await fetch(
+        `http://127.0.0.1:${port}/plugins/studio/http/echo`,
+        { headers: browserHeaders(cookies) },
+      );
+      expect(((await bare.json()) as { incoming: unknown }).incoming).toEqual({
+        cookie: null,
+        token: null,
+        rawCookie: [],
+        rawToken: 0,
       });
       const rpc = await fetch(
         `http://127.0.0.1:${port}/plugins/studio/rpc/whoami`,
