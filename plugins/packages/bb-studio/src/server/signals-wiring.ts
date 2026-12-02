@@ -71,6 +71,7 @@ export function setupSignals(deps: {
         const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
       },
+      item: (key, botId) => { const owner = botId ?? deps.defaultBot(); return owner ? deps.feed.store.byKey(owner, { type: "plugin", id: SIGNALS_PLUGIN_ID }, key) : null; },
       resolve: (key, ok, note, botId, keepOpen) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },
     wake: ownerWaker({

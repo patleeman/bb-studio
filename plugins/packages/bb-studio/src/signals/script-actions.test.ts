@@ -1,7 +1,7 @@
 // Script actions: the runner finds the folder from the card's publisher and Signals' own key,
 // runs a plain-named script from that source's actions/ (never a path or a link out of it), passes
 // the call on stdin, reads one JSON line back, and holds one action per card, within its limit.
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { feedItem } from "../feed/test/items";
@@ -44,9 +44,12 @@ async function stage(actionMs = 30_000, options: { rules?: string; owner?: strin
   const keys: string[] = [];
   const specs: Record<string, unknown>[] = [];
   const resolved: unknown[][] = [];
+  // The card as the feed has it now: what it is working on, the user's edits.
+  const live: { working: FeedItem["working"]; edits: Record<string, unknown> } = { working: null, edits: {} };
   const signals = new SignalsService({
     db: migratedSqlDb(), root,
-    feed: { publish: async (spec) => { keys.push(String(spec.key)); specs.push(spec); return { status: "created" as const }; }, resolve: (...args) => { resolved.push(args); } },
+    feed: { publish: async (spec) => { keys.push(String(spec.key)); specs.push(spec); return { status: "created" as const }; }, resolve: (...args) => { resolved.push(args); live.working = null; },
+      item: (key) => (keys.includes(key) ? feedItem("email", { key, working: live.working, edits: live.edits }) : null) },
     wake: options.wake ?? (async () => {}), defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
     timing: { batchMs: 20, wakeBatchMs: 50, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200, pollMs: 60, actionMs },
   });
@@ -58,7 +61,7 @@ async function stage(actionMs = 30_000, options: { rules?: string; owner?: strin
   const call = (overrides: Partial<Parameters<SignalsService["runScriptAction"]>[0]> = {}) =>
     signals.runScriptAction({ item, actionId: "archive", script: "mail", edits: { "draft.body": "Hi" }, input: null, ...overrides });
   const got = () => JSON.parse(readFileSync(join(dir, "got.json"), "utf8"));
-  return { root, dir, item, call, got, signals, specs, resolved };
+  return { root, dir, item, call, got, signals, specs, resolved, live };
 }
 
 describe("running a script action", () => {
@@ -125,16 +128,31 @@ describe("refusals", () => {
     expect(await call({ script: "plain" })).toMatchObject({ ok: false, note: "actions/plain: not executable (chmod +x)." });
   });
 
-  it("refuses a link that resolves outside the source's folder, even to another source's script", async () => {
+  it("refuses a link that resolves outside actions/, even to another source's script or its own folder", async () => {
     const { call, dir, root } = await stage();
     const other = join(root, "sources", "other", "actions");
     mkdirSync(other, { recursive: true });
     script(join(other, "steal"), "process.stdout.write('{\"ok\":true}')");
     symlinkSync(join(other, "steal"), join(dir, "actions", "steal"));
     expect(await call({ script: "steal" })).toMatchObject({ ok: false, note: "actions/steal: leaves the source folder." });
-    script(join(dir, "inside"), "process.stdout.write('{\"ok\":true,\"note\":\"inside\"}')");
-    symlinkSync(join(dir, "inside"), join(dir, "actions", "alias"));
+    // Out of actions/ into the source's own folder is out too: only actions/ holds what a card may run.
+    script(join(dir, "helper"), "process.stdout.write('{\"ok\":true}')");
+    symlinkSync(join(dir, "helper"), join(dir, "actions", "helper"));
+    expect(await call({ script: "helper" })).toMatchObject({ ok: false, note: "actions/helper: leaves the actions folder." });
+    mkdirSync(join(dir, "actions", "lib"));
+    script(join(dir, "actions", "lib", "inside"), "process.stdout.write('{\"ok\":true,\"note\":\"inside\"}')");
+    symlinkSync(join(dir, "actions", "lib", "inside"), join(dir, "actions", "alias"));
     expect(await call({ script: "alias" })).toEqual({ ok: true, note: "inside", outcome: null });
+  });
+
+  it("refuses an actions folder that is itself a link out of the source", async () => {
+    const { call, dir, root } = await stage();
+    const other = join(root, "elsewhere");
+    mkdirSync(other, { recursive: true });
+    script(join(other, "mail"), "process.stdout.write('{\"ok\":true}')");
+    rmSync(join(dir, "actions"), { recursive: true });
+    symlinkSync(other, join(dir, "actions"));
+    expect(await call({ script: "mail" })).toMatchObject({ ok: false, note: "actions/mail: leaves the source folder." });
   });
 });
 
@@ -151,11 +169,19 @@ describe("Draft reply", () => {
 
   it("wakes the source's owner with the card as data, and the owner's draft comes back on the card, kept open", async () => {
     const wakes: [string, string][] = [];
-    const { signals, item, specs, resolved } = await stage(30_000, { rules: ACTION_RULES, owner: "thr_owner1", wake: async (owner, text) => { wakes.push([owner, text]); } });
+    const { signals, item, specs, resolved, live } = await stage(30_000, { rules: ACTION_RULES, owner: "thr_owner1", wake: async (owner, text) => { wakes.push([owner, text]); } });
+    // Not asked for: no draft goes on the card.
+    expect(await signals.attachDraft(item.key, { body: "Unasked" }, async () => true)).toMatchObject({ ok: false, message: expect.stringContaining("isn't waiting for a draft") });
+    live.working = { actionId: "draft", at: 1 };
     await callback(signals, item.key);
     expect(wakes).toHaveLength(1);
     expect(wakes[0]![0]).toBe("thr_owner1");
-    expect(wakes[0]![1]).toContain(`signals_card_draft with key "${item.key}"`);
+    expect(wakes[0]![1]).toContain("signals_card_draft with that key");
+    // Outside text (the card's title, the sender's words) is only in the data block, never in the instruction.
+    const [instruction, data] = wakes[0]![1].split("```json signals-card");
+    expect(instruction).not.toContain("Sam: Venue");
+    expect(data).toContain("Sam: Venue");
+    expect(data).toContain(item.key);
     expect(wakes[0]![1]).toContain("```json signals-card");
     expect(wakes[0]![1]).toContain("Is Friday ok?");
     // Working… until the draft comes: nothing resolved yet.
@@ -168,6 +194,9 @@ describe("Draft reply", () => {
     expect(await signals.attachDraft(item.key, { body: "Friday works." }, async (owner) => owner === "thr_owner1")).toMatchObject({ ok: true });
     expect(specs.at(-1)).toMatchObject({ key: item.key, payload: { subject: "Venue", draft: { body: "Friday works." } }, actions: [{ id: "send", type: "script", script: "mail" }, "snooze"] });
     expect(resolved).toEqual([[item.key, true, "Draft ready", "bot_main", true]]);
+    // One draft per tap: the owner can't swap it afterwards (say, just before Send).
+    expect(await signals.attachDraft(item.key, { body: "Swapped" }, async (owner) => owner === "thr_owner1")).toMatchObject({ ok: false });
+    expect(specs.at(-1)).toMatchObject({ payload: { draft: { body: "Friday works." } } });
     // The stored card has the draft: the next script call sees it.
     const again = await signals.runScriptAction({ item, actionId: "send", script: "mail", edits: {}, input: null });
     expect(again.ok).toBe(true);
@@ -186,5 +215,30 @@ describe("Draft reply", () => {
   it("refuses a draft on a card in the older shape", async () => {
     const { signals, item } = await stage(30_000, { owner: "thr_owner1" });
     expect(await signals.attachDraft(item.key, { body: "x" }, async () => true)).toEqual({ ok: false, message: `${item.key} doesn't take a draft.` });
+  });
+
+  it("never touches a card while Send is running, and keeps the user's own text", async () => {
+    const { signals, item, specs, resolved, live } = await stage(30_000, { rules: ACTION_RULES, owner: "thr_owner1" });
+    const isOwner = async (owner: string) => owner === "thr_owner1";
+    const published = specs.length;
+    live.working = { actionId: "send", at: 1 };
+    expect(await signals.attachDraft(item.key, { body: "Mid-send" }, isOwner)).toMatchObject({ ok: false });
+    expect(specs).toHaveLength(published);
+    expect(resolved).toEqual([]);
+    expect(live.working).toEqual({ actionId: "send", at: 1 });
+
+    live.working = { actionId: "draft", at: 2 };
+    live.edits = { "draft.body": "My own words" };
+    expect(await signals.attachDraft(item.key, { body: "Drafted" }, isOwner)).toEqual({ ok: false, message: "The user is writing their own reply on the card; your draft wasn't put in." });
+    expect(specs).toHaveLength(published);
+    expect(resolved).toEqual([[item.key, true, "Kept your text; the drafted reply wasn't put in.", "bot_main", true]]);
+  });
+});
+
+describe("a turned-off source", () => {
+  it("runs none of its scripts", async () => {
+    const { call, signals } = await stage();
+    await signals.setEnabled("mail", false);
+    expect(await call()).toEqual({ ok: false, note: "mail is turned off in Signals.", outcome: null });
   });
 });

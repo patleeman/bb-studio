@@ -238,7 +238,9 @@ card, at once and with no agent turn; the feed shows Working… meanwhile.
 - **Which folder:** only the card's publisher (Signals) and Signals' own key
   for it pick the source. Nothing in the card's payload names a folder.
 - **Which file:** a plain name (`mail`, no paths). A link that resolves
-  outside the source's folder is refused; one inside it is fine.
+  outside `actions/` is refused (even into the source's own folder), and so
+  is an `actions/` folder that is itself a link out of the source. A turned-off
+  source runs none of its scripts.
 - **Arguments:** the action id. **stdin:** as above, plus `key` (the card's
   key and the action id, stable across retries: use it to act once) and
   `input` (what the action asked for first: `{"reason"}` for Won't do,
@@ -248,14 +250,20 @@ card, at once and with no agent turn; the feed shows Working… meanwhile.
   `ok` closes the card with the outcome (lowercase, such as `sent`);
   otherwise it stays open with the note.
 - **Limits:** one action per card at a time; 30 s, then it is stopped and
-  the card says it timed out.
+  the card says it timed out. Meanwhile the card can't be closed (Won't do,
+  Done, Dismiss): the script may still go through.
 
 **Draft reply.** An agent action with the id `draft` on such a card wakes
 the source's owner with the card's event as data. The owner writes the
 reply and calls `signals_card_draft` with the card's key and the body
 (only the owner's thread may). Signals republishes the card with
 `payload.draft` and ends the action with the card open, for the user to
-edit and send. With no owner, or a wake that can't be delivered, the action
+edit and send. One draft per tap: the tool works only while the card is
+working on Draft reply, so the owner can't change a draft later (say, just
+before Send). If the user has typed their own reply meanwhile, their text
+stays and the draft isn't put in. The wake message names the card only in
+its data block: the title and the sender's words are never in the
+instruction. With no owner, or a wake that can't be delivered, the action
 fails with the reason.
 
 ## Limits

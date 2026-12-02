@@ -65,6 +65,7 @@ function harness(db: Database.Database, root: string, clock: { offset: number },
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
+      item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { if (options.wakeMs) await new Promise((resolve) => setTimeout(resolve, options.wakeMs)); sent.push({ threadId, text }); } }),
     defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
