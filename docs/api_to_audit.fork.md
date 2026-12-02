@@ -920,49 +920,6 @@ a session is constructed.
    it belongs on `bb.sdk.threads` instead, and whether plugins should be
    allowed an explicit `full`.
 
-## Auto router (`bb.experimental_hooks.experimental_autoRouter`)
-
-`bb.experimental_hooks.experimental_autoRouter({ resolve, label, enabled,
-isDefault })` registers the one router (`services/threads/auto-router.fork.ts`;
-a second registration replaces the first). Two seams use it:
-
-- `resolveSystemExecutionOptions` (the pickers' execution options, not the
-  validation path) goes through `withAutoExecutionOptions`: while `enabled()`
-  is true it adds an Auto `ProviderInfo` (id `auto`, the router plugin's id,
-  capabilities copied from the first available real provider, no service
-  tiers) after the real providers, or first when `isDefault()` is true. Asked
-  about provider `auto`, it answers bb's options for the default provider
-  with Auto's one model (`auto`, no reasoning levels) in place of the models.
-- `createThreadFromRequest` calls `resolveAutoForCreate` before the defaults
-  ladder. A create goes through Auto when it asks for provider `auto`; when it
-  names no provider and no model and `isDefault()` is true (a worker with a
-  parent included; a fork never); or when it is a root create naming no
-  provider and no model in a project whose saved default is Auto. bb asks
-  `resolve` with the visible text of the first message and the permission
-  mode asked for, waits 8 s, then aborts the signal. A valid target replaces
-  the provider, model, reasoning and service tier and marks them explicit;
-  the session options are dropped (they belonged to Auto). A permission mode
-  the target provider does not support becomes the most permissive one it
-  does support that is not above it; Auto never widens access. Otherwise
-  those fields are cleared and bb's usual defaults pick the provider.
-- The create is marked with a symbol (`AUTO_ROUTED`, never serialized), and
-  `autoRememberArgs` makes the project remember provider and model `auto`
-  instead of the routed ones.
-
-**Core callers.** None. Core's own default chain is
-`resolveCreateThreadExecutionDefaults` and the catalog fallback in
-`resolveCatalogDefaultModel`.
-
-**Audit before stabilizing.**
-
-1. Auto is a pseudo provider only in the pickers' execution options. Other
-   endpoints that take a provider id (provider states, commands) do not know
-   it; the app only asks them for the selected real provider in practice.
-2. The 8 s wait sits on the create request. Decide whether creation should
-   return first and resolve before dispatch instead.
-3. Decide whether the router's choice should be recorded on the thread
-   (plugin metadata) so a later failure can use the same rule.
-
 ## Text completion (`bb.experimental_hooks.experimental_completeText`)
 
 `experimental_completeText({ prompt, timeoutMs?, signal? })` runs
@@ -1279,8 +1236,9 @@ Any other target (not marked, unknown tab id, unknown or empty plugin id, a
 fixed tab, a plugin page tab) resolves null and opens nothing. A plugin id
 equal to the caller's own is the same as leaving it out. The check reads the
 plugin slot snapshot at the time of the call. The target tab gets the
-opener's params, so it must validate them. Studio's caller opens
-Visual Chat's board tab, which needs it in Visual Chat's own repository.
+opener's params, so it must validate them. Studio's caller (`ui/tab-open.ts`)
+opens the Workflows plugin's run tab; it also opened Visual Chat's board tab
+until Visual Chat was removed (Dec 2).
 The Workflows plugin's "workflow-run" tab carried the flag until the fork
 stopped bundling Workflows (Nov 16).
 

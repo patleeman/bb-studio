@@ -187,14 +187,9 @@
       "budget": 10
     },
     "apps/server/src/services/threads/thread-create.ts": {
-      "seam": "import-sync, idle-thread, auto-router",
-      "intent": "assertForkSourceHost returns early when forkHostStandsIn(sourceThread, sourceHostId, childHostId) (services/threads/thread-fork-hosts.fork.ts) says yes; fork-import registers one that lets a mirrored thread, whose environment is on the bb machine it was imported from, be forked onto this machine. A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message. Right after provider registrations settle, createThreadFromRequest merges resolveAutoForCreate(requestInput, parentThread, deps) (auto-router.fork.ts, imported at the top of the file) into the request: a create with provider auto (or one naming no model when the router makes Auto the default, or a root create in a project whose saved default is Auto) is created on the plugin router's provider and model, with the permission mode narrowed to one that provider supports, or on the usual defaults when it has no answer. createPendingThreadAndAttemptFirstDispatch passes its remember arguments through autoRememberArgs, so a create that went through Auto saves Auto, not the routed model, as the project's default.",
-      "budget": 12
-    },
-    "apps/server/src/services/system/execution-options.ts": {
-      "seam": "auto-router",
-      "intent": "resolveSystemExecutionOptions (the pickers' path, not resolveSystemExecutionOptionsForValidation) returns its result through withAutoExecutionOptions (services/threads/auto-router.fork.ts, imported at the top of the file), which lists the Auto provider while a plugin router is enabled and answers provider auto with its one model.",
-      "budget": 5
+      "seam": "import-sync, idle-thread",
+      "intent": "assertForkSourceHost returns early when forkHostStandsIn(sourceThread, sourceHostId, childHostId) (services/threads/thread-fork-hosts.fork.ts) says yes; fork-import registers one that lets a mirrored thread, whose environment is on the bb machine it was imported from, be forked onto this machine. A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message.",
+      "budget": 6
     },
     "apps/server/src/start-server.ts": {
       "seam": "import-sync, cli-name",

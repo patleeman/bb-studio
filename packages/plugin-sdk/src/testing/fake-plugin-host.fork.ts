@@ -29,12 +29,10 @@ export function forkFakeHooks(): ForkPluginHooks {
   return {
     experimental_features: {
       threadNotices: true,
-      autoRouter: true,
       textCompletion: true,
       deferredAgentTools: true,
       providerMove: true,
     },
-    experimental_autoRouter() {},
     experimental_completeText: () =>
       Promise.resolve({
         ok: false,
