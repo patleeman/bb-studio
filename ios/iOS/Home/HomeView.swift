@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Home (8a): the Home tab's root, the desktop's sidebar on one screen. The
 /// Bot, then its conversations with their workers nested under them, BB's
-/// other threads by project, and Archive. Memory sits under the Bot, as in
-/// the desktop's sidebar. Everything opens pushed over it; Library is a tab
-/// of its own, and Search is the Search tab.
+/// other threads by project, and Archive. Memory is in the Bot's menus, with
+/// its usage. Everything opens pushed over it; Library is a tab of its own,
+/// and Search is the Search tab.
 struct HomeView: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -24,7 +24,6 @@ struct HomeView: View {
             Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
                 .listRowBackground(Color.clear)
             HomeFeedSection(store: feed)
-            Section { HomeMemoryRow(botId: bot.id) }
             conversations
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
             Section {
@@ -102,12 +101,11 @@ struct HomeView: View {
     }
 }
 
-/// A place of the Bot's on Home (Memory, Archive): its glyph, its name, a
-/// quiet line under it if it has one, and a chevron: it pushes.
+/// A place of the Bot's on Home (Archive): its glyph, its name and a
+/// chevron: it pushes.
 struct HomePlaceRow: View {
     let title: String
     let symbol: String
-    var detail: String?
     let id: String
     let action: () -> Void
     @Environment(\.look) private var look
@@ -120,12 +118,7 @@ struct HomePlaceRow: View {
                     .foregroundStyle(look.accent)
                     .frame(width: 30, height: 30)
                     .background(look.accent.opacity(0.14), in: .rect(cornerRadius: 7))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                    if let detail {
-                        Text(detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                    }
-                }
+                Text(title)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
@@ -136,18 +129,24 @@ struct HomePlaceRow: View {
     }
 }
 
-/// Memory under the Bot, as in the desktop's sidebar: Core's budget and the
-/// skills, at a glance. It pushes the Memory page on Home.
-private struct HomeMemoryRow: View {
+/// Memory in the Bot's menus: its usage under the name ("1,971 / 2,000 ·
+/// 11 skills"), and a warning in place of the glyph once Core is nearly
+/// full, so it isn't lost behind a tap. It pushes the Memory page on Home.
+struct MemoryMenuItem: View {
     let botId: String
+    let id: String
     @EnvironmentObject private var app: AppModel
 
     var body: some View {
         let memory = MemoryStore.shared(botId: botId, client: app.client)
-        HomePlaceRow(title: BotPage.memory.title, symbol: BotPage.memory.symbol,
-                     detail: MemoryBudget.summary(core: memory.core.value, skills: memory.skills.value),
-                     id: "homeMemory") { Router.shared.show(.memory) }
-            .task(id: botId) { memory.loadSummary() }
+        let line = MemoryBudget.menuLine(core: memory.core.value, skills: memory.skills.value)
+        // A menu item's title, its subtitle, then its glyph.
+        Button { Router.shared.show(.memory) } label: {
+            Text(BotPage.memory.title)
+            if let line { Text(line) }
+            Image(systemName: MemoryBudget.warning(memory.core.value) == nil ? BotPage.memory.symbol : "exclamationmark.triangle")
+        }
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -168,7 +167,8 @@ private struct HomeListStyle: ViewModifier {
 }
 
 /// The Bot (8a): its still, its name (a menu: switch Bot, Memory, Schedules,
-/// Theme, Settings) and the one status line.
+/// Theme, Settings), the one status line and its controls (⋯, Memory first).
+/// It asks for Memory's usage once per Bot, for the menus' Memory item.
 struct HomeBotHeader: View {
     let bot: BotSpace
     let view: BotThreadsView?
@@ -177,6 +177,7 @@ struct HomeBotHeader: View {
     var refresh: () async -> Void
     @ObservedObject private var spaces = BotSpacesStore.shared
     @ObservedObject private var router = Router.shared
+    @EnvironmentObject private var app: AppModel
 
     var body: some View {
         HStack(spacing: 12) {
@@ -206,6 +207,7 @@ struct HomeBotHeader: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("homeBot")
+        .task(id: bot.id) { MemoryStore.shared(botId: bot.id, client: app.client).loadSummary() }
     }
 
     @ViewBuilder private var menu: some View {
@@ -219,8 +221,7 @@ struct HomeBotHeader: View {
             .pickerStyle(.inline)
         }
         Section {
-            Button { router.show(.memory) } label: { Label(BotPage.memory.title, systemImage: BotPage.memory.symbol) }
-                .accessibilityIdentifier("homeMenuMemory")
+            MemoryMenuItem(botId: bot.id, id: "homeMenuMemory")
             Button { router.path = [.place(.automations)] } label: { Label("Schedules", systemImage: BotPage.automations.symbol) }
                 .accessibilityIdentifier("homeSchedules")
             Button { router.path = [.theme] } label: { Label("Theme", systemImage: "paintpalette") }

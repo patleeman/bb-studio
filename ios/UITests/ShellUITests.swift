@@ -162,20 +162,23 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "the system's Back returns to Home")
     }
 
-    /// Memory is a place inside Home, under the Bot as in the desktop's
-    /// sidebar: its row (with Core's budget and the skills) pushes the page,
-    /// Back returns to Home; the Bot menu opens it too.
-    func testHomesMemoryRowPushesMemory() throws {
+    /// Memory is in the Bot's menus, not a row on Home: the name's menu and
+    /// the ⋯ controls both have it, with Core's budget and the skills under
+    /// its title. It pushes the page; Back returns to Home.
+    func testTheBotMenusOpenMemory() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch()
         XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
-        let row = app.buttons["homeMemory"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "Memory under the Bot")
-        let line = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "/ 2,000", "skill")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: line, object: row)], timeout: 15), .completed,
-                       "its quiet line: \(row.label)")
-        capture("iphone-home-memory-row")
-        row.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["homeMemory"].exists, "no Memory row on Home")
+        let usage = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "/ 2,000", "skill")
+
+        app.openBotMenu()
+        let item = app.botMenuItem("memory")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Memory in the Bot menu")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: usage, object: item)], timeout: 15), .completed,
+                       "its usage: \(item.debugDescription)")
+        capture("iphone-bot-menu-memory")
+        item.tap()
         XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory, pushed")
         XCTAssertTrue(app.navigationBars["Memory"].exists, "under its own bar")
         XCTAssertTrue(app.backButton.exists, "with Back to Home")
@@ -184,14 +187,30 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back returns to Home")
         XCTAssertFalse(element("memory-page").exists)
 
-        app.openBotMenu()
-        // A menu's items show by label (the row under the Bot has its own identifier).
-        let item = app.buttons.matching(NSPredicate(format: "label == 'Memory' AND identifier != 'homeMemory'")).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "Memory in the Bot menu")
-        item.tap()
-        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "the same page from the menu")
+        app.buttons["botControls"].firstMatch.tap()
+        let control = app.botMenuItem("memory")
+        XCTAssertTrue(control.waitForExistence(timeout: 5), "Memory first in the ⋯ controls")
+        XCTAssertTrue(usage.evaluate(with: control), "with its usage: \(control.debugDescription)")
+        capture("iphone-bot-controls-memory")
+        control.tap()
+        XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "the same page from ⋯")
         app.goBack()
         XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10))
+    }
+
+    /// A nearly full Core shows in the Bot menu itself: "Nearly full" before
+    /// the usage, so it isn't lost once the row is gone from Home.
+    func testTheBotMenuWarnsWhenMemoryIsNearlyFull() throws {
+        try XCTSkipIf(isDuo, "the iPhone")
+        launch(["-qaMemoryNearlyFull"])
+        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
+        app.openBotMenu()
+        let item = app.botMenuItem("memory")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Memory in the Bot menu")
+        let warning = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Nearly full", "1,971 / 2,000")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: warning, object: item)], timeout: 15), .completed,
+                       "the warning and the usage: \(item.debugDescription)")
+        capture("iphone-bot-menu-memory-full")
     }
 
     /// `bbstudio://memory` (and `bb://memory` in a reply) lands on Memory inside Home, from another tab.
@@ -354,7 +373,9 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
         XCTAssertTrue(app.navigationBars["Home"].exists, "Home's large title")
         capture("duo-folded-home")
-        app.press(element("homeMemory"), id: "homeMemory")
+        app.openBotMenu()
+        XCTAssertTrue(app.botMenuItem("memory").waitForExistence(timeout: 5), "Memory in the Bot menu")
+        app.botMenuItem("memory").tap()
         XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "Memory, pushed on Home")
         XCTAssertTrue(app.buttons["memorySearch"].exists, "its Search in its bar")
         XCTAssertTrue(app.segmentedControls["memoryLayer"].buttons["Core"].exists, "one page: all three layers")
@@ -478,7 +499,9 @@ final class ShellUITests: ServerIsolatedUITestCase {
         activate("BackButton")
         XCTAssertTrue(app.homeList.waitForExistence(timeout: 10), "the system's Back is Home")
         capture("duo-vertical-home")
-        activate("homeMemory")
+        app.openBotMenu()
+        XCTAssertTrue(app.botMenuItem("memory").waitForExistence(timeout: 5), "Memory in the Bot menu")
+        app.botMenuItem("memory").tap()
         XCTAssertTrue(element("memoryLayer").waitForExistence(timeout: 10), "Memory pushed on Home, one page with its layers")
         capture("duo-vertical-memory")
         command("outer")

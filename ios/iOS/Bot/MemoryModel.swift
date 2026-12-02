@@ -188,8 +188,11 @@ enum MemoryBudget {
         "\(chars.formatted()) / \(cap.formatted()) chars"
     }
 
-    /// Home's Memory row, quietly: "1,420 / 2,000 · 12 skills", from what has
-    /// loaded (the skills the Skills layer lists); nil before either.
+    /// From this share of the cap the Bot menu's Memory item warns.
+    static let fullShare = 0.95
+
+    /// The Bot menu's Memory item, quietly: "1,420 / 2,000 · 12 skills", from
+    /// what has loaded (the skills the Skills layer lists); nil before either.
     static func summary(core: MemoryCore?, skills: [MemorySkill]?) -> String? {
         let skillCount = skills?.filter(\.listed).count
         let parts = [core.map { "\($0.chars.formatted()) / \($0.cap.formatted())" },
@@ -206,6 +209,22 @@ enum MemoryBudget {
     static func level(chars: Int, cap: Int) -> Level {
         if chars > cap { return .over }
         return fraction(chars: chars, cap: cap) >= nearShare ? .near : .fine
+    }
+
+    /// The Bot menu's warning, so a full Core isn't missed: "Nearly full"
+    /// from 95% of the cap, "Over the limit" past it; nil otherwise.
+    static func warning(_ core: MemoryCore?) -> String? {
+        guard let core else { return nil }
+        if core.chars > core.cap { return "Over the limit" }
+        return core.cap > 0 && Double(core.chars) / Double(core.cap) >= fullShare ? "Nearly full" : nil
+    }
+
+    /// The Bot menu's Memory subtitle: the usage, or, nearly full, the
+    /// warning and Core's count alone ("Nearly full · 1,971 / 2,000"), so it
+    /// stays one line; nil before anything has loaded.
+    static func menuLine(core: MemoryCore?, skills: [MemorySkill]?) -> String? {
+        guard let warning = warning(core), let core else { return summary(core: core, skills: skills) }
+        return "\(warning) · \(core.chars.formatted()) / \(core.cap.formatted())"
     }
 
     /// "12 / 25 lines" for a capped section.

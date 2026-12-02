@@ -80,12 +80,14 @@ extension XCUIApplication {
         row.tap()
     }
 
-    /// A place on Home or in its Bot menu, by id or by its title.
+    /// A place on Home or in its Bot menu, by id or by its title. (Memory is
+    /// only in the menu, its title with its usage under it.)
     func botMenuItem(_ place: String) -> XCUIElement {
-        let ids = ["memory": "homeMemory", "archive": "homeArchive", "schedules": "homeSchedules", "theme": "homeTheme",
+        let ids = ["memory": "homeMenuMemory", "archive": "homeArchive", "schedules": "homeSchedules", "theme": "homeTheme",
                    "settings": "homeSettings"]
         let titles = ["memory": "Memory", "schedules": "Schedules", "theme": "Theme", "archive": "Archive", "settings": "Settings"]
-        return buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", ids[place] ?? place, titles[place] ?? place)).firstMatch
+        let title = titles[place] ?? place
+        return buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@", ids[place] ?? place, title, title + ",")).firstMatch
     }
 
     /// Home's Bot menu (switch Bot, Memory, Schedules, Theme, Settings), open.
