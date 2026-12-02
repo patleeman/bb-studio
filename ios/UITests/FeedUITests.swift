@@ -285,6 +285,25 @@ final class FeedUITests: ServerIsolatedUITestCase {
         }
     }
 
+    /// A long text card reads as blocks: headings and list items on their own
+    /// lines, with no Markdown marks showing.
+    func testTextCardReadsAsBlocks() throws {
+        launch(["-qaFeedOpen", "fd_text"])
+        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Publish"].waitForExistence(timeout: 10), "the card's action")
+        shot("text-brief")
+        app.swipeUp()
+        shot("text-brief-end")
+        app.swipeDown()
+        for heading in ["Sync", "Editor", "Mobile"] {
+            XCTAssertTrue(app.staticTexts[heading].exists, "the \(heading) heading, on its own line")
+        }
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Tables you can sort'")).firstMatch.exists,
+                      "a list item, without its marker")
+        let marks = NSPredicate(format: "label CONTAINS '## ' OR label CONTAINS '**' OR label BEGINSWITH '- ' OR label CONTAINS '\\n- '")
+        XCTAssertEqual(app.staticTexts.matching(marks).count, 0, "no Markdown marks showing")
+    }
+
     func testDecisionChoiceAndDigestUndo() throws {
         launch(["-qaFeedOpen", "fd_decision"])
         let week = any("feedOption-week")

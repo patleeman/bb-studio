@@ -134,6 +134,22 @@ struct FeedTitle: View {
     }
 }
 
+/// A body's Markdown, drawn as the thread draws a reply (`MarkdownText`):
+/// headings, lists with hanging indents, paragraphs apart, links, bold and
+/// code. With `lines`, a preview instead: the plain text in that many lines.
+struct FeedMarkdown: View {
+    let markdown: String
+    var lines: Int?
+
+    var body: some View {
+        if let lines {
+            Text(FeedHomeFormat.plain(markdown)).lineLimit(lines)
+        } else {
+            MarkdownText(markdown)
+        }
+    }
+}
+
 /// A sunken block: a quoted message, a draft, a code excerpt.
 struct FeedSunken<Content: View>: View {
     @ViewBuilder let content: Content

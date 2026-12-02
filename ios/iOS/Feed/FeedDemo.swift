@@ -322,6 +322,31 @@ extension FeedDemo {
             return .number((date.timeIntervalSince1970 * 1000).rounded())
         }
 
+        /// A long text card shaped like a daily brief: headings, lists of bold titles with links, paragraphs.
+        static let changelog = """
+            The **December changelog** is drafted and checked. Publishing puts it on the site.
+
+            ## Sync
+
+            Two fixes for people with big vaults. Both are on by default.
+
+            - **Offline edits survive a conflict** A note edited on two devices keeps both versions and asks which to keep. [PR](https://example.com/pr/219)
+            - **Faster first sync** Large vaults finish in about half the time: attachments download after the notes. [PR](https://example.com/pr/482)
+
+            ## Editor
+
+            - **Tables you can sort** Tap a header to sort; tap again to reverse. [PR](https://example.com/pr/471)
+            - **Code blocks keep their indent** Pasting from a terminal no longer flattens leading spaces. [PR](https://example.com/pr/455)
+            - **`Cmd-K` links the selection** The link box opens with the selected text filled in. [PR](https://example.com/pr/460)
+
+            ## Mobile
+
+            1. **Share sheet saves to any folder** Pick the folder before you save.
+            2. **Widgets show today's notes** Long-press the Home Screen to add one.
+
+            That's 31 merged PRs; the small fixes are listed on the full page.
+            """
+
         static func item(_ id: String, kind: String, publisher: String, reason: String?, title: String, summary: String,
                          payload: JSONValue, primary: (String, String), secondary: [(String, String, String?)] = [],
                          doneLabel: String? = nil, link: (String, String)? = nil, priority: String = "normal",
@@ -473,7 +498,7 @@ extension FeedDemo {
                      primary: ("apply", "Apply changes"), age: 11 * hour),
                 item("fd_text", kind: "text", publisher: "Launch site", reason: nil,
                      title: "The changelog page is ready to publish", summary: "Publish it?",
-                     payload: ["markdown": "The **December changelog** is drafted and checked. Publishing puts it on the site."],
+                     payload: ["markdown": .string(changelog)],
                      primary: ("publish", "Publish"), age: 12 * hour),
                 item("fd_custom", kind: "custom", publisher: "Deliveries", reason: "Someone needs to be home to sign",
                      title: "Halden Outfitters package arrives Thu", summary: "Signature needed, 10 AM – 2 PM",

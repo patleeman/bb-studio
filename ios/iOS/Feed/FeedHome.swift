@@ -475,7 +475,7 @@ struct FeedRowLabel: View {
             FeedRowIcon(item: item)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title ?? "").font(.subheadline.weight(.medium)).lineLimit(2)
-                if let line = detail ?? item.summary, !line.isEmpty {
+                if let line = detail ?? item.summary.map(FeedHomeFormat.plain), !line.isEmpty {
                     Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

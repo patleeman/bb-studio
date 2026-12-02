@@ -56,7 +56,7 @@ struct FeedEventBody: View {
                 FeedSunken {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Prep").font(.footnote.weight(.semibold))
-                        FeedMarkdown(markdown: notes).font(.subheadline).lineLimit(context.full ? nil : 2)
+                        FeedMarkdown(markdown: notes, lines: context.full ? nil : 2).font(.subheadline)
                     }
                 }
             }
@@ -185,14 +185,5 @@ struct FeedHourAxis: View {
                 .font(.caption2).foregroundStyle(.secondary).fixedSize()
                 .offset(x: min(CGFloat(hour) / CGFloat(max(hours, 1)) * width, width - 28))
         }
-    }
-}
-
-/// Markdown, inline (bold, links, code); a block that doesn't parse shows as plain text.
-struct FeedMarkdown: View {
-    let markdown: String
-
-    var body: some View {
-        Text((try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(markdown))
     }
 }
