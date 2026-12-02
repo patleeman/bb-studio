@@ -32,15 +32,22 @@ if (want.sleep) await new Promise((done) => setTimeout(done, want.sleep));
 if (want.exit) { process.stderr.write("it broke\\n"); process.exit(want.exit); }
 process.stdout.write(JSON.stringify(want.answer ?? { ok: true, note: "Done it", outcome: "archived" }) + "\\nignored second line\\n");`;
 
-async function stage(actionMs = 30_000) {
+// An email card in the feed's actions model: a send script, Draft reply when there's no draft.
+const ACTION_RULES = `${READ_STDIN}
+const { events } = await readInput();
+process.stdout.write(JSON.stringify({ results: events.map((e) => ({ id: e.id, result: "card", card: { kind: "email", title: e.summary, summary: e.summary, payload: { subject: "Venue", body: "Is Friday ok?", mail: { emailId: e.data.emailId } }, actions: [{ id: "send", type: "script", script: "mail" }, "snooze"], finish: "send" } })) }));`;
+
+async function stage(actionMs = 30_000, options: { rules?: string; owner?: string; wake?: (owner: string, text: string) => Promise<void> } = {}) {
   const root = scratchRoot();
-  const dir = source(root, "mail", { mode: "poll", command: ["source"], rules: "rules", interval: 30 }, { source: SOURCE, rules: RULES, "actions/mail": ECHO });
+  const dir = source(root, "mail", { mode: "poll", command: ["source"], rules: "rules", interval: 30, ...(options.owner ? { owner: options.owner } : {}) }, { source: SOURCE, rules: options.rules ?? RULES, "actions/mail": ECHO });
   writeFileSync(join(dir, "events.jsonl"), "");
   const keys: string[] = [];
+  const specs: Record<string, unknown>[] = [];
+  const resolved: unknown[][] = [];
   const signals = new SignalsService({
     db: migratedSqlDb(), root,
-    feed: { publish: async (spec) => { keys.push(String(spec.key)); return { status: "created" as const }; }, resolve: () => {} },
-    wake: async () => {}, defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
+    feed: { publish: async (spec) => { keys.push(String(spec.key)); specs.push(spec); return { status: "created" as const }; }, resolve: (...args) => { resolved.push(args); } },
+    wake: options.wake ?? (async () => {}), defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
     timing: { batchMs: 20, wakeBatchMs: 50, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200, pollMs: 60, actionMs },
   });
   services.push(signals);
@@ -51,7 +58,7 @@ async function stage(actionMs = 30_000) {
   const call = (overrides: Partial<Parameters<SignalsService["runScriptAction"]>[0]> = {}) =>
     signals.runScriptAction({ item, actionId: "archive", script: "mail", edits: { "draft.body": "Hi" }, input: null, ...overrides });
   const got = () => JSON.parse(readFileSync(join(dir, "got.json"), "utf8"));
-  return { root, dir, item, call, got, signals };
+  return { root, dir, item, call, got, signals, specs, resolved };
 }
 
 describe("running a script action", () => {
@@ -128,5 +135,56 @@ describe("refusals", () => {
     script(join(dir, "inside"), "process.stdout.write('{\"ok\":true,\"note\":\"inside\"}')");
     symlinkSync(join(dir, "inside"), join(dir, "actions", "alias"));
     expect(await call({ script: "alias" })).toEqual({ ok: true, note: "inside", outcome: null });
+  });
+});
+
+describe("Draft reply", () => {
+  const callback = (signals: SignalsService, key: string, actionId = "draft") =>
+    signals.callback({ itemId: "fd_1", key, actionId, edits: {} } as never, "bot_main");
+
+  it("publishes the actions list as it is, without Signals' script field", async () => {
+    const { specs } = await stage(30_000, { rules: ACTION_RULES, owner: "thr_owner1" });
+    expect(specs[0]).toMatchObject({ kind: "email", actions: [{ id: "send", type: "script", script: "mail" }, "snooze"], finish: "send" });
+    expect(specs[0]).not.toHaveProperty("primary");
+    expect(specs[0]).not.toHaveProperty("action");
+  });
+
+  it("wakes the source's owner with the card as data, and the owner's draft comes back on the card, kept open", async () => {
+    const wakes: [string, string][] = [];
+    const { signals, item, specs, resolved } = await stage(30_000, { rules: ACTION_RULES, owner: "thr_owner1", wake: async (owner, text) => { wakes.push([owner, text]); } });
+    await callback(signals, item.key);
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]![0]).toBe("thr_owner1");
+    expect(wakes[0]![1]).toContain(`signals_card_draft with key "${item.key}"`);
+    expect(wakes[0]![1]).toContain("```json signals-card");
+    expect(wakes[0]![1]).toContain("Is Friday ok?");
+    // Working… until the draft comes: nothing resolved yet.
+    expect(resolved).toEqual([]);
+
+    const someoneElse = await signals.attachDraft(item.key, { body: "Not mine" }, async (owner) => owner === "thr_other");
+    expect(someoneElse).toMatchObject({ ok: false, message: "Only the owner of mail may draft on its cards." });
+    expect(await signals.attachDraft("signals:mail:nope", { body: "x" }, async () => true)).toMatchObject({ ok: false });
+
+    expect(await signals.attachDraft(item.key, { body: "Friday works." }, async (owner) => owner === "thr_owner1")).toMatchObject({ ok: true });
+    expect(specs.at(-1)).toMatchObject({ key: item.key, payload: { subject: "Venue", draft: { body: "Friday works." } }, actions: [{ id: "send", type: "script", script: "mail" }, "snooze"] });
+    expect(resolved).toEqual([[item.key, true, "Draft ready", "bot_main", true]]);
+    // The stored card has the draft: the next script call sees it.
+    const again = await signals.runScriptAction({ item, actionId: "send", script: "mail", edits: {}, input: null });
+    expect(again.ok).toBe(true);
+    expect(JSON.parse(signals.store.get("mail", "mail:M1")!.card!).payload.draft).toEqual({ body: "Friday works." });
+  });
+
+  it("fails the action when there's no owner or the wake can't be delivered", async () => {
+    const lone = await stage(30_000, { rules: ACTION_RULES });
+    await callback(lone.signals, lone.item.key);
+    expect(lone.resolved).toEqual([[lone.item.key, false, "mail has no owner to write a draft.", "bot_main"]]);
+    const gone = await stage(30_000, { rules: ACTION_RULES, owner: "thr_owner1", wake: async () => { throw new Error("Thread thr_owner1 is archived or deleted."); } });
+    await callback(gone.signals, gone.item.key);
+    expect(gone.resolved).toEqual([[gone.item.key, false, "Couldn't reach thr_owner1: Thread thr_owner1 is archived or deleted.", "bot_main"]]);
+  });
+
+  it("refuses a draft on a card in the older shape", async () => {
+    const { signals, item } = await stage(30_000, { owner: "thr_owner1" });
+    expect(await signals.attachDraft(item.key, { body: "x" }, async () => true)).toEqual({ ok: false, message: `${item.key} doesn't take a draft.` });
   });
 });

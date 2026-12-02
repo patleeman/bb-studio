@@ -121,7 +121,7 @@ describe("mail push source", () => {
       mail: { emailId: "E1", threadId: "TE1", url: "https://app.fastmail.com/mail/Inbox/TE1.E1" },
       forwardTo: [{ address: "group@lists.example.test" }],
     });
-    assert.deepEqual(results[0].card.actions, ["draft", { id: "archive", type: "script", script: "mail" }, { id: "forward", type: "script", script: "mail" }, "snooze", { id: "read", type: "script", script: "mail" }, "wont_do"]);
+    assert.deepEqual(results[0].card.actions, [{ id: "send", type: "script", script: "mail" }, { id: "archive", type: "script", script: "mail" }, { id: "forward", type: "script", script: "mail" }, "snooze", { id: "read", type: "script", script: "mail" }, "wont_do"]);
     assert.equal(results[0].card.finish, "archive");
     assert.equal(results[3].question, "Does this need Alex?");
     assert.deepEqual(Object.keys(results[3].options), ["card", "digest", "drop"]);

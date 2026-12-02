@@ -183,7 +183,7 @@ with a 10 s timeout.
 | `priority` | `urgent` \| `normal` (default) \| `low`. `low` turns a `wake` or `card` into `digest`. |
 | `owner` | `wake` only: `run_…` or `thr_…`; default: the config's `owner`. |
 | `text` | `digest` only: the digest line (≤ 300); default: the summary. |
-| `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run. Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
+| `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run. Or, instead of `primary`, `secondary`, `doneLabel` and `action`, the feed's `actions` list and `finish` (see "Script actions" below). Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
 | `question`, `options`, `fallback` | `ask` only: Jev (Studio Decisions) chooses one of `options` (keys from `drop`, `digest`, `wake`, and `card` when a `card` is given too) seeing only the event's `kind`, `from`, `summary` and `at`. With no answer within 20 s, or confidence under 0.6, `fallback` applies (default: the default result). |
 | `note` | Shown in the recent-events log (≤ 200). |
 | `resolves` | Any result: ids (≤ 20) of earlier events from the same source that this one clears. Their cards are resolved ("Cleared"); a card or wake of theirs still held or batched is not sent. For "one alert per outage": the recovery event resolves the outage's event. |
@@ -227,6 +227,36 @@ the source script.
 **Exit code:** 0 resolves the item (`ok` false in stdout fails it instead);
 anything else fails it, with stdout's `note` or the last stderr line as the
 reason the card shows.
+
+## Script actions
+
+A card in the feed's actions model lists its actions itself:
+`"actions": [{"id": "archive", "type": "script", "script": "mail"}, "snooze"]`.
+A `script` action runs `actions/<script>` of the source that published the
+card, at once and with no agent turn; the feed shows Working… meanwhile.
+
+- **Which folder:** only the card's publisher (Signals) and Signals' own key
+  for it pick the source. Nothing in the card's payload names a folder.
+- **Which file:** a plain name (`mail`, no paths). A link that resolves
+  outside the source's folder is refused; one inside it is fine.
+- **Arguments:** the action id. **stdin:** as above, plus `key` (the card's
+  key and the action id, stable across retries: use it to act once) and
+  `input` (what the action asked for first: `{"reason"}` for Won't do,
+  `{"forward": {"to", "note"}}` for Forward). Trust `event` over `item`:
+  `event` is Signals' stored copy, `item` is the card as the feed has it.
+- **stdout:** `{"ok": true, "note": "Archived", "outcome": "archived"}`.
+  `ok` closes the card with the outcome (lowercase, such as `sent`);
+  otherwise it stays open with the note.
+- **Limits:** one action per card at a time; 30 s, then it is stopped and
+  the card says it timed out.
+
+**Draft reply.** An agent action with the id `draft` on such a card wakes
+the source's owner with the card's event as data. The owner writes the
+reply and calls `signals_card_draft` with the card's key and the body
+(only the owner's thread may). Signals republishes the card with
+`payload.draft` and ends the action with the card open, for the user to
+edit and send. With no owner, or a wake that can't be delivered, the action
+fails with the reason.
 
 ## Limits
 

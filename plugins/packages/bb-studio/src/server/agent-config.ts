@@ -67,8 +67,8 @@ const BOT_OWN_TOOLS = [
 const CONVERSATION_TOOLS = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", CONTINUE_TOOL] as const;
 /** Only a runner's thread gets this (src/runners.ts). */
 const RUNNER_TOOLS = ["runner_report"] as const;
-/** The feed's publishing tools (src/feed/tools.ts): every kind of thread may publish. */
-const FEED_TOOLS = ["feed_publish", "feed_update", "feed_resolve"] as const;
+/** The feed's publishing tools (src/feed/tools.ts): every kind of thread may publish. A Signals source's owner adds drafts to its cards (src/server/signals-wiring.ts). */
+const FEED_TOOLS = ["feed_publish", "feed_update", "feed_resolve", "signals_card_draft"] as const;
 const KIND_TOOLS: Record<string, readonly string[]> = {
   page: PAGE_TOOLS,
   artifact: ARTIFACT_TOOLS,

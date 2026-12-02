@@ -62,9 +62,10 @@ export function forwardSuggestions(recent, sender) {
 const mailScript = (id) => ({ id, type: "script", script: "mail" });
 
 /**
- * The email card for a mail.new event: the message, Draft reply (it wakes Comms through Signals;
- * no draft yet), Archive, Forward and Mark read through actions/mail, Snooze and Won't reply from
- * the feed, Open in Fastmail from payload.mail.url. `contacts`: Forward's suggestions.
+ * The email card for a mail.new event: the message; Send reply, Archive, Forward and Mark read
+ * through actions/mail (with no draft yet, the feed shows Send reply as Draft reply, which wakes
+ * Comms through Signals to write one); Snooze and Won't reply from the feed; Open in Fastmail from
+ * payload.mail.url. `contacts`: Forward's suggestions.
  */
 export function emailCard(event, contacts = []) {
   const d = event.data ?? {};
@@ -83,7 +84,7 @@ export function emailCard(event, contacts = []) {
       mail: { emailId: d.emailId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(event.link ? { url: event.link } : {}) },
       ...(contacts.length ? { forwardTo: contacts } : {}),
     },
-    actions: ["draft", mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
+    actions: [mailScript("send"), mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
     finish: "archive",
   };
 }

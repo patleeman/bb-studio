@@ -85,9 +85,11 @@ publish an **email card** instead of waking Comms. The card acts on the message 
 - `forwardTo`: up to 20 suggestions for Forward's recipients: people you forwarded to recently, then
   the people you wrote to most recently (`state/correspondents.json`'s `recent`, from Sent), never
   the sender or you.
-- actions: **Draft reply** (it wakes Comms through Signals to write the draft; the card then offers
-  Send reply), **Archive**, **Forward** and **Mark read** (script actions: `actions/mail`, below),
-  **Snooze** and **Won't reply** (the feed's own). Archive is the finish (E, the phone's swipe).
+- actions: **Send reply**, **Archive**, **Forward** and **Mark read** (script actions:
+  `actions/mail`, below), **Snooze** and **Won't reply** (the feed's own). Archive is the finish
+  (E, the phone's swipe). With no draft yet, Send reply shows as **Draft reply**: Signals wakes
+  Comms (the source's owner) to write one, and Comms hands it back with `signals_card_draft`; the
+  card then shows the draft and Send reply.
 
 Without `mailCards`, mail that needs you wakes Comms, as before.
 
