@@ -209,7 +209,7 @@ describe("calendar poll source", () => {
     assert.deepEqual([results[byKind["cal.new"].id].result, results[byKind["cal.new"].id].owner, results[byKind["cal.new"].id].priority], ["wake", "run_home1", "urgent"]);
     const soon = results[byKind["cal.soon"].id];
     assert.equal(soon.result, "card");
-    assert.equal(soon.card.secondary[0].href, "https://meet.google.com/aaa-bbbb-ccc");
+    assert.equal(soon.card.primary.href, "https://meet.google.com/aaa-bbbb-ccc");
 
     // The next poll: nothing changed; the soon event repeats with the same id (Signals dedupes it).
     const r2 = await runPoll(calDir, { cursor });
@@ -258,22 +258,6 @@ describe("calendar poll source", () => {
     assert.equal(gone.code, 1);
     assert.match(gone.out.note, /no longer in the calendar/);
     cursor = (await runPoll(calDir, { cursor })).cursor;
-  });
-
-  test("Join on a 'starts soon' card opens the call link (through settings.openCommand)", async () => {
-    const opener = join(root, "opener");
-    writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(root, "opened.txt")}"\n`, { mode: 0o755 });
-    editJson(join(calDir, "settings.json"), (s) => (s.openCommand = [opener]));
-    const r = await runPoll(calDir, { cursor });
-    const soon = r.events.find((e) => e.kind === "cal.soon");
-    const joined = await runAction(calDir, "event", { action: "join", event: soon, item: {} });
-    assert.equal(joined.code, 0, joined.stderr);
-    assert.deepEqual(joined.out, { ok: true, note: "Opened the call on the Mac" });
-    assert.equal(readFileSync(join(root, "opened.txt"), "utf8"), "https://meet.google.com/aaa-bbbb-ccc");
-    const noLink = await runAction(calDir, "event", { action: "join", event: { ...soon, data: { ...soon.data, conference: "javascript:alert(1)" } }, item: {} });
-    assert.equal(noLink.code, 1);
-    assert.equal(noLink.out.note, "This event has no call link");
-    cursor = r.cursor;
   });
 
   test("a moved event is cal.changed; a deleted one is cal.cancelled", async () => {

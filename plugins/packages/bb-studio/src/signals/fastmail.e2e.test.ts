@@ -35,7 +35,7 @@ const editJson = (path: string, change: (value: Record<string, unknown>) => void
 const batchOf = (text: string) => JSON.parse(/```json signals-events\n([\s\S]*?)\n```/.exec(text)![1]!) as { id: string; kind: string; source: string }[];
 
 describe("Fastmail templates through Signals", () => {
-  it("mail wakes Comms, a stranger goes through Jev, 'starts soon' (Join) and invite (Accept) cards act, and stopping ends the push script", async () => {
+  it("mail wakes Comms, a stranger goes through Jev, the 'starts soon' card's primary is its call link, the invite card's Accept acts, and stopping ends the push script", async () => {
     const fake = mock = await createMock();
     const root = scratchRoot();
     execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
@@ -44,10 +44,7 @@ describe("Fastmail templates through Signals", () => {
     writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
     writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD=${fake.password}\n`, { mode: 0o600 });
     editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1 }));
-    // Join opens the call link with settings.openCommand: a recorder instead of the browser.
-    const opener = join(root, "opener");
-    writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(root, "opened.txt")}"\n`, { mode: 0o755 });
-    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card", openCommand: [opener] }));
+    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card" }));
     // No quiet hours in the test: they'd hold the normal-priority wakes.
     for (const dir of [mailDir, calDir]) editJson(join(dir, "source.json"), (s) => { delete s.quietHours; });
 
@@ -117,15 +114,15 @@ describe("Fastmail templates through Signals", () => {
     await until(() => sent.some((m) => m.threadId === "thr_run_home"), 5000, "Home woken");
     expect(sent.filter((m) => m.threadId === "thr_run_home").flatMap((m) => batchOf(m.text)).map((e) => e.kind)).toContain("cal.new");
 
-    // "Starts in 10 minutes": Join runs the action script, which opens the call (a recorder here).
+    // "Starts in 10 minutes": the primary is the call link itself. The app opens it on the device
+    // showing the card and marks the item done (feed.done); nothing goes to Signals.
     const soon = open().find((i) => i.kind === "event")!;
     expect(soon.title).toBe("Standup in 8 min");
-    expect(soon.primary).toMatchObject({ id: "join", label: "Join" });
-    expect(soon.secondary.map((a) => [a.id, a.href])).toEqual([["open-link", "https://meet.google.com/aaa-bbbb-ccc"]]);
-    await feed.act(soon.id, "join");
-    await until(() => feedStore.get(soon.id)?.state === "done", 8000, "soon card resolved");
-    expect(feedStore.get(soon.id)?.outcome).toMatchObject({ ok: true, note: "Opened the call on the Mac" });
-    expect(readFileSync(join(root, "opened.txt"), "utf8")).toBe("https://meet.google.com/aaa-bbbb-ccc");
+    expect(soon.primary).toEqual({ id: "join", label: "Join", href: "https://meet.google.com/aaa-bbbb-ccc" });
+    expect(soon.secondary).toEqual([]);
+    await expect(feed.act(soon.id, "join")).rejects.toThrow(/is a link/);
+    feed.done(soon.id);
+    expect(feedStore.get(soon.id)?.state).toBe("done");
 
     // The invite card: Accept answers through CalDAV.
     const invite = open().find((i) => i.kind === "invite")!;

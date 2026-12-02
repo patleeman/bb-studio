@@ -75,9 +75,9 @@ const eventPayload = (data, title) => ({
 const titleOf = (event) => String(event.summary).replace(/^(New|Changed|Cancelled|Invite): /, "").split(" — ")[0].slice(0, 300) || "Event";
 
 /**
- * The "starts in N minutes" card, for events with a call link. Join (the primary) opens the call on
- * the Mac through actions/event; Open link opens it on whatever device shows the card. The feed
- * draws Snooze itself.
+ * The "starts in N minutes" card, for events with an https call link. Its primary, Join, is the
+ * link itself: the app opens it on the device showing the card and marks the card done (the feed
+ * allows a link primary only here). No action script; the feed draws Snooze itself.
  */
 export function soonCard(event) {
   const d = event.data;
@@ -87,10 +87,8 @@ export function soonCard(event) {
     title: `${title} in ${d.minutes} min`.slice(0, 300),
     summary: event.summary,
     payload: eventPayload(d, title),
-    primary: { id: "join", label: "Join" },
-    secondary: [{ id: "open-link", label: "Open link", href: d.conference }],
+    primary: { id: "join", label: "Join", href: d.conference },
     expiresAt: Math.max(d.end, d.start + 60_000),
-    action: "event",
   };
 }
 

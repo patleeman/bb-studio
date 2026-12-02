@@ -234,7 +234,7 @@ test("decideCalendar: invites wake Comms, or become invite cards", () => {
   assert.equal(card.card.payload.response, "none");
 });
 
-test("decideCalendar: cal.soon with a call link becomes an urgent event card with Join", () => {
+test("decideCalendar: cal.soon with a call link becomes an urgent event card whose primary is the Join link", () => {
   const ev = { kind: "cal.soon", id: "soon:u:1", summary: "Standup starts in 10 minutes — Wed 2 Dec, 10:00–10:15",
     data: { start: NOW + 10 * MIN, end: NOW + 25 * MIN, minutes: 10, conference: "https://meet.google.com/abc", attendees: [{ name: "Sam", status: "accepted" }] } };
   const r = decideCalendar(ev, { settings, now: NOW });
@@ -242,9 +242,9 @@ test("decideCalendar: cal.soon with a call link becomes an urgent event card wit
   assert.equal(r.priority, "urgent");
   assert.equal(r.card.kind, "event");
   assert.equal(r.card.title, "Standup in 10 min");
-  assert.equal(r.card.action, "event");
-  assert.deepEqual(r.card.primary, { id: "join", label: "Join" });
-  assert.deepEqual(r.card.secondary, [{ id: "open-link", label: "Open link", href: "https://meet.google.com/abc" }]);
+  assert.equal(r.card.action, undefined);
+  assert.deepEqual(r.card.primary, { id: "join", label: "Join", href: "https://meet.google.com/abc" });
+  assert.equal(r.card.secondary, undefined);
   assert.equal(r.card.payload.title, "Standup");
   assert.equal(r.card.payload.location, "https://meet.google.com/abc");
   assert.equal(r.card.expiresAt, NOW + 25 * MIN);
