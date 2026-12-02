@@ -33,19 +33,12 @@ import { TalkStore } from "./server/store";
 import { deleteRecording, recordingProvider } from "./server/studio";
 import { generateTitle } from "./server/titles";
 import { Transcriber } from "./server/transcriber";
-import { Summaries, generateRecordingSummary } from "./server/meetings";
+import { Summaries, callContext, generateRecordingSummary } from "./server/meetings";
 import { cleanTranscript } from "./server/cleanup";
 import { talkModels } from "./server/models";
 import { NotesMaker, generateNotes, notesPagePath, type PagesClient } from "./server/notes";
 import { talkBackupHandlers } from "./server/backup";
 import { abortableWait } from "./server/abortable-wait";
-import { CallCaptures, DEFAULT_LOCAL_MODEL } from "./server/call-capture";
-import { echoSegments } from "./server/call-echo";
-import { CallFinisher, callContext } from "./server/call-finish";
-import { transcribeOnServer } from "./server/call-stt";
-import { TapHelper } from "./server/tap-helper";
-import { CALL_LIVE, type CallLive } from "./shared/format";
-import { callRetentionDays, callSttFor } from "./shared/contract";
 
 
 /** A capturing client heartbeats every 20s; after 2 minutes it is gone. */
@@ -68,7 +61,7 @@ export const RECORDINGS_USAGE = [
 ].join("\n");
 
 /** Talk's Studio settings (src/settings/schema.ts). */
-type TalkConfig = Pick<StudioSettingValues, "autoTitle" | "autoMeetingNotes" | "dictationAudioDays" | "callTranscription" | "callServerUrl" | "callServerModel" | "callLocalModel" | "callAudioRetention">;
+type TalkConfig = Pick<StudioSettingValues, "autoTitle" | "autoMeetingNotes" | "dictationAudioDays">;
 export type TalkSettingsHandle = { get(): Promise<TalkConfig>; onChange(listener: (next: TalkConfig) => void): void };
 
 export interface BuiltinRecordings {
@@ -169,6 +162,18 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
     changed,
   });
 
+  // Studio no longer records calls. A call still marked as capturing (it was
+  // being recorded when Studio stopped) finishes with what it has, and pieces
+  // that waited for the old helper's local transcription go to the queue.
+  store.releaseHeld();
+  for (const id of store.capturingCalls()) {
+    store.setStatus(id, "finishing");
+    changed(id);
+    maybeTitle(id);
+    maybeSummarize(id);
+    discardEmptyLater(id);
+  }
+
   // A crash between a segment's update and its settle leaves a recording
   // finishing with nothing left to transcribe; finish it now.
   for (const id of store.settleFinishing()) {
@@ -182,11 +187,7 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
   const transcriber = new Transcriber({
     store,
     files,
-    async transcribe(audio, hint, signal, segment) {
-      // A call set to the home server; a local (WhisperKit) piece retried by hand goes to the voice service.
-      if (store.call(segment.recordingId)?.stt === "home-server") {
-        return transcribeOnServer({ url: config.callServerUrl ?? "", model: config.callServerModel, audio, prompt: hint || undefined, signal });
-      }
+    async transcribe(audio, hint, signal) {
       const result = await bb.sdk.system.transcribeVoice({
         file: audio,
         ...(hint ? { prompt: hint } : {}),
@@ -195,82 +196,19 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       return result.text;
     },
     onSegment(id) {
-      dedupeEcho(id);
       changed(id);
       maybeTitle(id);
       discardEmptyLater(id);
       maybeSummarize(id);
-      callFinisher.maybeRun(id);
     },
     warn: (message) => bb.log.warn(message),
   });
   bb.background.service("talk-transcriber", { start: (signal) => transcriber.run(signal) });
 
-  // ── Calls ───────────────────────────────────────────────────────────────
-  // The mic heard the call through the speakers: hide "me" pieces that only repeat "them".
-  function dedupeEcho(id: string): void {
-    if (!store.call(id)?.mic) return;
-    const echoes = echoSegments(store.segments(id));
-    if (echoes.length && store.markEcho(id, echoes)) changed(id);
-  }
-  const callFinisher = new CallFinisher({
-    store,
-    title: (id) => maybeTitle(id),
-    summarize: (id) => meetingNotes(id),
-    makeNotes: (id) => notes.run(id),
-    clean: async (id, transcript, segmentId) =>
-      cleanTranscript(bb, { recordingId: id, transcript, segmentId, modelSelection: await models.get("cleanup") }, lifetime.signal),
-    changed,
-    warn: (message) => bb.log.warn(message),
-  });
-  const publishCall = (live: CallLive | null) => {
-    try {
-      bb.realtime.publish(CALL_LIVE, { live });
-    } catch {
-      // The bar asks again when it reconnects.
-    }
-  };
-  // Tests and staged captures replay two WAV files (them.wav, me.wav) instead of tapping.
-  const fakeDir = process.env.BB_STUDIO_TALK_TAP_FAKE;
-  const fakeSpeed = Number(process.env.BB_STUDIO_TALK_TAP_FAKE_SPEED) || undefined;
-  const calls = new CallCaptures({
-    store,
-    files,
-    helper: new TapHelper({
-      path: process.env.BB_STUDIO_TALK_TAP || undefined,
-      fake: fakeDir ? { them: join(fakeDir, "them.wav"), me: join(fakeDir, "me.wav"), speed: fakeSpeed } : null,
-      log: (message) => bb.log.info(message),
-    }),
-    incomingRoot: join(talkDirectory, "incoming"),
-    modelDir: join(talkDirectory, "whisperkit"),
-    settings: () => ({ stt: callSttFor(config.callTranscription), localModel: config.callLocalModel?.trim() || DEFAULT_LOCAL_MODEL }),
-    // Fake mode can ask the helper for "<n> ms of audio" finals, so no model is needed.
-    testStt: Boolean(fakeDir) && process.env.BB_STUDIO_TALK_TAP_STT === "test",
-    kv: bb.storage.kv,
-    changed,
-    publish: publishCall,
-    wake: () => transcriber.wake(),
-    onText: (id) => {
-      dedupeEcho(id);
-      maybeTitle(id);
-    },
-    onEnded: (id) => {
-      changed(id);
-      maybeTitle(id);
-      discardEmptyLater(id);
-      callFinisher.maybeRun(id);
-    },
-    log: (message) => bb.log.warn(message),
-  });
-  await calls.recover();
-
   // Dictations are a safety net: after a while their audio goes, their text stays.
   async function expireDictationAudio(): Promise<void> {
     const days = config.dictationAudioDays;
     const expired = typeof days === "number" && days > 0 ? store.audioExpired(Date.now() - days * DAY_MS) : [];
-    // Calls keep their audio 7 or 30 days, or forever; their transcript and notes stay.
-    const callDays = callRetentionDays(config.callAudioRetention);
-    if (callDays !== null) expired.push(...store.callAudioExpired(Date.now() - callDays * DAY_MS));
     for (const id of expired) {
       await files.removeRecording(id);
       store.markAudioRemoved(id);
@@ -420,14 +358,6 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
     "recordings.recording_delete": async ({ id }) => {
       return { deleted: await deleteRecording({ store, removeAudio: (recordingId) => files.removeRecording(recordingId), changed }, id) };
     },
-    "recordings.call_sources": () => calls.sources(),
-    "recordings.call_status": async () => ({ active: calls.live(), consented: await calls.consented() }),
-    "recordings.call_consent": async () => {
-      await calls.consent();
-      return { consented: true };
-    },
-    "recordings.call_start": (input) => calls.start(input),
-    "recordings.call_stop": ({ id }) => calls.stop(id),
   });
 
   function resolveMention(id: string): string {
@@ -664,7 +594,6 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
     backup: talkBackupHandlers({ db, files, changed }),
     cli,
     dispose: () => {
-      calls.dispose();
       lifetime.abort();
       changeBus.dispose();
     },

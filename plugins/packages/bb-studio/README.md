@@ -173,7 +173,7 @@ and reopening a view.
 **+** in the tab strip opens a new tab; **▾** right beside it (New item) opens
 Studio's New menu from any tab. It offers every kind Studio can make, with
 **Whiteboard** right after Page (a new page holding one tall whiteboard,
-since whiteboards live in pages), then Record a call and your templates, the
+since whiteboards live in pages), then your templates, the
 same list as the sidebar's **+** and the thread's Studio tab. New items go
 into the project BB has open, or, with none open, the one the list's Project
 filter picks. The new tab page keeps a New button only when the list is
@@ -219,7 +219,7 @@ in its secret files: OpenAI (hands-free voice), xAI, and the keys Smart Queue's
 model (Jev) runs on: OpenCode (billed to an OpenCode Go plan), TypeSafe, Vercel AI Gateway, OpenRouter and
 your own endpoint's. Every other setting is Studio's
 own, in grouped sections below them: **Voice** (dictation and hands-free:
-model, voice, backend model and monthly limit), **Recordings and calls**,
+model, voice, backend model and monthly limit), **Recordings**,
 **Agent replies** (the Next row, reactions and App cards), **Threads** (Smart Queue,
 resume after a restart and page history), **Windows** (the launcher's
 shortcut; only in a BB with plugin windows, see [Windows](#windows)), **Smart
@@ -234,7 +234,7 @@ scheduled items run in is on the Bot page, under **Controls → Attention**.
 ![Studio's settings page, light](assets/settings/settings-page-light.png)
 
 Captured from a staged BB upgraded from the previous Studio with changed
-settings (voice cedar, page history 40, Home server calls, custom quick
+settings (voice cedar, page history 40, custom quick
 replies), which the migration carried over. Bot → Controls → Attention:
 
 ![Bot Controls, Attention](assets/settings/bot-controls-dark.png)
@@ -2585,67 +2585,22 @@ The compact recording header at 390 pixels, with **Chat** and **Item actions**.
 | Summaries model | Studio Decisions | Model for automatic and on-demand summaries, and for notes pages. |
 | Hold-to-talk key | Right Option (Alt) | Key to hold for dictation: Right Option, Right Command, Right Control, or Off. |
 | Keep dictation audio (days) | 1 | Deletes a finished dictation's audio after this many days. 0 keeps it. |
-| Transcribe calls | This Mac | Where a recorded call becomes text: WhisperKit on this Mac, Home server, or BB voice service. |
-| Home server URL | empty | Shown for Home server: an OpenAI-compatible `/v1/audio/transcriptions` server, such as `http://homelab:8000`. |
-| Home server model | empty | Under Transcription models; the model name the server expects. Empty sends `whisper-1`. |
-| Model on this Mac | `openai_whisper-large-v3-v20240930_626MB` | Under Transcription models; the WhisperKit model, downloaded on first use. |
-| Keep call audio | 30 days | 7 days, 30 days or Forever. The transcript and notes stay until you delete the recording. |
 
-They are on Studio's settings page: **Settings → Studio**, under **Voice** (the microphone and hold-to-talk key) and **Recordings and calls**, whose **Models for titles, summaries and cleanup** disclosure has the three model choices. Audio is cut into pieces of about 25 seconds (a constant now; it was the Segment length setting). Each job can follow Studio Decisions
+They are on Studio's settings page: **Settings → Studio**, under **Voice** (the microphone and hold-to-talk key) and **Recordings**, whose **Models for titles, summaries and cleanup** disclosure has the three model choices. Audio is cut into pieces of about 25 seconds (a constant now; it was the Segment length setting). Each job can follow Studio Decisions
 or use **A specific model**, selected with BB's provider and model picker.
 Choices apply to the next request and persist across devices and restarts.
 Studio Decisions must be enabled to run either choice. Existing cleaned text,
 titles, and summaries stay as saved. Voice transcription is configured in
 **Settings → AI services**.
 
-### Recording a call
+### Saved calls
 
-Talk can record a Zoom, Meet or FaceTime call on macOS 14.2 or later. The
-call plays as normal. Open **Record a call** from Studio's **New** menu or the
-command palette (**Talk: Record a call**).
-
-- **The first time**, a notice explains that recording laws differ and that
-  others on the call may need to agree. It offers a note you can copy into the
-  call's chat. Talk doesn't enforce consent.
-- **The picker** lists apps playing audio first, plus **All system audio**,
-  and a toggle for your microphone. The app's sound is "Them" and your mic is
-  "Me". Talk remembers your last choice. The first capture shows macOS's own
-  prompt to let BB record other apps' audio.
-- **While it records**, a red **Recording call: <App> · mm:ss** bar with
-  **Stop** stays on top of every BB screen, with each side's level and the
-  model's download progress. The recording's page fills in as Me / Them turns
-  a few seconds after each person speaks.
-- **Echo:** without headphones, the mic hears the others. The helper cancels
-  most of it, and Talk hides any "Me" piece that repeats an overlapping "Them"
-  piece.
-- **When it ends** (Stop, or the app quits), Talk titles the call, summarizes
-  it, makes its notes page and cleans the transcript turn by turn. The
-  transcript keeps its "Me:" and "Them:" labels, so the notes say who said
-  what.
-- **Storage:** call audio stays in Talk's local store for **Keep call audio**
-  (30 days by default). The transcript and notes stay until you delete the
-  recording, which removes both. With local transcription the audio never
-  leaves the Mac. With the home server or BB's voice service, each piece is
-  sent there.
-
-Capture runs in `bin/bb-talk-tap`, a native helper Studio's server starts.
-It is built from `native/talk-tap` and uses a Core Audio
-process tap plus the voice-processing mic. Studio refuses to run it unless it
-matches `bin/bb-talk-tap.sha256`. If local transcription can't load its model,
-the pieces go to BB's voice service instead.
-
-![Live BB screenshot of a call being recorded: the red Recording call bar for zoom.us over the recording, with Me and Them turns](assets/recordings-call.png)
-
-A staged BB plays a short made-up product call through the stub helper
-(`src/talk/test/stub-tap.mjs`) in fake mode, with no tap, mic or prompt. The
-capture reads the notice, picks zoom.us in the picker, and starts recording.
-It then checks the five Me / Them turns, the hidden echo, and that the bar
-stays on the settings page.
-
-![Live BB screenshot of the Record a call picker with Google Chrome and zoom.us playing, FaceTime, All system audio and the microphone toggle](assets/recordings-call-picker.png)
-
-Recapture both with `BB_CAPTURE_ONLY=talk-call`. `scripts/staged-bb.mjs`
-gives every staged BB that stub as its helper.
+Studio no longer records calls. Calls recorded before stay in the library:
+their page shows the Me / Them turns, plays the audio, and makes notes and
+summaries as before, with the "Me:" and "Them:" labels. A call that was still
+being recorded when Studio dropped call capture finishes at the next start
+with what it has. Studio no longer deletes call audio on a schedule; delete a
+recording to remove it.
 
 ### Dictation fields for other plugins
 

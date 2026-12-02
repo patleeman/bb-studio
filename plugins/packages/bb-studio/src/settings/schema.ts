@@ -6,7 +6,7 @@
 // value migrates as is (migrate.ts).
 //
 // The frontend imports this file: keep it free of server and root SDK imports.
-import { CALL_RETENTION_OPTIONS, CALL_STT_OPTIONS, HOLD_KEY_OPTIONS } from "../kit/talk-contract";
+import { HOLD_KEY_OPTIONS } from "../kit/talk-contract";
 import { DEFAULT_REPLIES } from "../kit/pages-contract";
 import { DEFAULT_EMOJI_ITEMS } from "../reactions/emoji-items";
 import { jevProviderChoices, renamedJevProviders } from "../decisions/server/jev-providers";
@@ -30,7 +30,7 @@ export type SettingValue = boolean | number | string;
 
 export const SETTINGS_GROUPS: readonly { id: Exclude<SettingGroup, "attention">; title: string }[] = [
   { id: "voice", title: "Voice" },
-  { id: "recordings", title: "Recordings and calls" },
+  { id: "recordings", title: "Recordings" },
   { id: "replies", title: "Agent replies" },
   { id: "threads", title: "Threads" },
   { id: "windows", title: "Windows" },
@@ -47,15 +47,10 @@ export const STUDIO_SETTINGS = {
   voiceLiveBackendModel: { group: "voice", type: "select", label: "Backend model", description: "gpt-live-1 only. gpt-5.6-luna is the cheapest and fastest.", options: BACKEND_MODELS, default: DEFAULT_BACKEND_MODEL },
   voiceLiveMonthlyCapUsd: { group: "voice", type: "number", label: "Monthly limit (USD)", description: "Estimated from OpenAI’s usage reports.", default: DEFAULT_CAP_USD, min: 0, max: 10_000 },
 
-  // Recordings and calls
+  // Recordings
   autoTitle: { group: "recordings", type: "boolean", label: "Name recordings", default: true },
   autoMeetingNotes: { group: "recordings", type: "boolean", label: "Summarize recordings", default: false },
-  callTranscription: { group: "recordings", type: "select", label: "Transcribe calls", description: "This Mac keeps call audio here. A home server or the transcription service in Settings ▸ AI services receives each piece of audio.", options: CALL_STT_OPTIONS, optionLabels: { [CALL_STT_OPTIONS[0]]: "This Mac", [CALL_STT_OPTIONS[1]]: "Home server", [CALL_STT_OPTIONS[2]]: "AI services" }, default: CALL_STT_OPTIONS[0] },
-  callServerUrl: { group: "recordings", type: "string", label: "Home server URL", description: "A speech-to-text server with an OpenAI-compatible /v1/audio/transcriptions endpoint, such as http://homelab:8000.", default: "", maxLength: 500 },
-  callServerModel: { group: "recordings", type: "string", label: "Home server model", description: "Empty uses whisper-1.", default: "", maxLength: 200 },
-  callLocalModel: { group: "recordings", type: "string", label: "Model on this Mac", description: "The WhisperKit model.", default: "openai_whisper-large-v3-v20240930_626MB", maxLength: 200 },
   dictationAudioDays: { group: "recordings", type: "number", label: "Keep dictation audio (days)", description: "0 keeps it forever.", default: 1, min: 0, max: 3650, integer: true },
-  callAudioRetention: { group: "recordings", type: "select", label: "Keep call audio", options: CALL_RETENTION_OPTIONS, default: CALL_RETENTION_OPTIONS[1] },
 
   // Agent replies
   explore_next: { group: "replies", type: "boolean", label: "Next row", description: "Applies to sessions started after the change.", default: true },

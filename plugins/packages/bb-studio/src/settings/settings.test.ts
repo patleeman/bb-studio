@@ -58,7 +58,7 @@ describe("the settings schema", () => {
   });
 
   it("puts every setting in a section, in the planned order, with plain labels", () => {
-    expect(SETTINGS_GROUPS.map((group) => group.title)).toEqual(["Voice", "Recordings and calls", "Agent replies", "Threads", "Windows", "Smart Queue model", "Advanced"]);
+    expect(SETTINGS_GROUPS.map((group) => group.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Windows", "Smart Queue model", "Advanced"]);
     const groups = new Set([...SETTINGS_GROUPS.map((group) => group.id), "attention"]);
     for (const key of STUDIO_SETTING_KEYS) {
       expect(groups.has(STUDIO_SETTINGS[key].group)).toBe(true);
@@ -184,11 +184,11 @@ describe("the one-time migration", () => {
   }
 
   it("carries every changed value over under the same key, keeps defaults unset, and runs once", async () => {
-    const d = deps({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", voiceLiveMonthlyCapUsd: 35, voiceLiveVoice: "cedar", decisions_batchConfidence: 1, callTranscription: "Home server", callServerUrl: "http://homelab:8000", snapshotsPerPage: 50 });
+    const d = deps({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", voiceLiveMonthlyCapUsd: 35, voiceLiveVoice: "cedar", decisions_batchConfidence: 1, snapshotsPerPage: 50 });
     await d.store.load();
     const report = await migrateSettings(d);
-    expect(report?.copied.sort()).toEqual(["autoTitle", "callServerUrl", "callTranscription", "decisions_batchConfidence", "explore_replyItems", "dictationAudioDays", "voiceLiveMonthlyCapUsd", "voiceLiveVoice"].sort());
-    expect(d.store.current()).toMatchObject({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", voiceLiveMonthlyCapUsd: 35, decisions_batchConfidence: 1, callTranscription: "Home server", snapshotsPerPage: 50 });
+    expect(report?.copied.sort()).toEqual(["autoTitle", "decisions_batchConfidence", "explore_replyItems", "dictationAudioDays", "voiceLiveMonthlyCapUsd", "voiceLiveVoice"].sort());
+    expect(d.store.current()).toMatchObject({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", voiceLiveMonthlyCapUsd: 35, decisions_batchConfidence: 1, snapshotsPerPage: 50 });
     // snapshotsPerPage was at its default, so it follows the default.
     expect(d.store.explicit()).not.toHaveProperty("snapshotsPerPage");
     expect(d.kv.rows.get(SETTINGS_MIGRATED_KEY)).toMatchObject({ copied: report!.copied });
@@ -366,11 +366,11 @@ describe("bb studio settings", () => {
     const out = await settingsCli([], await storeWith({ autoTitle: false }));
     expect(out.exitCode).toBe(0);
     const text = out.stdout!;
-    for (const title of ["Voice", "Recordings and calls", "Agent replies", "Threads", "Smart Queue model", "Advanced", "Attention (Bot ▸ Controls)"]) expect(text).toContain(`${title}\n`);
+    for (const title of ["Voice", "Recordings", "Agent replies", "Threads", "Smart Queue model", "Advanced", "Attention (Bot ▸ Controls)"]) expect(text).toContain(`${title}\n`);
     expect(text).toMatch(/ {2}autoTitle +false\n/);
     expect(text).toMatch(/ {2}autoMeetingNotes +false {2}\(default\)\n/);
     expect(text).toContain("API keys: Settings ▸ Studio ▸ API keys, or their environment variables.");
-    expect(text.indexOf("Voice\n")).toBeLessThan(text.indexOf("Recordings and calls\n"));
+    expect(text.indexOf("Voice\n")).toBeLessThan(text.indexOf("Recordings\n"));
     for (const key of STUDIO_SETTING_KEYS) expect(text).toContain(`  ${key} `);
     const json = JSON.parse((await settingsCli(["list", "--json"], await storeWith())).stdout!) as { key: string; changed: boolean }[];
     expect(json.map((row) => row.key)).toEqual(STUDIO_SETTING_KEYS);
@@ -388,7 +388,6 @@ describe("bb studio settings", () => {
     const bad = await settingsCli(["set", "snapshotsPerPage", "5000"], store);
     expect(bad).toMatchObject({ exitCode: 1 });
     expect(bad.stderr).toBe("snapshotsPerPage goes from 0 to 1000.\n");
-    expect((await settingsCli(["set", "callAudioRetention", "1 day"], store)).stderr).toContain("one of: 7 days, 30 days, Forever");
     expect((await settingsCli(["get", "openaiApiKey"], store)).stderr).toContain("There's no Studio setting called openaiApiKey.");
     expect((await settingsCli(["frob"], store))).toMatchObject({ exitCode: 1 });
     expect(settingDefaults().dictationAudioDays).toBe(1);
@@ -405,18 +404,17 @@ describe("Studio's settings never print a secret", () => {
   async function seeded() {
     const store = new StudioSettingsStore(memoryKv());
     await store.load();
-    await store.set({ callServerUrl: SERVER, decisions_customJevEndpoint: JEV, decisions_customJevHeaders: HEADERS } as never);
+    await store.set({ decisions_customJevEndpoint: JEV, decisions_customJevHeaders: HEADERS } as never);
     return store;
   }
 
   it("redacts bbs studio settings list and get, in text and JSON, and after set and reset", async () => {
     const store = await seeded();
-    for (const argv of [["list"], ["list", "--json"], ["get", "callServerUrl"], ["get", "decisions_customJevEndpoint", "--json"], ["get", "decisions_customJevHeaders"]]) {
+    for (const argv of [["list"], ["list", "--json"], ["get", "decisions_customJevEndpoint", "--json"], ["get", "decisions_customJevHeaders"]]) {
       const result = await settingsCli(argv, store);
       expect(result.exitCode).toBe(0);
       clean(result.stdout ?? "");
     }
-    expect((await settingsCli(["get", "callServerUrl"], store)).stdout).toBe('"https://[redacted]@homelab.example:8000"\n');
     expect((await settingsCli(["get", "decisions_customJevHeaders"], store)).stdout).toBe('"source: bb; authorization: [redacted …WXYZ]"\n');
     clean((await settingsCli(["set", "decisions_customJevEndpoint", JEV.replace("42", "43")], store)).stdout ?? "");
     expect((store.current() as Record<string, unknown>).decisions_customJevEndpoint).toBe(JEV.replace("42", "43"));
@@ -438,13 +436,13 @@ describe("Studio's settings never print a secret", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "studio-settings-"));
     const host = createFakePluginHost({ pluginId: "studio", dataDir, sdk: { plugins: { reload: vi.fn(async () => ({})), list: async () => ({ plugins: [] }) } as never } });
     await registerSettings(host.bb, "studio");
-    const set = await host.harness.behavior.callRpc("settings.set", { values: { callServerUrl: SERVER, decisions_customJevHeaders: HEADERS } }) as { values: Record<string, unknown> };
+    const set = await host.harness.behavior.callRpc("settings.set", { values: { decisions_customJevEndpoint: SERVER, decisions_customJevHeaders: HEADERS } }) as { values: Record<string, unknown> };
     clean(JSON.stringify(set));
     const got = await host.harness.behavior.callRpc("settings.get", null) as { values: Record<string, unknown> };
     clean(JSON.stringify(got));
-    expect(got.values.callServerUrl).toBe("https://[redacted]@homelab.example:8000");
-    await host.harness.behavior.callRpc("settings.set", { values: { callServerUrl: got.values.callServerUrl, autoTitle: false } });
-    await expect(host.harness.behavior.callRpc("settings.set", { values: { callServerUrl: "https://[redacted]@other:8000" } })).rejects.toThrow(/holds a redacted secret/u);
+    expect(got.values.decisions_customJevEndpoint).toBe("https://[redacted]@homelab.example:8000");
+    await host.harness.behavior.callRpc("settings.set", { values: { decisions_customJevEndpoint: got.values.decisions_customJevEndpoint, autoTitle: false } });
+    await expect(host.harness.behavior.callRpc("settings.set", { values: { decisions_customJevEndpoint: "https://[redacted]@other:8000" } })).rejects.toThrow(/holds a redacted secret/u);
     await host.harness.lifecycle.dispose();
   });
 

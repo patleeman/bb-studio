@@ -1,14 +1,13 @@
 // The one list behind every Studio "New" menu: the new tab page, the
 // sidebar's +, the thread's Studio tab and the tab strip's. Each menu draws
 // these entries in its own style, so they offer the same things in the same
-// order: every kind Studio can make, then Record a call, then templates.
+// order: every kind Studio can make, then templates.
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { ProviderView } from "../contract";
 import { createStudioItem } from "../kit/app/create-item";
 import { errorMessage } from "../kit/format";
 import { openAppPath } from "../kit/app/nav";
-import { openCallPicker } from "../talk/ui/call-view";
 import { appliedKinds } from "./kinds-snapshot";
 import { parseQuery, resolveValue } from "../query";
 import { KIND_ORDER } from "./studio-sidebar-model";
@@ -19,7 +18,6 @@ export interface TemplateRef { pluginId: string; id: string; title: string }
 export type CreateEntry =
   | { type: "kind"; key: string; label: string; icon: string; pluginId: string; addOn: string; kind: ProviderKind }
   | { type: "whiteboard"; key: "excalidraw:whiteboard"; label: string; icon: string }
-  | { type: "call"; key: "talk:call"; label: string; icon: string }
   | { type: "template"; key: string; label: string; icon: string; template: TemplateRef };
 
 /** Every New menu's entries, from the providers that are ready and the kinds that are on. */
@@ -37,12 +35,8 @@ export function createEntries(providers: readonly ProviderView[], { off = new Se
     const at = kinds.findIndex((entry) => entry.type === "kind" && entry.kind.id === "page");
     kinds.splice(at + 1, 0, { type: "whiteboard", key: "excalidraw:whiteboard", label: board.label, icon: board.icon });
   }
-  // A call is a Talk recording: offered wherever recordings are.
-  const calls = !off.has("recording") && ready.some((provider) => provider.kinds.some((kind) => kind.id === "recording"))
-    ? [{ type: "call", key: "talk:call", label: "Record a call", icon: "studio/call" } as const]
-    : [];
   const fromTemplates = templates.map((template): CreateEntry => ({ type: "template", key: `template:${template.pluginId}:${template.id}`, label: `From template: ${template.title || "Untitled"}`, icon: "Copy", template }));
-  return [...kinds, ...calls, ...fromTemplates];
+  return [...kinds, ...fromTemplates];
 }
 
 /** Whether a menu draws a separator before entry `index`: between the kinds and the rest. */
@@ -92,7 +86,6 @@ export interface RunCreateOptions {
 
 /** Does what a picked entry says. Reports failures as toasts. */
 export async function runCreateEntry(entry: CreateEntry, { rpc, projectId, createKind, onCreated, open = (href) => openAppPath(href) }: RunCreateOptions): Promise<void> {
-  if (entry.type === "call") return openCallPicker();
   if (entry.type === "whiteboard") {
     try {
       const { page } = await rpc.call("drawings.newWhiteboardPage", { projectId }) as { page: { href: string } };
