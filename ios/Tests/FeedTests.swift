@@ -250,6 +250,18 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertFalse(FeedRecipient.valid("theo@example.com,ines@example.com"))
         XCTAssertFalse(FeedRecipient.valid("theo@example.com;"))
         XCTAssertFalse(FeedRecipient.valid("Theo <theo@example.com>"))
+        // 320 as the server counts: UTF-16 units, so an emoji takes two.
+        let fits = String(repeating: "a", count: 300) + "@example.com" + String(repeating: "b", count: 8)
+        XCTAssertEqual(fits.utf16.count, 320)
+        XCTAssertTrue(FeedRecipient.valid(fits))
+        let over = String(repeating: "a", count: 303) + "😀😀😀😀@example.com"
+        XCTAssertEqual(over.count, 319, "under 320 characters…")
+        XCTAssertFalse(FeedRecipient.valid(over), "…but 323 UTF-16 units")
+    }
+
+    func testForwardTakesAtMostTwentyRecipients() {
+        XCTAssertNil(FeedRecipient.countProblem(20))
+        XCTAssertEqual(FeedRecipient.countProblem(21), "Forward to at most 20 people.")
     }
 
     func testReplyGoesElsewhereOnlyWhenReplyToIsNotTheSender() {

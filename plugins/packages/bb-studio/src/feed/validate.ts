@@ -20,9 +20,15 @@ const SENDS = new Set(["send", "reply", "nudge", "respond"]);
 const DRAFT_KINDS = new Set(["email", "waiting", "github_pr"]);
 /** Outcomes that reach someone or something outside Studio, and can't be taken back. */
 const OUTWARD_OUTCOMES = new Set(["sent", "forwarded", "merged", "published", "posted", "paid", "deleted", "submitted", "deployed", "released"]);
-/** An action whose id starts with one of these verbs does the same. */
-const OUTWARD_VERBS = new Set([...SENDS, "forward", "merge", "publish", "post", "pay", "delete", "submit", "deploy", "release", "transfer"]);
-const firstWord = (id: string) => id.toLowerCase().split(/[^a-z0-9]+/)[0] ?? "";
+/** An action whose id starts with one of these verbs does the same (send_wire, sendinvoice, paynow). */
+const OUTWARD_VERBS = [...SENDS, "forward", "merge", "publish", "post", "pay", "delete", "submit", "deploy", "release", "transfer"];
+/** The kinds' own sends of the draft the card shows (email's Send reply, waiting's Send nudge, a PR's Reply). */
+const DRAFT_SENDS = new Set(["send", "nudge", "reply"]);
+/** Whether an action reaches outside Studio: by its id's leading verb, or its outcome (already_sent counts as sent). */
+const outward = (action: FeedItemAction) => {
+  const id = action.id.toLowerCase();
+  return OUTWARD_VERBS.some((verb) => id.startsWith(verb)) || OUTWARD_OUTCOMES.has((action.outcome ?? "").replace(/^already_/, ""));
+};
 
 export class FeedValidationError extends Error {
   constructor(readonly problems: string[]) {
@@ -94,8 +100,9 @@ function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
 /**
  * An outward action (it sends, forwards, merges, or the publisher marks it
  * irreversible) asks first: it needs a confirm. Forward confirms by itself,
- * naming its recipients, and a send on a card that shows its draft (Send
- * reply, Send nudge) has the draft as its confirmation.
+ * naming its recipients, and the kind's own send on a card that shows its
+ * draft (send, nudge, reply; outcome sent or none) has the draft as its
+ * confirmation.
  */
 function confirmProblems(spec: FeedPublishSpec, payload: Record<string, unknown>, actions: FeedItemAction[]): string[] {
   const irreversible = new Set((spec.actions ?? []).flatMap((entry) => (typeof entry === "object" && entry.irreversible ? [entry.id] : [])));
@@ -103,11 +110,9 @@ function confirmProblems(spec: FeedPublishSpec, payload: Record<string, unknown>
   const problems: string[] = [];
   for (const action of actions) {
     if (action.type === "snooze" || action.confirm || isStudioAction(action.id)) continue;
-    const verb = firstWord(action.id);
     if (irreversible.has(action.id)) { problems.push(`${action.id}: an irreversible action needs a confirm.`); continue; }
-    if (!OUTWARD_OUTCOMES.has(action.outcome ?? "") && !OUTWARD_VERBS.has(verb)) continue;
-    if (action.asks === "recipients") continue;
-    if (draftShown && (SENDS.has(verb) || action.outcome === "sent")) continue;
+    if (!outward(action) || action.asks === "recipients") continue;
+    if (draftShown && DRAFT_SENDS.has(action.id) && (!action.outcome || action.outcome === "sent")) continue;
     problems.push(`${action.id}: it reaches outside Studio, so it needs a confirm (only a send whose draft the card shows goes without one).`);
   }
   return problems;

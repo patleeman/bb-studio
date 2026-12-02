@@ -279,7 +279,7 @@ struct FeedForwardSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Next") { if checkTyped() { confirming = all } }
+                    Button("Next") { if checkTyped(), checkCount(all.count) { confirming = all } }
                         .disabled(all.isEmpty && trimmed.isEmpty).accessibilityIdentifier("feedForwardNext")
                 }
             }
@@ -299,8 +299,15 @@ struct FeedForwardSheet: View {
         return false
     }
 
+    /// Whether the server takes this many recipients; otherwise says so under the field.
+    private func checkCount(_ count: Int) -> Bool {
+        problem = FeedRecipient.countProblem(count)
+        return problem == nil
+    }
+
     private func add(_ recipient: FeedRecipient) {
-        guard FeedRecipient.valid(recipient.address), !chosen.contains(where: { $0.id == recipient.id }) else { return }
+        guard FeedRecipient.valid(recipient.address), !chosen.contains(where: { $0.id == recipient.id }),
+              checkCount(chosen.count + 1) else { return }
         chosen.append(recipient)
         typed = ""
     }

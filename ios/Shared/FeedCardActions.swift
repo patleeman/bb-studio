@@ -153,9 +153,18 @@ public struct FeedRecipient: Identifiable, Equatable, Hashable, Sendable {
         return .object(fields)
     }
 
-    /// A typed address the server takes (feedActionInput): one @, a dot after it, no spaces, and one address (no , or ;).
+    /// The most a Forward takes (feedActionInput's `to`, max 20).
+    public static let max = 20
+
+    /// Why a Forward can't take this many recipients, or nil.
+    public static func countProblem(_ count: Int) -> String? {
+        count > max ? "Forward to at most \(max) people." : nil
+    }
+
+    /// A typed address the server takes (feedActionInput): one @, a dot after it, no spaces, and one address (no , or ;),
+    /// at most 320 characters as the server counts them (UTF-16).
     public static func valid(_ text: String) -> Bool {
-        text.count <= 320 && text.range(of: #"^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$"#, options: .regularExpression) != nil
+        text.utf16.count <= 320 && text.range(of: #"^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$"#, options: .regularExpression) != nil
     }
 
     /// "Ines Varga and theo@example.com", for the confirm.

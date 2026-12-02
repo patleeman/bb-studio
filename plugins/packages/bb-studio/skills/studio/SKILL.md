@@ -297,10 +297,11 @@ also closes the item). `script` actions are for Signals' sources only.
 `key` claims one letter on the desktop keyboard; J, K, S, E and W are
 Studio's, and a letter already taken on the card is dropped (feed_publish
 says so). `confirm` asks first, naming you. An action that sends, forwards,
-merges, posts or pays (by its id or its `outcome`), or one you mark
-`irreversible: true`, needs a `confirm`; feed_publish refuses it otherwise.
-A send on a card that shows its draft (email, waiting, github_pr) needs none:
-the draft is its confirmation. Forward confirms by itself, naming the
+merges, posts or pays (an id that starts with such a verb, or such an
+`outcome`), or one you mark `irreversible: true`, needs a `confirm`;
+feed_publish refuses it otherwise. Only the kind's own `send`, `nudge` or
+`reply` on a card that shows its draft (email, waiting, github_pr) needs
+none: the draft is its confirmation. Forward confirms by itself, naming the
 recipients.
 
 Snooze and Won't do are on every card, in More unless you place them.

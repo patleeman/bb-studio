@@ -1203,6 +1203,15 @@ describe("actions", () => {
     expect(problems(mail({ actions: ["send", { id: "unsubscribe", label: "Unsubscribe", irreversible: true }] }))).toEqual([expect.stringMatching(/unsubscribe: an irreversible action needs a confirm/)]);
     expect(problems({ ...pr, primary: { id: "merge", label: "Merge" } })).toEqual([expect.stringMatching(/merge: it reaches outside Studio/)]);
     expect(problems({ ...EXAMPLES.event, key: "e", primary: { id: "send-prep", label: "Send prep" } })).toEqual([expect.stringMatching(/send-prep: it reaches outside Studio/)]);
+    // Only the kind's own send goes on its draft: not another id that sends, nor a send that pays.
+    expect(problems(mail({ actions: ["send", { id: "pay_invoice", label: "Pay invoice", outcome: "sent" }] }))).toEqual([expect.stringMatching(/pay_invoice: it reaches outside Studio/)]);
+    expect(problems(mail({ actions: ["send", { id: "send_wire", label: "Send wire", outcome: "paid" }] }))).toEqual([expect.stringMatching(/send_wire: it reaches outside Studio/)]);
+    expect(problems(mail({ actions: [{ id: "send", outcome: "paid" }, "archive"] }))).toEqual([expect.stringMatching(/send: it reaches outside Studio/)]);
+    // A verb with no separator after it, and an already_ outcome, count too.
+    for (const id of ["sendinvoice", "forwardall", "paynow"]) {
+      expect(problems(mail({ actions: ["send", { id, label: "Go" }] }))).toEqual([expect.stringMatching(new RegExp(`${id}: it reaches outside Studio`))]);
+    }
+    expect(problems(mail({ actions: ["send", { id: "wrap_up", label: "Wrap up", outcome: "already_sent" }] }))).toEqual([expect.stringMatching(/wrap_up: it reaches outside Studio/)]);
     // The defaults pass: Send reply's draft is its confirmation, Forward confirms naming its recipients, Merge has its confirm.
     expect(problems(mail())).toEqual([]);
     expect(problems({ ...pr, actions: undefined })).toEqual([]);
