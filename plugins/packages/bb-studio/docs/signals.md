@@ -84,7 +84,11 @@ doesn't run.
 | `SIGNALS_CURSOR` | the last saved cursor, or empty on the first run |
 | `SIGNALS_DIR` | the source folder (also the working directory) |
 
-**stdin:** closed (`/dev/null`).
+**stdin:** poll scripts: closed (`/dev/null`). Push scripts: a pipe Signals
+never writes; it closes when Signals stops, even when Studio is killed. **A
+push script must exit when its stdin ends** (in Node:
+`process.stdin.on("end", () => process.exit(0)); process.stdin.resume();`),
+or it outlives Studio.
 
 **stdout:** one JSON object per line. Each line is an event, a cursor or a
 status:

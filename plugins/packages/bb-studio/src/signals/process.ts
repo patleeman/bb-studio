@@ -25,11 +25,28 @@ export interface ScriptHandle {
   kill(): Promise<Exit>;
 }
 
-export function spawnScript(options: { path: string; args: string[]; cwd: string; env: Record<string, string>; timeoutMs?: number; stdin?: "ignore" | "pipe" }): ScriptHandle {
+/** Every script running now: Studio's exit kills their groups (they run detached, in their own groups). */
+const live = new Set<ChildProcess>();
+let exitHook = false;
+function killAllOnExit(): void {
+  if (exitHook) return;
+  exitHook = true;
+  process.once("exit", () => { for (const child of live) if (child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } } });
+}
+
+/**
+ * Starts a script. `stdin: "hold"` (push scripts) gives it a pipe Signals
+ * never writes or closes: the OS closes it when Studio's process ends, even
+ * when it is killed, so the script sees stdin end and can exit.
+ */
+export function spawnScript(options: { path: string; args: string[]; cwd: string; env: Record<string, string>; timeoutMs?: number; stdin?: "ignore" | "pipe" | "hold" }): ScriptHandle {
+  killAllOnExit();
   const child = spawn(options.path, options.args, {
     cwd: options.cwd, env: options.env, shell: false, detached: true, windowsHide: true,
-    stdio: [options.stdin ?? "ignore", "pipe", "pipe"],
+    stdio: [options.stdin === "hold" ? "pipe" : options.stdin ?? "ignore", "pipe", "pipe"],
   });
+  live.add(child);
+  child.stdin?.on("error", () => { /* the script closed its stdin */ });
   let timedOut = false;
   let exited = false;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -42,10 +59,11 @@ export function spawnScript(options: { path: string; args: string[]; cwd: string
     child.once("error", (error) => {
       spawnError = error.message;
       // A spawn failure (ENOENT, EACCES) emits no exit on some platforms.
-      if (child.pid === undefined) { exited = true; resolve({ code: null, signal: null, timedOut, error: spawnError }); }
+      if (child.pid === undefined) { exited = true; live.delete(child); resolve({ code: null, signal: null, timedOut, error: spawnError }); }
     });
     child.once("close", (code, signal) => {
       exited = true;
+      live.delete(child);
       if (graceTimer) clearTimeout(graceTimer);
       if (timer) clearTimeout(timer);
       resolve({ code, signal, timedOut, error: spawnError });

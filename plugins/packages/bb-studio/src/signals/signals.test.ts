@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { actionPath, readSource, readSources, scriptPath, setEnabled, sourceConfigSchema, writeCursor, readCursor } from "./config";
 import { LineSplitter, MAX_LINE, jevView, parseLine } from "./events";
-import { BoundedLog, runToEnd, scriptEnv } from "./process";
+import { BoundedLog, runToEnd, scriptEnv, spawnScript } from "./process";
 import { localDay, quietUntil } from "./quiet";
 import { ASK_CONCURRENCY, defaultRuling, rule, type RulesDeps } from "./rules";
 import { cardKey, wakeChunks, wakeMessage, WAKE_MAX_EVENTS } from "./service";
@@ -449,5 +449,19 @@ describe("review fixes", () => {
     expect(quietUntil(quiet, Date.UTC(2026, 10, 1, 3, 0))).toBe(Date.UTC(2026, 10, 1, 12, 0));
     // Spring forward (8 Mar 2026): 23:00 EST -> 07:00 EDT is 7 h later.
     expect(quietUntil(quiet, Date.UTC(2026, 2, 8, 4, 0))).toBe(Date.UTC(2026, 2, 8, 11, 0));
+  });
+});
+
+describe("push scripts outlive nothing", () => {
+  it("see stdin end when Signals' end of the pipe closes", async () => {
+    const root = scratchRoot();
+    script(join(root, "push"), `import { writeFileSync } from "node:fs"; process.stdin.on("end", () => { writeFileSync("ended", "1"); process.exit(0); }); process.stdin.resume(); setInterval(() => {}, 1000);`);
+    const handle = spawnScript({ path: join(root, "push"), args: [], cwd: root, env: scriptEnv({}), stdin: "hold" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // What the OS does when Studio's process ends.
+    handle.child.stdin!.destroy();
+    const exit = await handle.done;
+    expect(exit.code).toBe(0);
+    expect(readFileSync(join(root, "ended"), "utf8")).toBe("1");
   });
 });

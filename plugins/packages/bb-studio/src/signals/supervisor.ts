@@ -120,7 +120,7 @@ export class SourceSupervisor {
     const startedAt = this.deps.now();
     let handle: ScriptHandle;
     try {
-      handle = spawnScript({ path: script, args: this.config.command.slice(1), cwd: this.dir, env, ...(push ? {} : { timeoutMs: this.config.timeout * 1000 }) });
+      handle = spawnScript({ path: script, args: this.config.command.slice(1), cwd: this.dir, env, ...(push ? { stdin: "hold" as const } : { timeoutMs: this.config.timeout * 1000 }) });
     } catch (error) {
       this.afterExit({ code: null, signal: null, timedOut: false, error: (error as Error).message }, startedAt);
       return;
