@@ -23,7 +23,25 @@ source that stops running raises Signals' "silent" alert.
 
 A check can skip a run (this machine is offline, the host is busy with a backup): no events,
 and the cursor stays as it was, so nothing goes down or recovers. Bad settings or a missing
-credentials file exit 78; Signals stops the source and raises its "down" alert.
+credentials file or a failing credentials command exit 78; Signals stops the source and raises
+its "down" alert.
+
+### Credentials
+
+Where a check takes `credentialsFile` (a KEY=VALUE env file: `export`, quotes and comments
+allowed), it also takes `credentialsCommand`: a command whose stdout is that same KEY=VALUE text,
+for a machine with no plaintext env files (a secret store such as `secret env <name>`).
+
+- It is an argv list, `["/absolute/path/to/command", "arg", …]`. The first item must be an
+  absolute path. It runs without a shell, so `;`, `$()` and quotes in the arguments are passed
+  as they are.
+- It has 15 s to finish (then it is killed) and may print at most 64 KB. stderr is discarded.
+- A non-zero exit, a timeout, too much output or a bad list is a config error: the log says only
+  `the credentials command <basename> failed: exit <code>` (or `timed out`), never the output,
+  and the source exits 78.
+- When both are set, `credentialsCommand` wins and `credentialsFile` is not read.
+- Values are never logged. The shared code is `lib/credentials.mjs` (a copy of it is in the
+  Fastmail templates' `lib/`; a test keeps the two identical).
 
 ## Rules
 
@@ -61,7 +79,7 @@ When `offlineProbe` doesn't answer either, the run is skipped.
 ### `service-health`
 
 - `healthTargets` (`{name, url}`): `GET <url>/api/health` with `Authorization: Bearer <token>`
-  (the `tokenKey` from `credentialsFile`). No answer, non-JSON, `ok` false or any `problems`
+  (the `tokenKey` from `credentialsCommand` or `credentialsFile`). No answer, non-JSON, `ok` false or any `problems`
   (`{kind, message}`) are problems.
 - `statusChecks` (`{name, url, status}`): the URL must answer `status` (200).
 - `audit` (optional): `{name, ssh, host, dir, jobs: {<job>: <hours>}}`. Reads, over ssh,
@@ -71,7 +89,7 @@ When `offlineProbe` doesn't answer either, the run is skipped.
 
 ### `heartbeat`
 
-- `usage`: `{label, command, credentialsFile, envMap: {<variable>: <key in the file>},
+- `usage`: `{label, command, credentialsFile or credentialsCommand, envMap: {<variable>: <key in the file>},
   timeoutSeconds, fiveHourMinPercent}`. Runs a usage CLI that prints `5-hour: N% left` and
   `Weekly: …`. No `Weekly:` line is a problem ("usage check failed"); so is a 5-hour window under
   `fiveHourMinPercent`.
@@ -94,7 +112,7 @@ signals-templates/health/install --signals <Signals folder> --template <uptime|s
   --id <source id> --owner <run_…|thr_…> [--name <name>] [--settings <my-settings.json>] [--disabled]
 ```
 
-The settings file holds your hosts, URLs and credentials file paths, so they stay out of the
+The settings file holds your hosts, URLs and credentials file paths or commands, so they stay out of the
 repository; its `source` object goes over `source.json` (`interval`, `quietHours`, `timeout`).
 A later install replaces the scripts and `lib/` and keeps `source.json` and `settings.json`
 (`--reset-config` rewrites them). Then reload Signals (`signals.reload`).

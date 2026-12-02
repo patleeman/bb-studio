@@ -3,6 +3,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { readCredentials } from "./credentials.mjs";
+
+export { CredentialsError, credentialsWhere } from "./credentials.mjs";
 
 /** Exit code that stops a Signals push or poll script until its config changes (EX_CONFIG). */
 export const EX_CONFIG = 78;
@@ -35,6 +38,17 @@ export function readSecret(file, key) {
     return value || null;
   }
   return null;
+}
+
+/**
+ * The values of `keys` (null when missing or empty) from settings.credentialsCommand (run without a
+ * shell; lib/credentials.mjs) or settings.credentialsFile (read as readSecret does). The command wins
+ * when both are set. Throws a CredentialsError when the command fails; never logs the values.
+ */
+export function readSecrets(settings, keys) {
+  const fromFile = (file, wanted) => Object.fromEntries(wanted.map((k) => [k, readSecret(file, k)]));
+  const values = readCredentials(settings, keys, fromFile);
+  return Object.fromEntries(keys.map((k) => [k, values[k] ? values[k] : null]));
 }
 
 /** A small JSON file under <source>/state/, written atomically. */

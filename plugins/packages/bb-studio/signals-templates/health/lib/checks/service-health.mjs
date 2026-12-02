@@ -1,6 +1,6 @@
 // Service health: JSON health endpoints ({ok, problems: [{kind, message}]}), plain status URLs, and
 // the freshness of job audit logs read over ssh. Each finding is one problem line. Read-only.
-import { ConfigError, httpStatus, readEnvFile, run, sshHost } from "../health.mjs";
+import { ConfigError, hasCredentials, httpStatus, readSettingsCredentials, run, sshHost } from "../health.mjs";
 
 const SAFE_DIR = /^\/[A-Za-z0-9_./-]+$/;
 const SAFE_JOB = /^[A-Za-z0-9_.-]+$/;
@@ -49,7 +49,7 @@ export async function check(settings, { quick = false } = {}) {
   const statuses = settings.statusChecks ?? [];
   const audit = settings.audit ?? null;
   for (const t of [...targets, ...statuses]) if (typeof t?.name !== "string" || typeof t?.url !== "string" || !/^https?:\/\//.test(t.url)) throw new ConfigError("healthTargets and statusChecks: lists of {name, url}");
-  const token = settings.credentialsFile && settings.tokenKey ? readEnvFile(settings.credentialsFile, [settings.tokenKey])[settings.tokenKey] ?? "" : "";
+  const token = hasCredentials(settings) && settings.tokenKey ? readSettingsCredentials(settings, [settings.tokenKey])[settings.tokenKey] ?? "" : "";
   const auditCheck = async () => {
     if (!audit) return [];
     const jobs = audit.jobs ?? {};
