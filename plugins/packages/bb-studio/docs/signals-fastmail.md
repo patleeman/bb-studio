@@ -17,7 +17,9 @@ masked email), but not `urn:ietf:params:jmap:calendars`. Fastmail's developer
 page says calendars are "via CalDAV" for now. So:
 
 - **Mail** stays on JMAP push. The API token can be **read-only, with the Email
-  scope only**, because the source reads and never writes.
+  scope only**, because the source reads and never writes. The mail actions
+  (below) use a second token that may write; the read-only one is never used
+  for them.
 - **Calendar** is a CalDAV **poll** source. It uses the Fastmail username and an
   app password with CalDAV access. A calendar whose sync token hasn't moved
   costs one PROPFIND per run and nothing more.
@@ -134,6 +136,91 @@ What an answer changes:
   conflict fails with "the event kept changing". With no ETag, it doesn't
   write.
 
+## Mail actions
+
+`sources/fastmail-mail/actions/mail` acts on one message, with no agent, the
+moment the user taps: **send** (a drafted reply), **forward** (the message, to
+someone), **archive** (the thread) and **read** (mark the thread read).
+
+```sh
+echo '{"action":"archive","key":"mail:M1","email":{"emailId":"M1"}}' | actions/mail archive
+```
+
+**Input** (argv[2] is the action; stdin is one JSON object):
+
+| Field | For | Meaning |
+|---|---|---|
+| `key` | send, forward | A stable id for this one action (a feed card's key). The new message's Message-ID is made from it. |
+| `email.emailId` | all | The JMAP Email id (a `mail.new` event's `data.emailId`). |
+| `email.expectFrom` | send, forward | The sender the user saw. A message from someone else is refused and nothing is sent. |
+| `reply.body` | send | The reply text (the user's edited draft). Empty is refused. |
+| `reply.subject`, `reply.to`, `reply.cc` | send | Optional. `to` and `cc` are `[{name?, address}]` or `"a@x, b@y"`; the default is the message's Reply-To, else its From. The subject defaults to `Re: <subject>`. |
+| `forward.to` | forward | 1 to 20 people, as above. |
+| `forward.note` | forward | Optional text above the forwarded message. |
+
+A feed card's shape works too: `item.key`, `item.payload.mail.emailId`,
+`item.payload.from.address`, `item.payload.draft` and the edits
+`draft.body`, `draft.subject`, `forward.to`, `forward.note`
+(`lib/mail-actions.mjs`, `actionInput`). The plain fields win.
+
+**Output:** `{"ok": true|false, "note": "...", "outcome": "..."}` on stdout, exit
+0 on success and 1 on failure. The note is one line for the card: "Sent to
+sam@example.com", "Archived", "Already read", or why it failed. `outcome` is
+`sent`, `forwarded`, `archived` or `read`, or `already_` plus one of those when
+nothing had to change. A send that failed or wasn't confirmed is never
+`ok: true`.
+
+What each does:
+
+- **archive:** every message of the thread that is in the Inbox moves to the
+  Archive (`Email/set` mailboxIds patch). Nothing in the Inbox: "Already
+  archived", and nothing is written.
+- **read:** every unread message of the thread gets `$seen`. It stays in the
+  Inbox.
+- **send:** one `Email/set` create in Drafts plus an `EmailSubmission/set` with
+  `onSuccessUpdateEmail` that files it in Sent, in one request. It goes out from
+  the identity the message was addressed to (else the account's own), with
+  In-Reply-To and References, so it threads. The original gets `$answered`. If
+  the submission is refused, the draft is deleted again and the note gives
+  Fastmail's reason.
+- **forward:** inline, as Fastmail's own Forward does: the note, a "Forwarded
+  message" block (From, Date, Subject, To, Cc), then the message's text (an
+  HTML-only message as rough text). Its attachments go along by blob, without
+  being downloaded. The subject is `Fwd: <subject>`; the original gets
+  `$forwarded`.
+- **Snooze** is not here. Fastmail's public JMAP API has no snooze: the
+  session lists no snooze capability, and the JMAP snooze extension
+  (`urn:ietf:params:jmap:mail:snooze`) is an expired IETF draft. The feed's own
+  Snooze is the only one. `live-check mail-actions` reports it if Fastmail ever
+  adds the capability.
+
+**Never twice.** Archive and read look first and change only what still needs
+it, so a second tap does nothing. Send and forward stamp the new message with a
+Message-ID made from the key, the message and (for a forward) the recipients.
+Before sending, they look for it among the newest 200 messages in Sent and in
+Drafts. This is a folder lookup, not a search, because the search index can lag
+behind a send that just happened. Found and sent: "Already sent", and nothing
+goes out. Found as a draft (left by a run that died): the draft is deleted and
+the reply is sent fresh. A lock file in `state/` makes a second run for the same
+message wait for the first one (up to 8 s), then find the message sent. The
+same forward to someone else is a new forward.
+
+**Time limits.** Each request has 10 s and the whole action 25 s, under
+Signals' 30 s, so the card always gets a note. A send that ran out of time says
+the reply may have gone out, and that Try again checks Sent first.
+
+**Credentials.** The actions use their own token, from the mail source's
+`settings.json`: `actionsCredentialsCommand` (an argv, as `credentialsCommand`;
+it wins) or `actionsCredentialsFile` (default
+`~/.config/staff/fastmail-actions.env`), key `actionsTokenKey` (default
+`FASTMAIL_ACTIONS_TOKEN`). In Fastmail → Settings → Privacy & Security → API
+tokens, create a token with **Email** (not read-only) and **Email submission**.
+Archive and read need a writable account; send and forward also need
+submission. A missing, read-only or refused token fails the card with what to
+create, before anything is written. Check a new token with
+`node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail`.
+It is read-only and sends nothing.
+
 ## Events
 
 `mail.new` data: `emailId`, `threadId`, `messageId`, `inReplyTo`, `subject`,
@@ -180,6 +267,7 @@ All of it lives under the source folder's `state/`, which Signals doesn't
 touch. The folder is created 0700 and its files 0600. Personal data stays in the data folder:
 
 - `fastmail-mail/state/correspondents.json`: the addresses you've written to, and your own From addresses.
+- `fastmail-mail/state/*.lock`: held while a reply or forward is being sent (no content; gone when it ends, stale after 2 minutes).
 - `fastmail-calendar/state/calendar-index.json`: the last-seen version of each changed event, so the source can tell new from changed and say what a deleted event was. Ended one-off events are dropped after 7 days.
 
 The cursor (Signals' `cursor.json`) holds the JMAP Email state for mail, and
@@ -204,6 +292,7 @@ node --test test/*.test.mjs
 
 - `test/security.test.mjs`: the URL pinning (hostile hrefs and JMAP sessions never get a request with credentials), `setPartstat`'s scope (a VALARM's ATTENDEE, another attendee, a folded UID, a series with overrides and a new override), call-link validation, state file permissions and bad `dropSenders` patterns.
 - `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted).
+- `test/mail-actions.test.mjs`: the mail action script against the fake server, which takes writes the way Fastmail does (`Email/set` patches and creates, `EmailSubmission/set` with creation references and `onSuccessUpdateEmail`, `Identity/get`; `accountReadOnly` for the read-only token, `unknownMethod` without the submission capability). Archive and read act once; send and forward go out once across retries, a second run at the same time, a submission Fastmail took but answered too late, and a draft left behind; a refused submission leaves no draft and is never `ok`; a card whose sender doesn't match sends nothing; no, read-only or refused tokens write nothing; slow answers end in a note within the limit.
 - `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential or a failing `credentialsCommand`, credentials from a command, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series.
 - `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits.
 
@@ -215,6 +304,7 @@ These tests run with `node --test`, not with the package's vitest suite, which c
 
 ```sh
 node test/live-check.mjs mail --dir <signals>/sources/fastmail-mail          # read-only
+node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail  # read-only: the actions token
 node test/live-check.mjs calendar --dir <signals>/sources/fastmail-calendar  # read-only
 node test/live-check.mjs invite-roundtrip --calendar <name or number> --dir …  # writes, then deletes
 ```

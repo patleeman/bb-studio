@@ -47,14 +47,28 @@ export function validEmailProperty(prop) {
   return !allowed || allowed.includes(form);
 }
 
-export async function createMock({ token = "test-token", user = "user@example.test", password = "test-app-password", maxObjectsInGet = 4096 } = {}) {
+const KEYWORD = /^[!-~]{1,255}$/;
+const CREATE_PROPS = new Set(["mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "sender", "subject", "sentAt", "messageId", "inReplyTo", "references", "receivedAt", "bodyValues", "textBody", "htmlBody", "attachments", "bodyStructure", "headers"]);
+const SUBMISSION_CAP = "urn:ietf:params:jmap:submission";
+
+/**
+ * `token` is read-only (the mail source's: isReadOnly, no submission); `writeToken` may write and
+ * send (the actions token). Writes with the read-only one are accountReadOnly, as on Fastmail.
+ */
+export async function createMock({ token = "test-token", writeToken = "test-write-token", user = "user@example.test", password = "test-app-password", maxObjectsInGet = 4096 } = {}) {
   const accountId = "A1";
   const mailboxes = [
     { id: "mb-inbox", role: "inbox", name: "Inbox" },
     { id: "mb-sent", role: "sent", name: "Sent" },
     { id: "mb-drafts", role: "drafts", name: "Drafts" },
     { id: "mb-junk", role: "junk", name: "Junk" },
+    { id: "mb-archive", role: "archive", name: "Archive" },
+    { id: "mb-trash", role: "trash", name: "Trash" },
   ];
+  const identities = [{ id: "I1", name: "Test User", email: user, mayDelete: false }];
+  // What the server sent, and every write it took, for the tests to check.
+  const sent = [];
+  const writes = [];
   const emails = new Map();
   const emailLog = []; // [stateNumber, id]
   let emailState = 100;
@@ -67,13 +81,18 @@ export async function createMock({ token = "test-token", user = "user@example.te
   const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0, emailGets: [] };
   let failAuth = false;
   // Test hooks: a hostile session, hostile hrefs in sync replies, PUTs answered 412.
-  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0 };
+  // Mail hooks: refuse the next N submissions; hold API answers for delayMs (only requests with
+  // delayMethod in them, when it's set).
+  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null };
   let etagN = 1;
 
   const home = `/dav/calendars/user/${user}/`;
 
-  function bearerOk(req) {
-    return !failAuth && req.headers.authorization === `Bearer ${token}`;
+  function bearer(req) {
+    if (failAuth) return null;
+    if (req.headers.authorization === `Bearer ${token}`) return { write: false };
+    if (writeToken && req.headers.authorization === `Bearer ${writeToken}`) return { write: true };
+    return null;
   }
   function basicOk(req) {
     return !failAuth && req.headers.authorization === `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
@@ -83,7 +102,65 @@ export async function createMock({ token = "test-token", user = "user@example.te
     for (const res of clients) res.write(`event: state\ndata: ${data}\n\n`);
   }
 
-  function jmapMethod(name, args) {
+  function addStored(email) {
+    emails.set(email.id, email);
+    emailState++;
+    emailLog.push([emailState, email.id]);
+  }
+
+  /** Applies an Email/set patch ("mailboxIds/x": true|null, "keywords/$seen": true|null); a SetError or null. */
+  function patchEmail(email, patch) {
+    const next = { mailboxIds: { ...email.mailboxIds }, keywords: { ...email.keywords } };
+    for (const [path, value] of Object.entries(patch ?? {})) {
+      const m = /^(mailboxIds|keywords)\/(.+)$/.exec(path);
+      if (!m || (value !== true && value !== null)) return { type: "invalidProperties", properties: [path] };
+      if (m[1] === "mailboxIds" && !mailboxes.some((b) => b.id === m[2])) return { type: "invalidProperties", properties: [path], description: "no such mailbox" };
+      if (m[1] === "keywords" && !KEYWORD.test(m[2])) return { type: "invalidProperties", properties: [path] };
+      if (value) next[m[1]][m[2]] = true;
+      else delete next[m[1]][m[2]];
+    }
+    if (!Object.keys(next.mailboxIds).length) return { type: "invalidProperties", properties: ["mailboxIds"], description: "a message must be in a mailbox" };
+    email.mailboxIds = next.mailboxIds;
+    email.keywords = next.keywords;
+    return null;
+  }
+
+  /** Checks an Email/set create the way Fastmail does; returns [email] or [null, SetError]. */
+  function createEmail(spec) {
+    const bad = Object.keys(spec).filter((k) => !CREATE_PROPS.has(k));
+    if (bad.length) return [null, { type: "invalidProperties", properties: bad }];
+    const boxes = Object.keys(spec.mailboxIds ?? {});
+    if (!boxes.length || boxes.some((id) => !mailboxes.some((b) => b.id === id))) return [null, { type: "invalidProperties", properties: ["mailboxIds"] }];
+    if (!Array.isArray(spec.from) || !spec.from.every((p) => typeof p.email === "string")) return [null, { type: "invalidProperties", properties: ["from"] }];
+    for (const key of ["messageId", "inReplyTo", "references"]) {
+      if (spec[key] != null && (!Array.isArray(spec[key]) || spec[key].some((v) => typeof v !== "string" || /[<>\s]/.test(v)))) return [null, { type: "invalidProperties", properties: [key] }];
+    }
+    const known = new Set([...emails.values()].flatMap((e) => (e.attachments ?? []).map((a) => a.blobId)));
+    if (spec.attachments != null && (!Array.isArray(spec.attachments) || spec.attachments.some((a) => !known.has(a.blobId) || typeof a.type !== "string"))) {
+      return [null, { type: "invalidProperties", properties: ["attachments"], description: "unknown blob" }];
+    }
+    const parts = spec.textBody ?? [];
+    if (!parts.length || parts.some((p) => p.type !== "text/plain" || typeof spec.bodyValues?.[p.partId]?.value !== "string")) return [null, { type: "invalidProperties", properties: ["textBody"] }];
+    const id = `M${emailState + 1}`;
+    const parent = spec.inReplyTo?.length ? [...emails.values()].find((e) => e.messageId?.some((m) => spec.inReplyTo.includes(m))) : null;
+    const email = {
+      id, threadId: parent?.threadId ?? `T${id}`, mailboxIds: { ...spec.mailboxIds }, keywords: { ...(spec.keywords ?? {}) },
+      from: spec.from, sender: null, to: spec.to ?? [], cc: spec.cc ?? [], bcc: [], replyTo: null, subject: spec.subject ?? "",
+      preview: parts.map((p) => spec.bodyValues[p.partId].value).join("\n").slice(0, 256), receivedAt: new Date().toISOString(),
+      messageId: spec.messageId ?? [`${id}@server.example.test`], inReplyTo: spec.inReplyTo ?? null, references: spec.references ?? null,
+      hasAttachment: Boolean(spec.attachments?.length), attachments: spec.attachments ?? [], body: parts.map((p) => spec.bodyValues[p.partId].value).join("\n"),
+      "header:List-Id:asText": null, "header:List-Unsubscribe": null, "header:Auto-Submitted:asText": null,
+      "header:Precedence:asText": null, "header:X-Auto-Response-Suppress:asText": null,
+    };
+    addStored(email);
+    return [email, null];
+  }
+
+  function jmapMethod(name, args, ctx) {
+    const writes_ = new Set(["Email/set", "EmailSubmission/set"]);
+    if (writes_.has(name) && !ctx.write) return ["error", { type: "accountReadOnly" }];
+    if ((name.startsWith("EmailSubmission/") || name.startsWith("Identity/")) && (!ctx.write || !ctx.using.includes(SUBMISSION_CAP))) return ["error", { type: "unknownMethod" }];
+    if (args.accountId !== accountId) return ["error", { type: "accountNotFound" }];
     switch (name) {
       case "Mailbox/get":
         return { accountId, state: "m1", list: mailboxes, notFound: [] };
@@ -94,7 +171,15 @@ export async function createMock({ token = "test-token", user = "user@example.te
         const bad = props.findIndex((p) => typeof p !== "string" || !validEmailProperty(p));
         if (bad >= 0) return ["error", { type: "invalidArguments", arguments: [`properties[${bad}:${props[bad]}]`] }];
         stats.emailGets.push({ ids: args.ids.length, properties: [...props] });
-        const pick = (e) => Object.fromEntries([["id", e.id], ...props.map((p) => [p, e[p] ?? null])]);
+        // Bodies as Fastmail gives them: one text part; its value only with fetchTextBodyValues.
+        const value = (e, p) => {
+          if (p === "textBody") return [{ partId: "1", blobId: `B${e.id}-1`, type: e.bodyType ?? "text/plain" }];
+          if (p === "bodyValues") return args.fetchTextBodyValues ? { 1: { value: e.body ?? "", isEncodingProblem: false, isTruncated: false } } : {};
+          if (p === "attachments") return e.attachments ?? [];
+          if (p === "sentAt") return e.sentAt ?? e.receivedAt;
+          return e[p] ?? null;
+        };
+        const pick = (e) => Object.fromEntries([["id", e.id], ...props.map((p) => [p, value(e, p)])]);
         const list = args.ids.filter((id) => emails.has(id)).map((id) => pick(emails.get(id)));
         return { accountId, state: String(emailState), list, notFound: args.ids.filter((id) => !emails.has(id)) };
       }
@@ -107,8 +192,63 @@ export async function createMock({ token = "test-token", user = "user@example.te
         return { accountId, oldState: String(since), newState: String(newState), hasMoreChanges: page.length < all.length, created: page.map(([, id]) => id), updated: [], destroyed: [] };
       }
       case "Email/query": {
-        const ids = [...emails.values()].filter((e) => !args.filter?.inMailbox || e.mailboxIds[args.filter.inMailbox]).map((e) => e.id);
-        return { accountId, queryState: "q", ids: ids.slice(0, args.limit ?? 256), position: 0 };
+        const unknown = Object.keys(args.filter ?? {}).filter((k) => k !== "inMailbox");
+        if (unknown.length) return ["error", { type: "unsupportedFilter" }];
+        const desc = args.sort?.[0]?.property === "receivedAt" && args.sort[0].isAscending === false;
+        const found = [...emails.values()].filter((e) => !args.filter?.inMailbox || e.mailboxIds[args.filter.inMailbox]);
+        if (desc) found.sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt) || Number(b.id.slice(1)) - Number(a.id.slice(1)));
+        return { accountId, queryState: "q", ids: found.map((e) => e.id).slice(0, args.limit ?? 256), position: 0 };
+      }
+      case "Email/set": {
+        const out = { accountId, oldState: String(emailState), created: {}, updated: {}, destroyed: [], notCreated: {}, notUpdated: {}, notDestroyed: {} };
+        for (const [cid, spec] of Object.entries(args.create ?? {})) {
+          const [email, error] = createEmail(spec);
+          if (error) out.notCreated[cid] = error;
+          else {
+            ctx.created.set(cid, email.id);
+            out.created[cid] = { id: email.id, blobId: `B${email.id}`, threadId: email.threadId, size: 1000 };
+            writes.push({ method: name, create: email.id });
+          }
+        }
+        for (const [id, patch] of Object.entries(args.update ?? {})) {
+          const email = emails.get(id);
+          if (!email) { out.notUpdated[id] = { type: "notFound" }; continue; }
+          const error = patchEmail(email, patch);
+          if (error) out.notUpdated[id] = error;
+          else { out.updated[id] = null; writes.push({ method: name, update: id, patch }); }
+        }
+        for (const id of args.destroy ?? []) {
+          if (!emails.delete(id)) out.notDestroyed[id] = { type: "notFound" };
+          else { out.destroyed.push(id); writes.push({ method: name, destroy: id }); }
+        }
+        emailState++;
+        out.newState = String(emailState);
+        pushState();
+        return out;
+      }
+      case "Identity/get":
+        return { accountId, state: "i1", list: identities, notFound: [] };
+      case "EmailSubmission/set": {
+        const out = { accountId, oldState: "s0", newState: "s1", created: {}, notCreated: {} };
+        for (const [cid, spec] of Object.entries(args.create ?? {})) {
+          const emailId = typeof spec.emailId === "string" && spec.emailId.startsWith("#") ? ctx.created.get(spec.emailId.slice(1)) : spec.emailId;
+          const email = emailId && emails.get(emailId);
+          const identity = identities.find((i) => i.id === spec.identityId);
+          if (!email) { out.notCreated[cid] = { type: "invalidProperties", properties: ["emailId"] }; continue; }
+          if (!identity) { out.notCreated[cid] = { type: "invalidProperties", properties: ["identityId"] }; continue; }
+          if (!email.from?.some((p) => p.email.toLowerCase() === identity.email.toLowerCase())) { out.notCreated[cid] = { type: "forbiddenFrom" }; continue; }
+          if (!email.to?.length && !email.cc?.length) { out.notCreated[cid] = { type: "noRecipients" }; continue; }
+          if (hooks.failSubmissions > 0) { hooks.failSubmissions--; out.notCreated[cid] = { type: "forbiddenToSend", description: "test: sending refused" }; continue; }
+          const id = `S${sent.length + 1}`;
+          sent.push({ id, emailId: email.id, from: email.from[0].email, to: email.to.map((p) => p.email), cc: (email.cc ?? []).map((p) => p.email), subject: email.subject, body: email.body, messageId: email.messageId, inReplyTo: email.inReplyTo, references: email.references, attachments: (email.attachments ?? []).map((a) => a.blobId) });
+          out.created[cid] = { id, undoStatus: "final" };
+          const patch = args.onSuccessUpdateEmail?.[`#${cid}`];
+          if (patch) {
+            const error = patchEmail(email, patch);
+            if (error) return ["error", { type: "invalidArguments", arguments: ["onSuccessUpdateEmail"] }];
+          }
+        }
+        return out;
       }
       case "Thread/get": {
         if (!Array.isArray(args.ids) || args.ids.length > maxObjectsInGet) return ["error", { type: "requestTooLarge" }];
@@ -232,7 +372,8 @@ export async function createMock({ token = "test-token", user = "user@example.te
     req.on("end", () => {
       const url = new URL(req.url, "http://x");
       if (url.pathname.startsWith("/dav/")) return caldav(req, res, body);
-      if (!bearerOk(req)) return send(res, 401, "unauthorized");
+      const who = bearer(req);
+      if (!who) return send(res, 401, "unauthorized");
       if (url.pathname === "/jmap/session") {
         stats.sessions++;
         return send(res, 200, JSON.stringify({
@@ -242,20 +383,25 @@ export async function createMock({ token = "test-token", user = "user@example.te
           downloadUrl: `${base}/jmap/download/{accountId}/{blobId}/{name}?type={type}`,
           uploadUrl: `${base}/jmap/upload/{accountId}/`,
           primaryAccounts: { "urn:ietf:params:jmap:core": accountId, "urn:ietf:params:jmap:mail": accountId },
-          accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: true, accountCapabilities: {} } },
-          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {} },
+          accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: !who.write, accountCapabilities: { "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}) } } },
+          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}) },
           state: "s1",
           ...hooks.session,
         }), "application/json");
       }
       if (url.pathname === "/jmap/api/" && req.method === "POST") {
         stats.api++;
-        const { methodCalls } = JSON.parse(body);
+        const { using = [], methodCalls } = JSON.parse(body);
+        const ctx = { write: who.write, using, created: new Map() };
         const methodResponses = methodCalls.map(([name, args, tag]) => {
-          const result = jmapMethod(name, args);
+          const result = jmapMethod(name, args, ctx);
           return Array.isArray(result) ? [result[0], result[1], tag] : [name, result, tag];
         });
-        return send(res, 200, JSON.stringify({ methodResponses, sessionState: "s1" }), "application/json");
+        const answer = () => send(res, 200, JSON.stringify({ methodResponses, sessionState: "s1" }), "application/json");
+        // A slow Fastmail: the work is done, the answer comes late (a client may give up first).
+        if (hooks.delayMs && (!hooks.delayMethod || methodCalls.some(([name]) => name === hooks.delayMethod))) setTimeout(answer, hooks.delayMs).unref();
+        else answer();
+        return;
       }
       if (url.pathname === "/jmap/event/") {
         stats.eventSource++;
@@ -282,8 +428,14 @@ export async function createMock({ token = "test-token", user = "user@example.te
     sessionUrl: `${base}/jmap/session`,
     user,
     token,
+    writeToken,
     password,
     puts,
+    sent,
+    writes,
+    /** One stored email (for checks: its mailboxes and keywords). */
+    email: (id) => emails.get(id) ?? null,
+    emailsIn: (mailboxId) => [...emails.values()].filter((e) => e.mailboxIds[mailboxId]),
     stats,
     hooks,
     calendars,
@@ -296,11 +448,10 @@ export async function createMock({ token = "test-token", user = "user@example.te
         receivedAt: new Date().toISOString(), messageId: [`${id}@example.test`], inReplyTo: null, references: null, hasAttachment: false,
         "header:List-Id:asText": null, "header:List-Unsubscribe": null, "header:Auto-Submitted:asText": null,
         "header:Precedence:asText": null, "header:X-Auto-Response-Suppress:asText": null, bcc: [],
+        body: "Hi there", attachments: [],
         ...partial,
       };
-      emails.set(id, email);
-      emailState++;
-      emailLog.push([emailState, id]);
+      addStored(email);
       pushState();
       return email;
     },

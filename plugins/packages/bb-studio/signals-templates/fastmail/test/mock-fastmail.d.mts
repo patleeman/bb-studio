@@ -4,10 +4,15 @@ export interface MockFastmail {
   sessionUrl: string;
   user: string;
   token: string;
+  writeToken: string;
   password: string;
   puts: { path: string; data: string }[];
   stats: Record<string, number>;
-  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number };
+  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number; failSubmissions: number; delayMs: number; delayMethod: string | null };
+  sent: { id: string; emailId: string; from: string; to: string[]; cc: string[]; subject: string; body: string; messageId: string[]; inReplyTo: string[] | null; references: string[] | null; attachments: string[] }[];
+  writes: Record<string, unknown>[];
+  email(id: string): Record<string, unknown> | null;
+  emailsIn(mailboxId: string): Record<string, unknown>[];
   addEmail(partial: Record<string, unknown>): Record<string, unknown>;
   setEvent(calId: "personal" | "work", file: string, data: string): void;
   deleteEvent(calId: "personal" | "work", file: string): void;
@@ -18,7 +23,7 @@ export interface MockFastmail {
 
 export function createEvil(): Promise<{ base: string; hits: { method: string; url: string; auth: boolean }[]; close(): Promise<void> }>;
 
-export function createMock(options?: { token?: string; user?: string; password?: string; maxObjectsInGet?: number }): Promise<MockFastmail>;
+export function createMock(options?: { token?: string; writeToken?: string; user?: string; password?: string; maxObjectsInGet?: number }): Promise<MockFastmail>;
 
 export function ics(options: {
   uid: string; summary?: string; start: number; end: number;

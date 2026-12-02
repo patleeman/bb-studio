@@ -8,5 +8,8 @@
   "myAddresses": [],
   "knownAddresses": [],
   "knownDomains": [],
-  "dropSenders": []
+  "dropSenders": [],
+  "actionsCredentialsFile": "~/.config/staff/fastmail-actions.env",
+  "actionsCredentialsCommand": null,
+  "actionsTokenKey": "FASTMAIL_ACTIONS_TOKEN"
 }
