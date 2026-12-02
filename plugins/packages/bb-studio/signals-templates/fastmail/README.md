@@ -1,0 +1,13 @@
+# Fastmail sources for Signals
+
+Templates for two Signals sources: `fastmail-mail` (JMAP push) and
+`fastmail-calendar` (CalDAV poll, plus the invite helper). Install with
+`./install --signals <Signals data folder> --comms <run_…> --home <run_…>`.
+
+The docs, install steps and the test checklist are in
+[docs/signals-fastmail.md](../../docs/signals-fastmail.md). Run the tests with
+`node --test test/*.test.mjs`.
+
+- `mail/`, `calendar/`: each source's config, scripts and actions (the installer adds `lib/`)
+- `lib/`: the shared code (JMAP, CalDAV, iCalendar, rules)
+- `test/`: unit and end-to-end tests, the fake Fastmail server and the live check
