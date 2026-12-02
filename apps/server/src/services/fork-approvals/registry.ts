@@ -259,6 +259,23 @@ export class ApprovalRegistry {
     return { pairingId, secret, approvalId: approval.id };
   }
 
+  /**
+   * An approver session for a browser that proved a person is there another
+   * way (fork-headless: a passkey). Returns the cookie value.
+   */
+  issueSession(ttlMs: number = SESSION_TTL_MS): string {
+    this.sweep();
+    const token = randomBytes(32).toString("base64url");
+    this.sessions.set(hashToken(token), this.now() + ttlMs);
+    return token;
+  }
+
+  endSession(token: string | null): void {
+    if (token !== null && token.length > 0) {
+      this.sessions.delete(hashToken(token));
+    }
+  }
+
   claimPairing(pairingId: string, secret: string): string | null {
     this.sweep();
     const pairing = this.pairings.get(pairingId);
