@@ -6,7 +6,10 @@
 //     reply?: {body, subject?, to?, cc?}, forward?: {to, note?}} (or a feed card: lib/mail-actions.mjs actionInput).
 //   stdout: {ok, note, outcome}; outcome is sent, forwarded, archived or read, or already_<that>.
 //   Exit 0 when it worked (the card resolves); 1 with the reason in note (it stays open).
+//   lookup: Forward's recipients as the user types. stdin {lookup: {kind: "recipients", query}};
+//     stdout {ok, available, people: [{name?, address}] (at most 20), note}. Reads contacts only.
 // Credentials: a token that may write (settings.actionsTokenKey), never the mail source's read-only one.
+import { searchContacts } from "../lib/contacts.mjs";
 import { ACTIONS_DEFAULTS, ActionError, MAIL_ACTIONS, actionInput, archiveThread, forwardMessage, isTimeout, markThreadRead, openActions, sendReply, timeoutNote } from "../lib/mail-actions.mjs";
 import { loadSettings, log, readStdinJson } from "../lib/util.mjs";
 
@@ -27,6 +30,7 @@ try {
   reply(false, "The action got no input.");
 }
 const action = raw.action ?? process.argv[2];
+if (action === "lookup") await lookup(raw.lookup);
 if (!MAIL_ACTIONS.includes(action)) reply(false, `Unknown mail action ${String(action).slice(0, 40)}.`);
 const input = actionInput(raw);
 
@@ -49,4 +53,29 @@ try {
   if (isTimeout(err)) reply(false, timeoutNote(action));
   log(`${action} failed: ${err.message}`);
   reply(false, `${SENDS.has(action) ? "Not sent" : "It didn't work"}: ${String(err.message).slice(0, 300)}`);
+}
+
+/**
+ * Forward's recipients from the Fastmail contacts: names and addresses only, nothing logged but the
+ * count. Under Signals' lookup limit: 6 s a request, 8 s in all.
+ */
+async function lookup(asked) {
+  const answer = (ok, fields) => {
+    process.stdout.write(JSON.stringify({ ok, available: true, people: [], note: null, ...fields }));
+    process.exit(ok ? 0 : 1);
+  };
+  if (asked?.kind !== "recipients") answer(false, { note: "The lookup names no kind Fastmail knows." });
+  const limit = setTimeout(() => answer(false, { note: "Fastmail didn't answer in time." }), 8_000);
+  limit.unref();
+  try {
+    const jmap = await openActions(loadSettings(ACTIONS_DEFAULTS), { needsSubmission: false, timeoutMs: 6_000 });
+    const found = await searchContacts(jmap, asked.query);
+    log(`lookup: ${found.available ? `${found.people.length} found` : "no contacts for this token"}`);
+    answer(true, found);
+  } catch (err) {
+    if (err instanceof ActionError) answer(false, { note: err.message });
+    if (isTimeout(err)) answer(false, { note: "Fastmail didn't answer in time." });
+    log(`lookup failed: ${err.message}`);
+    answer(false, { note: `Couldn't look up contacts: ${String(err.message).slice(0, 200)}` });
+  }
 }

@@ -7,15 +7,15 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type Database from "better-sqlite3";
-import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem } from "../feed/contract";
+import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedHandledSpec, type FeedItem } from "../feed/contract";
 import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
 import type { SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
-import { localDay, quietUntil } from "./quiet";
+import { quietUntil } from "./quiet";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type RulesDeps, type Ruling } from "./rules";
 import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type Timing } from "./supervisor";
-import { idempotencyKey, readAnswer, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
-import { rowEvent, SignalsStore, type DigestEntry, type EventRow } from "./store";
+import { idempotencyKey, LOOKUP_TIMEOUT_MS, LOOKUPS_PER_CARD, readAnswer, readLookup, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
+import { rowEvent, SignalsStore, type EventRow } from "./store";
 
 export const SIGNALS_PUBLISHER = { id: "signals", title: "Signals" } as const;
 export const SIGNALS_CALLBACK = "signals.feed.callback";
@@ -23,7 +23,6 @@ export const WAKE_MARKER = "[bb signals]";
 export const WAKE_BATCH_MS = 30_000;
 export const ACTION_TIMEOUT_MS = 30_000;
 export const ACTION_MAX_STDOUT = 64 * 1024;
-const DIGEST_MAX = 50;
 const CLEARED_NOTE = "Cleared before it went out";
 const flightKey = (source: string, id: string) => `${source}\u0000${id}`;
 const HEALTH_MS = 60_000;
@@ -34,7 +33,11 @@ const WAKE_ATTEMPTS = 3;
 export type PublishStatus = "created" | "updated" | "reopened" | "capped" | "closed";
 export interface SignalsFeed {
   /** `capGroup`: a key prefix the feed's per-publisher cap counts within (one source's cards); null: outside the cap (the digest, alerts). */
-  publish(spec: Record<string, unknown>, botId: string | null, capGroup: string | null): Promise<{ status: PublishStatus; item?: FeedItem }>;
+  publish(spec: Record<string, unknown>, botId: string | null, capGroup: string | null, owner?: string | null): Promise<{ status: PublishStatus; item?: FeedItem }>;
+  /** Adds Handled for you rows (what a source's rules handled: the old digest). */
+  handled(entries: FeedHandledSpec[], botId: string): Promise<void>;
+  /** Declares each source's filters (its source.json `filters`), bound to its cards' keys; answers the problems. */
+  filters(parts: { scope: string; keyPrefix: string; filters: unknown }[]): string[];
   /** `keepOpen` with ok: the action is done and the card stays (a draft added to it). */
   resolve(key: string, ok: boolean, note: string | null, botId: string | null, keepOpen?: boolean): void;
   /** Signals' item with this key in the feed, as it is now (its working action, the user's edits); null when there is none. */
@@ -165,10 +168,11 @@ export class SignalsService {
   private readonly inFlight = new Map<string, { cleared: boolean }>();
   /** Cards with a script action running now: one at a time per card. */
   private readonly acting = new Set<string>();
+  /** Recipients lookups running, by item id, oldest first; each can be told to give way. */
+  private readonly looking = new Map<string, { supersede(): void }[]>();
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
-  private readonly digestChains = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: SignalsDeps) {
     this.store = new SignalsStore(deps.db);
@@ -205,6 +209,8 @@ export class SignalsService {
       }
     }
     this.entries = next;
+    const problems = this.deps.feed.filters([...next.values()].flatMap((entry) => entry.config?.filters?.length ? [{ scope: entry.id, keyPrefix: cardGroup(entry.id), filters: entry.config.filters }] : []));
+    for (const problem of problems) this.deps.warn(`signals: filters of ${problem}`);
     for (const entry of next.values()) {
       if (!entry.config || entry.error || !entry.config.enabled || this.supervisors.has(entry.id)) continue;
       // Events logged but not ruled when Studio stopped are ruled first.
@@ -483,33 +489,19 @@ export class SignalsService {
     this.store.finish(row.source, row.event_id, "done", CLEARED_NOTE, this.now(), ["queued"]);
   }
 
-  // The digest ------------------------------------------------------------------
+  // Handled for you ---------------------------------------------------------------
 
-  /** Adds a line to the Bot's digest card for today, one at a time per Bot; returns why it failed, or null. */
-  private addToDigest(entry: SourceEntry, event: SignalEvent, text: string, botId: string | null): Promise<string | null> {
-    if (!botId) return Promise.resolve("No Bot");
-    const run = (this.digestChains.get(botId) ?? Promise.resolve()).then(() => this.addToDigestNow(entry, event, text, botId));
-    const settled = run.then(() => {}, () => {});
-    this.digestChains.set(botId, settled);
-    void settled.then(() => { if (this.digestChains.get(botId) === settled) this.digestChains.delete(botId); });
-    return run;
-  }
-
-  private async addToDigestNow(entry: SourceEntry, event: SignalEvent, text: string, botId: string): Promise<string | null> {
-    const now = this.now();
-    const day = localDay(now);
-    const saved = this.store.digest(botId, day) ?? { n: 0, entries: [] };
-    const line: DigestEntry = { id: createHash("sha256").update(`${entry.id}\u0000${event.id}`).digest("hex").slice(0, 24), text: short(`${entry.config?.name ?? entry.id}: ${text}`, 1000), at: event.at };
-    let { n } = saved;
-    let entries = [line, ...saved.entries.filter((existing) => existing.id !== line.id)].slice(0, DIGEST_MAX);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await this.deps.feed.publish(digestSpec(day, n, entries), botId, null).catch((error: Error) => ({ status: "error" as const, error }));
-      if (result.status === "closed") { n += 1; entries = [line]; continue; }
-      if (result.status === "error") return `Digest: ${result.error.message}`.slice(0, 300);
-      this.store.saveDigest(botId, day, n, entries, now);
+  /** A digest ruling: one Handled for you row (the source's name and the rule's words); returns why it failed, or null. */
+  private async addToDigest(entry: SourceEntry, event: SignalEvent, text: string, botId: string | null): Promise<string | null> {
+    if (!botId) return "No Bot";
+    const name = entry.config?.name ?? entry.id;
+    const id = createHash("sha256").update(`${entry.id}\u0000${event.id}`).digest("hex").slice(0, 24);
+    try {
+      await this.deps.feed.handled([{ id, text: short(oneLine(text), 300), who: short(oneLine(name), 80), at: event.at }], botId);
       return null;
+    } catch (error) {
+      return `Handled: ${(error as Error)?.message ?? error}`.slice(0, 300);
     }
-    return "Digest: closed";
   }
 
   // Cards -------------------------------------------------------------------------
@@ -522,7 +514,7 @@ export class SignalsService {
     const claim = { cleared: false };
     this.inFlight.set(flight, claim);
     try {
-      const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id));
+      const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id), entry.config?.owner ?? null);
       const note = result.status === "capped" ? `The feed has ${FEED_PUBLISHER_CAP} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
       if (claim.cleared) {
         if (!note) try { this.deps.feed.resolve(key, true, "Cleared", botId); } catch { /* the item is gone */ }
@@ -548,7 +540,8 @@ export class SignalsService {
   async callback(input: FeedCallbackInput, botId: string | null): Promise<void> {
     if (["closed", "reopened", "feedback", "turned-off"].includes(input.actionId)) return;
     const resolve = (ok: boolean, note: string | null) => this.deps.feed.resolve(input.key, ok, note, botId);
-    if (input.key.startsWith("signals:digest:")) { resolve(true, null); return; }
+    // An older digest: Keep all closes it; its entries can't be undone (nothing it did is reversible), so Undo leaves it open.
+    if (input.key.startsWith("signals:digest:")) { if (input.actionId === "undo") resolve(false, "Signals can't undo this."); else resolve(true, null); return; }
     if (input.key.startsWith("signals:alert:")) {
       const source = input.key.split(":")[2]!;
       await this.restart(source);
@@ -634,15 +627,9 @@ export class SignalsService {
   async runScriptAction(call: FeedScriptCall): Promise<FeedScriptResult> {
     const refuse = (note: string): FeedScriptResult => ({ ok: false, note, outcome: null });
     const { item } = call;
-    if (item.publisher.type !== "plugin" || item.publisher.id !== SIGNALS_PUBLISHER_ID) return refuse("Only a Signals source's cards run its scripts.");
-    if (!SCRIPT_NAME.test(call.script)) return refuse(`${String(call.script).slice(0, 64)}: not a script name.`);
-    const match = this.cardEvent(item.key);
-    if (!match || match.row.result !== "card") return refuse("Signals no longer has the source of this card.");
-    const { entry, row } = match;
-    if (entry.error) return refuse(`${entry.id}: ${entry.error}`);
-    if (!entry.config?.enabled) return refuse(`${entry.config?.name ?? entry.id} is turned off in Signals.`);
-    const path = actionPath(entry.dir, call.script);
-    if (typeof path !== "string") return refuse(path.error);
+    const found = this.cardScript(item, call.script);
+    if ("refused" in found) return refuse(found.refused);
+    const { entry, row, path } = found;
     if (this.acting.has(item.id)) return refuse("An action is already running on this card.");
     this.acting.add(item.id);
     const log = this.supervisors.get(entry.id)?.log;
@@ -664,6 +651,66 @@ export class SignalsService {
     } finally {
       this.acting.delete(item.id);
     }
+  }
+
+  /**
+   * A recipients lookup for a card's script action that asks for them
+   * (Forward's contacts, as the user types): the same actions/<script>, run
+   * with "lookup" and {lookup: {kind: "recipients", query}} on stdin, which
+   * only reads. Not one-at-a-time with the card's action (a lookup never
+   * changes anything). At most LOOKUPS_PER_CARD run per card: a newer query
+   * stops the oldest (its process group), which answers `busy`, so the
+   * newest always runs. LOOKUP_TIMEOUT_MS. The query isn't logged. A card
+   * with no source, or a source that is off, answers `available: false`.
+   * Never throws.
+   */
+  async runLookup(call: FeedLookupCall): Promise<FeedLookupResult> {
+    const { item } = call;
+    const found = this.cardScript(item, call.script);
+    if ("refused" in found) return { people: [], available: false, note: found.refused };
+    const { entry, path } = found;
+    const running = this.looking.get(item.id) ?? [];
+    this.looking.set(item.id, running);
+    // The oldest gives way: the user has typed past it.
+    while (running.length >= LOOKUPS_PER_CARD) running.shift()!.supersede();
+    let superseded = false;
+    let handle: ScriptHandle | null = null;
+    const slot = { supersede: () => { superseded = true; void handle?.kill(); } };
+    running.push(slot);
+    const log = this.supervisors.get(entry.id)?.log;
+    try {
+      const run = await runToEnd({
+        path, args: ["lookup"], cwd: entry.dir, env: this.env(entry), timeoutMs: Math.min(this.actionMs, LOOKUP_TIMEOUT_MS), maxStdout: ACTION_MAX_STDOUT,
+        input: JSON.stringify({ source: entry.id, action: "lookup", actionId: call.actionId, lookup: { kind: "recipients", query: call.query }, item: { key: item.key, kind: item.kind } }),
+        onStderr: (text) => log?.write(text),
+        register: (started) => { handle = started; const untrack = this.track(started); if (superseded) void started.kill(); return untrack; },
+      });
+      return superseded ? { people: [], available: true, note: null, busy: true } : readLookup(run, lastLine);
+    } catch (error) {
+      return { people: [], available: true, note: `The lookup couldn't run: ${(error as Error)?.message ?? error}`.slice(0, 300) };
+    } finally {
+      const at = running.indexOf(slot);
+      if (at >= 0) running.splice(at, 1);
+      if (!running.length && this.looking.get(item.id) === running) this.looking.delete(item.id);
+    }
+  }
+
+  /**
+   * The script a card's action names, in the actions/ folder of the source
+   * that published the card: found from the card's publisher and Signals' own
+   * key for it, never from its payload.
+   */
+  private cardScript(item: FeedItem, script: string): { entry: SourceEntry; row: EventRow; path: string } | { refused: string } {
+    if (item.publisher.type !== "plugin" || item.publisher.id !== SIGNALS_PUBLISHER_ID) return { refused: "Only a Signals source's cards run its scripts." };
+    if (!SCRIPT_NAME.test(script)) return { refused: `${String(script).slice(0, 64)}: not a script name.` };
+    const match = this.cardEvent(item.key);
+    if (!match || match.row.result !== "card") return { refused: "Signals no longer has the source of this card." };
+    const { entry, row } = match;
+    if (entry.error) return { refused: `${entry.id}: ${entry.error}` };
+    if (!entry.config?.enabled) return { refused: `${entry.config?.name ?? entry.id} is turned off in Signals.` };
+    const path = actionPath(entry.dir, script);
+    if (typeof path !== "string") return { refused: path.error };
+    return { entry, row, path };
   }
 
   private cardEvent(key: string): { entry: SourceEntry; row: EventRow } | null {
@@ -728,17 +775,8 @@ export class SignalsService {
   }
 }
 
-function digestSpec(day: string, n: number, entries: DigestEntry[]): Record<string, unknown> {
-  return {
-    key: n ? `signals:digest:${day}:${n}` : `signals:digest:${day}`,
-    kind: "digest",
-    title: "Handled for you",
-    summary: entries.length === 1 ? "1 event handled today." : `${entries.length} events handled today.`,
-    payload: { period: day, entries: entries.map(({ id, text, at }) => ({ id, text, at })) },
-    primary: { id: "keep", label: "Keep all" },
-    priority: "low",
-  };
-}
+/** Rule text and source names as one line (Handled rows are one line). */
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function startOfLocalDay(now: number): number {
   const date = new Date(now);

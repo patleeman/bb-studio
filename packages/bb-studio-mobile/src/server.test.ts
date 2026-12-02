@@ -431,15 +431,14 @@ describe("notify with a Bot", () => {
   const device = "a".repeat(64);
   const base = { title: "Dot · Trip", body: "Pick a check-in time", projectId: "proj_personal" } as const;
 
-  it("sends needs-you as a plain alert that opens the conversation, grouped by it, with the Bot's ids", async () => {
+  it("sends needs-you with Handled and Snooze and the badge, opening the conversation, grouped by it, with the Bot's ids", async () => {
     const requests = recordingSession();
     const host = await configuredHost();
     try {
       await host.bb.storage.kv.set("devices", { ["apns:" + device]: Date.now() });
-      expect(await host.harness.behavior.callRpc("notify", { ...base, kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", feedItemId: "fd_1" })).toEqual({ ok: true, sent: 1 });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", feedItemId: "fd_1", badge: 4 })).toEqual({ ok: true, sent: 1 });
       const payload = JSON.parse(requests[0]!.body);
-      expect(payload).toMatchObject({ kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", feedItemId: "fd_1", aps: { "thread-id": "thr_trip", alert: { title: "Dot · Trip" } } });
-      expect(payload.aps).not.toHaveProperty("category");
+      expect(payload).toMatchObject({ kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", feedItemId: "fd_1", aps: { "thread-id": "thr_trip", alert: { title: "Dot · Trip" }, category: "BB_NEEDS_YOU", badge: 4 } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 

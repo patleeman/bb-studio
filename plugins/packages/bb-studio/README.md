@@ -207,8 +207,10 @@ only when nothing else tells the phone: a hidden thread's question or
 approval (Main, a hidden worker or runner; a worker's approval has Studio's
 own push), the agent's mark (raising it again while it's open doesn't push
 again), an area's item. A visible thread's ask (BB pushes it), your own mark
-and a muted thread list without a push. The push opens the item
-(`src/needs-you/push.ts`); it is never folded into a conversation's reply
+and a muted thread list without a push. The push opens the item, offers
+Handled and Snooze on the lock screen, and sets the app's badge to how many
+items need you across all your Bots (`src/needs-you/push.ts`; the app reads
+the same count with `feed.badge`); it is never folded into a conversation's reply
 pushes, and Studio Mobile holds it while you are at the desk and sends it
 when you leave.
 

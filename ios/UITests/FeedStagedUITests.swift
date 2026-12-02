@@ -1,7 +1,7 @@
 import XCTest
 
 /// The feed on a real (staged) BB: two items the staged thread published
-/// (scripts/seed-staged-feed.py) show on Home from `feed.overview`; the
+/// (scripts/seed-staged-feed.py) show on Home's list from `feed.home`; the
 /// reply, edited on the phone, goes to the server with Send (`feed.act`,
 /// the edits with it) and shows Working…; and an item the server finishes
 /// elsewhere leaves the phone's feed on `feed-changed`, with no reload.
@@ -18,17 +18,18 @@ final class FeedStagedUITests: StagedServerUITestCase {
         app.launchStaged(server: qaServer)
         app.goHome()
 
-        let card = any("feedCard-fd_staged_email")
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "the published email on Home")
-        XCTAssertTrue(app.staticTexts["Staged question"].exists, "drawn as mail")
+        let row = any("feedRow-fd_staged_email")
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the published email on Home")
 
-        // feed-changed: the server finishes the task elsewhere; the phone's lead follows it.
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '2 things are ready'")).firstMatch.waitForExistence(timeout: 10))
+        // feed-changed: the server finishes the task elsewhere; the phone's list follows it.
+        // Due tomorrow, it waits under Tomorrow.
+        any("feedTomorrow").tap()
+        XCTAssertTrue(any("feedRow-fd_staged_task").waitForExistence(timeout: 10), "tomorrow's task")
         _ = try rpc("feed.done", ["id": "fd_staged_task"])
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 thing is ready'")).firstMatch.waitForExistence(timeout: 15),
-                      "the feed reloads on feed-changed")
+        XCTAssertTrue(any("feedRow-fd_staged_task").waitForNonExistence(timeout: 15), "the list reloads on feed-changed")
 
-        card.tap()
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Staged question"].waitForExistence(timeout: 10), "drawn as mail")
         let field = app.textViews["Reply"]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the reply, editable")
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
@@ -37,7 +38,7 @@ final class FeedStagedUITests: StagedServerUITestCase {
         XCTAssertTrue(send.isHittable, "Send above the keyboard")
         send.tap()
 
-        XCTAssertTrue(any("feedWorking").waitForExistence(timeout: 15), "Working… on Home until the thread resolves it")
+        XCTAssertTrue(app.staticTexts["Working…"].waitForExistence(timeout: 15), "Working… on Home until the thread resolves it")
         let item = try XCTUnwrap(try rpc("feed.item.get", ["id": "fd_staged_email"])["item"] as? [String: Any])
         let working = try XCTUnwrap(item["working"] as? [String: Any], "the action reached the server")
         XCTAssertEqual(working["actionId"] as? String, "send")

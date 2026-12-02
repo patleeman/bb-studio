@@ -59,6 +59,8 @@ async function wire(root: string) {
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
+      handled: async (entries, botId) => { await feed.handledFromPlugin(PLUGIN, entries, null, botId); },
+      filters: (parts) => feed.filtersFromStudio(PLUGIN, parts),
       resolve: (key, ok, note, botId, keepOpen) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
@@ -69,6 +71,7 @@ async function wire(root: string) {
   });
   const service = signals;
   feed.setScriptRunner(PLUGIN, (call) => service.runScriptAction(call));
+  feed.setLookupRunner(PLUGIN, (call) => service.runLookup(call));
   services.push(service);
   await service.start();
   return { signals: service, feed, feedStore, sent, asked };
@@ -148,7 +151,7 @@ describe("Fastmail templates through Signals", () => {
     await until(() => fake.clientCount() === 0, 5000, "push script gone");
   }, 60_000);
 
-  it("email cards act on the mail: Draft reply asks Comms, Send reply sends once, Archive and Forward run the source's script", async () => {
+  it("email cards act on the mail: Draft reply asks Comms, Send reply sends once, Archive and Forward (with a contacts lookup) run the source's script", async () => {
     const fake = mock = await createMock();
     const root = scratchRoot();
     execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
@@ -196,6 +199,9 @@ describe("Fastmail templates through Signals", () => {
     // Archive and Forward on the next card: the script acts on Fastmail and the card closes with its outcome.
     fake.addEmail({ id: "E2", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Photos", body: "From the trip" });
     const photos = await cardFor("E2");
+    // Forward's field looks up the Fastmail contacts (the actions token's ContactCard) as the user types.
+    fake.addContact({ name: { full: "Kim Example" }, emails: { w: { address: "kim@example.test" } } });
+    expect(await feed.searchRecipients(photos.id, "forward", "kim")).toEqual({ people: [{ name: "Kim Example", address: "kim@example.test" }], available: true, note: null });
     await feed.act(photos.id, "forward", {}, { forward: { to: [{ address: "kim@example.test" }], note: "FYI" } });
     await until(() => feedStore.get(photos.id)?.closedAs != null, 15_000, "forwarded");
     expect(feedStore.get(photos.id)).toMatchObject({ closedAs: "forwarded" });

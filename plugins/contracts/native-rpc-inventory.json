@@ -604,7 +604,61 @@
     {
       "file": "ios/Shared/Feed.swift",
       "plugin": "studio",
+      "method": "feed.recipients.search",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
       "method": "feed.feedback",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.home",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.badge",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.handled.undo",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.handled.clear",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.handled.restore",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.ask.threads",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.ask",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
+      "method": "feed.ask.reply",
       "coverage": "generated method"
     },
     {

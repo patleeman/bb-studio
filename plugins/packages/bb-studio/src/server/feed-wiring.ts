@@ -1,6 +1,7 @@
 // Wires the feed (src/feed/) into Studio: its store on Studio's database,
 // snooze wake-ups on the trigger engine, the RPCs, the agent tools and the
 // feed-changed realtime signal.
+import { randomUUID } from "node:crypto";
 import { threadHolds } from "../thread-holds";
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -8,7 +9,7 @@ import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { BotThreads } from "../bot/threads";
 import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedCallbackInput, type FeedChanged } from "../feed/contract";
-import { FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
+import { askMessage, FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
@@ -161,6 +162,13 @@ export function setupFeed(deps: {
     botForThread: (threadId) => deps.getBots().forThread(threadId)?.id ?? deps.getThreadStore().get(threadId)?.botId
       ?? deps.runnerBot(threadId) ?? deps.sideThreadBot(threadId) ?? store.routeThread(threadId)?.botId ?? null,
     defaultBot: () => deps.getBots().stored()?.id ?? null,
+    botIds: () => deps.getBots().list().map((bot) => bot.id),
+    mainThread: (botId) => deps.getBots().stored(botId)?.threadId ?? null,
+    ownerThread: async (owner) => {
+      if (!owner.startsWith("run_")) return owner;
+      if (!deps.runners?.byId(owner)) return null;
+      return deps.runners.liveThread(owner, false);
+    },
     botExists: (botId) => !!deps.getBots().stored(botId),
     threadTitle: async (threadId) => {
       const thread = await bb.sdk.threads.get({ threadId }).catch(() => null) as { title?: string | null; titleFallback?: string | null } | null;
@@ -204,6 +212,91 @@ export function setupFeed(deps: {
     warn: (message) => bb.log.warn(message),
   });
 
+  // Ask about this --------------------------------------------------------------
+
+  /** Who Ask can reach for an item: its target, its owner, Main, and the Bot's 5 most recent conversations. */
+  const askThreads = async (id: string) => {
+    const target = await service.askTarget(id);
+    const item = store.get(id)!;
+    const main = deps.getBots().stored(item.botId)?.threadId ?? null;
+    const titled = async (threadId: string) => (await bb.sdk.threads.get({ threadId }).catch(() => null) as { title?: string | null; titleFallback?: string | null } | null);
+    const threads: { threadId: string; title: string; role: "owner" | "main" | "recent" }[] = [];
+    const add = async (threadId: string | null, role: "owner" | "main" | "recent", known?: string | null) => {
+      if (!threadId || threads.some((each) => each.threadId === threadId)) return;
+      const thread = known ? null : await titled(threadId);
+      threads.push({ threadId, title: known || thread?.title || thread?.titleFallback || "A thread", role });
+    };
+    if (target.via === "owner") await add(target.threadId, "owner", target.title);
+    await add(main, "main", "Main");
+    const recent = deps.getThreadStore().conversations(item.botId)
+      .filter((each) => !each.isMain)
+      .sort((a, b) => (b.activityAt ?? b.updatedAt) - (a.activityAt ?? a.updatedAt))
+      .slice(0, 5);
+    for (const each of recent) await add(each.threadId, "recent", each.title);
+    return { target, threads };
+  };
+
+  /** Starts a conversation in the Bot (Main's project and environment) with the question as its first message. */
+  const newConversation = async (botId: string, title: string, text: string): Promise<string> => {
+    const main = deps.getBots().stored(botId)?.threadId;
+    const thread = main ? await bb.sdk.threads.get({ threadId: main }).catch(() => null) as { projectId?: string | null; environmentId?: string | null } | null : null;
+    if (!thread?.projectId) throw new FeedError("This Bot's Main has no project to start a conversation in.");
+    const made = await bb.sdk.threads.spawn({
+      projectId: thread.projectId, title: title.slice(0, 120), visibility: "visible",
+      environment: thread.environmentId ? { type: "reuse", environmentId: thread.environmentId } : { type: "project-default" },
+      input: [{ type: "text", text, mentions: [] }],
+      pluginMetadata: { botConversation: botId },
+    } as never) as { id: string };
+    deps.getThreadStore().recordConversation(made.id, botId);
+    return made.id;
+  };
+
+  const ask = async (id: string, question: string, threadId: string | undefined) => {
+    const item = store.get(id);
+    if (!item) throw new FeedError(`No feed item ${id}.`, "not_found");
+    const askId = `ask_${randomUUID()}`;
+    if (threadId === "new") {
+      // A new conversation doesn't own the item: it can't change it.
+      const made = await newConversation(item.botId, `About: ${item.title}`, askMessage(item, question, false, askId));
+      return { threadId: made, title: `About: ${item.title}`, askId };
+    }
+    const { target, threads } = await askThreads(id);
+    const chosen = threadId ?? target.threadId;
+    // Only a thread the picker offers: the target, the owner, Main or a recent conversation of the item's Bot.
+    const known = chosen === target.threadId ? { threadId: chosen, title: target.title ?? "A thread" } : threads.find((each) => each.threadId === chosen);
+    if (!chosen || !known) throw new FeedError("Pick a thread to ask.");
+    const to = await threadHolds.redirect(chosen);
+    // Only the publisher's own thread may change the item (feed_update): Main or another conversation is told it can't.
+    const own = item.publisher.type !== "plugin" && await service.publisherOf(to).then((publisher) => publisher.type === item.publisher.type && publisher.id === item.publisher.id, () => false);
+    await bb.sdk.threads.send({ threadId: to, mode: "steer-if-active", input: [{ type: "text", text: askMessage(item, question, own, askId), mentions: [] }] } as never);
+    return { threadId: to, title: known.title ?? "A thread", askId };
+  };
+
+  type Row = { kind?: string; role?: string; text?: string; children?: Row[] };
+  /**
+   * The assistant's text after the question's own message, found by its ask
+   * id. Until that message is in the thread (queued behind a turn, or
+   * steered in later) there is no answer yet, so an older one is never read
+   * as this one's; done once the thread is idle with an answer after it.
+   */
+  const askReply = async (threadId: string, askId: string) => {
+    const [page, thread] = await Promise.all([
+      bb.sdk.threads.timeline({ threadId, segmentLimit: "4" } as never) as Promise<{ rows?: Row[] }>,
+      bb.sdk.threads.get({ threadId }) as Promise<{ status?: string | null }>,
+    ]);
+    const rows: Row[] = [];
+    const walk = (list: Row[]) => { for (const row of list) { rows.push(row); if (Array.isArray(row.children)) walk(row.children); } };
+    walk(page.rows ?? []);
+    const mark = `"ask":${JSON.stringify(askId)}`;
+    const start = rows.findIndex((row) => row.role === "user" && typeof row.text === "string" && row.text.includes(mark));
+    if (start < 0) return { text: "", done: false };
+    const after = rows.slice(start + 1);
+    // The next question in the thread ends this one's answer.
+    const end = after.findIndex((row) => row.role === "user");
+    const text = (end < 0 ? after : after.slice(0, end)).filter((row) => row.role === "assistant" && row.text).map((row) => row.text!.trim()).join("\n\n");
+    return { text, done: !!text && (end >= 0 || thread.status === "idle") };
+  };
+
   const refuse = (error: unknown): never => {
     if (error instanceof FeedValidationError) throw new experimental_PluginRpcRefusal({ code: "invalid", message: error.message });
     if (error instanceof FeedError) {
@@ -227,8 +320,20 @@ export function setupFeed(deps: {
   bb.rpc.register(feedRpcContract, {
     "feed.overview": ({ botId }, context) => { userClient(context); return service.overview(botId); },
     "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
+    "feed.home": ({ botId, timeZone }, context) => { userClient(context); return service.home(botId, timeZone); },
+    "feed.badge": (_input, context) => { userClient(context); return { count: service.needsYouTotal() }; },
+    "feed.read": ({ id, unread }, context) => { userClient(context); return guard(() => ({ item: service.read(id, unread ?? false) })); },
+    "feed.handled.undo": async ({ id }, context) => { userClient(context); try { return { row: await service.undoHandled(id) }; } catch (error) { return refuse(error); } },
+    "feed.handled.clear": ({ botId, timeZone }, context) => { userClient(context); return guard(() => ({ ids: service.clearHandled(botId, timeZone) })); },
+    "feed.handled.restore": ({ botId, ids }, context) => { userClient(context); return guard(() => ({ restored: service.restoreHandled(botId, ids) })); },
+    "feed.ask.target": async ({ id }, context) => { userClient(context); try { return { target: await service.askTarget(id) }; } catch (error) { return refuse(error); } },
+    "feed.ask.threads": async ({ id }, context) => { userClient(context); try { return await askThreads(id); } catch (error) { return refuse(error); } },
+    "feed.ask": async ({ id, question, threadId }, context) => { userClient(context); try { return await ask(id, question, threadId); } catch (error) { return refuse(error); } },
+    "feed.ask.reply": async ({ threadId, askId }, context) => { userClient(context); try { return await askReply(threadId, askId); } catch (error) { return refuse(error); } },
+    "feed.ask.default": ({ botId, scope, threadId }, context) => { userClient(context); return guard(() => { service.setAskDefault(botId, scope, threadId); return { ok: true as const }; }); },
     "feed.item.get": ({ id }, context) => { userClient(context); return { item: store.get(id) }; },
     "feed.act": async ({ id, actionId, edits, input }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}, input ?? null) }; } catch (error) { return refuse(error); } },
+    "feed.recipients.search": async ({ id, actionId, query }, context) => { userClient(context); try { return await service.searchRecipients(id, actionId, query); } catch (error) { return refuse(error); } },
     "feed.edit": ({ id, edits }, context) => { userClient(context); return guard(() => ({ item: service.edit(id, edits) })); },
     "feed.snooze": ({ id, until }, context) => { userClient(context); return guard(() => ({ item: service.snooze(id, until) })); },
     "feed.done": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.done(id) })); },
@@ -242,6 +347,10 @@ export function setupFeed(deps: {
         if (result.status === "closed") throw new FeedError(`The user closed ${result.item.id}; use a new key for a new occurrence.`, "closed");
         return { item: result.item, created: result.status === "created", ...(result.warnings.length ? { warnings: result.warnings } : {}) };
       } catch (error) { return refuse(error); }
+    },
+    "feed.filters": ({ filters }, context) => guard(() => ({ filters: service.filtersFromPlugin(pluginCaller(context), filters) })),
+    "feed.handled": async ({ entries, botId, callback }, context) => {
+      try { return { rows: await service.handledFromPlugin(pluginCaller(context), entries, callback ?? null, botId) }; } catch (error) { return refuse(error); }
     },
     "feed.resolve": ({ key, botId, ok, note, keepOpen }, context) => guard(() => ({ item: service.resolveFromPlugin(pluginCaller(context), key, ok, note ?? null, botId, keepOpen ?? false) })),
   });

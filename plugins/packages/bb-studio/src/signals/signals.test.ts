@@ -151,6 +151,13 @@ describe("rules", () => {
     return { runRules: async () => (stdout === null ? null : { ok: true, stdout }), log: (text) => logs.push(text), logs, ...extra };
   };
 
+  it("takes up to 3 filters for Home's chips in source.json", () => {
+    const filters = [{ id: "mail", name: "Email", icon: "Mail", match: { kind: "email" } }];
+    expect(sourceConfigSchema.parse({ mode: "poll", command: ["x"], filters }).filters).toEqual(filters);
+    const four = Array.from({ length: 4 }, (_, i) => ({ id: `f${i}`, name: `F${i}`, match: {} }));
+    expect(sourceConfigSchema.safeParse({ mode: "poll", command: ["x"], filters: four }).success).toBe(false);
+  });
+
   it("defaults to waking the owner, or the digest without one", () => {
     expect(defaultRuling(config)).toMatchObject({ result: "wake", owner: "run_comms", priority: "normal" });
     expect(defaultRuling(sourceConfigSchema.parse({ mode: "poll", command: ["x"] }))).toMatchObject({ result: "digest" });

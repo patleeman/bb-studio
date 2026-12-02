@@ -3,12 +3,13 @@
 // runs (Won't do's reason, Forward's recipients, a confirm that names who
 // asks), and the keyboard's letters. The view says what running means
 // (onAct, onOpen, the Snooze menu); these parts decide which step comes next.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../kit/ui/icon";
+import { useCall } from "../../ui/live";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../kit/ui/dropdown-menu";
-import { FEED_WONT_DO_REASON_MAX, type FeedActionInput, type FeedItem, type FeedItemAction } from "../contract";
+import { FEED_RECIPIENTS_MAX, FEED_WONT_DO_REASON_MAX, type FeedActionInput, type FeedItem, type FeedItemAction, type FeedRecipient } from "../contract";
 import { isStudioAction, WONT_DO_ID } from "../actions";
 import { snoozeChoices } from "./snooze";
 
@@ -99,16 +100,37 @@ export interface FeedActionBarProps {
   onSnooze(until: number): void;
   onPickTime(): void;
   now: number;
+  /** Home's pane: each button shows its key (⌘↵, E, S, W, a claimed letter). */
+  hints?: boolean;
+  /** Home's "." key opens More. */
+  moreOpen?: boolean;
+  onMoreOpenChange?(open: boolean): void;
 }
 
+/** The key an action answers to on Home: S Snooze, ⌘↵ the primary, E the finish, W Won't do, else the letter it claimed. */
+export function actionHint(item: FeedItem, action: FeedItemAction, index: number): string | null {
+  if (action.type === "snooze") return "S";
+  if (index === 0) return "⌘↵";
+  if (action.id === item.finish) return "E";
+  if (action.id === WONT_DO_ID) return "W";
+  return action.key ? action.key.toUpperCase() : null;
+}
+
+const HINT = "rounded border border-current/30 px-1 font-sans text-[10.5px] font-medium leading-[15px] opacity-70";
+
 /** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. */
-export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now }: FeedActionBarProps) {
+export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now, hints = false, moreOpen, onMoreOpenChange }: FeedActionBarProps) {
   const shown = item.actions.slice(0, visible);
   const more = item.actions.slice(visible);
   const publisherMore = more.filter((action) => !isStudioAction(action.id));
   const studioMore = more.filter((action) => isStudioAction(action.id));
   // While one action is in flight the others that need the publisher wait; links, closes and Snooze don't.
   const waits = (action: FeedItemAction) => busy && (action.type === "agent" || action.type === "script");
+  const hint = (action: FeedItemAction, index: number) => {
+    const key = hints ? actionHint(item, action, index) : null;
+    return key ? <kbd className={HINT}>{key}</kbd> : null;
+  };
+  const snoozeInMore = more.some((action) => action.type === "snooze");
   const snoozeItems = (
     <>
       {snoozeChoices(now).map((choice) => <DropdownMenuItem key={choice.id} data-testid={`feed-snooze-${choice.id}`} onSelect={() => onSnooze(choice.until)}>{choice.label}</DropdownMenuItem>)}
@@ -135,7 +157,7 @@ export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESK
           return (
             <DropdownMenu key={action.id} open={snoozeOpen} onOpenChange={onSnoozeOpenChange}>
               <DropdownMenuTrigger asChild>
-                <button type="button" className={FEED_BTN} data-testid="feed-snooze">{action.label}<Icon name="ChevronDown" className="size-3" /></button>
+                <button type="button" className={FEED_BTN} data-testid="feed-snooze">{action.label}{hint(action, index) ?? <Icon name="ChevronDown" className="size-3" />}</button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">{snoozeItems}</DropdownMenuContent>
             </DropdownMenu>
@@ -145,15 +167,16 @@ export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESK
           return (
             <button key={action.id} type="button" data-testid="feed-primary" data-action={action.id} className={`${FEED_PRIMARY} mr-1.5`}
               disabled={waits(action) || !!blocked} title={blocked ?? undefined} onClick={() => run(action)}>
-              {busy && waits(action) ? "Working…" : failed ? `Try again: ${action.label}` : action.label}
+              {busy && waits(action) ? "Working…" : failed ? `Try again: ${action.label}` : action.label}{hint(action, index)}
             </button>
           );
         }
-        return <button key={action.id} type="button" className={FEED_BTN} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}</button>;
+        return <button key={action.id} type="button" className={FEED_BTN} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}{hint(action, index)}</button>;
       })}
       {more.length ? (
         // Snooze in More still answers S: the view's menu state opens it here.
-        <DropdownMenu open={snoozeOpen && !shown.some((action) => action.type === "snooze") ? true : undefined} onOpenChange={onSnoozeOpenChange}>
+        <DropdownMenu open={moreOpen || (snoozeOpen && snoozeInMore) ? true : undefined}
+          onOpenChange={(open) => { if (snoozeInMore) onSnoozeOpenChange?.(open); onMoreOpenChange?.(open); }}>
           <DropdownMenuTrigger asChild>
             <button type="button" className={FEED_BTN} data-testid="feed-more" aria-label="More actions">More<Icon name="ChevronDown" className="size-3" /></button>
           </DropdownMenuTrigger>
@@ -206,23 +229,75 @@ function ReasonPanel({ action, onSend, onCancel }: { action: FeedItemAction; onS
 }
 
 const ADDRESS = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+/** How long typing pauses before the contacts lookup runs, and the shortest text it looks up. */
+export const LOOKUP_DEBOUNCE_MS = 250;
+export const LOOKUP_MIN = 2;
+/** The most people the list under the field shows: the publisher's suggestions first, then the lookup's. */
+const SHOWN = 8;
 
-/** Forward's recipients: the publisher's suggestions (payload.forwardTo) or typed addresses, and an optional note. */
+/** After a busy answer (a newer lookup took its place on the server), the one more try's wait. */
+export const LOOKUP_RETRY_MS = 300;
+
+/**
+ * The publisher's lookup for what's typed (feed.recipients.search: Fastmail
+ * contacts), after a pause; an answer for older text is dropped. The last
+ * people found stay listed until new ones come, so a busy answer (a newer
+ * lookup took its place) keeps them and asks once more. Once the publisher
+ * says it has no lookup, it isn't asked again for this panel.
+ */
+function useRecipientLookup(item: FeedItem, action: FeedItemAction, typed: string) {
+  const call = useCall();
+  const [people, setPeople] = useState<FeedRecipient[]>([]);
+  const [off, setOff] = useState<string | null>(null);
+  const asked = useRef(0);
+  const query = typed.trim();
+  const usable = action.type === "script" && off === null && query.length >= LOOKUP_MIN;
+  useEffect(() => {
+    if (!usable) return;
+    const mine = ++asked.current;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = (retry: boolean) => {
+      void call("feed.recipients.search", { id: item.id, actionId: action.id, query }).then((answer) => {
+        if (mine !== asked.current) return;
+        if (!answer.available) { setOff(answer.note ?? ""); return; }
+        if (answer.busy) { if (retry) timer = setTimeout(() => ask(false), LOOKUP_RETRY_MS); return; }
+        setPeople(answer.people);
+      }, () => { /* the typed address still works */ });
+    };
+    timer = setTimeout(() => ask(true), LOOKUP_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [call, item.id, action.id, query, usable]);
+  return { people: usable ? people : [], note: off || null };
+}
+
+/** Forward's recipients: the publisher's suggestions (payload.forwardTo), then its lookup's (contacts) as you type, or typed addresses; and an optional note. */
 function RecipientsPanel({ item, action, onNext, onCancel }: { item: FeedItem; action: FeedItemAction; onNext(input: NonNullable<FeedActionInput["forward"]>): void; onCancel(): void }) {
   const suggested = Array.isArray(item.payload.forwardTo) ? (item.payload.forwardTo as { name?: string; address: string }[]).filter((each) => typeof each?.address === "string") : [];
   const [to, setTo] = useState<{ name?: string; address: string }[]>([]);
   const [typed, setTyped] = useState("");
   const [note, setNote] = useState("");
+  const lookup = useRecipientLookup(item, action, typed);
   const has = (address: string) => to.some((each) => each.address.toLowerCase() === address.toLowerCase());
-  const add = (entry: { name?: string; address: string }) => { if (!has(entry.address)) setTo((list) => [...list, entry]); };
+  const full = to.length >= FEED_RECIPIENTS_MAX;
+  const add = (entry: { name?: string; address: string }) => { if (!has(entry.address) && !full) setTo((list) => [...list, entry]); };
   const addTyped = () => { const address = typed.trim(); if (ADDRESS.test(address)) { add({ address }); setTyped(""); } };
   const valid = to.length > 0 || ADDRESS.test(typed.trim());
+  const matching = suggested.filter((each) => !has(each.address) && (!typed.trim() || `${each.name ?? ""} ${each.address}`.toLowerCase().includes(typed.trim().toLowerCase()))).slice(0, 5);
+  const listed = new Set(matching.map((each) => each.address.toLowerCase()));
+  const contacts = lookup.people.filter((each) => !has(each.address) && !listed.has(each.address.toLowerCase())).slice(0, SHOWN - matching.length);
+  const option = (each: { name?: string; address: string }, testId: string) => (
+    <button key={each.address} type="button" data-testid={testId} disabled={full} onClick={() => { add(each); setTyped(""); }}
+      className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-state-hover disabled:opacity-50">
+      <span className="font-medium">{each.name ?? each.address}</span>{each.name ? <span className="text-muted-foreground">{each.address}</span> : null}
+    </button>
+  );
   return (
-    <form className={PANEL} data-testid="feed-recipients-form"
+    // noValidate: a name typed to look up isn't an address yet; Next checks the address itself.
+    <form className={PANEL} data-testid="feed-recipients-form" noValidate
       onSubmit={(event) => {
         event.preventDefault();
         const address = typed.trim();
-        const all = ADDRESS.test(address) && !has(address) ? [...to, { address }] : to;
+        const all = ADDRESS.test(address) && !has(address) && !full ? [...to, { address }] : to;
         if (all.length) onNext({ to: all, ...(note.trim() ? { note: note.trim() } : {}) });
       }}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onCancel(); } }}>
@@ -240,12 +315,10 @@ function RecipientsPanel({ item, action, onNext, onCancel }: { item: FeedItem; a
       <input value={typed} onChange={(event) => setTyped(event.target.value)} autoFocus type="email" placeholder="Name or address" aria-label="Recipient address"
         onKeyDown={(event) => { if (event.key === ",") { event.preventDefault(); addTyped(); } }}
         className={`${FIELD} w-full`} />
-      {suggested.filter((each) => !has(each.address) && (!typed.trim() || `${each.name ?? ""} ${each.address}`.toLowerCase().includes(typed.trim().toLowerCase()))).slice(0, 5).map((each) => (
-        <button key={each.address} type="button" data-testid="feed-recipient-suggestion" onClick={() => { add(each); setTyped(""); }}
-          className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-state-hover">
-          <span className="font-medium">{each.name ?? each.address}</span>{each.name ? <span className="text-muted-foreground">{each.address}</span> : null}
-        </button>
-      ))}
+      {full ? <p className="mt-1 text-[12px] text-muted-foreground" data-testid="feed-recipients-full">{action.label} to at most {FEED_RECIPIENTS_MAX} people.</p> : null}
+      {matching.map((each) => option(each, "feed-recipient-suggestion"))}
+      {contacts.map((each) => option(each, "feed-recipient-contact"))}
+      {lookup.note ? <p className="mt-1 text-[12px] text-muted-foreground" data-testid="feed-recipients-lookup-note">{lookup.note}</p> : null}
       <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={2000} placeholder="Add a note (optional)" aria-label="Note" className={`${FIELD} mt-2 w-full`} />
       <div className="mt-2.5 flex justify-end gap-2">
         <button type="button" className={FEED_BTN} onClick={onCancel}>Cancel</button>

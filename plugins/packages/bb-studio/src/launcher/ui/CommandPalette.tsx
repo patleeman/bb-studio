@@ -14,6 +14,7 @@ import { requestVoiceSection, STUDIO_SETTINGS_PATH } from "../../settings/ui/voi
 import { currentBot, landingFor, setCurrentBot, showBotNumber } from "../../ui/conversations/state";
 import { useOpenLink } from "../../links/open";
 import { linkFor } from "../../links/router";
+import { homeCommands } from "../../feed/ui/home-commands";
 import { appCommandEntries, studioCommandEntries } from "../commands";
 import { applyThemeToShownBot, cycleTheme, shownBotThemeChoices, THEME_NEXT_COMMAND, THEME_PREVIOUS_COMMAND } from "../../theme/ui/quick";
 import { setLauncherRuntime } from "../items";
@@ -55,8 +56,12 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
   const shownBotId = currentBot() ?? spaces.currentBotId ?? spaces.bots[0]?.id ?? null;
   const askBot = info ? { id: info.botId, name: info.botName } : spaces.bots.find((bot) => bot.id === shownBotId) ?? null;
 
+  // Home's own entries, as they stood when the palette opened.
+  const [home] = useState(homeCommands);
+
   const entries = useMemo(() => {
     const own = [
+      ...home.map((command, index) => ({ ...command, section: "actions" as const, order: 10 + index, run: later(command.run) })),
       ...items.filter((item) => !(item.pluginId === STUDIO_PLUGIN_ID && item.id === MAIN_WINDOW_APP)).map((item) => ({ ...launcherEntry(item), run: later(item.run) })),
       ...studioCommandEntries({
         themes, themeShortcuts: { next: commands.find((command) => command.id === THEME_NEXT_ID)?.shortcut, previous: commands.find((command) => command.id === THEME_PREVIOUS_ID)?.shortcut },
@@ -78,7 +83,7 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
       }).map((entry) => ({ ...entry, run: later(entry.run) })),
     ];
     return [...own, ...appCommandEntries(themes.length ? commands.filter((command) => command.id !== THEME_NEXT_ID && command.id !== THEME_PREVIOUS_ID) : commands, own)];
-  }, [items, spaces, shownBotId, values, set, navigate, commands, themes]);
+  }, [home, items, spaces, shownBotId, values, set, navigate, commands, themes]);
   const runs = useMemo(() => new Map(entries.map((entry) => [entry.key, entry])), [entries]);
 
   const ask = async (text: string, fresh: boolean): Promise<string> => {

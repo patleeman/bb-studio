@@ -8,6 +8,7 @@ import type { FeedItem, FeedKind } from "../contract";
 import type { feedPayloadSchemas } from "../contract";
 import type { z } from "zod";
 import { CustomCard } from "./CustomCard";
+import { changedSpan } from "./home-format";
 
 type Payload<K extends FeedKind> = z.output<(typeof feedPayloadSchemas)[K]>;
 export type Edits = Record<string, unknown>;
@@ -22,6 +23,8 @@ export interface RendererProps<K extends FeedKind = FeedKind> {
   /** Opens a deeper view as a Workbench tab (a mini app card's Open). */
   open(href: string, title: string): void;
   busy: boolean;
+  /** Fields an agent just changed, by path, with the text before: the change shows marked until the user keeps or undoes it. */
+  highlight?: Record<string, string> | undefined;
 }
 
 const MUTED = "text-muted-foreground";
@@ -51,8 +54,9 @@ function Person({ name, detail, at }: { name: string; detail?: string | undefine
  * once opened, sized to its text, so leaving it never moves the actions row
  * under the pointer (a click on Send would land on nothing).
  */
-export function DraftBox({ label, value, onChange, disabled }: { label: string; value: string; onChange(value: string): void; disabled: boolean }) {
+export function DraftBox({ label, value, onChange, disabled, before }: { label: string; value: string; onChange(value: string): void; disabled: boolean; before?: string | undefined }) {
   const [editing, setEditing] = useState(false);
+  const change = before != null && before !== value ? changedSpan(before, value) : null;
   return (
     <div className={`mt-3 px-3 py-2.5 ${SUNK}`} data-testid="feed-draft">
       <div className={`mb-1.5 text-[11.5px] ${MUTED}`}>{label}</div>
@@ -62,7 +66,7 @@ export function DraftBox({ label, value, onChange, disabled }: { label: string; 
           className="block w-full resize-y bg-transparent text-[13.5px] leading-relaxed outline-none" />
       ) : (
         <button type="button" disabled={disabled} onClick={() => setEditing(true)} className="block w-full whitespace-pre-wrap text-left text-[13.5px] leading-relaxed text-foreground/90 focus-visible:outline-none">
-          {value || <span className={MUTED}>Write a reply</span>}
+          {change ? <>{change.head}<mark data-testid="feed-draft-edit" className="rounded-[3px] bg-success/15 px-0.5 text-foreground shadow-[inset_0_-1px_0] shadow-success/50">{change.changed}</mark>{change.tail}</> : value || <span className={MUTED}>Write a reply</span>}
         </button>
       )}
     </div>
@@ -83,17 +87,18 @@ function DateBlock({ at }: { at: number }) {
   );
 }
 
-function Email({ payload, edits, setEdit, busy }: RendererProps<"email">) {
+function Email({ item, payload, edits, setEdit, busy, highlight }: RendererProps<"email">) {
   const earlier = (payload.threadSize ?? 1) - 1;
   const sender = payload.from.address?.toLowerCase();
   const elsewhere = (payload.replyTo ?? []).filter((person) => person.address && person.address.toLowerCase() !== sender);
   return <>
     <Person name={payload.from.name} detail={payload.from.address} at={payload.received} />
     {elsewhere.length ? <div className="mt-1 text-xs font-medium text-warning" data-testid="feed-reply-to">Reply goes to {elsewhere.map((person) => person.address).join(", ")}</div> : null}
-    <div className="mt-3 text-base font-semibold">{payload.subject}</div>
+    {/* The subject, unless the frame's title already says it. */}
+    {payload.subject !== item.title ? <div className="mt-3 text-base font-semibold">{payload.subject}</div> : null}
     {earlier > 0 ? <div className={`mt-1 text-xs ${MUTED}`}>{earlier} earlier {earlier === 1 ? "message" : "messages"}</div> : null}
     <p className="mt-1.5 line-clamp-6 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/80">{payload.body}</p>
-    {payload.draft ? <DraftBox label="Your reply" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} /> : null}
+    {payload.draft ? <DraftBox label="Your reply" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} before={highlight?.["draft.body"]} /> : null}
   </>;
 }
 
@@ -130,13 +135,13 @@ function Task({ payload, edits, setEdit, busy }: RendererProps<"task">) {
   </>;
 }
 
-function Waiting({ payload, edits, setEdit, busy }: RendererProps<"waiting">) {
+function Waiting({ payload, edits, setEdit, busy, highlight }: RendererProps<"waiting">) {
   const days = Math.max(1, Math.round((Date.now() - payload.since) / 86_400_000));
   return <>
     <Person name={payload.who.name} detail={payload.who.address} />
     <p className="mt-2 text-[13px]">Waiting on: {payload.what}</p>
     <p className={`text-xs ${MUTED}`}>{days} {days === 1 ? "day" : "days"}{payload.lastContact ? ` · last contact ${day(payload.lastContact)}` : ""}</p>
-    {payload.draft ? <DraftBox label="Nudge" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} /> : null}
+    {payload.draft ? <DraftBox label="Nudge" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} before={highlight?.["draft.body"]} /> : null}
   </>;
 }
 
@@ -156,7 +161,7 @@ function Digest({ item, payload, act, busy }: RendererProps<"digest">) {
   </>;
 }
 
-function GithubPr({ payload, edits, setEdit, busy }: RendererProps<"github_pr">) {
+function GithubPr({ payload, edits, setEdit, busy, highlight }: RendererProps<"github_pr">) {
   return <>
     <div className={`text-xs ${MUTED}`}>{payload.repo} #{payload.number}{payload.state ? ` · ${payload.state}` : ""}</div>
     <div className="mt-0.5 font-semibold">{payload.title}</div>
@@ -165,7 +170,7 @@ function GithubPr({ payload, edits, setEdit, busy }: RendererProps<"github_pr">)
       <div className={`text-xs ${MUTED}`}>{payload.comment.author}{payload.comment.path ? ` · ${payload.comment.path}${payload.comment.line ? `:${payload.comment.line}` : ""}` : ""}</div>
       <p className="whitespace-pre-wrap">{payload.comment.body}</p>
     </blockquote> : null}
-    {payload.draft ? <DraftBox label="Your reply" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} /> : null}
+    {payload.draft ? <DraftBox label="Your reply" value={editValue(edits, "draft.body", payload.draft.body)} onChange={(value) => setEdit("draft.body", value)} disabled={busy} before={highlight?.["draft.body"]} /> : null}
   </>;
 }
 

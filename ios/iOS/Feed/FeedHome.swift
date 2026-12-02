@@ -1,25 +1,29 @@
 import SwiftUI
 
-/// The feed on Home (3a, option A), above the conversations: "N things are
-/// ready", the top item as a card on a stack (swipe right for its finish,
-/// left to snooze or say Won't do, tap to open), then "N snoozed". The folded Duo lists the next
-/// items under the card (4a). As the open Duo's Home column, the items are
-/// rows and the one tapped opens on the right page. With nothing open it's
-/// "Nothing needs you". A server without the feed shows none of it.
+/// Home's list (13d), one scroll above the conversations: the day and
+/// "N need you", the filter chips, Now & next (today's timed rows with the
+/// now-line, four before "N more today", then "Tomorrow N"), the Inbox
+/// (who it's from, newest first after what needs you) and Handled for you
+/// today, folded. Rows swipe (right for the finish, left to snooze or say
+/// Won't do) and open the item. As the open Duo's Home column the row that's
+/// open on the right page shows selected. A server without the feed shows none of it.
 struct HomeFeedSection: View {
     let store: FeedStore
-    var column = false
-    @Environment(\.shellPosture) private var posture
+    @State private var filter: String?
+    @State private var nextOpen = false
+    @State private var tomorrowOpen = false
+    @State private var now = Date()
 
     var body: some View {
         if store.loaded {
-            if store.items.isEmpty && store.held.isEmpty {
-                Section { FeedEmptyState(store: store) }
-            } else if column {
-                FeedColumnSection(store: store)
-            } else {
-                FeedStackSection(store: store, folded: posture == .folded)
+            let sections = FeedHomeSections.make(next: store.next, later: store.later, inbox: store.inbox, tomorrowEnd: store.day?.tomorrowEnd,
+                                                 filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
+            FeedHomeHeader(store: store, filter: $filter, now: $now)
+            if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
+                FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
             }
+            FeedInboxSection(store: store, rows: sections.inbox, filtered: filter != nil, now: now)
+            if !store.handled.isEmpty { FeedHandledSection(store: store) }
         }
     }
 }
@@ -41,138 +45,386 @@ struct FeedLoader: ViewModifier {
     }
 }
 
-/// "Good evening. 6 things are ready."
-struct FeedLead: View {
-    let count: Int
-    var now = Date()
-
-    var body: some View {
-        (Text(Self.greeting(now)).fontWeight(.semibold).foregroundStyle(.primary) + Text(" " + Self.ready(count)))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("feedLead")
-    }
-
-    nonisolated static func greeting(_ now: Date, calendar: Calendar = .current) -> String {
-        switch calendar.component(.hour, from: now) {
-        case 5..<12: "Good morning."
-        case 12..<18: "Good afternoon."
-        default: "Good evening."
-        }
-    }
-
-    static func ready(_ count: Int) -> String {
-        count == 1 ? "1 thing is ready." : "\(count) things are ready."
-    }
-}
-
-/// iPhone and the folded Duo: the lead, the top card, the next ones (folded), held publishers, snoozed.
-struct FeedStackSection: View {
+/// "Wednesday, Dec 2", "2 need you" (taps to the first that does), and the chips.
+struct FeedHomeHeader: View {
     let store: FeedStore
-    let folded: Bool
+    @Binding var filter: String?
+    @Binding var now: Date
 
     var body: some View {
-        let items = store.items
         Section {
-            if let top = items.first {
-                FeedHomeCard(item: top, store: store, position: (1, items.count), primaryTrailing: folded, stacked: items.count > 1)
-                    // A new top card starts fresh (no 👎 question left open from the last one).
-                    .id(top.id)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(FeedHomeFormat.dayTitle(Int(now.timeIntervalSince1970 * 1000), timeZone: store.day?.zone ?? .current))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("feedDay")
+                    Spacer(minLength: 8)
+                    if store.needsYou > 0 { FeedNeedsYouPill(store: store) }
+                }
+                FeedChips(store: store, filter: $filter)
             }
-            if folded {
-                ForEach(items.dropFirst().prefix(4), id: \.id) { item in FeedRow(item: item) }
-            } else if !items.isEmpty {
-                Text("Swipe right to finish, left to snooze, tap to open")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
+            .listRowBackground(Color.clear)
+            .task {
+                // The now-line and "in 12m" move with the clock.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    now = Date()
+                }
             }
-            FeedHeldGroups(store: store)
-            FeedSnoozedLink(store: store)
-        } header: {
-            FeedLead(count: items.count).textCase(nil)
         }
     }
 }
 
-/// The open Duo's Home column (4a): every item a row; the one tapped opens on the right page.
-struct FeedColumnSection: View {
+/// "2 need you": opens the first item that needs you.
+struct FeedNeedsYouPill: View {
     let store: FeedStore
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button {
+            if let first = (store.next + store.inbox).first(where: \.needsYou) { FeedNav.open(first.id) }
+        } label: {
+            HStack(spacing: 5) {
+                Circle().fill(look.accent).frame(width: 6, height: 6)
+                Text(FeedHomeFormat.needsYouText(store.needsYou))
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(look.accent.opacity(0.18), in: .capsule)
+        }
+        .tint(.primary)
+        .accessibilityIdentifier("feedNeedsYou")
+    }
+}
+
+/// All, then the publisher's filters with what each holds.
+struct FeedChips: View {
+    let store: FeedStore
+    @Binding var filter: String?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                FeedChip(title: "All", count: store.next.count + store.inbox.count, on: filter == nil) { filter = nil }
+                ForEach(store.filters, id: \.id) { each in
+                    FeedChip(title: each.name ?? "", count: each.count ?? 0, on: filter == each.id) {
+                        filter = filter == each.id ? nil : each.id
+                    }
+                    .accessibilityIdentifier("feedChip-\(each.id ?? "")")
+                }
+            }
+        }
+        .scrollClipDisabled()
+        .accessibilityIdentifier("feedChips")
+    }
+}
+
+struct FeedChip: View {
+    let title: String
+    let count: Int
+    let on: Bool
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            HStack(spacing: 4) {
+                Text(title).fontWeight(on ? .semibold : .regular)
+                if count > 0 { Text("\(count)").foregroundStyle(.secondary) }
+            }
+            .font(.footnote)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(on ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: .capsule)
+            .overlay { Capsule().strokeBorder(.separator, lineWidth: on ? 0 : 0.5) }
+        }
+        .tint(.primary)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// NOW & NEXT: today's timed rows, the now-line among them, "N more today", then "Tomorrow N".
+struct FeedNextSection: View {
+    let store: FeedStore
+    let sections: FeedHomeSections
+    let now: Date
+    @Binding var nextOpen: Bool
+    @Binding var tomorrowOpen: Bool
+
+    var body: some View {
+        let nowMs = Int(now.timeIntervalSince1970 * 1000)
+        let line = FeedHomeFormat.nowLineIndex(sections.next, now: nowMs)
+        Section {
+            ForEach(Array(sections.next.enumerated()), id: \.element.id) { index, row in
+                FeedTimedRow(store: store, row: row, now: nowMs, nowLine: index == line ? .above : line == sections.next.count && index == line - 1 ? .below : nil)
+            }
+            if sections.tomorrowCount > 0 {
+                FeedFoldRow(title: "Tomorrow \(sections.tomorrowCount)", open: tomorrowOpen, id: "feedTomorrow") { tomorrowOpen.toggle() }
+                ForEach(sections.tomorrow) { row in FeedTimedRow(store: store, row: row, now: nowMs, nowLine: nil) }
+            }
+        } header: {
+            HStack {
+                Text("Now & next")
+                Spacer()
+                if sections.moreToday > 0 || nextOpen {
+                    Button(nextOpen ? "Show less" : "\(sections.moreToday) more today") { withAnimation(.snappy) { nextOpen.toggle() } }
+                        .font(.footnote).textCase(nil)
+                        .accessibilityIdentifier("feedMoreToday")
+                }
+            }
+            .accessibilityIdentifier("feedNowNext")
+        }
+    }
+}
+
+/// "Tomorrow 3 ›", and the like: a quiet row that opens a fold.
+struct FeedFoldRow: View {
+    let title: String
+    let open: Bool
+    let id: String
+    let tap: () -> Void
+
+    var body: some View {
+        Button { withAnimation(.snappy) { tap() } } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: open ? "chevron.down" : "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+            .contentShape(.rect)
+        }
+        .tint(.primary)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Where the now-line sits on a row: above it, or below the last when everything's past.
+enum FeedNowLine { case above, below }
+
+/// A timed row: the time (or Overdue) with "in 12m", the title with Needs you, and where or why.
+struct FeedTimedRow: View {
+    let store: FeedStore
+    let row: FeedHomeRow
+    let now: Int
+    let nowLine: FeedNowLine?
     @ObservedObject private var router = Router.shared
 
     var body: some View {
-        let items = store.items
-        Section {
-            ForEach(items, id: \.id) { item in
-                FeedRow(item: item, selected: router.path.last == .feedItem(id: item.id ?? ""))
-                    .modifier(FeedSwipes(item: item, store: store))
+        let zone = store.day?.zone ?? .current
+        Button { FeedNav.open(row.id) } label: {
+            VStack(spacing: 6) {
+                if nowLine == .above { FeedNowLineView(now: now, zone: zone) }
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    FeedTimedWhen(row: row, now: now, zone: zone)
+                    VStack(alignment: .leading, spacing: 2) {
+                        FeedRowTitle(text: row.item.title ?? "", needsYou: row.needsYou, progress: FeedHomeFormat.progress(row.item), strong: true)
+                        Text(FeedHomeFormat.detail(row, dayStart: store.day?.start ?? 0, timeZone: zone))
+                            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .opacity(row.snoozed ? 0.6 : 1)
+                if nowLine == .below { FeedNowLineView(now: now, zone: zone) }
             }
+            .contentShape(.rect)
+        }
+        .tint(.primary)
+        .listRowBackground(selected ? Rectangle().fill(.fill.secondary) : nil)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("feedRow-\(row.id)")
+        .modifier(FeedSwipes(item: row.item, store: store))
+    }
+
+    private var selected: Bool { router.path.last == .feedItem(id: row.id) }
+}
+
+struct FeedTimedWhen: View {
+    let row: FeedHomeRow
+    let now: Int
+    let zone: TimeZone
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(FeedHomeFormat.when(row, timeZone: zone))
+                .font(row.overdue ? .caption.weight(.semibold) : .subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(row.overdue ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            if let soon = FeedHomeFormat.soon(row, now: now) {
+                Text(soon).font(.caption2.weight(.semibold)).foregroundStyle(.green)
+            }
+        }
+        .frame(width: 50)
+    }
+}
+
+/// The green line at the current time, with the time on its left.
+struct FeedNowLineView: View {
+    let now: Int
+    let zone: TimeZone
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(FeedHomeFormat.clock(now, timeZone: zone)).font(.caption2.weight(.semibold).monospacedDigit()).frame(width: 50)
+            Rectangle().frame(height: 1.5)
+        }
+        .foregroundStyle(.green)
+        .accessibilityLabel("Now, \(FeedHomeFormat.timeOfDay(now, timeZone: zone))")
+        .accessibilityIdentifier("feedNowLine")
+    }
+}
+
+/// A row's first line: its words, then one tag: an action's progress
+/// (Working…, Didn't go through), else Needs you, else what's ready ("Reply drafted").
+struct FeedRowTitle: View {
+    let text: String
+    let needsYou: Bool
+    var progress: String? = nil
+    var marker: String? = nil
+    let strong: Bool
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(text).font(.subheadline.weight(strong ? .semibold : .regular)).lineLimit(1)
+            if let progress {
+                FeedRowTag(text: progress)
+            } else if needsYou {
+                Text("Needs you").font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(look.accent.opacity(0.22), in: .rect(cornerRadius: 4))
+            } else if let marker {
+                FeedRowTag(text: marker)
+            }
+        }
+    }
+}
+
+/// A quiet tag after a row's first line.
+struct FeedRowTag: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.fill.tertiary, in: .rect(cornerRadius: 4))
+    }
+}
+
+/// INBOX: what has no time, who it's from on the left; held publishers and the snoozed link under it.
+struct FeedInboxSection: View {
+    let store: FeedStore
+    let rows: [FeedHomeRow]
+    let filtered: Bool
+    let now: Date
+
+    var body: some View {
+        Section {
+            if rows.isEmpty {
+                if filtered { Text("Nothing here under this filter.").font(.subheadline).foregroundStyle(.secondary) }
+                else if store.next.isEmpty && store.held.isEmpty { FeedEmptyState() }
+                else { Text("Nothing else waiting.").font(.subheadline).foregroundStyle(.secondary) }
+            }
+            ForEach(rows) { row in FeedInboxRow(store: store, row: row, now: now) }
             FeedHeldGroups(store: store)
             FeedSnoozedLink(store: store)
         } header: {
-            FeedLead(count: items.count).textCase(nil)
+            HStack {
+                Text("Inbox")
+                Spacer()
+                if !rows.isEmpty { Text("\(rows.count)").monospacedDigit() }
+            }
+            .accessibilityIdentifier("feedInbox")
         }
     }
 }
 
-/// Home's card: the frame, compact, on a stack of the ones behind it.
-struct FeedHomeCard: View {
-    let item: Studio.FeedItem
+/// An Inbox row: who it's from, Needs you or its state, when; the title under it. Bold until read.
+struct FeedInboxRow: View {
     let store: FeedStore
-    let position: (Int, Int)
-    let primaryTrailing: Bool
-    let stacked: Bool
-    @State private var askingWhy = false
-    @State private var asks = FeedAsks()
+    let row: FeedHomeRow
+    let now: Date
+    @ObservedObject private var router = Router.shared
+
+    var body: some View {
+        let item = row.item
+        let unread = item.unread ?? false
+        Button { FeedNav.open(row.id) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                FeedAvatar(name: FeedHomeFormat.sender(item), size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        FeedRowTitle(text: FeedHomeFormat.sender(item), needsYou: row.needsYou, progress: FeedHomeFormat.progress(item),
+                                     marker: FeedHomeFormat.marker(item), strong: unread)
+                        Spacer(minLength: 6)
+                        Text(age).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Text(item.title ?? "").font(.subheadline).foregroundStyle(unread ? .primary : .secondary).lineLimit(2)
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(.rect)
+        }
+        .tint(.primary)
+        .listRowBackground(selected ? Rectangle().fill(.fill.secondary) : nil)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("feedRow-\(row.id)")
+        .modifier(FeedSwipes(item: item, store: store))
+    }
+
+    private var selected: Bool { router.path.last == .feedItem(id: row.id) }
+
+    private var age: String {
+        let at = row.item.surfacedAt ?? row.item.createdAt ?? 0
+        return FeedHomeFormat.ago(at, now: Int(now.timeIntervalSince1970 * 1000), dayStart: store.day?.start ?? 0, timeZone: store.day?.zone ?? .current)
+    }
+}
+
+/// HANDLED FOR YOU TODAY, folded: what publishers did on their own, each with Undo and where to see it; Clear hides them.
+struct FeedHandledSection: View {
+    let store: FeedStore
+    @State private var open = false
+
+    var body: some View {
+        Section {
+            FeedFoldRow(title: "Handled for you today · \(store.handled.count)", open: open, id: "feedHandled") { open.toggle() }
+            if open {
+                ForEach(store.handled, id: \.id) { entry in FeedHandledRow(store: store, entry: entry) }
+                Button("Clear") { Task { await store.clearHandled() } }
+                    .font(.subheadline)
+                    .accessibilityIdentifier("feedHandledClear")
+            }
+        }
+    }
+}
+
+struct FeedHandledRow: View {
+    let store: FeedStore
+    let entry: Studio.FeedHomeOutputHandledItem
     @EnvironmentObject private var app: AppModel
 
     var body: some View {
-        let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks)
-        VStack(alignment: .leading, spacing: 12) {
-            Button { FeedNav.open(item.id ?? "") } label: {
-                FeedCardContent(context: FeedContext(item: item, store: store, full: false), position: position)
-                    .contentShape(.rect)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.text ?? "").font(.subheadline).strikethrough(entry.undone == true)
+                Text(line).font(.footnote).foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("feedCard-\(item.id ?? "")")
-            if askingWhy {
-                FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false }, sent: { askingWhy = false })
-            } else {
-                FeedActionsRow(item: item, store: store, primaryTrailing: primaryTrailing, runner: runner) { askingWhy = true }
+            Spacer(minLength: 6)
+            if let href = entry.link?.href {
+                Button(entry.link?.label ?? "Open") { FeedNav.follow(href, app: app) }.buttonStyle(.borderless).font(.footnote)
+            }
+            if entry.undo == true, entry.undone != true, let id = entry.id {
+                Button("Undo") { Task { await store.undoHandled(id) } }
+                    .buttonStyle(.borderless).font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("feedHandledUndo-\(id)")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
-        .background(FeedStackBackground(stacked: stacked))
-        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: stacked ? 14 : 4, trailing: 0))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .modifier(FeedSwipes(item: item, store: store))
-        .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("feedTopCard")
+        .accessibilityIdentifier("feedHandledRow-\(entry.id ?? "")")
     }
-}
 
-/// The card's own fill, with the edges of the cards behind it under it.
-struct FeedStackBackground: View {
-    let stacked: Bool
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        shape.fill(Color(.secondarySystemGroupedBackground))
-            .overlay { shape.strokeBorder(.separator.opacity(0.6), lineWidth: 0.5) }
-            .background(alignment: .bottom) {
-                if stacked {
-                    ZStack(alignment: .bottom) {
-                        RoundedRectangle(cornerRadius: 14).fill(Color(.tertiarySystemGroupedBackground)).frame(height: 20).padding(.horizontal, 26).offset(y: 12)
-                        RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground).opacity(0.8)).frame(height: 20).padding(.horizontal, 14).offset(y: 6)
-                    }
-                    .accessibilityHidden(true)
-                }
-            }
+    private var line: String {
+        let who = entry.who ?? entry.publisher?.title
+        let when = entry.at.map { FeedHomeFormat.timeOfDay($0, timeZone: store.day?.zone ?? .current) }
+        return [who, when, entry.undone == true ? "Undone" : nil].compactMap(\.self).joined(separator: " · ")
     }
 }
 
@@ -213,19 +465,6 @@ struct FeedSwipes: ViewModifier {
 }
 
 /// An item as one row: its glyph (or who it's from), its title, and a quiet line.
-struct FeedRow: View {
-    let item: Studio.FeedItem
-    var selected = false
-
-    var body: some View {
-        Button { FeedNav.open(item.id ?? "") } label: { FeedRowLabel(item: item) }
-            .tint(.primary)
-            .listRowBackground(selected ? Rectangle().fill(.fill.secondary) : nil)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityIdentifier("feedRow-\(item.id ?? "")")
-    }
-}
-
 struct FeedRowLabel: View {
     let item: Studio.FeedItem
     var detail: String?
@@ -326,30 +565,22 @@ struct FeedSnoozedLink: View {
     }
 }
 
-/// Nothing open (5a): "Nothing needs you", what was cleared today, and the snoozed link.
+/// Nothing open (5a): "Nothing needs you".
 struct FeedEmptyState: View {
-    let store: FeedStore
-
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "checkmark.circle").font(.title2).foregroundStyle(.secondary)
             Text("Nothing needs you").font(.headline)
-            if store.doneToday > 0 {
-                Text(store.doneToday == 1 ? "You cleared 1 today." : "You cleared \(store.doneToday) today.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .listRowBackground(Color.clear)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("feedEmpty")
-        FeedSnoozedLink(store: store)
     }
 }
 
-/// The toast after Snooze, Done or 👎 (5a): what happened, and Undo
-/// (`feed.reopen`). Always in the hierarchy, its content swapped: a view
+/// The toast after Snooze, Done, 👎 or Clear (5a): what happened, and Undo
+/// (`feed.reopen`, or `feed.handled.restore`). Always in the hierarchy, its content swapped: a view
 /// inserted while a menu closed (Snooze's) never drew.
 struct FeedToastView: View {
     let store: FeedStore
@@ -372,7 +603,7 @@ struct FeedToastBar: View {
         HStack(spacing: 12) {
             Text(toast.message).font(.subheadline).lineLimit(2)
             Spacer(minLength: 4)
-            Button("Undo") { Task { await store.reopen(toast.itemId, clearFeedback: toast.undoFeedback) } }
+            Button("Undo") { Task { await store.undo(toast) } }
                 .font(.subheadline.weight(.semibold)).tint(look.accent)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("feedToastUndo")

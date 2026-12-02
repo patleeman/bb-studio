@@ -41,6 +41,8 @@ function stage(config: Record<string, unknown> = {}, clock?: { now: number }) {
   const publishes: { key: string; done: Deferred<{ status: "created" }> }[] = [];
   const resolved: { key: string; note: string | null }[] = [];
   const feed: SignalsFeed = {
+    handled: async () => {},
+    filters: () => [],
     publish: (spec) => {
       const key = String(spec.key);
       if (!key.startsWith("signals:s:")) return Promise.resolve({ status: "created" as const });

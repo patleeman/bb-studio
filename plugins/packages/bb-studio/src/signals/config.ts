@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { feedFilterList } from "../feed/contract";
 
 export const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Ids the feed keys of the digest and alerts use (signals:digest:…, signals:alert:…). */
@@ -27,6 +28,8 @@ export const sourceConfigSchema = z.object({
   silentAfter: z.number().int().min(60).max(30 * 86_400).optional(),
   maxEventsPerMinute: z.number().int().min(1).max(10_000).default(60),
   enabled: z.boolean().default(true),
+  /** Filter chips on Home for this source's cards (at most 3): { id, name, icon?, match: { kind?, tag? } }. */
+  filters: feedFilterList.optional(),
 });
 export type SourceConfig = z.infer<typeof sourceConfigSchema>;
 

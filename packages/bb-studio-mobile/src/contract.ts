@@ -38,6 +38,8 @@ export const notifyInput = z.object({
   feedItemId: threadRef.optional(),
   /** A needs-you push that says what the reply of the turn running now would: that reply stays quiet for a few minutes (needs-you-quiet.ts). */
   quietsReply: z.boolean().optional(),
+  /** The app's badge once this push arrives: Studio's needs-you push sends how many items need the user. */
+  badge: z.number().int().min(0).max(9_999).optional(),
 }).superRefine((input, context) => {
   if ((input.conversationId || input.workerId) && !input.botId) context.addIssue({ code: "custom", path: ["botId"], message: "A conversation or worker needs its Bot." });
   if (input.workerId && !input.conversationId) context.addIssue({ code: "custom", path: ["conversationId"], message: "A worker needs the conversation it reports to." });

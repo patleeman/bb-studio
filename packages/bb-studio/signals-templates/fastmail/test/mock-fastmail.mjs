@@ -50,6 +50,11 @@ export function validEmailProperty(prop) {
 const KEYWORD = /^[!-~]{1,255}$/;
 const CREATE_PROPS = new Set(["mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "sender", "subject", "sentAt", "messageId", "inReplyTo", "references", "receivedAt", "bodyValues", "textBody", "htmlBody", "attachments", "bodyStructure", "headers"]);
 const SUBMISSION_CAP = "urn:ietf:params:jmap:submission";
+const CONTACTS_CAP = "urn:ietf:params:jmap:contacts";
+// ContactCard (RFC 9610) as far as the lookup uses it: the filter conditions below, OR and AND, and
+// /get of these JSContact properties.
+const CARD_FILTERS = new Set(["name", "email", "text"]);
+const CARD_PROPS = new Set(["id", "uid", "kind", "name", "emails", "nickNames", "organizations", "addressBookIds"]);
 
 /**
  * `token` is read-only (the mail source's: isReadOnly, no submission); `writeToken` may write and
@@ -78,12 +83,15 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
     ["work", { name: "Work", token: 1, objects: new Map(), log: [] }],
   ]);
   const puts = [];
-  const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0, emailGets: [] };
+  const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0, emailGets: [], contactQueries: [] };
   let failAuth = false;
   // Test hooks: a hostile session, hostile hrefs in sync replies, PUTs answered 412.
   // Mail hooks: refuse the next N submissions; hold API answers for delayMs (only requests with
-  // delayMethod in them, when it's set).
-  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null };
+  // delayMethod in them, when it's set). Contacts hooks: no contacts capability for any token
+  // (noContacts); a ContactCard/query that takes only the free-text filter (textFilterOnly).
+  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null, noContacts: false, textFilterOnly: false };
+  const contacts = [];
+  const contactsFor = (who) => who.write && !hooks.noContacts;
   let etagN = 1;
 
   const home = `/dav/calendars/user/${user}/`;
@@ -156,10 +164,28 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
     return [email, null];
   }
 
+  /** A JSContact card against a ContactCard FilterCondition or FilterOperator (substring, any case). */
+  function cardMatches(card, filter) {
+    if (filter.operator) {
+      const results = filter.conditions.map((c) => cardMatches(card, c));
+      return filter.operator === "OR" ? results.some(Boolean) : filter.operator === "AND" ? results.every(Boolean) : !results.some(Boolean);
+    }
+    const has = (text, q) => typeof text === "string" && text.toLowerCase().includes(String(q).toLowerCase());
+    const names = [card.name?.full, ...(card.name?.components ?? []).map((c) => c.value)];
+    const emails = Object.values(card.emails ?? {}).map((e) => e.address);
+    return Object.entries(filter).every(([k, q]) => {
+      if (k === "name") return names.some((n) => has(n, q));
+      if (k === "email") return emails.some((a) => has(a, q));
+      return [...names, ...emails].some((t) => has(t, q));
+    });
+  }
+
   function jmapMethod(name, args, ctx) {
     const writes_ = new Set(["Email/set", "EmailSubmission/set"]);
     if (writes_.has(name) && !ctx.write) return ["error", { type: "accountReadOnly" }];
     if ((name.startsWith("EmailSubmission/") || name.startsWith("Identity/")) && (!ctx.write || !ctx.using.includes(SUBMISSION_CAP))) return ["error", { type: "unknownMethod" }];
+    if (name.startsWith("ContactCard/") && (!ctx.contacts || !ctx.using.includes(CONTACTS_CAP))) return ["error", { type: "unknownMethod" }];
+    if (name.startsWith("ContactCard/") && name !== "ContactCard/query" && name !== "ContactCard/get") return ["error", { type: "accountReadOnly" }];
     if (args.accountId !== accountId) return ["error", { type: "accountNotFound" }];
     switch (name) {
       case "Mailbox/get":
@@ -249,6 +275,31 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
           }
         }
         return out;
+      }
+      case "ContactCard/query": {
+        const conditions = (f) => (f?.operator ? (Array.isArray(f.conditions) ? f.conditions.flatMap(conditions) : [null]) : [f]);
+        const bad = conditions(args.filter ?? {}).some((c) => !c || Object.keys(c).some((k) => !CARD_FILTERS.has(k) || (hooks.textFilterOnly && k !== "text")));
+        if (bad) return ["error", { type: "unsupportedFilter" }];
+        stats.contactQueries.push(args.filter ?? {});
+        const found = contacts.filter((c) => cardMatches(c, args.filter ?? {}));
+        const limit = Number.isInteger(args.limit) && args.limit >= 0 ? args.limit : 256;
+        return { accountId, queryState: "cq", canCalculateChanges: false, position: 0, ids: found.map((c) => c.id).slice(0, limit), total: found.length };
+      }
+      case "ContactCard/get": {
+        let ids = args.ids;
+        if (args["#ids"]) {
+          const ref = args["#ids"];
+          const from = ctx.results.get(ref.resultOf);
+          if (!from || from.name !== ref.name || ref.path !== "/ids") return ["error", { type: "invalidResultReference" }];
+          ids = from.result.ids;
+        }
+        if (!Array.isArray(ids) || ids.length > maxObjectsInGet) return ["error", { type: "requestTooLarge" }];
+        const props = args.properties ?? [...CARD_PROPS];
+        const bad = props.findIndex((p) => !CARD_PROPS.has(p));
+        if (bad >= 0) return ["error", { type: "invalidArguments", arguments: [`properties[${bad}:${props[bad]}]`] }];
+        const byId = new Map(contacts.map((c) => [c.id, c]));
+        const list = ids.filter((id) => byId.has(id)).map((id) => Object.fromEntries([["id", id], ...props.map((p) => [p, byId.get(id)[p] ?? null])]));
+        return { accountId, state: "c1", list, notFound: ids.filter((id) => !byId.has(id)) };
       }
       case "Thread/get": {
         if (!Array.isArray(args.ids) || args.ids.length > maxObjectsInGet) return ["error", { type: "requestTooLarge" }];
@@ -382,9 +433,9 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
           eventSourceUrl: `${base}/jmap/event/?types={types}&closeafter={closeafter}&ping={ping}`,
           downloadUrl: `${base}/jmap/download/{accountId}/{blobId}/{name}?type={type}`,
           uploadUrl: `${base}/jmap/upload/{accountId}/`,
-          primaryAccounts: { "urn:ietf:params:jmap:core": accountId, "urn:ietf:params:jmap:mail": accountId },
-          accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: !who.write, accountCapabilities: { "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}) } } },
-          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}) },
+          primaryAccounts: { "urn:ietf:params:jmap:core": accountId, "urn:ietf:params:jmap:mail": accountId, ...(contactsFor(who) ? { [CONTACTS_CAP]: accountId } : {}) },
+          accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: !who.write, accountCapabilities: { "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}), ...(contactsFor(who) ? { [CONTACTS_CAP]: {} } : {}) } } },
+          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}), ...(contactsFor(who) ? { [CONTACTS_CAP]: {} } : {}) },
           state: "s1",
           ...hooks.session,
         }), "application/json");
@@ -392,9 +443,10 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
       if (url.pathname === "/jmap/api/" && req.method === "POST") {
         stats.api++;
         const { using = [], methodCalls } = JSON.parse(body);
-        const ctx = { write: who.write, using, created: new Map() };
+        const ctx = { write: who.write, contacts: contactsFor(who), using, created: new Map(), results: new Map() };
         const methodResponses = methodCalls.map(([name, args, tag]) => {
           const result = jmapMethod(name, args, ctx);
+          if (!Array.isArray(result)) ctx.results.set(tag, { name, result });
           return Array.isArray(result) ? [result[0], result[1], tag] : [name, result, tag];
         });
         const answer = () => send(res, 200, JSON.stringify({ methodResponses, sessionState: "s1" }), "application/json");
@@ -454,6 +506,12 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
       addStored(email);
       pushState();
       return email;
+    },
+    /** Adds a contact card: {name?: {full?, components?}, emails?: {id: {address, pref?}}}; returns its id. */
+    addContact(card) {
+      const id = card.id ?? `C${contacts.length + 1}`;
+      contacts.push({ id, uid: `urn:uuid:${id}`, kind: "individual", addressBookIds: { AB1: true }, ...card });
+      return id;
     },
     setEvent(calId, file, data) {
       const cal = calendars.get(calId);

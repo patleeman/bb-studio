@@ -67,6 +67,8 @@ export function validatePublish(input: unknown, now: number): CheckedPublish {
   if (!resolved.problems.length) problems.push(...primaryProblems(spec.kind, resolved.actions));
   if (spec.link && !SAFE_HREF.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
   if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
+  if (spec.anchor?.end !== undefined && spec.anchor.end < spec.anchor.at) problems.push("anchor.end is before anchor.at.");
+  if (spec.anchor?.end !== undefined && spec.anchor.type !== "start") problems.push("Only a start anchor (a meeting) has an end.");
 
   if (payload.success) problems.push(...kindProblems(spec, data, resolved.actions));
   if (!resolved.problems.length) problems.push(...confirmProblems(spec, data, resolved.actions));

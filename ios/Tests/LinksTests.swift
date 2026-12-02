@@ -98,6 +98,8 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(to("bbstudio://artifact/art_1"), .studio(kind: "artifact", .artifact(id: "art_1")))
         XCTAssertEqual(to("bbstudio://recording/rec_1"), .studio(kind: "recording", .recording(id: "rec_1")))
         XCTAssertEqual(to("bbstudio://bot/bot_2"), .bot("bot_2"))
+        XCTAssertEqual(to("bbstudio://feed/fd_1"), .route(.feedItem(id: "fd_1")), "the Now & next widget's rows")
+        XCTAssertEqual(to("bbstudio://feed"), .bot(nil), "its header: Home")
         XCTAssertEqual(to("bbstudio://automations"), .route(.automations))
         XCTAssertEqual(to("bbstudio://new"), .compose(""), "New is a Bot conversation")
         XCTAssertEqual(to("bbstudio://nonsense"), .list)

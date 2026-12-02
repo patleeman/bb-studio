@@ -133,20 +133,6 @@ export class SignalsStore {
     return this.db.prepare("DELETE FROM signals_events WHERE received_at < ? AND status IN ('done', 'failed')").run(now - keepMs).changes;
   }
 
-  // The day's digest per Bot ------------------------------------------------
-
-  digest(botId: string, day: string): { n: number; entries: DigestEntry[] } | null {
-    const row = this.db.prepare("SELECT n, entries FROM signals_digests WHERE bot_id = ? AND day = ?").get(botId, day) as { n: number; entries: string } | undefined;
-    return row ? { n: row.n, entries: JSON.parse(row.entries) as DigestEntry[] } : null;
-  }
-
-  saveDigest(botId: string, day: string, n: number, entries: DigestEntry[], now: number): void {
-    this.db.prepare(`INSERT INTO signals_digests (bot_id, day, n, entries, updated_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (bot_id, day) DO UPDATE SET n = excluded.n, entries = excluded.entries, updated_at = excluded.updated_at`)
-      .run(botId, day, n, JSON.stringify(entries), now);
-    this.db.prepare("DELETE FROM signals_digests WHERE updated_at < ?").run(now - RETENTION_MS);
-  }
-
   // Alerts --------------------------------------------------------------------
 
   alert(key: string): AlertRow | null {
@@ -169,4 +155,3 @@ export class SignalsStore {
 
 export interface AlertRow { key: string; source: string; kind: string; bot_id: string | null; feed_key: string; raised_at: number }
 
-export interface DigestEntry { id: string; text: string; at: number }

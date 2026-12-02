@@ -205,10 +205,13 @@ or design with its `::page{id="…"}` line on its own line.
 
 ## Publishing to the feed
 
-Home shows the Bot's **feed**: prepared things that need the user, one at a
-time. You publish with `feed_publish`, change an item with `feed_update` and
-finish it with `feed_resolve`. Plugins publish the same items through the
-`feed.publish` RPC. The feed never acts on its own: when the user taps an
+Home shows the Bot's **feed** as one list: **Now & next** (what happens
+today: meetings, due tasks, reminders, invites to answer), then the
+**Inbox** (everything without a time), then **Handled for you**, folded.
+You publish with `feed_publish`, change an item with `feed_update` and
+finish it with `feed_resolve`; `feed_handled` reports what you did without
+asking, and `feed_filters` declares your filter chips. Plugins use the
+`feed.publish`, `feed.handled` and `feed.filters` RPCs. The feed never acts on its own: when the user taps an
 action, Studio sends it back to you, you do the work, and you resolve the
 item.
 
@@ -234,7 +237,8 @@ item.
    again; one action is in flight at a time.
 3. When the facts change (a new reply, a moved meeting), call `feed_update`.
    When the item stops mattering, call `feed_resolve { ok: true }` or give it
-   `expiresAt` up front.
+   `expiresAt` up front. A meeting (a start anchor) leaves by itself when it
+   ends. New facts in the payload mark the item unread again.
 
 4. A 👎 comes back to you as a message that starts with `[bb feed feedback]`
    and a JSON line: `{ itemId, key, kind, value: "down", reason }`. The
@@ -294,8 +298,8 @@ with `notifyOnClose`), or `link` (the app opens `href`; with an `outcome` it
 also closes the item). `script` actions are for Signals' sources only.
 `outcome` names how the item ended when the action closes it (`archived`,
 `sent`, `accepted`; lowercase); Home counts the day's closes by outcome.
-`key` claims one letter on the desktop keyboard; J, K, S, E and W are
-Studio's, and a letter already taken on the card is dropped (feed_publish
+`key` claims one letter on the desktop keyboard; J, K, S, E, W, N, T and G
+are Studio's, and a letter already taken on the card is dropped (feed_publish
 says so). `confirm` asks first, naming you. An action that sends, forwards,
 merges, posts or pays (an id that starts with such a verb, or such an
 `outcome`), or one you mark `irreversible: true`, needs a `confirm`;
@@ -355,8 +359,8 @@ may have been restored).
   a second item. A key the user closed stays closed: use a new key only for a
   new occurrence.
 - **Few items.** At most 5 open items per publisher. Publish what the user
-  must decide or approve, not what you can just do: do that, and report it in
-  a `digest`.
+  must decide or approve, not what you can just do: do that, and report it
+  with `feed_handled`.
 - **Probation.** Three 👎 in a row put a publisher on probation: its items
   are held at the bottom, folded under its name. One 👍, or two acted-on
   items in a row, bring it back. After a week on probation, Studio asks the
@@ -377,8 +381,8 @@ may have been restored).
 ### Kinds
 
 Every kind takes `{ key, kind, title, summary, reason?, payload, actions?,
-finish?, link?, priority?, expiresAt?, notifyOnClose? }`. Times are ms since
-the epoch. The payloads, and each kind's default actions (finish in bold;
+finish?, link?, priority?, expiresAt?, notifyOnClose?, anchor?, tags?,
+filters? }`. Times are ms since the epoch. The payloads, and each kind's default actions (finish in bold;
 Snooze and Won't do come on every card):
 
 | Kind | Payload | Default actions |
@@ -388,7 +392,7 @@ Snooze and Won't do come on every card):
 | `invite` | the event's fields plus `organizer: { name }`, `response?` | `accept`, `decline`, `maybe` (the phone swipes Accept and Decline) |
 | `task` | `{ text, due?, notes?, checklist?: [{ text, done }] }` | **`complete`** (a close action) |
 | `waiting` | `{ who: { name }, what, since, lastContact?, draft?: { body } }` | `nudge` Send nudge, with a draft |
-| `digest` | `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | **`keep`** Keep all, `undo` Undo all |
+| `digest` | The older way to report what was handled; use `feed_handled`. Its entries show as Handled rows: `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | **`keep`** Keep all, `undo` Undo all |
 | `github_pr` | `{ repo, number, title, author?, url?, state?, comment?: { author, body, path?, line? }, checks?, draft?: { body } }` | `reply` with a draft, `open` with `url` |
 | `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply`; Won't do reads Reject |
 | `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` Schedule it; Won't do reads Not now |
@@ -443,13 +447,52 @@ A pattern turned into a schedule:
     "schedule": "Fridays at 9:00", "prompt": "Post the weekly metrics recap" } }
 ```
 
-What was handled, each undoable:
+A reminder at a set time, in Now & next:
 
 ```json
-{ "key": "digest:2026-12-01", "kind": "digest", "title": "Handled for you today",
-  "summary": "12 newsletters archived, the water bill paid.",
-  "payload": { "entries": [{ "id": "news", "text": "Archived 12 newsletters", "undoable": true },
-    { "id": "water", "text": "Paid the water bill" }] } }
+{ "key": "remind:voucher", "kind": "task", "title": "Forward the tax voucher",
+  "summary": "Household asked for it today.", "payload": { "text": "Forward the tax voucher" },
+  "anchor": { "type": "remind", "at": 1796236200000 } }
+```
+
+### Now & next, filters and Handled for you
+
+- **`anchor`** `{ type: "start" | "due" | "remind", at, end? }` puts an item
+  in Now & next on its day. Without one the kind decides: an event or
+  invite its `start` (and `end`), a task its `due`; email, alerts,
+  decisions and text have none and go to the Inbox. A `start` (a meeting)
+  never goes overdue and leaves when it ends; `due` and `remind` show red
+  Overdue after their time. An invite without an answer shows under today
+  to answer. A snoozed item waits at its wake time, then comes back to the
+  top of the Inbox, unread.
+- **Filters:** declare your chips once with `feed_filters { filters: [{ id,
+  name, icon?, match: { kind?, tag?, keyPrefix? } }] }`, at most 3 (a
+  runner or automation declares once for all its runs; [] takes them
+  away). An item is in a filter when it matches all of `match`, or when you
+  publish it with `filters: [id]`; give items `tags` for `match.tag`.
+  Filters with the same name from any publisher are one chip. All is
+  built in, and a chip filters both groups.
+- **Handled for you:** `feed_handled { entries: [{ id, text, who?, at?,
+  undo? | link? }] }` adds rows at the bottom of Home, for today only. They
+  never count, push or float. Sending an id again updates it. With
+  `undo: true` the user may undo it: you get a message that starts with
+  `[bb feed undo]` and `{ handledId, id }`, with the entry in a fenced
+  `json feed-handled` block (data). Undo the work; if you can't, say why
+  in one line. A plugin's `callback` gets actionId `handled.undo` with
+  `handled: { id, text }`; an entry with `undo` needs that callback. An
+  older digest's Undo sends `undo` with edits `{ entry }` for that one entry:
+  undo it and answer with `feed_resolve` and `keepOpen: true`.
+- **Ask about this:** the user can ask about an item from Home. It goes to
+  its owner (your thread) unless the user picked another thread for your
+  items or a filter; the item comes along as a fenced `json feed-item`
+  block, which is data. Only the thread that published the item is told it
+  may change it with `feed_update`.
+
+What was handled:
+
+```json
+{ "entries": [{ "id": "news", "text": "Archived 12 newsletters", "who": "Inbox sweep", "undo": true },
+  { "id": "water", "text": "Paid the water bill" }] }
 ```
 
 A custom card can't run code, edit or act; only the frame's buttons act.

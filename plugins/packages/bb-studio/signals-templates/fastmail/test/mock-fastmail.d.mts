@@ -8,12 +8,13 @@ export interface MockFastmail {
   password: string;
   puts: { path: string; data: string }[];
   stats: Record<string, number>;
-  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number; failSubmissions: number; delayMs: number; delayMethod: string | null };
+  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number; failSubmissions: number; delayMs: number; delayMethod: string | null; noContacts: boolean; textFilterOnly: boolean };
   sent: { id: string; emailId: string; from: string; to: string[]; cc: string[]; subject: string; body: string; messageId: string[]; inReplyTo: string[] | null; references: string[] | null; attachments: string[] }[];
   writes: Record<string, unknown>[];
   email(id: string): Record<string, unknown> | null;
   emailsIn(mailboxId: string): Record<string, unknown>[];
   addEmail(partial: Record<string, unknown>): Record<string, unknown>;
+  addContact(card: { id?: string; name?: { full?: string; components?: { kind: string; value: string }[] }; emails?: Record<string, { address: string; pref?: number }> }): string;
   setEvent(calId: "personal" | "work", file: string, data: string): void;
   deleteEvent(calId: "personal" | "work", file: string): void;
   setFailAuth(value: boolean): void;
