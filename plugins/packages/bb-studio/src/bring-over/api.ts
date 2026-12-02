@@ -203,7 +203,7 @@ export function studioDataConfirm(preview: StudioDataPreview, missingMains = 0):
     "The threads come over first, like any thread you bring over, and stay here even if you put your old data back.",
     "bb's Bots arrive stopped, with their check-ins, runners and watchers off, and Task reminders off. If you resume a Bot here, stop it in bb so it doesn't run twice.",
     "Project leads' heartbeats are off too; turn each back on in its lead's settings.",
-    "Approvals you gave in bb (mini apps, dashboard scripts, the public skill registry) are asked for again here.",
+    "Approvals you gave in bb (mini apps, the public skill registry) are asked for again here.",
   ];
   const secrets = [preview.minisWithSecrets > 0 ? `API keys in ${plural(preview.minisWithSecrets, "mini app")}` : null, preview.watchersWithEnv > 0 ? `environment values in ${plural(preview.watchersWithEnv, "watcher")}` : null].filter(Boolean);
   if (secrets.length > 0) lines.push(`Secrets kept in Studio's data come along: ${secrets.join(" and ")}.`);

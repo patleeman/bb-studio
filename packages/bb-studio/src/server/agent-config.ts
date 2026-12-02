@@ -40,7 +40,6 @@ import { requireAppWindow } from "../app-window";
 import { withToolLabel } from "../tool-labels";
 import { ON_DEMAND_EXTRAS, scopeEntries, scopeTools, trioInstructions, type Scope, type ScopeKind } from "../tool-scope";
 import { registerScopedTools, ScopeMemory } from "../tool-scope-tools";
-import { isCanvasThreadOrigin } from "../voice/live/canvas-plugin";
 import { WORKBENCH_TOOLS } from "../workbench-agent/server";
 
 // Internal handlers kept in toolBook for pages_* / apps_* / legacy tests, not exposed to agent sessions.
@@ -222,8 +221,6 @@ export async function setupAgentConfig({
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
-    // A Visual Chat thread works with that plugin's canvas tools only (src/voice/live/canvas-plugin.ts).
-    if (isCanvasThreadOrigin(context.origin)) return { tools: [], skills: [], instructions: "" };
     if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
@@ -285,7 +282,7 @@ export async function setupAgentConfig({
   };
   const configureSession = withMemory(
     () => getMemoryService(),
-    (context) => isCanvasThreadOrigin(context.origin) || isClassifier(context.thread.title) || !!getLearning().review(context.thread.id) || typeof context.pluginMetadata?.botReview === "string",
+    (context) => isClassifier(context.thread.title) || !!getLearning().review(context.thread.id) || typeof context.pluginMetadata?.botReview === "string",
     configureStudio,
   );
   bb.agents.configure(configureSession);

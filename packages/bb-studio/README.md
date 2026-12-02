@@ -1185,7 +1185,7 @@ Search page of its own.
 
 **Tab kinds.** Everything that can be a tab beside a conversation is one
 registry, `src/tab-kinds.ts`: Conversation, Worker, Bot; Page, Whiteboard,
-Design, App, Artifact, Recording; Visual Chat board; Memory,
+Design, App, Artifact, Recording; Memory,
 Library, Scheduled (the Todos page), Todos, Conversations; VS Code; and bb's own File, Diff,
 Browser, Terminal and Workflow run. Each kind has its name, icon, the tab that
 shows it, its address, where its recent rows come from and whether it has a
@@ -1196,7 +1196,7 @@ sidebar row. The New Tab page, Recent, drag and drop, the agent's
 **New Tab.** On the fork, the side panel's New Tab page (**+**) lists
 Studio's rows in its **Recent** list with BB's own, newest first, each with
 its kind and time: the newest items of every kind the Studio tab shows,
-Visual Chat boards (when that plugin is installed), Bots, every Bot's
+Bots, every Bot's
 conversations and workers (never the conversation the panel belongs to), and
 the Bot pages and VS Code this window opened last
 (`slots.experimental_newTabItems`, `src/ui/newtab-items.tsx`; the server's
@@ -1204,8 +1204,7 @@ rows come from the `newtab_recents` RPC, `src/newtab.ts`; the opened pages
 from `src/ui/opened-tabs.ts`). Its search box finds the same kinds
 (`newtab_search`), up to eight under each kind's plural (**Conversations**,
 **Whiteboards**, …); a query that names a kind ("whiteboards") lists that
-kind's newest. Every row opens as a tab in that panel; a board opens as
-Visual Chat's board tab.
+kind's newest. Every row opens as a tab in that panel.
 
 The page's Actions are Studio's action tabs under two headings
 (`experimental_newTabGroup`), titled by the kind's name. **New**:
@@ -1617,12 +1616,12 @@ Results come in groups, the group with the best match first:
   conversation of that Bot with it, on the Bot's default model.
 - **Conversations and files** (**Recent** with nothing typed): every kind in
   the tab kinds registry (conversations, workers, pages, whiteboards,
-  designs, apps, artifacts, recordings, boards, Bots, Bot pages,
+  designs, apps, artifacts, recordings, Bots, Bot pages,
   VS Code), found by title and by Studio's search. They open as the registry
   says: a conversation in the main view, an item beside the conversation on
   screen; **⌘Enter** in a split. The launcher opens them in the main window.
-- **Apps**: BB Studio (launcher only), VS Code, Visual Chat when it is
-  installed, and any app another plugin registers.
+- **Apps**: BB Studio (launcher only), VS Code, and any app another plugin
+  registers.
 - **Actions**: New conversation, Ask the Bot, New page, **Switch to <Bot>**
   for each other Bot.
 - **Commands**: every BB command `experimental_useAppCommands()` lists (app
@@ -1664,9 +1663,6 @@ shows the item's page with no BB around it, named for the item. Each item has
 one window: opening it again brings that window forward. Up to six items can
 have a window at once; a seventh takes the place of the oldest. Links in the
 window open in BB's main window. In a browser the window is a plain popup.
-
-Visual Chat, when installed, also opens in a window of its own there
-(**⌥⇧V**); see its README.
 
 ## Pages
 

@@ -35,7 +35,7 @@ import { LauncherWindow } from "./Launcher";
 
 let root: Root;
 let host: HTMLDivElement;
-const visualChat = vi.fn();
+const videoChat = vi.fn();
 const $ = (selector: string) => host.querySelector<HTMLElement>(selector);
 const rows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="launcher-row"]')];
 const titles = () => rows().map((row) => row.querySelector('[data-testid="launcher-title"]')?.textContent);
@@ -73,8 +73,8 @@ beforeEach(() => {
   state.openLink.mockClear();
   state.items = [];
   registerLauncherItems({ experimental_launcherItem: (item: (typeof STUDIO_LAUNCHER_ITEMS)[number]) => { state.items.push({ ...item, keywords: [...(item.keywords ?? [])], key: `studio/${item.id}`, pluginId: "studio" }); } });
-  visualChat.mockReset();
-  state.items.push({ key: "visual-chat/app", pluginId: "visual-chat", id: "app", title: "Visual Chat", icon: "MessageCircle", section: "apps", order: 30, run: visualChat });
+  videoChat.mockReset();
+  state.items.push({ key: "video-chat/app", pluginId: "video-chat", id: "app", title: "Video Chat", icon: "MessageCircle", section: "apps", order: 30, run: videoChat });
   state.commands = [{ id: "app:window.new", title: "New window", group: "Window and layout", shortcut: "⇧⌘N", run: vi.fn() }, { id: "app:thread.new", title: "New conversation", group: "Threads", shortcut: "⌘N", run: vi.fn() }];
   state.rpc.mockReset().mockImplementation(async (method: string, body: unknown) => {
     if (method === "newtab_recents") return { entries: [conversation("thr_1", "Fix the build", 30), { id: "page:pg_1", title: "Roadmap", kind: "Page", icon: "FileText", updatedAt: 25, ref: { kind: "page", id: "pg_1" } }, conversation("thr_2", "Plan the offsite", 20)] };
@@ -102,7 +102,7 @@ afterEach(() => {
 it("opens on the search field with apps, actions, the recent conversations and files, then BB's commands and Studio's settings", async () => {
   await mount();
   expect(document.activeElement).toBe(input());
-  expect(titles().slice(0, 10)).toEqual(["BB Studio", "Visual Chat", "VS Code", "New conversation", "Ask the Bot", "New page", "Switch to Dot", "Fix the build", "Roadmap", "Plan the offsite"]);
+  expect(titles().slice(0, 10)).toEqual(["BB Studio", "Video Chat", "VS Code", "New conversation", "Ask the Bot", "New page", "Switch to Dot", "Fix the build", "Roadmap", "Plan the offsite"]);
   expect(titles()[10]).toBe("New window");
   expect(titles().some((title) => /hud/i.test(title ?? ""))).toBe(false);
   expect(titles()).not.toContain("Switch to Home");
@@ -125,14 +125,14 @@ it("moves with the arrows and Tab, Enter runs the row, then closes the launcher"
   expect(selected()).toBe(0);
   await press("ArrowDown");
   await press("Enter");
-  expect(visualChat).toHaveBeenCalledTimes(1);
+  expect(videoChat).toHaveBeenCalledTimes(1);
   expect(state.windows.close).toHaveBeenCalledWith(LAUNCHER_WINDOW_ID);
 });
 
 it("⌘ and a number runs that row: another plugin's app, a conversation in the main window", async () => {
   await mount();
   await press("2", { metaKey: true });
-  expect(visualChat).toHaveBeenCalledTimes(1);
+  expect(videoChat).toHaveBeenCalledTimes(1);
   expect(state.windows.close).toHaveBeenCalledWith(LAUNCHER_WINDOW_ID);
   await press("8", { metaKey: true });
   expect(state.openLink).toHaveBeenCalledWith("bb://conversation/thr_1", { source: "launcher", title: "Fix the build", modifiers: { meta: false, shift: false } });

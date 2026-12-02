@@ -67,7 +67,6 @@ registry doesn't know (Settings) parses to nothing and stays bb's.
 | App | `bb://app/mini_0123456789abcdef` | `/plugins/studio/studio/minis/mini_0123456789abcdef` | `::mini{id="mini_0123456789abcdef"}` |
 | Artifact | `bb://artifact/art_0123456789abcdef` | `/plugins/studio/studio/artifacts/art_0123456789abcdef` | `::artifact{id="art_0123456789abcdef"}` |
 | Recording | `bb://recording/rec_0123456789` | `/plugins/studio/studio/recordings/rec_0123456789` | `::recording{id="rec_0123456789"}` |
-| Visual Chat board | `bb://board/thr_board` | `/plugins/studio-visual-chat/canvas/thr_board` |  |
 | Memory | `bb://memory/bot_main` | `/plugins/studio/studio/memory/bot_main` |  |
 | Skills | `bb://skills/bot_main` | `/plugins/studio/studio/skills/bot_main` |  |
 | Library | `bb://library` | `/plugins/studio/studio` |  |
@@ -98,7 +97,6 @@ the rule above; **n/a** says why it can't.
 | App | routes | routes | routes | routes | routes | n/a [1] | routes | routes | routes | routes | routes | routes |
 | Artifact | routes | routes | routes | routes | routes | n/a [1] | routes | routes | routes | routes | routes | routes |
 | Recording | routes | routes | routes | routes | routes | n/a [1] | routes | routes | routes | routes | routes | n/a [3] |
-| Visual Chat board | routes | routes | n/a [2] | routes | routes | n/a [1] | routes | routes | routes | routes | routes | n/a [3] |
 | Memory | routes | routes | n/a [2] | routes | routes | n/a [1] | routes | routes | routes | routes | routes | n/a [3] |
 | Skills | routes | routes | n/a [2] | routes | routes | n/a [1] | routes | routes | routes | routes | routes | n/a [3] |
 | Library | routes | routes | n/a [2] | routes | routes | n/a [1] | routes | routes | routes | routes | routes | n/a [3] |

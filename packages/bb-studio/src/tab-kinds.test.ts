@@ -20,7 +20,6 @@ const SAMPLE: Record<TabKindId, TabRef> = {
   app: { kind: "app", id: "mini_0123456789abcdef" },
   artifact: { kind: "artifact", id: "art_0123456789abcdef" },
   recording: { kind: "recording", id: "rec_0123456789" },
-  board: { kind: "board", id: "thr_board" },
   memory: { kind: "memory", id: "bot_main" },
   skills: { kind: "skills", id: "bot_main" },
   library: { kind: "library", id: null },
@@ -56,7 +55,7 @@ describe("the registry", () => {
 
   it("covers the kinds the owner listed, and bb's own", () => {
     const names = TAB_KIND_REGISTRY.map((entry) => entry.name);
-    for (const name of ["Conversation", "Worker", "Page", "Whiteboard", "Design", "Visual Chat board", "Artifact", "App", "Memory", "Library", "Scheduled", "Conversations", "VS Code", "File", "Diff", "Browser", "Workflow run"]) expect(names).toContain(name);
+    for (const name of ["Conversation", "Worker", "Page", "Whiteboard", "Design", "Artifact", "App", "Memory", "Library", "Scheduled", "Conversations", "VS Code", "File", "Diff", "Browser", "Workflow run"]) expect(names).toContain(name);
     expect(TAB_KIND_REGISTRY.filter((entry) => entry.owner === "bb").map((entry) => entry.open)).toEqual([
       { via: "bb", spec: "file" }, { via: "bb", spec: "diff" }, { via: "bb", spec: "url" }, { via: "bb", spec: "terminal" },
       // The Workflows plugin lets other plugins open its run tab.
@@ -131,7 +130,6 @@ describe("addresses", () => {
     expect(refOfPath("/plugins/studio/studio/todo/loop_1/extra")).toBeNull();
     expect(refOfTab({ pluginId: "studio", tabId: "todo", params: { id: "loop_1" } })).toEqual({ kind: "todo", id: "loop_1" });
     expect(refOfTab({ pluginId: "studio", tabId: "memory-record", params: null })).toBeNull();
-    expect(refOfPath("/plugins/studio-visual-chat/canvas/new")).toBeNull();
     expect(refOfPath("/plugins/studio/studio/setup")).toBeNull();
     expect(refOfPath("/settings")).toBeNull();
     expect(itemKindOfId("rec_0123456789")).toBe("recording");

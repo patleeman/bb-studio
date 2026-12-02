@@ -16,7 +16,7 @@
 // off (they're turned on again in the lead's settings), and any scheduler
 // trigger still on is turned off. The engine's own every() rows (owner id
 // "tick") are housekeeping and stay. Approvals a person gave in bb (mini app
-// grants, dashboard scripts) are reset; they're asked for again here.
+// grants) are reset; they're asked for again here.
 // Task reminders are Studio settings, not rows: start.ts turns them off in
 // the copied key-value store.
 //
@@ -105,7 +105,7 @@ export function stopImportedStudio(db: Database.Database, now = Date.now()): Sto
     summary.otherTriggers += db.prepare("UPDATE triggers SET state = 'off' WHERE state = 'on' AND owner_id != 'tick' AND owner NOT IN (" + placeholders + ")").run(...SCHEDULER_OWNERS).changes;
     db.prepare("UPDATE triggers SET lease_until = NULL").run();
 
-    for (const table of ["mini_grants", "dashboard_script_approvals"]) {
+    for (const table of ["mini_grants"]) {
       if (!tableExists(db, table)) continue;
       try {
         summary.approvals += db.prepare(`DELETE FROM ${table}`).run().changes;

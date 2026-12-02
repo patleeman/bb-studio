@@ -247,7 +247,7 @@ export function mentionTextFor(item: DragItem): string | null {
 /**
  * The item a link or a marked element opens, for dragging it: a thread, a
  * Studio document, or any other kind of the tab kinds registry with an
- * address (a Bot, a Bot page, a board). Null for any other address.
+ * address (a Bot, a Bot page). Null for any other address.
  */
 export function linkDragItem(link: { href: string; title?: string | null }): DragItem | null {
   const threadId = threadLinkId(link.href);
@@ -272,7 +272,7 @@ export const isPanelTab = (item: DragItem): boolean => item.kind === "tab" && !i
 /**
  * The drag payload of anything the tab kinds registry opens (src/tab-kinds.ts):
  * a thread for a conversation or a worker, a document for an item, else the
- * Studio tab (or Visual Chat's board tab) that shows it. Null for bb's own
+ * Studio tab (or another plugin's tab) that shows it. Null for bb's own
  * kinds and a ref that names nothing.
  */
 export function refDragItem(ref: TabRef, title?: string | null): DragItem | null {

@@ -1,6 +1,6 @@
 // Seeds the Studio items the site shows, on the RUNNING scratch server: a
 // rich page with a chart, stats and embeds, a whiteboard, a design with
-// screens, a dashboard, a mini app with records, artifacts, a recording with
+// screens, a mini app with records, artifacts, a recording with
 // its transcript and notes, and a demo code folder. Everything is made up.
 // Items go in through Studio's CLI and RPCs where those exist without an
 // agent turn; the design and the recording's transcript are written to the
@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { design, dashboardWidgets, mini, artifacts, recording, dictation, codeFolder, launchPage, flow } from "./demo-features.mjs";
+import { design, mini, artifacts, recording, dictation, codeFolder, launchPage, flow } from "./demo-features.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = join(here, "scratch.sh");
@@ -65,11 +65,6 @@ rpc("studio", "minis.save", { id: made.id, files: mini.files, note: "First versi
 for (const record of mini.records) rpc("studio", "minis.db.insert", { id: made.id, clientId: "site-seed-client", collection: mini.collection, data: record });
 out.mini = made.id;
 
-// ---- The dashboard -------------------------------------------------------
-const dash = rpc("studio", "dashboards.create", { name: "orbit-web health", projectId: null }).dashboard;
-rpc("studio", "dashboards.edit", { id: dash.id, ops: dashboardWidgets.map((w) => ({ op: "add", ...w })) });
-out.dashboard = dash.id;
-
 // ---- The design: one round of screens, written to Studio's store ---------
 const designId = `dsn_${Math.random().toString(16).slice(2, 18).padEnd(16, "0")}`;
 let designSql = `INSERT INTO designs (id, name, created_at, updated_at, project_id, updated_by) VALUES (${q(designId)}, ${q(design.name)}, ${now - 26 * 3_600_000}, ${now - 2 * 3_600_000}, NULL, 'agent');\n`;
@@ -106,7 +101,7 @@ sql(studioDb, dicSql);
 out.dictation = dicId;
 
 // ---- The launch page, its whiteboard and its embeds -----------------------
-const pageLine = bb("studio", "pages", "create", launchPage.title, "--global", "--markdown", launchPage.body({ mini: out.mini, recording: recId, artifact: out.artifacts["search-latency.html"], dashboard: dash.id }));
+const pageLine = bb("studio", "pages", "create", launchPage.title, "--global", "--markdown", launchPage.body({ mini: out.mini, recording: recId, artifact: out.artifacts["search-latency.html"] }));
 const pageId = /pg_[a-f0-9]+/.exec(pageLine)?.[0] ?? bb("studio", "pages", "list").split("\n").find((l) => l.includes(launchPage.title)).split("\t")[0];
 const wbLine = bb("studio", "whiteboards", "create", "--page", pageId, flow.name);
 const wbId = /drw_[a-f0-9]+/.exec(wbLine)?.[0] ?? bb("studio", "whiteboards", "list").split("\n").find((l) => l.includes(flow.name)).split("\t")[0];

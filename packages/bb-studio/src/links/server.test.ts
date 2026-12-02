@@ -15,7 +15,6 @@ describe("links.resolve", () => {
     const lookups = deps();
     expect(await resolveLink({ kind: "conversation", id: "thr_1", threadId: null }, lookups)).toEqual({ found: true, title: "Fix login", spec: null });
     expect(await resolveLink({ kind: "worker", id: "thr_gone", threadId: null }, lookups)).toEqual({ found: false, title: null, spec: null });
-    expect(await resolveLink({ kind: "board", id: "thr_1", threadId: null }, lookups)).toMatchObject({ found: true, title: "Fix login" });
     expect(await resolveLink({ kind: "page", id: "pg_0123456789abcdef", threadId: null }, lookups)).toEqual({ found: true, title: "Plan", spec: null });
     expect(await resolveLink({ kind: "artifact", id: "art_0123456789abcdef", threadId: null }, lookups)).toEqual({ found: true, title: "Untitled", spec: null });
     expect(await resolveLink({ kind: "page", id: "pg_deleted", threadId: null }, lookups)).toMatchObject({ found: false });

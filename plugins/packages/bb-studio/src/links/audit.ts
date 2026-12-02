@@ -11,7 +11,6 @@ export const SAMPLE_REFS: Record<TabKindId, TabRef> = {
   app: { kind: "app", id: "mini_0123456789abcdef" },
   artifact: { kind: "artifact", id: "art_0123456789abcdef" },
   recording: { kind: "recording", id: "rec_0123456789" },
-  board: { kind: "board", id: "thr_board" },
   memory: { kind: "memory", id: "bot_main" },
   skills: { kind: "skills", id: "bot_main" },
   library: { kind: "library", id: null },

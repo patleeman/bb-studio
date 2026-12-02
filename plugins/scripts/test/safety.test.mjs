@@ -76,10 +76,10 @@ test("capture fixture modules import without loading the unrelated native databa
 test("combined captures unmount the old editor before cleanup can redirect the next capture", async () => {
   const order = [];
   const client = { resetCaptureState: async () => order.push("reset stored tabs"), navigate: async (path) => order.push(path) };
-  for (const name of ["excalidraw", "dashboards-states", "dashboards-approval"]) {
+  for (const name of ["excalidraw", "pages-states", "pages-history"]) {
     await runCapture(client, async () => { order.push(name); return async () => order.push(`delete ${name}`); }, async () => order.push("screenshot"));
   }
-  assert.deepEqual(order, ["reset stored tabs", "excalidraw", "screenshot", "about:blank", "delete excalidraw", "reset stored tabs", "dashboards-states", "screenshot", "about:blank", "delete dashboards-states", "reset stored tabs", "dashboards-approval", "screenshot", "about:blank", "delete dashboards-approval"]);
+  assert.deepEqual(order, ["reset stored tabs", "excalidraw", "screenshot", "about:blank", "delete excalidraw", "reset stored tabs", "pages-states", "screenshot", "about:blank", "delete pages-states", "reset stored tabs", "pages-history", "screenshot", "about:blank", "delete pages-history"]);
   order.length = 0;
   await assert.rejects(runCapture(client, async () => async () => order.push("cleanup"), async () => { throw new Error("assertion"); }), /assertion/);
   assert.deepEqual(order, ["reset stored tabs", "about:blank", "cleanup"]);
@@ -121,12 +121,12 @@ test("the first capture navigation clears saved tabs before app code, then prese
   };
   client.poll = async (expression) => runInNewContext(expression, document);
   await client.resetCaptureState();
-  await client.navigate("/plugins/studio/studio/dashboards/one");
+  await client.navigate("/plugins/studio/studio/pages/one");
   assert.equal(local.get("bb:studio-workspace:v1"), undefined);
   assert.equal(local.get("other preference"), "keep");
   assert.equal(session.size, 0);
   assert.equal(scripts.size, 0);
   local.set("bb:studio-workspace:v1", "tabs opened by this capture");
-  await client.navigate("/plugins/studio/studio/dashboards/two");
+  await client.navigate("/plugins/studio/studio/pages/two");
   assert.equal(local.get("bb:studio-workspace:v1"), "tabs opened by this capture");
 });

@@ -91,7 +91,7 @@ jobs:
           fi
           export GIT_INDEX_FILE="$RUNNER_TEMP/stable-index"
           git read-tree "$GITHUB_SHA"
-          for dir in bb-studio bb-studio-mobile bb-studio-visual-chat; do
+          for dir in bb-studio bb-studio-mobile; do
             git read-tree --prefix="packages/$dir/" "$GITHUB_SHA:plugins/packages/$dir"
           done
           tree=$(git write-tree)

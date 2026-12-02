@@ -48,7 +48,7 @@ export function refOf(kind: TabKindId, id: string | null): TabRef | null {
 
 const DIRECTIVE_KINDS: Record<string, TabKindId> = {
   page: "page", drawing: "whiteboard", whiteboard: "whiteboard", design: "design", mini: "app", app: "app",
-  artifact: "artifact", recording: "recording", "bot-thread": "conversation", board: "board",
+  artifact: "artifact", recording: "recording", "bot-thread": "conversation",
 };
 const DIRECTIVE_OF_KIND: Partial<Record<TabKindId, string>> = {
   page: "page", whiteboard: "drawing", design: "design", app: "mini", artifact: "artifact", recording: "recording",

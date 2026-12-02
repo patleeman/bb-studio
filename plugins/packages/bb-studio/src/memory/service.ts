@@ -177,8 +177,8 @@ export function fillSlot(instructions: string, block: string | null, slot = MEMO
 /**
  * Wraps Studio's agent configuration: every conversation and worker of a
  * Studio Bot also gets its always-on skills, at each session start or
- * resume. `skip` leaves a session alone (Visual Chat's canvas, skill review
- * forks, which have their own tool list). `memory` is read when a session
+ * resume. `skip` leaves a session alone (classifiers and skill review forks,
+ * which have their own tool list). `memory` is read when a session
  * starts, after Studio has set up. It adds no tools.
  */
 /** The text without a slot, joined as fillSlot would join an empty one. */
@@ -187,8 +187,8 @@ const dropSlot = (text: string, slot: string) => fillSlot(text, null, slot);
 /**
  * Wraps Studio's agent configuration: every conversation and worker of a
  * Studio Bot also gets its always-on skills, at each session start or
- * resume. `skip` leaves a session alone (Visual Chat's canvas, skill review
- * forks, which have their own tool list). `memory` is read when a session
+ * resume. `skip` leaves a session alone (classifiers and skill review forks,
+ * which have their own tool list). `memory` is read when a session
  * starts, after Studio has set up. It adds no tools.
  *
  * The budget (INSTRUCTIONS_LIMIT): everything but the two slots is fixed and

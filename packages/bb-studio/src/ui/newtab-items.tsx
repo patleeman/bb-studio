@@ -1,7 +1,7 @@
 // Studio's rows on the side panel's New Tab page, where the running BB has
 // `slots.experimental_newTabItems`: the newest of every kind in the tab kinds
 // registry (src/tab-kinds.ts) in its Recent list, and the same in its search.
-// The server lists what it keeps (src/newtab.ts: items, recordings, boards,
+// The server lists what it keeps (src/newtab.ts: items, recordings,
 // Bots, the Bots' conversations and workers); this window adds the pages it
 // opened last (src/ui/opened-tabs.ts: Memory, Library, Automations, Todos,
 // the Archive, VS Code). Every row opens as a tab in that panel
@@ -21,7 +21,7 @@ import { useLive } from "./live";
 import { noteOpenedTab, openedTabs, type OpenedTab } from "./opened-tabs";
 import { requestPageTab } from "./page-tab-requests";
 import { openFrom, routeContainer } from "./studio-open";
-import { openTabRef, requestPluginTab, setTabNavigator, type OpenDeps } from "./tab-open";
+import { openTabRef, setTabNavigator, type OpenDeps } from "./tab-open";
 
 type Navigate = ReturnType<typeof useBbNavigate>;
 
@@ -29,7 +29,7 @@ type Navigate = ReturnType<typeof useBbNavigate>;
 export const NEW_TAB_SEARCH_LIMIT = 40;
 
 const depsOf = (navigate: Navigate): OpenDeps => ({
-  workbench: (threadId) => workbenchOf(navigate, threadId), requestThreadTab, requestPageTab, requestPluginTab, noteOpened: (ref) => noteOpenedTab(ref),
+  workbench: (threadId) => workbenchOf(navigate, threadId), requestThreadTab, requestPageTab, noteOpened: (ref) => noteOpenedTab(ref),
 });
 
 /** Shows a row: as a tab in the conversation's panel when there is one, else where Studio opens it. */

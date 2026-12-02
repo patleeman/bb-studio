@@ -17,7 +17,7 @@ import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import { untitled } from "../kit/format";
 import type { registerLoops } from "../loops/register";
 import { planMove } from "../move-items";
-import { VISUAL_CHAT_PLUGIN_ID, type EntryRow, type NewTabSearchSources, type NewTabSources } from "../newtab";
+import { type EntryRow, type NewTabSearchSources, type NewTabSources } from "../newtab";
 import { externalResults } from "../search-external";
 import type { SearchHit, SearchIndex } from "../search-index";
 import { isPanelVisible } from "../sidebar";
@@ -186,10 +186,6 @@ export function createViewHelpers({
     const titles = await threadTitles.titles(records.filter((rec) => !rec.title?.trim()).map((rec) => rec.threadId));
     return records.map((rec) => ({ threadId: rec.threadId, kind: rec.kind, title: rec.title?.trim() || titles.get(rec.threadId) || "", updatedAt: rec.updatedAt, isMain: rec.isMain === true }));
   };
-  const visualChatBoards = async () => (await bb.sdk.plugins.callRpc({
-    pluginId: VISUAL_CHAT_PLUGIN_ID, method: "canvas.list", input: null as never,
-    outputSchema: z.object({ canvases: z.array(z.object({ threadId: z.string(), title: z.string(), updatedAt: z.number() })) }),
-  })).canvases;
   const botRows = () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, updatedAt: bot.updatedAt ?? 0 }));
   const automationTableFor = async (botId?: string) => {
     const bot = bots.stored(botId);
@@ -225,7 +221,6 @@ export function createViewHelpers({
   const newTabSources: NewTabSources = {
     items: (limit) => itemRows(searchIndex.recent(limit, { kinds: NEW_TAB_ITEM_KINDS })),
     botThreads: async (limit) => botThreadRows(botThreads.store.recent(limit).map((rec) => ({ ...rec, updatedAt: activityOf(rec, null) }))),
-    boards: visualChatBoards,
     bots: botRows,
   };
   const newTabSearchSources: NewTabSearchSources = {
@@ -240,7 +235,6 @@ export function createViewHelpers({
       const rows = await botThreadRows(found.map(({ hit, rec }) => ({ threadId: rec.threadId, kind: rec.kind, title: rec.title ?? hit.title, updatedAt: hit.updatedAt, isMain: rec.isMain })));
       return rows.map((row, index) => ({ row, score: found[index]!.hit.score }));
     },
-    boards: visualChatBoards,
     bots: botRows,
     entries: entryRows,
   };

@@ -53,7 +53,6 @@ const SHOTS = {
   "item-page-embeds": { widths: [800, 1600] },
   "item-design": { crop: [1500, 720, 1700, 820], widths: [850, 1700] },
   "item-whiteboard": { widths: [800, 1600] },
-  "item-dashboard": { widths: [800, 1600, 2400] },
   "item-mini": { crop: [0, 0, 3200, 1200], widths: [800, 1600] },
   "item-artifact": { crop: [0, 0, 3200, 1200], widths: [800, 1600] },
   "item-recording": { widths: [800, 1600, 2400] },

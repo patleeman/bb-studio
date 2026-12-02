@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 import { renameTabOf, workbenchOf } from "../../kit/app/host-sdk";
 import { errorMessage } from "../../kit/format";
 import type { workbenchContract, workspaceRpcContract } from "../contract";
-import { setTabNavigator, requestPluginTab } from "../../ui/tab-open";
+import { setTabNavigator } from "../../ui/tab-open";
 import { adaptWorkbench, clearSeenMark, runOp, type WorkbenchLike } from "../exec";
 import { commandSchema, WORKBENCH_CHANNEL, type WorkbenchCommand } from "../shared";
 import { refKey, refOfPanelTab, sameKey } from "../workspace";
@@ -90,8 +90,7 @@ export function WorkbenchAgentBridge() {
     const nav = latest.current.navigate;
     const host = workbenchOf(nav, threadId);
     if (!host) return null;
-    const id = host.threadId;
-    return adaptWorkbench(host, (spec, options) => requestPluginTab({ pluginId: spec.tab.pluginId!, tabId: spec.tab.id, params: spec.params ?? null, title: spec.title ?? "" }, { threadId: id, ...options }));
+    return adaptWorkbench(host);
   };
   const syncThread = (threadId?: string) => {
     const wb = workbenchFor(threadId);
@@ -121,9 +120,7 @@ export function WorkbenchAgentBridge() {
     void handleCommand(payload, {
       workbench: (threadId) => {
         const host = workbenchOf(nav, threadId);
-        if (!host) return null;
-        // A Visual Chat board is Visual Chat's tab: it opens it (src/ui/tab-open.ts).
-        return adaptWorkbench(host, (spec, options) => requestPluginTab({ pluginId: spec.tab.pluginId!, tabId: spec.tab.id, params: spec.params ?? null, title: spec.title ?? "" }, { threadId, ...options }));
+        return host ? adaptWorkbench(host) : null;
       },
       claim: async (requestId) => (await client.call("workbench.claim", { requestId })).go,
       reply: (requestId, message, record) => client.call("workbench.reply", { requestId, message, record }),

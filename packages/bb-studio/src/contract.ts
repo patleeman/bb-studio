@@ -464,7 +464,7 @@ export const rpcContract = defineRpcContract({
       threadKind: z.enum(["conversation", "worker"]).optional(),
     })),
   },
-  /** Studio's rows for the side panel's New Tab page (src/newtab.ts): pages, whiteboards, designs, Visual Chat boards and Bot conversations and workers, newest first; never the conversation the panel belongs to (`threadId`). */
+  /** Studio's rows for the side panel's New Tab page (src/newtab.ts): pages, whiteboards, designs and Bot conversations and workers, newest first; never the conversation the panel belongs to (`threadId`). */
   newtab_recents: { input: z.object({ threadId: z.string().min(1).max(200).nullable() }), output: z.object({ entries: z.array(newTabEntrySchema) }) },
   /** The same kinds of row, best matches for `query` first. */
   newtab_search: { input: z.object({ query: z.string().trim().min(1).max(200), threadId: z.string().min(1).max(200).nullable(), limit: z.number().int().min(1).max(60).optional() }), output: z.object({ entries: z.array(newTabEntrySchema) }) },

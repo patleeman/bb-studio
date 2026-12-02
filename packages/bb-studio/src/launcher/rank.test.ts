@@ -5,7 +5,7 @@ const entry = (title: string, section: LauncherEntry["section"], extra: Partial<
 const ENTRIES = [
   entry("BB Studio", "apps", { order: 10, keywords: ["main window"] }),
   entry("Notes", "apps", { order: 20, keywords: ["bot", "chat"] }),
-  entry("Visual Chat", "apps", { order: 30 }),
+  entry("Video Chat", "apps", { order: 30 }),
   entry("VS Code", "apps", { order: 40, keywords: ["editor"] }),
   entry("New thread", "actions", { order: 10 }),
   entry("New page", "actions", { order: 20, keywords: ["document"] }),
@@ -16,10 +16,10 @@ const titles = (rows: readonly { title: string }[]) => rows.map((row) => row.tit
 const labels = (rows: Parameters<typeof sectionLabelAt>[0], typed = true) => rows.map((_, index) => sectionLabelAt(rows, index, typed)).filter(Boolean);
 
 it("ranks a prefix over a word start over a substring over a keyword", () => {
-  expect(matchScore("vis", "Visual Chat")).toBe(MATCH.prefix);
-  expect(matchScore("chat", "Visual Chat")).toBe(MATCH.wordStart);
-  expect(matchScore("v c", "Visual Chat")).toBe(MATCH.wordStart);
-  expect(matchScore("sual", "Visual Chat")).toBe(MATCH.substring);
+  expect(matchScore("vid", "Video Chat")).toBe(MATCH.prefix);
+  expect(matchScore("chat", "Video Chat")).toBe(MATCH.wordStart);
+  expect(matchScore("v c", "Video Chat")).toBe(MATCH.wordStart);
+  expect(matchScore("deo", "Video Chat")).toBe(MATCH.substring);
   expect(matchScore("editor", "VS Code", ["editor"])).toBe(MATCH.keyword);
   expect(matchScore("zzz", "VS Code", ["editor"])).toBe(MATCH.none);
   expect(matchScore("CAFE", "Café plans")).toBe(MATCH.prefix);
@@ -30,7 +30,7 @@ it("with nothing typed in commands mode, lists every app and action in their ord
   const documents = Array.from({ length: 12 }, (_, index) => doc(`Doc ${index}`, index));
   const all = [...ENTRIES, entry("Rename thread", "commands"), entry("Todos", "settings", { key: "studio:setting:loopsEnabled", detail: "On" })];
   const rows = launcherRows({ query: "", entries: all, documents, botName: "Dot" });
-  expect(titles(rows).slice(0, 7)).toEqual(["BB Studio", "Notes", "Visual Chat", "VS Code", "New thread", "New page", "Open Activity"]);
+  expect(titles(rows).slice(0, 7)).toEqual(["BB Studio", "Notes", "Video Chat", "VS Code", "New thread", "New page", "Open Activity"]);
   const recent = rows.filter((row) => row.section === "documents");
   expect(recent).toHaveLength(MAX_DOCUMENTS);
   expect(titles(recent).slice(0, 3)).toEqual(["Doc 11", "Doc 10", "Doc 9"]);
@@ -69,7 +69,7 @@ it("mixes an entity, a command and Ask for one query, the group with the best ma
 
 it("puts better matches first inside a section, and finds documents Studio's search found by their text", () => {
   const rows = launcherRows({ query: "chat", entries: ENTRIES, documents: [doc("Chatbot ideas", 1), doc("Group chat notes", 9), doc("Unrelated", 99)], botName: null });
-  expect(titles(rows)).toEqual(["Chatbot ideas", "Group chat notes", "Visual Chat", "Notes"]);
+  expect(titles(rows)).toEqual(["Chatbot ideas", "Group chat notes", "Video Chat", "Notes"]);
   expect(titles(launcherRows({ query: "new", entries: ENTRIES, documents: [], botName: null }))).toEqual(["New thread", "New page"]);
   const found = doc("Quarterly plan", 50, { found: true });
   expect(titles(launcherRows({ query: "budget", entries: [], documents: [found, doc("Budget 2026", 1), { ...found, key: "again" }], botName: null }))).toEqual(["Budget 2026", "Quarterly plan"]);

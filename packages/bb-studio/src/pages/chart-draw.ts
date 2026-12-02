@@ -22,7 +22,7 @@ export interface StatItem {
   caption?: string;
 }
 
-/** Series colors for charts: Pages' chart blocks and dashboard charts. */
+/** Series colors for charts: Pages' chart blocks. */
 export const SERIES_COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ec4899", "#0ea5e9", "#84cc16", "#a855f7", "#ef4444"];
 
 export interface ResolvedChart {

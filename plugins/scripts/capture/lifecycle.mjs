@@ -4,7 +4,7 @@ export async function runCapture(client, setup, screenshot) {
   try {
     // The previous editor is gone, but its tabs still live in browser storage.
     // Restoring a deleted drawing on the next page can redirect that page back
-    // to the library while a new dashboard is opening.
+    // to the library while the next item is opening.
     await client.resetCaptureState();
     cleanup = await setup(client);
     await screenshot();

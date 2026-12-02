@@ -6,7 +6,6 @@ import { registerAuth } from "../auth/register";
 import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
-import type { registerDashboards } from "../dashboards/server";
 import type { registerDesign } from "../design/server";
 import type { registerDraw } from "../draw/server";
 import { HealthMonitor } from "../health";
@@ -49,7 +48,6 @@ export interface PlatformLifecycleDeps {
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
-  dashboards: ReturnType<typeof registerDashboards>;
   minis: ReturnType<typeof registerMinis>;
   triggers: TriggerEngine;
   scheduler: EngineScheduler;
@@ -82,7 +80,6 @@ export function setupPlatformLifecycle({
   drawings,
   designs,
   recordings,
-  dashboards,
   minis,
   triggers,
   scheduler,
@@ -126,7 +123,6 @@ export function setupPlatformLifecycle({
     drawings,
     designs,
     recordings,
-    dashboards,
     minis,
   });
   triggers.every("plugin-health", HEALTH_INTERVAL_MS, () => health.check().then(() => {}).catch((error) => bb.log.warn(`Plugin health check failed: ${errorText(error)}`)));

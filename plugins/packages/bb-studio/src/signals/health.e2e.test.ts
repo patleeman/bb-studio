@@ -88,6 +88,8 @@ describe("health templates through Signals", () => {
     expect(open()).toHaveLength(1);
     expect(signals.overview(200).events.filter((e) => e.kind === "health.down")).toHaveLength(1);
     expect(checked().length).toBeGreaterThan(runs);
+    // The newest run may still be waiting for its rule; wait until it has a result.
+    await until(() => checked()[0]?.result != null, 8000, "the newest check's ruling");
     expect(checked()[0]).toMatchObject({ result: "drop", summary: `1 open: ${web.base}/ answered 503` });
     // Recheck while down: the card stays open with the reason.
     await feed.act(card.id, "recheck");

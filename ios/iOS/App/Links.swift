@@ -2,8 +2,7 @@ import Foundation
 
 enum LinkKind: String, CaseIterable, Hashable {
     case conversation, worker, bot
-    case page, whiteboard, design, app, dashboard, artifact, recording
-    case board
+    case page, whiteboard, design, app, artifact, recording
     case memory, library, automations, todos, archive
     case automation, todo
     case vscode
@@ -13,8 +12,8 @@ enum LinkKind: String, CaseIterable, Hashable {
 
     var ref: Ref {
         switch self {
-        case .conversation, .worker, .board: .thread
-        case .page, .whiteboard, .design, .app, .dashboard, .artifact, .recording: .item
+        case .conversation, .worker: .thread
+        case .page, .whiteboard, .design, .app, .artifact, .recording: .item
         case .bot, .memory, .library, .automations, .todos, .archive: .bot
         case .automation, .todo: .entry
         case .workflow: .run
@@ -27,7 +26,6 @@ enum LinkKind: String, CaseIterable, Hashable {
     var name: String {
         switch self {
         case .app: "App"
-        case .board: "Visual Chat board"
         case .vscode: "VS Code"
         case .workflow: "Workflow run"
         case .browser: "Browser"
@@ -71,7 +69,6 @@ enum Links {
         if match(#"^pg_[\w-]+$"#) { return .page }
         if match(#"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#) || match(#"^drw_[0-9a-f]{16}$"#) { return .whiteboard }
         if match(#"^dsn_[0-9a-f]{16}$"#) { return .design }
-        if match(#"^dsh_[0-9a-f]{16}$"#) { return .dashboard }
         if match(#"^mini_[0-9a-f]{16}$"#) { return .app }
         if match(#"^art_[0-9a-z]{16}$"#) { return .artifact }
         if match(#"^rec_[a-z0-9]{8,32}$"#) { return .recording }
@@ -95,15 +92,14 @@ enum Links {
 
     private static let directiveKinds: [String: LinkKind] = [
         "page": .page, "drawing": .whiteboard, "whiteboard": .whiteboard, "design": .design, "mini": .app, "app": .app,
-        "dashboard": .dashboard, "artifact": .artifact, "recording": .recording, "loop": .todo, "work": .todo, "loops": .todos,
-        "bot-thread": .conversation, "board": .board,
+        "artifact": .artifact, "recording": .recording, "loop": .todo, "work": .todo, "loops": .todos,
+        "bot-thread": .conversation,
     ]
 
     nonisolated(unsafe) private static let directiveRegex = /^::([a-zA-Z-]+)\{([^}]*)\}$/
     nonisolated(unsafe) private static let attrRegex = /([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/
     nonisolated(unsafe) private static let shortLinkRegex = /^(page|thread):([^\s\/?#]+)$/
     nonisolated(unsafe) private static let threadPathRegex = /^\/(?:projects\/[^\/?#]+\/)?threads\/([^\/?#]+)(?:\/|$)/
-    nonisolated(unsafe) private static let boardPathRegex = /^\/plugins\/studio-visual-chat\/canvas\/([^\/]+)$/
 
     private static func directive(_ text: String) -> LinkRef?? {
         guard text.hasPrefix("::"), let match = text.firstMatch(of: Self.directiveRegex) else { return .none }
@@ -167,10 +163,6 @@ enum Links {
         if path.contains("/threads/"), let thread = path.firstMatch(of: Self.threadPathRegex) {
             return decode(thread.1).map { LinkRef(kind: .conversation, id: $0) }
         }
-        if path.hasPrefix("/plugins/studio-visual-chat/canvas/"), let board = path.firstMatch(of: Self.boardPathRegex) {
-            guard let id = decode(board.1), id != "new" else { return nil }
-            return LinkRef(kind: .board, id: id)
-        }
         if path == "/plugins/studio/automations" { return LinkRef(kind: .automations, id: nil) }
         if path == "/plugins/studio/vscode" || path.hasPrefix("/plugins/studio/vscode/") { return LinkRef(kind: .vscode, id: nil) }
         let root = "/plugins/studio/studio"
@@ -194,7 +186,7 @@ enum Links {
             if parts.count == 3, parts[2] == "loops" || parts[2] == "strands" { return LinkRef(kind: .todos, id: id) }
             return extra ? nil : LinkRef(kind: .bot, id: id)
         default:
-            let segments: Set<String> = ["pages", "apps", "drawings", "designs", "dashboards", "minis", "artifacts", "recordings"]
+            let segments: Set<String> = ["pages", "apps", "drawings", "designs", "minis", "artifacts", "recordings"]
             guard let id, segments.contains(first), let kind = itemKind(ofId: id) else { return nil }
             return LinkRef(kind: kind, id: id)
         }
@@ -222,10 +214,8 @@ enum Links {
         case .whiteboard: return id.map { .route(.drawing(id: $0)) } ?? .elsewhere("That link names no whiteboard.")
         case .design: return id.map { .route(.design(id: $0)) } ?? .elsewhere("That link names no design.")
         case .app: return id.map { .route(.mini(id: $0)) } ?? .elsewhere("That link names no app.")
-        case .dashboard: return .elsewhere("Dashboards open in BB on your Mac.")
         case .artifact: return id.map { .route(.artifact(id: $0)) } ?? .elsewhere("That link names no artifact.")
         case .recording: return id.map { .route(.recording(id: $0)) } ?? .elsewhere("That link names no recording.")
-        case .board: return .route(.visualChat(threadId: id))
         case .browser:
             guard let id, let url = URL(string: id), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return .elsewhere("That link names no web page.") }
             return .safari(url)

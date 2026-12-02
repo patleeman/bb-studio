@@ -49,7 +49,7 @@ const fileLocation = z.discriminatedUnion("kind", [
 
 /** What `ExperimentalWorkbench.open` takes, as far as Studio uses it. */
 export const openSpecSchema = z.discriminatedUnion("kind", [
-  /** `tab.pluginId`: another plugin's tab it lets others open (a Visual Chat board, a workflow run). */
+  /** `tab.pluginId`: another plugin's tab it lets others open (a workflow run). */
   z.object({ kind: z.literal("tab"), tab: z.object({ id: z.string().min(1).max(100), pluginId: z.string().min(1).max(100).optional() }), params: json.optional(), title: z.string().max(300).optional() }),
   z.object({
     kind: z.literal("file"),
@@ -112,15 +112,15 @@ export function stableJson(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-/** A plugin tab as an item: Studio's own by id, another plugin's (Visual Chat's) by plugin and id. */
+/** A plugin tab as an item: Studio's own by id, another plugin's (Workflows') by plugin and id. */
 export function tabItem(pluginId: string | null, tabId: string, params: JsonValue | null): string {
   return `tab:${pluginId && pluginId !== STUDIO_PLUGIN_ID ? `${pluginId}/` : ""}${tabId}:${stableJson(params)}`;
 }
 
 /** Studio's plugin id (src/kit/contract.ts), named here so the server needn't load the kit. */
 export const STUDIO_PLUGIN_ID = "studio";
-/** Other plugins whose tabs these tools open (src/tab-kinds.ts: Visual Chat's board, Workflows' run). */
-export const SIBLING_TAB_PLUGINS: ReadonlySet<string> = new Set(["studio-visual-chat", "workflows"]);
+/** Other plugins whose tabs these tools open (src/tab-kinds.ts: Workflows' run). */
+export const SIBLING_TAB_PLUGINS: ReadonlySet<string> = new Set(["workflows"]);
 
 /** What a spec opens, the same however often it is opened: a Studio tab and its params, a file, a diff, a URL. */
 export function itemOfSpec(spec: OpenSpec): string {

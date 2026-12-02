@@ -93,7 +93,7 @@ describe("fast titles", () => {
     expect(tip()?.textContent).toBe("Close");
 
     // Different owner does NOT replace an active owner ("first wins").
-    const otherDispose = installFastTitles(document, { replace: true, owner: "visual-chat" });
+    const otherDispose = installFastTitles(document, { replace: true, owner: "other-plugin" });
     expect(tip()?.textContent).toBe("Close");
     otherDispose();
     expect(tip()?.textContent).toBe("Close");
