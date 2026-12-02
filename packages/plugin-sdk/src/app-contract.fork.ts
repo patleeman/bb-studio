@@ -230,120 +230,6 @@ export interface ExperimentalReplyClassifierRegistration {
 }
 
 /**
- * A plugin's filter on a thread's timeline (see
- * {@link ExperimentalTimelineFilterRegistration}). Experimental: see
- * docs/api_to_audit.fork.md.
- */
-export interface ExperimentalTimelineFilter {
-  /**
-   * The turns to keep. Every other row (other turns, and rows with no turn
-   * id) is hidden, and everything collapsed in the kept rows opens: quiet
-   * replies draw in full, relayed and notice folds unfold, and step and
-   * command groups ("Ran N commands") open.
-   */
-  turnIds: readonly string[];
-  /**
-   * The sequence of the filter's first message (the event sequence, the
-   * same space as a timeline row's `sourceSeqStart`): older rows keep
-   * loading, one page at a time, until the loaded rows reach it or there
-   * are no older rows. Null: no paging.
-   */
-  firstSeq: number | null;
-}
-
-/**
- * Registration for `slots.experimental_timelineFilter`: a plugin narrows a
- * thread's timeline to some of its turns (Studio's strands). `get` runs
- * while the thread view renders: cheap and pure, and the same object while
- * the filter is unchanged. Registrations are asked in plugin-id order; the
- * first that returns a filter wins. Experimental: see
- * docs/api_to_audit.fork.md.
- */
-export interface ExperimentalTimelineFilterRegistration {
-  id: string;
-  /** The filter for a thread's timeline, or null for none. */
-  get(threadId: string): ExperimentalTimelineFilter | null;
-  /** Calls `listener` whenever any thread's filter or folds change; returns the unsubscribe. */
-  subscribe(listener: () => void): () => void;
-  /**
-   * Optional. Runs of a thread's timeline to fold, each into one line, while
-   * no filter is on (see {@link ExperimentalTimelineFold}). Same rules as
-   * `get`: cheap, pure, the same array while unchanged. Registrations are
-   * asked in plugin-id order; the first that returns folds wins.
-   */
-  folds?(threadId: string): readonly ExperimentalTimelineFold[] | null;
-  /** Optional. The user opened fold `id` of a thread (clicked its line). */
-  expandFold?(threadId: string, id: string): void;
-  /**
-   * Optional. Semantic zoom: a thread zoomed out draws the plugin's `View` in
-   * its timeline's place (see {@link ExperimentalTimelineZoom}). The first
-   * registration with `zoom` wins.
-   */
-  zoom?: ExperimentalTimelineZoom;
-}
-
-/**
- * A thread's timeline zoomed out (Studio's strands): at level 0 bb draws its
- * own timeline; above 0 it draws `View` in the timeline's place, in the same
- * scroll body, until `level` returns 0 again. The registration's `subscribe`
- * signals level changes. Zooming back in to a message is the plugin's: set
- * level 0 and go to the message's link (`#msg=<seq>`). Experimental: see
- * docs/api_to_audit.fork.md.
- */
-export interface ExperimentalTimelineZoom {
-  /** A thread's zoom level; 0 (or anything not above 0) draws bb's timeline. Cheap and pure. */
-  level(threadId: string): number;
-  /** What a zoomed-out thread shows in the timeline's place. */
-  View: ComponentType<ExperimentalTimelineZoomViewProps>;
-}
-
-/** What a zoomed-out thread's `View` is drawn with. */
-export interface ExperimentalTimelineZoomViewProps {
-  threadId: string;
-  /** The zoom level, above 0. */
-  level: number;
-  /** The message (seq) at the middle of the screen when the thread left level 0, or null. */
-  anchorSeq: number | null;
-  /** The newest message the user typed (its seq), or null: it changes when the user sends. */
-  latestUserSeq: number | null;
-}
-
-/**
- * What `slots.experimental_timelineFilter` answers: which of a registration's
- * optional parts this bb draws. A bb that answers nothing (undefined) folds
- * and zooms nothing. Experimental: see docs/api_to_audit.fork.md.
- */
-export interface ExperimentalTimelineFilterHost {
-  /** This bb applies `folds` and calls `expandFold`. */
-  folds: boolean;
-  /** This bb draws `zoom.View` while `zoom.level` is above 0. */
-  zoom: boolean;
-}
-
-/**
- * One run of a thread's timeline folded into one line (Studio's runs of
- * status replies). The rows of the listed turns, and rows of no turn between
- * two of them, give way to one line with `label` where the run's first message
- * was. Another turn's rows, errors, alerts and rows still running stay; a
- * message the user typed stays and ends the run there. Clicking the line calls
- * the registration's `expandFold`. Experimental: see docs/api_to_audit.fork.md.
- */
-export interface ExperimentalTimelineFold {
-  /** The plugin's id for the fold, passed back to `expandFold`. */
-  id: string;
-  /** The turns whose rows fold. */
-  turnIds: readonly string[];
-  /** The line shown in the run's place. */
-  label: string;
-  /**
-   * Optional. The line when bb folds only some of the turns (a message the
-   * user typed, a row it keeps or another turn cuts the run short): called
-   * with the turns actually folded, in order.
-   */
-  labelFor?(turnIds: readonly string[]): string;
-}
-
-/**
  * What bb knows about a message it asks a classifier about. `initiator` is
  * null for `part: "body"`. Experimental: see docs/api_to_audit.fork.md.
  */
@@ -1025,35 +911,6 @@ export type ExperimentalHostSetting = "cli-skills";
 
 export type ExperimentalHostSettingsSection = "mobile";
 
-/**
- * A part of bb's stack above a thread's composer a plugin can hide.
- * `"active-child-threads"`: the Active child threads card's list of running
- * children. A child waiting on the user still shows, with its question.
- * `"thread-context"`: the thread context row (the parent thread, changed
- * files, the pull request). An archived thread's or a removed workspace's
- * row, with Unarchive or Restore, still shows. A plugin that hides it can
- * draw the same row elsewhere with {@link ForkPluginSdkApp.experimental_ThreadContextSegments}.
- */
-export type ExperimentalHostPromptStackEntry = "active-child-threads" | "thread-context";
-
-/**
- * Which parts of the stack above the composer a plugin hides in one thread
- * (see {@link ExperimentalHideHostEntriesRegistration.promptStackFor}).
- * `get` must return the same array while nothing changed; `subscribe` is
- * called with a listener to run when it may have.
- */
-export interface ExperimentalPromptStackSource {
-  get(threadId: string): readonly ExperimentalHostPromptStackEntry[];
-  subscribe(listener: () => void): () => void;
-}
-
-/** Props of {@link ForkPluginSdkApp.experimental_ThreadContextSegments}: the thread, as the Info tab gives it. */
-export interface ExperimentalThreadContextSegmentsProps {
-  threadId: string;
-  projectId: string;
-  environment: { id: string } | null;
-}
-
 export interface ExperimentalHideHostEntriesRegistration {
   id: string;
   navigation?: readonly string[];
@@ -1061,10 +918,6 @@ export interface ExperimentalHideHostEntriesRegistration {
   settings?: readonly ExperimentalHostSetting[];
   settingsSections?: readonly ExperimentalHostSettingsSection[];
   footer?: readonly string[];
-  /** Parts of the stack above every thread's composer (see {@link ExperimentalHostPromptStackEntry}). */
-  promptStack?: readonly ExperimentalHostPromptStackEntry[];
-  /** Parts of the stack above some threads' composers, thread by thread. */
-  promptStackFor?: ExperimentalPromptStackSource;
 }
 
 /**
@@ -1190,14 +1043,6 @@ export interface ForkPluginAppSlots {
   experimental_replyClassifier(
     registration: ExperimentalReplyClassifierRegistration,
   ): void;
-  /**
-   * Narrow a thread's timeline to some of its turns (see
-   * {@link ExperimentalTimelineFilterRegistration}). Experimental: see
-   * docs/api_to_audit.fork.md.
-   */
-  experimental_timelineFilter(
-    registration: ExperimentalTimelineFilterRegistration,
-  ): ExperimentalTimelineFilterHost | void;
   /**
    * Add a section of the plugin's own rows to the sidebar, below the thread
    * list (see {@link ExperimentalSidebarSectionRegistration}). Experimental:
@@ -1634,15 +1479,6 @@ export interface ForkPluginSdkApp {
    * see docs/api_to_audit.fork.md.
    */
   experimental_useContextCard(): ExperimentalContextCard;
-  /**
-   * bb's thread context row (the parent thread, changed files, the pull
-   * request: every `experimental_threadContextSegment`, with their actions
-   * and details) for one thread, drawn where the plugin puts it, for example
-   * an Info tab section of a plugin that hides it above the composer
-   * (`promptStack` `"thread-context"`). Nothing when no segment shows.
-   * Experimental: see docs/api_to_audit.fork.md.
-   */
-  experimental_ThreadContextSegments: ComponentType<ExperimentalThreadContextSegmentsProps>;
   /**
    * Open, close and style the plugin's own windows. Experimental: see
    * docs/api_to_audit.fork.md.
