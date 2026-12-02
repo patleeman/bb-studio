@@ -18,7 +18,7 @@ struct FeedTaskBody: View {
                          tint: due < Date().addingTimeInterval(86_400) ? look.error : nil)
             }
             if let notes = payload.notes, !notes.isEmpty {
-                FeedMarkdown(markdown: notes).font(.subheadline).foregroundStyle(.secondary).lineLimit(context.full ? nil : 2)
+                FeedMarkdown(markdown: notes, lines: context.full ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
             }
             if context.full, let checklist = payload.checklist, !checklist.isEmpty {
                 ForEach(Array(checklist.enumerated()), id: \.offset) { index, entry in
@@ -222,7 +222,7 @@ struct FeedDecisionBody: View {
         VStack(alignment: .leading, spacing: 8) {
             FeedTitle(text: payload.question ?? context.item.title ?? "")
             if let text = payload.context, !text.isEmpty {
-                Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(context.full ? nil : 2)
+                FeedMarkdown(markdown: text, lines: context.full ? nil : 2).font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(Array((payload.options ?? []).enumerated()), id: \.offset) { _, option in
                 FeedDecisionOption(option: option, chosen: option.id == choice, suggested: option.id == payload.recommended,
@@ -303,7 +303,7 @@ struct FeedDecisionOther: View {
     }
 }
 
-/// Plain Markdown, for anything with a ready action and no richer shape.
+/// Markdown, for anything with a ready action and no richer shape.
 struct FeedTextBody: View {
     let title: String
     let markdown: String
@@ -312,7 +312,7 @@ struct FeedTextBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             FeedTitle(text: title)
-            FeedMarkdown(markdown: markdown).font(.subheadline).lineLimit(full ? nil : 4)
+            FeedMarkdown(markdown: markdown, lines: full ? nil : 4).font(.subheadline)
         }
     }
 }

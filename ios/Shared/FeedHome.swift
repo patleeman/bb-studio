@@ -139,7 +139,7 @@ public enum FeedHomeFormat {
             let when = at >= dayStart ? "was due at \(clock(at, timeZone: timeZone))" : days <= 1 ? "was due yesterday" : "was due \(days) days ago"
             return "\(publisher(item)) · \(when)"
         }
-        return item.reason ?? item.summary ?? ""
+        return plain(item.reason ?? item.summary ?? "")
     }
 
     /// Who an Inbox row is from: an email's sender, a waiting item's person, else the publisher.
@@ -179,6 +179,65 @@ public enum FeedHomeFormat {
     /// "1 needs you", "3 need you".
     public static func needsYouText(_ count: Int) -> String {
         "\(count) need\(count == 1 ? "s" : "") you"
+    }
+
+    /// Markdown as a row's plain line: no heading, list or quote marks, no
+    /// `**` or backticks, links as their text; fences, rules, tables' dividers
+    /// and `::directive` lines left out. Lines join with a space.
+    public static func plain(_ markdown: String) -> String {
+        var fenced = false
+        var parts: [String] = []
+        for raw in markdown.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { fenced.toggle(); continue }
+            if fenced { parts.append(line); continue }
+            if line.isEmpty || line.hasPrefix("::") || isRule(line) { continue }
+            let text = inlinePlain(String(dropBlockMarks(Substring(line))))
+            if !text.isEmpty { parts.append(text) }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// `---`, `***`, `___`, and a table's `|---|:--|` divider.
+    private static func isRule(_ line: String) -> Bool {
+        let marks = line.filter { !$0.isWhitespace }
+        guard let first = marks.first else { return false }
+        if "-*_".contains(first), marks.count >= 3, marks.allSatisfy({ $0 == first }) { return true }
+        return marks.contains("-") && marks.allSatisfy { "|-:".contains($0) }
+    }
+
+    /// The marks a block starts with: `#`s, `>`s, a bullet or number, a task box.
+    private static func dropBlockMarks(_ line: Substring) -> Substring {
+        var rest = line
+        while true {
+            let before = rest
+            if rest.first == ">" {
+                rest = rest.dropFirst()
+            } else if rest.first == "#" {
+                let hashes = rest.prefix { $0 == "#" }
+                if hashes.count <= 6, rest.dropFirst(hashes.count).first?.isWhitespace ?? true { rest = rest.dropFirst(hashes.count) }
+            } else if let first = rest.first, "-*+".contains(first), rest.dropFirst().first?.isWhitespace == true {
+                rest = rest.dropFirst()
+            } else if let first = rest.first, first.isASCII, first.isNumber {
+                let digits = rest.prefix { $0.isASCII && $0.isNumber }
+                let after = rest.dropFirst(digits.count)
+                if digits.count <= 9, let dot = after.first, dot == "." || dot == ")", after.dropFirst().first?.isWhitespace ?? true {
+                    rest = after.dropFirst()
+                }
+            } else if rest.hasPrefix("[ ]") || rest.hasPrefix("[x]") || rest.hasPrefix("[X]") {
+                rest = rest.dropFirst(3)
+            }
+            rest = rest.drop(while: \.isWhitespace)
+            if rest == before { return rest }
+        }
+    }
+
+    /// Bold, code and links as their text, by Foundation's inline parser.
+    private static func inlinePlain(_ text: String) -> String {
+        guard text.contains(where: { "*_`[]!~\\<&".contains($0) }),
+              let parsed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        else { return text }
+        return String(parsed.characters)
     }
 
     private static func format(_ at: Int, _ pattern: String, _ timeZone: TimeZone) -> String {

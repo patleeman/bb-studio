@@ -116,6 +116,35 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertEqual(FeedHomeFormat.detail(row("x", at: ms(2, 16)), dayStart: start, timeZone: utc), "A summary")
     }
 
+    func testRowLinesShowMarkdownAsPlainText() {
+        let brief = """
+            The **December changelog** is ready.
+
+            ## Sync
+
+            - **Faster first sync** Half the time. [PR](https://example.com/pr/482)
+            - [ ] Check the `export` flag
+            1. Share sheet saves
+            > Quoted line
+
+            ---
+            ::page{id="pg_x"}
+            | a | b |
+            |---|:--|
+            ```
+            code stays
+            ```
+            """
+        XCTAssertEqual(FeedHomeFormat.plain(brief),
+                       "The December changelog is ready. Sync Faster first sync Half the time. PR Check the export flag Share sheet saves Quoted line | a | b | code stays")
+        XCTAssertEqual(FeedHomeFormat.plain("Plain, as it was"), "Plain, as it was")
+        XCTAssertEqual(FeedHomeFormat.plain("#hashtag stays and 3.5 million stays"), "#hashtag stays and 3.5 million stays")
+        XCTAssertEqual(FeedHomeFormat.plain("*Emphasis* at the start"), "Emphasis at the start")
+        let row = FeedHomeRow(item: item("b", extra: ["summary": .string("## Today\n- **Three** posts")]), id: "b", at: 1, overdue: false,
+                              needsYou: false, filters: [])
+        XCTAssertEqual(FeedHomeFormat.detail(row, dayStart: 0, timeZone: utc), "Today Three posts")
+    }
+
     func testSenderAndMarker() {
         let mail = item("e", kind: "email", payload: ["from": .object(["name": .string("Ines Varga")]), "draft": .object(["body": .string("Hi")])])
         XCTAssertEqual(FeedHomeFormat.sender(mail), "Ines Varga")
