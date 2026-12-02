@@ -1,15 +1,8 @@
 // Pure helpers shared by the server and the frontend. Nothing here may import
 // a runtime value from the SDK: the frontend bundle loads this file directly.
-export type { CallLive } from "./contract";
 
 /** Realtime channel: payload `{ id }` of the recording that changed. */
 export const RECORDING_CHANGED = "recording-changed";
-
-/** Realtime channel: payload `{ live }`, the call being captured (CallLive) or null once it ended. */
-export const CALL_LIVE = "call-live";
-
-/** Talk's "Record a call" opens the source picker; dispatched on window. */
-export const NEW_CALL_EVENT = "bb-studio:talk:new-call";
 
 /** Studio's "New recording" dispatches this on window; Talk's overlay starts one. */
 export const NEW_RECORDING_EVENT = "bb-studio:talk:new-recording";
@@ -133,11 +126,6 @@ export function defaultTitle(createdAt: number, kind: "recording" | "dictation")
     minute: "2-digit",
   });
   return `${kind === "dictation" ? "Dictation" : "Recording"} · ${when}`;
-}
-
-export function callTitle(createdAt: number, app: string): string {
-  const when = new Date(createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  return `Call · ${app} · ${when}`;
 }
 
 /**

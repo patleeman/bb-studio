@@ -74,7 +74,7 @@ test("on the Studio page it lists kinds, tags and recent items, with the library
   expect(state.setPref).not.toHaveBeenCalled();
 });
 
-test("New offers the shared create list, Record a call and templates included", async () => {
+test("New offers the shared create list, templates included", async () => {
   const withTalk = { ...overview, providers: [...overview.providers, { pluginId: "talk", name: "Talk", state: "ready", detail: null, panel: null, kinds: [{ ...kind("recording", "Recordings"), label: "Recording", create: { mode: "event", event: "talk:new" } }] }] };
   const templates = [{ pluginId: "studio", id: "pg_t", title: "Weekly" }];
   rpc.call.mockImplementation((async (method: string) => method === "overview" ? withTalk : method === "templates" ? { items: templates } : { tabs: [] }) as never);
@@ -82,7 +82,7 @@ test("New offers the shared create list, Record a call and templates included", 
   await act(async () => {});
   const menu = [...container.querySelectorAll('[data-testid="menu-item"]')].map((each) => each.textContent?.trim());
   expect(menu).toEqual(createEntries(withTalk.providers as never, { templates }).map((entry) => entry.label));
-  expect(menu).toEqual(["page", "drawing", "Recording", "Record a call", "From template: Weekly"]);
+  expect(menu).toEqual(["page", "drawing", "Recording", "From template: Weekly"]);
 });
 
 test("off the Studio page it switches to the Bots list and shows a placeholder", async () => {

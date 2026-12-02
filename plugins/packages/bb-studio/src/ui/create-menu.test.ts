@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderView } from "../contract";
 import { MINI_STUDIO_KIND } from "../minis/server/provider";
-import { NEW_CALL_EVENT } from "../talk/shared/format";
 import { createEntries, newItemProject, runCreateEntry, startsGroup } from "./create-menu";
 
 const kind = (id: string, label: string, extra: Record<string, unknown> = {}) => ({ id, label, plural: `${label}s`, icon: "File", columns: [], actions: [], create: { mode: "rpc" as const }, canArchive: true, blurb: "", ...extra });
@@ -18,10 +17,10 @@ const labels = (entries: ReturnType<typeof createEntries>) => entries.map((entry
 
 afterEach(() => vi.restoreAllMocks());
 
-it("lists the kinds Studio can make in Studio's order, then Record a call, then templates", () => {
+it("lists the kinds Studio can make in Studio's order, then templates", () => {
   const entries = createEntries(providers, { templates: [{ pluginId: "pages", id: "pg_t", title: "Weekly" }] });
-  expect(labels(entries)).toEqual(["Page", "Drawing", "Recording", "Design", "Record a call", "From template: Weekly"]);
-  expect(entries.map((_, index) => startsGroup(entries, index))).toEqual([false, false, false, false, true, false]);
+  expect(labels(entries)).toEqual(["Page", "Drawing", "Recording", "Design", "From template: Weekly"]);
+  expect(entries.map((_, index) => startsGroup(entries, index))).toEqual([false, false, false, false, true]);
 });
 
 it("offers a mini app as App", () => {
@@ -55,18 +54,8 @@ it("opens what it made through the caller's opener, so a thread's Studio tab kee
   expect(open).toHaveBeenLastCalledWith("/plugins/studio/studio/pages/pg_2");
 });
 
-it("drops what Setup → Kinds turned off, and Record a call with recordings", () => {
+it("drops what Setup → Kinds turned off", () => {
   expect(labels(createEntries(providers, { off: new Set(["recording", "design", "drawing"]) }))).toEqual(["Page"]);
-  expect(labels(createEntries(providers.filter((each) => each.pluginId !== "talk")))).not.toContain("Record a call");
-});
-
-it("Record a call opens the call picker", async () => {
-  const picked = vi.fn();
-  window.addEventListener(NEW_CALL_EVENT, picked);
-  const call = createEntries(providers).find((entry) => entry.type === "call")!;
-  await runCreateEntry(call, { rpc: { call: vi.fn() }, projectId: null });
-  window.removeEventListener(NEW_CALL_EVENT, picked);
-  expect(picked).toHaveBeenCalledOnce();
 });
 
 it("hands a thread's own maker only the kinds made by RPC", async () => {

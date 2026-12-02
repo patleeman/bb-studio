@@ -16,7 +16,6 @@ import { appliedMenuSettings, menuSettings, needsMenuReload } from "../../reacti
 import { loadVoiceState } from "../../voice/live/ui/QuickSettings";
 import type { VoiceLiveState, voiceLiveContract } from "../../voice/live/contract";
 import { LIVE_VOICES, usd } from "../../voice/live/shared";
-import { CALL_STT_OPTIONS } from "../../kit/talk-contract";
 import { SETTINGS_GROUPS, STUDIO_SETTINGS } from "../schema";
 import { Card, Disclosure, Row, SectionState, Segmented, SettingControl, SettingRow, SubHeading } from "./controls";
 import { ApiKeysSection } from "./ApiKeysSection";
@@ -70,29 +69,12 @@ function VoiceSection() {
 }
 
 function RecordingsSection() {
-  const { values } = useStudioSettings();
-  const home = values?.callTranscription === CALL_STT_OPTIONS[1];
-  const local = values?.callTranscription === CALL_STT_OPTIONS[0];
-  const { set } = useStudioSettings();
-  const labels = STUDIO_SETTINGS.callTranscription.optionLabels;
   return (
     <SectionState>
       <Card>
         <SettingRow k="autoTitle" />
         <SettingRow k="autoMeetingNotes" />
-        <Row label={STUDIO_SETTINGS.callTranscription.label} description={STUDIO_SETTINGS.callTranscription.description} testId="setting-callTranscription">
-          <Segmented label="Transcribe calls" value={String(values?.callTranscription ?? CALL_STT_OPTIONS[0])}
-            options={CALL_STT_OPTIONS.map((option) => ({ value: option as string, label: labels[option] }))}
-            onChange={(next) => void set({ callTranscription: next })} />
-        </Row>
-        {home ? <SettingRow k="callServerUrl" indent /> : null}
         <SettingRow k="dictationAudioDays" />
-        <SettingRow k="callAudioRetention" />
-        <Disclosure label="Transcription models" testId="settings-transcription-models">
-          {local ? <SettingRow k="callLocalModel" /> : null}
-          {home ? <SettingRow k="callServerModel" /> : null}
-          {!local && !home ? <Row label="AI services" description="Uses the model chosen in Settings ▸ AI services." /> : null}
-        </Disclosure>
         <Disclosure label="Models for titles, summaries and cleanup" testId="settings-talk-models">
           <div className="px-4 py-3"><ModelSettings /></div>
         </Disclosure>

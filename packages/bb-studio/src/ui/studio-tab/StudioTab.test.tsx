@@ -308,7 +308,7 @@ it("shows thread-link read failures and retries loading instead of showing an em
   expect(container.textContent).toContain("Plan");
 });
 
-it("New offers the shared create list, Record a call and templates included", async () => {
+it("New offers the shared create list, templates included", async () => {
   const original = rpcCall.getMockImplementation()!;
   const providers = [
     { pluginId: "pages", name: "Pages", state: "ready", kinds: [{ id: "page", label: "Page", plural: "Pages", icon: "studio/pages", create: { mode: "rpc" } }] },
@@ -325,7 +325,7 @@ it("New offers the shared create list, Record a call and templates included", as
     await act(async () => (container.querySelector("button[aria-haspopup=menu]") as HTMLButtonElement).click());
     const menu = [...container.querySelectorAll("[role=menuitem]")].map((each) => each.textContent);
     expect(menu).toEqual(createEntries(providers as never, { templates }).map((entry) => entry.label));
-    expect(menu).toEqual(["Page", "Recording", "Record a call", "From template: Weekly"]);
+    expect(menu).toEqual(["Page", "Recording", "From template: Weekly"]);
   } finally { rpcCall.mockImplementation(original); }
 });
 

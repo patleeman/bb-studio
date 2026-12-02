@@ -1,3 +1,4 @@
+import { registerForkHeadless } from "./services/fork-headless/index.js";
 import { getOrCreateServerId } from "@bb/db";
 import {
   refreshServerAccessOrigins,
@@ -903,6 +904,7 @@ export function createApp(
     }
     return next();
   });
+  registerForkHeadless(publicApi, deps);
   const pluginCatalogService = createPluginCatalogService({
     db: deps.db,
     appVersion: deps.config.appVersion,

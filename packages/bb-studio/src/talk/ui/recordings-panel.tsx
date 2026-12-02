@@ -51,7 +51,7 @@ import { RecordingPlayer, type PlaybackState } from "./playback";
 import { UnsentNotice } from "./unsent-notice";
 import { openCollection } from "../../ui/StudioPanel";
 import { unsentAudioState } from "./unsent-state";
-import { CallTranscript, useCallLive } from "./call-ui";
+import { CallTranscript } from "./call-transcript";
 
 function useChangedSignal(onChange: (id: string) => void): void {
   useRealtime(RECORDING_CHANGED, (payload) => {
@@ -293,7 +293,6 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
   const [cleaning, setCleaning] = useState<string | null>(null);
   const cleanupRun = useRef(0);
   const notes = useNotes(id, refetch);
-  const { live: callLive } = useCallLive();
   useEffect(() => { setVersion("cleaned"); setCleaning(null); return () => { cleanupRun.current++; }; }, [id]);
   const spoken = segments.filter((segment) => segment.status !== "empty");
   const hasCleaned = spoken.length > 0 && spoken.every((segment) => segment.status === "done" && segment.cleanedText != null);
@@ -367,7 +366,6 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
   const { recording } = data;
   const activeHere = state.recordingId === id && state.phase !== "idle";
   const call = recording.call ?? null;
-  const callHere = callLive?.recordingId === id ? callLive : null;
   const badge = recordingBadge(recording, activeHere && state.phase === "recording");
   const run = (work: () => Promise<unknown>) => {
     void work().then(refetch, (cause) => toast.error(errorMessage(cause)));
@@ -466,7 +464,7 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
 
         {recording.audioRemoved ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            {call ? "Audio deleted after the Keep call audio period." : "Audio deleted to save space."}
+            Audio deleted to save space.
           </p>
         ) : null}
 
@@ -503,18 +501,7 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
         ) : null}
 
         <div className="mt-6 flex flex-wrap gap-2">
-          {call ? (
-            callHere ? (
-              <button
-                type="button"
-                className={DANGER_BUTTON}
-                disabled={callHere.phase === "stopping"}
-                onClick={() => run(() => rpc.call("recordings.call_stop", { id }))}
-              >
-                <Icon name="Square" /> {callHere.phase === "stopping" ? "Stopping…" : "Stop recording the call"}
-              </button>
-            ) : null
-          ) : activeHere ? (
+          {call ? null : activeHere ? (
             <>
               {state.phase === "recording" ? (
                 <button type="button" className={OUTLINE_BUTTON} onClick={() => void talk.pause()}>
@@ -589,7 +576,7 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
           </div>
         ) : null}
         {call ? (
-          <CallTranscript recording={recording} segments={shownSegments} live={callLive} onPlay={recording.audioRemoved ? undefined : (offsetMs) => player.seek(offsetMs, true)} />
+          <CallTranscript segments={shownSegments} onPlay={recording.audioRemoved ? undefined : (offsetMs) => player.seek(offsetMs, true)} />
         ) : segments.length === 0 ? (
           <p className="mt-4 text-sm text-muted-foreground">{activeHere ? "No transcript yet" : "This recording has no audio."}</p>
         ) : (
