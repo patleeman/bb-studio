@@ -209,11 +209,11 @@ describe("rule updates to earlier cards", () => {
     await signals.start();
     add(dir, { kind: "t.card", id: "m", summary: "Mail", data: { wake: true } });
     await until(() => items.has("signals:s:m"), 8000, "the card, in quiet hours");
-    expect(row("m#wake")).toMatchObject({ result: "wake", status: "held", owner: "thr_owner", note: "draft one" });
+    expect(row("signals-wake:m")).toMatchObject({ result: "wake", status: "held", owner: "thr_owner", note: "draft one" });
     add(dir, { kind: "t.update", id: "u", summary: "changes", data: { updates: [{ id: "m", close: "archived", note: "in Elsewhere" }] } });
     await until(() => row("u")?.status === "done", 8000, "update handled");
     expect(items.get("signals:s:m")).toMatchObject({ state: "done", closedAs: "archived" });
-    expect(row("m#wake")).toMatchObject({ status: "done", note: "Archived in Elsewhere before the wake went out" });
+    expect(row("signals-wake:m")).toMatchObject({ status: "done", note: "Archived in Elsewhere before the wake went out" });
     await signals.releaseDue();
     expect(wakes).toEqual([]);
   });

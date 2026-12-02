@@ -1,6 +1,7 @@
 // The Signals event log on Studio's database (the signals_* tables in
 // migrations.ts). One row per (source, event id): a repeat is a duplicate.
 import type Database from "better-sqlite3";
+import { ENSURED_COLUMNS, ensureColumns } from "../schema-columns";
 import type { SignalEvent } from "./events";
 
 export const RETENTION_MS = 14 * 86_400_000;
@@ -26,6 +27,8 @@ export interface EventRow {
   card: string | null;
   note: string | null;
   handled_at: number | null;
+  /** A card's wake (wakeRowId) that was delivered naming its card: that card's key. */
+  wake_card?: string | null;
 }
 
 export interface Decision {
@@ -42,7 +45,14 @@ export interface Decision {
 export const rowEvent = (row: Pick<EventRow, "body">): SignalEvent => JSON.parse(row.body) as SignalEvent;
 
 export class SignalsStore {
-  constructor(private readonly db: Database.Database) {}
+  constructor(private readonly db: Database.Database) {
+    ensureColumns(db, { signals_events: ENSURED_COLUMNS.signals_events! });
+  }
+
+  /** A delivered card's wake named its card (`key`): the owner it woke may put one draft on it. */
+  wakeNamedCard(source: string, id: string, key: string): void {
+    this.db.prepare("UPDATE signals_events SET wake_card = ? WHERE source = ? AND event_id = ? AND result = 'wake'").run(key, source, id);
+  }
 
   /** Adds the events not seen before (pending) and returns them; repeats are dropped here. */
   insertNew(events: SignalEvent[], now: number): SignalEvent[] {

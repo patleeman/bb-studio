@@ -35,6 +35,9 @@ describe("parseLine", () => {
     expect(parseLine("s", JSON.stringify({ kind: "k", id: "1", summary: "s", link: "javascript:alert(1)" }), T0).type).toBe("bad");
     expect(parseLine("s", JSON.stringify({ kind: "k", id: "1", summary: "s", data: { big: "x".repeat(17_000) } }), T0)).toMatchObject({ type: "bad", reason: expect.stringMatching(/data over/) });
     expect(parseLine("s", JSON.stringify({ kind: "k", id: "1", summary: "x".repeat(1001) }), T0).type).toBe("bad");
+    // Signals' own row ids (a card's wake) can't come from a source.
+    expect(parseLine("s", JSON.stringify({ kind: "k", id: "signals-wake:M1", summary: "s" }), T0)).toMatchObject({ type: "bad", reason: expect.stringMatching(/Signals' own/) });
+    expect(parseLine("s", JSON.stringify({ kind: "k", id: "M1 signals-wake:", summary: "s" }), T0).type).toBe("event");
   });
 
   it("gives Jev only the summary fields", () => {

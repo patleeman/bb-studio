@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type Database from "better-sqlite3";
 import { feedGroupCap, type FeedCallbackInput, type FeedHandledSpec, type FeedItem } from "../feed/contract";
 import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
-import type { SignalEvent } from "./events";
+import { RESERVED_ID_PREFIX, type SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
 import { quietUntil } from "./quiet";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type CardUpdate, type RulesDeps, type Ruling } from "./rules";
@@ -116,8 +116,12 @@ export function cardKey(source: string, id: string): string {
   const key = `signals:${source}:${id}`;
   return key.length <= 200 ? key : `signals:${source}:h:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
 }
-/** The row of the wake a card ruling asked for as well (Ruling.wake): beside the card's event, under this id. */
-export const wakeRowId = (id: string) => `${id}#wake`;
+/**
+ * The row of the wake a card ruling asked for as well (Ruling.wake): beside the card's event, under
+ * this id. Sources can't emit ids with this prefix (events.ts), so it never meets a real event.
+ */
+export const wakeRowId = (id: string) => `${RESERVED_ID_PREFIX}${id}`;
+const CLOSED_ON_HOME = "Closed on Home before the wake went out";
 /** The most open cards a source may have on Home: its `cardCap`, at most FEED_GROUP_CAP_MAX; else FEED_PUBLISHER_CAP. */
 export const sourceCardCap = (entry: Pick<SourceEntry, "config">) => feedGroupCap(entry.config?.cardCap);
 
@@ -607,6 +611,19 @@ export class SignalsService {
     const cleared = (row: EventRow) => claims.get(flightKey(row.source, row.event_id))?.cleared === true;
     // In arrival order, one message per chunk; a chunk delivered stays delivered if a later one fails.
     let left = rows.filter((row) => claims.has(flightKey(row.source, row.event_id))).sort((a, b) => a.received_at - b.received_at);
+    // A card's wake names its card only while the card is on Home; a card the user closed takes its wake
+    // with it; a card that never went out (capped, failed) leaves a plain wake, as without a card.
+    const named = new Map<string, string>();
+    left = left.filter((row) => {
+      const event = rowEvent(row);
+      if (row.event_id !== wakeRowId(event.id)) return true;
+      const key = cardKey(row.source, event.id);
+      let item: FeedItem | null = null;
+      try { item = this.deps.feed.item(key, row.bot_id); } catch { /* no feed: a plain wake */ }
+      if (item && (item.state === "new" || item.state === "snoozed")) named.set(flightKey(row.source, row.event_id), key);
+      else if (item && item.state !== "expired") { this.store.finish(row.source, row.event_id, "done", CLOSED_ON_HOME, this.now(), ["queued"]); return false; }
+      return true;
+    });
     try {
       const names = new Map([...this.entries.values()].map((entry) => [entry.id, entry.config?.name ?? entry.id]));
       while (left.length) {
@@ -615,12 +632,11 @@ export class SignalsService {
         left = left.filter((row) => !cleared(row));
         const chunk = wakeChunks(left)[0];
         if (!chunk?.length) break;
-        await this.deps.wake(owner, wakeMessage(chunk.map((row) => {
-          const event = rowEvent(row);
-          return { ...event, note: row.note, card: row.event_id === wakeRowId(event.id) ? cardKey(row.source, event.id) : null };
-        }), names));
+        await this.deps.wake(owner, wakeMessage(chunk.map((row) => ({ ...rowEvent(row), note: row.note, card: named.get(flightKey(row.source, row.event_id)) ?? null })), names));
         for (const row of chunk) {
           this.store.finish(row.source, row.event_id, "done", cleared(row) ? "Sent, then cleared" : null, this.now(), ["queued"]);
+          const card = named.get(flightKey(row.source, row.event_id));
+          if (card && !cleared(row)) this.store.wakeNamedCard(row.source, row.event_id, card);
           this.attempts.delete(flightKey(row.source, row.event_id));
         }
         left = left.slice(chunk.length);
@@ -675,6 +691,8 @@ export class SignalsService {
     try {
       const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id), entry.config?.owner ?? null, sourceCardCap(entry));
       const note = result.status === "capped" ? `The feed has ${sourceCardCap(entry)} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
+      // Its wake: a closed card's isn't sent; a capped card's goes without the card (deliverWake looks for the card when it sends).
+      if (result.status === "closed") this.clearWake(entry, event.id, CLOSED_ON_HOME);
       if (claim.cleared) {
         // A close update that came meanwhile keeps its outcome and note (and its Handled row); a `resolves` clears.
         if (!note) {
@@ -698,12 +716,19 @@ export class SignalsService {
   /** What Signals publishes for a card: the template without its script, under Signals' key. */
   private cardSpec(entry: SourceEntry, key: string, card: CardTemplate, priority: string | null): Record<string, unknown> {
     const { action: _action, ref: _ref, ...fields } = card;
-    return { ...fields, key, priority: priority === "urgent" ? "high" : "normal", reason: fields.reason ?? `From ${entry.config?.name ?? entry.id}` };
+    // notifyOnClose: the user's close comes back as "closed" (callback), which stops the card's wake if it still waits.
+    return { ...fields, key, priority: priority === "urgent" ? "high" : "normal", reason: fields.reason ?? `From ${entry.config?.name ?? entry.id}`, notifyOnClose: true };
   }
 
   /** The feed's callback for Signals' items: a card's button, the digest's, an alert's Restart. */
   async callback(input: FeedCallbackInput, botId: string | null): Promise<void> {
-    if (["closed", "reopened", "feedback", "turned-off"].includes(input.actionId)) return;
+    if (input.actionId === "closed") {
+      // Closed on Home (Done, Won't do, Dismiss; not expired): its wake, if it still waits, isn't sent.
+      const closed = input.closed?.how === "expired" || input.key.startsWith("signals:digest:") || input.key.startsWith("signals:alert:") ? null : this.cardEvent(input.key);
+      if (closed) this.clearWake(closed.entry, closed.row.event_id, CLOSED_ON_HOME);
+      return;
+    }
+    if (["reopened", "feedback", "turned-off"].includes(input.actionId)) return;
     const resolve = (ok: boolean, note: string | null) => this.deps.feed.resolve(input.key, ok, note, botId);
     // An older digest: Keep all closes it; its entries can't be undone (nothing it did is reversible), so Undo leaves it open.
     if (input.key.startsWith("signals:digest:")) { if (input.actionId === "undo") resolve(false, "Signals can't undo this."); else resolve(true, null); return; }
@@ -752,12 +777,13 @@ export class SignalsService {
   /**
    * The owner's draft for one of its source's cards (signals_card_draft):
    * the card comes back with it in payload.draft, and the Draft reply action
-   * ends with the card open. Only the source's owner may (`isOwner`), and
-   * only once per tap: while the card is working on Draft reply. Or once,
-   * unasked, on a card whose ruling woke the owner too (Ruling.wake): while
-   * the card is open, no action runs and it has no draft yet. The user's
-   * own text wins: with edits of the reply, the draft isn't put in.
-   * Answers what happened, for the tool.
+   * ends with the card open. The source's owner may (`isOwner`), only once
+   * per tap: while the card is working on Draft reply. Or the owner a card's
+   * wake (Ruling.wake) went to, once, unasked: only after that wake was
+   * delivered naming this card (not while it waits, nor when it was cleared
+   * or sent without the card), while the card is open, no action runs and it
+   * has no draft yet. The user's own text wins: with edits of the reply, the
+   * draft isn't put in. Answers what happened, for the tool.
    */
   async attachDraft(key: string, draft: { body: string; subject?: string }, isOwner: (owner: string) => Promise<boolean>): Promise<{ ok: boolean; message: string }> {
     const match = this.cardEvent(key);
@@ -765,13 +791,18 @@ export class SignalsService {
     const { entry, row } = match;
     const card = JSON.parse(row.card ?? "null") as CardTemplate | null;
     if (!card?.actions) return { ok: false, message: `${key} doesn't take a draft.` };
-    const owner = entry.config?.owner;
-    if (!owner || !(await isOwner(owner))) return { ok: false, message: `Only the owner of ${entry.config?.name ?? entry.id} may draft on its cards.` };
+    const owner = entry.config?.owner ?? null;
+    const isSourceOwner = !!owner && await isOwner(owner);
+    // The owner this card's wake was delivered to, naming this card.
+    const wake = this.store.get(entry.id, wakeRowId(row.event_id));
+    const wokenOwner = wake?.status === "done" && wake.wake_card === key ? wake.owner : null;
+    const isWoken = !!wokenOwner && (wokenOwner === owner ? isSourceOwner : await isOwner(wokenOwner));
+    if (!isSourceOwner && !isWoken) return { ok: false, message: `Only the owner of ${entry.config?.name ?? entry.id} may draft on its cards.` };
     const item = this.deps.feed.item(key, row.bot_id);
-    const asked = item?.working?.actionId === DRAFT_ACTION;
-    // Woken about this card (its ruling's wake went to this owner): one draft, unasked, before the user taps anything.
-    const woken = !!item && !item.working && (item.state === "new" || item.state === "snoozed") && card.payload.draft == null
-      && this.store.get(entry.id, wakeRowId(row.event_id))?.owner === owner;
+    // Draft reply wakes the source's owner.
+    const asked = isSourceOwner && item?.working?.actionId === DRAFT_ACTION;
+    // Woken about this card: one draft, unasked, before the user taps anything.
+    const woken = isWoken && !!item && !item.working && (item.state === "new" || item.state === "snoozed") && card.payload.draft == null;
     if (!item || (!asked && !woken)) return { ok: false, message: "The card isn't waiting for a draft: the user didn't tap Draft reply, or the draft is already there." };
     const typed = Object.entries(item.edits).some(([field, value]) => field.startsWith("draft.") && typeof value === "string" && value.trim());
     if (typed) {

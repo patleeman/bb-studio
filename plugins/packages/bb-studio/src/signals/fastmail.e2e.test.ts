@@ -247,15 +247,15 @@ describe("Fastmail templates through Signals", () => {
     expect(asked).toEqual([]);
     expect(feedStore.handledSince("bot_main", 0)).toEqual([]);
     // E1's wake for Comms waits for the end of quiet hours; E2 wakes no one.
-    expect(signals.store.get("fastmail-mail", "mail:E1#wake")).toMatchObject({ result: "wake", status: "held", owner: "run_comms", note: "known correspondent" });
-    expect(signals.store.get("fastmail-mail", "mail:E2#wake")).toBeNull();
+    expect(signals.store.get("fastmail-mail", "signals-wake:mail:E1")).toMatchObject({ result: "wake", status: "held", owner: "run_comms", note: "known correspondent" });
+    expect(signals.store.get("fastmail-mail", "signals-wake:mail:E2")).toBeNull();
     expect(sent).toEqual([]);
 
     // Quiet hours over: Comms is woken about E1, with its card's key.
     editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
     const card = open().find((i) => (i.payload as { subject: string }).subject === "Dinner?")!;
     await signals.reload();
-    signals.store.requeue("fastmail-mail", "mail:E1#wake", "held", Date.now() - 1, ["held"]);
+    signals.store.requeue("fastmail-mail", "signals-wake:mail:E1", "held", Date.now() - 1, ["held"]);
     await signals.releaseDue();
     await until(() => sent.some((m) => m.threadId === "thr_run_comms"), 8000, "Comms woken");
     const wake = sent.filter((m) => m.threadId === "thr_run_comms");

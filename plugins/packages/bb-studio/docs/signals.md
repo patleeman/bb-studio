@@ -113,7 +113,7 @@ Event fields:
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `kind` | string ≤ 100, `[a-z0-9_.-]` | yes | e.g. `mail.new`, `calendar.changed` |
-| `id` | string ≤ 200 | yes | Unique within the source; a repeat is a duplicate and is ignored. |
+| `id` | string ≤ 200 | yes | Unique within the source; a repeat is a duplicate and is ignored. Ids starting with `signals-wake:` are Signals' own (a card's `wake`); such a line is skipped. |
 | `at` | ms since epoch | no (now) | When it happened. Lag = received − `at`. |
 | `from` | `{name, address?}` | no | |
 | `summary` | string ≤ 1000 | yes | One plain line. Jev only ever sees `kind`, `from`, `summary` and `at`. |
@@ -191,7 +191,7 @@ with a 10 s timeout.
 | `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run, and `ref`, an optional object (≤ 2 KB) the source uses to find the card's subject again: ids and times, never a body or addresses. `ref` is kept with the card, listed in `cards.json`, and never shown. Or, instead of `primary`, `secondary`, `doneLabel` and `action`, the feed's `actions` list and `finish` (see "Script actions" below). Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
 | `question`, `options`, `fallback` | `ask` only: Jev (Studio Decisions) chooses one of `options` (keys from `drop`, `digest`, `wake`, and `card` when a `card` is given too) seeing only the event's `kind`, `from`, `summary` and `at`. With no answer within 20 s, or confidence under 0.6, `fallback` applies (default: the default result). |
 | `note` | Shown in the recent-events log (≤ 200). |
-| `wake` | `card` only: `{"owner"?, "note"?}`. Wake an owner about the event as well (default: the config's `owner`); the card shows either way. The wake is batched, held for quiet hours and retried like any `wake`, and its event names the card's key (`card`), so the owner can put a reply draft on it (see "Draft reply"). Dropped when the result isn't a card in the end (`low` priority, a Jev answer) or there is no owner. It is logged as its own row, `<event id>#wake`, with result `wake`. |
+| `wake` | `card` only: `{"owner"?, "note"?}`. Wake an owner about the event as well (default: the config's `owner`); the card shows either way. The wake is batched, held for quiet hours and retried like any `wake`, and its event names the card's key (`card`), so the owner can put a reply draft on it (see "Draft reply"). Dropped when the result isn't a card in the end (`low` priority, a Jev answer) or there is no owner. It is logged as its own row, `signals-wake:<event id>`, with result `wake` (a source can't use that prefix for its own ids). The wake names its card only while the card is on Home: a card the user closes before the wake goes out takes the wake with it (Done, Won't do or Dismiss stop it at once, through the feed's close callback; a close by an action, such as Archive, when the wake comes due), and a card that never reached Home (over `cardCap`, or the feed refused it) leaves a plain wake without `card`, so the event still reaches the owner. |
 | `resolves` | Any result: ids (≤ 20) of earlier events from the same source that this one clears. Their cards are resolved ("Cleared"); a card or wake of theirs still held or batched is not sent. For "one alert per outage": the recovery event resolves the outage's event. |
 | `updates` | Any result: changes (≤ 20) to the cards of earlier events from the same source, for something that changed outside Studio (the mail was archived in the mail app, the meeting moved). Each is `{"id": "<earlier event id>", …}` with one of: `"close": "<outcome>"` and an optional `"note"` (≤ 200; closes the card as that outcome, such as `archived`, with the note, and adds a Handled row "Archived <note>: <card title>"); `"snooze": <ms>` (snoozes the card until then; a held card waits until then instead); `"read": true` (marks the card read; it stays open); `"card": {…}` (a whole card template, as for `card`: the card is published again under its key, in place, and its buttons act on the new template); `read` and `card` may go together. See "Updating cards" below. |
 
@@ -338,9 +338,11 @@ reply and calls `signals_card_draft` with the card's key and the body
 `payload.draft` and ends the action with the card open, for the user to
 edit and send. One draft per tap: the tool works only while the card is
 working on Draft reply, so the owner can't change a draft later (say, just
-before Send). One exception: when the card's ruling woke the owner as well
-(`wake` on a `card` result), the owner may put one draft on it unasked, while
-the card is open, no action runs on it and it has no draft yet. If the user has typed their own reply meanwhile, their text
+before Send). One exception: when the card's ruling woke an owner as well
+(`wake` on a `card` result), the owner that wake went to (its `owner`, or the
+source's) may put one draft on it unasked, once the wake was delivered naming
+the card (not while it waits, and not when it was stopped or went without the
+card), while the card is open, no action runs on it and it has no draft yet. If the user has typed their own reply meanwhile, their text
 stays and the draft isn't put in. The wake message names the card only in
 its data block: the title and the sender's words are never in the
 instruction. With no owner, or a wake that can't be delivered, the action

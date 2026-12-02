@@ -80,10 +80,13 @@ Comms is still woken where the rules would wake it: a reply in a thread where
 you've written (unless a machine sent it), someone you've sent mail to, or
 `knownAddresses` / `knownDomains` (automated mail from them doesn't count, as
 in `"rules"`). The card result carries `wake` (docs/signals.md, "The rules
-script"), so the card shows and Comms gets the event with the card's key. Comms
-may put one reply draft on that card with `signals_card_draft` without waiting
-for Draft reply; the card then shows Send reply. The wake waits for quiet hours
-to end, like any wake that isn't urgent.
+script"), so the card shows and Comms gets the event with the card's key. Once
+that wake reached it, Comms may put one reply draft on that card with
+`signals_card_draft` without waiting for Draft reply; the card then shows Send
+reply. The wake waits for quiet hours to end, like any wake that isn't urgent.
+If you archive, answer or close the card before then, Comms isn't woken about
+it. If the card couldn't go on Home (over `cardCap`), Comms is still woken
+about the mail, without a card, as without `mailCards`.
 
 `mailFilters` turns named filters back on, one at a time, while `mailFilter`
 is `"none"` (a list, empty by default; names are case-blind, unknown names are
