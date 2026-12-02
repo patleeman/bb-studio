@@ -1,7 +1,7 @@
 // A local stand-in for the Signals runner, following docs/signals.md: scripts run from their
 // source folder with only the listed environment, stdin closed (or one JSON object for rules and
 // actions), stdout read line by line. Used by the end-to-end tests until the core runner exists.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 function env(dir, id, mode, cursor, extra = {}) {
@@ -11,11 +11,28 @@ function env(dir, id, mode, cursor, extra = {}) {
   };
 }
 
+/** spawnSync's shape, without blocking the event loop (the fake server runs in the same process). */
+export function run(file, args, { cwd, env: e, input = "", timeout = 30_000 } = {}) {
+  return new Promise((done) => {
+    const child = spawn(file, args, { cwd, env: e ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c) => (stdout += c));
+    child.stderr.on("data", (c) => (stderr += c));
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      done({ status, stdout, stderr });
+    });
+    child.stdin.end(input);
+  });
+}
+
 const parseLines = (text) => text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 
 /** Runs a poll source once: {code, lines, events, cursor, stderr}. */
-export function runPoll(dir, { id = "fastmail-calendar", cursor = "", home } = {}) {
-  const r = spawnSync("./source", [], { cwd: dir, env: env(dir, id, "poll", cursor, { HOME: home }), input: "", encoding: "utf8", timeout: 30_000 });
+export async function runPoll(dir, { id = "fastmail-calendar", cursor = "", home } = {}) {
+  const r = await run("./source", [], { cwd: dir, env: env(dir, id, "poll", cursor, { HOME: home }) });
   const lines = parseLines(r.stdout);
   const cursors = lines.filter((l) => "cursor" in l);
   return { code: r.status, lines, events: lines.filter((l) => l.kind), cursor: cursors.at(-1)?.cursor ?? cursor, stderr: r.stderr };
@@ -64,15 +81,15 @@ export function startPush(dir, { id = "fastmail-mail", cursor = "", home } = {})
 }
 
 /** Runs a source's rules script on a batch: the parsed results. */
-export function runRules(dir, events, { id = "fastmail-mail", now = Date.now(), config = {} } = {}) {
+export async function runRules(dir, events, { id = "fastmail-mail", now = Date.now(), config = {} } = {}) {
   const input = JSON.stringify({ source: id, now, config, events });
-  const r = spawnSync("./rules", [], { cwd: dir, env: env(dir, id, "push", ""), input, encoding: "utf8", timeout: 10_000 });
+  const r = await run("./rules", [], { cwd: dir, env: env(dir, id, "push", ""), input, timeout: 10_000 });
   if (r.status !== 0) throw new Error(`rules failed: ${r.stderr}`);
   return JSON.parse(r.stdout).results;
 }
 
 /** Runs an action script: {code, out, stderr}. */
-export function runAction(dir, name, input, { id = "fastmail-calendar", home } = {}) {
-  const r = spawnSync(`./actions/${name}`, [input.action], { cwd: dir, env: env(dir, id, "poll", "", { HOME: home }), input: JSON.stringify(input), encoding: "utf8", timeout: 30_000 });
+export async function runAction(dir, name, input, { id = "fastmail-calendar", home } = {}) {
+  const r = await run(`./actions/${name}`, [input.action], { cwd: dir, env: env(dir, id, "poll", "", { HOME: home }), input: JSON.stringify(input) });
   return { code: r.status, out: r.stdout ? JSON.parse(r.stdout) : null, stderr: r.stderr };
 }
