@@ -129,6 +129,14 @@ describe("mail push source", () => {
     await again.stop();
   });
 
+  test("exits when Signals closes its stdin", async () => {
+    const src = startPush(mailDir);
+    await src.next((l) => l.status === "connected");
+    const started = Date.now();
+    assert.equal(await src.closeStdin(), 0);
+    assert.ok(Date.now() - started < 2000);
+  });
+
   test("a rejected token stops with exit 78", async () => {
     mock.setFailAuth(true);
     try {

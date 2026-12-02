@@ -1,6 +1,6 @@
 // A local stand-in for the Signals runner, following docs/signals.md: scripts run from their
-// source folder with only the listed environment, stdin closed (or one JSON object for rules and
-// actions), stdout read line by line. Used by the end-to-end tests until the core runner exists.
+// source folder with only the listed environment, stdin a pipe held open for push scripts (closed
+// for poll scripts, one JSON object for rules and actions), stdout read line by line. Used by the end-to-end tests until the core runner exists.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
@@ -40,7 +40,7 @@ export async function runPoll(dir, { id = "fastmail-calendar", cursor = "", home
 
 /** Starts a push source: {lines, next(predicate, ms), stop(), exited}. */
 export function startPush(dir, { id = "fastmail-mail", cursor = "", home } = {}) {
-  const child = spawn("./source", [], { cwd: dir, env: env(dir, id, "push", cursor, { HOME: home }), stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("./source", [], { cwd: dir, env: env(dir, id, "push", cursor, { HOME: home }), stdio: ["pipe", "pipe", "pipe"] });
   const lines = [];
   const waiters = [];
   let stderr = "";
@@ -75,6 +75,11 @@ export function startPush(dir, { id = "fastmail-mail", cursor = "", home } = {})
     },
     stop() {
       child.kill("SIGTERM");
+      return exited;
+    },
+    /** Closes stdin, as Signals does when it stops. */
+    closeStdin() {
+      child.stdin.end();
       return exited;
     },
   };

@@ -34,6 +34,9 @@ function parseCursor(raw) {
 let state = parseCursor(process.env.SIGNALS_CURSOR);
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { stopping = true; process.exit(0); });
+// Signals holds stdin open as a pipe and closes it when it stops (even if Studio is killed): exit then.
+process.stdin.on("end", () => { stopping = true; process.exit(0); });
+process.stdin.resume();
 
 const jmap = new Jmap({ sessionUrl: settings.sessionUrl, token });
 const cache = stateFile("correspondents.json");

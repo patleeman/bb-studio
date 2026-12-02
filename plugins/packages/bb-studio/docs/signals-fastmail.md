@@ -153,6 +153,7 @@ An expired state or token also starts from now, and the source's log says so.
 
 - Credentials missing, or refused (401/403): a status line with the reason, then exit 78. Signals stops the source and raises a "down" alert. Fix the env file, then restart the source from the Signals page.
 - A network error on the push source: it reconnects with a back-off of 1 s doubling to 5 min, reset after 10 minutes connected. A stream with no ping for 100 s counts as dead. It prints `{"status":"connected"}` every 60 s while healthy.
+- Signals stops the push source by closing its stdin: the source exits at once (and on SIGTERM), so it never outlives Studio.
 - Other poll failures: exit 1. The next run retries, and three failures in a row raise an alert.
 
 ## Tests
