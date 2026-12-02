@@ -157,6 +157,18 @@ describe("renderers", () => {
     expect(onAct).not.toHaveBeenCalled();
   });
 
+  it("a link primary (an event's call link) opens on this device and marks the item done, without the publisher", () => {
+    const { onAct, onOpen, onDone } = card(feedItem("event", { primary: { id: "join", label: "Join", href: "https://meet.example.com/abc" }, secondary: [{ id: "agenda", label: "Agenda", href: "https://docs.example.com/a" }] }));
+    click($("[data-testid=feed-primary]"));
+    expect(onOpen).toHaveBeenCalledWith("https://meet.example.com/abc", "Join");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    // A link secondary only opens.
+    click([...document.querySelectorAll("button")].find((b) => b.textContent === "Agenda")!);
+    expect(onOpen).toHaveBeenLastCalledWith("https://docs.example.com/a", "Agenda");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onAct).not.toHaveBeenCalled();
+  });
+
   it("shows Working… and a failure note", () => {
     card(feedItem("email", { working: { actionId: "send", at: 1 } }));
     expect($<HTMLButtonElement>("[data-testid=feed-primary]")?.textContent).toBe("Working…");

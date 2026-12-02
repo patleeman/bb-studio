@@ -1,0 +1,10 @@
+{
+  "name": "Fastmail mail",
+  "mode": "push",
+  "command": ["source"],
+  "rules": "rules",
+  "quietHours": { "start": "22:00", "end": "07:00", "timezone": "America/New_York" },
+  "silentAfter": 21600,
+  "maxEventsPerMinute": 60,
+  "enabled": true
+}

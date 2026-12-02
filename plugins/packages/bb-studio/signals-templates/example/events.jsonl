@@ -1,0 +1,4 @@
+{"kind":"note.drop","id":"e1","summary":"An automated notice"}
+{"kind":"note.digest","id":"e2","summary":"A receipt arrived"}
+{"kind":"note.card","id":"e3","summary":"Standup in 10 minutes","link":"https://example.com/standup"}
+{"kind":"note.wake","id":"e4","from":{"name":"Sam Example","address":"sam@example.com"},"summary":"Can you look at the draft?"}

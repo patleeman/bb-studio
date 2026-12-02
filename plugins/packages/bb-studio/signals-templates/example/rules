@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+// A fake rules script: the event's kind names its result (note.drop, note.digest, note.card, note.wake).
+let input = "";
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  const { events } = JSON.parse(input);
+  const results = events.map((event) => {
+    const result = event.kind.split(".")[1] ?? "wake";
+    if (result === "card") {
+      return {
+        id: event.id, result: "card",
+        card: { kind: "text", title: event.summary, summary: event.summary, payload: { markdown: event.summary }, primary: { id: "seen", label: "Seen" }, action: "echo" },
+      };
+    }
+    return { id: event.id, result };
+  });
+  process.stdout.write(JSON.stringify({ results }));
+});

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../../kit/ui/icon";
+import { SIGNALS_PATH } from "../../signals/ui/route";
 import { errorMessage } from "../../kit/format";
 import { BotPageLayout } from "../../ui/bot-page";
 import { useCall, useLive } from "../../ui/live";
@@ -117,8 +118,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
         setFocus(to);
         listRef.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.scrollIntoView?.({ block: "nearest" });
       } else if (key === "primary") {
-        // As the button does: its confirm, the card's edits, no trailing save; nothing while working or for a link.
-        if (!item.primary.href) controlRef.current?.primary();
+        // As the button does: its confirm, the card's edits, no trailing save; a link primary opens and is done.
+        controlRef.current?.primary();
       } else if (key === "snooze") setSnoozeOpen(true);
       else if (key === "done") void finish(item);
     };
@@ -138,7 +139,12 @@ export default function FeedPage({ botId }: { botId?: string }) {
   );
 
   return (
-    <BotPageLayout title="Home" testId="feed-page" wide>
+    <BotPageLayout title="Home" testId="feed-page" wide actions={
+      <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}
+        className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">
+        <Icon name="Zap" className="size-3.5" />Signals
+      </button>
+    }>
       {loaded && !all.length ? (
         <section data-testid="feed-empty" className="flex min-h-[60vh] flex-col items-center justify-center text-center">
           <h1 className="text-[26px] font-medium">Nothing needs you.</h1>

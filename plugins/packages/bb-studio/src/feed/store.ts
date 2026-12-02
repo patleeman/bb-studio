@@ -53,6 +53,13 @@ function toItem(row: Row): FeedItem {
 
 export interface PublishOptions {
   cap: number;
+  /**
+   * Studio's own in-process publishers only (FeedService.publishFromStudio):
+   * a key prefix the cap counts within (the publisher's open items whose key
+   * starts with it), or null for an item outside any cap. Omitted: the cap
+   * counts all of the publisher's open items.
+   */
+  capGroup?: string | null;
   /** A plugin publisher's callback method. */
   callback?: string | null;
   /** The thread publishing it now (a thread publisher's own id, or a runner's or automation's run thread). */
@@ -144,7 +151,11 @@ export class FeedStore {
     return (this.db.prepare("SELECT callback FROM feed_items WHERE id = ?").get(id) as { callback: string | null } | undefined)?.callback ?? null;
   }
 
-  openCount(botId: string, publisher: Omit<PublisherRef, "title">): number {
+  openCount(botId: string, publisher: Omit<PublisherRef, "title">, keyPrefix?: string): number {
+    if (keyPrefix !== undefined) {
+      return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND state IN ('new','snoozed') AND substr(key, 1, ?) = ?`)
+        .get(botId, publisher.type, publisher.id, keyPrefix.length, keyPrefix) as { n: number }).n;
+    }
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND state IN ('new','snoozed')`)
       .get(botId, publisher.type, publisher.id) as { n: number }).n;
   }
@@ -162,8 +173,8 @@ export class FeedStore {
     const now = this.now();
     const existing = this.byKey(botId, publisher, spec.key);
     if (existing && (existing.state === "done" || existing.state === "dismissed")) return { status: "closed", item: existing };
-    if (!existing || existing.state === "expired") {
-      const open = this.openCount(botId, publisher);
+    if ((!existing || existing.state === "expired") && options.capGroup !== null) {
+      const open = this.openCount(botId, publisher, options.capGroup);
       if (open >= options.cap) return { status: "capped", open };
     }
     const fields = {

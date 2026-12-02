@@ -1,0 +1,9 @@
+{
+  "name": "Example",
+  "mode": "poll",
+  "command": ["source"],
+  "interval": 60,
+  "timeout": 30,
+  "rules": "rules",
+  "enabled": true
+}

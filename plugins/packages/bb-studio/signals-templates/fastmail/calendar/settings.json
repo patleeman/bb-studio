@@ -1,0 +1,16 @@
+{
+  "userName": "",
+  "homeOwner": "",
+  "commsOwner": "",
+  "timezone": "America/New_York",
+  "credentialsFile": "~/.config/staff/fastmail-caldav.env",
+  "usernameKey": "FASTMAIL_USERNAME",
+  "passwordKey": "FASTMAIL_CALDAV_APP_PASSWORD",
+  "caldavUrl": "https://caldav.fastmail.com",
+  "calendarLink": "https://app.fastmail.com/calendar/",
+  "myAddresses": [],
+  "calendars": [],
+  "soonMinutes": 10,
+  "soonCards": true,
+  "invites": "wake"
+}
