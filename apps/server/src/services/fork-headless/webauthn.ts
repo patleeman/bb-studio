@@ -4,18 +4,31 @@
 // attestation "none"; what makes a registration trusted is the enrollment
 // code or signed-in session that came with it, not the authenticator.
 // Sign-in checks a signed assertion against that stored key.
-import { createHash, createPublicKey, verify } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  type KeyObject,
+  verify,
+} from "node:crypto";
 
 export const ES256 = -7;
 export const EDDSA = -8;
 export const RS256 = -257;
 export const SUPPORTED_ALGORITHMS: readonly number[] = [ES256, EDDSA, RS256];
 
+const MIN_RSA_BITS = 2048;
 const FLAG_USER_PRESENT = 0x01;
 const FLAG_USER_VERIFIED = 0x04;
 const FLAG_ATTESTED_DATA = 0x40;
 
-export class WebAuthnError extends Error {}
+export class WebAuthnError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 = 403,
+  ) {
+    super(message);
+  }
+}
 
 export interface ClientDataCheck {
   type: "webauthn.create" | "webauthn.get";
@@ -34,11 +47,17 @@ function fail(message: string): never {
   throw new WebAuthnError(message);
 }
 
+function malformed(message: string): never {
+  throw new WebAuthnError(message, 400);
+}
+
 export function decodeBase64Url(value: unknown, what: string): Buffer {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]*$/u.test(value)) {
-    fail(`${what} is not base64url`);
+    malformed(`${what} is not base64url`);
   }
-  return Buffer.from(value, "base64url");
+  const decoded = Buffer.from(value, "base64url");
+  if (decoded.length === 0) malformed(`${what} is empty`);
+  return decoded;
 }
 
 export function rpIdForOrigin(origin: string): string {
@@ -64,7 +83,10 @@ export function checkClientData(
   try {
     data = JSON.parse(clientDataJSON.toString("utf8"));
   } catch {
-    fail("clientDataJSON is not JSON");
+    malformed("clientDataJSON is not JSON");
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    malformed("clientDataJSON is not an object");
   }
   const client = data as Record<string, unknown>;
   if (client.type !== expected.type) fail("Wrong WebAuthn ceremony");
@@ -74,13 +96,14 @@ export function checkClientData(
 }
 
 export function parseAuthData(authData: Buffer): ParsedAuthData {
-  if (authData.length < 37) fail("authenticatorData is too short");
+  if (authData.length < 37) malformed("authenticatorData is too short");
   const flags = authData[32] ?? 0;
   let credentialId: Buffer | null = null;
   if ((flags & FLAG_ATTESTED_DATA) !== 0) {
-    if (authData.length < 55) fail("attested credential data is too short");
+    if (authData.length < 55)
+      malformed("attested credential data is too short");
     const length = authData.readUInt16BE(53);
-    if (authData.length < 55 + length) fail("credential id is truncated");
+    if (authData.length < 55 + length) malformed("credential id is truncated");
     credentialId = authData.subarray(55, 55 + length);
   }
   return {
@@ -107,19 +130,21 @@ export function checkAuthData(
 
 export function checkPublicKey(spki: Buffer, algorithm: number): void {
   if (!SUPPORTED_ALGORITHMS.includes(algorithm)) fail("Unsupported algorithm");
-  let type: string | undefined;
+  let key: KeyObject;
   try {
-    type = createPublicKey({
-      key: spki,
-      format: "der",
-      type: "spki",
-    }).asymmetricKeyType;
+    key = createPublicKey({ key: spki, format: "der", type: "spki" });
   } catch {
     fail("The public key cannot be read");
   }
-  const expected =
-    algorithm === ES256 ? "ec" : algorithm === EDDSA ? "ed25519" : "rsa";
-  if (type !== expected) fail("The public key does not match its algorithm");
+  const details = key.asymmetricKeyDetails ?? {};
+  const fits =
+    algorithm === ES256
+      ? key.asymmetricKeyType === "ec" && details.namedCurve === "prime256v1"
+      : algorithm === EDDSA
+        ? key.asymmetricKeyType === "ed25519"
+        : key.asymmetricKeyType === "rsa" &&
+          (details.modulusLength ?? 0) >= MIN_RSA_BITS;
+  if (!fits) fail("The public key does not match its algorithm");
 }
 
 export function verifyAssertionSignature(args: {
