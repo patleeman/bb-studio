@@ -61,7 +61,7 @@ export function setupSignals(deps: {
   };
   const service = new SignalsService({
     db: deps.db,
-    root: signalsDir(bb.server.experimental_dataDir),
+    root: signalsDir(bb.server.experimental_dataDir, bb.pluginId),
     feed: {
       publish: async (spec, botId, capGroup) => {
         const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);

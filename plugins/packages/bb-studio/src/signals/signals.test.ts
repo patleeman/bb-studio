@@ -339,3 +339,10 @@ describe("wake messages and keys", () => {
     expect(cardKey("mail", "x".repeat(200)).length).toBeLessThanOrEqual(200);
   });
 });
+
+describe("signalsDir", () => {
+  it("is Studio's own folder in BB's data dir", async () => {
+    const { signalsDir } = await import("./config");
+    expect(signalsDir("/data", "studio")).toBe(join("/data", "plugins", "studio", "signals"));
+  });
+});

@@ -38,7 +38,8 @@ export interface SourceEntry {
   error: string | null;
 }
 
-export const signalsDir = (dataDir: string) => join(dataDir, "signals");
+/** The Signals folder: Studio's own folder in BB's data dir (`bb.server.experimental_dataDir`), like its secrets. */
+export const signalsDir = (dataDir: string, pluginId: string) => join(dataDir, "plugins", pluginId, "signals");
 export const sourcesDir = (root: string) => join(root, "sources");
 export const logsDir = (root: string) => join(root, "logs");
 
