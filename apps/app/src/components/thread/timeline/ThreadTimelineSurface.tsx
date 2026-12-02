@@ -1,4 +1,3 @@
-import { withTimelineFilter } from "./timelineFilter.fork.js";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ActiveThinking, ThreadRuntimeDisplayStatus } from "@bb/domain";
 import type { TimelineRow } from "@bb/server-contract";
@@ -128,8 +127,7 @@ function useTimelineRowsWithPendingStop({
   }, [rows, isStopping, stoppingAnchorAt, threadId]);
 }
 
-export const ThreadTimelineSurface = withTimelineFilter(ThreadTimelineSurfaceView);
-function ThreadTimelineSurfaceView({
+export function ThreadTimelineSurface({
   activeThinking,
   canSpawnChild,
   contextBoundarySeq,
