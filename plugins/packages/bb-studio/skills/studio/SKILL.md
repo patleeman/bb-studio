@@ -22,7 +22,7 @@ Items belong to a BB project or are global. Every item has a link
 a `bb://<kind>/<id>` link: `bb://page/pg_…`, `bb://whiteboard/drw_…`,
 `bb://design/dsn_…`, `bb://app/mini_…`,
 `bb://artifact/art_…`, `bb://recording/rec_…`, `bb://conversation/thr_…`,
-`bb://worker/thr_…`, `bb://bot/bot_…`, `bb://board/thr_…`,
+`bb://worker/thr_…`, `bb://bot/bot_…`,
 `bb://memory/bot_…`, `bb://archive/bot_…`,
 `bb://library`, `bb://automations`, `bb://vscode`, `bb://file/<path>`,
 `bb://workflow/wfr_…`. Both forms open the same way in BB: a click opens
