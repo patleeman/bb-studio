@@ -28,7 +28,8 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   the relay reads the turn: what started it and its final reply. It pushes
   only when the user started the turn (a message they sent) and it ended with
   a reply that says something (not `[PASS]` or only an approval card), or
-  with none. A turn Studio's keepalive, an automation, a check-in, a runner,
+  with none (a provider retry is judged by the request it retries). A turn
+  Studio's keepalive, an automation, a check-in, a runner,
   Signals, Studio, the Feed or another thread started never pushes its
   reply: what must reach the user comes as Studio's `needs-you` push. When
   the turn can't be read, the push goes out.
@@ -38,8 +39,9 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   it (the user's answer) pushes its reply (`needs-you-quiet.ts`).
 - **Needs-you always goes out.** It carries its own collapse key (one per
   Feed item), so it is never folded into a conversation's reply window. At
-  the desk it is held like the rest, but sent as itself when the user leaves,
-  never dropped as read or as old.
+  the desk it is held like the rest and sent as itself when the user leaves,
+  unless its ask is over by then (the thread was read after it was held, or
+  Studio says its Feed item is closed, `needsYou.open`); it never expires.
 - **One push per conversation per 3 minutes.** A plain reply push
   (`turn-finished`, no `coalesceKey`, no loop, no interaction)
   goes out at once and opens a window for its conversation (else its thread).

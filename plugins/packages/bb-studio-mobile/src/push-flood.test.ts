@@ -77,6 +77,7 @@ async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: b
       },
       plugins: {
         callRpc: async ({ pluginId, method }: { pluginId: string; method: string }) => {
+          if (pluginId === "studio" && method === "needsYou.open") throw new Error("Studio is not running");
           options.asked?.push(`${pluginId}.${method}`);
           throw new Error(`no ${method}`);
         },
@@ -180,6 +181,41 @@ describe("BB's push for a finished turn", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
+  it("keeps the quiet at when the needs-you came in, not when the desk released it: hold 10:00, answer 10:01, leave 10:02, the reply at 10:03 pushes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const t = Date.UTC(2026, 11, 2, 10, 0);
+    vi.setSystemTime(t);
+    const host = await relay({ threads: { thr_conv: [{ request: user("Book it?"), reply: "Which hotel?", startedAt: t - 60_000 }] } });
+    const beat = (state: "active" | "away") => host.harness.behavior.callRpc("desk_beat", { clientId: "desktop-test1", state, source: "system" });
+    try {
+      await beat("active");
+      await host.harness.behavior.callRpc("notify", { title: "Dot", body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "dot", projectId: "proj_personal", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1", quietsReply: true });
+      expect(host.requests).toEqual([]);
+      vi.setSystemTime(t + 60_000);
+      host.threads.set("thr_conv", [{ request: user("B, please"), reply: "Booked the Hilton.", startedAt: t + 60_000 }]);
+      vi.setSystemTime(t + 120_000);
+      await beat("away");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(host.requests.map((request) => request.body.kind)).toEqual(["needs-you"]);
+      vi.setSystemTime(t + 180_000);
+      await host.push("thr_conv", "Booked the Hilton.");
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "turn-finished", aps: { alert: { body: "Booked the Hilton." } } });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("judges a provider retry by the request it retries: a retry of the user's turn pushes, of an automation's doesn't", async () => {
+    const retry = (of: number) => ({ initiator: "system", systemMessageKind: "unlabeled", retryOfRequestId: `creq_${of}`, retryAttempt: 1, input: [{ type: "text", text: "again" }] });
+    const host = await relay({ threads: {
+      thr_user: [{ request: user("Book it"), reply: null }, { request: retry(0), reply: "Booked." }],
+      thr_auto: [{ request: automation("Check the build"), reply: null }, { request: retry(0), reply: "The build failed." }],
+    } });
+    try {
+      await host.push("thr_user", "Booked.");
+      await host.push("thr_auto", "The build failed.");
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_user"]);
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
   it("sends a needs-you at once, outside the conversation's reply window: a reply at 0 s, read at 20 s, the ask at 60 s", async () => {
     vi.useFakeTimers();
     const host = await relay();
@@ -280,7 +316,9 @@ describe("rules", () => {
     [{ initiator: "user", input: [{ type: "text", text: "[bb signals] 2 new events" }] }, "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}" }] }, "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "[bb feed] The user marked it handled." }] }, "relayed"],
-    [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] }, "user"],
+    [{ initiator: "user", systemMessageKind: "unlabeled", pluginSubmission: { pluginId: "studio", data: { kind: "feed-reply" } }, input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] }, "user"],
+    // Text alone can't claim to be the user's reply (an outside email appended to a feed action, say).
+    [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\n```json feed-edits\n{ \"note\": \"x\" }\n```" }] }, "relayed"],
     [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, "user"],
   ])("trigger of %j is %s", (request, trigger) => expect(triggerOf(request)).toBe(trigger));
 

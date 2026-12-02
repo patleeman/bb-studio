@@ -30,6 +30,7 @@ async function relay() {
     },
   });
   const read = new Map<string, number>();
+  const closedItems = new Set<string>();
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   const host = createFakePluginHost({
     pluginId: "mobile", settings: { apnsKey: key, apnsKeyId: "test" },
@@ -38,6 +39,12 @@ async function relay() {
         get: async ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId, lastReadAt: read.get(threadId) ?? 0, latestAttentionAt: 1 }),
         interactions: { list: async () => [] },
         events: { list: async () => [] },
+      },
+      plugins: {
+        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { itemIds: string[] } }) => {
+          if (pluginId !== "studio" || method !== "needsYou.open") throw new Error(`no ${method}`);
+          return { open: input.itemIds.filter((id) => !closedItems.has(id)) };
+        },
       },
     } as never,
   });
@@ -53,7 +60,7 @@ async function relay() {
   const beat = (state: "active" | "away", clientId = "desktop-test1") => host.harness.behavior.callRpc("desk_beat", { clientId, state, source: "system" });
   const status = async () => (await host.harness.behavior.callRpc("push_status", null) as { deskHold: unknown }).deskHold;
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-  return { ...host, sent, read, push, needsYou, beat, status, settle };
+  return { ...host, sent, read, closedItems, push, needsYou, beat, status, settle };
 }
 
 describe("hold phone notifications while at the desk", () => {
@@ -106,6 +113,21 @@ describe("hold phone notifications while at the desk", () => {
       await host.settle();
       expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Trip", "2 updates while you were away"]);
       expect(host.sent[0]).toMatchObject({ kind: "needs-you", feedItemId: "fd_1" });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("drops a held needs-you on release once its ask is over: the thread read after it was held, or its Feed item closed", async () => {
+    const host = await relay();
+    try {
+      await host.beat("active");
+      await host.needsYou("thr_read", "Read", "fd_read");
+      await host.needsYou("thr_closed", "Closed", "fd_closed");
+      await host.needsYou("thr_open", "Open", "fd_open");
+      host.read.set("thr_read", Date.now() + 1_000);
+      host.closedItems.add("fd_closed");
+      await host.beat("away");
+      await host.settle();
+      expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Open"]);
     } finally { await host.harness.lifecycle.dispose(); }
   });
 

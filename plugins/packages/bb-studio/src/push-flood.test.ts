@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "./migrations";
 import { BotThreads, type Signals, type ThreadFacts } from "./bot/threads";
 import { PING_TEXT } from "./bot/cache";
-import { MainPushes, previewOf, userStarted, type MainPushInput } from "./main-push";
+import { MainPushes, previewOf, turnRequest, userStarted, type MainPushInput } from "./main-push";
 import { quietByDefault, repliesAllowed, type PushLevel } from "./push-levels";
 
 const dispose: (() => Promise<void>)[] = [];
@@ -181,9 +181,11 @@ describe("Main's pushes", () => {
     expect(userStarted({ initiator: "user", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
     // BB stores every request with a systemMessageKind: a person's is "unlabeled".
     expect(userStarted({ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
-    // A reply the user typed into a Feed item is theirs; a bare action or a Feed note isn't.
-    expect(userStarted({ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] })).toBe(true);
-    expect(userStarted({ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action." }] })).toBe(false);
+    // A reply the user typed into a Feed item is theirs, by Studio's own mark on the send; text alone can't claim it.
+    const typed = "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```";
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: typed }], pluginSubmission: { pluginId: "studio", data: { kind: "feed-reply" } } })).toBe(true);
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: typed }] })).toBe(false);
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: typed }], pluginSubmission: { pluginId: "other", data: { kind: "feed-reply" } } })).toBe(false);
   });
 
   it("pushes nothing for a cache keepalive, even when the reply isn't [PASS]", async () => {
@@ -210,5 +212,19 @@ describe("Main's pushes", () => {
   it("previews plain text from markdown", () => {
     expect(previewOf("> **Heads up:** the [deploy](https://example.com) failed.\n\n```\nlog\n```")).toBe("Heads up: the deploy failed.");
     expect(previewOf("| a | b |\n|---|---|")).toBe("New message");
+  });
+});
+
+describe("a provider retry", () => {
+  it("is judged by the request it retries: BB stamps the retry \"system\"", () => {
+    const original = { requestId: "creq_1", initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Book the hotel" }] };
+    const retry = { requestId: "creq_2", initiator: "system", retryOfRequestId: "creq_1", retryAttempt: 1, input: [{ type: "text", text: "Book the hotel" }] };
+    const request = turnRequest([{ data: retry, createdAt: 2_000 }, { data: original, createdAt: 1_000 }]);
+    expect(request).toEqual({ data: original, at: 2_000 });
+    expect(userStarted(request!.data)).toBe(true);
+    // A retry of an automation's turn stays the automation's; a retry whose original is out of reach is BB's.
+    expect(userStarted(turnRequest([{ data: { ...retry, retryOfRequestId: "creq_0" }, createdAt: 2_000 }, { data: { requestId: "creq_0", initiator: "user", input: [{ type: "text", text: "[bb automation due:x] Check" }] } }])!.data)).toBe(false);
+    expect(userStarted(turnRequest([{ data: retry, createdAt: 2_000 }])!.data)).toBe(false);
+    expect(turnRequest([])).toBeNull();
   });
 });

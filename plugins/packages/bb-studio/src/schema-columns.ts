@@ -16,11 +16,6 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
 };
 
 /**
- * Tables Studio creates when missing, for the same reason: no migration
- * index to collide on. Each statement is `CREATE … IF NOT EXISTS`, so it is
- * safe to run at every start; later columns go in ENSURED_COLUMNS.
- */
-/**
  * Each raiser's own needs-you mark on a conversation (src/bot/threads.ts
  * setNeedsYou): the agent's, the user's, a waiting thread's.
  * bot_threads.needs_you_* shows the newest. BotThreads ensures it too, and
@@ -39,6 +34,11 @@ export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_fla
      SELECT thread_id, COALESCE(needs_you_source, 'bot'), needs_you_reason, COALESCE(needs_you_at, updated_at)
      FROM bot_threads WHERE needs_you_reason IS NOT NULL AND kind = 'conversation' AND archived_at IS NULL`;
 
+/**
+ * Tables Studio creates when missing, for the same reason: no migration
+ * index to collide on. Each statement is `CREATE … IF NOT EXISTS`, so it is
+ * safe to run at every start; later columns go in ENSURED_COLUMNS.
+ */
 export const ENSURED_TABLES: readonly string[] = [
   NEEDS_YOU_FLAGS_TABLE,
   // A conversation's Workspace (src/workbench-agent/store.ts): its tabs, open and closed, and its state.

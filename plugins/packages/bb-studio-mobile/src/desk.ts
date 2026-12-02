@@ -37,7 +37,7 @@ export function holdable(message: ExpoMessage): boolean {
     && data.category === undefined && data.loopId === undefined && (message.collapseId === undefined || needsYou(message));
 }
 
-/** Studio's needs-you push: held at the desk like the rest, but always sent once the user is away, never dropped as seen or as old. */
+/** Studio's needs-you push: held at the desk like the rest; sent once the user is away unless its ask is over (stillNeeded), never dropped as old. */
 const needsYou = (message: ExpoMessage) => message.data?.kind === "needs-you";
 const expires = (push: HeldPush, now: number) => !needsYou(push.message) && now - push.heldAt > HOLD_MAX_MS;
 
@@ -93,6 +93,8 @@ export type DeskHoldDeps = {
   now?: () => number;
   /** Whether the user saw the thread: true seen, false unseen, undefined unknown (treated as unseen). */
   seen(key: { threadId: string; workerId?: string }): Promise<boolean | undefined>;
+  /** Whether a held needs-you push still says something on release: false once its ask is over (read since `heldAt`, or its item closed). */
+  stillNeeded?(message: ExpoMessage, heldAt: number): Promise<boolean>;
   /** Sends the pushes that go out when the user leaves. */
   send(messages: ExpoMessage[]): Promise<void>;
   log?(message: string): void;
@@ -213,7 +215,8 @@ export class DeskHold {
           late,
         ]).finally(() => { if (timer) clearTimeout(timer); });
       }));
-      const unseen = pushes.filter((push, index) => needsYou(push.message) || unique.get(ids[index]!)?.seen !== true);
+      const needed = await Promise.all(pushes.map(async (push) => (needsYou(push.message) ? (await this.deps.stillNeeded?.(push.message, push.heldAt).catch(() => true)) ?? true : true)));
+      const unseen = pushes.filter((push, index) => (needsYou(push.message) ? needed[index] : unique.get(ids[index]!)?.seen !== true));
       // Each needs-you goes out as itself (its item, its key); the other unseen pushes as before.
       const messages = [...unseen.filter((push) => needsYou(push.message)).map((push) => push.message), ...awayMessages(unseen.filter((push) => !needsYou(push.message)))];
       if (messages.length > 0) await this.deps.send(messages);

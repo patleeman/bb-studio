@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   APNS_TOKEN_PREFIX,
@@ -56,6 +57,18 @@ export async function createDeliveryPipeline(deps: {
 
   let deskHoldEnabled = (await bb.storage.kv.get<{ enabled: boolean }>(DESK_HOLD_KEY))?.enabled !== false;
   const desk = new DeskHold({
+    // A held needs-you goes out on release unless its ask is over: the thread read after it was held, or its Feed item closed.
+    stillNeeded: async (message, heldAt) => {
+      const data = message.data ?? {};
+      const state = typeof data.threadId === "string" ? await clearRunner.readState(data.threadId, []).catch(() => undefined) : undefined;
+      if (state === null || (state && (state.lastReadAt ?? 0) > heldAt)) return false;
+      if (typeof data.feedItemId !== "string") return true;
+      const itemId = data.feedItemId;
+      return bb.sdk.plugins.callRpc({
+        pluginId: "studio", method: "needsYou.open", input: { itemIds: [itemId] } as never,
+        outputSchema: z.object({ open: z.array(z.string()) }), signal: AbortSignal.timeout(5_000),
+      }).then((answer) => answer.open.includes(itemId), () => true);
+    },
     seen: async ({ threadId, workerId }) => {
       const state = await clearRunner.readState(threadId, workerId ? [workerId] : []);
       return state === undefined ? undefined : settled(state);
@@ -87,7 +100,8 @@ export async function createDeliveryPipeline(deps: {
     const lookups: Lookups = new Map();
     const owners = new Map<string, Promise<boolean>>();
     const lookup: TurnLookup = { turns: new Map() };
-    needsYouQuiet.note(messages);
+    // Only when a push first comes in: a desk or window release resends it later, and that's not when it went out to speak for the running turn.
+    if (options.later === undefined) needsYouQuiet.note(messages);
     const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup, needsYouQuiet)));
     messages.forEach((message, index) => {
       if (studios[index]) {

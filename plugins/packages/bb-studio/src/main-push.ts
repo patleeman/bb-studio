@@ -13,6 +13,7 @@
 // (push-window.ts there).
 import { isPassOutput } from "./kit/silent";
 import { isPingRequest } from "./bot/cache";
+import { FEED_REPLY_KIND } from "./feed/service";
 
 export const MAIN_PUSH_DELAY_MS = 2_000;
 export const FEED_PUSH_QUIET_MS = 3 * 60_000;
@@ -55,11 +56,21 @@ function plainPreview(text: string): string {
 /** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio-mobile's notifications.ts has the same list). */
 const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 
-const FEED_ACTION = /^\s*\[bb feed action\]/u;
-/** The fenced block a feed action carries the user's edits in (src/feed/service.ts actionMessage). */
-const FEED_EDITS = "```json feed-edits";
+type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; pluginSubmission?: { pluginId?: string; data?: { kind?: string } }; input?: { type?: string; text?: string; visibility?: string }[] };
 
-type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; input?: { type?: string; text?: string; visibility?: string }[] };
+/**
+ * The request a turn answers, from the thread's newest client/turn/requested
+ * rows (newest first): the newest, or, when it is BB's provider retry (BB
+ * stamps a retry "system" whatever started it), the request it retries.
+ * `at`: when the newest was made (the turn running now).
+ */
+export function turnRequest(rows: readonly { data?: unknown; createdAt?: number }[]): { data: unknown; at: number | null } | null {
+  const [newest] = rows;
+  if (!newest) return null;
+  const retried = (newest.data as { retryOfRequestId?: unknown } | undefined)?.retryOfRequestId;
+  const original = typeof retried === "string" ? rows.find((row) => (row.data as { requestId?: unknown } | undefined)?.requestId === retried) : undefined;
+  return { data: (original ?? newest).data ?? null, at: typeof newest.createdAt === "number" ? newest.createdAt : null };
+}
 
 /**
  * Whether the user started the turn: a message they sent, not another
@@ -72,11 +83,11 @@ export function userStarted(request: unknown): boolean {
   const data = request as Request;
   // BB stores every request with a systemMessageKind ("unlabeled" for a person's); the initiator tells.
   if (data.senderThreadId || data.initiator !== "user") return false;
+  // A Feed action carrying words the user typed into the item: their reply (Studio's own mark on its send, FEED_REPLY_KIND).
+  if (data.pluginSubmission?.pluginId === "studio" && data.pluginSubmission.data?.kind === FEED_REPLY_KIND) return true;
   const shown = (Array.isArray(data.input) ? data.input : []).filter((part) => part.visibility !== "agent-only");
   const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text;
   if (text === undefined) return shown.length > 0;
-  // The user's action on a Feed item with words of their own (a reply typed into it): theirs, and they wait for the answer.
-  if (FEED_ACTION.test(text) && text.includes(FEED_EDITS)) return true;
   return !RELAYED_HEADER.test(text);
 }
 

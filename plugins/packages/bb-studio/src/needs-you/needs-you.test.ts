@@ -23,6 +23,7 @@ function setup() {
   const order: string[] = [];
   const told: { threadId: string; text: string }[] = [];
   const logs: string[] = [];
+  const sends: Record<string, unknown>[] = [];
   const host = createFakePluginHost({
     pluginId: "studio",
     sdk: {
@@ -33,7 +34,10 @@ function setup() {
           return { ok: true, sent: 1 };
         },
       },
-      threads: { get: async ({ threadId }: { threadId: string }) => ({ id: threadId, title: "A thread", projectId: "proj_1" }) },
+      threads: {
+        get: async ({ threadId }: { threadId: string }) => ({ id: threadId, title: "A thread", projectId: "proj_1" }),
+        send: async (input: Record<string, unknown>) => { sends.push(input); return {}; },
+      },
     },
   } as never);
   hosts.push(host);
@@ -81,7 +85,7 @@ function setup() {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const check = async () => { await needsYou.check(); await settle(); };
   return {
-    feed, needsYou, notified, order, told, cleared, logs, check, settle, db, openThreads,
+    feed, needsYou, notified, order, told, cleared, logs, check, settle, db, openThreads, sends,
     setChecked: (threads: string[] | null) => { checkedOnly = threads; },
     setKeep: (keys: string[]) => { keep = keys; },
     open: () => feed.store.openOf(ref),
@@ -210,8 +214,8 @@ describe("blocker 4: a failed read is unknown", () => {
 });
 
 describe("blocker 5: each raiser keeps its own mark", () => {
-  function store() {
-    const { bb, harness } = createFakePluginHost({ pluginId: "studio" });
+  function store(userRepliesAt: number[] = []) {
+    const { bb, harness } = createFakePluginHost({ pluginId: "studio", sdk: { threads: { timeline: async () => ({ rows: userRepliesAt.map((createdAt) => ({ kind: "conversation", role: "user", createdAt })) }) } } as never });
     hosts.push({ harness });
     const db = bb.storage.database();
     bb.storage.migrate(db, MIGRATIONS);
@@ -248,6 +252,20 @@ describe("blocker 5: each raiser keeps its own mark", () => {
     threads.setNeedsYou("thr_conv", "Again", "thr_w");
     threads.setNeedsYou("thr_conv", null);
     expect(marks(threads).map(([source]) => source)).toEqual(["thr_w"]);
+  });
+
+  it("a reply clears the agent's and the user's marks when it came after them, whatever a waiting thread raised later", async () => {
+    const { threads, clock } = store([3_000]);
+    threads.setNeedsYou("thr_conv", "Pick a hotel", "bot");
+    clock.now = 5_000;
+    threads.setNeedsYou("thr_conv", "Deploy is waiting on an answer", "thr_w");
+    expect(await threads.repliedSince("thr_conv")).toBe(true);
+    expect(marks(threads).map(([source]) => source)).toEqual(["thr_w"]);
+    // Raised again after the reply: it stays.
+    clock.now = 6_000;
+    threads.setNeedsYou("thr_conv", "Pick again", "bot");
+    expect(await threads.repliedSince("thr_conv")).toBe(false);
+    expect(marks(threads).map(([source]) => source)).toEqual(["thr_w", "bot"]);
   });
 
   it("after the user's own mark, the agent's raise is an ask of its own and pushes once", async () => {
@@ -375,5 +393,20 @@ describe("the items", () => {
   it("read the thread an app link names", () => {
     expect(linkedThread("/threads/thr_a%20b?x=1")).toBe("thr_a b");
     expect(linkedThread("/pages/pg_1")).toBeNull();
+  });
+});
+
+describe("a reply typed into a Feed item", () => {
+  it("goes to the publisher marked as the user's (Studio's own mark on the send) only when the user typed words of their own", async () => {
+    const t = setup();
+    const decision = { ...EXAMPLES.decision, key: "d:1", primary: { id: "answer", label: "Answer" } };
+    const email = { ...EXAMPLES.email, key: "e:1" };
+    const item = async (spec: unknown) => { const result = await t.feed.publishFromThread("thr_conv", spec); if (!("item" in result)) throw new Error("capped"); return result.item; };
+    const [d, e, e2] = [await item(decision), await item(email), await item({ ...email, key: "e:2" })];
+    await t.feed.act(d.id, "answer");
+    await t.feed.act(e.id, "send");
+    await t.feed.act(e2.id, "send", { "draft.body": "Hi Ines, yes to all three, and see you Friday." });
+    const marked = t.sends.map((send) => (send.pluginSubmission as { data?: { kind?: string } } | undefined)?.data?.kind ?? null);
+    expect(marked).toEqual([null, null, "feed-reply"]);
   });
 });

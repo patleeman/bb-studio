@@ -1195,12 +1195,15 @@ export class BotThreads {
     return changes;
   }
 
-  /** The user replied in a conversation after it was marked: the mark goes. */
+  /**
+   * The user replied in a conversation after the agent's and their own marks
+   * were raised: those marks go (a waiting thread's goes when it stops waiting).
+   */
   async repliedSince(threadId: string): Promise<boolean> {
-    const rec = this.get(threadId);
-    if (!rec?.needsYou) return false;
+    const own = (this.deps.db.prepare("SELECT MAX(at) AS at FROM bot_needs_you_flags WHERE thread_id = ? AND source IN ('bot', 'user')").get(threadId) as { at: number | null }).at;
+    if (own === null) return false;
     const page = await this.deps.sdk.threads.timeline({ threadId, segmentLimit: "1" } as never).catch(() => null) as { rows?: { kind?: string; role?: string; createdAt?: number }[] } | null;
-    const replied = (page?.rows ?? []).some((row) => row.kind === "conversation" && row.role === "user" && (row.createdAt ?? 0) > rec.needsYou!.at);
+    const replied = (page?.rows ?? []).some((row) => row.kind === "conversation" && row.role === "user" && (row.createdAt ?? 0) > own);
     return replied ? this.setNeedsYou(threadId, null) : false;
   }
 

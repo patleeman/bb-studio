@@ -107,8 +107,11 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
       if (!turnId) return null;
       const [accepted, requested, completed] = await Promise.all([list(["turn/input/accepted"], 5), list(["client/turn/requested"], 20), list(["item/completed"], 100)]);
       const requestId = accepted.find((event) => turnOf(event) === turnId)?.data?.clientRequestId;
-      const request = typeof requestId === "string" ? requested.find((event) => event.data?.requestId === requestId) : undefined;
-      if (typeof requestId === "string" && !request) return null;
+      const asked = typeof requestId === "string" ? requested.find((event) => event.data?.requestId === requestId) : undefined;
+      if (typeof requestId === "string" && !asked) return null;
+      // A provider retry is BB's ("system"), whatever started the turn: judge the request it retries.
+      const retried = asked?.data?.retryOfRequestId;
+      const request = typeof retried === "string" ? requested.find((event) => event.data?.requestId === retried) ?? asked : asked;
       const items = completed.filter((event) => turnOf(event) === turnId);
       const message = items.map((event) => event.data?.item as { type?: string; text?: string } | undefined).find((item) => item?.type === "agentMessage");
       if (!message && completed.length >= 100 && items.length === completed.length) return null;

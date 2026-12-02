@@ -2,7 +2,7 @@
 // (src/needs-you/asks.ts) from BB's pending interactions, the conversations'
 // flags and the areas; its place among Studio's own feed publishers; its
 // phone push (src/needs-you/push.ts); and when it checks.
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
@@ -17,6 +17,14 @@ import { NeedsYouPushes } from "../needs-you/push";
 import { threadHolds } from "../thread-holds";
 import type { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
+
+/** Studio Mobile asks, before it sends a needs-you push it held at the desk, whether its item is still open. */
+export const needsYouRpcContract = defineRpcContract({
+  "needsYou.open": {
+    input: z.object({ itemIds: z.array(z.string().min(1).max(200)).max(50) }),
+    output: z.object({ open: z.array(z.string()) }),
+  },
+});
 
 export interface NeedsYouWiringDeps {
   bb: BbPluginApi;
@@ -83,6 +91,14 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
     callback: async (method, input) => {
       if (method === NEEDS_YOU_CALLBACK) await publisher.act(input, feed.store.get(input.itemId));
     },
+  });
+  bb.rpc.register(needsYouRpcContract, {
+    "needsYou.open": ({ itemIds }) => ({
+      open: itemIds.filter((id) => {
+        const item = feed.store.get(id);
+        return item?.publisher.type === "plugin" && item.publisher.id === NEEDS_YOU_PUBLISHER && (item.state === "new" || item.state === "snoozed");
+      }),
+    }),
   });
   const stop = onNeedsYouChanged(() => publisher.poke());
   onAreasRead(() => publisher.poke());

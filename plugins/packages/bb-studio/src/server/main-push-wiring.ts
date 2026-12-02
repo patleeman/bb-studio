@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MAIN_HEAL_MS, type Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
 import { errorText } from "../hub";
-import { MainPushes } from "../main-push";
+import { MainPushes, turnRequest } from "../main-push";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { quietByDefault, repliesAllowed } from "../push-levels";
 import type { TriggerEngine } from "../triggers/engine";
@@ -44,10 +44,8 @@ export function setupMainPush({ bb, bots, botThreads, triggers, feedPushedAt, pu
   const mainPushes = new MainPushes({
     mainOf: (threadId) => { const bot = bots.list().find((each) => each.threadId === threadId); return bot ? { botId: bot.id, name: bot.name } : null; },
     thread: (threadId) => bb.sdk.threads.get({ threadId }).catch(() => null),
-    lastRequest: async (threadId) => {
-      const [row] = (await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "1" } as never)) as { data?: unknown; createdAt?: number }[];
-      return row ? { data: row.data ?? null, at: typeof row.createdAt === "number" ? row.createdAt : null } : null;
-    },
+    // A provider retry is judged by the request it retries (turnRequest).
+    lastRequest: async (threadId) => turnRequest((await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "20" } as never)) as { data?: unknown; createdAt?: number }[]),
     allowed: (threadId) => repliesAllowed(pushRpc, threadId),
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
     needsYouPushedAt: (conversationId) => feedPushedAt.get(conversationId) ?? null,
