@@ -1,3 +1,4 @@
+import { snapshotServerFile } from "./snapshot-file.fork.js";
 import Database from "better-sqlite3";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -84,11 +85,17 @@ export async function exportServerArchive(
         if (file.path === SERVER_DATABASE_ARCHIVE_PATH) {
           continue;
         }
+        const snapshotPath = join(snapshotDir, ...file.path.split("/"));
         if (!file.sqliteDatabase) {
-          files.push({ archivePath: file.path, sourcePath: file.absolutePath });
+          const copied = await snapshotServerFile(
+            file.absolutePath,
+            snapshotPath,
+          );
+          if (copied === "copied") {
+            files.push({ archivePath: file.path, sourcePath: snapshotPath });
+          }
           continue;
         }
-        const snapshotPath = join(snapshotDir, ...file.path.split("/"));
         await snapshotPluginDatabase(file.absolutePath, snapshotPath);
         files.push({ archivePath: file.path, sourcePath: snapshotPath });
       }
