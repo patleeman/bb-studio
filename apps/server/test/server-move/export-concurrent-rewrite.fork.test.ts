@@ -1,6 +1,14 @@
 // BB Studio fork: a plugin that rewrites its files during an export must not
 // break the archive (account-pool rewrites hub-token-*.json at any time).
-import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  readFile,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { extractServerArchive } from "@bb/server-archive";
 import { makeTempDir } from "@bb/test-helpers";
@@ -84,11 +92,26 @@ describe("snapshotServerFile", () => {
     expect(await readFile(join(dir, "out", "a"), "utf8")).toBe("{}");
   });
 
-  it("reports a file that disappeared", async () => {
+  it("reports a file that disappeared and logs its name only", async () => {
     const dir = await makeTempDir();
+    const warnings: unknown[] = [];
     expect(
-      await snapshotServerFile(join(dir, "gone.json"), join(dir, "out")),
+      await snapshotServerFile(join(dir, "gone.json"), join(dir, "out"), {
+        name: "plugins/tasks/gone.json",
+        logger: { warn: (object) => warnings.push(object) },
+      }),
     ).toBe("missing");
+    expect(warnings).toEqual([{ path: "plugins/tasks/gone.json" }]);
+    expect(existsSync(join(dir, "out"))).toBe(false);
+  });
+
+  it("copies a read-only file", async () => {
+    const dir = await makeTempDir();
+    await writeFile(join(dir, "ro.json"), "{}", { mode: 0o400 });
+    expect(
+      await snapshotServerFile(join(dir, "ro.json"), join(dir, "out", "ro")),
+    ).toBe("copied");
+    expect((await stat(join(dir, "out", "ro"))).mode & 0o777).toBe(0o400);
   });
 
   it("refuses a symbolic link", async () => {
