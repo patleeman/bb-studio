@@ -207,6 +207,19 @@ final class FeedPayloadTests: XCTestCase {
         }
     }
 
+    func testOnlyALinkPrimaryClosesOnOpen() throws {
+        let join = try item("event", #"{"title":"Standup","start":1796200000000,"end":1796200900000}"#)
+        var linked = join
+        linked.primary = Studio.FeedItemPrimary(id: "join", label: "Join", href: "https://meet.example.com/abc")
+        let primary = try XCTUnwrap(FeedActionSpec.primary(linked))
+        XCTAssertTrue(primary.closesOnOpen(linked))
+        // A link secondary opens and leaves the item; a publisher's primary isn't a link at all.
+        let secondary = try XCTUnwrap(FeedActionSpec.secondary(join).first)
+        XCTAssertNotNil(secondary.href)
+        XCTAssertFalse(secondary.closesOnOpen(join))
+        XCTAssertFalse(try XCTUnwrap(FeedActionSpec.primary(join)).closesOnOpen(join))
+    }
+
     func testEditsAndUnknownStatesDecode() throws {
         let decoded = try item("text", #"{"markdown":"x"}"#, extra: "")
         XCTAssertEqual(decoded.secondary?.first?.href, "bb://page/pg_a")

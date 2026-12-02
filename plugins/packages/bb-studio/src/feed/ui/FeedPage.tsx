@@ -118,8 +118,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
         setFocus(to);
         listRef.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.scrollIntoView?.({ block: "nearest" });
       } else if (key === "primary") {
-        // As the button does: its confirm, the card's edits, no trailing save; nothing while working or for a link.
-        if (!item.primary.href) controlRef.current?.primary();
+        // As the button does: its confirm, the card's edits, no trailing save; a link primary opens and is done.
+        controlRef.current?.primary();
       } else if (key === "snooze") setSnoozeOpen(true);
       else if (key === "done") void finish(item);
     };

@@ -84,6 +84,30 @@ describe("validatePublish", () => {
     expect(() => validatePublish(email({ secondary: [{ id: "snooze", label: "Later" }] }), T0)).toThrow(/frame action/);
   });
 
+  it("allows a link primary only for an event's https call link", () => {
+    const event = (primary: { id: string; label: string; href?: string }, kind: "event" | "text" = "event") => email({
+      kind, primary, secondary: [],
+      payload: kind === "event" ? { title: "Standup", start: T0 + 10 * 60_000, end: T0 + 25 * 60_000 } : { markdown: "Standup" },
+    });
+    const join = { id: "join", label: "Join", href: "https://meet.example.com/abc-defg" };
+    expect(validatePublish(event(join), T0).primary).toEqual(join);
+    expect(() => validatePublish(event({ ...join, href: "http://meet.example.com/abc" }), T0)).toThrow(/not a link/);
+    expect(() => validatePublish(event({ ...join, href: "/plugins/studio/studio" }), T0)).toThrow(/not a link/);
+    expect(() => validatePublish(event(join, "text"), T0)).toThrow(/not a link/);
+  });
+
+  it("never sends a link action to the publisher", async () => {
+    const { feed, calls } = setup();
+    const event = email({
+      kind: "event", primary: { id: "join", label: "Join", href: "https://meet.example.com/abc" }, secondary: [],
+      payload: { title: "Standup", start: T0 + 10 * 60_000, end: T0 + 25 * 60_000 },
+    });
+    const published = await feed.publishFromStudio("studio-signals", event, "signals.feed.callback", undefined, null);
+    if (published.status === "capped") throw new Error("capped");
+    await expect(feed.act(published.item.id, "join", {})).rejects.toThrow(/is a link; the app opens it/);
+    expect(calls).toHaveLength(0);
+  });
+
   it("checks a decision's recommendation and past expiry", () => {
     const decision = email({
       kind: "decision", primary: { id: "answer", label: "Answer" }, secondary: [],

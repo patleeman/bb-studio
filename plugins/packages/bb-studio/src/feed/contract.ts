@@ -158,7 +158,7 @@ export const feedPayloadSchemas = {
 /** Any kind's payload (the wire shape); `feed_publish` checks it against the kind. */
 const anyPayload = z.record(z.string(), z.unknown());
 
-/** An action the publisher performs. `href` makes it a link the UI opens instead (never the primary). */
+/** An action the publisher performs. `href` makes it a link the UI opens instead (the primary only for an event's https call link, which also marks it done). */
 export const feedAction = z.object({
   id: z.string().trim().min(1).max(60).regex(/^[a-z][a-z0-9_.-]*$/, "Use a lowercase id such as send or accept."),
   label: text(40),

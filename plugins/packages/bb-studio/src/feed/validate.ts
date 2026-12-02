@@ -11,6 +11,12 @@ const RESERVED_IDS = new Set(["snooze", "done", "dismiss", "feedback", "reopen",
 const FLAG_ONLY = /^(open|view|see|look|read|check|review|ok|okay|got it|acknowledge|ack|noted|fyi|done|dismiss|close)( it| this| more)?[.!]?$/i;
 /** An http(s) URL or an app path (not protocol-relative). */
 export const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
+/**
+ * The one link primary: an event's https call link ("Join"). The client opens it on the device
+ * showing the card and marks the item done; it never goes to the publisher.
+ */
+export const linkPrimaryAllowed = (spec: { kind: string; primary: { href?: string } }) =>
+  spec.kind === "event" && /^https:\/\/\S+$/i.test(spec.primary.href ?? "");
 /** Actions that send a prepared reply need the draft they send. */
 const SENDS = new Set(["send", "reply", "nudge", "respond"]);
 
@@ -40,7 +46,9 @@ export function validatePublish(input: unknown, now: number): FeedPublishSpec {
   const ids = actions.map((action) => action.id);
   if (new Set(ids).size !== ids.length) problems.push("Each action needs its own id.");
   for (const id of ids) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
-  if (spec.primary.href) problems.push("The primary action must be something you do for the user, not a link. Put links in secondary or link.");
+  if (spec.primary.href && !linkPrimaryAllowed(spec)) {
+    problems.push("The primary action must be something you do for the user, not a link (only an event's https call link may be). Put links in secondary or link.");
+  }
   if (FLAG_ONLY.test(spec.primary.label) || FLAG_ONLY.test(spec.primary.id)) {
     problems.push(`A primary action like "${spec.primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
   }

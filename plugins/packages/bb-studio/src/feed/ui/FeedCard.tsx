@@ -78,7 +78,12 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
     onAct(actionId, { ...(actionId === item.primary.id ? defaultEdits(item) : {}), ...edits, ...extra });
   };
   const runAction = (action: FeedAction) => {
-    if (action.href) { onOpen(action.href, action.label); return; }
+    if (action.href) {
+      onOpen(action.href, action.label);
+      // A link primary (an event's call link): opening it is the action, so the item is done.
+      if (action.id === item.primary.id) onDone();
+      return;
+    }
     if (action.confirm && !window.confirm(action.confirm)) return;
     act(action.id);
   };

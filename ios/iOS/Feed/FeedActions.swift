@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// An action button's meaning: the publisher's (sent with the edits) or a link (opened, never sent).
+/// A link primary (only an event's call link) is the action itself: opening it marks the item done.
 struct FeedActionSpec: Identifiable, Equatable {
     var id: String
     var label: String
@@ -13,6 +14,11 @@ struct FeedActionSpec: Identifiable, Equatable {
         self.label = label
         self.href = href
         self.confirm = confirm
+    }
+
+    /// Opening this link is the item's primary action, so the item is done once it opens.
+    func closesOnOpen(_ item: Studio.FeedItem) -> Bool {
+        href != nil && id == item.primary?.id
     }
 
     static func primary(_ item: Studio.FeedItem) -> FeedActionSpec? {
@@ -38,7 +44,14 @@ struct FeedActionRunner {
     var sent: () -> Void = {}
 
     func run(_ action: FeedActionSpec) {
-        if let href = action.href { return FeedNav.follow(href, app: app) }
+        if let href = action.href {
+            FeedNav.follow(href, app: app)
+            if action.closesOnOpen(item) {
+                store.done(item)
+                sent()
+            }
+            return
+        }
         if action.id == item.primary?.id, store.primaryBlocked(item) != nil { return }
         Task {
             await store.act(item, action: action.id)
