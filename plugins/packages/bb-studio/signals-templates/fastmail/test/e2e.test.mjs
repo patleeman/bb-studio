@@ -162,6 +162,31 @@ describe("mail push source", () => {
     }
   });
 
+  test("credentialsCommand: the token comes from the command (over credentialsFile); a failure stops with exit 78 and no output", async () => {
+    const secret = join(root, "secret");
+    writeFileSync(secret, `#!/usr/bin/env node
+if (process.argv[2] === "fail") { console.log("FASTMAIL_API_TOKEN=${mock.token}"); console.error("${mock.token}"); process.exit(2); }
+console.log("# from the store\\nexport FASTMAIL_API_TOKEN='${mock.token}'");\n`, { mode: 0o755 });
+    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsCommand: [secret, "env", "fastmail"], credentialsFile: join(root, "missing.env") }));
+    try {
+      let src = startPush(mailDir);
+      await src.next((l) => "cursor" in l);
+      await src.stop();
+      assert.doesNotMatch(src.stderr + JSON.stringify(src.lines), new RegExp(mock.token));
+      editJson(join(mailDir, "settings.json"), (s) => (s.credentialsCommand = [secret, "fail"]));
+      src = startPush(mailDir);
+      assert.equal(await src.exited, 78);
+      assert.equal(src.lines[0].note, "the credentials command secret failed: exit 2");
+      assert.doesNotMatch(src.stderr + JSON.stringify(src.lines), new RegExp(mock.token));
+      editJson(join(mailDir, "settings.json"), (s) => (s.credentialsCommand = ["secret", "env"]));
+      src = startPush(mailDir);
+      assert.equal(await src.exited, 78);
+      assert.match(src.lines[0].note, /absolute path/);
+    } finally {
+      editJson(join(mailDir, "settings.json"), (s) => { delete s.credentialsCommand; s.credentialsFile = join(root, "api.env"); });
+    }
+  });
+
   test("an expired Email state starts over from now instead of failing", async () => {
     const src = startPush(mailDir, { cursor: '{"v":1,"mail":"1"}' });
     const c = await src.next((l) => "cursor" in l);
@@ -187,6 +212,26 @@ describe("calendar poll source", () => {
     const r2 = await runPoll(calDir, { cursor });
     assert.deepEqual(r2.events, []);
     assert.equal(r2.cursor, cursor);
+  });
+
+  test("credentialsCommand gives the username and app password; a failing command exits 78 with no output", async () => {
+    const secret = join(root, "caldav-secret");
+    writeFileSync(secret, `#!/usr/bin/env node
+if (process.argv[2] === "fail") { console.log("FASTMAIL_CALDAV_APP_PASSWORD=${mock.password}"); process.exit(4); }
+console.log("FASTMAIL_USERNAME=${mock.user}\\nFASTMAIL_CALDAV_APP_PASSWORD=\\"${mock.password}\\"");\n`, { mode: 0o755 });
+    editJson(join(calDir, "settings.json"), (s) => (s.credentialsCommand = [secret]));
+    try {
+      let r = await runPoll(calDir, { cursor });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(r.events, []);
+      editJson(join(calDir, "settings.json"), (s) => (s.credentialsCommand = [secret, "fail"]));
+      r = await runPoll(calDir, { cursor });
+      assert.equal(r.code, 78);
+      assert.match(r.stderr, /the credentials command caldav-secret failed: exit 4/);
+      assert.doesNotMatch(r.stderr + JSON.stringify(r.lines), new RegExp(mock.password));
+    } finally {
+      editJson(join(calDir, "settings.json"), (s) => { delete s.credentialsCommand; });
+    }
   });
 
   test("new events, invites and 'starts soon' become events; the rules route them", async () => {

@@ -2,10 +2,10 @@
 // Fastmail mail, a Signals PUSH source. Holds Fastmail's JMAP EventSource open; on each Email
 // change it runs Email/changes from the saved state and prints a mail.new event per new message,
 // then the new cursor. Credentials: a read-only JMAP API token with the Email scope, read from
-// settings.credentialsFile (never printed or logged). Exit 78 when it's missing or rejected.
+// settings.credentialsCommand or settings.credentialsFile (never printed or logged). Exit 78 when it's missing or rejected.
 import { Jmap } from "./lib/jmap.mjs";
 import { MailSync } from "./lib/mail.mjs";
-import { emit, fatalConfig, loadSettings, log, readSecret, sleep, stateFile, status } from "./lib/util.mjs";
+import { credentialsWhere, emit, fatalConfig, loadSettings, log, readSecrets, sleep, stateFile, status } from "./lib/util.mjs";
 
 const settings = loadSettings({
   sessionUrl: "https://api.fastmail.com/jmap/session",
@@ -17,8 +17,13 @@ const settings = loadSettings({
   correspondentsFromSent: 2000,
 });
 
-const token = readSecret(settings.credentialsFile, settings.tokenKey);
-if (!token) fatalConfig(`No ${settings.tokenKey} in ${settings.credentialsFile}: create a read-only Fastmail API token with the Email scope and save it there.`);
+let token = null;
+try {
+  token = readSecrets(settings, [settings.tokenKey])[settings.tokenKey];
+} catch (err) {
+  fatalConfig(err.message);
+}
+if (!token) fatalConfig(`No ${settings.tokenKey} in ${credentialsWhere(settings)}: create a read-only Fastmail API token with the Email scope and save it there.`);
 
 /** The cursor: {"v":1,"mail":"<Email state>"}; a bare string from older versions is the Email state. */
 function parseCursor(raw) {

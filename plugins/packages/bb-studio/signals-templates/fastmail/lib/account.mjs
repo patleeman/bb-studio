@@ -1,6 +1,6 @@
 // The calendar side's account: settings, the CalDAV credentials and the user's addresses.
 import { CalDav } from "./caldav.mjs";
-import { loadSettings, lower, readSecret } from "./util.mjs";
+import { credentialsWhere, loadSettings, lower, readSecrets } from "./util.mjs";
 
 export const CALENDAR_DEFAULTS = {
   userName: "",
@@ -22,11 +22,17 @@ export const CALENDAR_DEFAULTS = {
  */
 export function openCalendar(overrides = {}) {
   const settings = { ...loadSettings(CALENDAR_DEFAULTS), ...overrides };
-  const username = readSecret(settings.credentialsFile, settings.usernameKey);
-  const password = readSecret(settings.credentialsFile, settings.passwordKey);
+  let secrets;
+  try {
+    secrets = readSecrets(settings, [settings.usernameKey, settings.passwordKey]);
+  } catch (err) {
+    return { settings, error: err.message };
+  }
+  const username = secrets[settings.usernameKey];
+  const password = secrets[settings.passwordKey];
   if (!username || !password) {
     const missing = [!username && settings.usernameKey, !password && settings.passwordKey].filter(Boolean).join(" and ");
-    return { settings, error: `No ${missing} in ${settings.credentialsFile}: save the Fastmail username and an app password with CalDAV access there.` };
+    return { settings, error: `No ${missing} in ${credentialsWhere(settings)}: save the Fastmail username and an app password with CalDAV access there.` };
   }
   let dav;
   try {

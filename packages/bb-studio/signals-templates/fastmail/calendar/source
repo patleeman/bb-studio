@@ -8,7 +8,7 @@
 //      settings.soonMinutes (the "starts in 10 minutes" card);
 //   3. prints the cursor: {"v":1,"cals":{"<calendar href>":"<sync token>"}}.
 // Credentials: the Fastmail username and an app password with CalDAV access, from
-// settings.credentialsFile (never printed). Exit 78 when they're missing or rejected.
+// settings.credentialsCommand or settings.credentialsFile (never printed). Exit 78 when they're missing or rejected.
 import { openCalendar, watchedCalendars } from "./lib/account.mjs";
 import { classify, pruneIndex, soonEvents } from "./lib/calendar.mjs";
 import { emit, fatalConfig, log, stateFile } from "./lib/util.mjs";

@@ -22,10 +22,10 @@ const mode = args[0];
 
 async function mail() {
   process.env.SIGNALS_DIR = resolve(opt("--dir") ?? join(here, "..", "mail"));
-  const { loadSettings, readSecret } = await import("../lib/util.mjs");
+  const { loadSettings, readSecrets } = await import("../lib/util.mjs");
   const { Jmap } = await import("../lib/jmap.mjs");
   const settings = loadSettings({ sessionUrl: "https://api.fastmail.com/jmap/session", credentialsFile: "~/.config/staff/fastmail-api.env", tokenKey: "FASTMAIL_API_TOKEN" });
-  const token = readSecret(settings.credentialsFile, settings.tokenKey);
+  const token = readSecrets(settings, [settings.tokenKey])[settings.tokenKey];
   console.log("token present:", Boolean(token), "length:", token?.length ?? 0);
   if (!token) process.exit(78);
   const jmap = new Jmap({ sessionUrl: settings.sessionUrl, token });
