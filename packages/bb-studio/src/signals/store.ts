@@ -1,6 +1,7 @@
 // The Signals event log on Studio's database (the signals_* tables in
 // migrations.ts). One row per (source, event id): a repeat is a duplicate.
 import type Database from "better-sqlite3";
+import { ENSURED_COLUMNS, ensureColumns } from "../schema-columns";
 import type { SignalEvent } from "./events";
 
 export const RETENTION_MS = 14 * 86_400_000;
@@ -26,6 +27,8 @@ export interface EventRow {
   card: string | null;
   note: string | null;
   handled_at: number | null;
+  /** A card's wake (wakeRowId) that was delivered naming its card: that card's key. */
+  wake_card?: string | null;
 }
 
 export interface Decision {
@@ -42,7 +45,14 @@ export interface Decision {
 export const rowEvent = (row: Pick<EventRow, "body">): SignalEvent => JSON.parse(row.body) as SignalEvent;
 
 export class SignalsStore {
-  constructor(private readonly db: Database.Database) {}
+  constructor(private readonly db: Database.Database) {
+    ensureColumns(db, { signals_events: ENSURED_COLUMNS.signals_events! });
+  }
+
+  /** A delivered card's wake named its card (`key`): the owner it woke may put one draft on it. */
+  wakeNamedCard(source: string, id: string, key: string): void {
+    this.db.prepare("UPDATE signals_events SET wake_card = ? WHERE source = ? AND event_id = ? AND result = 'wake'").run(key, source, id);
+  }
 
   /** Adds the events not seen before (pending) and returns them; repeats are dropped here. */
   insertNew(events: SignalEvent[], now: number): SignalEvent[] {
@@ -58,6 +68,18 @@ export class SignalsStore {
       }
     })();
     return fresh;
+  }
+
+  /**
+   * The wake a card ruling asks for as well (Ruling.wake): its own row under `id` (wakeRowId),
+   * holding the card's event, so it batches, waits for quiet hours and retries like any wake.
+   * Answers false when it's already there (the event ruled again after a restart).
+   */
+  insertWake(event: SignalEvent, id: string, decision: Omit<Decision, "result" | "card">, now: number): boolean {
+    return this.db.prepare(`INSERT OR IGNORE INTO signals_events (source, event_id, kind, at, received_at, summary, body, result, priority, owner, bot_id, status, release_at, note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'wake', ?, ?, ?, ?, ?, ?)`)
+      .run(event.source, id, event.kind, event.at, now, event.summary, JSON.stringify(event), decision.priority, decision.owner ?? null, decision.botId ?? null,
+        decision.status, decision.releaseAt ?? null, decision.note ?? null).changes > 0;
   }
 
   /** An event over the source's rate: logged as limited, never handled. */

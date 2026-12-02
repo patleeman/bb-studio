@@ -2,6 +2,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { SignalsStore } from "../store";
 
 export function scratchRoot(): string {
   return mkdtempSync(join(tmpdir(), "signals-test-"));
@@ -33,4 +34,13 @@ export async function until(check: () => boolean | Promise<boolean>, ms = 8000, 
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error(`Timed out waiting for ${label}`);
+}
+
+/**
+ * A card held for quiet hours as Signals held them before cards went out at once: such rows may
+ * still wait in a store from before, and releaseDue publishes them when their quiet hours end.
+ */
+export function heldCard(store: SignalsStore, source: string, id: string, card: Record<string, unknown>, releaseAt: number, now: number): void {
+  store.insertNew([{ source, kind: "t.card", id, at: 1, from: null, summary: String(card.title), link: null, data: null }], now);
+  store.decide(source, id, { result: "card", priority: "normal", owner: null, botId: "bot_main", status: "held", releaseAt, card, note: "Quiet hours" }, now);
 }

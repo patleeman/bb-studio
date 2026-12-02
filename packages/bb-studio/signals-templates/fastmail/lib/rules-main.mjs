@@ -5,7 +5,7 @@ import { loadSettings, lower, readStdinJson, stateFile } from "./util.mjs";
 
 export async function runRules() {
   const input = await readStdinJson();
-  const settings = loadSettings({ userName: "", commsOwner: "", homeOwner: "", invites: "wake", soonCards: true, mailCards: false, knownDomains: [], dropSenders: [] });
+  const settings = loadSettings({ userName: "", commsOwner: "", homeOwner: "", invites: "wake", soonCards: true, mailCards: false, mailFilter: "", mailFilters: [], knownDomains: [], dropSenders: [] });
   const cache = stateFile("correspondents.json").read({});
   const known = new Set([...(cache.addresses ?? []), ...(settings.knownAddresses ?? [])].map(lower));
   process.stdout.write(JSON.stringify(decide(input, { settings, known, recent: cache.recent ?? [] })));

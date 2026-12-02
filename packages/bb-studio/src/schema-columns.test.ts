@@ -23,7 +23,7 @@ it("FM (migration): a database where another branch already used the next migrat
   // Back on this build: the migrations load (no index of ours collides), and the columns are added by checking.
   expect(() => bb.storage.migrate(db, MIGRATIONS)).not.toThrow();
   expect(columns(db)).not.toContain("main_model");
-  expect(ensureColumns(db)).toEqual(["bots.main_provider_id", "bots.main_model", "bots.main_reasoning", "feed_items.close_reason", "feed_items.action_list", "feed_items.closed_as", "feed_items.anchor", "feed_items.ends_at", "feed_items.tags", "feed_items.filter_ids", "feed_items.unread", "feed_items.surfaced_at", "feed_items.owner_thread", "feed_items.digest_undone", "feed_items.digest_cleared"]);
+  expect(ensureColumns(db)).toEqual(["bots.main_provider_id", "bots.main_model", "bots.main_reasoning", "feed_items.close_reason", "feed_items.action_list", "feed_items.closed_as", "feed_items.anchor", "feed_items.ends_at", "feed_items.tags", "feed_items.filter_ids", "feed_items.unread", "feed_items.surfaced_at", "feed_items.owner_thread", "feed_items.digest_undone", "feed_items.digest_cleared", "signals_events.wake_card"]);
   expect(columns(db)).toEqual(expect.arrayContaining(["main_provider_id", "main_model", "main_reasoning"]));
   // Every start: nothing more to add, nothing thrown.
   expect(ensureColumns(db)).toEqual([]);
@@ -34,7 +34,7 @@ it("FM (migration): a database that already has the columns (an earlier build's 
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   db.exec("ALTER TABLE bots ADD COLUMN main_provider_id TEXT; ALTER TABLE bots ADD COLUMN main_model TEXT;");
-  expect(ensureColumns(db)).toEqual(["bots.main_reasoning", "feed_items.close_reason", "feed_items.action_list", "feed_items.closed_as", "feed_items.anchor", "feed_items.ends_at", "feed_items.tags", "feed_items.filter_ids", "feed_items.unread", "feed_items.surfaced_at", "feed_items.owner_thread", "feed_items.digest_undone", "feed_items.digest_cleared"]);
+  expect(ensureColumns(db)).toEqual(["bots.main_reasoning", "feed_items.close_reason", "feed_items.action_list", "feed_items.closed_as", "feed_items.anchor", "feed_items.ends_at", "feed_items.tags", "feed_items.filter_ids", "feed_items.unread", "feed_items.surfaced_at", "feed_items.owner_thread", "feed_items.digest_undone", "feed_items.digest_cleared", "signals_events.wake_card"]);
 });
 
 it("leaves a table that isn't there yet alone", async () => {
@@ -54,6 +54,6 @@ it("adds nothing to the old strands tables: they stay as they are, unread", asyn
   const bb = await host();
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
-  expect(Object.keys(ENSURED_COLUMNS)).toEqual(["bots", "feed_items"]);
+  expect(Object.keys(ENSURED_COLUMNS)).toEqual(["bots", "feed_items", "signals_events"]);
   expect(ensureColumns(db).filter((column) => column.startsWith("strand"))).toEqual([]);
 });

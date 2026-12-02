@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { SignalsService, type SignalsFeed } from "./service";
-import { READ_STDIN, scratchRoot, source, until } from "./test/fixtures";
+import { heldCard, READ_STDIN, scratchRoot, source, until } from "./test/fixtures";
+
+const textCard = (title: string) => ({ kind: "text", title, summary: title, payload: { markdown: title }, primary: { id: "seen", label: "Seen" } });
 
 const services: SignalsService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map((s) => s.dispose())); });
@@ -121,12 +123,11 @@ describe("resolves while a delivery is in flight", () => {
     expect(row("e01")).toMatchObject({ status: "done", note: null });
   });
 
-  it("a held card cleared while it is being published is resolved once it is out", async () => {
+  it("a held card (from before cards skipped quiet hours) cleared while it is being published is resolved once it is out", async () => {
     const clock = { now: Date.UTC(2026, 11, 1, 12, 0) };
     const { signals, add, publishes, resolved, row } = stage({ quietHours: { start: "00:00", end: "23:00", timezone: "UTC" } }, clock);
     await signals.start();
-    add({ kind: "t.card", id: "down", summary: "Down" });
-    await until(() => row("down")?.status === "held", 8000, "card held for quiet hours");
+    heldCard(signals.store, "s", "down", textCard("Down"), Date.UTC(2026, 11, 1, 23, 0), clock.now);
     clock.now = Date.UTC(2026, 11, 1, 23, 1);
     const releasing = signals.releaseDue();
     await until(() => publishes.length === 1, 8000, "publishing");
@@ -143,8 +144,7 @@ describe("resolves while a delivery is in flight", () => {
     const clock = { now: Date.UTC(2026, 11, 1, 12, 0) };
     const { signals, add, publishes, resolved, row } = stage({ quietHours: { start: "00:00", end: "23:00", timezone: "UTC" } }, clock);
     await signals.start();
-    add({ kind: "t.card", id: "a", summary: "A" }, { kind: "t.card", id: "b", summary: "B" });
-    await until(() => row("a")?.status === "held" && row("b")?.status === "held", 8000, "both held");
+    for (const id of ["a", "b"]) heldCard(signals.store, "s", id, textCard(id.toUpperCase()), Date.UTC(2026, 11, 1, 23, 0), clock.now);
     clock.now = Date.UTC(2026, 11, 1, 23, 1);
     const releasing = signals.releaseDue();
     await until(() => publishes.length === 1, 8000, "publishing the first");

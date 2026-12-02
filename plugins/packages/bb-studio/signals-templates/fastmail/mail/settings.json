@@ -2,6 +2,8 @@
   "userName": "",
   "commsOwner": "",
   "mailCards": false,
+  "mailFilter": "none",
+  "mailFilters": [],
   "credentialsFile": "~/.config/staff/fastmail-api.env",
   "tokenKey": "FASTMAIL_API_TOKEN",
   "sessionUrl": "https://api.fastmail.com/jmap/session",

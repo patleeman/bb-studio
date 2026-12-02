@@ -49,6 +49,7 @@ Signals only runs scripts from its data folder, as the user Studio runs as:
   "quietHours": { "start": "22:00", "end": "07:00", "timezone": "America/New_York" },
   "silentAfter": 21600,
   "maxEventsPerMinute": 60,
+  "cardCap": 5,
   "enabled": true,
   "filters": [{ "id": "mail", "name": "Email", "icon": "Mail", "match": { "kind": "email" } }]
 }
@@ -64,9 +65,10 @@ Signals only runs scripts from its data folder, as the user Studio runs as:
 | `rules` | string | none | The rules script, relative to the folder. Without one, every event gets the default. |
 | `owner` | `run_…` \| `thr_…` | none | Who `wake` reaches by default: a runner (its live thread) or a thread. |
 | `bot` | string | the default Bot | Whose feed the source's cards, Handled rows and alerts go to. |
-| `quietHours` | `{start, end, timezone}` | none | `HH:MM` in the IANA timezone. Inside it, wakes and cards that aren't urgent wait until it ends. |
+| `quietHours` | `{start, end, timezone}` | none | `HH:MM` in the IANA timezone. Inside it, wakes that aren't urgent wait until it ends. Cards go out at once (see "Quiet hours" under The results). |
 | `silentAfter` | seconds, ≥ 60 | push 21600, poll none | No event for this long raises a "silent" alert. |
 | `maxEventsPerMinute` | 1–10000 | 60 | Over this, further events in the minute are logged as `limited` and not handled; an alert is raised. |
+| `cardCap` | whole number ≥ 1 | 5 | The most open cards the source may have on Home. Past it, a new card is logged as failed, as with the default. At most 1000: a larger number counts as 1000 (see "Where it shows"). |
 | `enabled` | boolean | true | Off: the script isn't run. The page's toggle rewrites this field. |
 | `filters` | `[{ id, name, icon?, match: { kind?, tag? } }]`, at most 3 | none | Filter chips on Home for this source's cards. Chips with the same name (from any source or publisher) are one. An invalid list is dropped with a warning in the log. |
 
@@ -111,7 +113,7 @@ Event fields:
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `kind` | string ≤ 100, `[a-z0-9_.-]` | yes | e.g. `mail.new`, `calendar.changed` |
-| `id` | string ≤ 200 | yes | Unique within the source; a repeat is a duplicate and is ignored. |
+| `id` | string ≤ 200 | yes | Unique within the source; a repeat is a duplicate and is ignored. Ids starting with `signals-wake:` are Signals' own (a card's `wake`); such a line is skipped. |
 | `at` | ms since epoch | no (now) | When it happened. Lag = received − `at`. |
 | `from` | `{name, address?}` | no | |
 | `summary` | string ≤ 1000 | yes | One plain line. Jev only ever sees `kind`, `from`, `summary` and `at`. |
@@ -189,6 +191,7 @@ with a 10 s timeout.
 | `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run, and `ref`, an optional object (≤ 2 KB) the source uses to find the card's subject again: ids and times, never a body or addresses. `ref` is kept with the card, listed in `cards.json`, and never shown. Or, instead of `primary`, `secondary`, `doneLabel` and `action`, the feed's `actions` list and `finish` (see "Script actions" below). Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
 | `question`, `options`, `fallback` | `ask` only: Jev (Studio Decisions) chooses one of `options` (keys from `drop`, `digest`, `wake`, and `card` when a `card` is given too) seeing only the event's `kind`, `from`, `summary` and `at`. With no answer within 20 s, or confidence under 0.6, `fallback` applies (default: the default result). |
 | `note` | Shown in the recent-events log (≤ 200). |
+| `wake` | `card` only: `{"owner"?, "note"?}`. Wake an owner about the event as well (default: the config's `owner`); the card shows either way. The wake is batched, held for quiet hours and retried like any `wake`, and its event names the card's key (`card`), so the owner can put a reply draft on it (see "Draft reply"). Dropped when the result isn't a card in the end (`low` priority, a Jev answer) or there is no owner. It is logged as its own row, `signals-wake:<event id>`, with result `wake` (a source can't use that prefix for its own ids). The wake names its card only while the card is on Home: a card the user closes before the wake goes out takes the wake with it (Done, Won't do or Dismiss stop it at once, through the feed's close callback; a close by an action, such as Archive, when the wake comes due), and a card that never reached Home (over `cardCap`, or the feed refused it) leaves a plain wake without `card`, so the event still reaches the owner. |
 | `resolves` | Any result: ids (≤ 20) of earlier events from the same source that this one clears. Their cards are resolved ("Cleared"); a card or wake of theirs still held or batched is not sent. For "one alert per outage": the recovery event resolves the outage's event. |
 | `updates` | Any result: changes (≤ 20) to the cards of earlier events from the same source, for something that changed outside Studio (the mail was archived in the mail app, the meeting moved). Each is `{"id": "<earlier event id>", …}` with one of: `"close": "<outcome>"` and an optional `"note"` (≤ 200; closes the card as that outcome, such as `archived`, with the note, and adds a Handled row "Archived <note>: <card title>"); `"snooze": <ms>` (snoozes the card until then; a held card waits until then instead); `"read": true` (marks the card read; it stays open); `"card": {…}` (a whole card template, as for `card`: the card is published again under its key, in place, and its buttons act on the new template); `read` and `card` may go together. See "Updating cards" below. |
 
@@ -212,7 +215,8 @@ of its events are cards worth checking:
 - `id`, `kind`, `at`: the event that made the card. `ref`: the card's `ref`
   as the rules set it (after any update), or `null`. Nothing else of the
   card or the event is listed: no title, payload, body or event data.
-- `state`: `open`, `snoozed`, or `held` (waiting for quiet hours to end).
+- `state`: `open`, `snoozed`, or `held` (waiting for quiet hours to end:
+  only a card held before cards stopped waiting for them).
   `unread`: the user hasn't opened it. `working`: an action is running on it.
 - Every open or snoozed card of the source is listed, however old (up to
   2000), and every held one.
@@ -226,8 +230,11 @@ What `updates` touches, and what it leaves alone:
   snoozed with no action running. A card the user closed, one they are acting
   on (the action settles it), an event that was no card, and another source's
   cards are left as they are.
-- A card held for quiet hours: a close ends it before it goes out (logged as
+- A card held for quiet hours (only cards held before cards stopped waiting
+  for quiet hours): a close ends it before it goes out (logged as
   "<Outcome> <note> before it went out"); a new template replaces the held one.
+- A close also stops the card's own `wake` if it still waits (logged as
+  "<Outcome> <note> before the wake went out").
 - A card being published at that moment: a close is carried out once it is
   out, with its outcome, note and Handled row.
 - Publishing again replaces the user's unsent edits on the card and marks it
@@ -252,8 +259,18 @@ repeats.
   `Runners.liveThread`, or the thread itself), batched for ~30 s per owner;
   `urgent` goes at once, taking that owner's waiting batch with it. The message carries the events as a fenced JSON
   block marked as data, not instructions; each event carries the rule's `note`, when it gave one (what the
-  owner should do with it).
-- **Quiet hours** hold `wake` and `card` that aren't urgent until they end.
+  owner should do with it), and `card`, the key of its card, when a `card` result's `wake` sent it.
+- **Quiet hours** hold a `wake` that isn't urgent (and a card's `wake`)
+  until they end. Cards are never held: they appear on Home at once, because
+  a card never pushes to the phone. Nothing in the feed pushes when an item is
+  published, updated, reopened or wakes from snooze; the only feed push is
+  Studio's own Needs you item (a question or approval waiting in a Bot
+  thread), which a Signals card never is. A wake doesn't push either: the
+  phone relay and Main's reply push treat a turn started by a `[bb signals]`
+  message as relayed, not the user's. What a woken agent then does can push
+  (it raises Needs you, or asks a question), which is why quiet hours still
+  hold wakes. Cards held before this change are still published when their
+  quiet hours end.
 
 ## The action script
 
@@ -321,7 +338,11 @@ reply and calls `signals_card_draft` with the card's key and the body
 `payload.draft` and ends the action with the card open, for the user to
 edit and send. One draft per tap: the tool works only while the card is
 working on Draft reply, so the owner can't change a draft later (say, just
-before Send). If the user has typed their own reply meanwhile, their text
+before Send). One exception: when the card's ruling woke an owner as well
+(`wake` on a `card` result), the owner that wake went to (its `owner`, or the
+source's) may put one draft on it unasked, once the wake was delivered naming
+the card (not while it waits, and not when it was stopped or went without the
+card), while the card is open, no action runs on it and it has no draft yet. If the user has typed their own reply meanwhile, their text
 stays and the draft isn't put in. The wake message names the card only in
 its data block: the title and the sender's words are never in the
 instruction. With no owner, or a wake that can't be delivered, the action
@@ -372,6 +393,11 @@ templates too: `signals-templates/health/`, documented in [signals-health.md](si
   `signals:alert:<source>:<kind>:<raised at>`; an older digest card's
   `signals:digest:<YYYY-MM-DD>` still shows as Handled rows.
 - Each source holds at most 5 open cards (the feed's per-publisher cap,
-  counted per source for Signals); past it, a card is logged as failed.
-  Handled rows and alerts are outside the cap. `digest` and `alert` are reserved
+  counted per source for Signals), or its `cardCap`; past it, a card is logged
+  as failed ("The feed has N open cards from this source"). `cardCap` stops at
+  1000 (`FEED_GROUP_CAP_MAX`): a mail source at a few hundred a day fits under
+  it with days of headroom, while a source stuck in a loop, or flooded, can't
+  put thousands of cards on Home. The rate limit (`maxEventsPerMinute`) slows
+  such a source; the ceiling bounds what it leaves behind. Handled rows and
+  alerts are outside the cap. `digest` and `alert` are reserved
   source ids.

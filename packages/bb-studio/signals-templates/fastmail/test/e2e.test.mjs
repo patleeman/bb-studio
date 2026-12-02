@@ -109,7 +109,18 @@ describe("mail push source", () => {
 
     // With mailCards on (off by default until the actions token checks out): mail that needs the user is an email card acting on the message.
     assert.equal(e1.data.text, "Hi there");
-    editJson(join(mailDir, "settings.json"), (s) => { s.mailCards = true; });
+    // mailFilter "none" (the default with cards): every email is a card; Comms is woken as well where the rules would wake it.
+    editJson(join(mailDir, "settings.json"), (s) => { s.mailCards = true; delete s.mailFilter; });
+    const unfiltered = await runRules(mailDir, events);
+    assert.deepEqual(unfiltered.map((r) => [r.id, r.result, r.note, r.wake]), [
+      ["mail:E1", "card", "known correspondent", { owner: "run_comms1", note: "known correspondent" }],
+      ["mail:E2", "card", "no filter", undefined],
+      ["mail:E3", "card", "reply in your thread", { owner: "run_comms1", note: "reply in your thread" }],
+      ["mail:E4", "card", "no filter", undefined],
+    ]);
+    assert.equal(unfiltered[1].card.kind, "email");
+    // mailFilter "rules": today's filters, unchanged.
+    editJson(join(mailDir, "settings.json"), (s) => { s.mailFilter = "rules"; });
     const results = await runRules(mailDir, events);
     assert.deepEqual(results.map((r) => [r.id, r.result, r.owner, r.note]), [
       ["mail:E1", "card", undefined, "known correspondent"],

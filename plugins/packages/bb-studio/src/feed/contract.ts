@@ -16,6 +16,15 @@ const defineRpcContract: typeof sdkDefineRpcContract = (contract) => contract;
 
 /** Open items one publisher may hold in a Bot's feed; a new item past it is refused. */
 export const FEED_PUBLISHER_CAP = 5;
+/**
+ * The most a cap group of Studio's own publishers may raise its cap to (a Signals source's
+ * `cardCap`). Mail at a few hundred a day fits under it; it stops a runaway source (a loop, a
+ * flood) from filling Home with thousands of cards before its rate limit or a person notices.
+ */
+export const FEED_GROUP_CAP_MAX = 1000;
+/** A cap group's cap: its own (a whole number, at most FEED_GROUP_CAP_MAX), else FEED_PUBLISHER_CAP. */
+export const feedGroupCap = (cap?: number | null): number =>
+  typeof cap === "number" && Number.isFinite(cap) ? Math.min(Math.max(1, Math.floor(cap)), FEED_GROUP_CAP_MAX) : FEED_PUBLISHER_CAP;
 /** 👎 in a row that put a publisher on probation. */
 export const FEED_PROBATION_DOWNS = 3;
 /** Acted-on items in a row that bring a publisher back (one 👍 does too). */

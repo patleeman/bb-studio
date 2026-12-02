@@ -8,9 +8,11 @@ export const MAX_DATA = 16 * 1024;
 export const MAX_CURSOR = 4096;
 
 const httpUrl = z.string().max(2000).regex(/^https?:\/\//i);
+/** Event ids Signals keeps for its own rows (a card's wake: service.ts wakeRowId); a source may not use them. */
+export const RESERVED_ID_PREFIX = "signals-wake:";
 export const eventSchema = z.object({
   kind: z.string().min(1).max(100).regex(/^[a-z0-9_.-]+$/i),
-  id: z.string().min(1).max(200),
+  id: z.string().min(1).max(200).refine((id) => !id.startsWith(RESERVED_ID_PREFIX), { message: `ids starting with ${RESERVED_ID_PREFIX} are Signals' own` }),
   at: z.number().int().min(0).optional(),
   from: z.object({ name: z.string().max(200), address: z.string().max(320).optional() }).nullish(),
   summary: z.string().trim().min(1).max(1000),

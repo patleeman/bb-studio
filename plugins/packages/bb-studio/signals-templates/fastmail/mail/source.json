@@ -6,5 +6,6 @@
   "quietHours": { "start": "22:00", "end": "07:00", "timezone": "America/New_York" },
   "silentAfter": 21600,
   "maxEventsPerMinute": 60,
+  "cardCap": 500,
   "enabled": true
 }

@@ -1,5 +1,5 @@
-// Quiet hours in a source's timezone: inside them, wakes and cards that
-// aren't urgent wait until they end.
+// Quiet hours in a source's timezone: inside them, wakes that
+// aren't urgent wait until they end (cards go out at once).
 import type { SourceConfig } from "./config";
 
 const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
