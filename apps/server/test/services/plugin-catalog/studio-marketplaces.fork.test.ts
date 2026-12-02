@@ -49,9 +49,9 @@ const studioCatalog = {
       url: "./plugins/packages/bb-studio-mobile/icons/mobile.svg",
     }),
     studioEntry(
-      "studio-visual-chat",
-      "plugins/packages/bb-studio-visual-chat",
-      "Chat",
+      "provider-antigravity",
+      "plugins/packages/provider-antigravity",
+      "Bot",
     ),
   ],
 };
@@ -214,7 +214,7 @@ describe("BB Studio's default marketplaces", () => {
     };
     expect(stored.plugins.map((entry) => entry.id)).toEqual([
       "mobile",
-      "studio-visual-chat",
+      "provider-antigravity",
     ]);
     expect(stored.plugins[0]?.source).toEqual({
       git: {
