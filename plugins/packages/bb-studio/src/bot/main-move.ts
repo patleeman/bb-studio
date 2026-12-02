@@ -243,7 +243,8 @@ export class MainMoves {
       if (before(record.phase, "pointed")) {
         await this.usable(record.oldThreadId, what);
         threadHolds.hold(record.oldThreadId);
-        record = await this.save({ ...record, paused: [...record.paused, ...await this.pauseAutomations(record.oldThreadId, record.paused)] });
+        // Each one is saved as it is turned off, so a failure part way still turns it back on.
+        await this.pauseAutomations(record.oldThreadId, record.paused, async (each) => { record = await this.save({ ...record, paused: [...record.paused, each] }); });
         // A turn that started before the hold: wait for it, don't move under it.
         await this.usable(record.oldThreadId, what);
       }
@@ -365,15 +366,13 @@ export class MainMoves {
     return out;
   }
 
-  /** Turns off the BB automations aimed at the thread that are on (and not already turned off by this move). */
-  private async pauseAutomations(threadId: string, already: MoveRecord["paused"]): Promise<MoveRecord["paused"]> {
-    const paused: MoveRecord["paused"] = [];
+  /** Turns off the BB automations aimed at the thread that are on (and not already turned off by this move); `paused` records each one right after. */
+  private async pauseAutomations(threadId: string, already: MoveRecord["paused"], paused: (each: MoveRecord["paused"][number]) => Promise<void>): Promise<void> {
     for (const { projectId, row } of await this.bbAutomations()) {
       if (row.execution.targetThreadId !== threadId || row.enabled === false || already.some((each) => each.automationId === row.id)) continue;
       await this.rpc("automations", "automations_pause", { projectId, automationId: row.id });
-      paused.push({ projectId, automationId: row.id });
+      await paused({ projectId, automationId: row.id });
     }
-    return paused;
   }
 
   /** Everything that names `from` by thread id names `to` after. Each part is best effort; what failed is a warning. */
@@ -463,19 +462,22 @@ export class MainMoves {
       if (made && BUSY.has(made.status ?? "")) throw new Error(`The new thread ${newThreadId} is working. Wait for it to finish, then roll back.`);
       const warnings: string[] = [];
       if (newThreadId) threadHolds.hold(newThreadId);
+      // Where senders held on the new thread go: the old thread only once it is the target again (Main moved back, or re-pointed).
+      let back = record.kind === "main" && current === record.oldThreadId;
       try {
         if (old.archivedAt != null) await this.deps.sdk.threads.unarchive({ threadId: record.oldThreadId });
-        if (record.kind === "main" && newThreadId && current === newThreadId) await this.deps.pointMain(bot.id, record.oldThreadId, newThreadId);
+        if (record.kind === "main" && newThreadId && current === newThreadId) { await this.deps.pointMain(bot.id, record.oldThreadId, newThreadId); back = true; }
         if (newThreadId) {
           this.deps.db.prepare("DELETE FROM project_thread_handoffs WHERE old_thread_id = ? AND new_thread_id = ?").run(record.oldThreadId, newThreadId);
           if (!before(record.phase, "pointed")) await this.repoint(newThreadId, record.oldThreadId, warnings);
+          back = true;
         }
         for (const each of record.paused) await this.rpc("automations", "automations_resume", each).catch((error) => warnings.push(`Couldn't turn automation ${each.automationId} back on: ${errorMessage(error)}`));
         if (newThreadId && made && made.deletedAt == null && made.archivedAt == null) {
           await archiveQuietly(newThreadId, () => this.deps.sdk.threads.archive({ threadId: newThreadId })).catch((error) => warnings.push(`Couldn't archive ${newThreadId}: ${errorMessage(error)}`));
         }
       } finally {
-        if (newThreadId) threadHolds.release(newThreadId, record.oldThreadId);
+        if (newThreadId) threadHolds.release(newThreadId, back ? record.oldThreadId : null);
         threadHolds.release(record.oldThreadId);
       }
       record = await this.save({ ...record, phase: "rolled-back", paused: [], warnings: [...record.warnings, ...warnings] });

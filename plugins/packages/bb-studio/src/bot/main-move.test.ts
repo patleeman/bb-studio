@@ -325,3 +325,32 @@ it("CLI: refuses an agent's thread; moves, reports status by Bot name and rolls 
   expect((await mainMigrateCli([], t.moves)).exitCode).toBe(2);
   expect((await mainMigrateCli(["box-b", "--conversation"], t.moves)).exitCode).toBe(2);
 });
+
+it("rollback sends what waited on the new thread to the old one only once Main is back there", async () => {
+  const t = setup();
+  await t.moves.migrate({ machine: "box-b" });
+  let waiting: Promise<string> | null = null;
+  t.pointMain.mockImplementationOnce(async () => { waiting = threadHolds.redirect("thr_new1"); throw new Error("heartbeat failed"); });
+  await expect(t.moves.rollback({})).rejects.toThrow("heartbeat failed");
+  // Main is still the new thread: what waited stays there.
+  expect(await waiting).toBe("thr_new1");
+  expect(threadHolds.isHeld("thr_new1")).toBe(false);
+  t.pointMain.mockImplementationOnce(async (_bot, threadId) => { waiting = threadHolds.redirect("thr_new1"); t.bot.threadId = threadId; });
+  await t.moves.rollback({});
+  expect(await waiting).toBe("thr_main");
+});
+
+it("an automation turned off before a failure part way through pausing is turned back on", async () => {
+  const t = setup();
+  t.automations.push({ id: "a_main2", projectId: "proj_personal", enabled: true, execution: { targetThreadId: "thr_main", prompt: "Second" } });
+  const real = t.callRpc.getMockImplementation()!;
+  t.callRpc.mockImplementation(async (call) => {
+    if (call.method === "automations_pause" && call.input.automationId === "a_main2") throw new Error("automations plugin down");
+    return real(call);
+  });
+  await expect(t.moves.migrate({ machine: "box-b" })).rejects.toThrow("automations plugin down");
+  expect(t.callRpc.mock.calls.filter(([c]) => c.method === "automations_resume").map(([c]) => c.input.automationId)).toEqual(["a_main"]);
+  expect(t.automations.map((a) => [a.id, a.enabled])).toEqual([["a_main", true], ["a_other", true], ["a_main2", true]]);
+  expect(t.records()[0]).toMatchObject({ phase: "started", paused: [] });
+  expect(t.spawn).not.toHaveBeenCalled();
+});
