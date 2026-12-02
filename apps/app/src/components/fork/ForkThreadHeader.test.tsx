@@ -167,12 +167,12 @@ describe("thread header decorations", () => {
         id: "chat",
         useDecoration: () => ({
           after: <b>Running</b>,
-          end: <button type="button" onClick={clicked}>Strands</button>,
+          end: <button type="button" onClick={clicked}>Workers</button>,
         }),
       },
     ]);
     render(header("thr_bot", "Real title"), { wrapper: Host });
-    const end = screen.getByText("Strands");
+    const end = screen.getByText("Workers");
     // Not in the title row: the right end, before bb's own actions.
     expect(screen.getByTestId("center").contains(end)).toBe(false);
     expect(end.closest("[data-thread-header-workflow-actions]")).not.toBeNull();
