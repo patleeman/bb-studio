@@ -28,6 +28,11 @@ export const sourceConfigSchema = z.object({
   silentAfter: z.number().int().min(60).max(30 * 86_400).optional(),
   maxEventsPerMinute: z.number().int().min(1).max(10_000).default(60),
   enabled: z.boolean().default(true),
+  /**
+   * The most open cards this source may have on Home (the feed's cap for its cap group), instead of
+   * FEED_PUBLISHER_CAP. Values over FEED_GROUP_CAP_MAX count as that (feedGroupCap).
+   */
+  cardCap: z.number().int().min(1).optional(),
   /** Filter chips on Home for this source's cards (at most 3): { id, name, icon?, match: { kind?, tag? } }. */
   filters: feedFilterList.optional(),
 });

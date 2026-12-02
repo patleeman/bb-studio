@@ -19,7 +19,12 @@ const RULES = `${READ_STDIN}
 const { events } = await readInput();
 const results = events.map((event) => {
   const [, what] = event.kind.split(".");
-  if (what === "card") return { id: event.id, result: "card", card: { kind: "text", title: event.summary, summary: event.summary, payload: { markdown: event.summary }, primary: { id: "join", label: "Join" }, action: "join" } };
+  const card = { kind: "text", title: event.summary, summary: event.summary, payload: { markdown: event.summary }, primary: { id: "join", label: "Join" }, action: "join" };
+  if (what === "card") return { id: event.id, result: "card", card };
+  if (what === "cardwake") return { id: event.id, result: "card", card, note: "known", wake: { note: "draft a reply" } };
+  // An email card with the feed's actions (it takes a draft), waking data.owner or the source's owner.
+  if (what === "mailwake") return { id: event.id, result: "card", note: "known", wake: { ...(event.data?.owner ? { owner: event.data.owner } : {}), note: "draft a reply" },
+    card: { kind: "email", title: event.summary, summary: event.summary, payload: { from: { name: "Friend" }, subject: event.summary, received: 1, body: "Hello" }, actions: ["send", "archive", "snooze", "wont_do"] } };
   if (what === "urgent") return { id: event.id, result: "wake", priority: "urgent", owner: "run_home" };
   if (what === "wake") return { id: event.id, result: "wake" };
   return { id: event.id, result: what };
@@ -59,9 +64,9 @@ function harness(db: Database.Database, root: string, clock: { offset: number },
   signals = new SignalsService({
     db, root, now,
     feed: {
-      publish: async (spec, botId, capGroup) => {
+      publish: async (spec, botId, capGroup, owner, cap) => {
         if (failures > 0) { failures--; throw new Error("feed unavailable"); }
-        const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
+        const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup, { owner: owner ?? null, cap: cap ?? null });
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
@@ -103,7 +108,7 @@ setInterval(() => {}, 1000);`,
       line("x.wake", "w1"), "not json",
     ].join("\n"));
 
-    // A poll source in quiet hours (now ± 1 h, UTC): its normal wake waits, its urgent one doesn't.
+    // A poll source in quiet hours (now ± 1 h, UTC): its normal wake waits, its urgent one doesn't; its cards go out at once, and a card's wake waits.
     const pollDir = source(root, "poll", {
       name: "Poll", mode: "poll", command: ["run"], interval: 3600, rules: "rules", owner: "run_comms",
       quietHours: { start: `${pad(hour - 1)}:00`, end: `${pad(hour + 1)}:00`, timezone: "UTC" },
@@ -116,7 +121,7 @@ for (const line of lines.slice(from)) console.log(line);
 console.log(JSON.stringify({ cursor: String(lines.length) }));`,
       rules: RULES,
     });
-    writeFileSync(join(pollDir, "events.jsonl"), [line("x.wake", "q1"), line("x.urgent", "q2")].join("\n") + "\n");
+    writeFileSync(join(pollDir, "events.jsonl"), [line("x.wake", "q1"), line("x.urgent", "q2"), line("x.card", "qc"), line("x.cardwake", "qw")].join("\n") + "\n");
 
     // A source that stops for its config (exit 78).
     const brokenDir = source(root, "broken", { name: "Broken", mode: "push", command: ["run"] }, { run: "process.exit(78);" });
@@ -142,10 +147,14 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     expect(push).toMatchObject({ connected: true, status: "running", today: { drop: 1, digest: 2, card: 1, wake: 3 } });
     expect(readFileSync(join(root, "logs", "push.log"), "utf8")).toMatch(/not JSON/);
 
-    // Quiet hours: q1 waits until they end.
+    // Quiet hours: q1 waits until they end. The cards are out already; qw's wake waits with q1.
     const q1 = first.signals.store.get("poll", "q1")!;
     expect(q1).toMatchObject({ status: "held", result: "wake" });
     expect(q1.release_at).toBeGreaterThan(Date.now());
+    const pollCards = first.feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((item) => item.key.startsWith("signals:poll:")).map((item) => item.key).sort();
+    expect(pollCards).toEqual(["signals:poll:qc", "signals:poll:qw"]);
+    expect(first.signals.store.get("poll", "qc")).toMatchObject({ result: "card", status: "done" });
+    expect(first.signals.store.get("poll", "signals-wake:qw")).toMatchObject({ result: "wake", status: "held", owner: "run_comms", note: "draft a reply", release_at: q1.release_at });
 
     // Drop: logged only.
     expect(first.signals.store.get("push", "d1")).toMatchObject({ result: "drop", status: "done" });
@@ -184,6 +193,11 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     clock.offset = 2 * 3_600_000;
     await first.signals.releaseDue();
     await until(() => first.sent.some((message) => batchOf(message.text).some((event) => event.id === "q1")), 5000, "q1 released");
+    // q1 and qw's wake go to Comms in one batch; qw's names its card.
+    const released = first.sent.find((message) => batchOf(message.text).some((event) => event.id === "q1"))!;
+    expect(batchOf(released.text)).toEqual([expect.objectContaining({ id: "q1" }), expect.objectContaining({ id: "qw", note: "draft a reply", card: "signals:poll:qw" })]);
+    expect(released.text).toMatch(/signals_card_draft/);
+    expect(first.signals.store.get("poll", "signals-wake:qw")).toMatchObject({ status: "done" });
     clock.offset = 0;
 
     // Restart: the poll source gets its cursor and sends only what's new; nothing repeats.
@@ -194,8 +208,8 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     await second.signals.start();
     await until(() => second.signals.store.get("poll", "q3")?.status === "done", 8000, "q3 handled");
     await second.signals.idle();
-    expect(readFileSync(join(pollDir, "cursors.log"), "utf8").trim().split("\n")).toEqual(["-", "2"]);
-    expect(JSON.parse(readFileSync(join(pollDir, "cursor.json"), "utf8")).cursor).toBe("4");
+    expect(readFileSync(join(pollDir, "cursors.log"), "utf8").trim().split("\n")).toEqual(["-", "4"]);
+    expect(JSON.parse(readFileSync(join(pollDir, "cursor.json"), "utf8")).cursor).toBe("6");
     // The push source starts again from p1 and its events are all repeats: no new wakes.
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(second.sent).toHaveLength(0);
@@ -261,6 +275,99 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     await signals.checkHealth();
     expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).some((item) => item.key.startsWith("signals:alert:c:down:"))).toBe(true);
   });
+
+  it("a source's cardCap replaces the feed's 5 for its cards", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const run = `import { readFileSync } from "node:fs"; for (const line of readFileSync("events.jsonl", "utf8").split("\\n").filter(Boolean)) console.log(line);`;
+    const dir = source(root, "mail", { mode: "poll", command: ["run"], interval: 3600, rules: "rules", cardCap: 8 }, { run, rules: RULES });
+    writeFileSync(join(dir, "events.jsonl"), Array.from({ length: 10 }, (_, i) => line("x.card", `m${i}`)).join("\n") + "\n");
+    const { signals, feedStore } = harness(db, root, { offset: 0 });
+    await signals.start();
+    await until(() => signals.store.get("mail", "m9")?.status === "failed", 8000, "all ten handled");
+    await signals.idle();
+    expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((item) => item.key.startsWith("signals:mail:"))).toHaveLength(8);
+    // Overflow as before: the card isn't published and the log says why, with the source's own cap.
+    expect(signals.store.get("mail", "m8")).toMatchObject({ status: "failed", note: "The feed has 8 open cards from this source" });
+  });
+
+  it("a card's wake names its card only while it is on Home: not sent once the user closed it, plain when it was capped; its owner may draft once it went out", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const clock = { offset: 0 };
+    const hour = new Date().getUTCHours();
+    const pad = (n: number) => String((n + 24) % 24).padStart(2, "0");
+    const run = `import { readFileSync } from "node:fs"; for (const line of readFileSync("events.jsonl", "utf8").split("\\n").filter(Boolean)) console.log(line);`;
+    const dir = source(root, "m", {
+      mode: "poll", command: ["run"], interval: 3600, rules: "rules", owner: "run_comms", cardCap: 3,
+      quietHours: { start: `${pad(hour - 1)}:00`, end: `${pad(hour + 1)}:00`, timezone: "UTC" },
+    }, { run, rules: RULES });
+    // a wakes Home (its own owner); b, d and c wake the source's owner, Comms; c is over the cap.
+    writeFileSync(join(dir, "events.jsonl"), [line("x.mailwake", "a", { data: { owner: "run_home" } }), line("x.mailwake", "b"), line("x.mailwake", "d"), line("x.mailwake", "c")].join("\n") + "\n");
+    const { signals, feed, feedStore, sent } = harness(db, root, clock);
+    await signals.start();
+    await until(() => signals.store.get("m", "c")?.status === "failed", 8000, "all four handled");
+    await signals.idle();
+    const keys = ["a", "b", "d"].map((id) => `signals:m:${id}`);
+    const item = (key: string) => feedStore.byKey("bot_main", { type: "plugin", id: PLUGIN }, key)!;
+    expect(signals.store.get("m", "a")).toMatchObject({ result: "card", status: "done" });
+    expect(keys.map((key) => item(key).state)).toEqual(["new", "new", "new"]);
+    expect(signals.store.get("m", "c")).toMatchObject({ result: "card", status: "failed", note: "The feed has 3 open cards from this source" });
+    const wakeRow = (id: string) => signals.store.get("m", `signals-wake:${id}`);
+    expect(["a", "b", "d", "c"].map((id) => [wakeRow(id)?.status, wakeRow(id)?.owner])).toEqual([["held", "run_home"], ["held", "run_comms"], ["held", "run_comms"], ["held", "run_comms"]]);
+    // Held, not sent: no unasked draft yet, from anyone.
+    const by = (who: string) => async (owner: string) => owner === who;
+    expect(await signals.attachDraft(keys[0]!, { body: "Too soon" }, by("run_home"))).toMatchObject({ ok: false });
+
+    // The user closes b on Home with Won't do: the close comes back to Signals and stops b's wake now.
+    feed.wontDo(item(keys[1]!).id);
+    await until(() => wakeRow("b")?.status === "done", 5000, "b's wake cleared");
+    expect(wakeRow("b")).toMatchObject({ note: "Closed on Home before the wake went out" });
+    // d closes through an action (Done runs the email card's finish, Archive): its wake is stopped when it comes due.
+    feed.done(item(keys[2]!).id);
+    await until(() => item(keys[2]!).state === "done", 5000, "d archived");
+    expect(wakeRow("d")).toMatchObject({ status: "held" });
+
+    // Quiet hours end: Home hears of a with its card; Comms of c, without one (it never reached Home); b and d wake no one.
+    clock.offset = 2 * 3_600_000;
+    await signals.releaseDue();
+    await until(() => sent.length === 2, 5000, "two wakes");
+    const to = (thread: string) => sent.filter((m) => m.threadId === thread).flatMap((m) => batchOf(m.text) as Record<string, unknown>[]);
+    expect(to("thr_run_home")).toEqual([expect.objectContaining({ id: "a", card: keys[0] })]);
+    expect(to("thr_run_comms")).toEqual([expect.not.objectContaining({ card: expect.anything() })]);
+    expect(to("thr_run_comms")[0]).toMatchObject({ id: "c", note: "draft a reply" });
+    expect(sent.find((m) => m.threadId === "thr_run_comms")!.text).not.toMatch(/signals_card_draft/);
+    expect(wakeRow("d")).toMatchObject({ status: "done", note: "Closed on Home before the wake went out" });
+    expect(wakeRow("a")).toMatchObject({ status: "done", wake_card: keys[0] });
+    expect(wakeRow("c")).toMatchObject({ status: "done", wake_card: null });
+
+    // a's wake went out to Home: Home (not the source's owner) may put one draft on it, unasked.
+    expect(await signals.attachDraft(keys[0]!, { body: "Sure" }, by("run_comms"))).toMatchObject({ ok: false });
+    expect(await signals.attachDraft(keys[0]!, { body: "Sure" }, by("run_home"))).toMatchObject({ ok: true });
+    expect(item(keys[0]!).payload).toMatchObject({ draft: { body: "Sure" } });
+    expect(await signals.attachDraft(keys[0]!, { body: "Again" }, by("run_home"))).toMatchObject({ ok: false });
+    // c never became a card on Home.
+    expect(await signals.attachDraft("signals:m:c", { body: "Hi" }, by("run_comms"))).toMatchObject({ ok: false });
+   }, 20_000);
+
+  it("a card published as closed takes its wake with it", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const run = `import { readFileSync } from "node:fs"; for (const line of readFileSync("events.jsonl", "utf8").split("\\n").filter(Boolean)) console.log(line);`;
+    const dir = source(root, "m", { mode: "poll", command: ["run"], interval: 3600, rules: "rules", owner: "run_comms" }, { run, rules: RULES });
+    const { signals, feed, sent } = harness(db, root, { offset: 0 });
+    // The user already closed this key's card (the same mail, published again after a restart).
+    const closed = await feed.publishFromStudio(PLUGIN, { key: "signals:m:a", kind: "text", title: "A", summary: "A", payload: { markdown: "A" }, primary: { id: "join", label: "Join" } }, SIGNALS_CALLBACK, "bot_main", "signals:m:");
+    if (closed.status === "capped") throw new Error("capped");
+    feed.done(closed.item.id);
+    writeFileSync(join(dir, "events.jsonl"), `${line("x.mailwake", "a")}\n`);
+    await signals.start();
+    await until(() => signals.store.get("m", "a")?.status === "failed", 8000, "a handled");
+    expect(signals.store.get("m", "a")).toMatchObject({ note: "The user closed this card" });
+    expect(signals.store.get("m", "signals-wake:a")).toMatchObject({ status: "done", note: "Closed on Home before the wake went out" });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(sent).toEqual([]);
+   }, 20_000);
 
   it("an urgent wake takes the owner's waiting batch along, in either order", async () => {
     const db = migratedSqlDb();

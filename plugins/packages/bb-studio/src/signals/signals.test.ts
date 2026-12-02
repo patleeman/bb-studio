@@ -7,7 +7,8 @@ import { LineSplitter, MAX_LINE, jevView, parseLine } from "./events";
 import { BoundedLog, runToEnd, scriptEnv, spawnScript } from "./process";
 import { localDay, quietUntil } from "./quiet";
 import { ASK_CONCURRENCY, defaultRuling, rule, type RulesDeps } from "./rules";
-import { cardKey, wakeChunks, wakeMessage, WAKE_MAX_EVENTS } from "./service";
+import { cardKey, sourceCardCap, wakeChunks, wakeMessage, WAKE_MAX_EVENTS } from "./service";
+import { FEED_GROUP_CAP_MAX, FEED_PUBLISHER_CAP } from "../feed/contract";
 import { RETENTION_MS, SignalsStore } from "./store";
 import { LIMITED_SAMPLES, SourceSupervisor } from "./supervisor";
 import { READ_STDIN, script, scratchRoot, source, until } from "./test/fixtures";
@@ -34,6 +35,9 @@ describe("parseLine", () => {
     expect(parseLine("s", JSON.stringify({ kind: "k", id: "1", summary: "s", link: "javascript:alert(1)" }), T0).type).toBe("bad");
     expect(parseLine("s", JSON.stringify({ kind: "k", id: "1", summary: "s", data: { big: "x".repeat(17_000) } }), T0)).toMatchObject({ type: "bad", reason: expect.stringMatching(/data over/) });
     expect(parseLine("s", JSON.stringify({ kind: "k", id: "1", summary: "x".repeat(1001) }), T0).type).toBe("bad");
+    // Signals' own row ids (a card's wake) can't come from a source.
+    expect(parseLine("s", JSON.stringify({ kind: "k", id: "signals-wake:M1", summary: "s" }), T0)).toMatchObject({ type: "bad", reason: expect.stringMatching(/Signals' own/) });
+    expect(parseLine("s", JSON.stringify({ kind: "k", id: "M1 signals-wake:", summary: "s" }), T0).type).toBe("event");
   });
 
   it("gives Jev only the summary fields", () => {
@@ -178,6 +182,36 @@ describe("rules", () => {
     expect(rulings.get("4")).toMatchObject({ result: "digest", note: expect.stringMatching(/without a card/) });
     expect(rulings.get("5")).toMatchObject({ result: "wake", owner: "run_comms" });
     expect(rulings.get("6")).toMatchObject({ result: "wake", owner: "run_comms" });
+  });
+
+  it("keeps a card's wake only on a card with an owner to wake", async () => {
+    const card = { kind: "text", title: "T", summary: "S", payload: { markdown: "x" }, primary: { id: "ok", label: "OK" } };
+    const out = JSON.stringify({ results: [
+      { id: "1", result: "card", card, wake: { note: "draft one" } },
+      { id: "2", result: "card", card, wake: { owner: "thr_other" } },
+      { id: "3", result: "card", card, priority: "low", wake: { note: "draft one" } },
+      { id: "4", result: "wake", wake: { note: "ignored" } },
+      { id: "5", result: "card", card },
+    ] });
+    const rulings = await rule("s", config, ["1", "2", "3", "4", "5"].map((id) => event(id)), deps(out), T0);
+    expect(rulings.get("1")).toMatchObject({ result: "card", wake: { owner: "run_comms", note: "draft one" } });
+    expect(rulings.get("2")).toMatchObject({ result: "card", wake: { owner: "thr_other", note: null } });
+    expect(rulings.get("3")).toMatchObject({ result: "digest", wake: null });
+    expect(rulings.get("4")).toMatchObject({ result: "wake", wake: null });
+    expect(rulings.get("5")).toMatchObject({ result: "card", wake: null });
+    // No owner anywhere: the card stays, without a wake.
+    const ownerless = sourceConfigSchema.parse({ mode: "poll", command: ["x"] });
+    expect((await rule("s", ownerless, [event("1")], deps(out), T0)).get("1")).toMatchObject({ result: "card", wake: null });
+  });
+
+  it("takes a cardCap in source.json", () => {
+    expect(sourceConfigSchema.parse({ mode: "poll", command: ["x"], cardCap: 500 }).cardCap).toBe(500);
+    expect(sourceConfigSchema.parse({ mode: "poll", command: ["x"] }).cardCap).toBeUndefined();
+    expect(sourceConfigSchema.safeParse({ mode: "poll", command: ["x"], cardCap: 0 }).success).toBe(false);
+    expect(sourceCardCap({ config: sourceConfigSchema.parse({ mode: "poll", command: ["x"], cardCap: 500 }) })).toBe(500);
+    // Over the ceiling counts as the ceiling, so a typo doesn't stop the source.
+    expect(sourceCardCap({ config: sourceConfigSchema.parse({ mode: "poll", command: ["x"], cardCap: 50_000 }) })).toBe(FEED_GROUP_CAP_MAX);
+    expect(sourceCardCap({ config: sourceConfigSchema.parse({ mode: "poll", command: ["x"] }) })).toBe(FEED_PUBLISHER_CAP);
   });
 
   it("falls back to the default when the script fails or prints junk", async () => {

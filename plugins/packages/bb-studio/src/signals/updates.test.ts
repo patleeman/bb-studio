@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { FeedItem } from "../feed/contract";
 import { migratedSqlDb } from "../test/migrated-db";
 import { SignalsService, type SignalsFeed } from "./service";
-import { READ_STDIN, scratchRoot, source, until } from "./test/fixtures";
+import { heldCard, READ_STDIN, scratchRoot, source, until } from "./test/fixtures";
+
+const eventCard = (title: string) => ({ kind: "event", title, summary: title, payload: { title, start: 1, end: 2, body: "the body" }, primary: { id: "seen", label: "Seen" } });
 
 const services: SignalsService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map((s) => s.dispose())); });
@@ -29,7 +31,7 @@ const RULES = `${READ_STDIN}
 const { events } = await readInput();
 const card = (e) => ({ kind: "event", title: e.summary, summary: e.summary, payload: { title: e.summary, start: e.data?.start ?? 1, end: e.data?.end ?? 2, body: "the body" }, primary: { id: "seen", label: "Seen" }, ...(e.data?.ref ? { ref: e.data.ref } : {}) });
 process.stdout.write(JSON.stringify({ results: events.map((e) =>
-  e.kind === "t.card" ? { id: e.id, result: "card", priority: e.data?.priority ?? "normal", card: card(e) }
+  e.kind === "t.card" ? { id: e.id, result: "card", priority: e.data?.priority ?? "normal", card: card(e), ...(e.data?.wake ? { wake: { note: "draft one" } } : {}) }
   : e.kind === "t.wake" ? { id: e.id, result: "wake", priority: "urgent", note: "moved: update your item" }
   : { id: e.id, result: "drop", updates: (e.data?.updates ?? []).map((u) => u.card ? { ...u, card: card({ summary: u.card, data: u.data }) } : u) }) }));`;
 
@@ -155,8 +157,8 @@ describe("rule updates to earlier cards", () => {
     const clock = { now: Date.UTC(2026, 11, 1, 12, 0) };
     const { signals, dir, add, items, handled, gates, row } = stage({ quietHours: { start: "00:00", end: "23:00", timezone: "UTC" } }, { clock, gated: new Set(["signals:s:p"]) });
     await signals.start();
-    add(dir, { kind: "t.card", id: "p", summary: "Pending" });
-    await until(() => row("p")?.status === "held", 8000, "held for quiet hours");
+    // A card held before cards skipped quiet hours: its release publishes it outside the source's queue.
+    heldCard(signals.store, "s", "p", eventCard("Pending"), Date.UTC(2026, 11, 1, 23, 0), clock.now);
     clock.now = Date.UTC(2026, 11, 1, 23, 1);
     const releasing = signals.releaseDue();
     await until(() => gates.length === 1, 8000, "publishing");
@@ -188,17 +190,32 @@ describe("rule updates to earlier cards", () => {
     expect(handled).toEqual([]);
   });
 
-  it("a card held for quiet hours is ended before it goes out, or waits with its new template", async () => {
+  it("a card held for quiet hours (from before cards skipped them) is ended before it goes out, or waits with its new template", async () => {
     const { signals, dir, add, publishes, row } = stage({ quietHours: { start: "00:00", end: "23:59", timezone: "UTC" } });
     await signals.start();
-    add(dir, { kind: "t.card", id: "h1", summary: "One" }, { kind: "t.card", id: "h2", summary: "Two" });
-    await until(() => row("h2")?.status === "held", 8000, "held");
+    const later = Date.now() + 3_600_000;
+    heldCard(signals.store, "s", "h1", eventCard("One"), later, Date.now());
+    heldCard(signals.store, "s", "h2", eventCard("Two"), later, Date.now());
     add(dir, { kind: "t.update", id: "u", summary: "changes", data: { updates: [{ id: "h1", close: "cancelled", note: "in Elsewhere" }, { id: "h2", card: "Two moved" }] } });
     await until(() => row("u")?.status === "done", 8000, "handled");
     expect(row("h1")).toMatchObject({ status: "done", note: "Cancelled in Elsewhere before it went out" });
     expect(row("h2")).toMatchObject({ status: "held" });
     expect(JSON.parse(row("h2")!.card!)).toMatchObject({ title: "Two moved" });
     expect(publishes.filter((key) => key.startsWith("signals:s:"))).toEqual([]);
+  });
+
+  it("a close stops the card's own wake while it waits for quiet hours; the card was out at once", async () => {
+    const { signals, dir, add, items, wakes, row } = stage({ quietHours: { start: "00:00", end: "23:59", timezone: "UTC" } });
+    await signals.start();
+    add(dir, { kind: "t.card", id: "m", summary: "Mail", data: { wake: true } });
+    await until(() => items.has("signals:s:m"), 8000, "the card, in quiet hours");
+    expect(row("signals-wake:m")).toMatchObject({ result: "wake", status: "held", owner: "thr_owner", note: "draft one" });
+    add(dir, { kind: "t.update", id: "u", summary: "changes", data: { updates: [{ id: "m", close: "archived", note: "in Elsewhere" }] } });
+    await until(() => row("u")?.status === "done", 8000, "update handled");
+    expect(items.get("signals:s:m")).toMatchObject({ state: "done", closedAs: "archived" });
+    expect(row("signals-wake:m")).toMatchObject({ status: "done", note: "Archived in Elsewhere before the wake went out" });
+    await signals.releaseDue();
+    expect(wakes).toEqual([]);
   });
 
   it("a woken owner gets the rule's note with each event", async () => {

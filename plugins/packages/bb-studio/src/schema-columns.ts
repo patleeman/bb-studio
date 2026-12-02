@@ -23,6 +23,9 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
     // takes them back).
     ["anchor", "TEXT"], ["ends_at", "INTEGER"], ["tags", "TEXT"], ["filter_ids", "TEXT"], ["unread", "INTEGER"], ["surfaced_at", "INTEGER"], ["owner_thread", "TEXT"],
     ["digest_undone", "TEXT"], ["digest_cleared", "TEXT"]],
+  // Signals (src/signals/store.ts; SignalsStore ensures it too): the card key a card's wake named
+  // when it was delivered (its owner may then put one draft on that card unasked).
+  signals_events: [["wake_card", "TEXT"]],
 };
 
 /**

@@ -7,7 +7,7 @@ import { responses, tag } from "../lib/caldav.mjs";
 import { conferenceLink, parseEvents, parseLine, setPartstat, unfold, zonedToUtc } from "../lib/ical.mjs";
 import { sseParser } from "../lib/jmap.mjs";
 import { mailCards, mailSyncEvent, sentAddresses, toMailEvent } from "../lib/mail.mjs";
-import { automatedReason, decide, decideCalendar, decideCalendarSync, decideMail, decideMailSync } from "../lib/rules.mjs";
+import { automatedReason, decide, decideCalendar, decideCalendarSync, decideMail, decideMailSync, MAIL_FILTERS, mailFilterOf } from "../lib/rules.mjs";
 import { ics } from "./mock-fastmail.mjs";
 
 const ME = "user@example.test";
@@ -200,6 +200,96 @@ test("decideMail leaves the owner to the source config when commsOwner is empty"
   const r = decideMail(mailEvent(), { settings: {}, known: new Set(["ines@example.test"]) });
   assert.equal(r.result, "wake");
   assert.equal("owner" in r, false);
+});
+
+test("mailFilterOf: \"none\" by default with mailCards, \"rules\" when asked for or without cards", () => {
+  assert.equal(mailFilterOf({ mailCards: true }), "none");
+  assert.equal(mailFilterOf({ mailCards: true, mailFilter: "none" }), "none");
+  assert.equal(mailFilterOf({ mailCards: true, mailFilter: "rules" }), "rules");
+  assert.equal(mailFilterOf({ mailCards: true, mailFilter: "bogus" }), "none");
+  assert.equal(mailFilterOf({ mailCards: false, mailFilter: "none" }), "rules");
+  assert.equal(mailFilterOf({}), "rules");
+});
+
+const cardSettings = { ...settings, mailCards: true };
+const cardMail = (data = {}, from) => mailEvent({ emailId: "M1", subject: "Hello", ...data }, from);
+
+test("mailFilter \"none\": every email is a card, automated or not; only your own mail drops; no Jev, no digest", () => {
+  const known = new Set();
+  const samples = [
+    {}, { listId: "<l>" }, { listUnsubscribe: true }, { autoSubmitted: "auto-generated" }, { precedence: "bulk" }, { autoResponseSuppress: true },
+  ];
+  for (const data of samples) {
+    const r = decideMail(cardMail(data), { settings: cardSettings, known });
+    assert.equal(r.result, "card", JSON.stringify(data));
+    assert.equal(r.card.kind, "email");
+    assert.equal(r.note, "no filter");
+    assert.equal(r.wake, undefined);
+  }
+  assert.equal(decideMail(cardMail({}, { name: "N", address: "noreply@x.test" }), { settings: { ...cardSettings, dropSenders: ["@x\\.test$"] }, known }).result, "card");
+  assert.deepEqual(decideMail(cardMail({ isFromMe: true }), { settings: cardSettings, known }), { id: "mail:M1", result: "drop", note: "sent by you" });
+  // The card is the same one the rules make, with its normal actions.
+  const card = decideMail(cardMail(), { settings: cardSettings, known }).card;
+  assert.deepEqual(card.actions.map((a) => a.id ?? a), ["send", "archive", "forward", "snooze", "read", "wont_do"]);
+});
+
+test("mailFilter \"none\": Comms is woken as well where the rules would wake it", () => {
+  const known = new Set(["ines@example.test"]);
+  const wakeOf = (event, extra = {}) => decideMail(event, { settings: { ...cardSettings, ...extra }, known });
+  assert.deepEqual(wakeOf(cardMail()).wake, { owner: "run_comms", note: "known correspondent" });
+  assert.equal(wakeOf(cardMail()).result, "card");
+  assert.deepEqual(wakeOf(cardMail({}, { name: "P", address: "p@partner.test" }), { knownDomains: ["partner.test"] }).wake, { owner: "run_comms", note: "known domain" });
+  assert.deepEqual(wakeOf(cardMail({ repliesToMyThread: true, listId: "<l>" }, { name: "New", address: "new@example.test" })).wake, { owner: "run_comms", note: "reply in your thread" });
+  // Where the rules wouldn't wake: a machine's reply in your thread, automated mail from a known address, a stranger.
+  assert.equal(wakeOf(cardMail({ repliesToMyThread: true }, { name: "Bot", address: "noreply@example.test" })).wake, undefined);
+  assert.equal(wakeOf(cardMail({ listId: "<l>" })).wake, undefined);
+  assert.equal(wakeOf(cardMail({}, { name: "S", address: "s@example.test" })).wake, undefined);
+  // No commsOwner: the wake names no owner, and Signals wakes the source's owner.
+  assert.deepEqual(decideMail(cardMail(), { settings: { mailCards: true }, known }).wake, { note: "known correspondent" });
+});
+
+test("mailFilter \"none\" with mailFilters: each named filter drops only what it matches", () => {
+  const known = new Set();
+  const run = (filters, data = {}, from, extra = {}) => decideMail(cardMail(data, from), { settings: { ...cardSettings, mailFilters: filters, ...extra }, known });
+  assert.deepEqual(MAIL_FILTERS, ["bulk", "no-reply", "drop-senders", "newsletter", "jev"]);
+  // bulk: Auto-Submitted, Precedence bulk/junk/list, X-Auto-Response-Suppress.
+  assert.deepEqual([run(["bulk"], { autoSubmitted: "auto-replied" }), run(["bulk"], { precedence: "list" }), run(["bulk"], { autoResponseSuppress: true })].map((r) => r.result), ["drop", "drop", "drop"]);
+  assert.equal(run(["bulk"], { listId: "<l>" }).result, "card");
+  assert.equal(run(["bulk"], {}, { name: "N", address: "noreply@x.test" }).result, "card");
+  // no-reply: the sender's local part.
+  assert.deepEqual(run(["no-reply"], {}, { name: "N", address: "notifications@x.test" }), { id: "mail:M1", result: "drop", note: "no-reply sender" });
+  assert.equal(run(["no-reply"], { precedence: "bulk" }).result, "card");
+  // drop-senders: settings.dropSenders.
+  assert.match(run(["drop-senders"], {}, { name: "D", address: "deals@shop.test" }, { dropSenders: ["@shop\\.test$"] }).note, /sender matches/);
+  assert.equal(run([], {}, { name: "D", address: "deals@shop.test" }, { dropSenders: ["@shop\\.test$"] }).result, "card");
+  // newsletter: List-Id, List-Unsubscribe.
+  assert.deepEqual([run(["newsletter"], { listId: "<l>" }).note, run(["newsletter"], { listUnsubscribe: true }).note], ["mailing list", "newsletter (List-Unsubscribe)"]);
+  assert.equal(run(["newsletter"], { autoSubmitted: "auto-generated" }).result, "card");
+  // A person's reply in your thread passes every filter, as in "rules"; names are case-blind, unknown names ignored.
+  assert.equal(run(MAIL_FILTERS, { repliesToMyThread: true, listId: "<l>" }, { name: "New", address: "new@example.test" }).result, "card");
+  assert.equal(run(["Newsletter"], { listId: "<l>" }).result, "drop");
+  assert.equal(run(["everything"], { listId: "<l>" }).result, "card");
+  // jev: mail no wake is for goes to Jev, with the card as an option and the digest as the fallback.
+  const asked = run(["jev"], {}, { name: "S", address: "s@example.test" });
+  assert.equal(asked.result, "ask");
+  assert.deepEqual(Object.keys(asked.options), ["card", "digest", "drop"]);
+  assert.equal(asked.fallback, "digest");
+  assert.equal(asked.card.kind, "email");
+  // A known correspondent is still a card and a wake with jev on.
+  const knownSettings = { settings: { ...cardSettings, mailFilters: ["jev"] }, known: new Set(["ines@example.test"]) };
+  assert.deepEqual(decideMail(cardMail(), knownSettings).wake, { owner: "run_comms", note: "known correspondent" });
+});
+
+test("mailFilter \"rules\" with mailCards keeps today's behaviour: drops, cards without a wake, Jev", () => {
+  const known = new Set(["ines@example.test"]);
+  const rules = { ...cardSettings, mailFilter: "rules", mailFilters: ["bulk"] };
+  assert.deepEqual(decideMail(cardMail({ listId: "<l>" }), { settings: rules, known }), { id: "mail:M1", result: "drop", note: "mailing list" });
+  const card = decideMail(cardMail(), { settings: rules, known });
+  assert.equal(card.result, "card");
+  assert.equal(card.wake, undefined);
+  assert.equal(decideMail(cardMail({}, { name: "S", address: "s@example.test" }), { settings: rules, known }).result, "ask");
+  // No emailId (nothing to act on): the rules decide, as before.
+  assert.equal(decideMail(mailEvent(), { settings: cardSettings, known }).result, "wake");
 });
 
 // ---- Calendar rules

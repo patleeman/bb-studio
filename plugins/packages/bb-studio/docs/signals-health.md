@@ -59,8 +59,9 @@ The rules script reads `settings.json`:
 | `runbook` | text | none | carried in the event's `data.runbook` for the woken agent, and shown on the card |
 
 The recovery always resolves the outage's card (and its `worse` cards) through the rules
-result's `resolves` (docs/signals.md); a card or wake still held by quiet hours or waiting in
-the wake batch is not sent.
+result's `resolves` (docs/signals.md); a wake still held by quiet hours or waiting in the wake
+batch is not sent. Cards aren't held for quiet hours: an alert card shows at once, and never
+pushes to the phone.
 
 The alert card's primary is **Recheck** (`actions/recheck`): it runs the check again, quickly
 (one try, shorter timeouts, the parts at once; at most about 23 s, under the 30 s action limit).

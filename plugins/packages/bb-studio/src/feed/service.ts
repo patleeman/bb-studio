@@ -22,7 +22,7 @@
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
 import {
-  FEED_HANDLED_RESTORE_MAX, FEED_PUBLISHER_CAP, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
+  FEED_HANDLED_RESTORE_MAX, FEED_PUBLISHER_CAP, feedGroupCap, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
   type FeedActionInput, type FeedAskScope, type FeedAskTarget, type FeedCallbackInput, type FeedFilterSpec, type FeedHandledSpec, type FeedItem, type FeedItemAction,
   type FeedLookupRunner, type FeedPublishSpec, type FeedRecipient, type FeedScriptRunner,
 } from "./contract";
@@ -375,14 +375,16 @@ export class FeedService {
    * One of Studio's own in-process publishers (Signals) publishes, never a
    * plugin over RPC. Its cap is per group: `capGroup` is a key prefix the
    * cap counts within (Signals: one source's cards), or null for an item
-   * outside any cap (Signals' digest and alerts).
+   * outside any cap (Signals' digest and alerts). `options.cap`: the group's
+   * own cap (a source's `cardCap`), at most FEED_GROUP_CAP_MAX; else
+   * FEED_PUBLISHER_CAP.
    */
-  async publishFromStudio(pluginId: string, input: unknown, callback: string, botId: string | undefined, capGroup: string | null, options: { owner?: string | null } = {}): Promise<Published> {
+  async publishFromStudio(pluginId: string, input: unknown, callback: string, botId: string | undefined, capGroup: string | null, options: { owner?: string | null; cap?: number | null } = {}): Promise<Published> {
     const target = botId ?? this.deps.defaultBot();
     if (!target || !this.deps.botExists(target)) throw new FeedError(botId ? `No Bot ${botId}.` : "There is no Bot to publish to.");
     const publisher: PublisherRef = { type: "plugin", id: pluginId, title: await this.deps.pluginTitle(pluginId) };
     if (capGroup !== null && !validatePublish(input, this.now()).key.startsWith(capGroup)) throw new FeedError("The key must start with its cap group.");
-    return { ...this.publish(target, publisher, input, callback, null, capGroup, options.owner ?? null), botId: target };
+    return { ...this.publish(target, publisher, input, callback, null, capGroup, options.owner ?? null, feedGroupCap(options.cap)), botId: target };
   }
 
   /**
@@ -406,11 +408,11 @@ export class FeedService {
     return this.deps.store.openOf(await this.publisherOf(threadId));
   }
 
-  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null): PublishResult & { warnings: string[] } {
+  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null, cap: number = FEED_PUBLISHER_CAP): PublishResult & { warnings: string[] } {
     if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
     const spec = validatePublish(input, this.now());
     this.checkScripts(publisher, spec);
-    const result = this.deps.store.publish(botId, publisher, spec, { cap: FEED_PUBLISHER_CAP, callback, threadId, owner, ...(capGroup !== undefined ? { capGroup } : {}) });
+    const result = this.deps.store.publish(botId, publisher, spec, { cap, callback, threadId, owner, ...(capGroup !== undefined ? { capGroup } : {}) });
     if (result.status !== "capped" && result.status !== "closed") {
       this.syncSnoozeTrigger(result.item);
       this.deps.changed(botId, [result.item.id]);
