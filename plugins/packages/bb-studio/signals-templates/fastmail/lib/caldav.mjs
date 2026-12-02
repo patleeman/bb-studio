@@ -1,5 +1,5 @@
 // A minimal CalDAV client (RFC 4791, sync-collection from RFC 6578) for Fastmail's calendars.
-import { HttpError } from "./util.mjs";
+import { HttpError, sameOrigin, trustedEndpoint } from "./util.mjs";
 
 const xmlUnescape = (s) =>
   s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -36,7 +36,7 @@ const utcStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace
 export class CalDav {
   /** @param {{base: string, username: string, password: string, fetch?: typeof fetch}} opts */
   constructor({ base, username, password, fetch: f = globalThis.fetch }) {
-    this.base = base.replace(/\/$/, "");
+    this.base = trustedEndpoint(base, "the CalDAV URL").origin;
     this.username = username;
     this.auth = { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` };
     this.fetch = f;
@@ -46,13 +46,25 @@ export class CalDav {
     return `${this.base}/dav/calendars/user/${this.username.replace(/[^\w@.+-]/g, encodeURIComponent)}/`;
   }
 
+  /** Whether an href resolves to the CalDAV origin. */
+  onOrigin(href) {
+    try {
+      this.url(href);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** An href (from settings, a server's XML or an event) as a URL on the CalDAV origin only. */
   url(href) {
-    return new URL(href, this.base + "/").toString();
+    return sameOrigin(href, this.base + "/", "a CalDAV href").toString();
   }
 
   async request(method, url, { body, headers = {}, ok = [200, 201, 204, 207] } = {}) {
-    const res = await this.fetch(url, {
+    const res = await this.fetch(this.url(url), {
       method,
+      redirect: "error",
       headers: { ...this.auth, ...(body ? { "Content-Type": 'application/xml; charset="utf-8"' } : {}), ...headers },
       body,
       signal: AbortSignal.timeout(60_000),
@@ -81,7 +93,8 @@ export class CalDav {
   }
 
   /**
-   * Changes since a sync token (empty: everything). Returns {changed: [{href, etag}], removed: [href], token}.
+   * Changes since a sync token (empty: everything). Returns {changed: [{href, etag}], removed: [href],
+   * refused: [href], token}; `refused`: hrefs off the CalDAV origin, never requested.
    * An expired token throws with `.invalidToken` set.
    */
   async sync(calHref, token) {
@@ -96,12 +109,17 @@ export class CalDav {
     }
     const changed = [];
     const removed = [];
+    const refused = [];
     for (const r of responses(text)) {
       if (!r.href || r.href.replace(/\/$/, "") === new URL(this.url(calHref)).pathname.replace(/\/$/, "")) continue;
+      if (!this.onOrigin(r.href)) {
+        refused.push(r.href);
+        continue;
+      }
       if (r.status === 404) removed.push(r.href);
       else changed.push({ href: r.href, etag: tag(r.block, "getetag") });
     }
-    return { changed, removed, token: tag(text.replace(tagRe("response", "g"), ""), "sync-token") ?? token };
+    return { changed, removed, refused, token: tag(text.replace(tagRe("response", "g"), ""), "sync-token") ?? token };
   }
 
   /** The calendar data of some objects: [{href, etag, data}]. */
@@ -112,7 +130,7 @@ export class CalDav {
     const { text } = await this.request("REPORT", this.url(calHref), { body, headers: { Depth: "1" } });
     return responses(text)
       .map((r) => ({ href: r.href, etag: tag(r.block, "getetag"), data: tag(r.block, "calendar-data") }))
-      .filter((r) => r.data);
+      .filter((r) => r.data && this.onOrigin(r.href));
   }
 
   /** Events overlapping [startMs, endMs), recurring ones expanded to instances by the server. */
@@ -123,7 +141,7 @@ export class CalDav {
       `<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${s}" end="${e}"/>` +
       `</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
     const { text } = await this.request("REPORT", this.url(calHref), { body, headers: { Depth: "1" } });
-    return responses(text).map((r) => ({ href: r.href, etag: tag(r.block, "getetag"), data: tag(r.block, "calendar-data") })).filter((r) => r.data);
+    return responses(text).map((r) => ({ href: r.href, etag: tag(r.block, "getetag"), data: tag(r.block, "calendar-data") })).filter((r) => r.data && this.onOrigin(r.href));
   }
 
   /** The objects in a calendar holding an event with this UID: [{href, etag, data}]. */
@@ -132,7 +150,7 @@ export class CalDav {
       `<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="UID">` +
       `<c:text-match collation="i;octet">${xmlEscape(uid)}</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
     const { text } = await this.request("REPORT", this.url(calHref), { body, headers: { Depth: "1" } });
-    return responses(text).map((r) => ({ href: r.href, etag: tag(r.block, "getetag"), data: tag(r.block, "calendar-data") })).filter((r) => r.data);
+    return responses(text).map((r) => ({ href: r.href, etag: tag(r.block, "getetag"), data: tag(r.block, "calendar-data") })).filter((r) => r.data && this.onOrigin(r.href));
   }
 
   async get(href) {
@@ -143,7 +161,7 @@ export class CalDav {
   /** Writes an object; with `etag`, only if it hasn't changed since (412 otherwise). */
   async put(href, data, etag) {
     const headers = { "Content-Type": "text/calendar; charset=utf-8", ...(etag ? { "If-Match": etag } : { "If-None-Match": "*" }) };
-    const res = await this.fetch(this.url(href), { method: "PUT", headers: { ...this.auth, ...headers }, body: data, signal: AbortSignal.timeout(60_000) });
+    const res = await this.fetch(this.url(href), { method: "PUT", redirect: "error", headers: { ...this.auth, ...headers }, body: data, signal: AbortSignal.timeout(60_000) });
     await res.text();
     if (![200, 201, 204].includes(res.status)) throw new HttpError(res.status, "CalDAV PUT");
     return { status: res.status, etag: res.headers.get("etag") };

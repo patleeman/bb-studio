@@ -3,7 +3,8 @@
 // CalDAV with the same credentials and settings as this source folder.
 //
 //   invite list [--days 60]                        invites waiting for an answer (JSON)
-//   invite answer <uid> accept|decline|tentative [--href <href>] [--dry-run]
+//   invite answer <uid> accept|decline|tentative [--href <href>] [--recurrence-id <ms or ISO time>] [--dry-run]
+//       without --recurrence-id: the whole series (or a one-off event); with it: that occurrence
 //
 // Prints one JSON object. Exit 0 on success, 1 on failure, 78 when credentials are missing.
 import { dirname } from "node:path";
@@ -24,20 +25,23 @@ const flag = (name) => {
 const dryRun = args.includes("--dry-run");
 if (dryRun) args.splice(args.indexOf("--dry-run"), 1);
 const href = flag("--href");
+const recurrenceRaw = flag("--recurrence-id");
+const recurrenceId = recurrenceRaw === undefined ? null : /^\d+$/.test(recurrenceRaw) ? Number(recurrenceRaw) : Date.parse(recurrenceRaw);
 const days = Number(flag("--days") ?? 60);
 const [command, uid, answer] = args;
 const out = (obj, code = 0) => {
   process.stdout.write(JSON.stringify(obj) + "\n");
   process.exit(code);
 };
-const usage = "usage: invite list [--days N] | invite answer <uid> accept|decline|tentative [--href H] [--dry-run]";
+const usage = "usage: invite list [--days N] | invite answer <uid> accept|decline|tentative [--href H] [--recurrence-id T] [--dry-run]";
 
 if (!["list", "answer"].includes(command) || (command === "answer" && (!uid || !answer))) out({ ok: false, error: usage }, 2);
+if (Number.isNaN(recurrenceId)) out({ ok: false, error: "--recurrence-id must be ms since the epoch or an ISO time" }, 2);
 const { settings, dav, me, error } = openCalendar();
 if (error) out({ ok: false, error }, 78);
 try {
   if (command === "list") out({ ok: true, invites: await pendingInvites({ dav, settings, me, days }) });
-  const done = await answerInvite({ dav, settings, me, uid, href, answer, dryRun });
+  const done = await answerInvite({ dav, settings, me, uid, href, recurrenceId, answer, dryRun });
   out({ ok: true, ...done });
 } catch (err) {
   out({ ok: false, error: err.message }, err.isAuth ? 78 : 1);

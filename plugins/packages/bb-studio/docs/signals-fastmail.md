@@ -105,7 +105,7 @@ with the same credentials:
 
 ```sh
 invite list [--days 60]                                   # invites waiting for an answer, JSON
-invite answer <uid> accept|decline|tentative [--href <href>] [--dry-run]
+invite answer <uid> accept|decline|tentative [--href <href>] [--recurrence-id <ms or ISO time>] [--dry-run]
 ```
 
 It prints one JSON object (`{"ok": true, …}` or `{"ok": false, "error": …}`).
@@ -114,6 +114,23 @@ refused. `cal.invite` events carry `data.uid` and `data.href` for it. The card
 action `actions/answer-invite` uses the same code. Its note says who gets the
 reply ("Accepted; <organizer> gets the reply"). An event you organize, or one
 that's gone, fails the card with the reason.
+
+What an answer changes:
+
+- Only your own ATTENDEE line changes, matched on your address (mailto:,
+  case-insensitive). It must sit directly in the target VEVENT, never in a
+  VALARM. Every other line is written back byte for byte.
+- Without `--recurrence-id`, the answer covers the whole series, or a one-off
+  event. It changes the master VEVENT (no RECURRENCE-ID) only, so an occurrence
+  you answered on its own keeps its answer.
+- With `--recurrence-id`, the answer covers that occurrence. It changes the
+  occurrence's override, or adds one copied from the master. A `cal.invite`
+  for a single occurrence carries `data.recurrenceId`, and the card answers
+  just that occurrence.
+- The PUT carries `If-Match` with the ETag just read. If the event changed in
+  between (HTTP 412), the helper reads it again and tries once more. A second
+  conflict fails with "the event kept changing". With no ETag, it doesn't
+  write.
 
 ## Events
 
@@ -139,10 +156,26 @@ location, call link, sequence and the attendee list. It does not cover anyone's
 answer, so your own Accept or a colleague's reply never shows up as a change.
 A replay after a restart prints the same ids, and Signals drops them.
 
+## Where credentials can go
+
+The scripts send credentials only to Fastmail:
+
+- `sessionUrl` and `caldavUrl` must be https on a fastmail.com host. Loopback
+  addresses are also allowed, for the test server.
+- A JMAP session's `apiUrl`, `eventSourceUrl`, `downloadUrl` and `uploadUrl`
+  must be on the session's own origin or on an https fastmail.com host.
+- Every CalDAV href must resolve to the CalDAV server's origin. That covers
+  settings, the server's XML, `--href` and a card's `event.data.href`.
+  Absolute and protocol-relative hrefs to anywhere else are refused before any
+  request is made.
+- Authenticated requests don't follow redirects.
+- A refused session or setting stops the source with exit 78. A foreign href
+  in the server's XML is skipped and logged.
+
 ## State the scripts keep
 
 All of it lives under the source folder's `state/`, which Signals doesn't
-touch. Personal data stays in the data folder:
+touch. The folder is created 0700 and its files 0600. Personal data stays in the data folder:
 
 - `fastmail-mail/state/correspondents.json`: the addresses you've written to, and your own From addresses.
 - `fastmail-calendar/state/calendar-index.json`: the last-seen version of each changed event, so the source can tell new from changed and say what a deleted event was. Ended one-off events are dropped after 7 days.
@@ -156,6 +189,7 @@ An expired state or token also starts from now, and the source's log says so.
 
 - Credentials missing, or refused (401/403): a status line with the reason, then exit 78. Signals stops the source and raises a "down" alert. Fix the env file, then restart the source from the Signals page.
 - A network error on the push source: it reconnects with a back-off of 1 s doubling to 5 min, reset after 10 minutes connected. A stream with no ping for 100 s counts as dead. It prints `{"status":"connected"}` every 60 s while healthy.
+- A mail sync that fails (other than on auth) keeps the old cursor and tries again with a back-off of 2 s doubling to 5 min, so mail isn't stranded until the next push. More than 20 pages of changes run another pass at once.
 - Signals stops the push source by closing its stdin: the source exits at once (and on SIGTERM), so it never outlives Studio.
 - Other poll failures: exit 1. The next run retries, and three failures in a row raise an alert.
 
@@ -166,8 +200,9 @@ cd plugins/packages/bb-studio/signals-templates/fastmail
 node --test test/*.test.mjs
 ```
 
+- `test/security.test.mjs`: the URL pinning (hostile hrefs and JMAP sessions never get a request with credentials), `setPartstat`'s scope (a VALARM's ATTENDEE, another attendee, a folded UID, a series with overrides and a new override), call-link validation, state file permissions and bad `dropSenders` patterns.
 - `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted).
-- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential, an expired state, the poll cursor, invites accepted through the card action and the CLI, and a moved or deleted event.
+- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series.
 - `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits.
 
 These tests run with `node --test`, not with the package's vitest suite, which covers `src/` only.

@@ -7,6 +7,7 @@ export interface MockFastmail {
   password: string;
   puts: { path: string; data: string }[];
   stats: Record<string, number>;
+  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number };
   addEmail(partial: Record<string, unknown>): Record<string, unknown>;
   setEvent(calId: "personal" | "work", file: string, data: string): void;
   deleteEvent(calId: "personal" | "work", file: string): void;
@@ -14,6 +15,8 @@ export interface MockFastmail {
   clientCount(): number;
   close(): Promise<void>;
 }
+
+export function createEvil(): Promise<{ base: string; hits: { method: string; url: string; auth: boolean }[]; close(): Promise<void> }>;
 
 export function createMock(options?: { token?: string; user?: string; password?: string }): Promise<MockFastmail>;
 

@@ -1,6 +1,6 @@
 // Shared helpers for the Fastmail Signals scripts: settings, secrets, state files and output.
 // No dependencies beyond Node's standard library.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -51,9 +51,12 @@ export function stateFile(name, dir = sourceDir()) {
       }
     },
     write(value) {
-      mkdirSync(folder, { recursive: true });
+      // Personal data (addresses, event titles): readable by the user only.
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      chmodSync(folder, 0o700);
       const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(value));
+      writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+      chmodSync(tmp, 0o600);
       renameSync(tmp, path);
     },
   };
@@ -82,6 +85,51 @@ export class HttpError extends Error {
   get isAuth() {
     return this.status === 401 || this.status === 403;
   }
+}
+
+const FASTMAIL_HOST = /(^|\.)fastmail\.com$/i;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/**
+ * A configured endpoint that gets credentials: https on a fastmail.com host, or a loopback
+ * address (the tests' fake server). Anything else is refused before a request is made.
+ */
+/** A URL refused before any request: callers stop (exit 78) rather than retry. */
+export class RefusedUrl extends Error {
+  constructor(message) {
+    super(message);
+    this.refused = true;
+  }
+}
+
+export function trustedEndpoint(raw, what) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new RefusedUrl(`${what} isn't a URL`);
+  }
+  const fastmail = url.protocol === "https:" && FASTMAIL_HOST.test(url.hostname);
+  const loopback = LOOPBACK.has(url.hostname) && (url.protocol === "http:" || url.protocol === "https:");
+  if (!fastmail && !loopback) throw new RefusedUrl(`${what} must be an https Fastmail URL, not ${url.origin}`);
+  return url;
+}
+
+/**
+ * A URL a server handed us (a JMAP session's apiUrl, an href in CalDAV XML, an event's href),
+ * resolved against `base`: it must stay on `base`'s origin, or (for JMAP) on an https
+ * fastmail.com host. Refused before any request carries the credentials.
+ */
+export function sameOrigin(raw, base, what, { fastmailOk = false } = {}) {
+  let url;
+  try {
+    url = new URL(raw, base);
+  } catch {
+    throw new RefusedUrl(`${what} isn't a URL`);
+  }
+  if (url.origin === new URL(base).origin) return url;
+  if (fastmailOk && url.protocol === "https:" && FASTMAIL_HOST.test(url.hostname)) return url;
+  throw new RefusedUrl(`refusing ${what} outside ${new URL(base).origin}: ${url.origin}`);
 }
 
 export const clip = (text, max) => {

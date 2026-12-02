@@ -38,7 +38,12 @@ for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { stopping = true
 process.stdin.on("end", () => { stopping = true; process.exit(0); });
 process.stdin.resume();
 
-const jmap = new Jmap({ sessionUrl: settings.sessionUrl, token });
+let jmap;
+try {
+  jmap = new Jmap({ sessionUrl: settings.sessionUrl, token });
+} catch (err) {
+  fatalConfig(err.message);
+}
 const cache = stateFile("correspondents.json");
 const mail = new MailSync({ jmap, cache, settings, log });
 
@@ -53,11 +58,12 @@ function requestSync() {
   running = (async () => {
     do {
       again = false;
-      const { events, state: next, reset } = await mail.changes(state);
+      const { events, state: next, reset, more } = await mail.changes(state);
       if (reset) log("the saved Email state was too old; starting from now (changes in between are skipped)");
       for (const event of events) emit(event);
       state = next;
       emit({ cursor: JSON.stringify({ v: 1, mail: state }) });
+      if (more) again = true;
     } while (again);
   })().finally(() => { running = null; });
   return running;
@@ -85,13 +91,22 @@ while (!stopping) {
       if (Date.now() - lastPush < settings.heartbeatSeconds * 2000) status("connected");
       mail.refreshCorrespondents().catch((err) => log("correspondents refresh failed:", err.message));
     }, settings.heartbeatSeconds * 1000);
-    const sync = () => requestSync().catch((err) => {
+    // A failed sync keeps the old cursor and tries again with back-off (2 s doubling to 5 min),
+    // so mail isn't stranded until the next push; an auth failure stops the source.
+    let retryMs = 2000;
+    let retry = null;
+    const sync = () => requestSync().then(() => { retryMs = 2000; }, (err) => {
       log("sync failed:", err.message);
-      if (err.isAuth) {
+      if (err.isAuth || err.refused) {
         syncError = err;
         ctrl.abort();
+        return;
       }
+      if (retry || ctrl.signal.aborted) return;
+      retry = setTimeout(() => { retry = null; if (!ctrl.signal.aborted) sync(); }, retryMs);
+      retryMs = Math.min(retryMs * 2, 5 * 60_000);
     });
+    ctrl.signal.addEventListener("abort", () => clearTimeout(retry));
     await jmap.listen({
       types: "Email,Mailbox",
       ping: 30,
@@ -116,9 +131,10 @@ while (!stopping) {
         if (types.Email) sync();
       },
     });
-    if (syncError?.isAuth) throw syncError;
+    if (syncError) throw syncError;
     log("push stream ended; reconnecting");
   } catch (err) {
+    if (syncError?.refused || err.refused) fatalConfig((syncError ?? err).message);
     if (err.isAuth || syncError) authFail(syncError ?? err);
     log("connection error:", err.message);
     status("connecting", `reconnecting: ${err.message}`);

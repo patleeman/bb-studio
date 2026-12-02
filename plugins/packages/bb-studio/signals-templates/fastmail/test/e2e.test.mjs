@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { killAll, run, runAction, runPoll, runRules, startPush } from "./harness.mjs";
-import { createMock, ics } from "./mock-fastmail.mjs";
+import { createEvil, createMock, ics } from "./mock-fastmail.mjs";
 
 const templates = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MIN = 60_000;
@@ -294,5 +294,87 @@ describe("calendar poll source", () => {
     } finally {
       mock.setFailAuth(false);
     }
+  });
+});
+
+describe("hostile input and conflicts", () => {
+  const org = { name: "Org Person", address: "org@example.test" };
+  let evil;
+  before(async () => { evil = await createEvil(); });
+  after(async () => { await evil.close(); });
+
+  test("a JMAP session pointing elsewhere stops the mail source; the token never leaves", async () => {
+    mock.hooks.session = { apiUrl: `${evil.base}/jmap/api/` };
+    try {
+      const src = startPush(mailDir, { cursor: '{"v":1,"mail":"100"}' });
+      assert.equal(await src.exited, 78);
+      assert.match(src.lines.at(-1).note, /refusing the session's apiUrl/);
+    } finally {
+      mock.hooks.session = {};
+    }
+    mock.hooks.session = { eventSourceUrl: `${evil.base}/es?types={types}&closeafter={closeafter}&ping={ping}` };
+    try {
+      const src = startPush(mailDir, { cursor: '{"v":1,"mail":"100"}' });
+      assert.equal(await src.exited, 78);
+    } finally {
+      mock.hooks.session = {};
+    }
+    assert.deepEqual(evil.hits, []);
+  });
+
+  test("hrefs off the CalDAV origin, from the server's XML, --href or a card's event, are never requested", async () => {
+    const first = await runPoll(calDir);
+    mock.hooks.syncHrefs = [`${evil.base}/steal.ics`, "//evil.example/steal.ics"];
+    try {
+      mock.setEvent("work", "plain.ics", ics({ uid: "plain", start: Date.now() + 5 * HOUR, end: Date.now() + 6 * HOUR }));
+      const r = await runPoll(calDir, { cursor: first.cursor });
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stderr, /skipped 2 href\(s\) off the CalDAV origin/);
+      assert.ok(r.events.some((e) => e.data?.uid === "plain")); // the real change still comes through
+    } finally {
+      mock.hooks.syncHrefs = [];
+    }
+    const cli = await run(join(calDir, "invite"), ["answer", "plain", "accept", "--href", `${evil.base}/x.ics`], { cwd: root });
+    assert.equal(cli.status, 1);
+    assert.match(JSON.parse(cli.stdout).error, /refusing a CalDAV href/);
+    const card = await runAction(calDir, "answer-invite", { action: "accept", event: { data: { uid: "plain", href: "https://evil.example/x.ics" } }, item: {} });
+    assert.equal(card.code, 1);
+    assert.match(card.out.note, /refusing a CalDAV href/);
+    assert.deepEqual(evil.hits, []);
+  });
+
+  test("an ETag conflict reads the event again and retries once; a second conflict fails", async () => {
+    const now = Date.now();
+    const invite = (uid) => ics({ uid, summary: "Review", start: now + 30 * HOUR, end: now + 31 * HOUR, organizer: org, attendees: [{ name: "User", address: mock.user }] });
+    mock.setEvent("work", "c1.ics", invite("c1"));
+    mock.hooks.conflictPuts = 1;
+    const before = mock.puts.length;
+    const ok = await run(join(calDir, "invite"), ["answer", "c1", "accept"], { cwd: root });
+    assert.equal(ok.status, 0, ok.stdout);
+    assert.equal(mock.puts.length, before + 1);
+    assert.match(mock.calendars.get("work").objects.get("c1.ics").data, new RegExp(`PARTSTAT=ACCEPTED:mailto:${mock.user}`));
+
+    mock.setEvent("work", "c2.ics", invite("c2"));
+    mock.hooks.conflictPuts = 2;
+    const bad = await run(join(calDir, "invite"), ["answer", "c2", "accept"], { cwd: root });
+    mock.hooks.conflictPuts = 0;
+    assert.equal(bad.status, 1);
+    assert.match(JSON.parse(bad.stdout).error, /kept changing/);
+    assert.match(mock.calendars.get("work").objects.get("c2.ics").data, /PARTSTAT=NEEDS-ACTION/);
+  });
+
+  test("answering one occurrence of a series adds its override and leaves the series", async () => {
+    const start = Date.UTC(2027, 0, 4, 15);
+    const series = ics({ uid: "weekly", summary: "Weekly", start, end: start + 30 * MIN, organizer: org, attendees: [{ name: "User", address: mock.user }] })
+      .replace("SEQUENCE:0", "SEQUENCE:0\r\nRRULE:FREQ=WEEKLY;COUNT=5");
+    mock.setEvent("work", "weekly.ics", series);
+    const second = start + 7 * 24 * HOUR;
+    const r = await run(join(calDir, "invite"), ["answer", "weekly", "decline", "--recurrence-id", new Date(second).toISOString()], { cwd: root });
+    assert.equal(r.status, 0, r.stdout);
+    assert.equal(JSON.parse(r.stdout).recurrenceId, second);
+    const stored = mock.calendars.get("work").objects.get("weekly.ics").data;
+    const { parseEvents } = await import("../lib/ical.mjs");
+    const events = parseEvents(stored, { me: new Set([mock.user]) });
+    assert.deepEqual(events.map((e) => [e.recurrenceId, e.myStatus]), [[null, "none"], [second, "declined"]]);
   });
 });

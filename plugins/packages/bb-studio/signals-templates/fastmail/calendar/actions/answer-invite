@@ -13,7 +13,12 @@ const { action, event } = await readStdinJson();
 const { settings, dav, me, error } = openCalendar();
 if (error) reply(false, error);
 try {
-  const done = await answerInvite({ dav, settings, me, uid: event?.data?.uid, href: event?.data?.href, answer: action });
+  const done = await answerInvite({
+    dav, settings, me, uid: event?.data?.uid, href: event?.data?.href,
+    // Set only for an invite to one occurrence (an object with no master); else the series.
+    recurrenceId: typeof event?.data?.recurrenceId === "number" ? event.data.recurrenceId : null,
+    answer: action,
+  });
   const verb = { accepted: "Accepted", declined: "Declined", tentative: "Answered maybe" }[done.answer];
   reply(true, `${verb}${done.organizer ? `; ${done.organizer} gets the reply` : ""}`);
 } catch (err) {

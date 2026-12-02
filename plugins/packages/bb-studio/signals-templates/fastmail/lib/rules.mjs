@@ -1,5 +1,6 @@
 // The Fastmail rules: what each mail and calendar event becomes. Pure functions; the `rules`
 // scripts feed them stdin and the source folder's settings and caches.
+import { httpsLink } from "./ical.mjs";
 import { lower } from "./util.mjs";
 
 const HOUR = 3600_000;
@@ -18,7 +19,13 @@ export function automatedReason(data, from, settings = {}) {
   if (["bulk", "junk", "list"].includes(precedence)) return `Precedence: ${precedence}`;
   if (from?.address && NO_REPLY.test(localPart(from.address))) return "no-reply sender";
   for (const pattern of settings.dropSenders ?? []) {
-    if (new RegExp(pattern, "i").test(lower(from?.address))) return `sender matches ${pattern}`;
+    let re;
+    try {
+      re = new RegExp(pattern, "i");
+    } catch {
+      continue; // a bad pattern in settings skips itself, not every mail
+    }
+    if (re.test(lower(from?.address))) return `sender matches ${pattern}`;
   }
   if (data.listId) return "mailing list";
   if (data.listUnsubscribe) return "newsletter (List-Unsubscribe)";
@@ -87,7 +94,7 @@ export function soonCard(event) {
     title: `${title} in ${d.minutes} min`.slice(0, 300),
     summary: event.summary,
     payload: eventPayload(d, title),
-    primary: { id: "join", label: "Join", href: d.conference },
+    primary: { id: "join", label: "Join", href: httpsLink(d.conference) },
     expiresAt: Math.max(d.end, d.start + 60_000),
   };
 }
@@ -122,7 +129,7 @@ export function decideCalendar(event, { settings, now }) {
   const comms = settings.commsOwner || undefined;
   if (event.kind === "cal.soon") {
     if (settings.soonCards === false) return { id: event.id, result: "drop", note: "soon cards are off" };
-    if (!d.conference || !/^https:\/\//i.test(d.conference)) return { id: event.id, result: "drop", note: "no call link" };
+    if (!httpsLink(d.conference)) return { id: event.id, result: "drop", note: "no call link" };
     return { id: event.id, result: "card", priority: "urgent", card: soonCard(event) };
   }
   const starts = [d.start, d.previous?.start].filter((s) => typeof s === "number");

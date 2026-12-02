@@ -5,6 +5,18 @@ import { parseEvents } from "../lib/ical.mjs";
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** A server that should never be asked anything: it counts the requests that reach it. */
+export async function createEvil() {
+  const hits = [];
+  const server = createServer((req, res) => {
+    hits.push({ method: req.method, url: req.url, auth: Boolean(req.headers.authorization) });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end("{}");
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { base: `http://127.0.0.1:${server.address().port}`, hits, close: () => new Promise((done) => { server.closeAllConnections?.(); server.close(done); }) };
+}
+
 export async function createMock({ token = "test-token", user = "user@example.test", password = "test-app-password" } = {}) {
   const accountId = "A1";
   const mailboxes = [
@@ -24,6 +36,8 @@ export async function createMock({ token = "test-token", user = "user@example.te
   const puts = [];
   const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0 };
   let failAuth = false;
+  // Test hooks: a hostile session, hostile hrefs in sync replies, PUTs answered 412.
+  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0 };
   let etagN = 1;
 
   const home = `/dav/calendars/user/${user}/`;
@@ -114,6 +128,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
           const href = home + id + "/" + file;
           inner += obj ? objResponse(href, obj, false) : `<D:response><D:href>${esc(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`;
         }
+        for (const href of hooks.syncHrefs) inner += `<D:response><D:href>${esc(href)}</D:href><D:propstat><D:prop><D:getetag>"x"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
         inner += `<D:sync-token>https://example.test/sync/${id}-${cal.token}</D:sync-token>`;
         return send(res, 207, multistatus(inner), "application/xml");
       }
@@ -149,6 +164,12 @@ export async function createMock({ token = "test-token", user = "user@example.te
     if (req.method === "PUT") {
       const ifMatch = req.headers["if-match"];
       if (ifMatch && (!obj || ifMatch !== `"${obj.etag}"`)) return send(res, 412, "precondition failed");
+      if (hooks.conflictPuts > 0) {
+        // Someone else changed it just now: a new ETag, and this write is refused.
+        hooks.conflictPuts--;
+        obj.etag = `e${etagN++}`;
+        return send(res, 412, "precondition failed");
+      }
       puts.push({ path, data: body });
       api.setEvent(id, target.file, body);
       res.setHeader("ETag", `"${cal.objects.get(target.file).etag}"`);
@@ -186,6 +207,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
           accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: true, accountCapabilities: {} } },
           capabilities: { "urn:ietf:params:jmap:core": {}, "urn:ietf:params:jmap:mail": {} },
           state: "s1",
+          ...hooks.session,
         }), "application/json");
       }
       if (url.pathname === "/jmap/api/" && req.method === "POST") {
@@ -225,6 +247,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
     password,
     puts,
     stats,
+    hooks,
     calendars,
     /** Adds an email (filled with defaults) and pushes the state change. */
     addEmail(partial) {

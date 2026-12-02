@@ -55,6 +55,7 @@ async function run() {
       next.cals[cal.href] = cal.syncToken ?? (await dav.sync(cal.href, "")).token;
       continue;
     }
+    if (changes.refused.length) log(`${cal.name}: skipped ${changes.refused.length} href(s) off the CalDAV origin`);
     const objects = [];
     const hrefs = changes.changed.map((c) => c.href);
     for (let i = 0; i < hrefs.length; i += 50) objects.push(...(await dav.multiget(cal.href, hrefs.slice(i, i + 50))));
@@ -77,6 +78,7 @@ async function run() {
 try {
   await run();
 } catch (err) {
+  if (err.refused) fatalConfig(err.message);
   if (err.isAuth) fatalConfig(`Fastmail CalDAV refused the login (HTTP ${err.status}); check the username and that the app password has CalDAV access.`);
   log("run failed:", err.message);
   process.exit(1);

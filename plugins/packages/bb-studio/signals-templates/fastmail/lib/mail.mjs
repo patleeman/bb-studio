@@ -35,18 +35,18 @@ export function toMailEvent(email, ctx) {
     kind: "mail.new",
     id: `mail:${email.id}`,
     at,
-    from: from ? { name: fromName, ...(from.email ? { address: from.email } : {}) } : { name: fromName },
+    from: from ? { name: fromName, ...(from.email ? { address: clip(from.email, 320) } : {}) } : { name: fromName },
     summary: clip(`${fromName}: ${subject}${preview ? ` — ${preview}` : ""}`, 1000),
     link: ctx.link ? fillLink(ctx.link, email) : undefined,
     data: {
       emailId: email.id,
       threadId: email.threadId,
-      messageId: first(email.messageId),
-      inReplyTo: first(email.inReplyTo),
+      messageId: clip(first(email.messageId), 300) || null,
+      inReplyTo: clip(first(email.inReplyTo), 300) || null,
       subject,
       preview,
-      to: (email.to ?? []).slice(0, 20).map((p) => p.email).filter(Boolean),
-      cc: (email.cc ?? []).slice(0, 20).map((p) => p.email).filter(Boolean),
+      to: (email.to ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
+      cc: (email.cc ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       mailboxRoles: roles.filter(Boolean),
       listId: clip(email["header:List-Id:asText"], 300) || null,
       listUnsubscribe: Boolean(email["header:List-Unsubscribe:asText"]),
@@ -153,13 +153,15 @@ export class MailSync {
   }
 
   /**
-   * Events for everything created since `state`. Returns {events, state}. When the server can't
+   * Events for everything created since `state`. Returns {events, state, more}; `more`: there are
+   * changes past this pass's 20 pages (the caller runs again). When the server can't
    * calculate changes from an old state, it starts over from now (and says so in `reset`).
    */
   async changes(state) {
     if (!this.roles) await this.loadMailboxes();
     const created = [];
     let since = state;
+    let more = false;
     for (let page = 0; page < 20; page++) {
       let res;
       try {
@@ -170,9 +172,10 @@ export class MailSync {
       }
       created.push(...res.created);
       since = res.newState;
-      if (!res.hasMoreChanges) break;
+      more = res.hasMoreChanges;
+      if (!more) break;
     }
-    if (!created.length) return { events: [], state: since };
+    if (!created.length) return { events: [], state: since, more };
     const emails = [];
     for (let i = 0; i < created.length; i += 100) {
       const { list } = await this.jmap.one("Email/get", { ids: created.slice(i, i + 100), properties: EMAIL_PROPERTIES });
@@ -189,6 +192,6 @@ export class MailSync {
       .map((e) => toMailEvent(e, ctx))
       .filter(Boolean)
       .sort((a, b) => a.at - b.at);
-    return { events, state: since };
+    return { events, state: since, more };
   }
 }

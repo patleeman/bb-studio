@@ -28,7 +28,12 @@ export function openCalendar(overrides = {}) {
     const missing = [!username && settings.usernameKey, !password && settings.passwordKey].filter(Boolean).join(" and ");
     return { settings, error: `No ${missing} in ${settings.credentialsFile}: save the Fastmail username and an app password with CalDAV access there.` };
   }
-  const dav = new CalDav({ base: settings.caldavUrl, username, password });
+  let dav;
+  try {
+    dav = new CalDav({ base: settings.caldavUrl, username, password });
+  } catch (err) {
+    return { settings, error: err.message };
+  }
   const me = new Set([username, ...settings.myAddresses].map(lower).filter(Boolean));
   return { settings, dav, me };
 }
