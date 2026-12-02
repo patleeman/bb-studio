@@ -9,7 +9,6 @@ import { registerSkillsRegistryPolicy } from "../skills/registry-policy.fork.js"
 import { registerBeforeThreadDelete } from "./thread-delete-hooks.fork.js";
 import { registerRecoverableThreadDelete } from "./thread-recently-deleted.fork.js";
 import { registerTurnContextProvider } from "./turn-context.fork.js";
-import { completeTextForPlugin } from "../ai/plugin-text-completion.fork.js";
 import { readThreadForkPoint } from "./thread-fork-point.fork.js";
 import { moveThreadProviderForPlugin } from "./thread-provider-move-routes.fork.js";
 import type { DbConnection } from "@bb/db";
@@ -49,7 +48,6 @@ export function forkPluginHooks(args: {
   return {
     experimental_features: {
       threadNotices: true,
-      textCompletion: true,
       deferredAgentTools: true,
       providerMove: true,
     },
@@ -107,10 +105,6 @@ export function forkPluginHooks(args: {
       args.disposeHooks.push(
         registerSkillsRegistryPolicy(args.pluginId, policy, args.db),
       );
-    },
-    experimental_completeText(request) {
-      args.assertLive();
-      return completeTextForPlugin(args.pluginId, request);
     },
     experimental_turnContext(provider, options) {
       args.assertLive();
