@@ -382,21 +382,76 @@ async function readBody(context: Context): Promise<Record<string, unknown>> {
  * Removes the headless session cookies and any UI token header from a request
  * that is about to reach plugin code (plugin HTTP and WebSocket routes).
  */
-export function stripHeadlessCredentials(headers: Headers): void {
-  headers.delete(UI_TOKEN_HEADER);
-  const cookie = headers.get("cookie");
-  if (cookie === null) return;
+function isHeadlessCookie(part: string): boolean {
+  return (
+    part.startsWith(SESSION_COOKIE_PREFIX) ||
+    part.startsWith(`${APPROVAL_SESSION_COOKIE}=`)
+  );
+}
+
+/** The Cookie header without the headless session cookies, or null when empty. */
+function keptCookies(cookie: string): string | null {
   const kept = cookie
     .split(";")
     .map((part) => part.trim())
-    .filter(
-      (part) =>
-        part.length > 0 &&
-        !part.startsWith(SESSION_COOKIE_PREFIX) &&
-        !part.startsWith(`${APPROVAL_SESSION_COOKIE}=`),
-    );
-  if (kept.length === 0) headers.delete("cookie");
-  else headers.set("cookie", kept.join("; "));
+    .filter((part) => part.length > 0 && !isHeadlessCookie(part));
+  return kept.length === 0 ? null : kept.join("; ");
+}
+
+interface IncomingLike {
+  headers?: Record<string, string | string[] | undefined>;
+  rawHeaders?: string[];
+}
+
+/** Scrubs the Node request a plugin handler could reach through context.env.incoming. */
+function stripIncoming(incoming: IncomingLike): void {
+  const headers = incoming.headers;
+  if (headers !== undefined) {
+    delete headers[UI_TOKEN_HEADER];
+    const cookie = headers.cookie;
+    if (cookie !== undefined) {
+      const kept = keptCookies(
+        Array.isArray(cookie) ? cookie.join("; ") : cookie,
+      );
+      if (kept === null) delete headers.cookie;
+      else headers.cookie = kept;
+    }
+  }
+  const raw = incoming.rawHeaders;
+  if (Array.isArray(raw)) {
+    const next: string[] = [];
+    for (let index = 0; index + 1 < raw.length; index += 2) {
+      const name = raw[index] ?? "";
+      const value = raw[index + 1] ?? "";
+      const lower = name.toLowerCase();
+      if (lower === UI_TOKEN_HEADER) continue;
+      if (lower === "cookie") {
+        const kept = keptCookies(value);
+        if (kept !== null) next.push(name, kept);
+        continue;
+      }
+      next.push(name, value);
+    }
+    raw.splice(0, raw.length, ...next);
+  }
+}
+
+/**
+ * Removes the headless session cookies and any UI token header from a request
+ * that is about to reach plugin code (plugin HTTP and WebSocket routes): the
+ * Fetch request and, on a Node server, the raw IncomingMessage behind it.
+ */
+export function stripHeadlessCredentials(
+  headers: Headers,
+  incoming?: IncomingLike,
+): void {
+  if (incoming !== undefined) stripIncoming(incoming);
+  headers.delete(UI_TOKEN_HEADER);
+  const cookie = headers.get("cookie");
+  if (cookie === null) return;
+  const kept = keptCookies(cookie);
+  if (kept === null) headers.delete("cookie");
+  else headers.set("cookie", kept);
 }
 
 let active: HeadlessApprover | null = null;
@@ -475,7 +530,8 @@ function registerRoutes(app: Hono, approver: HeadlessApprover): void {
     const path = context.req.path;
     if (PLUGIN_HTTP_PATH.test(path)) {
       try {
-        stripHeadlessCredentials(context.req.raw.headers);
+        const env = context.env as { incoming?: IncomingLike } | undefined;
+        stripHeadlessCredentials(context.req.raw.headers, env?.incoming);
       } catch {
         throw new ApiError(500, "internal_error", "Request headers are locked");
       }
