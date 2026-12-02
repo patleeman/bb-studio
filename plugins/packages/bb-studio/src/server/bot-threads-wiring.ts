@@ -107,11 +107,14 @@ export function setupBotThreads({
   };
   let botThreadsSignal: ReturnType<typeof setTimeout> | null = null;
   bb.onDispose(() => { if (botThreadsSignal) clearTimeout(botThreadsSignal); });
+  // Who hears that a conversation's needs-you flag changed (the Needs you feed publisher).
+  const needsYouListeners = new Set<() => void>();
   const botThreadsChanged = (changes: readonly BotChange[]) => {
     // Work that finishes after a reload changes nothing on screen: the new instance publishes.
     if (isDisposed()) return;
     botThreadsSignal ??= setTimeout(() => { botThreadsSignal = null; bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }); }, 250);
     botSignal.add(changes);
+    if (changes.some((change) => change.kinds.includes("needs-you"))) for (const listener of needsYouListeners) listener();
   };
   // A Bot's Main deleted or archived (from anywhere: BB's menu, the CLI, a tool): a new Main
   // takes over, and its heartbeat, check-ins and runner reports go there. At startup too, and
@@ -232,6 +235,7 @@ export function setupBotThreads({
     mainMoves,
     attachSignals: (service: SignalsService) => { signalsService = service; },
     pushRpc,
+    onNeedsYouChanged: (listener: () => void) => { needsYouListeners.add(listener); return () => { needsYouListeners.delete(listener); }; },
   };
 }
 

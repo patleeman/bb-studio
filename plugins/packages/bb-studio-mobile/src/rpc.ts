@@ -40,7 +40,7 @@ export async function registerMobileRpc(deps: {
       const devices = Object.entries((await bb.storage.kv.get<Record<string, number>>(DEVICES_KEY)) ?? {})
         .flatMap(([to, seen]) => (now - seen > DEVICE_TTL_MS ? [] : [to]));
       // Without a thread there is nothing to reply to, so leave out the kind that adds a reply box.
-      const bot = { ...(input.botId ? { botId: input.botId } : {}), ...(input.conversationId ? { conversationId: input.conversationId } : {}), ...(input.workerId ? { workerId: input.workerId } : {}), ...(input.interactionId ? { interactionId: input.interactionId } : {}) };
+      const bot = { ...(input.botId ? { botId: input.botId } : {}), ...(input.conversationId ? { conversationId: input.conversationId } : {}), ...(input.workerId ? { workerId: input.workerId } : {}), ...(input.interactionId ? { interactionId: input.interactionId } : {}), ...(input.feedItemId ? { feedItemId: input.feedItemId } : {}) };
       const data = input.threadId
         ? { kind: input.kind, threadId: input.threadId, projectId: input.projectId, ...(input.path ? { path: input.path } : {}), ...bot }
         : { projectId: input.projectId, ...(input.path ? { path: input.path } : {}), ...bot };

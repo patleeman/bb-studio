@@ -214,24 +214,16 @@ export function setupAreas({
       }),
     }),
   });
-  // Areas' items that need the user, by the conversation their area reports into: a lead's own
-  // conversation; a runner's, or the Bot's, the Main. Read at most every 15 seconds.
-  let areaAskCache: { at: number; byThread: Map<string, { id: string; kind: "area"; label: string; at: number }[]> } | null = null;
-  const areaAsks = (threadId: string) => {
-    if (!areaAskCache || Date.now() - areaAskCache.at > 15_000) {
-      const byThread = new Map<string, { id: string; kind: "area"; label: string; at: number }[]>();
-      const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
-      const list = areaLeadsRead ? taskStep("areas for strands", () => areas.list()) ?? [] : [];
-      for (const area of list) {
-        const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
-        if (!home) continue;
-        const at = Math.max(area.lastRun ?? 0, area.updatedAt);
-        const asks = area.open.filter((item) => item.needsUser).map((item) => ({ id: `area:${areaItemRef(area.id, item.title)}`, kind: "area" as const, label: `${area.name}: ${item.title}`, at }));
-        if (asks.length) byThread.set(home, [...(byThread.get(home) ?? []), ...asks]);
-      }
-      areaAskCache = { at: Date.now(), byThread };
-    }
-    return areaAskCache.byThread.get(threadId) ?? [];
+  // Areas' items that need the user, each with the thread its area reports into: a lead's own
+  // conversation; a runner's, or the Bot's, the Main (the Needs you feed publisher, src/needs-you).
+  const areaAsks = (): { threadId: string; ref: string; area: string; item: string; at: number }[] => {
+    const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
+    const list = areaLeadsRead ? taskStep("areas that need the user", () => areas.list()) ?? [] : [];
+    return list.flatMap((area) => {
+      const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
+      if (!home) return [];
+      return area.open.filter((item) => item.needsUser).map((item) => ({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0 }));
+    });
   };
 
   return {

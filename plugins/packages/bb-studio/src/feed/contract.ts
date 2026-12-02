@@ -236,7 +236,8 @@ export const feedPublishSpec = z.object({
   secondary: z.array(feedAction).max(2).optional(),
   doneLabel: z.string().trim().min(1).max(30).optional(),
   link: feedLink.optional(),
-  priority: z.enum(["high", "normal", "low"]).optional(),
+  /** "high" comes first and, when the item is new, pushes to the user's phone once (src/feed/push.ts). */
+  priority: z.enum(["high", "normal", "low"]).optional().describe("high: first in the feed, and one push to the user's phone when new; only when they must act soon"),
   /** When the item stops mattering (ms); it leaves the feed then. */
   expiresAt: ms.optional(),
   /**

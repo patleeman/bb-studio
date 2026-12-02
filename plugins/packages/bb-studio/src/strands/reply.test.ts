@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { rpcContract, strandList, strandsPublicContract } from "./contract";
 import { JEV_TOTAL_DAILY_CAP } from "./detector";
-import { onlyReplies, pushFor, StrandPushes } from "./push";
 import * as reply from "./reply";
 import { askCandidates, clearQuestions, readClears, readReplyAnswers, REPLY_OPEN_MS, replyQuestions } from "./reply";
 import { StrandService } from "./service";
-import { liveState } from "./states";
 import { database, FakeThread, fakeJev, fakeModel } from "./test/fixture";
 
 const NOW = Date.parse("2026-11-20T12:00:00Z");
@@ -246,47 +244,6 @@ describe("the push check matches the reply to its own turn", () => {
   it("Done is the app window's only: the phone's contract doesn't carry it", () => {
     expect("strands.resolveReply" in strandsPublicContract).toBe(false);
     expect(rpcContract["strands.resolveReply"].experimental_description).toContain("app window only");
-  });
-});
-
-describe("the strand push leaves reply asks to the reply's own push", () => {
-  const view = (asks: { kind: "reply" | "question"; label?: string }[], workers: { status: "needs-you" | "running"; title?: string }[] = [], detail: string | null = null) => ({
-    id: "str_1", title: "Furnace", summary: null, named: true, state: "needs-you" as const, detail,
-    asks: asks.map((ask, index) => ({ id: `a${index}`, kind: ask.kind, threadId: "thr_main", label: ask.label ?? "x", details: [], decisions: [], turnId: null, seq: null })),
-    workers: workers.map((worker, index) => ({ threadId: `w${index}`, title: worker.title ?? "w", status: worker.status, endedAt: null })),
-    lastAt: NOW, firstAt: NOW, firstSeq: 1, latestSeq: 1, latestTurnId: "t", messages: 1, unsure: 0, pinned: false, origin: "jev" as const, taskId: null, parentId: null, trunk: false,
-  });
-
-  it("knows a strand that needs you only for replies, and never uses a reply's ask as a strand push's body", async () => {
-    expect(onlyReplies(view([{ kind: "reply" }]))).toBe(true);
-    expect(onlyReplies(view([{ kind: "reply" }, { kind: "question" }]))).toBe(false);
-    expect(onlyReplies(view([{ kind: "reply" }], [{ status: "needs-you" }]))).toBe(false);
-    const deps = { bbPushesAsks: async () => false, startedByAnotherThread: async () => false };
-    const withWorker = view([{ kind: "reply", label: "Want me to book Ace?" }], [{ status: "needs-you", title: "Booking worker" }], "Booking worker needs you");
-    expect((await pushFor(withWorker, { threadId: "thr_main", title: "Main" }, deps))?.body).toBe("Booking worker needs you");
-  });
-
-  it("names a worker waiting on the user before a reply's ask in the strand's line", () => {
-    const strand = { id: "s1", threadId: "t", title: "Furnace", summary: null, named: true, nameTries: 0, summaryAt: null, firstSeq: 1, lastSeq: 1, lastAt: NOW, pinned: false, mergedInto: null, origin: "jev" as const, taskId: null, waitingOn: null, waitingAt: null, doneAt: null, openedAt: null, createdAt: NOW, parentId: null, trunk: false };
-    const live = liveState(strand, { now: NOW, runningStrandId: null, tasks: [], workers: [{ threadId: "w", title: "Booking worker", status: "needs-you", strandId: "s1", endedAt: null }], asks: [{ id: "reply:9", kind: "reply", strandId: "s1", label: "Want me to book Ace?", threadId: "t", details: [], decisions: [], seq: 9 }] });
-    expect(live).toMatchObject({ state: "needs-you", detail: "Booking worker needs you" });
-  });
-
-  it("doesn't push a reply-only strand, and a real ask on the same strand later still pushes", async () => {
-    const pushed: string[] = [];
-    let saved: string[] | null = [];
-    let strand = view([{ kind: "reply" }]);
-    const pushes = new StrandPushes({
-      bots: () => [{ id: "bot", name: "Chief of Staff" }],
-      overview: async () => ({ conversations: [{ threadId: "thr_main", title: "Main", isMain: true, lastActiveAt: NOW, strands: [strand] }], checked: ["thr_main"] }),
-      bbPushesAsks: async () => false, startedByAnotherThread: async () => false, projectOf: async () => null,
-      notify: async (input) => { pushed.push(input.body); }, load: async () => saved, save: async (ids) => { saved = ids; }, defaultProjectId: "proj",
-    });
-    await pushes.check();
-    expect(pushed).toEqual([]);
-    strand = view([{ kind: "reply", label: "Want me to book Ace?" }, { kind: "question", label: "Which branch?" }]);
-    await pushes.check();
-    expect(pushed).toEqual(["Which branch?"]);
   });
 });
 

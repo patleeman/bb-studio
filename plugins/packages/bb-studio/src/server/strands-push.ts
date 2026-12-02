@@ -5,11 +5,10 @@ import { conversationTitle, workerStatus } from "../bot/threads";
 import type { registerBotThreads } from "../bot/threads-server";
 import type { registerDecisions } from "../decisions/server";
 import { errorText } from "../hub";
-import { fromAnotherThread, MainPushes } from "../main-push";
+import { MainPushes } from "../main-push";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
-import { pushLevels, quietByDefault, repliesAllowed } from "../push-levels";
+import { quietByDefault, repliesAllowed } from "../push-levels";
 import type { StudioSettingsStore } from "../settings/store";
-import { STRAND_PUSH_ACTIVE_MS, STRAND_PUSH_EVERY_MS, STRAND_PUSH_KEY, StrandPushes } from "../strands/push";
 import { registerStrands } from "../strands/register";
 import { cardNeedsUser, TaskStore } from "../tasks/store";
 import type { TriggerEngine } from "../triggers/engine";
@@ -25,7 +24,7 @@ export interface StrandsPushDeps {
   decisions: Awaited<ReturnType<typeof registerDecisions>>;
   triggers: TriggerEngine;
   taskPushedAt: Map<string, number>;
-  areaAsks: (threadId: string) => { id: string; kind: "area"; label: string; at: number }[];
+  areaAsks: () => { threadId: string; ref: string; area: string; item: string; at: number }[];
   knownSecrets: () => Promise<string[]>;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   restoreMainFailed: (error: unknown) => void;
@@ -33,7 +32,7 @@ export interface StrandsPushDeps {
 
 /**
  * Registers Strands (`strand_note`), periodic Main healing, one-time worker
- * quiet-push migration, Main reply pushes, and Strand "needs you" pushes.
+ * quiet-push migration and Main reply pushes. "Needs you" pushes come from the Feed (src/needs-you).
  */
 export function setupStrandsAndPush({
   bb,
@@ -55,7 +54,8 @@ export function setupStrandsAndPush({
     // An area's item that needs the user, and the conversation's flag (bot_needs_you): "needs you" on their strand.
     extraAsks: (threadId) => {
       const flag = botThreads.store.get(threadId)?.needsYou ?? null;
-      return [...areaAsks(threadId), ...(flag ? [{ id: `flag:${threadId}:${flag.at}`, kind: "flag" as const, label: flag.reason, at: flag.at }] : [])];
+      const areas = areaAsks().filter((ask) => ask.threadId === threadId).map((ask) => ({ id: `area:${ask.ref}`, kind: "area" as const, label: `${ask.area}: ${ask.item}`, at: ask.at }));
+      return [...areas, ...(flag ? [{ id: `flag:${threadId}:${flag.at}`, kind: "flag" as const, label: flag.reason, at: flag.at }] : [])];
     },
     conversationOfWorker: (threadId) => { const rec = botThreads.store.get(threadId); return rec?.kind === "worker" ? rec.ownerConversationId : null; },
     decisions: decisions.ask,
@@ -123,34 +123,6 @@ export function setupStrandsAndPush({
     log: (message) => bb.log.warn(message),
   });
   bb.onDispose(() => mainPushes.dispose());
-  // One push when a strand turns "needs you" (src/strands/push.ts), checked a little after anything that can
-  // make one need the user, and every few minutes.
-  if (strands.service) {
-    const service = strands.service;
-    const strandPushes = new StrandPushes({
-      bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name })),
-      overview: (botId) => service.needsYouCheck(botId, Date.now() - STRAND_PUSH_ACTIVE_MS),
-      strandThread: (strandId) => service.store.get(strandId)?.threadId ?? null,
-      // BB pushes a question or approval in a thread it shows, at the thread's level; a muted thread pushes nothing at all.
-      bbPushesAsks: async (threadId) => {
-        const level = (await pushLevels(pushRpc, [threadId]))?.get(threadId);
-        if (level && [level.own, level.cap].includes("muted")) return true;
-        const thread = await bb.sdk.threads.get({ threadId }).catch(() => null) as { visibility?: string } | null;
-        return !!thread && thread.visibility !== "hidden";
-      },
-      startedByAnotherThread: async (threadId) => fromAnotherThread(((await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "1" } as never)) as { data?: unknown }[])[0]?.data ?? null),
-      projectOf: async (threadId) => ((await bb.sdk.threads.get({ threadId }).catch(() => null)) as { projectId?: string | null } | null)?.projectId ?? null,
-      notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
-      load: async () => (await bb.storage.kv.get<string[]>(STRAND_PUSH_KEY)) ?? null,
-      save: async (ids) => { await bb.storage.kv.set(STRAND_PUSH_KEY, ids); },
-      defaultProjectId: PERSONAL_PROJECT_ID,
-      pushed: (botId) => taskPushedAt.set(botId, Date.now()),
-      log: (message) => bb.log.warn(message),
-    });
-    bb.onDispose(() => strandPushes.dispose());
-    for (const event of ["interaction.pending", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => strandPushes.poke());
-    triggers.every("strands-push", STRAND_PUSH_EVERY_MS, () => strandPushes.poke());
-  }
   bb.events.on("thread.idle", (event) => mainPushes.idle(event));
 
   return { strands };

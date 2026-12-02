@@ -21,6 +21,7 @@ import { registerBotTools } from "./src/server/bot-tools";
 import { setupBotsCore } from "./src/server/bots-core";
 import { setupBuiltins } from "./src/server/builtins-wiring";
 import { setupFeed } from "./src/server/feed-wiring";
+import { setupNeedsYou } from "./src/server/needs-you-wiring";
 import { setupSignals } from "./src/server/signals-wiring";
 import { registerStudioCli } from "./src/server/cli";
 import { registerCollectionTools } from "./src/server/collection-tools";
@@ -269,6 +270,15 @@ export default async function plugin(bb: BbPluginApi) {
     sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
+    // After a feed push, Main's own reply push stays quiet a few minutes (src/main-push.ts).
+    pushed: (botId) => tasksWiring.taskPushedAt.set(botId, Date.now()),
+  });
+
+  // Needs you (src/needs-you/): what waits on the user in a Bot's conversations, as feed items that push once.
+  setupNeedsYou({
+    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
+    registerLocalPublisher: feedWiring.registerLocalPublisher, onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
+    areaAsks: areasWiring.areaAsks, pushRpc: botThreadsWiring.pushRpc, triggers,
   });
 
   // Signals (src/signals/): outside events into the feed, as Studio's own publisher.

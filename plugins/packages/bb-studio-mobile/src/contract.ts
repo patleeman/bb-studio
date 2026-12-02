@@ -34,6 +34,8 @@ export const notifyInput = z.object({
   conversationId: threadRef.optional(),
   workerId: threadRef.optional(),
   interactionId: threadRef.optional(),
+  /** A Studio Feed item the push is about (Studio's feed push): the phone opens it. */
+  feedItemId: threadRef.optional(),
 }).superRefine((input, context) => {
   if ((input.conversationId || input.workerId) && !input.botId) context.addIssue({ code: "custom", path: ["botId"], message: "A conversation or worker needs its Bot." });
   if (input.workerId && !input.conversationId) context.addIssue({ code: "custom", path: ["conversationId"], message: "A worker needs the conversation it reports to." });

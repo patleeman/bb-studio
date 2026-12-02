@@ -11,7 +11,9 @@ import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedCallbackInput, type Fee
 import { FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
+import { FeedPushes } from "../feed/push";
 import { FeedStore } from "../feed/store";
+import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { registerFeedTools } from "../feed/tools";
 import { FeedValidationError } from "../feed/validate";
 
@@ -31,6 +33,8 @@ export function setupFeed(deps: {
   runners?: Pick<Runners, "forThread" | "byId" | "liveThread">;
   /** Files a thread Studio started for a Bot under it (BotOwnedThreads.claim). */
   claimThread?: (threadId: string, botId: string) => Promise<unknown>;
+  /** After a feed push to the phone (src/feed/push.ts). */
+  pushed?: (botId: string) => void;
 }) {
   const { bb } = deps;
   const store = new FeedStore(deps.db);
@@ -152,6 +156,23 @@ export function setupFeed(deps: {
     return { threadId: await start, delivered: true };
   };
 
+  // A new high-priority item pushes once (src/feed/push.ts), through Studio Mobile.
+  const pushes = new FeedPushes({
+    conversationOf: (threadId, botId) => {
+      const threads = deps.getThreadStore();
+      const rec = threads.get(threadId);
+      if (!rec || rec.botId !== botId) return deps.getBots().stored(botId)?.threadId === threadId ? threadId : null;
+      const conversation = rec.kind === "conversation" ? rec : rec.ownerConversationId ? threads.get(rec.ownerConversationId) : null;
+      return conversation?.kind === "conversation" && conversation.archivedAt === null ? conversation.threadId : null;
+    },
+    mainOf: (botId) => deps.getBots().stored(botId)?.threadId ?? null,
+    projectOf: async (threadId) => (await readThread(threadId))?.projectId ?? null,
+    notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
+    ...(deps.pushed ? { pushed: deps.pushed } : {}),
+    defaultProjectId: PERSONAL_PROJECT_ID,
+    log: (message) => bb.log.warn(message),
+  });
+
   const service = new FeedService({
     store,
     triggers: deps.triggers,
@@ -196,6 +217,7 @@ export function setupFeed(deps: {
       await bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema: z.unknown(), signal: AbortSignal.timeout(30_000) });
     },
     changed,
+    pushNew: (item, threadId) => void pushes.push(item, threadId).catch((error: unknown) => bb.log.warn(`Feed push for ${item.id} failed: ${(error as Error)?.message ?? error}`)),
     warn: (message) => bb.log.warn(message),
   });
 

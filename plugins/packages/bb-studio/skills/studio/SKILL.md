@@ -325,6 +325,9 @@ may have been restored).
   is the deep view ("Open thread"), opened as a Workbench tab.
 - `doneLabel` renames Done: Archive for email, Complete for a task, Decline
   for an invite.
+- `priority: "high"` puts the item first and, when it is new, pushes it to
+  the user's phone once (an update doesn't push again). Use it only when they
+  must act soon; `normal` is the default.
 - Only the thread's own Bot has a feed: Main, its conversations and
   workers, its runners and side threads. Other threads get no feed tools.
 - The user edits only each kind's editable fields: `draft.body` and
