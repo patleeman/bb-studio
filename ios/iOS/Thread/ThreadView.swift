@@ -502,13 +502,6 @@ struct ThreadView: View {
         if let shell { shell.push(route) } else { app.push(route) }
     }
 
-    /// The thread Hand off continued in: a conversation of the Bot pages to it, any other thread opens over this one.
-    func openRouterThread(_ threadId: String) {
-        guard let conversation else { return }
-        conversation.refresh()
-        conversation.openConversation(threadId)
-    }
-
     /// A swipe this far (or flung this far) flips Chat and Workbench.
     static let flipDistance: CGFloat = 60
 

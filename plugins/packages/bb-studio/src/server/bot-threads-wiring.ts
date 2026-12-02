@@ -40,7 +40,6 @@ import type { SkillLearning } from "../skill-learning";
 import type { StarStore } from "../stars";
 import type { registerTalk } from "../talk/server";
 import { ThreadSeeds } from "../thread-seeds";
-import type { ToolGateway } from "../tool-gateway/server/register";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { studioThreadSchedules, WorkerSchedules } from "../worker-schedules";
@@ -58,7 +57,6 @@ export interface BotThreadsDeps {
   learning: SkillLearning;
   scheduler: EngineScheduler;
   settings: { get: () => Promise<Record<string, unknown>> };
-  toolGateway: ToolGateway | null;
   threadWorkspace: ReturnType<typeof registerWorkbenchAgent>;
   itemIndex: ItemIndex;
   kindSettings: KindSettingsStore;
@@ -87,7 +85,6 @@ export function setupBotThreads({
   learning,
   scheduler,
   settings,
-  toolGateway,
   threadWorkspace,
   itemIndex,
   kindSettings,
@@ -134,8 +131,7 @@ export function setupBotThreads({
   // Secret values scrubbed from what Studio sends or keeps (strands, the move handoff's transcript).
   const knownSecrets = async () => {
     const values = await settings.get().catch(() => ({} as Record<string, unknown>));
-    const keys = Object.keys(STUDIO_KEY_SETTINGS).map((key) => values[key]).filter((value): value is string => typeof value === "string");
-    return [...keys, ...(toolGateway?.secretValues() ?? [])];
+    return Object.keys(STUDIO_KEY_SETTINGS).map((key) => values[key]).filter((value): value is string => typeof value === "string");
   };
   // A thread moved to another provider (src/provider-move/handoff.ts): its catch-up, prepared at move
   // time by the move command and handed over on the first turn after it. The transcript goes in the

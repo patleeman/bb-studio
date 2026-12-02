@@ -25,7 +25,7 @@ import { jevProviders, jevRoutes } from "./server/jev-providers";
 import { askSystemOne } from "./server/system-one";
 import { RouteFailed, SmartQueue, describeVerdict, rowText, type DecisionRecord, type ThreadInfo } from "./server/queue";
 import { toReasoningLevel } from "../kit/reasoning";
-import { rejectPluginCaller, requireAppWindow } from "../tool-gateway/server/caller";
+import { rejectPluginCaller, requireAppWindow } from "../app-window";
 
 const recentKey = "decisions:recent-decisions";
 const fallbackKey = "decisions:fallback";
@@ -193,7 +193,7 @@ export async function registerDecisions(bb: BbPluginApi, settings: { get(): Prom
   }
   type SystemOneInput = { caller: string; state: unknown; questions: Questions };
   type ModelInput = { caller: string; requestId: string; hostId: string; prompt: string; providerId: string | null; modelSelection?: ModelSelection };
-  /** The two public asks, also for Studio's own callers in this process (the model router), with the caller's deadline. */
+  /** The two public asks, also for Studio's own callers in this process, with the caller's deadline. */
   const askJevFor = ({ caller, state, questions }: SystemOneInput, signal?: AbortSignal) =>
     answer(caller, "Jev", async () => {
       return tracked(askSystemOne(await config(), { state, questions }, AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000), ...(signal ? [signal] : [])])));

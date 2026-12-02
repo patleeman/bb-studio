@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { isLocalAcpProvider, leanFor } from "./context-lean";
 import { isAcpProvider } from "./provider-move/core";
 import { isAcpAgent, noteCatalog, noteProviders, refreshProviderFamilies, resetProviderFamilies } from "./provider-family";
-import { multiBackend } from "./router/select";
 
 // provider-antigravity's declaration: a plugin provider of the ACP family, not an acp-* id.
 const ANTIGRAVITY = { id: "antigravity", family: "acp", capabilities: { permissionModes: ["accept-edits", "full"] } };
@@ -14,7 +13,6 @@ describe("isAcpAgent", () => {
     for (const id of ["acp-opencode", "acp-antigravity-acp", "acp-ollama", "acp-hermes"]) {
       expect(isAcpAgent(id)).toBe(true);
       expect(isAcpProvider(id)).toBe(true);
-      expect(multiBackend(id)).toBe(true);
     }
     noteProviders([{ id: "acp-opencode", family: "something-else" }]);
     expect(isAcpAgent("acp-opencode")).toBe(true);
@@ -25,11 +23,8 @@ describe("isAcpAgent", () => {
     noteProviders([ANTIGRAVITY, { id: "codex" }, { id: "claude-code", family: undefined }]);
     expect(isAcpAgent("antigravity")).toBe(true);
     expect(isAcpProvider("antigravity")).toBe(true);
-    expect(multiBackend("antigravity")).toBe(true);
     expect(isAcpAgent("codex")).toBe(false);
     expect(isAcpAgent("claude-code")).toBe(false);
-    expect(multiBackend("codex")).toBe(false);
-    expect(multiBackend("pi")).toBe(true);
   });
 
   it("reads the family from a catalog entry's info", () => {

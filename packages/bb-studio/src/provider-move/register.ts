@@ -1,13 +1,13 @@
 // The move-provider service on the real SDK: BB threads, core's move hook,
 // W2's handoff, BB's automations plugin, Studio's tables,
-// Bots and the router. The watcher listens to thread.idle.
+// and Bots. The watcher listens to thread.idle.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { automationsPluginOff } from "../automations-plugin";
 import { mapPool } from "../kit/pool";
 import { noteProviders } from "../provider-family";
-import { isPermissionMode, type PermissionMode, type RouterPolicy } from "./core";
+import { isPermissionMode, type PermissionMode } from "./core";
 import { MoveProviderService, type BbAutomation, type BotRef, type MoveDeps, type MoveEventStatus, type TargetCheck, type ThreadInfo } from "./service";
 
 type Listed = { id: string; title?: string | null; titleFallback?: string | null; providerId?: string | null; status?: string; archivedAt?: number | null; projectId?: string | null };
@@ -34,7 +34,6 @@ export interface MoveRegisterDeps {
   setBotDefault(botId: string, providerId: string, model: string): Promise<void>;
   leadThreads(): string[];
   internal?: MoveDeps["internal"];
-  router?: { get(): Promise<RouterPolicy>; set(policy: RouterPolicy): Promise<void> };
   /** W2's handoff builder; through Studio's own RPC by default. */
   prepare?: MoveDeps["prepare"];
   handoffDelivered?: MoveDeps["handoffDelivered"];
@@ -171,7 +170,6 @@ export function createMoveProvider(deps: MoveRegisterDeps): MoveProviderService 
       : [],
     setStudioAutomationModel: (id, providerId, model) => { db.prepare("UPDATE bot_automations SET provider_id = ?, model = ?, updated_at = ? WHERE id = ?").run(providerId, model, Date.now(), id); },
     setBotDefault: deps.setBotDefault,
-    ...(deps.router ? { router: deps.router } : {}),
     moveEvents,
     ...(deps.handoffDelivered ? { handoffDelivered: deps.handoffDelivered } : {}),
     ask: async (threadId, question) => {

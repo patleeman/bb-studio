@@ -38,7 +38,7 @@ why), `1` bad input.
 # Move (selectors combine: --from/--project list threads, --bot/--runners narrow or select)
 bbs studio move-provider [<thread-id>…] [--from <provider>] [--project <id>] [--bot <id|name>] \
   [--include-archived] [--runners] [--exclude-main] --to <provider> [--model <model>] [--permission <mode>] \
-  [--history-tokens <n>] [--automations] [--bot-defaults] [--router-rules] [--no-defer] [--dry-run] [--json]
+  [--history-tokens <n>] [--automations] [--bot-defaults] [--no-defer] [--dry-run] [--json]
 
 bbs studio move-provider status [<thread-id>…] [--json]   # ledger + event log, as core counts it: pending until the new provider accepts a real request after the move, then rebuilt (started for a forced move)
 bbs studio move-provider verify <thread-id>…|--all [--probe "<question>"] [--json]
@@ -54,7 +54,6 @@ bbs studio tool-delivery [<provider> default|all|defer|trio] [--json]
   patches their automations.
 - `--bot-defaults` sets the default model of the Bot (`--bot`) or of every
   Bot whose default is on `--from`.
-- `--router-rules` points router chain targets on `--from` at the target.
 - A running thread is `deferred`. Studio moves it when it goes idle (a
   deferred Main waits until no other thread is deferred). If its provider or
   model changed in the meantime, it fails with `changed-since-deferred`
@@ -73,9 +72,9 @@ Per-thread results: `moved`, `already-moved`, `would-move` (dry run),
 `core-unavailable`, …).
 
 The ledger (KV `studio.moveProvider.ledger`) records each thread's outcome
-and its failed automation patches; failed Bot default and router patches are
-in KV `studio.moveProvider.patches`. `status` shows all of them and exits 2
-while anything is failed, deferred or owed. Running a move to the same target
+and its failed automation patches; failed Bot default patches are in KV
+`studio.moveProvider.patches`. `status` shows all of them and exits 2 while
+anything is failed, deferred or owed. Running a move to the same target
 again is safe: moved threads come back `already-moved`, failed and deferred
 ones are tried again, and owed patches are retried even when the selectors no
 longer pick their threads. Patches that already match are `unchanged`, never

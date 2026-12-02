@@ -34,7 +34,6 @@ import { runThemeCli } from "../theme/cli";
 import type { ForestWeather } from "../theme/forest/weather";
 import type { ThemeService } from "../theme/service";
 import { readPreview, readView, writePreview, writeView } from "../theme/tonight/contract";
-import type { ToolGateway } from "../tool-gateway/server/register";
 import { botCli, BOT_USAGE, moveProviderCli, MOVE_USAGE, runnerCli, RUNNER_USAGE, toolDeliveryCli, TOOL_DELIVERY_USAGE } from "../provider-move/cli";
 import type { MoveProviderService } from "../provider-move/service";
 import type { ToolDeliveryStore } from "../tool-delivery";
@@ -72,7 +71,6 @@ export interface StudioCliDeps {
   themeService: ThemeService;
   forestWeather: ForestWeather;
   strands: ReturnType<typeof registerStrands>;
-  toolGateway: ToolGateway | null;
   explore: ReturnType<typeof registerExploreBuiltin>;
   pages: ReturnType<typeof registerPages>;
   health: HealthMonitor;
@@ -108,7 +106,6 @@ export function registerStudioCli({
   themeService,
   forestWeather,
   strands,
-  toolGateway,
   explore,
   pages,
   health,
@@ -151,7 +148,6 @@ export function registerStudioCli({
       { name: "minis", summary: "List mini apps, read their records and state, and run their actions", usage: "bb studio minis <list|show|data|state|watch|actions|do> …" },
       { name: "theme", summary: "List, show, check, create, update, apply and delete Bot themes", usage: "bb studio theme <list|show|create|update|apply|check|delete|template> …" },
       { name: "presence", summary: "List, show, check, create, update, apply and delete Bot presences", usage: "bb studio presence <list|show|create|update|apply|check|delete|template> …" },
-      { name: "tool-gateway", summary: "Your MCP servers: list them, search and run their tools, and ask the user to add one", usage: "bb studio tool-gateway <list|tools|describe|call|request|status> …" },
       { name: "move-provider", summary: "Move threads to another provider with their history; status and verify", usage: MOVE_USAGE },
       { name: "bot", summary: "A Bot's default model for new conversations", usage: BOT_USAGE },
       { name: "runner", summary: "Move runners' threads to another provider", usage: RUNNER_USAGE },
@@ -182,7 +178,6 @@ export function registerStudioCli({
         if (argv[0] === "tool-delivery") return toolDeliveryCli(argv.slice(1), moveDeps);
         return runnerCli(argv.slice(1), { ...moveDeps, runners: (botRef) => moveProvider.runners(botRef) });
       }
-      if (argv[0] === "tool-gateway") return toolGateway ? toolGateway.cli(argv.slice(1), { threadId: ctx.threadId ?? null }) : { exitCode: 1, stderr: "Tool Gateway isn't loaded.\n" };
       if (argv[0] === "pages") return argv[1] === "explore" ? explore.cli(argv.slice(2), ctx) : pages.cli(argv.slice(1), ctx);
       const { command, rest: raw } = subcommand(argv);
       const USAGE: Record<string, string> = {
@@ -281,7 +276,7 @@ export function registerStudioCli({
             return { exitCode: 0, stdout: `Indexed ${count} Studio items.\n` };
           }
           default:
-            return usage("bb studio <list|tags|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|minis|theme|presence|decisions|tool-gateway> …");
+            return usage("bb studio <list|tags|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|minis|theme|presence|decisions> …");
         }
       } catch (error) {
         return { exitCode: 1, stderr: `${errorText(error)}\n` };

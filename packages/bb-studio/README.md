@@ -197,7 +197,7 @@ page of every conversation's strands any more, and the phone no longer has
 a Strands screen reading them all at once.
 
 A strand needs you when a BB question or approval waits in it, one of its
-workers needs you, a Tool Gateway request waits, an area's open item needs
+workers needs you, an area's open item needs
 you (on the strand that holds the area's report), or the conversation is
 flagged with `bot_needs_you`, or a reply in it asks you something (see
 "Replies that need you" under Strands). When a strand turns "needs you", the phone gets
@@ -3853,9 +3853,7 @@ How the on-demand tools reach the agent depends on the provider:
   them in a `studio` namespace (Codex takes deferred tools only inside one).
 - **Pi, ACP agents**, and Codex on a BB without that flag, get
   `studio_tool_search`, `studio_tool_describe` and `studio_tool_call`
-  (`src/tool-scope-tools.ts`), Tool Gateway's search → describe → call shape.
-  When the thread also has Tool Gateway, the same three reach its MCP tools
-  (ids `tg_…`) and Tool Gateway's own three aren't loaded. Their instruction
+  (`src/tool-scope-tools.ts`): search → describe → call. Their instruction
   line says that any Studio tool named in the instructions, a skill or the
   chat's context that isn't in the tool list goes through `studio_tool_call`
   with its bare name as the id.
@@ -3873,9 +3871,9 @@ one. Auto is Lean for an ACP agent whose model id names a local endpoint
 (`local`, `localhost`, `ollama`, `lmstudio`, `llama.cpp`, `vllm`; `mlx/` or
 `mlx-community/` first; Ollama's `name:tag` such as `qwen3:8b`) or whose
 provider slug does (`acp-ollama`, also on `acp-default`), Full otherwise.
-RPCs: `contextLean.get`, `contextLean.set` (BB Studio's app window only, as
-Tool Gateway's changes; any other caller is refused, and the section is
-read-only there); kv `context:lean`.
+RPCs: `contextLean.get`, `contextLean.set` (BB Studio's app window only,
+`src/app-window.ts`; any other caller is refused, and the section is
+read-only there, as `settings.whoami` tells it); kv `context:lean`.
 
 **Tool delivery per provider** (`src/tool-delivery.ts`): the list above is the
 default. `bbs studio tool-delivery <provider> all|defer|trio|default` changes
@@ -3899,8 +3897,7 @@ and swaps provider and model. A BB without it fails each thread with
   provider's default when left out), `--permission`, `--history-tokens`
   (150000 by default).
 - `--automations` moves BB and Studio automations that target moved threads;
-  `--bot-defaults` sets Bots' default models; `--router-rules` points router
-  chain targets at the new provider.
+  `--bot-defaults` sets Bots' default models.
 - The permission is never wider than the thread's now: `full` steps down to
   `auto` unless `--permission full` is given (accepted only for a thread that
   is `full` already), and `auto` becomes `accept-edits` on an ACP agent. An
@@ -3915,7 +3912,7 @@ and swaps provider and model. A BB without it fails each thread with
   Studio's own sessions (Decisions classifier threads, skill reviews) are
   never selected by `--from`, `--project` or `--bot`.
 - `--exclude-main` leaves Bots' Mains out; `cancel <ids>|--all-deferred`
-  drops deferrals. Failed automation, Bot default and router patches are
+  drops deferrals. Failed automation and Bot default patches are
   kept (kv `studio.moveProvider.patches` and the ledger), shown by `status`
   (exit 2) and retried by the next run to the same target.
 - `--dry-run` lists the same threads and results the real run gives
@@ -4460,7 +4457,7 @@ active first. A failed backfill (the host not connected, say) waits 5
 minutes before the next try, twice as long each time up to an hour.
 
 States come only from real signals: needs you (a pending question or
-approval, a worker that needs you, a Tool Gateway request), running (its turn
+approval, a worker that needs you), running (its turn
 or a worker), finished (a worker ended since you opened the strand), waiting
 (a linked task waits on CI or someone outside), quiet after 24 hours, and
 Earlier after 3 more quiet days unless pinned.
@@ -4576,10 +4573,6 @@ strands. Quiet `[PASS]` replies and the backfill's history aren't tagged.
 `bbs studio strands [<conversation>|main] [--items <n>] [--sort] [--json]`
 shows how a conversation was sorted. An agent sees only its own Bot's
 conversations.
-
-## Model router
-
-Auto in the model pickers, plain-language rules with fallback chains that Jev picks between, and a usage-limit notice with **Hand off**, for Claude Code, Codex, Pi and ACP agents (OpenCode, Antigravity, local models). Settings → Plugins → Studio → Model router. See the [model router guide](../../docs/router.md).
 
 ## Decisions in Studio
 

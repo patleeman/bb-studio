@@ -196,13 +196,13 @@ final class BotConversationsTests: XCTestCase {
 
     func testNewConversationCarriesThePickedModelAndWorkspace() async throws {
         let (client, calls) = makeClient { _, _ in ["threadId": "thr_new", "projectId": "proj"] }
-        let choice = ExecutionChoice(providerId: "auto", model: "auto", permissionMode: "full")
+        let choice = ExecutionChoice(providerId: "codex", model: "gpt-6", permissionMode: "full")
         _ = try await client.startConversation(botId: "bot_a", projectId: "proj", text: "Plan the trip", choice: choice,
                                                explicit: [.providerId, .model, .permissionMode],
                                                workspace: .worktree(hostId: "host_1", baseBranch: "main"))
         let request = try XCTUnwrap(calls().first { $0.0 == "bot_conversation_start" }?.1["request"] as? [String: Any])
-        XCTAssertEqual(request["providerId"] as? String, "auto")
-        XCTAssertEqual(request["model"] as? String, "auto")
+        XCTAssertEqual(request["providerId"] as? String, "codex")
+        XCTAssertEqual(request["model"] as? String, "gpt-6")
         XCTAssertEqual(request["permissionMode"] as? String, "full")
         let environment = try XCTUnwrap(request["environment"] as? [String: Any])
         XCTAssertEqual(environment["environmentProviderId"] as? String, "git-worktree")
@@ -296,8 +296,8 @@ final class BotConversationsTests: XCTestCase {
         XCTAssertEqual(explicit(model: "gpt-6"), [.providerId, .model, .reasoningLevel])
         XCTAssertEqual(explicit(reasoning: "low"), [.reasoningLevel])
         XCTAssertEqual(explicit(permission: "auto"), [.permissionMode])
-        XCTAssertEqual(NewConversationChoice.explicit(provider: "auto", model: "", reasoning: "", permission: "", fromBot: false,
-                                                      resolved: ExecutionChoice(providerId: "auto", model: "auto")),
+        XCTAssertEqual(NewConversationChoice.explicit(provider: "claude-code", model: "", reasoning: "", permission: "", fromBot: false,
+                                                      resolved: ExecutionChoice(providerId: "claude-code", model: "plain")),
                        [.providerId, .model], "no reasoning to mark")
         XCTAssertEqual(resolved.only([.model]), ExecutionChoice(model: "gpt-6"), "a plain thread sends only those")
     }
@@ -343,13 +343,6 @@ final class BotConversationsTests: XCTestCase {
         let botsModel = NewConversationChoice.resolve(provider: "", model: "gpt-6-mini", reasoning: "", permission: "", defaults: bot,
                                                       shownProvider: nil, models: [])
         XCTAssertEqual(botsModel.reasoningLevel, "low", "the Bot's provider: the Bot's reasoning for any of its models")
-        let auto = NewConversationChoice.resolve(provider: "", model: "", reasoning: "", permission: "",
-                                                 defaults: ExecutionChoice(providerId: "auto", model: "auto"), shownProvider: nil, models: claude)
-        XCTAssertEqual(auto.providerId, "auto")
-        XCTAssertEqual(auto.model, "auto", "Auto's one model is Auto")
-        let unrouted = NewConversationChoice.resolve(provider: "", model: "", reasoning: "", permission: "", defaults: nil,
-                                                     shownProvider: "auto", models: claude)
-        XCTAssertEqual(unrouted, ExecutionChoice(providerId: "auto", model: "auto"), "no default anywhere: the picker's first, Auto when the router leads")
         XCTAssertEqual(NewConversationChoice.reasoningLevels(claude.first), ["low", "medium", "high"])
     }
 

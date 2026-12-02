@@ -60,7 +60,7 @@ describe("createMoveProvider wiring", () => {
   it("prepares through Studio's RPC with the same historyTokens, then moves through core's hook", async () => {
     const { bb, rpc, moves } = fakeBb();
     const service = createMoveProvider(deps(bb));
-    const report = await service.move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: false, botDefaults: false, routerRules: false, historyTokens: 40000 });
+    const report = await service.move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: false, botDefaults: false, historyTokens: 40000 });
     expect(report.threads[0]).toMatchObject({ result: "moved", from: { permission: "auto" }, to: { model: "gemini-3-pro", permission: "accept-edits" } });
     expect(rpc[0]).toMatchObject({ pluginId: "studio", method: "moveProvider.prepare", input: { threadId: "thr_a", from: { providerId: "claude-code", model: "opus" }, to: { providerId: TO, model: "gemini-3-pro" }, historyTokens: 40000 } });
     expect(moves).toEqual([{ threadId: "thr_a", input: { providerId: TO, model: "gemini-3-pro", permissionMode: "accept-edits", historyTokens: 40000 } }]);
@@ -74,14 +74,14 @@ describe("createMoveProvider wiring", () => {
       list: async () => [{ id: "antigravity", family: "acp", capabilities: { permissionModes: ["accept-edits", "full"] } }],
       models: async () => ({ models: [{ model: "gemini-4-neon", isDefault: true }] }),
     } as typeof bb.sdk.providers;
-    const report = await createMoveProvider(deps(bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: "antigravity", dryRun: false, automations: false, botDefaults: false, routerRules: false });
+    const report = await createMoveProvider(deps(bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: "antigravity", dryRun: false, automations: false, botDefaults: false });
     expect(report.threads[0]).toMatchObject({ result: "moved", from: { permission: "auto" }, to: { providerId: "antigravity", model: "gemini-4-neon", permission: "accept-edits" } });
     expect(moves).toEqual([{ threadId: "thr_a", input: { providerId: "antigravity", model: "gemini-4-neon", permissionMode: "accept-edits", historyTokens: 150000 } }]);
     expect(isAcpAgent("antigravity")).toBe(true);
   });
 
   it("fails clearly on a BB without the move hook, and maps the hook's refusals", async () => {
-    const run = (bb: unknown) => createMoveProvider(deps(bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: false, botDefaults: false, routerRules: false });
+    const run = (bb: unknown) => createMoveProvider(deps(bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: false, botDefaults: false });
     expect((await run(fakeBb({ noHook: true }).bb)).threads[0]).toMatchObject({ result: "failed", reason: "core-unavailable", detail: "this BB Studio build can't move providers; update the app" });
     expect((await run(fakeBb({ refuse: { httpStatus: 409, code: "thread_busy", reason: "queued-messages", message: "queued" } }).bb)).threads[0]).toMatchObject({ result: "deferred", reason: "busy" });
     expect((await run(fakeBb({ refuse: { httpStatus: 409, code: "thread_busy", reason: "archived", message: "archived" } }).bb)).threads[0]).toMatchObject({ result: "failed", reason: "thread-archived" });
@@ -91,10 +91,10 @@ describe("createMoveProvider wiring", () => {
 
   it("patches BB automations only when BB's automations plugin is on", async () => {
         const off = fakeBb();
-    await createMoveProvider(deps(off.bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: true, botDefaults: false, routerRules: false });
+    await createMoveProvider(deps(off.bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: true, botDefaults: false });
     expect(off.rpc.map((call) => call.method)).toEqual(["moveProvider.prepare"]);
     const on = fakeBb({ automationsOn: true });
-    const report = await createMoveProvider(deps(on.bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: true, botDefaults: false, routerRules: false });
+    const report = await createMoveProvider(deps(on.bb)).move({ ids: ["thr_a"], includeArchived: false, runners: false }, { to: TO, dryRun: false, automations: true, botDefaults: false });
     expect(report.automations[0]).toMatchObject({ automationId: "aut_1", result: "patched", to: { permission: "accept-edits" } });
     expect(on.rpc.find((call) => call.method === "automations_update")?.input).toMatchObject({ projectId: "proj_a", automationId: "aut_1", execution: { providerId: TO, model: "gemini-3-pro", permissionMode: "accept-edits", targetThreadId: "thr_a" } });
   });

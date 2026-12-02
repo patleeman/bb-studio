@@ -91,7 +91,7 @@ export interface DetectorDeps {
   openTasks(threadId: string): OpenTask[];
   changed(threadId: string): void;
   log(message: string): void;
-  /** Secret values to keep out of prompts and stored lines (Studio's API keys, Tool Gateway's secrets). */
+  /** Secret values to keep out of prompts and stored lines (Studio's API keys). */
   secrets?(): Promise<readonly string[]> | readonly string[];
   /** Richer sorting (the Studio setting strands_richSorting): more context for Jev and its also and branch questions. Off when not given. */
   richSorting?(): boolean;

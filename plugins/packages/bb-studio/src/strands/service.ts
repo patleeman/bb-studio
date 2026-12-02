@@ -44,7 +44,6 @@ export interface StrandServiceDeps extends Omit<DetectorDeps, "store" | "openTas
 
 type TaskRow = { record: string };
 type TaskRecord = { id: string; title?: string; owner?: string; updatedAt?: number; automation?: unknown; waitingOn?: { kind: string; ref: string | null; text: string | null } | null };
-type GatewayRecord = { id: string; threadId: string | null; createdAt: number; input?: { label?: string; name?: string } };
 
 /** Open agent tasks linked to the conversation: not the user's own to-dos, not automation runs or their findings. */
 export function openAgentTasks(db: Database.Database, threadId: string): (OpenTask & { waitingOn: TaskRecord["waitingOn"] })[] {
@@ -187,12 +186,6 @@ export class StrandService {
       return pending.map((ask) => ({ ...askOf(ask, worker.threadId, worker.strandId), label: `${worker.title}: ${askOf(ask, worker.threadId, null).label}` }));
     });
     for (const group of workerAsks) asks.push(...group);
-    for (const request of this.gatewayRequests()) {
-      const worker = workers.find((each) => each.threadId === request.threadId);
-      const label = `Add MCP server: ${request.input?.label ?? request.input?.name ?? "a server"}`;
-      if (request.threadId === threadId) asks.push({ id: request.id, kind: "gateway", strandId: turnStrand(request.createdAt), label, threadId, details: [], decisions: [] });
-      else if (worker) asks.push({ id: request.id, kind: "gateway", strandId: worker.strandId, label: `${worker.title}: ${label}`, threadId: worker.threadId, details: [], decisions: [] });
-    }
     // An area's item that needs the user, or the conversation's flag: on the strand of the turn it was raised in.
     for (const ask of this.deps.extraAsks?.(threadId) ?? []) asks.push({ id: ask.id, kind: ask.kind, strandId: turnStrand(ask.at), label: ask.label, threadId, details: [], decisions: [], turnId: turnOf(ask.at) });
     // A reply that asks the user something, until they answer in its strand or mark it done.
@@ -256,13 +249,6 @@ export class StrandService {
     if (busy && !later) return this.detector.hasRunningTurn(threadId) ? this.detector.runningStrand(threadId) : null;
     this.store.put({ threadId, seq: at.seq, kind: "worker", ref: worker.threadId, turnId: null, at: worker.createdAt, line: worker.title, strandId: at.strandId, confidence: null, by: "inherit" });
     return at.strandId;
-  }
-
-  private gatewayRequests(): GatewayRecord[] {
-    if (!this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tool_gateway_requests'").get()) return [];
-    return (this.store.db.prepare("SELECT record FROM tool_gateway_requests WHERE state = 'pending' ORDER BY created_at DESC LIMIT 50").all() as { record: string }[])
-      .map((row) => { try { return JSON.parse(row.record) as GatewayRecord; } catch { return null; } })
-      .filter((record): record is GatewayRecord => !!record?.threadId);
   }
 
   async list(threadId: string): Promise<StrandList> {
