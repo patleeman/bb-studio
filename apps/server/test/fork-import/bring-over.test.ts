@@ -233,6 +233,7 @@ async function fixture(): Promise<Fixture> {
     ["pinned-git", "git", "github:acme/pinned"],
     ["pinned-npm", "npm", "npm:acme-np"],
     ["studio", "path", "/old/studio"],
+    ["agent-plugins", "git", "github:acme/agent-plugins"],
     ["bundled-x", "builtin", "builtin:x"],
   ] as const) {
     insertRow(bb, "plugins", {
@@ -805,6 +806,11 @@ describe("bring things over from bb", () => {
         (plugin) => plugin.id,
       ),
     ).not.toContain("studio");
+    expect(
+      (await listPlugins(snap, f.db, f.source, "1.0.0")).map(
+        (plugin) => plugin.id,
+      ),
+    ).not.toContain("agent-plugins");
     const installer = {
       install: async () => ({ id: "x" }),
       installPath: async () => ({ id: "x" }),
@@ -815,6 +821,7 @@ describe("bring things over from bb", () => {
       "studio",
       "studio-visual-chat",
       "mobile",
+      "agent-plugins",
       "workflows",
       "bundled-x",
     ]) {
