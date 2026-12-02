@@ -12,9 +12,11 @@ import {
 import { getBbDesktopInfo } from "@/lib/bb-desktop";
 import {
   claimPairing,
+  HEADLESS_SIGN_IN_PATH,
   listPendingApprovals,
   nextApprovalForBrowser,
   readApproverSession,
+  readHeadlessApprover,
   resolveApproval,
   startPairing,
   type PendingApproval,
@@ -29,6 +31,7 @@ export function ForkApprovalHost() {
   const [pending, setPending] = useState<PendingApproval[]>([]);
   const [approver, setApprover] = useState(false);
   const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [headless, setHeadless] = useState(false);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [failed, setFailed] = useState<string | null>(null);
   const sentToDesktop = useRef(new Set<string>());
@@ -83,7 +86,15 @@ export function ForkApprovalHost() {
     setFailed(null);
     setPicked({});
     void readApproverSession().then(setApprover);
+    void readHeadlessApprover().then(setHeadless);
   }, [currentId]);
+  useEffect(() => {
+    if (currentId === null || !headless || approver) return;
+    const timer = setInterval(() => {
+      void readApproverSession().then(setApprover);
+    }, CLAIM_POLL_MS);
+    return () => clearInterval(timer);
+  }, [currentId, headless, approver]);
 
   useEffect(() => {
     if (pairing === null) return;
@@ -162,9 +173,11 @@ export function ForkApprovalHost() {
         </p>
         {approver ? null : (
           <p className="text-sm" data-testid="fork-approval-pairing">
-            {pairing === null
-              ? "This browser is not paired."
-              : "Waiting for the bb desktop app."}
+            {headless
+              ? "This browser is not signed in."
+              : pairing === null
+                ? "This browser is not paired."
+                : "Waiting for the bb desktop app."}
           </p>
         )}
         {failed ? <p className="text-sm text-destructive">{failed}</p> : null}
@@ -179,6 +192,14 @@ export function ForkApprovalHost() {
           {approver ? (
             <Button onClick={() => void answer(true)}>
               {current.confirmLabel}
+            </Button>
+          ) : headless ? (
+            <Button
+              onClick={() =>
+                window.open(HEADLESS_SIGN_IN_PATH, "_blank", "noopener")
+              }
+            >
+              Sign in with passkey
             </Button>
           ) : (
             <Button
