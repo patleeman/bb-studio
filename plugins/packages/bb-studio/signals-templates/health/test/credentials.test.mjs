@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { COMMAND_MAX_BYTES, CredentialsError, commandArgv, parseEnv, readCredentials, readEnvCommand } from "../lib/credentials.mjs";
+import { COMMAND_MAX_BYTES, CredentialsError, commandArgv, hasCredentials, parseEnv, readCredentials, readEnvCommand } from "../lib/credentials.mjs";
+import { readSecret, readSecrets } from "../../fastmail/lib/util.mjs";
 import { ConfigError, readEnvFile, readSettingsCredentials } from "../lib/health.mjs";
 import { fakeCommand, install, poll, scratch, server, TEMPLATES } from "./helpers.mjs";
 
@@ -135,4 +136,26 @@ console.log("5-hour: 80% left\\nWeekly: 60% left");`);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.events, []);
   assert.doesNotMatch(JSON.stringify(r), new RegExp(SECRET));
+});
+
+test('an empty credentialsCommand ("" or []) counts as unset: the file is read', () => {
+  const readFile = () => ({ A: "from-file" });
+  for (const empty of ["", [], null, undefined]) {
+    assert.deepEqual(readCredentials({ credentialsCommand: empty, credentialsFile: "/x.env" }, ["A"], readFile), { A: "from-file" });
+    assert.deepEqual(readCredentials({ credentialsCommand: empty }, ["A"], readFile), {});
+    assert.equal(hasCredentials({ credentialsCommand: empty }), false);
+  }
+  assert.equal(hasCredentials({ credentialsCommand: ["/bin/x"] }), true);
+});
+
+test("Fastmail files keep readSecret's rules; only command output uses parseEnv (docs/signals-fastmail.md)", () => {
+  const root = scratch();
+  const file = join(root, "fm.env");
+  writeFileSync(file, `export TOKEN='abc'\nQUOTED="x y"\nCOMMENTED=v1 # note\nEMPTY=\n`);
+  // Unchanged file behaviour: quotes stripped, every space removed, no comment handling, empty is null.
+  assert.equal(readSecret(file, "TOKEN"), "abc");
+  assert.deepEqual(readSecrets({ credentialsFile: file }, ["TOKEN", "QUOTED", "COMMENTED", "EMPTY", "MISSING"]), { TOKEN: "abc", QUOTED: "xy", COMMENTED: "v1#note", EMPTY: null, MISSING: null });
+  // The same text from a command follows readEnvFile's rules.
+  const cmd = fakeCommand(root, "fm-secret", `process.stdout.write(${JSON.stringify("export TOKEN='abc'\nQUOTED=\"x y\"\nCOMMENTED=v1 # note\nEMPTY=\n")});`);
+  assert.deepEqual(readSecrets({ credentialsCommand: [cmd], credentialsFile: file }, ["TOKEN", "QUOTED", "COMMENTED", "EMPTY"]), { TOKEN: "abc", QUOTED: "x y", COMMENTED: "v1", EMPTY: null });
 });

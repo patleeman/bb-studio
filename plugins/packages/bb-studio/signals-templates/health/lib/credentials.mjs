@@ -40,13 +40,14 @@ const label = (argv) => basename(argv[0]);
  * Runs the command without a shell and parses its stdout as KEY=VALUE text. A non-zero exit, a
  * timeout (the command is killed with SIGKILL, as run() does) or more than maxBytes of output throws
  * a CredentialsError that names only the command's basename and the exit code. stderr is discarded.
+ * The timeout kills only the direct child: a wrapper script should `exec` the real command.
  */
 export function readEnvCommand(value, keys, { timeoutMs = COMMAND_TIMEOUT_MS, maxBytes = COMMAND_MAX_BYTES, env = process.env } = {}) {
   const argv = commandArgv(value);
   let stdout;
   try {
     stdout = execFileSync(argv[0], argv.slice(1), {
-      shell: false, env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: maxBytes, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      shell: false, env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: maxBytes, stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
     });
   } catch (error) {
     // The error's own message carries the command line and stderr: never pass it on.
@@ -63,20 +64,26 @@ export function readEnvCommand(value, keys, { timeoutMs = COMMAND_TIMEOUT_MS, ma
 
 /**
  * The values of `keys` from settings.credentialsCommand or settings.credentialsFile. When both are
- * set the command wins and the file is not read. `readFile(path, keys)` is the family's own file
+ * set the command wins and the file is not read; "" or [] counts as unset. `readFile(path, keys)` is the family's own file
  * reader, so file behaviour stays as it was. Neither set: {}.
  */
 export function readCredentials(settings, keys, readFile) {
-  if (settings?.credentialsCommand != null) return readEnvCommand(settings.credentialsCommand, keys);
+  if (commandSet(settings)) return readEnvCommand(settings.credentialsCommand, keys);
   if (settings?.credentialsFile) return readFile(settings.credentialsFile, keys);
   return {};
 }
 
-export const hasCredentials = (settings) => settings?.credentialsCommand != null || Boolean(settings?.credentialsFile);
+/** credentialsCommand counts as set unless it is missing, null, "" or []. */
+export function commandSet(settings) {
+  const value = settings?.credentialsCommand;
+  return value != null && value !== "" && !(Array.isArray(value) && value.length === 0);
+}
+
+export const hasCredentials = (settings) => commandSet(settings) || Boolean(settings?.credentialsFile);
 
 /** Where the credentials come from, for messages: the command's basename or the file's path. */
 export function credentialsWhere(settings) {
-  if (settings?.credentialsCommand != null) {
+  if (commandSet(settings)) {
     const argv = settings.credentialsCommand;
     return `the output of ${Array.isArray(argv) && typeof argv[0] === "string" ? basename(argv[0]) : "credentialsCommand"}`;
   }

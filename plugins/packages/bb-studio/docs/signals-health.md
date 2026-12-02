@@ -36,10 +36,13 @@ for a machine with no plaintext env files (a secret store such as `secret env <n
   absolute path. It runs without a shell, so `;`, `$()` and quotes in the arguments are passed
   as they are.
 - It has 15 s to finish (then it is killed) and may print at most 64 KB. stderr is discarded.
+  The timeout kills only the command itself, not processes it starts: a wrapper script should
+  `exec` the real command.
 - A non-zero exit, a timeout, too much output or a bad list is a config error: the log says only
   `the credentials command <basename> failed: exit <code>` (or `timed out`), never the output,
   and the source exits 78.
-- When both are set, `credentialsCommand` wins and `credentialsFile` is not read.
+- When both are set, `credentialsCommand` wins and `credentialsFile` is not read. An empty
+  `credentialsCommand` (`""` or `[]`) counts as unset.
 - Values are never logged. The shared code is `lib/credentials.mjs` (a copy of it is in the
   Fastmail templates' `lib/`; a test keeps the two identical).
 
