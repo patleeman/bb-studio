@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// The ssh-health check as a Signals poll source (docs/signals-health.md).
+import { check } from "./lib/checks/ssh-health.mjs";
+import { runSource } from "./lib/health.mjs";
+
+await runSource(check);

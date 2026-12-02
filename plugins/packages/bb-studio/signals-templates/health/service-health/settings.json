@@ -1,0 +1,15 @@
+{
+  "credentialsFile": "~/.config/example/.env",
+  "tokenKey": "HEALTH_TOKEN",
+  "healthTargets": [
+    { "name": "local", "url": "http://127.0.0.1:8080" }
+  ],
+  "statusChecks": [
+    { "name": "api", "url": "https://example.com/api/status", "status": 200 }
+  ],
+  "audit": null,
+  "onDown": "wake",
+  "priority": "normal",
+  "onRecovered": "digest",
+  "runbook": ""
+}

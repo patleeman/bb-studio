@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// The uptime check as a Signals poll source (docs/signals-health.md).
+import { check } from "./lib/checks/uptime.mjs";
+import { runSource } from "./lib/health.mjs";
+
+await runSource(check);

@@ -312,6 +312,7 @@ export class SignalsService {
     const config = entry.config!;
     const botId = this.botFor(entry);
     const base = { result: ruling.result, priority: ruling.priority, owner: ruling.owner, botId, note: ruling.note, card: ruling.card ?? undefined };
+    for (const id of ruling.resolves) if (id !== event.id) this.clearEarlier(entry, id, botId);
     if (ruling.result === "drop") { this.store.decide(entry.id, event.id, { ...base, status: "done" }, now); return; }
     if (ruling.result === "digest") {
       this.store.decide(entry.id, event.id, { ...base, status: "pending" }, now);
@@ -326,6 +327,15 @@ export class SignalsService {
     const open = this.store.waiting().find((row) => row.status === "queued" && row.owner === ruling.owner && row.release_at != null);
     const releaseAt = ruling.priority === "urgent" ? now : open?.release_at ?? now + this.wakeBatchMs;
     this.store.decide(entry.id, event.id, { ...base, status: "queued", releaseAt }, now);
+  }
+
+  /** A `resolves` id: its card is resolved; a card or wake still waiting is not sent. Only the same source's events. */
+  private clearEarlier(entry: SourceEntry, id: string, botId: string | null): void {
+    const row = this.store.get(entry.id, id);
+    if (!row) return;
+    if (row.status === "held" || row.status === "queued") { this.store.finish(entry.id, id, "done", "Cleared before it went out", this.now()); return; }
+    if (row.result !== "card") return;
+    try { this.deps.feed.resolve(cardKey(entry.id, id), true, "Cleared", row.bot_id ?? botId); } catch { /* the item is gone */ }
   }
 
   // Waiting events: wake batches and quiet hours ----------------------------------

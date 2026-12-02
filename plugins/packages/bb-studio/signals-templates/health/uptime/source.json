@@ -1,0 +1,10 @@
+{
+  "name": "Uptime",
+  "mode": "poll",
+  "command": ["source"],
+  "interval": 300,
+  "timeout": 90,
+  "rules": "rules",
+  "silentAfter": 1500,
+  "enabled": true
+}

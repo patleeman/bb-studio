@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// Installs (or upgrades) one health source into a Signals data folder (docs/signals-health.md):
+//
+//   install --signals <dir> --template <uptime|service-health|heartbeat|ssh-health> --id <source id>
+//           [--owner <run_…|thr_…>] [--name <name>] [--settings <json file>] [--disabled] [--reset-config]
+//
+// The scripts, actions and lib/ are replaced on every run. source.json and settings.json are
+// written on a fresh install (or with --reset-config): the template's, with --owner and --name in
+// source.json and the --settings file's fields over the template's settings (its "source" object
+// goes over source.json: interval, quietHours and the like). Your hosts, URLs and
+// owners go in that file, outside the repository.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const TEMPLATES = ["uptime", "service-health", "heartbeat", "ssh-health"];
+const args = process.argv.slice(2);
+const opt = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+const signals = opt("--signals");
+const template = opt("--template");
+const id = opt("--id");
+const owner = opt("--owner");
+const name = opt("--name");
+const settingsFile = opt("--settings");
+const reset = args.includes("--reset-config");
+
+if (!signals || !TEMPLATES.includes(template) || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id ?? "") || ["digest", "alert"].includes(id) || (owner && !/^(run|thr)_[A-Za-z0-9_-]+$/.test(owner))) {
+  console.error(`usage: install --signals <dir> --template <${TEMPLATES.join("|")}> --id <source id> [--owner <run_…|thr_…>] [--name N] [--settings <json>] [--disabled] [--reset-config]`);
+  process.exit(2);
+}
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+
+const dest = join(signals, "sources", id);
+const fresh = !existsSync(join(dest, "source.json"));
+mkdirSync(dest, { recursive: true });
+for (const entry of ["source", "rules", "actions"]) {
+  rmSync(join(dest, entry), { recursive: true, force: true });
+  cpSync(join(here, template, entry), join(dest, entry), { recursive: true });
+}
+rmSync(join(dest, "lib"), { recursive: true, force: true });
+cpSync(join(here, "lib"), join(dest, "lib"), { recursive: true });
+if (fresh || reset) {
+  const given = settingsFile ? readJson(settingsFile) : {};
+  const { source: sourceFields = {}, ...settingsFields } = given;
+  const source = { ...readJson(join(here, template, "source.json")), ...sourceFields };
+  if (owner) source.owner = owner;
+  if (name) source.name = name;
+  if (args.includes("--disabled")) source.enabled = false;
+  writeJson(join(dest, "source.json"), source);
+  const settings = { ...readJson(join(here, template, "settings.json")), ...settingsFields };
+  writeJson(join(dest, "settings.json"), settings);
+}
+console.log(`${fresh ? "installed" : "upgraded"} ${id} (${template}) at ${dest}${fresh || reset ? "" : " (config kept)"}`);
