@@ -156,3 +156,24 @@ process.exit(s.code);`);
   const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
   assert.equal(settings.worseFactor, 1.4);
 });
+
+test("ssh hardening: a host read as an option or a job name with a path is refused (exit 78); '--' goes before the host", async () => {
+  const root = scratch();
+  const seen = join(root, "argv.json");
+  const ssh = fakeCommand(root, "ssh", `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2)));`);
+  const bad = install("ssh-health", "remote", { ssh: [ssh], host: "-oProxyCommand=touch /tmp/x", command: "health" });
+  assert.equal((await poll(bad)).code, 78);
+  const ok = install("ssh-health", "remote", { ssh: [ssh, "-o", "BatchMode=yes"], host: "user@host", command: "health" });
+  assert.equal((await poll(ok)).code, 0);
+  assert.deepEqual(JSON.parse(readFileSync(seen, "utf8")), ["-o", "BatchMode=yes", "--", "user@host", "health"]);
+  for (const audit of [
+    { host: "-oProxyCommand=x", dir: "/data", jobs: { sync: 3 } },
+    { host: "user@host", dir: "/data", jobs: { "../../etc/passwd": 3 } },
+    { host: "user@host", dir: "/data", jobs: { "a/b": 3 } },
+    { host: "user@host", dir: "/data/../etc", jobs: { sync: 3 } },
+  ]) {
+    const dir = install("service-health", "svc", { healthTargets: [], statusChecks: [], audit: { name: "jobs", ssh: [ssh], ...audit } });
+    assert.equal((await poll(dir)).code, 78, JSON.stringify(audit));
+  }
+});

@@ -75,14 +75,17 @@ export class SignalsStore {
         decision.card === undefined ? null : JSON.stringify(decision.card), decision.note ?? null, decision.status, now, source, id);
   }
 
-  finish(source: string, id: string, status: "done" | "failed", note: string | null, now: number): void {
-    this.db.prepare("UPDATE signals_events SET status = ?, note = COALESCE(?, note), handled_at = ?, release_at = NULL WHERE source = ? AND event_id = ?")
-      .run(status, note, now, source, id);
+  /** Ends an event. With `from`, only while it is in one of those statuses; answers whether it changed. */
+  finish(source: string, id: string, status: "done" | "failed", note: string | null, now: number, from?: Status[]): boolean {
+    const guard = from ? ` AND status IN (${from.map(() => "?").join(", ")})` : "";
+    return this.db.prepare(`UPDATE signals_events SET status = ?, note = COALESCE(?, note), handled_at = ?, release_at = NULL WHERE source = ? AND event_id = ?${guard}`)
+      .run(status, note, now, source, id, ...(from ?? [])).changes > 0;
   }
 
-  /** Moves held or queued events to queued with a release time (a quiet-hours end, a batch window). */
-  requeue(source: string, id: string, status: "queued" | "held", releaseAt: number): void {
-    this.db.prepare("UPDATE signals_events SET status = ?, release_at = ? WHERE source = ? AND event_id = ?").run(status, releaseAt, source, id);
+  /** Moves a held or queued event (only while it is one of `from`) to queued or held with a release time (a quiet-hours end, a batch window). */
+  requeue(source: string, id: string, status: "queued" | "held", releaseAt: number, from: Status[] = ["queued", "held"]): boolean {
+    return this.db.prepare(`UPDATE signals_events SET status = ?, release_at = ? WHERE source = ? AND event_id = ? AND status IN (${from.map(() => "?").join(", ")})`)
+      .run(status, releaseAt, source, id, ...from).changes > 0;
   }
 
   get(source: string, id: string): EventRow | null {

@@ -11,7 +11,7 @@ export async function check(settings, { quick = false } = {}) {
   const timeoutMs = (quick ? 8 : settings.timeoutSeconds ?? 15) * 1000;
   const tries = quick ? 1 : Math.max(1, settings.tries ?? 3);
   const gapMs = (settings.gapSeconds ?? 5) * 1000;
-  if (settings.offlineProbe && (await httpStatus(settings.offlineProbe, { timeoutMs: 8000 })) === null) return { skip: "offline (the probe URL didn't answer)" };
+  if (settings.offlineProbe && (await httpStatus(settings.offlineProbe, { timeoutMs: quick ? 5000 : 8000 })) === null) return { skip: "offline (the probe URL didn't answer)" };
   const problems = await Promise.all(urls.map(async ({ url, status = 200 }) => {
     let got = null;
     for (let i = 0; i < tries; i++) {

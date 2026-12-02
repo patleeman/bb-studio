@@ -23,6 +23,8 @@ export const WAKE_BATCH_MS = 30_000;
 export const ACTION_TIMEOUT_MS = 30_000;
 export const ACTION_MAX_STDOUT = 64 * 1024;
 const DIGEST_MAX = 50;
+const CLEARED_NOTE = "Cleared before it went out";
+const flightKey = (source: string, id: string) => `${source}\u0000${id}`;
 const HEALTH_MS = 60_000;
 const PURGE_MS = 3_600_000;
 const WAKE_RETRY_MS = 60_000;
@@ -134,6 +136,11 @@ export class SignalsService {
   private disposed = false;
   private startedAt = 0;
   private readonly delivering = new Set<string>();
+  /**
+   * Events being delivered (a wake in flight, a card being published), by source and id. Their rows keep
+   * their status meanwhile; a `resolves` that reaches one only flags it here, and the delivery finishes it.
+   */
+  private readonly inFlight = new Map<string, { cleared: boolean }>();
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
@@ -331,9 +338,11 @@ export class SignalsService {
 
   /** A `resolves` id: its card is resolved; a card or wake still waiting is not sent. Only the same source's events. */
   private clearEarlier(entry: SourceEntry, id: string, botId: string | null): void {
+    const claim = this.inFlight.get(flightKey(entry.id, id));
+    if (claim) { claim.cleared = true; return; }
     const row = this.store.get(entry.id, id);
     if (!row) return;
-    if (row.status === "held" || row.status === "queued") { this.store.finish(entry.id, id, "done", "Cleared before it went out", this.now()); return; }
+    if (row.status === "held" || row.status === "queued") { this.store.finish(entry.id, id, "done", CLEARED_NOTE, this.now(), ["held", "queued"]); return; }
     if (row.result !== "card") return;
     try { this.deps.feed.resolve(cardKey(entry.id, id), true, "Cleared", row.bot_id ?? botId); } catch { /* the item is gone */ }
   }
@@ -355,16 +364,19 @@ export class SignalsService {
   /** Releases what is due: held events whose quiet hours ended, then each owner's due wake batch. */
   async releaseDue(): Promise<void> {
     const now = this.now();
-    for (const row of this.store.waiting()) {
-      if (row.status !== "held" || (row.release_at ?? 0) > now) continue;
+    for (const listed of this.store.waiting()) {
+      if (listed.status !== "held" || (listed.release_at ?? 0) > now) continue;
+      // Read again: an earlier card's publish was awaited, and a `resolves` may have cleared this one meanwhile.
+      const row = this.store.get(listed.source, listed.event_id);
+      if (!row || row.status !== "held" || this.inFlight.has(flightKey(row.source, row.event_id))) continue;
       const entry = this.entries.get(row.source);
-      if (!entry?.config) { this.store.finish(row.source, row.event_id, "failed", "Source removed", now); continue; }
+      if (!entry?.config) { this.store.finish(row.source, row.event_id, "failed", "Source removed", now, ["held"]); continue; }
       // Still quiet (a clock change moved the end): wait for the new end.
       const stillQuiet = row.priority === "urgent" ? null : quietUntil(entry.config.quietHours, now);
-      if (stillQuiet) { this.store.requeue(row.source, row.event_id, "held", stillQuiet); continue; }
+      if (stillQuiet) { this.store.requeue(row.source, row.event_id, "held", stillQuiet, ["held"]); continue; }
       const event = rowEvent(row);
       if (row.result === "card") { await this.publishCard(entry, event, JSON.parse(row.card ?? "null") as CardTemplate, row.priority ?? "normal", row.bot_id); continue; }
-      this.store.requeue(row.source, row.event_id, "queued", now);
+      this.store.requeue(row.source, row.event_id, "queued", now, ["held"]);
     }
     // An owner with anything due gets all its queued events in one wake: an urgent one takes the batch waiting in its window along.
     const queued = this.store.waiting().filter((row) => row.status === "queued" && row.owner && !this.delivering.has(row.owner));
@@ -379,28 +391,54 @@ export class SignalsService {
   private async deliverWake(owner: string, rows: EventRow[]): Promise<void> {
     if (this.delivering.has(owner)) return;
     this.delivering.add(owner);
+    // Claimed while in flight: a `resolves` flags them; the rows stay queued until this ends them.
+    const claims = new Map<string, { cleared: boolean }>();
+    for (const row of rows) {
+      const key = flightKey(row.source, row.event_id);
+      if (this.inFlight.has(key)) continue;
+      const claim = { cleared: false };
+      claims.set(key, claim);
+      this.inFlight.set(key, claim);
+    }
+    const cleared = (row: EventRow) => claims.get(flightKey(row.source, row.event_id))?.cleared === true;
     // In arrival order, one message per chunk; a chunk delivered stays delivered if a later one fails.
-    let left = [...rows].sort((a, b) => a.received_at - b.received_at);
+    let left = rows.filter((row) => claims.has(flightKey(row.source, row.event_id))).sort((a, b) => a.received_at - b.received_at);
     try {
       const names = new Map([...this.entries.values()].map((entry) => [entry.id, entry.config?.name ?? entry.id]));
-      for (const chunk of wakeChunks(left)) {
+      while (left.length) {
+        // Cleared while an earlier chunk was in flight: not sent.
+        for (const row of left) if (cleared(row)) this.endCleared(row);
+        left = left.filter((row) => !cleared(row));
+        const chunk = wakeChunks(left)[0];
+        if (!chunk?.length) break;
         await this.deps.wake(owner, wakeMessage(chunk.map(rowEvent), names));
-        for (const row of chunk) { this.store.finish(row.source, row.event_id, "done", null, this.now()); this.attempts.delete(`${row.source}\u0000${row.event_id}`); }
+        for (const row of chunk) {
+          this.store.finish(row.source, row.event_id, "done", cleared(row) ? "Sent, then cleared" : null, this.now(), ["queued"]);
+          this.attempts.delete(flightKey(row.source, row.event_id));
+        }
         left = left.slice(chunk.length);
       }
     } catch (error) {
       const note = `Couldn't wake ${owner}: ${(error as Error)?.message ?? error}`.slice(0, 300);
       this.deps.warn(`signals: ${note}`);
       for (const row of left) {
-        const key = `${row.source}\u0000${row.event_id}`;
+        const key = flightKey(row.source, row.event_id);
+        // Cleared while the failed wake was in flight: never retried.
+        if (cleared(row)) { this.attempts.delete(key); this.endCleared(row); continue; }
         const tries = (this.attempts.get(key) ?? 0) + 1;
         this.attempts.set(key, tries);
-        if (tries >= WAKE_ATTEMPTS) { this.attempts.delete(key); this.store.finish(row.source, row.event_id, "failed", note, this.now()); } else this.store.requeue(row.source, row.event_id, "queued", this.now() + WAKE_RETRY_MS);
+        if (tries >= WAKE_ATTEMPTS) { this.attempts.delete(key); this.store.finish(row.source, row.event_id, "failed", note, this.now(), ["queued"]); } else this.store.requeue(row.source, row.event_id, "queued", this.now() + WAKE_RETRY_MS, ["queued"]);
       }
     } finally {
+      for (const [key, claim] of claims) if (this.inFlight.get(key) === claim) this.inFlight.delete(key);
       this.delivering.delete(owner);
       this.scheduleWaiting();
     }
+  }
+
+  /** A queued wake a `resolves` cleared before it was sent. */
+  private endCleared(row: EventRow): void {
+    this.store.finish(row.source, row.event_id, "done", CLEARED_NOTE, this.now(), ["queued"]);
   }
 
   // The digest ------------------------------------------------------------------
@@ -436,13 +474,26 @@ export class SignalsService {
 
   private async publishCard(entry: SourceEntry, event: SignalEvent, card: CardTemplate, priority: string, botId: string | null): Promise<void> {
     const { action: _action, ...fields } = card;
-    const spec = { ...fields, key: cardKey(entry.id, event.id), priority: priority === "urgent" ? "high" : "normal", reason: fields.reason ?? `From ${entry.config?.name ?? entry.id}` };
+    const key = cardKey(entry.id, event.id);
+    const spec = { ...fields, key, priority: priority === "urgent" ? "high" : "normal", reason: fields.reason ?? `From ${entry.config?.name ?? entry.id}` };
+    // Claimed while publishing: a `resolves` that comes meanwhile is carried out once the card is out.
+    const flight = flightKey(entry.id, event.id);
+    const claim = { cleared: false };
+    this.inFlight.set(flight, claim);
     try {
       const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id));
       const note = result.status === "capped" ? `The feed has ${FEED_PUBLISHER_CAP} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
-      this.store.finish(entry.id, event.id, note ? "failed" : "done", note, this.now());
+      if (claim.cleared) {
+        if (!note) try { this.deps.feed.resolve(key, true, "Cleared", botId); } catch { /* the item is gone */ }
+        this.store.finish(entry.id, event.id, "done", note ? CLEARED_NOTE : "Published, then cleared", this.now());
+      } else {
+        this.store.finish(entry.id, event.id, note ? "failed" : "done", note, this.now());
+      }
     } catch (error) {
-      this.store.finish(entry.id, event.id, "failed", `Card: ${(error as Error)?.message ?? error}`.slice(0, 300), this.now());
+      if (claim.cleared) this.store.finish(entry.id, event.id, "done", CLEARED_NOTE, this.now());
+      else this.store.finish(entry.id, event.id, "failed", `Card: ${(error as Error)?.message ?? error}`.slice(0, 300), this.now());
+    } finally {
+      if (this.inFlight.get(flight) === claim) this.inFlight.delete(flight);
     }
   }
 

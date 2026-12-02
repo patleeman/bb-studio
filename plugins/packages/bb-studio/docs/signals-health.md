@@ -13,8 +13,11 @@ cursor, and prints:
 
 A problem's key is the check's own key (a URL, an automation id) or its text with the numbers
 masked, so "spent $5.04" and "spent $5.30" are one problem. While a problem lasts, nothing more is
-printed. The cursor is saved only after the events are handled, so a crash repeats the events
-and dedupe drops them. `health.checked` ("All clear", or "2 open: …") puts each run in the
+printed. The cursor is saved only after the events are handled. If Studio stops between handling
+the events and saving the cursor, the next run starts from the older cursor: a `worse` or
+`recovered` event comes again with the same id (it is built from the outage's start), and dedupe
+drops it; a `down` event comes again with a new id (built from the time of the run), so that
+outage is reported once more. `health.checked` ("All clear", or "2 open: …") puts each run in the
 Signals log, and the templates set `silentAfter` to three intervals plus ten minutes, so a
 source that stops running raises Signals' "silent" alert.
 
@@ -39,7 +42,8 @@ result's `resolves` (docs/signals.md); a card or wake still held by quiet hours 
 the wake batch is not sent.
 
 The alert card's primary is **Recheck** (`actions/recheck`): it runs the check again, quickly
-(one try, shorter timeouts, under the 30 s action limit). The card resolves only when the
+(one try, shorter timeouts, the parts at once; at most about 23 s, under the 30 s action limit).
+Commands stay in the script's process group, so a killed Recheck takes them with it. The card resolves only when the
 problem is gone; otherwise it stays open with "Still failing: …".
 
 ## The checks
@@ -77,7 +81,9 @@ When `offlineProbe` doesn't answer either, the run is skipped.
 ### `ssh-health`
 
 `ssh <host> <command>`; exit 0 is healthy, otherwise each output line (stdout and stderr) is a
-problem. Past `timeoutSeconds` (100) it is one "did not answer" problem. When `busyCheck` is set
+problem. Past `timeoutSeconds` (100) it is one "did not answer" problem. `host` must be a plain
+destination not starting with `-`, and `--` goes before it (for `audit.host` too; audit job
+names are plain names without `/` or `..`). When `busyCheck` is set
 and `ssh <host> <busyCheck>` exits 0, the run is skipped. `worseFactor` (1.4) re-raises a
 problem whose number grew.
 

@@ -34,6 +34,12 @@ export function loadSettings(defaults = {}) {
   }
 }
 
+/** An ssh destination that can't be read as an option. */
+export function sshHost(host, what = "host") {
+  if (typeof host !== "string" || !/^[A-Za-z0-9_.@:-]+$/.test(host) || host.startsWith("-")) throw new ConfigError(`${what}: a plain ssh destination (user@host), not starting with "-"`);
+  return host;
+}
+
 /** The values of `keys` from a KEY=VALUE env file (export, quotes and comments allowed). Never log them. */
 export function readEnvFile(path, keys) {
   let text;
@@ -50,18 +56,21 @@ export function readEnvFile(path, keys) {
   return out;
 }
 
-/** Runs a command without a shell: {code, out, err, timedOut}. Its own process group, killed whole on timeout. */
+/**
+ * Runs a command without a shell: {code, out, err, timedOut}. It stays in the script's process group, so
+ * when Signals kills the script (a timeout), the command goes with it.
+ */
 export function run(cmd, args, { timeoutMs = 30_000, env, cwd } = {}) {
   return new Promise((done) => {
     let out = "", err = "", timedOut = false;
     let child;
     try {
-      child = spawn(cmd, args, { env: env ?? process.env, cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      child = spawn(cmd, args, { env: env ?? process.env, cwd, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       done({ code: null, out, err: error.message, timedOut });
       return;
     }
-    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
     child.stdout.on("data", (c) => { out = (out + c).slice(-256_000); });
     child.stderr.on("data", (c) => { err = (err + c).slice(-64_000); });
     child.on("error", (error) => { clearTimeout(timer); done({ code: null, out, err: error.message, timedOut }); });
