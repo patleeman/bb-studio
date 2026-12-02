@@ -933,7 +933,6 @@ export function ThreadPromptContextBanner({
 }: ThreadPromptContextBannerProps) {
   const isReadOnly =
     archivedSection !== null || environmentGoneSection !== null;
-  const forkRowHidden = useForkThreadContextRowHidden(input.threadId);
   if (isReadOnly) {
     const environmentGoneCopy = environmentGoneSection
       ? ENVIRONMENT_GONE_STATUS_COPY[environmentGoneSection.status]
@@ -966,7 +965,6 @@ export function ThreadPromptContextBanner({
       />
     );
   }
-  if (forkRowHidden) return null;
   return (
     <WritableContextBanner
       input={input}
