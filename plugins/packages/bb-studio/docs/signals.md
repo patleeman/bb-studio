@@ -251,3 +251,15 @@ the card goes away when the source recovers.
 events from its `events.jsonl` after the cursor, a rules script that maps
 `kind` to a result, and an action script that echoes. Copy it to
 `sources/example/` to try Signals without any account.
+
+## Where it shows
+
+- The Signals page: `studio/signals`, opened from the **Signals** button in
+  Home's header (Signals is what fills Home, so it sits there rather than in
+  the Library or as its own sidebar row).
+- Feed items carry the publisher **Signals** (the in-process publisher id
+  `studio-signals`; installed plugins can't publish or resolve as it). Card
+  keys are `signals:<source>:<event id>`, the digest's
+  `signals:digest:<YYYY-MM-DD>`, alerts `signals:alert:<source>:<kind>`.
+- Signals holds at most 5 open feed items at once (the feed's per-publisher
+  cap); past it, a card is logged as failed with "The feed is full".
