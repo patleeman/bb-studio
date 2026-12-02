@@ -102,9 +102,9 @@ export class SignalsStore {
     return (this.db.prepare("SELECT * FROM signals_events WHERE source = ? AND event_id = ?").get(source, id) as EventRow | undefined) ?? null;
   }
 
-  /** A source's card events that may still be on Home: held, or published (done) within the retention, newest first. */
-  cards(source: string, limit = 200): EventRow[] {
-    return this.db.prepare("SELECT * FROM signals_events WHERE source = ? AND result = 'card' AND status IN ('held', 'done') ORDER BY received_at DESC, rowid DESC LIMIT ?").all(source, limit) as EventRow[];
+  /** A source's cards held for quiet hours (the open ones are the feed's to list), newest first. */
+  heldCards(source: string): EventRow[] {
+    return this.db.prepare("SELECT * FROM signals_events WHERE source = ? AND result = 'card' AND status = 'held' ORDER BY received_at DESC, rowid DESC").all(source) as EventRow[];
   }
 
   /** Events not ruled yet (Studio stopped mid-batch). */

@@ -14,7 +14,8 @@
 // Credentials: the Fastmail username and an app password with CalDAV access, from
 // settings.credentialsCommand or settings.credentialsFile (never printed). Exit 78 when they're missing or rejected.
 import { openCalendar, watchedCalendars } from "./lib/account.mjs";
-import { calendarCards, calendarSyncEvent, cardChanges, checkCalendarCards, classify, hrefKey, pruneIndex, soonEvents } from "./lib/calendar.mjs";
+import { calendarCards, calendarSyncEvent, cardChanges, checkCalendarCards, classify, findMoved, hrefKey, pruneIndex, soonEvents } from "./lib/calendar.mjs";
+import { parseEvents } from "./lib/ical.mjs";
 import { emit, fatalConfig, log, readCards, stateFile } from "./lib/util.mjs";
 
 const { settings, dav, me, error } = openCalendar();
@@ -66,7 +67,10 @@ async function run() {
       next.cals[cal.href] = cal.syncToken ?? (await dav.sync(cal.href, "")).token;
       const mine = cards.filter((c) => (c.calendarHref ?? c.href.replace(/[^/]*$/, "")) === cal.href);
       log(`${cal.name}: the saved sync token expired; starting from now (changes in between are skipped; ${mine.length} open card(s) checked)`);
-      for (const change of await checkCalendarCards({ dav, cards: mine, prevIndex, ctx })) synced.push(calendarSyncEvent(change, cal, ctx));
+      const found = new Map();
+      for (const change of await checkCalendarCards({ dav, cards: mine, prevIndex, ctx, calendars, calOf: found })) {
+        synced.push(calendarSyncEvent(change, (change.obj && found.get(hrefKey(change.obj.href))) ?? cal, ctx));
+      }
       continue;
     }
     if (changes.refused.length) log(`${cal.name}: skipped ${changes.refused.length} href(s) off the CalDAV origin`);
@@ -79,10 +83,16 @@ async function run() {
     next.cals[cal.href] = changes.token;
   }
   indexFile.write(pruneIndex(index, now));
-  // Open cards whose object changed or went this run.
+  // Open cards whose object changed or went this run. A gone one may have moved to another
+  // calendar (a delete there, a create here): it is looked for by UID before it counts as cancelled.
+  await findMoved({ dav, cards, objects: looked, removed: gone, calendars, calOf });
   for (const change of cardChanges({ cards, objects: looked, removed: gone, prevIndex, ctx })) {
-    synced.push(calendarSyncEvent(change, calOf.get(hrefKey(change.card.href)), ctx));
+    synced.push(calendarSyncEvent(change, calOf.get(hrefKey(change.obj?.href ?? change.card.href)), ctx));
   }
+  // The same for Home: a removal whose UID turns up again in this run moved; it isn't a cancel.
+  const seen = new Set(events.filter((e) => e.kind !== "cal.cancelled").map((e) => e.data.uid));
+  for (const obj of looked.values()) for (const e of parseEvents(obj.data)) seen.add(e.uid);
+  for (let i = events.length - 1; i >= 0; i--) if (events[i].kind === "cal.cancelled" && events[i].data.removed && seen.has(events[i].data.uid)) events.splice(i, 1);
 
   events.push(...synced);
 

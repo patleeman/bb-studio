@@ -186,11 +186,11 @@ with a 10 s timeout.
 | `priority` | `urgent` \| `normal` (default) \| `low`. `low` turns a `wake` or `card` into `digest`. |
 | `owner` | `wake` only: `run_…` or `thr_…`; default: the config's `owner`. |
 | `text` | `digest` only: the digest line (≤ 300); default: the summary. |
-| `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run. Or, instead of `primary`, `secondary`, `doneLabel` and `action`, the feed's `actions` list and `finish` (see "Script actions" below). Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
+| `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run, and `ref`, an optional object (≤ 2 KB) the source uses to find the card's subject again: ids and times, never a body or addresses. `ref` is kept with the card, listed in `cards.json`, and never shown. Or, instead of `primary`, `secondary`, `doneLabel` and `action`, the feed's `actions` list and `finish` (see "Script actions" below). Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
 | `question`, `options`, `fallback` | `ask` only: Jev (Studio Decisions) chooses one of `options` (keys from `drop`, `digest`, `wake`, and `card` when a `card` is given too) seeing only the event's `kind`, `from`, `summary` and `at`. With no answer within 20 s, or confidence under 0.6, `fallback` applies (default: the default result). |
 | `note` | Shown in the recent-events log (≤ 200). |
 | `resolves` | Any result: ids (≤ 20) of earlier events from the same source that this one clears. Their cards are resolved ("Cleared"); a card or wake of theirs still held or batched is not sent. For "one alert per outage": the recovery event resolves the outage's event. |
-| `updates` | Any result: changes (≤ 20) to the cards of earlier events from the same source, for something that changed outside Studio (the mail was archived in the mail app, the meeting moved). Each is `{"id": "<earlier event id>", …}` with one of: `"close": "<outcome>"` and an optional `"note"` (≤ 200; closes the card as that outcome, such as `archived`, with the note, and adds a Handled row "Archived <note>: <card title>"); `"read": true` (marks the card read; it stays open); `"card": {…}` (a whole card template, as for `card`: the card is published again under its key, in place, and its buttons act on the new template); `read` and `card` may go together. See "Updating cards" below. |
+| `updates` | Any result: changes (≤ 20) to the cards of earlier events from the same source, for something that changed outside Studio (the mail was archived in the mail app, the meeting moved). Each is `{"id": "<earlier event id>", …}` with one of: `"close": "<outcome>"` and an optional `"note"` (≤ 200; closes the card as that outcome, such as `archived`, with the note, and adds a Handled row "Archived <note>: <card title>"); `"snooze": <ms>` (snoozes the card until then; a held card waits until then instead); `"read": true` (marks the card read; it stays open); `"card": {…}` (a whole card template, as for `card`: the card is published again under its key, in place, and its buttons act on the new template); `read` and `card` may go together. See "Updating cards" below. |
 
 **The default** (no rules script, no result for the event, the script failed,
 timed out or printed bad JSON): `wake` the config's `owner` with normal
@@ -206,16 +206,19 @@ of its events are cards worth checking:
 ```json
 {"v": 1, "at": 1796200000000, "cards": [
   {"id": "M4", "kind": "mail.new", "key": "signals:example:M4", "state": "open", "unread": true, "working": false,
-   "at": 1796200000000, "title": "Ines Varga: Renewal questions", "payload": {}, "data": {"threadId": "T77"}}]}
+   "at": 1796200000000, "ref": {"emailId": "M4", "threadId": "T77", "subject": "Renewal questions"}}]}
 ```
 
-- `id`, `kind`, `at`, `data`: the event that made the card, as the source
-  printed it. `title`, `payload`: the card as it shows now (after any update).
+- `id`, `kind`, `at`: the event that made the card. `ref`: the card's `ref`
+  as the rules set it (after any update), or `null`. Nothing else of the
+  card or the event is listed: no title, payload, body or event data.
 - `state`: `open`, `snoozed`, or `held` (waiting for quiet hours to end).
   `unread`: the user hasn't opened it. `working`: an action is running on it.
+- Every open or snoozed card of the source is listed, however old (up to
+  2000), and every held one.
 - Signals writes it (0600, atomically) before each run, after each batch and
-  once a minute, only when it changed; cards the user closed or that expired
-  leave it within a minute. Scripts only read it.
+  once a minute, when it changed or the file is gone; cards the user closed
+  or that expired leave it within a minute. Scripts only read it.
 
 What `updates` touches, and what it leaves alone:
 
@@ -225,7 +228,8 @@ What `updates` touches, and what it leaves alone:
   cards are left as they are.
 - A card held for quiet hours: a close ends it before it goes out (logged as
   "<Outcome> <note> before it went out"); a new template replaces the held one.
-- A card being published at that moment: a close clears it once it is out.
+- A card being published at that moment: a close is carried out once it is
+  out, with its outcome, note and Handled row.
 - Publishing again replaces the user's unsent edits on the card and marks it
   unread, as any update with new facts does.
 

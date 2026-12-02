@@ -8,7 +8,7 @@ export interface MockFastmail {
   password: string;
   puts: { path: string; data: string }[];
   stats: Record<string, number>;
-  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number; failSubmissions: number; delayMs: number; delayMethod: string | null; noContacts: boolean; textFilterOnly: boolean; changesFloor: number };
+  hooks: { session: Record<string, unknown>; syncHrefs: string[]; conflictPuts: number; failSubmissions: number; delayMs: number; delayMethod: string | null; noContacts: boolean; textFilterOnly: boolean; changesFloor: number; snooze: boolean };
   sent: { id: string; emailId: string; from: string; to: string[]; cc: string[]; subject: string; body: string; messageId: string[]; inReplyTo: string[] | null; references: string[] | null; attachments: string[] }[];
   writes: Record<string, unknown>[];
   email(id: string): Record<string, unknown> | null;

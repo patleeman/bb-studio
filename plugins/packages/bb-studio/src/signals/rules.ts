@@ -12,6 +12,7 @@ export const RULES_MAX_STDOUT = 1024 * 1024;
 export const ASK_TIMEOUT_MS = 20_000;
 export const ASK_MIN_CONFIDENCE = 0.6;
 export const ASK_CONCURRENCY = 4;
+export const CARD_REF_MAX = 2048;
 
 const action = z.object({
   id: z.string().min(1).max(60),
@@ -36,6 +37,11 @@ export const cardSchema = z.object({
   link: z.object({ label: z.string().min(1).max(60), href: z.string().max(2000) }).optional(),
   expiresAt: z.number().int().min(0).optional(),
   action: z.string().min(1).max(80).optional(),
+  /**
+   * What the source needs to find the card's subject again (ids, the times it shows): kept with the
+   * card, listed in cards.json, never published. At most 2 KB of JSON.
+   */
+  ref: z.record(z.string(), z.unknown()).refine((ref) => JSON.stringify(ref).length <= CARD_REF_MAX, { message: "ref is over 2 KB" }).optional(),
 }).refine((card) => (card.actions ? !card.primary && !card.secondary && !card.doneLabel && !card.action : !!card.primary), {
   message: "Give either actions (scripts in actions/ go in it) or primary, with action for its script.",
 });
@@ -43,17 +49,20 @@ export type CardTemplate = z.infer<typeof cardSchema>;
 
 /**
  * A change to a card an earlier event of the same source published: close it
- * with an outcome (`note` says where, such as "in Fastmail"), mark it read, or
- * replace it (`card`: the whole template, published again under its key).
+ * with an outcome (`note` says where, such as "in Fastmail"), snooze it until a
+ * time, mark it read, or replace it (`card`: the whole template, published
+ * again under its key).
  */
 const updateSchema = z.object({
   id: z.string().min(1).max(200),
   close: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).optional(),
   note: z.string().trim().min(1).max(200).optional(),
+  snooze: z.number().int().min(0).optional(),
   read: z.literal(true).optional(),
   card: cardSchema.optional(),
-}).refine((update) => (update.close ? !update.read && !update.card : !!(update.read || update.card)) && (!update.note || !!update.close), {
-  message: "Give close (with an optional note), or read and/or card.",
+}).refine((update) => (update.close ? !update.read && !update.card && update.snooze === undefined
+  : update.snooze !== undefined ? !update.read && !update.card : !!(update.read || update.card)) && (!update.note || !!update.close), {
+  message: "Give close (with an optional note), snooze, or read and/or card.",
 });
 export type CardUpdate = z.infer<typeof updateSchema>;
 

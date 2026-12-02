@@ -84,11 +84,14 @@ export function stateFile(name, dir = sourceDir()) {
 export function readCards(dir = sourceDir()) {
   try {
     const file = JSON.parse(readFileSync(join(dir, "cards.json"), "utf8"));
-    return Array.isArray(file?.cards) ? file.cards.filter((c) => c && typeof c.id === "string" && c.data && typeof c.data === "object") : [];
+    return Array.isArray(file?.cards) ? file.cards.filter((c) => c && typeof c.id === "string" && c.ref && typeof c.ref === "object") : [];
   } catch {
     return [];
   }
 }
+
+/** A short hash of a card's place, so cards.json can tell a new place without holding it. */
+export const placeHash = (place) => shortHash(String(place ?? ""));
 
 /** One line on stdout (an event, a cursor or a status). */
 export const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");

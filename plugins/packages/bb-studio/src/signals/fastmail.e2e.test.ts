@@ -63,6 +63,8 @@ async function wire(root: string) {
       filters: (parts) => feed.filtersFromStudio(PLUGIN, parts),
       resolve: (key, ok, note, botId, keepOpen, outcome) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false, outcome); },
       read: (key, botId) => { const item = feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key); if (item) feed.read(item.id, false); },
+      snooze: (key, botId, until) => { const item = feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key); if (item) feed.snooze(item.id, until); },
+      openItems: (prefix, botId, limit) => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.botId === (botId ?? "bot_main") && i.key.startsWith(prefix)).slice(0, limit),
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
     // Jev, staged: a confident "FYI only".
@@ -226,6 +228,7 @@ describe("Fastmail templates through Signals", () => {
     editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
     editJson(join(root, "sources", "fastmail-calendar", "source.json"), (s) => { s.enabled = false; });
     fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
+    fake.hooks.snooze = true; // the session offers Fastmail's snooze extension
 
     const { signals, feedStore } = await wire(root);
     await until(() => fake.clientCount() > 0 && existsSync(join(mailDir, "state", "correspondents.json")), 10_000, "mail connected");
@@ -240,6 +243,12 @@ describe("Fastmail templates through Signals", () => {
     await until(() => ["E1", "E2", "E3", "E4"].every((id) => cardOf(id)), 10_000, "four email cards");
     // Signals lists them for the source in cards.json.
     await until(() => (JSON.parse(readFileSync(join(mailDir, "cards.json"), "utf8")) as { cards: unknown[] }).cards.length === 4, 5000, "cards.json");
+    // Only ids, state and the card's ref (ids and the subject): no body, no addresses.
+    for (const c of (JSON.parse(readFileSync(join(mailDir, "cards.json"), "utf8")) as { cards: Record<string, Record<string, unknown>>[] }).cards) {
+      expect(Object.keys(c).sort()).toEqual(["at", "id", "key", "kind", "ref", "state", "unread", "working"]);
+      expect(Object.keys(c.ref!).sort()).toEqual(["emailId", "mailboxIds", "subject", "threadId"]);
+    }
+    expect(readFileSync(join(mailDir, "cards.json"), "utf8")).not.toMatch(/friend@example|Hi there/);
     expect(item("E1")).toMatchObject({ state: "new", unread: true });
 
     // Read in Fastmail: the card is read and stays open.
@@ -264,11 +273,22 @@ describe("Fastmail templates through Signals", () => {
     await until(() => item("E4")?.state === "done", 8000, "E4 replied");
     expect(item("E4")).toMatchObject({ closedAs: "replied", outcome: { ok: true, note: "in Fastmail" } });
     expect(handled()).toContain("Replied in Fastmail: Friend: Plans");
+    // Filed in another folder: closed as filed, with the folder's name. Snoozed: the card sleeps until the mail wakes.
+    const wake = Math.floor(Date.now() / 1000) * 1000 + 4 * 3_600_000;
+    friend("E6", "Receipt");
+    fake.addEmail({ id: "E7", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Later", snoozed: { until: new Date(wake).toISOString() } });
+    await until(() => !!cardOf("E6") && !!cardOf("E7"), 10_000, "E6 and E7 cards");
+    await until(() => (JSON.parse(readFileSync(join(mailDir, "cards.json"), "utf8")) as { cards: { id: string }[] }).cards.some((c) => c.id === "mail:E7"), 5000, "E7 listed");
+    fake.updateEmail("E6", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-receipts": true });
+    fake.updateEmail("E7", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-snoozed": true });
+    await until(() => item("E6")?.state === "done" && item("E7")?.state === "snoozed", 8000, "E6 filed, E7 snoozed");
+    expect(item("E6")).toMatchObject({ closedAs: "filed", outcome: { ok: true, note: "in Receipts in Fastmail" } });
+    expect(item("E7")).toMatchObject({ snoozeUntil: wake });
     // The read card was left alone by all of it.
     expect(item("E1")).toMatchObject({ state: "new", unread: false });
     // Each change is one logged event, dropped by the rules with its update.
     expect(signals.store.recent(50, "fastmail-mail").filter((row) => row.kind === "mail.sync").map((row) => [row.result, row.note]).sort())
-      .toEqual([["drop", "archived in Fastmail"], ["drop", "deleted in Fastmail"], ["drop", "read in Fastmail"], ["drop", "replied in Fastmail"]]);
+      .toEqual([["drop", "archived in Fastmail"], ["drop", "deleted in Fastmail"], ["drop", "filed in Receipts in Fastmail"], ["drop", "read in Fastmail"], ["drop", "replied in Fastmail"], ["drop", "snoozed in Fastmail"]]);
 
     // The server forgets the saved Email state: the next change can't be calculated, so the source
     // starts from now and checks every open card against Fastmail. E5 was destroyed meanwhile.
@@ -279,7 +299,7 @@ describe("Fastmail templates through Signals", () => {
     fake.destroyEmail("E5");
     await until(() => item("E5")?.state === "done", 8000, "E5 deleted by the resync");
     expect(item("E5")).toMatchObject({ closedAs: "deleted" });
-    expect(readFileSync(join(root, "logs", "fastmail-mail.log"), "utf8")).toMatch(/starting from now .*2 open card\(s\) checked/);
+    expect(readFileSync(join(root, "logs", "fastmail-mail.log"), "utf8")).toMatch(/starting from now .*3 open card\(s\) checked/);
     expect(item("E1")).toMatchObject({ state: "new", unread: false });
   }, 60_000);
 
@@ -307,6 +327,13 @@ describe("Fastmail templates through Signals", () => {
     const soon = open("event")[0]!;
     const invite = open("invite")[0]!;
     expect(soon.anchor).toMatchObject({ at: now + 8 * MIN });
+    // cards.json holds the events' ids, times, title and a hash of the place: no attendees, organizer or link.
+    await until(() => (JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as { cards: unknown[] }).cards.length === 2, 5000, "cards.json");
+    const listed = readFileSync(join(calDir, "cards.json"), "utf8");
+    expect(listed).not.toMatch(/org@example\.test|Org Person|meet\.google/);
+    for (const c of (JSON.parse(listed) as { cards: { ref: Record<string, unknown> }[] }).cards) {
+      expect(Object.keys(c.ref).filter((k) => !["uid", "href", "calendarHref", "recurrenceId", "start", "end", "title", "place"].includes(k))).toEqual([]);
+    }
 
     // The standup moves 3 minutes earlier: its soon card shows the new time, anchor and expiry; no second card.
     fake.setEvent("personal", "standup.ics", standup(now + 5 * MIN, now + 20 * MIN, { sequence: 1 }));
@@ -339,7 +366,13 @@ describe("Fastmail templates through Signals", () => {
     fake.setEvent("personal", "sync.ics", ics({ uid: "sync", summary: "Sync", start: now + 7 * MIN, end: now + 30 * MIN, created: now, description: link }));
     await until(() => open("event").length === 1, 8000, "sync card");
     const sync = open("event")[0]!;
+    // Moved to another calendar (a delete here, the same UID there): the card stays, and follows it.
     fake.deleteEvent("personal", "sync.ics");
+    fake.setEvent("work", "sync-moved.ics", ics({ uid: "sync", summary: "Sync", start: now + 7 * MIN, end: now + 30 * MIN, created: now, description: link }));
+    await until(() => (JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as { cards: { ref: { href: string } }[] }).cards.some((c) => c.ref.href.endsWith("/work/sync-moved.ics")), 8000, "card follows the move");
+    expect(feedStore.get(sync.id)).toMatchObject({ state: "new" });
+    expect(sent.some((m) => m.threadId === "thr_run_home" && /cancelled/i.test(m.text) && /Sync/.test(m.text))).toBe(false);
+    fake.deleteEvent("work", "sync-moved.ics");
     await until(() => feedStore.get(sync.id)?.state === "done", 8000, "sync cancelled");
     expect(feedStore.get(sync.id)).toMatchObject({ closedAs: "cancelled", outcome: { note: "in Fastmail" } });
     expect(feedStore.handledSince("bot_main", 0).map((r) => r.text)).toContain("Cancelled in Fastmail: Sync in 7 min");

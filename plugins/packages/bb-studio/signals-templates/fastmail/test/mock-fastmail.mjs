@@ -51,6 +51,7 @@ const KEYWORD = /^[!-~]{1,255}$/;
 const CREATE_PROPS = new Set(["mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "sender", "subject", "sentAt", "messageId", "inReplyTo", "references", "receivedAt", "bodyValues", "textBody", "htmlBody", "attachments", "bodyStructure", "headers"]);
 const SUBMISSION_CAP = "urn:ietf:params:jmap:submission";
 const CONTACTS_CAP = "urn:ietf:params:jmap:contacts";
+const SNOOZE_CAP = "urn:ietf:params:jmap:mail:snooze";
 // ContactCard (RFC 9610) as far as the lookup uses it: the filter conditions below, OR and AND, and
 // /get of these JSContact properties.
 const CARD_FILTERS = new Set(["name", "email", "text"]);
@@ -69,6 +70,9 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
     { id: "mb-junk", role: "junk", name: "Junk" },
     { id: "mb-archive", role: "archive", name: "Archive" },
     { id: "mb-trash", role: "trash", name: "Trash" },
+    // Fastmail's Snoozed mailbox has no IANA role; a folder of the user's own.
+    { id: "mb-snoozed", role: null, name: "Snoozed" },
+    { id: "mb-receipts", role: null, name: "Receipts" },
   ];
   const identities = [{ id: "I1", name: "Test User", email: user, mayDelete: false }];
   // What the server sent, and every write it took, for the tests to check.
@@ -91,7 +95,8 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
   // (noContacts); a ContactCard/query that takes only the free-text filter (textFilterOnly).
   // Sync hooks: Email/changes from a state below changesFloor is cannotCalculateChanges (the server
   // forgot it); a calendar's sync token below its minToken is invalid (expireSync).
-  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null, noContacts: false, textFilterOnly: false, changesFloor: 50 };
+  // snooze: the session offers the JMAP snooze extension, and Email/get gives `snoozed` with it.
+  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null, noContacts: false, textFilterOnly: false, changesFloor: 50, snooze: false };
   const contacts = [];
   const contactsFor = (who) => who.write && !hooks.noContacts;
   let etagN = 1;
@@ -200,7 +205,8 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
         if (!Array.isArray(args.ids)) return ["error", { type: "requestTooLarge" }];
         if (args.ids.length > maxObjectsInGet) return ["error", { type: "requestTooLarge" }];
         const props = args.properties ?? ["id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt", "hasAttachment", "preview"];
-        const bad = props.findIndex((p) => typeof p !== "string" || !validEmailProperty(p));
+        const snoozeOk = hooks.snooze && ctx.using.includes(SNOOZE_CAP);
+        const bad = props.findIndex((p) => typeof p !== "string" || !(validEmailProperty(p) || (p === "snoozed" && snoozeOk)));
         if (bad >= 0) return ["error", { type: "invalidArguments", arguments: [`properties[${bad}:${props[bad]}]`] }];
         stats.emailGets.push({ ids: args.ids.length, properties: [...props] });
         // Bodies as Fastmail gives them: one text part; its value only with fetchTextBodyValues.
@@ -455,7 +461,7 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
           uploadUrl: `${base}/jmap/upload/{accountId}/`,
           primaryAccounts: { "urn:ietf:params:jmap:core": accountId, "urn:ietf:params:jmap:mail": accountId, ...(contactsFor(who) ? { [CONTACTS_CAP]: accountId } : {}) },
           accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: !who.write, accountCapabilities: { "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}), ...(contactsFor(who) ? { [CONTACTS_CAP]: {} } : {}) } } },
-          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}), ...(contactsFor(who) ? { [CONTACTS_CAP]: {} } : {}) },
+          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {}, ...(who.write ? { [SUBMISSION_CAP]: {} } : {}), ...(contactsFor(who) ? { [CONTACTS_CAP]: {} } : {}), ...(hooks.snooze ? { [SNOOZE_CAP]: {} } : {}) },
           state: "s1",
           ...hooks.session,
         }), "application/json");

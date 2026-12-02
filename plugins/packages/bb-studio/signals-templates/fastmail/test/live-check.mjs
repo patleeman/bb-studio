@@ -224,7 +224,7 @@ async function sync() {
 
   // Calendar: CalDAV reads (multiget, GET) only.
   process.env.SIGNALS_DIR = calDir;
-  const { openCalendar } = await import("../lib/account.mjs");
+  const { openCalendar, watchedCalendars } = await import("../lib/account.mjs");
   const { calendarCards, checkCalendarCards } = await import("../lib/calendar.mjs");
   const calOpen = calendarCards(readCards(calDir));
   if (!calOpen.length) console.log("calendar: open cards checked: 0; would change: 0");
@@ -236,7 +236,8 @@ async function sync() {
     } else {
       try {
         const prevIndex = stateFile("calendar-index.json", calDir).read({});
-        const changes = await checkCalendarCards({ dav, cards: calOpen, prevIndex, ctx: { me, tz: settings.timezone, now: Date.now() } });
+        const calendars = await watchedCalendars(dav, settings);
+        const changes = await checkCalendarCards({ dav, cards: calOpen, prevIndex, ctx: { me, tz: settings.timezone, now: Date.now() }, calendars });
         console.log(`calendar: open cards checked: ${calOpen.length}; would change: ${changes.length} (${counts(changes)})`);
       } catch (err) {
         // A status or the error's kind only: a message may hold a path with the account's address.

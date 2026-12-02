@@ -5,7 +5,7 @@
 // owner, held through quiet hours unless urgent. It also watches each
 // source's health and raises one alert card per episode.
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type Database from "better-sqlite3";
 import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedHandledSpec, type FeedItem } from "../feed/contract";
@@ -25,6 +25,12 @@ export const WAKE_BATCH_MS = 30_000;
 export const ACTION_TIMEOUT_MS = 30_000;
 export const ACTION_MAX_STDOUT = 64 * 1024;
 const CLEARED_NOTE = "Cleared before it went out";
+/** The most open cards cards.json lists per source. */
+export const CARDS_MAX = 2000;
+/** A delivery in flight: a `resolves` or a close update that reaches it only flags it here; `close` keeps the update's outcome. */
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+interface Claim { cleared: boolean; close?: { close: string; note: string | null } }
 const flightKey = (source: string, id: string) => `${source}\u0000${id}`;
 const HEALTH_MS = 60_000;
 const PURGE_MS = 3_600_000;
@@ -46,6 +52,10 @@ export interface SignalsFeed {
   resolve(key: string, ok: boolean, note: string | null, botId: string | null, keepOpen?: boolean, outcome?: string): void;
   /** Marks Signals' item with this key read (a rule's update: the mail was read elsewhere). */
   read?(key: string, botId: string | null): void;
+  /** Snoozes Signals' item with this key until `until` (a rule's update: the mail was snoozed elsewhere). */
+  snooze?(key: string, botId: string | null, until: number): void;
+  /** Signals' open (and snoozed) items whose keys start with `prefix`, newest first, at most `limit`: for cards.json. */
+  openItems?(prefix: string, botId: string | null, limit: number): FeedItem[];
   /** Signals' item with this key in the feed, as it is now (its working action, the user's edits); null when there is none. */
   item(key: string, botId: string | null): FeedItem | null;
 }
@@ -172,7 +182,7 @@ export class SignalsService {
    * Events being delivered (a wake in flight, a card being published), by source and id. Their rows keep
    * their status meanwhile; a `resolves` that reaches one only flags it here, and the delivery finishes it.
    */
-  private readonly inFlight = new Map<string, { cleared: boolean }>();
+  private readonly inFlight = new Map<string, Claim>();
   /** Cards with a script action running now: one at a time per card. */
   private readonly acting = new Set<string>();
   /** Recipients lookups running, by item id, oldest first; each can be told to give way. */
@@ -419,11 +429,12 @@ export class SignalsService {
       const key = cardKey(entry.id, update.id);
       const bot = row.bot_id ?? botId;
       const claim = this.inFlight.get(flightKey(entry.id, update.id));
-      // Being published right now: a close clears it once it's out; a change waits for the source's next look.
-      if (claim) { if (update.close) claim.cleared = true; continue; }
+      // Being published right now: a close is carried out, with its outcome, once it's out; a change waits for the source's next look.
+      if (claim) { if (update.close) { claim.cleared = true; claim.close = { close: update.close, note: update.note ?? null }; } continue; }
       if (row.status === "held") {
         if (update.close) this.store.finish(entry.id, update.id, "done", short(`${closeWords(update)} before it went out`, 200), this.now(), ["held"]);
         else if (update.card) this.store.setCard(entry.id, update.id, update.card);
+        else if (update.snooze !== undefined && update.snooze > this.now()) this.store.requeue(entry.id, update.id, "held", update.snooze, ["held"]);
         continue;
       }
       if (row.status !== "done") continue;
@@ -431,11 +442,11 @@ export class SignalsService {
       if (!item || (item.state !== "new" && item.state !== "snoozed") || item.working) continue;
       try {
         if (update.close) {
-          this.deps.feed.resolve(key, true, update.note ?? null, bot, false, update.close);
-          if (bot) {
-            const id = createHash("sha256").update(`${entry.id}\u0000${update.id}\u0000closed`).digest("hex").slice(0, 24);
-            await this.deps.feed.handled([{ id, text: short(oneLine(`${closeWords(update)}: ${item.title}`), 300), who: short(oneLine(entry.config?.name ?? entry.id), 80), at: this.now() }], bot);
-          }
+          await this.closeCard(entry, update.id, key, bot, { close: update.close, note: update.note ?? null }, item.title);
+          continue;
+        }
+        if (update.snooze !== undefined) {
+          if (update.snooze > this.now()) this.deps.feed.snooze?.(key, bot, update.snooze);
           continue;
         }
         if (update.card) {
@@ -449,37 +460,45 @@ export class SignalsService {
     }
   }
 
+  /** Closes a card with a rule's outcome and note, and says so in a Handled row ("Archived in Fastmail: <title>"). */
+  private async closeCard(entry: SourceEntry, eventId: string, key: string, bot: string | null, close: { close: string; note: string | null }, title: string): Promise<void> {
+    this.deps.feed.resolve(key, true, close.note, bot, false, close.close);
+    if (!bot) return;
+    const id = createHash("sha256").update(`${entry.id}\u0000${eventId}\u0000closed`).digest("hex").slice(0, 24);
+    await this.deps.feed.handled([{ id, text: short(oneLine(`${closeWords({ close: close.close, note: close.note ?? undefined })}: ${title}`), 300), who: short(oneLine(entry.config?.name ?? entry.id), 80), at: this.now() }], bot);
+  }
+
   // cards.json: the source's open cards, for its scripts -------------------------
 
   private readonly cardsWritten = new Map<string, string>();
 
   /**
    * Writes <source>/cards.json: the source's cards still on Home (open, snoozed, or held for quiet
-   * hours), with each one's event data and the card's current payload, so the source can check
-   * them against the outside world and print updates for them. Written before each run, after each
-   * batch and on the health tick; only when it changed.
+   * hours), each with its event id, kind, key, state and the card's `ref` (what the source put there
+   * to find its subject again: ids and times, never a body), so the source can check them against
+   * the outside world and print updates for them. Written before each run, after each batch and on
+   * the health tick; only when it changed, or when the file is gone.
    */
   writeCards(entry: SourceEntry): void {
     if (!entry.config || this.disposed) return;
     const botId = this.botFor(entry);
     const now = this.now();
+    const refOf = (row: EventRow) => (JSON.parse(row.card ?? "null") as CardTemplate | null)?.ref ?? null;
     const cards: Record<string, unknown>[] = [];
-    for (const row of this.store.cards(entry.id)) {
-      const event = rowEvent(row);
-      const key = cardKey(entry.id, row.event_id);
-      if (row.status === "held") {
-        const card = JSON.parse(row.card ?? "null") as CardTemplate | null;
-        if (card?.expiresAt != null && card.expiresAt <= now) continue;
-        cards.push({ id: row.event_id, kind: row.kind, key, state: "held", unread: true, working: false, at: row.at, title: card?.title ?? null, payload: card?.payload ?? null, data: event.data });
-        continue;
-      }
-      const item = this.deps.feed.item(key, row.bot_id ?? botId);
-      if (!item || (item.state !== "new" && item.state !== "snoozed")) continue;
-      cards.push({ id: row.event_id, kind: row.kind, key, state: item.state === "new" ? "open" : "snoozed", unread: item.unread, working: !!item.working, at: row.at, title: item.title, payload: item.payload, data: event.data });
+    for (const row of this.store.heldCards(entry.id)) {
+      const card = JSON.parse(row.card ?? "null") as CardTemplate | null;
+      if (card?.expiresAt != null && card.expiresAt <= now) continue;
+      cards.push({ id: row.event_id, kind: row.kind, key: cardKey(entry.id, row.event_id), state: "held", unread: true, working: false, at: row.at, ref: refOf(row) });
+    }
+    // The open ones come from the feed first (no age limit but CARDS_MAX); then each one's event.
+    for (const item of this.deps.feed.openItems?.(cardGroup(entry.id), botId, CARDS_MAX) ?? []) {
+      const row = this.cardEvent(item.key)?.row;
+      if (!row || row.source !== entry.id || row.result !== "card") continue;
+      cards.push({ id: row.event_id, kind: row.kind, key: item.key, state: item.state === "snoozed" ? "snoozed" : "open", unread: item.unread, working: !!item.working, at: row.at, ref: refOf(row) });
     }
     const body = JSON.stringify({ v: 1, cards });
-    if (this.cardsWritten.get(entry.id) === body) return;
     const file = join(entry.dir, "cards.json");
+    if (this.cardsWritten.get(entry.id) === body && existsSync(file)) return;
     const temp = `${file}.${process.pid}.tmp`;
     try {
       writeFileSync(temp, `${JSON.stringify({ v: 1, at: now, cards })}\n`, { mode: 0o600 });
@@ -536,7 +555,7 @@ export class SignalsService {
     if (this.delivering.has(owner)) return;
     this.delivering.add(owner);
     // Claimed while in flight: a `resolves` flags them; the rows stay queued until this ends them.
-    const claims = new Map<string, { cleared: boolean }>();
+    const claims = new Map<string, Claim>();
     for (const row of rows) {
       const key = flightKey(row.source, row.event_id);
       if (this.inFlight.has(key)) continue;
@@ -607,14 +626,20 @@ export class SignalsService {
     const spec = this.cardSpec(entry, key, card, priority);
     // Claimed while publishing: a `resolves` that comes meanwhile is carried out once the card is out.
     const flight = flightKey(entry.id, event.id);
-    const claim = { cleared: false };
+    const claim: Claim = { cleared: false };
     this.inFlight.set(flight, claim);
     try {
       const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id), entry.config?.owner ?? null);
       const note = result.status === "capped" ? `The feed has ${FEED_PUBLISHER_CAP} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
       if (claim.cleared) {
-        if (!note) try { this.deps.feed.resolve(key, true, "Cleared", botId); } catch { /* the item is gone */ }
-        this.store.finish(entry.id, event.id, "done", note ? CLEARED_NOTE : "Published, then cleared", this.now());
+        // A close update that came meanwhile keeps its outcome and note (and its Handled row); a `resolves` clears.
+        if (!note) {
+          try {
+            if (claim.close) await this.closeCard(entry, event.id, key, botId, claim.close, card.title);
+            else this.deps.feed.resolve(key, true, "Cleared", botId);
+          } catch { /* the item is gone */ }
+        }
+        this.store.finish(entry.id, event.id, "done", note ? CLEARED_NOTE : claim.close ? short(`Published, then ${lowerFirst(closeWords({ close: claim.close.close, note: claim.close.note ?? undefined }))}`, 200) : "Published, then cleared", this.now());
       } else {
         this.store.finish(entry.id, event.id, note ? "failed" : "done", note, this.now());
       }
@@ -628,7 +653,7 @@ export class SignalsService {
 
   /** What Signals publishes for a card: the template without its script, under Signals' key. */
   private cardSpec(entry: SourceEntry, key: string, card: CardTemplate, priority: string | null): Record<string, unknown> {
-    const { action: _action, ...fields } = card;
+    const { action: _action, ref: _ref, ...fields } = card;
     return { ...fields, key, priority: priority === "urgent" ? "high" : "normal", reason: fields.reason ?? `From ${entry.config?.name ?? entry.id}` };
   }
 

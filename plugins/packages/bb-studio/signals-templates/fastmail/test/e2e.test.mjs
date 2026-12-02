@@ -9,6 +9,7 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { killAll, run, runAction, runPoll, runRules, startPush } from "./harness.mjs";
 import { createEvil, createMock, ics } from "./mock-fastmail.mjs";
+import { placeHash } from "../lib/util.mjs";
 
 const templates = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MIN = 60_000;
@@ -450,7 +451,12 @@ describe("changes made in Fastmail to open cards", () => {
   // cards.json as Signals writes it: the source's cards still on Home.
   const mailCard = (email, extra = {}) => ({
     id: `mail:${email.id}`, kind: "mail.new", key: `signals:fastmail-mail:mail:${email.id}`, state: "open", unread: true, working: false,
-    at: Date.parse(email.receivedAt), title: email.subject, payload: {}, data: { emailId: email.id, threadId: email.threadId, subject: email.subject, mailboxRoles: ["inbox"] }, ...extra,
+    at: Date.parse(email.receivedAt), ref: { emailId: email.id, threadId: email.threadId, mailboxIds: ["mb-inbox"], subject: email.subject }, ...extra,
+  });
+  // A calendar card as the rules make it: its ref holds the event's ids, times, title and a hash of its place.
+  const asCard = (e, payload) => ({
+    id: e.id, kind: e.kind, key: `signals:fastmail-calendar:${e.id}`, state: "open", unread: true, working: false, at: e.at,
+    ref: { uid: e.data.uid, href: e.data.href, calendarHref: e.data.calendarHref, start: payload.start, end: payload.end, title: payload.title, place: placeHash(payload.location) },
   });
   const writeCards = (dir, cards) => writeFileSync(join(dir, "cards.json"), JSON.stringify({ v: 1, at: Date.now(), cards }));
   const from = { name: "Friend", email: "friend@example.test" };
@@ -466,7 +472,7 @@ describe("changes made in Fastmail to open cards", () => {
     mock.updateEmail("F3", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-trash": true });
     mock.destroyEmail("F4");
     // A reply drafted, then sent: only the sent message counts.
-    mock.addEmail({ id: "D5", threadId: "TF5", mailboxIds: { "mb-drafts": true }, keywords: { $draft: true }, from: [{ email: mock.user }], subject: "Re: About F5" });
+    mock.addEmail({ id: "D5", threadId: "TF5", mailboxIds: { "mb-drafts": true }, keywords: { $draft: true }, from: [{ email: mock.user }], to: [from], subject: "Re: About F5" });
     mock.updateEmail("D5", { "mailboxIds/mb-drafts": null, "mailboxIds/mb-sent": true, "keywords/$draft": null });
     // A card with an action running is the action's to settle.
     mock.updateEmail("F6", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-archive": true });
@@ -487,6 +493,62 @@ describe("changes made in Fastmail to open cards", () => {
     // Read only reads: the source never writes to Fastmail.
     assert.equal(mock.writes.filter((w) => ["F1", "F2", "F3", "F5"].includes(w.update)).length, 0);
     await p.stop();
+  });
+
+  test("mail: where the message went decides the outcome: Junk, another folder, Snoozed (with its wake time, or left open), only Sent/All", async () => {
+    const wake = Math.floor(Date.now() / 1000) * 1000 + 5 * HOUR;
+    // J3 is snoozed with a wake time (Fastmail's snooze extension); J4 without one.
+    const mails = ["J1", "J2", "J3", "J4", "J5"].map((id) => mock.addEmail({ id, from: [from], subject: `About ${id}`, ...(id === "J3" ? { snoozed: { until: new Date(wake).toISOString() } } : {}) }));
+    writeCards(mailDir, mails.map((m) => mailCard(m)));
+    mock.hooks.snooze = true;
+    const p = startPush(mailDir);
+    try {
+      await p.next((l) => "cursor" in l);
+      const sync = (card) => p.next((l) => l.kind === "mail.sync" && l.data.card === card);
+      mock.updateEmail("J1", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-junk": true });
+      mock.updateEmail("J2", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-receipts": true });
+      mock.updateEmail("J3", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-snoozed": true });
+      mock.updateEmail("J4", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-snoozed": true }); // no wake time known
+      mock.updateEmail("J5", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-sent": true });
+      const events = await Promise.all(["mail:J1", "mail:J2", "mail:J3", "mail:J5"].map(sync));
+      assert.deepEqual(events.map((e) => e.data.change), ["junk", "filed", "snoozed", "archived"]);
+      assert.equal(events[1].data.folder, "Receipts");
+      assert.equal(events[2].data.until, wake);
+      await sleep(300);
+      assert.ok(!p.lines.some((l) => l.kind === "mail.sync" && l.data.card === "mail:J4"));
+      const results = await runRules(mailDir, events);
+      assert.deepEqual(results.map((r) => r.updates), [
+        [{ id: "mail:J1", close: "junk", note: "in Fastmail" }],
+        [{ id: "mail:J2", close: "filed", note: "in Receipts in Fastmail" }],
+        [{ id: "mail:J3", snooze: wake }],
+        [{ id: "mail:J5", close: "archived", note: "in Fastmail" }],
+      ]);
+    } finally {
+      mock.hooks.snooze = false;
+      await p.stop();
+    }
+  });
+
+  test("mail: a sent message counts as a reply only to the card's sender or quoting it; a forward to someone else is forwarded", async () => {
+    const mails = ["K1", "K2", "K3", "K4"].map((id) => mock.addEmail({ id, from: [from], replyTo: id === "K4" ? [{ email: "list@example.test" }] : null, subject: `About ${id}` }));
+    writeCards(mailDir, mails.map((m) => mailCard(m)));
+    const p = startPush(mailDir);
+    try {
+      await p.next((l) => "cursor" in l);
+      const other = [{ name: "Other", email: "other@example.test" }];
+      const sent = (id, k, extra) => mock.addEmail({ id, threadId: `T${k}`, mailboxIds: { "mb-sent": true }, keywords: { $seen: true }, from: [{ email: mock.user }], ...extra });
+      sent("S1", "K1", { to: other, subject: "Fwd: About K1", references: [`K1@example.test`] }); // a forward: forwarded
+      sent("S2", "K2", { to: other, subject: "About K2 too" }); // to someone else, quoting nothing: no change
+      sent("S3", "K3", { to: other, subject: "Re: About K3", inReplyTo: [`K3@example.test`] }); // answers it, to another: replied
+      sent("S4", "K4", { to: [{ email: "list@example.test" }], subject: "Re: About K4" }); // to its Reply-To: replied
+      const events = await Promise.all(["mail:K1", "mail:K3", "mail:K4"].map((card) => p.next((l) => l.kind === "mail.sync" && l.data.card === card)));
+      assert.deepEqual(events.map((e) => e.data.change), ["forwarded", "replied", "replied"]);
+      await sleep(300);
+      assert.ok(!p.lines.some((l) => l.kind === "mail.sync" && l.data.card === "mail:K2"));
+      assert.deepEqual((await runRules(mailDir, [events[0]]))[0].updates, [{ id: "mail:K1", close: "forwarded", note: "in Fastmail" }]);
+    } finally {
+      await p.stop();
+    }
   });
 
   test("mail: when the server forgot the saved Email state, every open card is checked against Fastmail", async () => {
@@ -519,7 +581,6 @@ describe("changes made in Fastmail to open cards", () => {
     const soon = r1.events.find((e) => e.kind === "cal.soon" && e.data.uid === "demo");
     const inv = r1.events.find((e) => e.kind === "cal.invite" && e.data.uid === "pitch");
     assert.ok(soon && inv, JSON.stringify(r1.events.map((e) => e.id)));
-    const asCard = (e, payload) => ({ id: e.id, kind: e.kind, key: `signals:fastmail-calendar:${e.id}`, state: "open", unread: true, working: false, at: e.at, title: payload.title, payload, data: e.data });
     writeCards(calDir, [asCard(soon, { title: "Demo", start: soon.data.start, end: soon.data.end, location: link }), asCard(inv, { title: "Pitch", start: inv.data.start, end: inv.data.end })]);
 
     // Moved 3 minutes earlier, and the invite accepted in Fastmail.
@@ -556,6 +617,49 @@ describe("changes made in Fastmail to open cards", () => {
     rmSync(join(mailDir, "cards.json"), { force: true });
   });
 
+  test("calendar: an event moved to another calendar (gone from one, the same UID in another) updates its card, in a batch and on a resync", async () => {
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const link = "https://meet.google.com/ddd-eeee-fff";
+    const first = await runPoll(calDir);
+    const demo = (start, uid = "hop") => ics({ uid, summary: "Hop", start, end: start + 20 * MIN, created: now, description: link });
+    mock.setEvent("personal", "hop.ics", demo(now + 8 * MIN));
+    const r1 = await runPoll(calDir, { cursor: first.cursor });
+    const soon = r1.events.find((e) => e.kind === "cal.soon" && e.data.uid === "hop");
+    assert.ok(soon, JSON.stringify(r1.events.map((e) => e.id)));
+    writeCards(calDir, [asCard(soon, { title: "Hop", start: soon.data.start, end: soon.data.end, location: link })]);
+
+    // In one batch: deleted from personal, created in work with the same UID.
+    mock.deleteEvent("personal", "hop.ics");
+    mock.setEvent("work", "hop-moved.ics", demo(now + 8 * MIN));
+    const r2 = await runPoll(calDir, { cursor: r1.cursor });
+    const syncs = r2.events.filter((e) => e.kind === "cal.sync");
+    assert.deepEqual(syncs.map((e) => [e.data.card, e.data.change]), [[soon.id, "edited"]], JSON.stringify(r2.events.map((e) => e.id)));
+    assert.match(syncs[0].data.href, /\/work\/hop-moved\.ics$/);
+    assert.ok(!r2.events.some((e) => e.kind === "cal.cancelled" || (e.kind === "cal.sync" && e.data.change === "cancelled")), JSON.stringify(r2.events.map((e) => e.id)));
+    const [result] = await runRules(calDir, syncs, { id: "fastmail-calendar", now });
+    assert.match(result.updates[0].card.ref.href, /\/work\/hop-moved\.ics$/);
+    assert.equal(result.updates[0].close, undefined);
+
+    // On a resync: the card's calendar token expired while its event moved to the other calendar.
+    mock.deleteEvent("work", "hop-moved.ics");
+    mock.setEvent("personal", "hop2.ics", demo(now + 8 * MIN, "hop2"));
+    const r3 = await runPoll(calDir, { cursor: r2.cursor });
+    const soon2 = r3.events.find((e) => e.kind === "cal.soon" && e.data.uid === "hop2");
+    assert.ok(soon2, JSON.stringify(r3.events.map((e) => e.id)));
+    writeCards(calDir, [asCard(soon2, { title: "Hop", start: soon2.data.start, end: soon2.data.end, location: link })]);
+    mock.deleteEvent("personal", "hop2.ics");
+    mock.setEvent("work", "hop2.ics", demo(now + 6 * MIN, "hop2"));
+    mock.expireSync("personal");
+    const r4 = await runPoll(calDir, { cursor: r3.cursor });
+    assert.equal(r4.code, 0, r4.stderr);
+    assert.match(r4.stderr, /sync token expired; .*1 open card\(s\) checked/);
+    const moved = r4.events.filter((e) => e.kind === "cal.sync");
+    assert.deepEqual(moved.map((e) => [e.data.card, e.data.change]), [[soon2.id, "moved"]], JSON.stringify(r4.events.map((e) => e.id)));
+    assert.match(moved[0].data.href, /\/work\/hop2\.ics$/);
+    mock.deleteEvent("work", "hop2.ics");
+    rmSync(join(calDir, "cards.json"), { force: true });
+  });
+
   test("live-check sync reads the installed sources' cards.json, checks them read-only and prints counts only", async () => {
     const h1 = mock.addEmail({ id: "H1", from: [from], subject: "Secret subject one" });
     const h2 = mock.addEmail({ id: "H2", from: [from], subject: "Secret subject two" });
@@ -564,8 +668,8 @@ describe("changes made in Fastmail to open cards", () => {
     const now = Date.now();
     mock.setEvent("personal", "lc.ics", ics({ uid: "lc", summary: "Secret meeting", start: now + 2 * HOUR, end: now + 3 * HOUR }));
     const href = `/dav/calendars/user/${mock.user}/personal/lc.ics`;
-    writeCards(calDir, [{ id: "soon:lc:1", kind: "cal.soon", state: "open", unread: true, working: false, at: now, title: "Secret meeting", payload: { title: "Secret meeting", start: now + 5 * MIN, end: now + 30 * MIN },
-      data: { uid: "lc", href, calendarHref: `/dav/calendars/user/${mock.user}/personal/`, start: now + 5 * MIN, end: now + 30 * MIN } }]);
+    writeCards(calDir, [{ id: "soon:lc:1", kind: "cal.soon", state: "open", unread: true, working: false, at: now,
+      ref: { uid: "lc", href, calendarHref: `/dav/calendars/user/${mock.user}/personal/`, start: now + 5 * MIN, end: now + 30 * MIN, title: "Secret meeting", place: null } }]);
     const writes = mock.writes.length;
     const puts = mock.puts.length;
     const r = await run(process.execPath, [join(templates, "test", "live-check.mjs"), "sync", "--signals", join(root, "signals")], { cwd: root });

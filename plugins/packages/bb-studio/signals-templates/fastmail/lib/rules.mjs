@@ -1,7 +1,7 @@
 // The Fastmail rules: what each mail and calendar event becomes. Pure functions; the `rules`
 // scripts feed them stdin and the source folder's settings and caches.
 import { httpsLink } from "./ical.mjs";
-import { lower } from "./util.mjs";
+import { clip, lower, placeHash } from "./util.mjs";
 
 const HOUR = 3600_000;
 
@@ -109,6 +109,8 @@ export function emailCard(event, contacts = []) {
     },
     actions: [send, mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
     finish: "archive",
+    // What the source needs to find the message again (cards.json): ids and the subject, no body or addresses.
+    ref: { emailId: d.emailId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(d.mailboxIds?.length ? { mailboxIds: d.mailboxIds.slice(0, 20) } : {}), subject: clip(subject, 300) },
   };
 }
 
@@ -160,6 +162,16 @@ const eventPayload = (data, title) => ({
   ...(data.calendar ? { calendar: String(data.calendar).slice(0, 200) } : {}),
 });
 
+/**
+ * What the calendar source needs to find a card's event again (cards.json): its ids, the time and
+ * title the card shows, and a hash of its place. No attendees, no description.
+ */
+const calendarRef = (d, payload) => ({
+  uid: d.uid, href: d.href, ...(d.calendarHref ? { calendarHref: d.calendarHref } : {}),
+  ...(typeof d.recurrenceId === "number" ? { recurrenceId: d.recurrenceId } : {}),
+  start: payload.start, end: payload.end, title: payload.title, place: placeHash(payload.location),
+});
+
 const titleOf = (event) => (typeof event.data?.title === "string" && event.data.title
   ? event.data.title.slice(0, 300)
   : String(event.summary).replace(/^(New|Changed|Cancelled|Invite): /, "").split(" — ")[0].slice(0, 300) || "Event");
@@ -172,13 +184,15 @@ const titleOf = (event) => (typeof event.data?.title === "string" && event.data.
 export function soonCard(event) {
   const d = event.data;
   const title = event.data?.title ? titleOf(event) : `${titleOf(event).replace(/ starts in \d+ minutes?$/, "")}`;
+  const payload = eventPayload(d, title);
   return {
     kind: "event",
     title: `${title} in ${d.minutes} min`.slice(0, 300),
     summary: event.summary,
-    payload: eventPayload(d, title),
+    payload,
     primary: { id: "join", label: "Join", href: httpsLink(d.conference) },
     expiresAt: Math.max(d.end, d.start + 60_000),
+    ref: calendarRef(d, payload),
   };
 }
 
@@ -186,11 +200,13 @@ export function soonCard(event) {
 export function inviteCard(event) {
   const d = event.data;
   const title = titleOf(event);
+  const base = eventPayload(d, title);
   return {
     kind: "invite",
     title: `Invite: ${title}`.slice(0, 300),
     summary: event.summary,
-    payload: { ...eventPayload(d, title), organizer: { name: d.organizer?.name || d.organizer?.address || "Organizer", ...(d.organizer?.address ? { address: d.organizer.address } : {}) }, response: "none" },
+    ref: calendarRef(d, base),
+    payload: { ...base, organizer: { name: d.organizer?.name || d.organizer?.address || "Organizer", ...(d.organizer?.address ? { address: d.organizer.address } : {}) }, response: "none" },
     primary: { id: "accept", label: "Accept" },
     secondary: [{ id: "tentative", label: "Maybe" }, { id: "decline", label: "Decline" }],
     expiresAt: Math.max(d.end, d.start),
@@ -205,10 +221,20 @@ export const SYNC_NOTE = "in Fastmail";
  * A mail.sync event (the source saw the mail behind an open card change in Fastmail): read marks
  * the card read and keeps it; archived, deleted and replied close it with that outcome.
  */
-export function decideMailSync(event) {
+export function decideMailSync(event, { now = Date.now() } = {}) {
   const d = event.data ?? {};
-  if (typeof d.card !== "string" || !["read", "archived", "deleted", "replied"].includes(d.change)) return { id: event.id, result: "drop", note: "unknown mail change" };
+  const known = ["read", "archived", "deleted", "replied", "forwarded", "junk", "filed", "snoozed"];
+  if (typeof d.card !== "string" || !known.includes(d.change)) return { id: event.id, result: "drop", note: "unknown mail change" };
   if (d.change === "read") return { id: event.id, result: "drop", note: `read ${SYNC_NOTE}`, updates: [{ id: d.card, read: true }] };
+  if (d.change === "snoozed") {
+    // Snoozed in Fastmail: the card sleeps as long; with no wake time, it stays as it is.
+    if (typeof d.until !== "number" || d.until <= now) return { id: event.id, result: "drop", note: `snoozed ${SYNC_NOTE}, no wake time` };
+    return { id: event.id, result: "drop", note: `snoozed ${SYNC_NOTE}`, updates: [{ id: d.card, snooze: d.until }] };
+  }
+  if (d.change === "filed") {
+    const note = `in ${String(d.folder || "a folder").replace(/\s+/g, " ").slice(0, 60)} ${SYNC_NOTE}`;
+    return { id: event.id, result: "drop", note: `filed ${note}`, updates: [{ id: d.card, close: "filed", note }] };
+  }
   return { id: event.id, result: "drop", note: `${d.change} ${SYNC_NOTE}`, updates: [{ id: d.card, close: d.change, note: SYNC_NOTE }] };
 }
 
@@ -290,7 +316,7 @@ export function decide(input, { settings, known = new Set(), recent = [] }) {
   for (const event of input.events ?? []) {
     try {
       if (event.kind === "mail.new") results.push(decideMail(event, { settings, known, recent }));
-      else if (event.kind === "mail.sync") results.push(decideMailSync(event));
+      else if (event.kind === "mail.sync") results.push(decideMailSync(event, { now }));
       else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));
     } catch (err) {
