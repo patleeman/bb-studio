@@ -136,6 +136,11 @@
           },
           "quietsReply": {
             "type": "boolean"
+          },
+          "badge": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999
           }
         },
         "required": [

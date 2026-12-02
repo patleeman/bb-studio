@@ -39,6 +39,7 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div data-testid="menu">{children}</div>,
   DropdownMenuItem: ({ children, onSelect, ...rest }: { children: React.ReactNode; onSelect?: () => void }) => <div role="menuitem" {...rest} onClick={() => onSelect?.()}>{children}</div>,
 }));
+vi.mock("../../feed/ui/HeadsUp", () => ({ HeadsUp: () => <span data-testid="heads-up" /> }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
 
 import { ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
@@ -213,7 +214,7 @@ function Header({ threadId }: { threadId: string }) {
   return decoration ? <header><h1>{decoration.title ?? "BB title"}</h1>{decoration.after}<nav>{decoration.end}</nav></header> : null;
 }
 
-it("decorates BB's thread header in one row: a worker's state as a dot and muted text, a conversation's Bot as muted text", async () => {
+it("decorates BB's thread header in one row: a worker's state as a dot and muted text, a conversation's Bot as muted text, and Home's line at the end", async () => {
   const slots: { id: string; useDecoration?: unknown }[] = [];
   registerReadOnlyComposer({ composer: { customize: () => {} }, slots: { experimental_threadBanner: () => {}, experimental_threadHeader: (registration: { id: string }) => slots.push(registration) } } as never);
   expect(slots).toEqual([{ id: "thread-header", useDecoration: useStudioThreadHeader }]);
@@ -231,9 +232,12 @@ it("decorates BB's thread header in one row: a worker's state as a dot and muted
   expect($('[data-testid="worker-state"]')?.className).not.toContain("rounded-full");
   await act(async () => { root.render(<Header threadId="w9" />); });
   expect($('[data-testid="worker-state"]')?.textContent).toBe("Waiting for you");
-  // A thread no Bot has keeps BB's own header: Studio adds nothing to it.
+  expect($("nav [data-testid=heads-up]")).not.toBeNull();
+  // A thread no Bot has keeps BB's own title; only Home's line is added, at the end.
   await act(async () => { root.render(<Header threadId="other" />); });
-  expect($("header")).toBeNull();
+  expect($("h1")?.textContent).toBe("BB title");
+  expect($("header")?.textContent).toBe("BB title");
+  expect($("nav [data-testid=heads-up]")).not.toBeNull();
 });
 
 it("with the state in the header, draws no row under it; a waiting worker's box says where to answer", async () => {

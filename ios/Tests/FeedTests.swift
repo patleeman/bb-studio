@@ -48,13 +48,6 @@ final class FeedSnoozeTests: XCTestCase {
         XCTAssertEqual(afternoon[.thisEvening], date(1, 19))
     }
 
-    func testGreetingFollowsTheDesktop() {
-        XCTAssertEqual(FeedLead.greeting(date(1, 4), calendar: calendar), "Good evening.")
-        XCTAssertEqual(FeedLead.greeting(date(1, 9), calendar: calendar), "Good morning.")
-        XCTAssertEqual(FeedLead.greeting(date(1, 17, 30), calendar: calendar), "Good afternoon.")
-        XCTAssertEqual(FeedLead.greeting(date(1, 18), calendar: calendar), "Good evening.")
-    }
-
     func testLaterTodayIsHiddenLateAtNight() {
         let night = choices(date(1, 20, 30))  // 23:30 is past 10 PM
         XCTAssertNil(night[.laterToday])

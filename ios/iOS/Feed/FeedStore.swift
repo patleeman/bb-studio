@@ -1,18 +1,20 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 
-/// A Bot's feed on the phone: the overview (`feed.overview`), reloaded on
-/// `feed-changed` and on reconnect, and every action on an item. Snooze, a
-/// close action (Done, Complete, Won't do) and 👎 take the item off at once
-/// and say so in a toast with Undo
+/// A Bot's feed on the phone: Home's list (`feed.home`: Now & next, the
+/// Inbox, Handled for you), reloaded on `feed-changed` and on reconnect, and
+/// every action on an item. Snooze, a close action (Done, Complete, Won't do)
+/// and 👎 take the item off at once and say so in a toast with Undo
 /// (`feed.reopen`). Edits typed here are kept per item, saved with
-/// `feed.edit` once typing pauses, and travel with the primary action.
+/// `feed.edit` once typing pauses, and travel with the primary action. Each
+/// load sets the app's badge to the Needs-you count.
 @MainActor @Observable
 final class FeedStore {
     let botId: String
     private let client: BBClient
 
-    private(set) var overview: Studio.FeedOverviewOutput?
+    private(set) var home: Studio.FeedHomeOutput?
     private(set) var error: String?
     /// Items taken off by hand until the server agrees (Snooze, Done, 👎).
     private(set) var hidden: Set<String> = []
@@ -53,28 +55,43 @@ final class FeedStore {
 
     // MARK: What shows
 
-    var loaded: Bool { overview != nil }
+    var loaded: Bool { home != nil }
 
-    /// Open items, in the server's order, less those taken off here.
-    var items: [Studio.FeedItem] {
-        (overview?.items ?? []).filter { !hidden.contains($0.id ?? "") }
-    }
+    /// Today's timed rows: overdue, then by time (snoozed ones dimmed at their wake time).
+    var next: [FeedHomeRow] { shown(home?.next) }
+    /// Timed rows after today ("Tomorrow N").
+    var later: [FeedHomeRow] { shown(home?.later) }
+    /// Everything without a time: Needs you first, then priority, then newest.
+    var inbox: [FeedHomeRow] { shown(home?.inbox) }
+    var handled: [Studio.FeedHomeOutputHandledItem] { home?.handled ?? [] }
+    var filters: [Studio.FeedHomeOutputFiltersItem] { home?.filters ?? [] }
+    var needsYou: Int { home?.needsYou ?? 0 }
+    /// The user's day as the server drew it (its start, for "due yesterday").
+    var day: Studio.FeedHomeOutputDay? { home?.day }
+
+    /// The open items in the list's order, less those taken off here.
+    var items: [Studio.FeedItem] { (next + later + inbox).map(\.item) }
 
     /// Publishers on probation: their items, folded under their names at the bottom.
-    var held: [Studio.FeedOverviewOutputHeldItem] {
-        (overview?.held ?? []).compactMap { group in
+    var held: [Studio.FeedHomeOutputHeldItem] {
+        (home?.held ?? []).compactMap { group in
             var group = group
             group.items = group.items?.filter { !hidden.contains($0.id ?? "") }
             return group.items?.isEmpty == false ? group : nil
         }
     }
 
-    var snoozed: [Studio.FeedItem] { overview?.snoozed ?? [] }
-    var doneToday: Int { overview?.doneToday ?? 0 }
+    /// Snoozed items, which wait in the list at their wake time.
+    var snoozed: [Studio.FeedItem] { (next + later).filter(\.snoozed).map(\.item) }
 
     func item(_ id: String) -> Studio.FeedItem? {
-        let all = (overview?.items ?? []) + (overview?.held ?? []).flatMap { $0.items ?? [] } + (overview?.snoozed ?? [])
+        let rows = (home?.next ?? []) + (home?.later ?? []) + (home?.inbox ?? [])
+        let all = rows.compactMap(\.item) + (home?.held ?? []).flatMap { $0.items ?? [] }
         return all.first { $0.id == id } ?? extra[id]
+    }
+
+    private func shown(_ rows: [Studio.FeedHomeOutputNextItem]?) -> [FeedHomeRow] {
+        (rows ?? []).compactMap(FeedHomeRow.init).filter { !hidden.contains($0.id) }
     }
 
     /// Where an item sits among the open ones ("2 of 6"), when it's open.
@@ -106,16 +123,27 @@ final class FeedStore {
 
     func load() async {
         do {
-            let next = try await client.feedOverview(botId: botId)
-            overview = next
+            let next = try await fetchHome()
+            home = next
             error = nil
             // Hidden only while its call is on the way: after that the server's list is the truth
             // (gone once it's done; back if it was reopened elsewhere).
             hidden.formIntersection(pendingHides)
-            let open = Set((next.items ?? []).compactMap(\.id) + (next.held ?? []).flatMap { $0.items ?? [] }.compactMap(\.id))
+            let rows = (next.next ?? []) + (next.later ?? []) + (next.inbox ?? [])
+            let open = Set(rows.compactMap { $0.item?.id } + (next.held ?? []).flatMap { $0.items ?? [] }.compactMap(\.id))
             for id in extra.keys where open.contains(id) { extra[id] = nil }
+            StatusWidgets.reloadNowNextIfChanged(next)
         } catch {
-            if overview == nil { self.error = BBClient.describe(error, server: client.baseURL) }
+            if home == nil { self.error = BBClient.describe(error, server: client.baseURL) }
+        }
+    }
+
+    /// `feed.home`; a server before Home answers the overview, drawn as an Inbox only.
+    private func fetchHome() async throws -> Studio.FeedHomeOutput {
+        do {
+            return try await client.feedHome(botId: botId)
+        } catch where BBClient.isUnknownRPC(error) {
+            return FeedHomeRow.home(fromOverview: try await client.feedOverview(botId: botId))
         }
     }
 
@@ -123,7 +151,7 @@ final class FeedStore {
     func fetch(_ id: String) async {
         guard let item = try? await client.feedItem(id) else { return }
         replace(item)
-        if item.state != .new || !(overview?.items ?? []).contains(where: { $0.id == id }) { extra[id] = item }
+        if item.state != .new || !items.contains(where: { $0.id == id }) { extra[id] = item }
     }
 
     /// Bursts of `feed-changed` (a publisher writing several items) load once.
@@ -140,16 +168,17 @@ final class FeedStore {
     private func replace(_ item: Studio.FeedItem) {
         guard let id = item.id else { return }
         if extra[id] != nil { extra[id] = item }
-        guard var overview else { return }
-        if let at = overview.items?.firstIndex(where: { $0.id == id }) { overview.items?[at] = item }
-        for group in (overview.held ?? []).indices {
-            if let at = overview.held?[group].items?.firstIndex(where: { $0.id == id }) { overview.held?[group].items?[at] = item }
+        guard var home else { return }
+        func swap(_ rows: inout [Studio.FeedHomeOutputNextItem]?) {
+            if let at = rows?.firstIndex(where: { $0.item?.id == id }) { rows?[at].item = item }
         }
-        if let at = overview.snoozed?.firstIndex(where: { $0.id == id }) {
-            // Reopened or done elsewhere: no longer counted as snoozed.
-            if item.state == .snoozed { overview.snoozed?[at] = item } else { overview.snoozed?.remove(at: at) }
+        swap(&home.next)
+        swap(&home.later)
+        swap(&home.inbox)
+        for group in (home.held ?? []).indices {
+            if let at = home.held?[group].items?.firstIndex(where: { $0.id == id }) { home.held?[group].items?[at] = item }
         }
-        self.overview = overview
+        self.home = home
     }
 
     // MARK: Edits
@@ -267,6 +296,49 @@ final class FeedStore {
         }
     }
 
+    /// The toast's Undo: back in the list, or today's Handled rows restored.
+    func undo(_ toast: FeedToast) async {
+        switch toast.undo {
+        case .reopen(let id, let clearFeedback): await reopen(id, clearFeedback: clearFeedback)
+        case .restore(let ids): await restoreHandled(ids)
+        }
+    }
+
+    /// Marks an item read once it's been open a moment (the list's bold goes).
+    func markRead(_ item: Studio.FeedItem) async {
+        guard let id = item.id, item.unread == true else { return }
+        if let next = try? await client.feedRead(id) { replace(next) }
+    }
+
+    // MARK: Handled for you
+
+    /// Undoes one Handled row; its publisher hears it first.
+    func undoHandled(_ id: String) async {
+        do {
+            try await client.feedHandledUndo(id)
+            await load()
+        } catch {
+            failures[id] = BBClient.describe(error, server: client.baseURL)
+        }
+    }
+
+    /// Hides today's Handled rows, with Undo.
+    func clearHandled() async {
+        do {
+            let ids = try await client.feedHandledClear(botId: botId)
+            await load()
+            if !ids.isEmpty { toast = FeedToast(message: "Cleared \(ids.count) handled", undo: .restore(ids: ids)) }
+        } catch {
+            self.error = BBClient.describe(error, server: client.baseURL)
+        }
+    }
+
+    private func restoreHandled(_ ids: [String]) async {
+        toast = nil
+        try? await client.feedHandledRestore(botId: botId, ids: ids)
+        await load()
+    }
+
     /// Back in the feed: Undo, or "Bring back" on a snoozed item.
     func reopen(_ id: String, clearFeedback: Bool = false) async {
         toast = nil
@@ -285,7 +357,7 @@ final class FeedStore {
         guard let id = item.id else { return }
         withAnimation(.snappy) { _ = hidden.insert(id) }
         pendingHides.insert(id)
-        toast = FeedToast(itemId: id, message: message, undoFeedback: undoFeedback)
+        toast = FeedToast(message: message, undo: .reopen(itemId: id, clearFeedback: undoFeedback))
         let client = client
         Task {
             defer { pendingHides.remove(id) }
@@ -302,12 +374,26 @@ final class FeedStore {
     func clearFailure(_ id: String) { failures[id] = nil }
 }
 
-/// The toast after taking an item off: what happened, and Undo.
+/// The toast after taking something off: what happened, and its Undo.
 struct FeedToast: Equatable, Identifiable {
-    var itemId: String
+    enum Undo: Equatable {
+        /// Back in the list (and the 👎 cleared, after one).
+        case reopen(itemId: String, clearFeedback: Bool)
+        /// Today's Handled rows, back after Clear.
+        case restore(ids: [String])
+    }
+
     var message: String
-    var undoFeedback = false
-    var id: String { itemId + message }
+    var undo: Undo
+    let id = UUID()
+
+    /// The item it took off, if it took one off.
+    var itemId: String? {
+        if case .reopen(let id, _) = undo { return id }
+        return nil
+    }
+
+    static func == (lhs: FeedToast, rhs: FeedToast) -> Bool { lhs.id == rhs.id }
 }
 
 /// What a 👎 says was off (the contract's `feedDownReason`).

@@ -48,7 +48,7 @@ async function stage(actionMs = 30_000, options: { rules?: string; owner?: strin
   const live: { working: FeedItem["working"]; edits: Record<string, unknown> } = { working: null, edits: {} };
   const signals = new SignalsService({
     db: migratedSqlDb(), root,
-    feed: { publish: async (spec) => { keys.push(String(spec.key)); specs.push(spec); return { status: "created" as const }; }, resolve: (...args) => { resolved.push(args); live.working = null; },
+    feed: { handled: async () => {}, filters: () => [], publish: async (spec) => { keys.push(String(spec.key)); specs.push(spec); return { status: "created" as const }; }, resolve: (...args) => { resolved.push(args); live.working = null; },
       item: (key) => (keys.includes(key) ? feedItem("email", { key, working: live.working, edits: live.edits }) : null) },
     wake: options.wake ?? (async () => {}), defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
     timing: { batchMs: 20, wakeBatchMs: 50, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200, pollMs: 60, actionMs },

@@ -45,6 +45,8 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   the desk it is held like the rest and sent as itself when the user leaves,
   unless its ask is over by then (the thread was read after it was held, or
   Studio says its Feed item is closed, `needsYou.open`); it never expires.
+  Its badge is counted again as it goes out (`needsYou.count`), so it says
+  how many items need the user then, not when it was held.
 - **One push per conversation per 3 minutes.** A plain reply push
   (`turn-finished`, no `coalesceKey`, no loop, no interaction)
   goes out at once and opens a window for its conversation (else its thread).
@@ -106,7 +108,10 @@ hands-free voice).
 - **`needs-you`.** A conversation that needs the user: Studio's Needs you
   sends it once for a new ask in the Feed. It needs `botId` and `conversationId`, and
   `threadId` must be the conversation; `feedItemId` names the Feed item, which
-  the app opens on a tap. It has no category, so no lock-screen actions.
+  the app opens on a tap, and gives it the `BB_NEEDS_YOU` category: Handled
+  and Snooze 1 hour on the lock screen. `badge`, when sent, becomes
+  `aps.badge`: Studio sends how many items need the user across all their
+  Bots.
 - **Worker approvals.** Studio sends one push per approval a Bot's worker
   waits on: kind `pending-interaction`, `threadId` and `conversationId` the
   conversation that shows its card, `workerId` the worker, `interactionId` the
@@ -124,7 +129,8 @@ hands-free voice).
   conversation mutes it.
 - **Older apps.** The app before this change reads only `threadId` and
   `serverId` and ignores `kind`, so a `needs-you` push shows as a plain alert
-  and a tap opens the conversation as a thread. The new keys are extra data it
+  (an app without the `BB_NEEDS_YOU` category shows no actions) and a tap
+  opens the conversation as a thread. The new keys are extra data it
   ignores. Nothing needs updating on the phone first.
 
 ## Live Activities

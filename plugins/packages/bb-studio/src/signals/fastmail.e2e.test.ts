@@ -59,6 +59,8 @@ async function wire(root: string) {
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
+      handled: async (entries, botId) => { await feed.handledFromPlugin(PLUGIN, entries, null, botId); },
+      filters: (parts) => feed.filtersFromStudio(PLUGIN, parts),
       resolve: (key, ok, note, botId, keepOpen) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),

@@ -7,15 +7,15 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type Database from "better-sqlite3";
-import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem } from "../feed/contract";
+import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedHandledSpec, type FeedItem } from "../feed/contract";
 import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
 import type { SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
-import { localDay, quietUntil } from "./quiet";
+import { quietUntil } from "./quiet";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type RulesDeps, type Ruling } from "./rules";
 import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type Timing } from "./supervisor";
 import { idempotencyKey, LOOKUP_TIMEOUT_MS, LOOKUPS_PER_CARD, readAnswer, readLookup, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
-import { rowEvent, SignalsStore, type DigestEntry, type EventRow } from "./store";
+import { rowEvent, SignalsStore, type EventRow } from "./store";
 
 export const SIGNALS_PUBLISHER = { id: "signals", title: "Signals" } as const;
 export const SIGNALS_CALLBACK = "signals.feed.callback";
@@ -23,7 +23,6 @@ export const WAKE_MARKER = "[bb signals]";
 export const WAKE_BATCH_MS = 30_000;
 export const ACTION_TIMEOUT_MS = 30_000;
 export const ACTION_MAX_STDOUT = 64 * 1024;
-const DIGEST_MAX = 50;
 const CLEARED_NOTE = "Cleared before it went out";
 const flightKey = (source: string, id: string) => `${source}\u0000${id}`;
 const HEALTH_MS = 60_000;
@@ -34,7 +33,11 @@ const WAKE_ATTEMPTS = 3;
 export type PublishStatus = "created" | "updated" | "reopened" | "capped" | "closed";
 export interface SignalsFeed {
   /** `capGroup`: a key prefix the feed's per-publisher cap counts within (one source's cards); null: outside the cap (the digest, alerts). */
-  publish(spec: Record<string, unknown>, botId: string | null, capGroup: string | null): Promise<{ status: PublishStatus; item?: FeedItem }>;
+  publish(spec: Record<string, unknown>, botId: string | null, capGroup: string | null, owner?: string | null): Promise<{ status: PublishStatus; item?: FeedItem }>;
+  /** Adds Handled for you rows (what a source's rules handled: the old digest). */
+  handled(entries: FeedHandledSpec[], botId: string): Promise<void>;
+  /** Declares each source's filters (its source.json `filters`), bound to its cards' keys; answers the problems. */
+  filters(parts: { scope: string; keyPrefix: string; filters: unknown }[]): string[];
   /** `keepOpen` with ok: the action is done and the card stays (a draft added to it). */
   resolve(key: string, ok: boolean, note: string | null, botId: string | null, keepOpen?: boolean): void;
   /** Signals' item with this key in the feed, as it is now (its working action, the user's edits); null when there is none. */
@@ -170,7 +173,6 @@ export class SignalsService {
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
-  private readonly digestChains = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: SignalsDeps) {
     this.store = new SignalsStore(deps.db);
@@ -207,6 +209,8 @@ export class SignalsService {
       }
     }
     this.entries = next;
+    const problems = this.deps.feed.filters([...next.values()].flatMap((entry) => entry.config?.filters?.length ? [{ scope: entry.id, keyPrefix: cardGroup(entry.id), filters: entry.config.filters }] : []));
+    for (const problem of problems) this.deps.warn(`signals: filters of ${problem}`);
     for (const entry of next.values()) {
       if (!entry.config || entry.error || !entry.config.enabled || this.supervisors.has(entry.id)) continue;
       // Events logged but not ruled when Studio stopped are ruled first.
@@ -485,33 +489,19 @@ export class SignalsService {
     this.store.finish(row.source, row.event_id, "done", CLEARED_NOTE, this.now(), ["queued"]);
   }
 
-  // The digest ------------------------------------------------------------------
+  // Handled for you ---------------------------------------------------------------
 
-  /** Adds a line to the Bot's digest card for today, one at a time per Bot; returns why it failed, or null. */
-  private addToDigest(entry: SourceEntry, event: SignalEvent, text: string, botId: string | null): Promise<string | null> {
-    if (!botId) return Promise.resolve("No Bot");
-    const run = (this.digestChains.get(botId) ?? Promise.resolve()).then(() => this.addToDigestNow(entry, event, text, botId));
-    const settled = run.then(() => {}, () => {});
-    this.digestChains.set(botId, settled);
-    void settled.then(() => { if (this.digestChains.get(botId) === settled) this.digestChains.delete(botId); });
-    return run;
-  }
-
-  private async addToDigestNow(entry: SourceEntry, event: SignalEvent, text: string, botId: string): Promise<string | null> {
-    const now = this.now();
-    const day = localDay(now);
-    const saved = this.store.digest(botId, day) ?? { n: 0, entries: [] };
-    const line: DigestEntry = { id: createHash("sha256").update(`${entry.id}\u0000${event.id}`).digest("hex").slice(0, 24), text: short(`${entry.config?.name ?? entry.id}: ${text}`, 1000), at: event.at };
-    let { n } = saved;
-    let entries = [line, ...saved.entries.filter((existing) => existing.id !== line.id)].slice(0, DIGEST_MAX);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await this.deps.feed.publish(digestSpec(day, n, entries), botId, null).catch((error: Error) => ({ status: "error" as const, error }));
-      if (result.status === "closed") { n += 1; entries = [line]; continue; }
-      if (result.status === "error") return `Digest: ${result.error.message}`.slice(0, 300);
-      this.store.saveDigest(botId, day, n, entries, now);
+  /** A digest ruling: one Handled for you row (the source's name and the rule's words); returns why it failed, or null. */
+  private async addToDigest(entry: SourceEntry, event: SignalEvent, text: string, botId: string | null): Promise<string | null> {
+    if (!botId) return "No Bot";
+    const name = entry.config?.name ?? entry.id;
+    const id = createHash("sha256").update(`${entry.id}\u0000${event.id}`).digest("hex").slice(0, 24);
+    try {
+      await this.deps.feed.handled([{ id, text: short(oneLine(text), 300), who: short(oneLine(name), 80), at: event.at }], botId);
       return null;
+    } catch (error) {
+      return `Handled: ${(error as Error)?.message ?? error}`.slice(0, 300);
     }
-    return "Digest: closed";
   }
 
   // Cards -------------------------------------------------------------------------
@@ -524,7 +514,7 @@ export class SignalsService {
     const claim = { cleared: false };
     this.inFlight.set(flight, claim);
     try {
-      const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id));
+      const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id), entry.config?.owner ?? null);
       const note = result.status === "capped" ? `The feed has ${FEED_PUBLISHER_CAP} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
       if (claim.cleared) {
         if (!note) try { this.deps.feed.resolve(key, true, "Cleared", botId); } catch { /* the item is gone */ }
@@ -550,7 +540,8 @@ export class SignalsService {
   async callback(input: FeedCallbackInput, botId: string | null): Promise<void> {
     if (["closed", "reopened", "feedback", "turned-off"].includes(input.actionId)) return;
     const resolve = (ok: boolean, note: string | null) => this.deps.feed.resolve(input.key, ok, note, botId);
-    if (input.key.startsWith("signals:digest:")) { resolve(true, null); return; }
+    // An older digest: Keep all closes it; its entries can't be undone (nothing it did is reversible), so Undo leaves it open.
+    if (input.key.startsWith("signals:digest:")) { if (input.actionId === "undo") resolve(false, "Signals can't undo this."); else resolve(true, null); return; }
     if (input.key.startsWith("signals:alert:")) {
       const source = input.key.split(":")[2]!;
       await this.restart(source);
@@ -784,17 +775,8 @@ export class SignalsService {
   }
 }
 
-function digestSpec(day: string, n: number, entries: DigestEntry[]): Record<string, unknown> {
-  return {
-    key: n ? `signals:digest:${day}:${n}` : `signals:digest:${day}`,
-    kind: "digest",
-    title: "Handled for you",
-    summary: entries.length === 1 ? "1 event handled today." : `${entries.length} events handled today.`,
-    payload: { period: day, entries: entries.map(({ id, text, at }) => ({ id, text, at })) },
-    primary: { id: "keep", label: "Keep all" },
-    priority: "low",
-  };
-}
+/** Rule text and source names as one line (Handled rows are one line). */
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function startOfLocalDay(now: number): number {
   const date = new Date(now);

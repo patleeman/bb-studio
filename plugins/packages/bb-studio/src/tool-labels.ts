@@ -61,6 +61,8 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   feed_publish: ["Adding to the feed", "Added to the feed"],
   feed_update: ["Updating a feed item", "Updated a feed item"],
   feed_resolve: ["Finishing a feed item", "Finished a feed item"],
+  feed_filters: ["Declaring feed filters", "Declared feed filters"],
+  feed_handled: ["Reporting what was handled", "Reported what was handled"],
   signals_card_draft: ["Putting a draft on a card", "Put a draft on a card"],
   bot_skill_lint: ["Checking a skill", "Checked a skill"],
   bot_skill_list: ["Listing skills", "Listed skills"],

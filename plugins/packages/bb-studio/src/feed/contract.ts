@@ -23,6 +23,14 @@ export const FEED_PROBATION_RECOVERY = 2;
 export const FEED_CHANGED_CHANNEL = "feed-changed";
 /** The longest reason Won't do takes (one line); longer is refused. */
 export const FEED_WONT_DO_REASON_MAX = 200;
+/** Filters one publisher declares (a Signals source counts as its own publisher); more are refused. */
+export const FEED_FILTERS_MAX = 3;
+/** Tags one item carries (what a filter's `match.tag` looks for). */
+export const FEED_TAGS_MAX = 8;
+/** Handled entries one call sends. */
+export const FEED_HANDLED_MAX = 50;
+/** The most rows one ⇧E's Undo brings back: a day's Handled rows, digest entries included. */
+export const FEED_HANDLED_RESTORE_MAX = 2_000;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = text(200);
@@ -216,7 +224,7 @@ export const feedActionSpec = z.object({
   href: z.string().max(2000).optional(),
   script: z.string().regex(FEED_SCRIPT_NAME, "Use a plain script name such as mail.").optional(),
   outcome: feedOutcomeName.optional(),
-  /** One letter for the desktop's keyboard; Studio's own (J, K, S, E, W) and a letter already taken on the card are dropped. */
+  /** One letter for the desktop's keyboard; Studio's own (J, K, S, E, W, N, T, G) and a letter already taken on the card are dropped. */
   key: z.string().regex(/^[a-z]$/, "Use one lowercase letter.").optional(),
   confirm: oneLine(300).optional(),
   asks: feedActionAsks.optional(),
@@ -259,6 +267,66 @@ export type FeedActionInput = z.infer<typeof feedActionInput>;
 
 /** A deeper view of the item, opened as a Workbench tab (desktop) or a pushed screen (phone). */
 const feedLink = z.object({ label: text(60), href: z.string().max(2000) });
+
+/**
+ * When an item happens, which puts it in Now & next: a meeting's `start`
+ * (with its `end`: it leaves when it ends, never overdue), a task's `due`
+ * (overdue after it), or a reminder's `remind` time (overdue after it).
+ * Without one the kind decides (src/feed/home.ts anchorOf): an event or an
+ * invite its start, a task its due date; email, alerts, decisions and text
+ * have none and go to the Inbox.
+ */
+export const feedAnchor = z.object({
+  type: z.enum(["start", "due", "remind"]),
+  at: ms,
+  end: ms.optional(),
+}).meta({ id: "FeedAnchor" });
+export type FeedAnchor = z.infer<typeof feedAnchor>;
+
+/** A lowercase id: a filter's, a tag. */
+const slug = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/, "Use a lowercase id such as email or job-search.");
+export const feedTag = slug;
+
+/**
+ * A filter a publisher declares once (feed.filters, the feed_filters tool, a
+ * Signals source's `filters`): a chip on Home that shows the publisher's
+ * items that match. Every field of `match` must hold; an empty match takes
+ * all of the publisher's items. Filters with the same name, from any
+ * publisher, are one chip.
+ */
+export const feedFilterSpec = z.object({
+  id: slug,
+  name: oneLine(40),
+  /** An icon name from Studio's set (Mail, Calendar, Briefcase…); a default when unknown. */
+  icon: z.string().trim().regex(/^[A-Za-z0-9/_-]{1,60}$/, "Use an icon name such as Mail.").optional(),
+  match: z.object({
+    kind: feedKind.optional(),
+    tag: slug.optional(),
+    keyPrefix: z.string().min(1).max(200).optional(),
+  }).default({}),
+});
+export type FeedFilterSpec = z.infer<typeof feedFilterSpec>;
+export const feedFilterList = z.array(feedFilterSpec).max(FEED_FILTERS_MAX, `At most ${FEED_FILTERS_MAX} filters.`)
+  .refine((list) => new Set(list.map((filter) => filter.id)).size === list.length, "Each filter needs its own id.");
+
+/**
+ * Something a publisher did for the user, shown folded under Handled for
+ * you at the bottom of Home's list until the end of the day. Never counted,
+ * pushed or floated. `undo`: the user may undo it (the publisher hears
+ * "[bb feed undo]", or its callback "handled.undo"); `link`: an Open that
+ * shows it. One or the other.
+ */
+export const feedHandledSpec = z.object({
+  /** The publisher's id for the entry: sending the same id again updates it. */
+  id: z.string().trim().min(1).max(120),
+  text: oneLine(300),
+  /** Who did it ("Inbox sweep"); the publisher's name without it. */
+  who: oneLine(80).optional(),
+  at: ms.optional(),
+  undo: z.boolean().optional(),
+  link: feedLink.optional(),
+}).refine((entry) => !(entry.undo && entry.link), "An entry has Undo or a link, not both.");
+export type FeedHandledSpec = z.infer<typeof feedHandledSpec>;
 
 /**
  * Who published an item, and its name for the source line: a thread (its
@@ -331,6 +399,16 @@ export const feedItem = z.object({
   closeReason: z.string().nullable(),
   /** How a closed item ended: its outcome (archived, sent, wont_do, done, dismissed, expired…); null while open. */
   closedAs: z.string().nullable(),
+  /** When it happens: the publisher's anchor, else the kind's (an event's start, a task's due); null puts it in the Inbox. */
+  anchor: feedAnchor.nullable(),
+  /** The publisher's tags (what its filters match). */
+  tags: z.array(z.string()),
+  /** The publisher's own filter ids it put the item in, besides what the filters match. */
+  filters: z.array(z.string()),
+  /** The user hasn't opened it since it arrived, changed, or came back from a snooze: drawn bold. */
+  unread: z.boolean(),
+  /** When it last came to the Inbox (published, woken from a snooze): newest first. */
+  surfacedAt: ms,
 }).meta({ id: "FeedItem" });
 export type FeedItem = z.infer<typeof feedItem>;
 
@@ -365,11 +443,69 @@ export const feedPublishSpec = z.object({
    * Won't do is always told, with or without it.
    */
   notifyOnClose: z.boolean().optional().describe("Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action. Won't do is always told."),
+  /** When it happens (Now & next): { type: start | due | remind, at, end? }. Without it, the kind's (an event's start, a task's due). */
+  anchor: feedAnchor.optional(),
+  /** Tags your filters match (lowercase ids). */
+  tags: z.array(feedTag).max(FEED_TAGS_MAX).optional(),
+  /** Ids of your own declared filters the item belongs to, besides what their match rules take. */
+  filters: z.array(slug).max(FEED_FILTERS_MAX).optional(),
 });
 export type FeedPublishSpec = z.infer<typeof feedPublishSpec>;
 
 /** A publisher on probation: its items are held at the bottom, folded under its name. */
 const feedHeld = z.object({ publisher: feedPublisher, items: z.array(feedItem) });
+
+/** One row of Home's list (src/feed/home.ts HomeRow): both groups share it. */
+export const feedHomeRow = z.object({
+  item: feedItem,
+  /** The left column's time: the anchor, or a snoozed item's wake time; null in the Inbox. */
+  at: ms.nullable(),
+  /** A meeting's end. */
+  end: ms.nullable(),
+  overdue: z.boolean(),
+  snoozed: z.boolean(),
+  /** An invite waiting for an answer, under today whatever its day. */
+  toAnswer: z.boolean(),
+  needsYou: z.boolean(),
+  /** The filter chips it is in. */
+  filters: z.array(z.string()),
+}).meta({ id: "FeedHomeRow" });
+export type FeedHomeRow = z.infer<typeof feedHomeRow>;
+
+/** One Handled for you row: what a publisher did, with Undo or Open. */
+export const feedHandledRow = z.object({
+  id: z.string(),
+  text: z.string(),
+  who: z.string(),
+  at: ms,
+  undo: z.boolean(),
+  link: feedLink.nullable(),
+  undone: z.boolean(),
+  publisher: feedPublisher,
+}).meta({ id: "FeedHandledRow" });
+export type FeedHandledRow = z.infer<typeof feedHandledRow>;
+
+/** A filter chip: every publisher's filter with this name, and how many rows it holds now. */
+export const feedHomeFilter = z.object({ id: z.string(), name: z.string(), icon: z.string().nullable(), count: z.number().int().min(0) }).meta({ id: "FeedHomeFilter" });
+
+/** Where Ask about this goes: a thread, and why that one (the default you set, the item's owner, or Main). */
+export const feedAskTarget = z.object({
+  threadId: z.string().nullable(),
+  title: z.string().nullable(),
+  via: z.enum(["publisher", "filter", "owner", "main", "none"]),
+}).meta({ id: "FeedAskTarget" });
+export type FeedAskTarget = z.infer<typeof feedAskTarget>;
+
+/** What an Ask default belongs to: one publisher, or one filter chip. */
+export const feedAskScope = z.union([
+  z.object({ publisher: feedPublisher.pick({ type: true, id: true }) }),
+  /** A chip as the given item's publisher declared it. */
+  z.object({ filter: z.string().min(1).max(60), item: id }),
+]);
+export type FeedAskScope = z.infer<typeof feedAskScope>;
+
+/** An IANA time zone ("America/New_York"): Home's day is the user's day. */
+const timeZone = z.string().min(1).max(100);
 
 const botInput = z.object({ botId: z.string().min(1).max(100).optional() });
 const itemInput = z.object({ id });
@@ -393,6 +529,74 @@ export const feedClientContract = defineRpcContract({
       doneToday: z.number().int().min(0),
       outcomesToday: z.record(z.string(), z.number().int().min(0)),
     }),
+  },
+  /**
+   * Home's one list (the approved V1): Now & next (today's timed rows,
+   * overdue first; `later` after today, `tomorrow` of them tomorrow), the
+   * Inbox (Needs you, then priority, then newest), Handled for you (today
+   * only), the filter chips and the Needs you count. `timeZone`: the user's,
+   * for what "today" is (the server's without it).
+   */
+  "feed.home": {
+    input: botInput.extend({ timeZone: timeZone.optional() }),
+    output: z.object({
+      botId: z.string().nullable(),
+      now: ms,
+      day: z.object({ start: ms, end: ms, tomorrowEnd: ms, timeZone: z.string() }),
+      next: z.array(feedHomeRow),
+      later: z.array(feedHomeRow),
+      tomorrow: z.number().int().min(0),
+      inbox: z.array(feedHomeRow),
+      handled: z.array(feedHandledRow),
+      held: z.array(feedHeld),
+      filters: z.array(feedHomeFilter),
+      needsYou: z.number().int().min(0),
+    }),
+  },
+  /** The app's badge: how many items need the user across all their Bots. */
+  "feed.badge": { input: z.object({}), output: z.object({ count: z.number().int().min(0) }) },
+  /** Marks an item read (the user opened it) or unread. */
+  "feed.read": { input: z.object({ id, unread: z.boolean().optional() }), output: itemOutput },
+  /** Undo on a Handled for you row: the publisher hears it and undoes the work. */
+  "feed.handled.undo": { input: z.object({ id: text(300) }), output: z.object({ row: feedHandledRow.nullable() }) },
+  /** Clears today's Handled for you (⇧E): the rows go; nothing is undone. */
+  /** ⇧E: hides today's Handled rows; `ids` brings them back through feed.handled.restore. */
+  "feed.handled.clear": { input: botInput.extend({ timeZone: timeZone.optional() }), output: z.object({ ids: z.array(z.string()) }) },
+  "feed.handled.restore": { input: botInput.extend({ ids: z.array(z.string().min(1).max(200)).max(FEED_HANDLED_RESTORE_MAX) }), output: z.object({ restored: z.number().int().min(0) }) },
+  /** Where Ask about this goes for an item: your default for its publisher or filter, else its owner, else Main. */
+  "feed.ask.target": { input: itemInput, output: z.object({ target: feedAskTarget }) },
+  /** Sets (or with null clears) the thread Ask goes to for a publisher's items or a filter's. */
+  "feed.ask.default": {
+    input: botInput.extend({ scope: feedAskScope, threadId: z.string().min(1).max(200).nullable() }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  /**
+   * The threads Ask about this can go to: where it goes now (`target`), the
+   * item's owner, Main, and the Bot's recent conversations.
+   */
+  "feed.ask.threads": {
+    input: itemInput,
+    output: z.object({ target: feedAskTarget, threads: z.array(z.object({ threadId: z.string(), title: z.string(), role: z.enum(["owner", "main", "recent"]) })) }),
+  },
+  /**
+   * Asks a thread about an item: the question, with the item as a fenced
+   * `json feed-item` block (data). `threadId` "new" starts a conversation
+   * in the Bot; without it, the item's Ask target. Answers the thread and
+   * the question's own id (`askId`, in its first line), for feed.ask.reply.
+   */
+  "feed.ask": {
+    input: z.object({ id, question: text(4000), threadId: z.string().min(1).max(200).optional() }),
+    output: z.object({ threadId: z.string(), title: z.string(), askId: z.string() }),
+  },
+  /**
+   * The thread's answer so far to the question `askId`: what it wrote after
+   * that question's own message. Empty and not done until the message is in
+   * the thread (a queued or steered one arrives later); `done` when the
+   * turn that answers it ended.
+   */
+  "feed.ask.reply": {
+    input: z.object({ threadId: text(200), askId: text(100) }),
+    output: z.object({ text: z.string(), done: z.boolean() }),
   },
   /** How many items wait in a Bot's feed (the sidebar's Home count); held publishers' items don't count. */
   "feed.count": { input: botInput, output: z.object({ botId: z.string().nullable(), count: z.number().int().min(0) }) },
@@ -463,6 +667,22 @@ export const feedPluginContract = defineRpcContract({
     output: z.object({ item: feedItem, created: z.boolean(), warnings: z.array(z.string()).optional() }),
   },
   /**
+   * Declares the plugin's filters (at most 3), replacing what it declared
+   * before; an empty list takes them away. Filters with the same name from
+   * any publisher are one chip on Home.
+   */
+  "feed.filters": { input: z.object({ filters: feedFilterList }), output: z.object({ filters: z.array(feedFilterSpec) }) },
+  /**
+   * Says what the plugin handled for the user (Handled for you, folded at
+   * the bottom of Home until the day ends; never counted or pushed). An
+   * entry with `undo`: Studio calls `callback` with actionId "handled.undo"
+   * and `handled` when the user undoes it.
+   */
+  "feed.handled": {
+    input: z.object({ entries: z.array(feedHandledSpec).min(1).max(FEED_HANDLED_MAX), botId: z.string().min(1).max(100).optional(), callback: text(200).optional() }),
+    output: z.object({ rows: z.array(feedHandledRow) }),
+  },
+  /**
    * Resolves an item by key: done (it leaves the feed, with the action's
    * outcome) or failed (it stays open with the note). `keepOpen` with ok:
    * the action is done but the item stays open (Draft reply: the draft came
@@ -497,6 +717,8 @@ export const feedCallbackInput = z.object({
    */
   closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired", "wont_do"]), outcome: z.string().optional(), reason: z.string().nullable().optional() }).optional(),
   reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired", "wont_do"]) }).optional(),
+  /** actionId "handled.undo": the user undid a Handled for you entry (`id` is yours; `key` is it too). */
+  handled: z.object({ id: z.string(), text: z.string() }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 

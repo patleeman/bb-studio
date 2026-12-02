@@ -1,12 +1,14 @@
 import XCTest
 
-/// The feed on Home, offline (`-qaFeedDemo`: synthetic items, one of every
-/// kind): the card and "N things are ready", its first two actions and More,
-/// Snooze with its toast and Undo, Forward and Won't do, 👎 in two steps, an item opened whole with its draft edited above
-/// the keyboard, the snoozed list and the empty state. On the iPhone and the
-/// folded Duo (the same layout, with every control away from the top left);
-/// the open Duo lists the items on the left and opens one on the right.
-/// `FEED_OUT` keeps PNGs.
+/// Home's list, offline (`-qaFeedDemo`: synthetic items, one of every kind,
+/// plus an overdue task and a meeting in 12 minutes): Now & next with the
+/// now-line and Tomorrow, the Inbox, a chip, Handled for you with Clear and
+/// Undo; an item opened from its row with Snooze and its toast's Undo,
+/// Forward, Won't do and 👎 in two steps, Ask with the agent's edit kept or
+/// undone, its draft edited above the keyboard; swipes on the rows; the
+/// snoozed list and the empty state. On the iPhone and the folded Duo (the
+/// item's actions at the foot, away from the top left); the open Duo lists
+/// the items on the left and opens one on the right. `FEED_OUT` keeps PNGs.
 final class FeedUITests: ServerIsolatedUITestCase {
     private let app = XCUIApplication()
     private var isDuo: Bool { UIDevice.current.name.lowercased().contains("duo") }
@@ -23,57 +25,97 @@ final class FeedUITests: ServerIsolatedUITestCase {
         app.launchOffline()
     }
 
-    private func waitForCard(file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(any("feedTopCard").waitForExistence(timeout: 30), "the feed's card on Home", file: file, line: line)
+    private func waitForHome(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 30), "Home's list", file: file, line: line)
     }
 
-    private func lead(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
-        let lead = any("feedLead")
-        let says = NSPredicate { _, _ in lead.exists && lead.label.contains(text) }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: says, object: nil)], timeout: 10), .completed,
-                       "the lead says \(text) (it says \(lead.exists ? lead.label : "nothing"))", file: file, line: line)
+    /// Opens an item from its row on Home.
+    private func open(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let row = any("feedRow-\(id)")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "\(id)'s row", file: file, line: line)
+        row.tap()
+        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 10), "\(id) opens", file: file, line: line)
+    }
+
+    private func gone(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(any("feedRow-\(id)").waitForNonExistence(timeout: 10), "\(id) left the list", file: file, line: line)
     }
 
     // MARK: Home
 
-    func testHomeShowsTheTopCardAndSnoozeUndoes() throws {
+    func testHomeListsNowAndNextTheInboxAndHandled() throws {
         launch()
-        waitForCard()
-        lead("13 things are ready")
-        XCTAssertTrue(any("feedCard-fd_email").exists, "the high-priority email first")
+        waitForHome()
+        XCTAssertTrue(any("feedNowNext").exists, "Now & next")
+        XCTAssertTrue(any("feedRow-fd_overdue").exists, "the overdue task, first")
+        XCTAssertTrue(any("feedRow-fd_meeting").exists, "the meeting in 12 minutes")
+        XCTAssertTrue(app.staticTexts["in 12m"].exists || app.staticTexts["in 11m"].exists, "how soon")
+        XCTAssertTrue(any("feedNowLine").exists, "the now-line")
+        XCTAssertTrue(any("feedNeedsYou").label.contains("need"), "N need you")
+        XCTAssertLessThan(any("feedRow-fd_overdue").frame.minY, any("feedRow-fd_meeting").frame.minY)
+        XCTAssertLessThan(any("feedRow-fd_meeting").frame.minY, any("feedRow-fd_email").frame.minY, "Now & next above the Inbox")
+        shot("home-list")
+
+        any("feedTomorrow").tap()
+        XCTAssertTrue(any("feedRow-fd_event").waitForExistence(timeout: 5), "tomorrow's 1:1, under Tomorrow")
+
+        any("feedChip-email").tap()
+        XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 5))
+        XCTAssertTrue(any("feedRow-fd_overdue").waitForNonExistence(timeout: 5), "Email shows only mail")
+        shot("home-filter")
+        any("feedChip-email").tap()
+        XCTAssertTrue(any("feedRow-fd_overdue").waitForExistence(timeout: 5), "All again")
+
+        let handled = any("feedHandled")
+        for _ in 0..<8 where !handled.exists { app.swipeUp() }
+        XCTAssertTrue(handled.waitForExistence(timeout: 5), "Handled for you today, at the end")
+        handled.tap()
+        XCTAssertTrue(any("feedHandledRow-fd_digest:e1").waitForExistence(timeout: 5), "unfolded")
+        any("feedHandledUndo-fd_digest:e1").tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Undone'")).firstMatch.waitForExistence(timeout: 10),
+                      "undone, and said so")
+        shot("home-handled")
+        any("feedHandledClear").tap()
+        XCTAssertTrue(app.staticTexts["Cleared 3 handled"].waitForExistence(timeout: 5), "the toast")
+        XCTAssertTrue(handled.waitForNonExistence(timeout: 5), "cleared")
+        any("feedToastUndo").tap()
+        XCTAssertTrue(handled.waitForExistence(timeout: 10), "Undo brings them back")
+    }
+
+    func testSnoozeFromAnItemAndUndo() throws {
+        launch()
+        waitForHome()
+        open("fd_email")
         XCTAssertTrue(app.staticTexts["Renewal questions for next year"].exists, "drawn as mail")
         XCTAssertTrue(any("feedReplyTo").exists, "Reply goes to someone other than the sender")
         XCTAssertEqual(any("feedPrimary").label, "Send reply")
         XCTAssertEqual(any("feedAction-archive").label, "Archive", "the second action beside it")
-        // The folded Duo lists the next items first: "2 snoozed" is further down.
-        if !isDuo { XCTAssertTrue(any("feedSnoozedLink").exists, "2 snoozed") }
-        shot("home-card")
+        shot("item-email-actions")
 
         // More: the publisher's actions, then Studio's Snooze and Won't do.
         any("feedMore").tap()
-        for label in ["Forward", "Mark read", "Snooze", "Won't reply", "Not useful"] {
+        for label in ["Forward", "Mark read", "Snooze", "Won't reply"] {
             XCTAssertTrue(menuItem(label).waitForExistence(timeout: 5), "\(label) in More")
         }
-        shot("home-more")
+        shot("item-more")
         menuItem("Snooze").tap()
         let tomorrow = menuItem("Tomorrow")
         XCTAssertTrue(tomorrow.waitForExistence(timeout: 5), "the Snooze menu's times")
         XCTAssertTrue(menuItem("Pick a time").exists, "Pick a time…")
-        shot("home-snooze-menu")
         tomorrow.tap()
         let back = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Back tomorrow at'")).firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5), "the toast")
-        lead("12 things are ready")
-        XCTAssertTrue(any("feedCard-fd_invite").exists, "the next item comes up")
-        // Undo within the toast's 6 seconds.
+        XCTAssertTrue(any("feedItemScreen").waitForNonExistence(timeout: 10), "back on Home")
+        XCTAssertTrue(any("feedRow-fd_invite").exists || any("feedRow-fd_pr").exists, "Home")
+        // Undo within the toast's 6 seconds: back in the Inbox.
         app.buttons["feedToastUndo"].firstMatch.tap()
-        lead("13 things are ready")
-        XCTAssertTrue(any("feedCard-fd_email").waitForExistence(timeout: 10), "Undo brings it back")
+        XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 10), "Undo brings it back")
     }
 
     func testWontDoWithItsReasonAndThumbsDownInTwoSteps() throws {
         launch()
-        waitForCard()
+        waitForHome()
+        open("fd_email")
         any("feedMore").tap()
         let wontDo = menuItem("Won't reply")
         XCTAssertTrue(wontDo.waitForExistence(timeout: 5), "the email's Won't do, in More")
@@ -84,32 +126,32 @@ final class FeedUITests: ServerIsolatedUITestCase {
         let reason = alert.textFields.firstMatch
         reason.tap()
         reason.typeText("Sam is answering her")
-        shot("home-wont-do")
+        shot("item-wont-do")
         alert.buttons["Won't reply"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Won't do"].waitForExistence(timeout: 5), "the toast")
-        XCTAssertTrue(any("feedCard-fd_invite").waitForExistence(timeout: 5))
-        XCTAssertTrue(any("feedConflict").exists, "the invite's conflict, drawn")
+        gone("fd_email")
 
         sleep(1)
-        any("feedMore").tap()
-        let down = app.buttons["Not useful"].firstMatch
-        XCTAssertTrue(down.waitForExistence(timeout: 5), "Not useful in ⋯")
+        open("fd_pr")
+        let down = any("feedDown")
+        XCTAssertTrue(down.waitForExistence(timeout: 5), "👎 under the card")
         down.tap()
         XCTAssertTrue(any("feedDownPrompt").waitForExistence(timeout: 5), "step 1: What was off?")
         XCTAssertFalse(any("feedDownSend").isEnabled, "a reason first")
         any("feedReason-time").tap()
-        shot("home-thumbs-down")
+        shot("item-thumbs-down")
         any("feedDownSend").tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Got it.'")).firstMatch.waitForExistence(timeout: 5),
                       "step 2: folded into the toast's line")
-        lead("11 things are ready")
+        gone("fd_pr")
         any("feedToastUndo").tap()
-        lead("12 things are ready")
+        XCTAssertTrue(any("feedRow-fd_pr").waitForExistence(timeout: 10), "Undo brings it back")
     }
 
     func testForwardAsksForOneFullAddressAndConfirmsNamingThem() throws {
         launch()
-        waitForCard()
+        waitForHome()
+        open("fd_email")
         any("feedMore").tap()
         let forward = menuItem("Forward")
         XCTAssertTrue(forward.waitForExistence(timeout: 5))
@@ -137,21 +179,24 @@ final class FeedUITests: ServerIsolatedUITestCase {
         // A dialog's buttons don't take identifiers: the confirm is the one named Forward.
         let confirm = app.buttons.matching(NSPredicate(format: "label == 'Forward'")).firstMatch
         confirm.tap()
-        XCTAssertTrue(any("feedWorking").waitForExistence(timeout: 10), "Working… until the publisher forwards it")
+        // Sent: back on Home, where its row says Working… (the card says it too while it's still up).
+        let working = NSPredicate { _, _ in self.any("feedWorking").exists || self.app.staticTexts["Working…"].exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: working, object: nil)], timeout: 10), .completed,
+                       "Working… until the publisher forwards it")
     }
 
     func testSwipesRunTheFinishAndSnooze() throws {
         launch()
-        waitForCard()
-        any("feedTopCard").swipeRight()
+        waitForHome()
+        any("feedRow-fd_email").swipeRight()
         let archive = any("feedSwipe-archive")
         if archive.waitForExistence(timeout: 3) { archive.tap() }
-        // Archive is the publisher's to do: the card shows Working… until it does.
-        XCTAssertTrue(any("feedWorking").waitForExistence(timeout: 10), "Archive sent")
-        any("feedTopCard").swipeLeft()
+        // Archive is the publisher's to do: the row says Working… until it does.
+        XCTAssertTrue(app.staticTexts["Working…"].waitForExistence(timeout: 10), "Archive sent")
+        any("feedRow-fd_decision").swipeLeft()
         let snoozeSwipe = any("feedSwipeSnooze")
         if snoozeSwipe.waitForExistence(timeout: 3) { snoozeSwipe.tap() }
-        lead("12 things are ready")
+        gone("fd_decision")
     }
 
     func testSnoozedListAndEmptyState() throws {
@@ -166,18 +211,18 @@ final class FeedUITests: ServerIsolatedUITestCase {
         any("feedSnoozed-fd_snoozed1").swipeLeft()
         app.buttons["Bring back"].firstMatch.tap()
         app.goHome()
-        XCTAssertTrue(any("feedCard-fd_snoozed1").waitForExistence(timeout: 10), "brought back")
+        XCTAssertTrue(any("feedRow-fd_snoozed1").waitForExistence(timeout: 10), "brought back")
     }
 
     // MARK: An item, whole
 
     func testEmailOpensWholeAndItsDraftEditsAboveTheKeyboard() throws {
         launch()
-        waitForCard()
-        any("feedCard-fd_email").tap()
-        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 10), "pushed")
+        waitForHome()
+        open("fd_email")
         XCTAssertTrue(any("feedEmailMessage").waitForExistence(timeout: 5), "the latest message, whole")
-        XCTAssertTrue(app.navigationBars["1 of 13"].exists || app.staticTexts["1 of 13"].exists, "its place in the feed")
+        let place = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of 17'")).firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 5), "its place in the list")
         XCTAssertTrue(any("feedLink").exists, "the deep view")
         shot("item-email")
 
@@ -195,9 +240,34 @@ final class FeedUITests: ServerIsolatedUITestCase {
         shot("item-email-editing")
 
         send.tap()
-        XCTAssertTrue(any("feedTopCard").waitForExistence(timeout: 10), "back on Home once sent")
-        XCTAssertTrue(any("feedWorking").waitForExistence(timeout: 10), "Working… until the publisher resolves it")
+        XCTAssertTrue(any("feedItemScreen").waitForNonExistence(timeout: 10), "back on Home once sent")
+        XCTAssertTrue(app.staticTexts["Working…"].waitForExistence(timeout: 10), "Working… until the publisher resolves it")
         shot("home-working")
+    }
+
+    func testAskAboutAnItemAndKeepOrUndoTheAgentsEdit() throws {
+        launch()
+        waitForHome()
+        open("fd_email")
+        let field = any("feedAskField")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Ask at the foot")
+        XCTAssertTrue(any("feedAskPicker").label.contains("Comms runner"), "to the item's owner by default")
+        field.tap()
+        field.typeText("Can we offer a discount for two years?")
+        any("feedAskSend").tap()
+        let answer = any("feedAskAnswer")
+        XCTAssertTrue(answer.waitForExistence(timeout: 10), "the answer, in place")
+        let done = NSPredicate { _, _ in answer.exists && answer.label.contains("I added a line") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 15), .completed, "all of it")
+        XCTAssertTrue(any("feedAskKeep").waitForExistence(timeout: 10), "the agent changed the draft: Keep or Undo")
+        XCTAssertTrue(app.textViews["Reply"].value.debugDescription.contains("15% off year two"), "the draft has the line")
+        XCTAssertTrue(any("feedAskOpen").exists, "Open in conversation")
+        shot("item-ask")
+        any("feedAskUndoEdit").tap()
+        XCTAssertTrue(any("feedAskKeep").waitForNonExistence(timeout: 5))
+        let undone = NSPredicate { _, _ in !(self.app.textViews["Reply"].value.debugDescription.contains("15% off year two")) }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: undone, object: nil)], timeout: 5), .completed,
+                       "Undo puts the draft back")
     }
 
     func testEveryKindRendersWhole() throws {
@@ -235,7 +305,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
         let choose = any("feedPrimary")
         XCTAssertTrue(choose.isEnabled, "Answer is on: there is a choice")
         choose.tap()
-        XCTAssertTrue(any("feedTopCard").waitForExistence(timeout: 10), "sent, and back on Home")
+        XCTAssertTrue(any("feedItemScreen").waitForNonExistence(timeout: 10), "sent, and back on Home")
         XCTAssertFalse(any("feedFailure").exists, "the demo took the answer: it carried a choice")
     }
 
@@ -262,24 +332,18 @@ final class FeedUITests: ServerIsolatedUITestCase {
     func testFoldedDuoKeepsEveryControlByTheThumb() throws {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
         launch()
-        waitForCard()
+        waitForHome()
         let window = app.windows.firstMatch.frame
         XCTAssertLessThan(window.width, 500, "folded: the outer screen")
-        let send = any("feedPrimary"), more = any("feedMore")
-        XCTAssertGreaterThan(send.frame.minX, more.frame.maxX, "the primary sits last, by the thumb")
-        for id in ["feedPrimary", "feedAction-archive", "feedMore"] {
-            let frame = any(id).frame
-            XCTAssertFalse(frame.midX < window.width / 2 && frame.midY < window.height / 3, "\(id) isn't top left")
-        }
-        XCTAssertTrue(any("feedRow-fd_invite").exists, "the next items under the card")
         shot("duo-folded-home")
-        any("feedRow-fd_invite").tap()
-        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 10))
-        let primary = any("feedPrimary")
+        open("fd_email")
+        let primary = any("feedPrimary"), more = any("feedMore")
         XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(primary.frame.minX, more.frame.maxX, "the primary sits last, by the thumb")
         XCTAssertGreaterThan(primary.frame.minY, window.height / 2, "the actions at the bottom")
         XCTAssertGreaterThan(primary.frame.midX, window.width / 2, "the primary on the right")
-        XCTAssertGreaterThan(any("feedMore").frame.minY, window.height / 2, "More at the bottom")
+        XCTAssertGreaterThan(more.frame.minY, window.height / 2, "More at the bottom")
+        XCTAssertGreaterThan(any("feedAskField").frame.minY, window.height / 2, "Ask at the foot too")
         shot("duo-folded-item")
     }
 
@@ -287,14 +351,13 @@ final class FeedUITests: ServerIsolatedUITestCase {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
         // `-qaBotDemo` lets `qa-duo/` commands size the window as the inner screen.
         launch(["-qaBotDemo", "chat"])
-        waitForCard()
+        waitForHome()
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/landscape")!)
         sleep(3)
         shot("duo-open-start")
-        let row = any("feedRow-fd_pr")
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "the feed as rows in Home's column")
-        XCTAssertFalse(any("feedTopCard").exists, "no card stack in the column")
-        app.press(row, id: "feedRow-fd_pr")
+        let row = any("feedRow-fd_email")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the list in Home's column")
+        app.press(row, id: "feedRow-fd_email")
         XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 10), "the item on the right page")
         XCTAssertTrue(any("conversationColumn").exists)
         XCTAssertTrue(row.isSelected, "the row shows as chosen")

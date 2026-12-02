@@ -1,10 +1,10 @@
-// One feed item in Studio's frame: the source line (publisher · reason), the
+// One feed item in Studio's frame (a card, or Home's reading pane): the source line (publisher · reason), the
 // kind's body, then the action bar (src/feed/ui/actions.tsx: the first
 // actions, then More with Snooze and Won't do), the item's link and 👍/👎.
 // An action that asks (Won't do's reason, Forward's recipients, a confirm)
 // opens its step below the bar. A 👎 asks what was off in one step, then
 // the card folds to a line with Undo.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../kit/ui/icon";
 import type { FeedActionInput, FeedItem, FeedItemAction } from "../contract";
 import { actionForKey, FEED_BTN as BTN, FEED_PRIMARY as PRIMARY, FeedActionBar, FeedAskPanel, useFeedActions } from "./actions";
@@ -42,6 +42,16 @@ export interface FeedCardProps {
   /** The page's keys: ⌘↵ runs the primary as its button does; a letter runs its action (E the finish, W Won't do) with its steps. */
   controlRef?: { current: FeedCardControl | null };
   now?: number;
+  /** Home's reading pane: no frame, a larger title, the keys on the buttons, and `below` (Ask) under a scrolling body. */
+  variant?: "card" | "pane";
+  /** Draws the middle instead of the kind's renderer (a meeting's afternoon strip on Home). */
+  body?: ReactNode;
+  /** Fields an agent just changed (path → the text before), shown marked. */
+  highlight?: Record<string, string> | undefined;
+  /** The "." key: More's menu. */
+  moreOpen?: boolean;
+  onMoreOpenChange?(open: boolean): void;
+  below?: ReactNode;
 }
 
 export interface FeedCardControl {
@@ -50,7 +60,8 @@ export interface FeedCardControl {
   key(letter: string): boolean;
 }
 
-export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onFeedback, onOpen, controlRef, now = Date.now() }: FeedCardProps) {
+export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onFeedback, onOpen, controlRef, now = Date.now(), variant = "card", body, highlight, moreOpen, onMoreOpenChange, below }: FeedCardProps) {
+  const pane = variant === "pane";
   const [edits, setEdits] = useState<Edits>(item.edits);
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState<DownReason | null>(null);
@@ -108,7 +119,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
 
   if (item.feedback === "down" && !asking) {
     return (
-      <article data-testid="feed-card" data-item={item.id} data-folded="" className="flex items-start gap-2.5 rounded-lg border border-border bg-card px-4 py-3.5 text-[13px]">
+      <article data-testid="feed-card" data-item={item.id} data-folded="" className={`flex items-start gap-2.5 px-4 py-3.5 text-[13px] ${pane ? "" : "rounded-lg border border-border bg-card"}`}>
         <Icon name="Check" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <p className="min-w-0 flex-1">Marked not useful.</p>
         <button type="button" className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => onFeedback(null)}>Undo</button>
@@ -116,22 +127,26 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
     );
   }
 
-  return (
-    <article data-testid="feed-card" data-item={item.id} data-kind={item.kind} className="rounded-lg border border-border bg-card text-card-foreground">
-      <header className="flex items-center gap-2 px-[18px] pt-3.5 text-xs text-muted-foreground">
+  const x = pane ? "px-5" : "px-[18px]";
+  const content = (
+    <>
+      <header className={`flex items-center gap-2 ${x} pt-3.5 text-xs text-muted-foreground`}>
         <span aria-hidden className="grid size-[18px] shrink-0 place-items-center rounded-[5px] bg-muted"><Icon name={KIND_ICONS[item.kind]} className="size-[11px]" /></span>
         <span className="min-w-0 truncate" data-testid="feed-source">{item.publisher.title}{item.reason ? ` · ${item.reason}` : ""}</span>
       </header>
-      <div className="px-[18px] pt-2.5">
-        <h2 className="text-[15.5px] font-semibold leading-snug" data-testid="feed-title">{item.title}</h2>
+      <div className={`${x} pt-2.5`}>
+        {pane
+          ? <h1 className="text-lg font-semibold leading-snug" data-testid="feed-title">{item.title}</h1>
+          : <h2 className="text-[15.5px] font-semibold leading-snug" data-testid="feed-title">{item.title}</h2>}
       </div>
-      <div className="px-[18px] pt-3 pb-0.5" onBlur={flush}>
-        <FeedBody item={item} edits={edits} setEdit={setEdit} act={actFromBody} open={onOpen} busy={busy} />
+      <div className={`${x} pt-3 pb-0.5`} onBlur={flush}>
+        {body ?? <FeedBody item={item} edits={edits} setEdit={setEdit} act={actFromBody} open={onOpen} busy={busy} highlight={highlight} />}
       </div>
-      {failed ? <p role="alert" className="mx-[18px] mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive" data-testid="feed-failed">{failed}</p> : null}
-      <footer className="flex flex-wrap items-center gap-0.5 px-3.5 py-3.5 pl-[18px]">
-        <FeedActionBar item={item} run={steps.run} busy={busy} failed={!!failed} blocked={blocked} now={now}
-          snoozeOpen={snoozeOpen} onSnoozeOpenChange={onSnoozeOpenChange} onSnooze={onSnooze} onPickTime={onPickTime} />
+      {failed ? <p role="alert" className={`${pane ? "mx-5" : "mx-[18px]"} mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive`} data-testid="feed-failed">{failed}</p> : null}
+      <footer className={`flex flex-wrap items-center gap-0.5 px-3.5 py-3.5 ${pane ? "pl-5" : "pl-[18px]"}`}>
+        <FeedActionBar item={item} run={steps.run} busy={busy} failed={!!failed} blocked={blocked} now={now} hints={pane}
+          snoozeOpen={snoozeOpen} onSnoozeOpenChange={onSnoozeOpenChange} onSnooze={onSnooze} onPickTime={onPickTime}
+          moreOpen={moreOpen} onMoreOpenChange={onMoreOpenChange} />
         {item.link ? <button type="button" className={BTN} data-testid="feed-link" onClick={() => onOpen(item.link!.href, item.link!.label)}>{item.link.label}</button> : null}
         <span className="flex-1" />
         <button type="button" className={ICON_BTN} aria-label="Useful" aria-pressed={item.feedback === "up"} onClick={() => onFeedback(item.feedback === "up" ? null : "up")}><Icon name="studio/thumb" className="size-3.5" /></button>
@@ -155,6 +170,15 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
           </div>
         </form>
       ) : null}
-    </article>
+    </>
   );
+  if (pane) {
+    return (
+      <article data-testid="feed-card" data-item={item.id} data-kind={item.kind} className="flex min-h-0 flex-1 flex-col text-card-foreground">
+        <div className="min-h-0 flex-1 overflow-y-auto">{content}</div>
+        {below}
+      </article>
+    );
+  }
+  return <article data-testid="feed-card" data-item={item.id} data-kind={item.kind} className="rounded-lg border border-border bg-card text-card-foreground">{content}{below}</article>;
 }

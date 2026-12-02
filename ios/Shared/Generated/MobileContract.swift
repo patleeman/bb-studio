@@ -173,8 +173,9 @@ public enum Mobile {
     public var interactionId: String?
     public var feedItemId: String?
     public var quietsReply: Bool?
+    public var badge: Int?
 
-    public init(title: String? = nil, body: String? = nil, kind: NotifyInputKind? = nil, threadId: String? = nil, projectId: String? = nil, path: String? = nil, category: String? = nil, loopId: String? = nil, actions: [NotifyInputActionsItem]? = nil, loopKind: NotifyInputLoopKind? = nil, options: [String]? = nil, coalesceKey: String? = nil, botId: String? = nil, conversationId: String? = nil, workerId: String? = nil, interactionId: String? = nil, feedItemId: String? = nil, quietsReply: Bool? = nil) {
+    public init(title: String? = nil, body: String? = nil, kind: NotifyInputKind? = nil, threadId: String? = nil, projectId: String? = nil, path: String? = nil, category: String? = nil, loopId: String? = nil, actions: [NotifyInputActionsItem]? = nil, loopKind: NotifyInputLoopKind? = nil, options: [String]? = nil, coalesceKey: String? = nil, botId: String? = nil, conversationId: String? = nil, workerId: String? = nil, interactionId: String? = nil, feedItemId: String? = nil, quietsReply: Bool? = nil, badge: Int? = nil) {
       self.title = title
       self.body = body
       self.kind = kind
@@ -193,6 +194,7 @@ public enum Mobile {
       self.interactionId = interactionId
       self.feedItemId = feedItemId
       self.quietsReply = quietsReply
+      self.badge = badge
     }
   }
 

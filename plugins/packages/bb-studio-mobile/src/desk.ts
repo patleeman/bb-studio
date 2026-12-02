@@ -95,6 +95,8 @@ export type DeskHoldDeps = {
   seen(key: { threadId: string; workerId?: string }): Promise<boolean | undefined>;
   /** Whether a held needs-you push still says something on release: false once its ask is over (read since `heldAt`, or its item closed). */
   stillNeeded?(message: ExpoMessage, heldAt: number): Promise<boolean>;
+  /** How many items need the user now (Studio's count across their Bots), for the badge a held push carries; undefined keeps the one it was held with. */
+  badge?(): Promise<number | undefined>;
   /** Sends the pushes that go out when the user leaves. */
   send(messages: ExpoMessage[]): Promise<void>;
   log?(message: string): void;
@@ -219,7 +221,7 @@ export class DeskHold {
       const unseen = pushes.filter((push, index) => (needsYou(push.message) ? needed[index] : unique.get(ids[index]!)?.seen !== true));
       // Each needs-you goes out as itself (its item, its key); the other unseen pushes as before.
       const messages = [...unseen.filter((push) => needsYou(push.message)).map((push) => push.message), ...awayMessages(unseen.filter((push) => !needsYou(push.message)))];
-      if (messages.length > 0) await this.deps.send(messages);
+      if (messages.length > 0) await this.deps.send(await this.recounted(messages));
       if (this.disposed) return;
       this.deps.log?.(`desk: away; ${pushes.length} held, ${unseen.length} unseen, sent ${messages.length}${messages.length ? `: ${messages.map((message) => JSON.stringify(message.title ?? "")).join(", ")}` : ""}`);
     }).catch((error: unknown) => {
@@ -227,6 +229,14 @@ export class DeskHold {
     });
     this.releasing = task;
     return task;
+  }
+
+  /** The badge is counted when a push goes out, not when it was held: what needs the user may have changed while they were at the desk. */
+  private async recounted(messages: ExpoMessage[]): Promise<ExpoMessage[]> {
+    if (!this.deps.badge || !messages.some((message) => typeof message.data?.badge === "number")) return messages;
+    const badge = await this.deps.badge().catch(() => undefined);
+    if (badge === undefined) return messages;
+    return messages.map((message) => (typeof message.data?.badge === "number" ? { ...message, data: { ...message.data, badge } } : message));
   }
 
   dispose(): void {

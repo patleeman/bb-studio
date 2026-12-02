@@ -20,13 +20,18 @@ import type { Interaction } from "../worker-approvals";
 
 /**
  * What Studio Mobile asks Studio: before it sends a needs-you push it held
- * at the desk, whether its item is still open; and whether a turn was the
- * user's typed Feed reply.
+ * at the desk, whether its item is still open and how many items need the
+ * user now (the badge); and whether a turn was the user's typed Feed reply.
  */
 export const needsYouRpcContract = defineRpcContract({
   "needsYou.open": {
     input: z.object({ itemIds: z.array(z.string().min(1).max(200)).max(50) }),
     output: z.object({ open: z.array(z.string()) }),
+  },
+  /** How many items need the user across all their Bots: the badge a held push carries when it goes out. */
+  "needsYou.count": {
+    input: z.object({}),
+    output: z.object({ count: z.number().int().min(0) }),
   },
   /** Studio Mobile asks whether a turn's request is a Feed action carrying words the user typed (only Studio records those): its reply then pushes. */
   "needsYou.feedReply": {
@@ -58,6 +63,7 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
     projectOf: async (threadId) => ((await bb.sdk.threads.get({ threadId }).catch(() => null)) as { projectId?: string | null } | null)?.projectId ?? null,
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
     pushing,
+    needsYouCount: () => feed.needsYouTotal(),
     defaultProjectId: PERSONAL_PROJECT_ID,
   });
 
@@ -103,6 +109,7 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
   });
   bb.rpc.register(needsYouRpcContract, {
     "needsYou.feedReply": ({ threadId, sequence }) => ({ feedReply: feed.store.isReply(threadId, sequence) }),
+    "needsYou.count": () => ({ count: feed.needsYouTotal() }),
     "needsYou.open": ({ itemIds }) => ({
       open: itemIds.filter((id) => {
         const item = feed.store.get(id);
