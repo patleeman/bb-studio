@@ -1,0 +1,112 @@
+// Wires Signals (src/signals/) into Studio: its folder in Studio's data dir,
+// the feed (Signals publishes as an in-process plugin publisher), wakes
+// through Runners.liveThread or a thread, Jev for "ask", and the page's RPCs.
+import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
+import type Database from "better-sqlite3";
+import type { FeedService } from "../feed/service";
+import type { FeedCallbackInput } from "../feed/contract";
+import { rpcErrorStatus } from "../kit/server/index";
+import type { Runners } from "../runners";
+import { signalsDir } from "../signals/config";
+import { SIGNALS_CHANGED_CHANNEL, signalsRpcContract } from "../signals/contract";
+import { SIGNALS_CALLBACK, SignalsService, type SignalsDeps } from "../signals/service";
+
+/** The feed publisher id Signals uses: Studio's own, not an installed plugin's. */
+export const SIGNALS_PLUGIN_ID = "studio-signals";
+const SIGNAL_MS = 250;
+
+/**
+ * Sends a wake to its owner: a runner's live thread (rescued when it was
+ * archived, as an action would), or a thread that isn't archived or deleted.
+ */
+export function ownerWaker(deps: {
+  runners: Pick<Runners, "byId" | "liveThread">;
+  threadGone(threadId: string): Promise<boolean>;
+  send(threadId: string, text: string): Promise<void>;
+}): SignalsDeps["wake"] {
+  return async (owner, text) => {
+    let threadId: string | null;
+    if (owner.startsWith("run_")) {
+      if (!deps.runners.byId(owner)) throw new Error(`No runner ${owner}.`);
+      threadId = await deps.runners.liveThread(owner, true);
+      if (!threadId) throw new Error(`Runner ${owner} has no live thread.`);
+    } else {
+      if (await deps.threadGone(owner)) throw new Error(`Thread ${owner} is archived or deleted.`);
+      threadId = owner;
+    }
+    await deps.send(threadId, text);
+  };
+}
+
+export function setupSignals(deps: {
+  bb: BbPluginApi;
+  db: Database.Database;
+  feed: FeedService;
+  registerLocalPublisher(pluginId: string, publisher: { title: string; callback(method: string, input: FeedCallbackInput): Promise<void> }): () => void;
+  runners: Pick<Runners, "byId" | "liveThread">;
+  systemOne?: NonNullable<SignalsDeps["ask"]>;
+  defaultBot(): string | null;
+  isDisposed(): boolean;
+}) {
+  const { bb } = deps;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const changed = () => {
+    timer ??= setTimeout(() => { timer = null; bb.realtime.publish(SIGNALS_CHANGED_CHANNEL, {}); }, SIGNAL_MS);
+  };
+  const threadGone = async (threadId: string) => {
+    try {
+      const thread = await bb.sdk.threads.get({ threadId }) as { archivedAt?: number | null; deletedAt?: number | null } | null;
+      return !thread || thread.archivedAt != null || thread.deletedAt != null;
+    } catch (error) { return rpcErrorStatus(error) === 404; }
+  };
+  const service = new SignalsService({
+    db: deps.db,
+    root: signalsDir(bb.server.experimental_dataDir),
+    feed: {
+      publish: async (spec, botId) => {
+        const result = await deps.feed.publishFromPlugin(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined);
+        return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
+      },
+      resolve: (key, ok, note, botId) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined); },
+    },
+    wake: ownerWaker({
+      runners: deps.runners, threadGone,
+      send: async (threadId, text) => { await bb.sdk.threads.send({ threadId, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never); },
+    }),
+    ...(deps.systemOne ? { ask: deps.systemOne } : {}),
+    defaultBot: deps.defaultBot,
+    changed,
+    warn: (message) => bb.log.warn(message),
+  });
+  const unregister = deps.registerLocalPublisher(SIGNALS_PLUGIN_ID, {
+    title: "Signals",
+    callback: async (method, input) => {
+      if (method !== SIGNALS_CALLBACK) return;
+      const item = deps.feed.store.get(input.itemId);
+      // The action script runs after the feed shows Working…; Signals resolves the item when it ends.
+      void service.callback(input, item?.botId ?? null).catch((error) => {
+        bb.log.warn(`signals: action failed: ${(error as Error)?.message ?? error}`);
+        try { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, input.key, false, "The action failed.", item?.botId); } catch { /* gone */ }
+      });
+    },
+  });
+
+  // The page's verbs are for the user's own clients, not other plugins.
+  const userClient = (context: { experimental_caller?: { kind: string } } | undefined) => {
+    if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may read or change Signals." });
+  };
+  bb.rpc.register(signalsRpcContract, {
+    "signals.overview": ({ source, limit }, context) => { userClient(context); return service.overview(limit ?? 100, source); },
+    "signals.setEnabled": async ({ id, enabled }, context) => { userClient(context); await service.setEnabled(id, enabled); return { ok: true as const }; },
+    "signals.restart": async ({ id }, context) => { userClient(context); await service.restart(id); return { ok: true as const }; },
+    "signals.reload": async (_input, context) => { userClient(context); await service.reload(); return { ok: true as const }; },
+  });
+
+  void service.start().catch((error) => { if (!deps.isDisposed()) bb.log.warn(`signals: couldn't start: ${(error as Error)?.message ?? error}`); });
+  bb.onDispose(async () => {
+    if (timer) clearTimeout(timer);
+    unregister();
+    await service.dispose();
+  });
+  return { signals: service };
+}

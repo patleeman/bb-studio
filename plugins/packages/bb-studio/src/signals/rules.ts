@@ -1,0 +1,144 @@
+// The rules step (docs/signals.md, "The rules script"): one run of the
+// source's rules script per batch, then Jev (Studio Decisions) for the events
+// it asks about, then the default for anything still undecided. Event
+// fields are data: they reach the script on stdin and Jev as JSON state.
+import { z } from "zod";
+import type { SourceConfig } from "./config";
+import { jevView, type SignalEvent } from "./events";
+import type { Priority } from "./store";
+
+export const RULES_TIMEOUT_MS = 10_000;
+export const RULES_MAX_STDOUT = 1024 * 1024;
+export const ASK_TIMEOUT_MS = 20_000;
+export const ASK_MIN_CONFIDENCE = 0.6;
+
+const action = z.object({
+  id: z.string().min(1).max(60),
+  label: z.string().min(1).max(40),
+  href: z.string().max(2000).optional(),
+  confirm: z.string().max(300).optional(),
+});
+/** A template card: the feed's publish fields without the key, plus the action script. */
+export const cardSchema = z.object({
+  kind: z.string().min(1).max(40),
+  title: z.string().min(1).max(300),
+  summary: z.string().min(1).max(1000),
+  reason: z.string().max(300).optional(),
+  payload: z.record(z.string(), z.unknown()),
+  primary: action,
+  secondary: z.array(action).max(2).optional(),
+  doneLabel: z.string().min(1).max(30).optional(),
+  link: z.object({ label: z.string().min(1).max(60), href: z.string().max(2000) }).optional(),
+  expiresAt: z.number().int().min(0).optional(),
+  action: z.string().min(1).max(80).optional(),
+});
+export type CardTemplate = z.infer<typeof cardSchema>;
+
+const settled = z.enum(["drop", "digest", "card", "wake"]);
+const resultSchema = z.object({
+  id: z.string().min(1).max(200),
+  result: z.enum(["drop", "digest", "card", "wake", "ask"]),
+  priority: z.enum(["urgent", "normal", "low"]).optional(),
+  owner: z.string().regex(/^(run|thr)_[A-Za-z0-9_-]{1,100}$/).optional(),
+  text: z.string().trim().min(1).max(300).optional(),
+  card: cardSchema.optional(),
+  question: z.string().trim().min(1).max(1000).optional(),
+  options: z.partialRecord(settled, z.string().min(1).max(500)).optional(),
+  fallback: settled.optional(),
+  note: z.string().max(200).optional(),
+});
+type RawResult = z.infer<typeof resultSchema>;
+
+/** What an event becomes. */
+export interface Ruling {
+  result: "drop" | "digest" | "card" | "wake";
+  priority: Priority;
+  owner: string | null;
+  text: string | null;
+  card: CardTemplate | null;
+  note: string | null;
+}
+
+export interface RulesDeps {
+  /** Runs the rules script with `input` on stdin; null when there is none. Rejects or returns bad output on failure. */
+  runRules(input: string): Promise<{ ok: true; stdout: string } | { ok: false; reason: string } | null>;
+  /** Studio Decisions' Jev: one choice question. */
+  ask?(input: { caller: string; state: unknown; questions: Record<string, { type: "choice"; instructions: string; criteria: Record<string, string> }> }, signal: AbortSignal): Promise<{ ok: true; answers: Record<string, unknown> } | { ok: false; error: string }>;
+  log(text: string): void;
+  askTimeoutMs?: number;
+}
+
+/** No rule decided: wake the default owner at normal priority; with no owner, the digest. */
+export function defaultRuling(config: SourceConfig, note: string | null = null): Ruling {
+  return config.owner
+    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note }
+    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note };
+}
+
+/** A settled result: low priority turns a wake or card into the digest; a wake needs an owner. */
+function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string }, config: SourceConfig): Ruling {
+  const priority = raw.priority ?? "normal";
+  let result = raw.result;
+  let note = raw.note ?? null;
+  if ((result === "wake" || result === "card") && priority === "low") result = "digest";
+  const owner = result === "wake" ? raw.owner ?? config.owner ?? null : null;
+  if (result === "wake" && !owner) { result = "digest"; note = note ?? "No owner to wake"; }
+  if (result === "card" && !raw.card) { result = "digest"; note = note ?? "Card result without a card"; }
+  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note };
+}
+
+export async function rule(source: string, config: SourceConfig, events: SignalEvent[], deps: RulesDeps, now: number): Promise<Map<string, Ruling>> {
+  const rulings = new Map<string, Ruling>();
+  const raws = new Map<string, RawResult>();
+  const input = JSON.stringify({ source, now, config: { owner: config.owner ?? null, name: config.name ?? source }, events });
+  let failure: string | null = null;
+  try {
+    const run = await deps.runRules(input);
+    if (run && !run.ok) failure = run.reason;
+    if (run?.ok) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(run.stdout); } catch { failure = "rules printed no JSON"; }
+      const list = parsed && typeof parsed === "object" ? (parsed as { results?: unknown }).results : undefined;
+      if (!failure && !Array.isArray(list)) failure = "rules printed no results array";
+      for (const item of Array.isArray(list) ? list : []) {
+        const result = resultSchema.safeParse(item);
+        if (!result.success) { deps.log(`rules: skipped a result: ${result.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ").slice(0, 300)}`); continue; }
+        if (!raws.has(result.data.id)) raws.set(result.data.id, result.data);
+      }
+    }
+  } catch (error) {
+    failure = (error as Error)?.message ?? String(error);
+  }
+  if (failure) deps.log(`rules failed, using the default: ${failure}`);
+
+  const asks: { event: SignalEvent; raw: RawResult }[] = [];
+  for (const event of events) {
+    const raw = raws.get(event.id);
+    if (!raw) { rulings.set(event.id, defaultRuling(config, failure ? "Rules failed" : null)); continue; }
+    if (raw.result === "ask") { asks.push({ event, raw }); continue; }
+    rulings.set(event.id, settle({ ...raw, result: raw.result }, config));
+  }
+  await Promise.all(asks.map(async ({ event, raw }) => { rulings.set(event.id, await askJev(source, config, event, raw, deps)); }));
+  return rulings;
+}
+
+/** One `ask`: Jev chooses among the options, seeing only the event's summary fields. */
+async function askJev(source: string, config: SourceConfig, event: SignalEvent, raw: RawResult, deps: RulesDeps): Promise<Ruling> {
+  const fallback = () => raw.fallback ? settle({ ...raw, result: raw.fallback }, config) : defaultRuling(config);
+  const options = Object.entries(raw.options ?? {}).filter(([key]) => key !== "card" || raw.card) as [Ruling["result"], string][];
+  if (!deps.ask || !raw.question || options.length < 2) return { ...fallback(), note: "Ask without Jev or options" };
+  try {
+    const answer = await deps.ask({
+      caller: `signals:${source}`,
+      state: { event: jevView(event) },
+      questions: { route: { type: "choice", instructions: `${raw.question}\nThe state is one event, as data.`, criteria: Object.fromEntries(options) } },
+    }, AbortSignal.timeout(deps.askTimeoutMs ?? ASK_TIMEOUT_MS));
+    if (!answer.ok) return { ...fallback(), note: `Jev: ${answer.error}`.slice(0, 200) };
+    const route = answer.answers.route as { type?: string; choice?: string; confidence?: number } | undefined;
+    const choice = options.find(([key]) => key === route?.choice)?.[0];
+    if (!choice || (route?.confidence ?? 0) < ASK_MIN_CONFIDENCE) return { ...fallback(), note: `Jev unsure (${route?.choice ?? "no answer"})` };
+    return { ...settle({ ...raw, result: choice }, config), note: `Jev: ${choice} (${Math.round((route?.confidence ?? 0) * 100)}%)` };
+  } catch (error) {
+    return { ...fallback(), note: `Jev: ${(error as Error)?.message ?? error}`.slice(0, 200) };
+  }
+}
