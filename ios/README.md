@@ -52,7 +52,6 @@ are unchanged, and old `bbgo://` links still open.
 | A clean conversation (round 7): the conversation's menu (⋯) holds Find, Rename, Model, Files, Recent prompts, Save files, the source page, Context, Mute, Open in BB web, Share, Copy ID, Archive and Delete. Workers' approvals sit inline at the end of the transcript; the running time and the queue are one line inside the composer ("Working · 1m 12s … 2 queued"); a strand shows only as a small tag in a reply's footer (`strands.tags`). Live mode is in the composer's + menu | `iOS/Shell/ConversationMenu.swift`, `iOS/Thread/ThreadView.swift`, `iOS/Thread/ComposerChips.swift`, `iOS/Thread/Messages.swift` |
 | One way in (`Router`): pushes, Spotlight, links (`bbstudio://`, `bb://`), widgets, the Watch, Siri, Home Screen quick actions and the app's own buttons all call `Router.open` with a `Destination` (a conversation, a worker, a Bot's place, a pushed screen, the list, New conversation, a Bot, Studio, Settings or a sheet). A destination that comes before Studio's Bots load waits in the router and opens once they have. The router is the app's one navigation model: what shows over the room, the shown Bot and conversation, what's pushed over it, and the room's open place | `iOS/App/Router.swift`, `iOS/App/AppModel.swift` |
 | The Bot's controls (desktop's header and Bot settings): ⋯ beside the Bot on Home has Pause or Resume, Stop… (asks first: it also stops the threads the Bot started and turns off its schedules; nothing is deleted), the Main conversation picker (`bot_make_main`) and New Main (`bot_new_main`, asks first). `bot_spaces` says whether the Bot is paused or stopped: the header reads Paused or Stopped, and every conversation shows a line above the composer with Resume. A conversation's ⋯ has Make this the Main. The demo answers all of them offline (`-qaSpacesDemo`) | `iOS/Home/BotControls.swift`, `ThreadView` |
-| The model router's notice and the Tool Gateway: in a Bot conversation, while the router has a usage-limit or sign-in notice (`router.notice.get`, every 2 min, longer while idle), a line above the composer says so with Hand off to <model> (`router.handoff`: a new thread on the router's next model continues this one, and the phone opens it) and ✕ (`router.notice.dismiss`). Settings ▸ Tool Gateway shows Studio's MCP servers (status, on or off, tool count) and the requests waiting for approval, view-only (`toolGateway.overview`): adding, approving and signing in happen on the desktop. A Studio without them answers "unknown method" and nothing shows. `-qaRouterDemo` answers the notice offline; the spaces demo answers the gateway | `iOS/Bot/RouterNotice.swift`, `iOS/Tools/ToolGatewayView.swift` |
 | Host settings: keep the Mac awake, and how many threads run at once | `iOS/Tools/ServerControls.swift` |
 | Installed plugin status and errors in Settings → Plugins. Today (Studio), Pages (Studio Pages), Drawings (Studio Draw) and Automations show "Install <plugin> to use this." when their plugin is missing or not running, instead of BB's raw 404 or 503 text | `iOS/Tools/PluginStatusView.swift`, `Shared/BBClient.swift` |
 | Files & changes: a thread's uncommitted changes with diffs, a file browser, file search, and file previews (images, rendered Markdown, text) | `iOS/Thread/FilesView.swift` |
@@ -305,8 +304,7 @@ run `node scripts/build-look.mjs` after a desktop theme or presence change
   a warm phone (thermal state fair or worse) stretch polls the same way even
   in use. Those polls also hold while the app is in the background. A
   conversation polls side threads every 30 s, its workers and approvals every
-  60 s (10 s while an approval waits), strands every 30 s and the router's
-  notice every 2 min. BB's change signals are paced too: while idle the thread
+  60 s (10 s while an approval waits) and strands every 30 s. BB's change signals are paced too: while idle the thread
   list reloads at most every 30 s and the Bots' spaces flush at most every
   30 s (5 min at rest), and the socket drops its thread-list subscription
   (every thread's "events appended" on a busy Mac) until the next touch, which
@@ -545,10 +543,6 @@ a pinch zooms, a pan keeps the zoom and the still in place, a double tap and a
 pinch out go back to fit and no smaller, a tap plays the live page, and a pinch
 on a thumbnail opens it. On the iPhone and the folded Duo.
 `TEST_RUNNER_ROUND2_OUT` keeps PNGs.
-
-`RouterGatewayUITests` checks the router's usage-limit notice with Hand off
-(`-qaRouterDemo`) and the Tool Gateway in Settings, offline.
-`TEST_RUNNER_ROUTER_OUT` keeps PNGs.
 
 `BotControlsUITests` checks the Bot's controls offline (`-qaConversationHome
 -qaSpacesDemo list -qaBotDemo chat`): Pause from the list's header, the paused

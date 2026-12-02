@@ -52,6 +52,11 @@ export const settingsContract = defineRpcContract({
     input: z.object({ values: z.record(z.string(), value.nullable()) }),
     output: z.object({ values: settingsValuesSchema, changed: z.array(z.string()), timeZone: z.string().optional(), defaultTimeZone: z.string().optional() }),
   },
+  "settings.whoami": {
+    experimental_description: "Whether this call came from BB Studio's own app window on this Mac, the only place app-window-only changes are allowed.",
+    input: z.null(),
+    output: z.object({ appWindow: z.boolean() }),
+  },
   "settings.keys.get": {
     experimental_description: "Studio's API keys in settings-page order, each with whether it is set. Never the keys themselves.",
     input: z.null(),

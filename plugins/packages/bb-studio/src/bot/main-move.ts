@@ -37,7 +37,7 @@ import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { TaskStore } from "../tasks/store";
 import { threadHolds } from "../thread-holds";
 import { archiveQuietly } from "./finish";
-import { rejectPluginCaller } from "../tool-gateway/server/caller";
+import { rejectPluginCaller } from "../app-window";
 
 type Sdk = BbPluginApi["sdk"];
 

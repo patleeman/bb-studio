@@ -20,12 +20,10 @@ import { SETTINGS_GROUPS, STUDIO_SETTINGS } from "../schema";
 import { Card, Disclosure, Row, SectionState, Segmented, SettingControl, SettingRow, SubHeading } from "./controls";
 import { ApiKeysSection } from "./ApiKeysSection";
 import { BringOverSection } from "../../bring-over/ui/BringOverSection";
-import { ToolGatewaySection } from "../../tool-gateway/ui/ToolGatewaySection";
 import { AgentContextSection } from "./AgentContextSection";
 import { DeskPresenceOverlay } from "./DeskPresenceOverlay";
 import { PushSection } from "./PushSection";
 import { SkillsRegistrySection } from "./SkillsRegistrySection";
-import { RouterSettingsSection } from "../../router/ui/RouterSettings";
 import { useStudioSettings } from "./use-settings";
 import { takeVoiceSectionRequest, VOICE_SECTION_ANCHOR } from "./voice-anchor";
 import { hasHostWindows, useHostWindows } from "../../kit/app/windows";
@@ -205,7 +203,7 @@ function AdvancedSection() {
 const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, windows: WindowsSection, jev: JevSection, advanced: AdvancedSection };
 
 /**
- * Studio's settings sections, in order; then Model router, Skill registry, Phone notifications, API keys, Tool Gateway and Bring things over from bb.
+ * Studio's settings sections, in order; then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb.
  * Windows shows only on a BB that can open plugin windows.
  */
 export function registerSettingsApp(app: PluginAppBuilder, windows: boolean = hasHostWindows): void {
@@ -213,13 +211,11 @@ export function registerSettingsApp(app: PluginAppBuilder, windows: boolean = ha
     if (group.id === "windows" && !windows) continue;
     app.slots.settingsSection({ id: `settings-${group.id}`, title: group.title, component: SECTIONS[group.id] });
   }
-  app.slots.settingsSection({ id: "model-router", title: "Model router", component: RouterSettingsSection });
   app.slots.settingsSection({ id: "skills-registry", title: "Skill registry", component: SkillsRegistrySection });
   app.slots.settingsSection({ id: "mobile-push", title: "Phone notifications", component: PushSection });
   // "At the desk" heartbeat for the Mobile plugin's "Hold phone notifications while I'm at my Mac".
   app.slots.experimental_appOverlay?.({ id: "desk-presence", component: DeskPresenceOverlay });
   app.slots.settingsSection({ id: "api-keys", title: "API keys", component: ApiKeysSection });
-  app.slots.settingsSection({ id: "tool-gateway", title: "Tool Gateway", component: ToolGatewaySection });
   app.slots.settingsSection({ id: "agent-context", title: "Agent context", component: AgentContextSection });
   app.slots.settingsSection({ id: "bring-over", title: "Bring things over from bb", component: BringOverSection });
 }

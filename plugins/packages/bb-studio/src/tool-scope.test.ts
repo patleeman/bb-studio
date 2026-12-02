@@ -89,17 +89,6 @@ describe("delivery by provider", () => {
     expect(runner.onDemand).not.toContain("strand_note");
   });
 
-  it("folds Tool Gateway's trio into Studio's when the trio is used, and leaves it alone otherwise", () => {
-    const full = [...CONVERSATION_FULL, "tool_gateway_search", "tool_gateway_describe", "tool_gateway_call"];
-    const acp = scope("conversation", "acp-opencode", { full });
-    expect(acp.gateway).toBe(true);
-    expect(names(scopeEntries(acp, NONE)).filter((name) => name.startsWith("tool_gateway_"))).toEqual([]);
-    expect(trioInstructions(acp.onDemand, acp.gateway)).toContain("your MCP servers");
-    const claude = scope("conversation", "claude-code", { full });
-    expect(claude.gateway).toBe(false);
-    expect(names(scopeEntries(claude, NONE))).toEqual(expect.arrayContaining(["tool_gateway_search", "tool_gateway_call"]));
-  });
-
   it("shows a slimmed schema through `parameters`", () => {
     const entries = scopeEntries(scope("conversation", "acp-opencode"), { slim: (name: string) => (name === "pages_edit" ? { type: "object" } : null), schema: () => null });
     expect(entries).toContainEqual({ name: "pages_edit", parameters: { type: "object" } });

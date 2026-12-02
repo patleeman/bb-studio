@@ -13,7 +13,6 @@
 // - Studio keeps the sidebar's tabs, one per opened item (src/tabs.ts).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerGroupTool } from "./src/bot/page-state";
-import type { LeanStore } from "./src/context-lean";
 import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";
 import { setupBotCare } from "./src/server/bot-care";
@@ -34,7 +33,7 @@ import { registerScheduleTools } from "./src/server/schedule-tools";
 import { registerBotSkillTools } from "./src/server/skill-tools";
 import { bootstrapStorage } from "./src/server/storage-bootstrap";
 import { setupStrandsAndPush } from "./src/server/strands-push";
-import { setupAreas, setupTasksAndGateway } from "./src/server/tasks-areas";
+import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
 import { registerWindowRelay } from "./src/windows/server";
@@ -50,8 +49,6 @@ export default async function plugin(bb: BbPluginApi) {
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
 
   let runnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null> = async () => null;
-  let leanStore: LeanStore | null = null;
-  let toolGatewayRequested = () => {};
   let voiceSearch: ((query: string, limit: number) => SearchHit[]) | null = null;
 
   const builtins = await setupBuiltins({
@@ -60,7 +57,6 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getEntryTitle: (kind, id) => views.entryTitle(kind, id),
     getRunnerDispatch: (context) => runnerDispatch(context),
-    getLeanStore: () => leanStore,
   });
 
   const agentConfig = await setupAgentConfig({
@@ -77,9 +73,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBotThreads: () => botThreadsWiring.botThreads,
     getBots: () => botsCore.bots,
     getRunners: () => runnersWiring.runners,
-    getToolGateway: () => tasksGateway.toolGateway,
     getMemoryService: () => botCare.memoryService,
-    onLeanStoreReady: (store) => { leanStore = store; },
   });
 
   // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------
@@ -98,10 +92,9 @@ export default async function plugin(bb: BbPluginApi) {
     getAutomations: () => runnersWiring.automations,
   });
 
-  const tasksGateway = await setupTasksAndGateway({
+  const tasksWiring = setupTasks({
     bb, db, bots: botsCore.bots, scheduler, studioSettings: builtins.studioSettings,
     tagsChanged: hubWiring.tagsChanged, postToBot: botsCore.postToBot,
-    onToolGatewayRequested: () => toolGatewayRequested(),
     getRunners: () => runnersWiring.runners,
     onAreaRunEnd: () => { areasWiring.areaStep("run end", () => areasWiring.areas.sync()); },
   });
@@ -109,9 +102,9 @@ export default async function plugin(bb: BbPluginApi) {
   const runnersWiring = setupRunnersAndAutomations({
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, importedAt: botsCore.importedAt,
-    tagsChanged: hubWiring.tagsChanged, automationsChanged: tasksGateway.automationsChanged,
-    automationBot: botsCore.automationBot, automationTasks: tasksGateway.automationTasks,
-    taskStep: tasksGateway.taskStep,
+    tagsChanged: hubWiring.tagsChanged, automationsChanged: tasksWiring.automationsChanged,
+    automationBot: botsCore.automationBot, automationTasks: tasksWiring.automationTasks,
+    taskStep: tasksWiring.taskStep,
     onAreaReported: (runnerId, level) => { areasWiring.areaStep("report", () => areasWiring.areas.reported(runnerId, level)); },
     getResumeSweep: () => botCare.resumeSweep,
     getThreadResumeSweep: () => botCare.threadResumeSweep,
@@ -121,9 +114,9 @@ export default async function plugin(bb: BbPluginApi) {
   const areasWiring = setupAreas({
     bb, db, bots: botsCore.bots, runners: runnersWiring.runners, automations: runnersWiring.automations,
     studioSettings: builtins.studioSettings, triggers,
-    automationTasks: tasksGateway.automationTasks, taskStep: tasksGateway.taskStep,
-    syncAutomationTasks: tasksGateway.syncAutomationTasks, linkStore: tasksGateway.linkStore,
-    taskThreads: tasksGateway.taskThreads, threadFacts: tasksGateway.threadFacts,
+    automationTasks: tasksWiring.automationTasks, taskStep: tasksWiring.taskStep,
+    syncAutomationTasks: tasksWiring.syncAutomationTasks, linkStore: tasksWiring.linkStore,
+    taskThreads: tasksWiring.taskThreads, threadFacts: tasksWiring.threadFacts,
     getBotThreads: () => botThreadsWiring.botThreads,
     getAutomationTableFor: (botId) => views.automationTableFor(botId),
   });
@@ -141,7 +134,7 @@ export default async function plugin(bb: BbPluginApi) {
   const botThreadsWiring = setupBotThreads({
     bb, db, bots: botsCore.bots, botSignal: botsCore.botSignal, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
-    learning: botCare.learning, scheduler, settings: builtins.settings, toolGateway: tasksGateway.toolGateway,
+    learning: botCare.learning, scheduler, settings: builtins.settings,
     threadWorkspace: builtins.threadWorkspace, itemIndex, kindSettings: builtins.kindSettings,
     recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
     isDisposed, getActing: () => acting,
@@ -150,10 +143,9 @@ export default async function plugin(bb: BbPluginApi) {
   const { strands } = setupStrandsAndPush({
     bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
     studioSettings: builtins.studioSettings, decisions: builtins.decisions, triggers,
-    taskPushedAt: tasksGateway.taskPushedAt, areaAsks: areasWiring.areaAsks,
+    taskPushedAt: tasksWiring.taskPushedAt, areaAsks: areasWiring.areaAsks,
     knownSecrets: botThreadsWiring.knownSecrets, pushRpc: botThreadsWiring.pushRpc,
     restoreMainFailed: botThreadsWiring.restoreMainFailed,
-    setToolGatewayRequested: (fn) => { toolGatewayRequested = fn; },
   });
 
   const botThreadExtras = setupBotThreadExtras({
@@ -169,7 +161,7 @@ export default async function plugin(bb: BbPluginApi) {
   const views = createViewHelpers({
     bb, db, hub: builtins.hub, tabs: hubWiring.tabs, stars: hubWiring.stars,
     bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, automations: runnersWiring.automations,
-    scheduler, loops: tasksGateway.loops, artifacts: builtins.artifacts,
+    scheduler, loops: tasksWiring.loops, artifacts: builtins.artifacts,
     searchIndex: hubWiring.searchIndex, threadTitles: hubWiring.threadTitles,
     importedAt: botsCore.importedAt, tagsChanged: hubWiring.tagsChanged,
   });
@@ -253,7 +245,7 @@ export default async function plugin(bb: BbPluginApi) {
     pages: builtins.pages, artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
     recordings: builtins.recordings, dashboards: builtins.dashboards, minis: builtins.minis,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
-    automations: runnersWiring.automations, learning: botCare.learning, modelRouter: builtins.modelRouter,
+    automations: runnersWiring.automations, learning: botCare.learning,
     moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier,
     tagsChanged: hubWiring.tagsChanged, leadsReady: botThreadExtras.leadsReady, isDisposed,
   });
@@ -263,7 +255,7 @@ export default async function plugin(bb: BbPluginApi) {
     studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts,
     artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
     minis: builtins.minis, recordings: builtins.recordings, presenceService: botsCore.presenceService,
-    themeService: botsCore.themeService, forestWeather, strands, toolGateway: tasksGateway.toolGateway,
+    themeService: botsCore.themeService, forestWeather, strands,
     explore: builtins.explore, pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
     listItems, formatList: formatList as never, overview: hubWiring.overview,

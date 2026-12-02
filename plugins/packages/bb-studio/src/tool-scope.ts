@@ -11,9 +11,7 @@
 //   deferLoading inside a "studio" namespace.
 // - Every other provider, and any provider in lean mode, gets the loaded tools
 //   plus three tools to reach the rest: studio_tool_search, studio_tool_describe
-//   and studio_tool_call, the same search → describe → call shape as Tool
-//   Gateway's. They also reach Tool Gateway's MCP tools, so a session has one
-//   trio, not two.
+//   and studio_tool_call (search → describe → call).
 // - Lean (Settings › Agent context) keeps only what a turn can't work without
 //   (LEAN_LOADED) and puts everything else behind the trio.
 // A Decisions classifier thread gets nothing of Studio's.
@@ -21,7 +19,6 @@
 export type ScopeKind = "main" | "conversation" | "lead" | "worker" | "runner" | "classifier";
 
 export const TRIO_TOOLS = ["studio_tool_search", "studio_tool_describe", "studio_tool_call"] as const;
-const GATEWAY_TRIO = ["tool_gateway_search", "tool_gateway_describe", "tool_gateway_call"];
 const TRIO = new Set<string>(TRIO_TOOLS);
 
 const PAGES = ["pages_list", "pages_read", "pages_create", "pages_edit", "pages_comments"];
@@ -86,8 +83,6 @@ export interface Scope {
   onDemand: string[];
   /** How the on-demand tools reach the agent. */
   delivery: "all" | "defer" | "trio" | "none";
-  /** The trio also reaches Tool Gateway's MCP tools (its own three aren't loaded). */
-  gateway: boolean;
 }
 
 /**
@@ -98,20 +93,17 @@ export function scopeTools(input: { kind: ScopeKind; full: readonly string[]; pr
   const never = NEVER[input.kind];
   const loadedSet = new Set(input.lean ? LEAN_LOADED[input.kind] : LOADED[input.kind]);
   const pool = [...new Set([...input.full, ...(input.extras ?? [])])].filter((name) => !TRIO.has(name));
-  // Tool Gateway's own trio stays as it is unless Studio's trio takes it over.
-  const gatewayTools = pool.filter((name) => GATEWAY_TRIO.includes(name));
-  const studio = pool.filter((name) => !GATEWAY_TRIO.includes(name));
-  const loaded = studio.filter((name) => loadedSet.has(name));
+  const loaded = pool.filter((name) => loadedSet.has(name));
   // Lean: what the kind loads in full mode stays reachable through the trio, even for a runner.
   const fullLoaded = new Set(LOADED[input.kind]);
-  const onDemand = studio.filter((name) => !loadedSet.has(name) && (input.lean && fullLoaded.has(name) || (never !== "all" && !never.includes(name))));
+  const onDemand = pool.filter((name) => !loadedSet.has(name) && (input.lean && fullLoaded.has(name) || (never !== "all" && !never.includes(name))));
   const base = { kind: input.kind, onDemand };
-  if (onDemand.length === 0) return { ...base, loaded: [...loaded, ...gatewayTools], delivery: "none", gateway: false };
+  if (onDemand.length === 0) return { ...base, loaded, delivery: "none" };
   // The provider's setting (src/tool-delivery.ts), else Claude Code loads every tool and Codex defers them.
   const chosen = input.delivery && input.delivery !== "default" ? input.delivery : input.providerId === "claude-code" ? "all" : input.providerId === "codex" ? "defer" : "trio";
-  if (!input.lean && chosen === "all") return { ...base, loaded: [...loaded, ...gatewayTools], delivery: "all", gateway: false };
-  if (!input.lean && chosen === "defer" && input.deferSupported) return { ...base, loaded: [...loaded, ...gatewayTools], delivery: "defer", gateway: false };
-  return { ...base, loaded, delivery: "trio", gateway: gatewayTools.length > 0 };
+  if (!input.lean && chosen === "all") return { ...base, loaded, delivery: "all" };
+  if (!input.lean && chosen === "defer" && input.deferSupported) return { ...base, loaded, delivery: "defer" };
+  return { ...base, loaded, delivery: "trio" };
 }
 
 /**
@@ -144,9 +136,8 @@ const GROUP_LABELS: [RegExp, string][] = [
 ];
 
 /** One line telling the agent what it can reach through the trio. */
-export function trioInstructions(onDemand: readonly string[], gateway = false): string {
+export function trioInstructions(onDemand: readonly string[]): string {
   const groups = [...new Set(onDemand.map((name) => GROUP_LABELS.find(([pattern]) => pattern.test(name))?.[1]).filter((label): label is string => !!label))];
-  if (gateway) groups.push("your MCP servers");
   return `Studio tools (${groups.join(", ")}): find one with studio_tool_search, read its input with studio_tool_describe, then run it by id with studio_tool_call. Any Studio tool named in your instructions, skills or this chat's context that isn't in your tool list: call studio_tool_call { id: "<that name>", args } (studio_tool_describe { ids: ["<that name>"] } for its input).`;
 }
 

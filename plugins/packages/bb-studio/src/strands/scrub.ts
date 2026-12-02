@@ -1,6 +1,6 @@
 // Secrets out of everything strands send to Jev or the small model, and out
-// of the lines they keep: known secret values (Studio's API keys, Tool
-// Gateway's server secrets and tokens) by exact match, then anything shaped
+// of the lines they keep: known secret values (Studio's API keys) by exact
+// match, then anything shaped
 // like a token (Studio's redact(): bearer tokens, sk- keys, JWTs, GitHub and
 // Slack tokens, key=value secrets, long token-like strings), plus private key
 // blocks, AWS and Google API keys, passwords in URLs, and the value of any

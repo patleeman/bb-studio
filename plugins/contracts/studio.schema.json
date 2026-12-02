@@ -43805,6 +43805,25 @@
         "additionalProperties": false
       }
     },
+    "settings.whoami": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "null"
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "appWindow": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appWindow"
+        ],
+        "additionalProperties": false
+      }
+    },
     "settings.keys.get": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -50689,101 +50708,6 @@
         "additionalProperties": false
       }
     },
-    "toolGateway.overview": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "null"
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "servers": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "stdio",
-                    "streamable-http",
-                    "sse"
-                  ]
-                },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "needs-approval",
-                    "stopped",
-                    "starting",
-                    "running",
-                    "needs-sign-in",
-                    "error",
-                    "off"
-                  ]
-                },
-                "enabled": {
-                  "type": "boolean"
-                },
-                "tools": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "id",
-                "label",
-                "kind",
-                "status",
-                "enabled",
-                "tools"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "requests": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "why": {
-                  "type": "string"
-                },
-                "createdAt": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "id",
-                "label",
-                "why",
-                "createdAt"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "servers",
-          "requests"
-        ],
-        "additionalProperties": false
-      }
-    },
     "strands.list": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -50896,7 +50820,6 @@
                         "enum": [
                           "question",
                           "approval",
-                          "gateway",
                           "area",
                           "flag",
                           "reply"
@@ -51129,7 +51052,6 @@
                         "enum": [
                           "question",
                           "approval",
-                          "gateway",
                           "area",
                           "flag",
                           "reply"
@@ -51590,254 +51512,6 @@
         },
         "required": [
           "ok"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "router.notice.get": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "threadId"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "threadId": {
-                "type": "string"
-              },
-              "requestId": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "usage-limit",
-                  "sign-in"
-                ]
-              },
-              "failedProviderId": {
-                "type": "string"
-              },
-              "failedProviderName": {
-                "type": "string"
-              },
-              "reason": {
-                "type": "string"
-              },
-              "target": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "providerId": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 100
-                      },
-                      "model": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 200
-                      },
-                      "reasoningLevel": {
-                        "default": null,
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "enum": [
-                              "none",
-                              "low",
-                              "medium",
-                              "high",
-                              "xhigh",
-                              "max",
-                              "ultra",
-                              "ultracode"
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "label": {
-                        "type": "string",
-                        "maxLength": 80
-                      }
-                    },
-                    "required": [
-                      "providerId",
-                      "model",
-                      "reasoningLevel"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "targetName": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "permissionMode": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "text": {
-                "type": "string"
-              },
-              "createdAt": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "threadId",
-              "requestId",
-              "kind",
-              "failedProviderId",
-              "failedProviderName",
-              "reason",
-              "target",
-              "targetName",
-              "text",
-              "createdAt"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
-    "router.notice.dismiss": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "threadId"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "const": true
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "router.handoff": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "threadId"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": "string"
-          },
-          "target": {
-            "type": "object",
-            "properties": {
-              "providerId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "model": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "reasoningLevel": {
-                "default": null,
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "none",
-                      "low",
-                      "medium",
-                      "high",
-                      "xhigh",
-                      "max",
-                      "ultra",
-                      "ultracode"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "label": {
-                "type": "string",
-                "maxLength": 80
-              }
-            },
-            "required": [
-              "providerId",
-              "model",
-              "reasoningLevel"
-            ],
-            "additionalProperties": false
-          },
-          "cancelledRetries": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "threadId",
-          "target",
-          "cancelledRetries"
         ],
         "additionalProperties": false
       }

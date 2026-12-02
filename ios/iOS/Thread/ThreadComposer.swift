@@ -211,14 +211,11 @@ extension ThreadView {
 
     // MARK: Above a Bot conversation's composer
 
-    /// The one thing above a Bot conversation's composer: the model router's
-    /// offer to hand off, else a plan to review. Approvals are in the
-    /// transcript; states that last are chips, and the running time and the
-    /// queue are the composer's own status line.
+    /// The one thing above a Bot conversation's composer: a plan to review.
+    /// Approvals are in the transcript; states that last are chips, and the
+    /// running time and the queue are the composer's own status line.
     @ViewBuilder private var conversationSlot: some View {
-        if RouterNotices.shared.notices[model.threadId]?.text.map({ !$0.isEmpty }) ?? false {
-            RouterNoticeBanner(threadId: model.threadId, openThread: openRouterThread)
-        } else if let review = model.planReview, !editing {
+        if let review = model.planReview, !editing {
             ShelfCard(icon: "doc.text.magnifyingglass", tint: look.accent) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Plan ready for review").fontWeight(.medium)
@@ -462,11 +459,6 @@ extension ThreadView {
             guard id == model.threadId else { return }
             composerFocused = true
             Router.shared.replyThreadId = nil
-        }
-        .task(id: conversation != nil ? model.threadId : "") {
-            // The model router's usage-limit notice (`RouterNoticeBanner`).
-            guard conversation != nil else { return }
-            await RouterNotices.shared.poll(model.threadId)
         }
         .task(id: conversation != nil ? model.threadId : "") {
             guard conversation != nil else { return }

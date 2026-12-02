@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { scopeTools } from "../tool-scope";
 import { ToolDeliveryStore, TOOL_DELIVERY_KEY } from "../tool-delivery";
 import { botCli, moveProviderCli, runnerCli, toolDeliveryCli } from "./cli";
-import { coreOutcome, LEDGER_KEY, parseLedger, rewriteRouterPolicy, targetPermission, type CoreMoveBody, type PermissionMode, type RouterPolicy } from "./core";
+import { coreOutcome, LEDGER_KEY, parseLedger, targetPermission, type CoreMoveBody, type PermissionMode } from "./core";
 import { MoveProviderService, type BbAutomation, type BotRef, type MoveDeps, type StudioAutomation, type ThreadInfo } from "./service";
 
 const TO = "acp-antigravity-acp";
@@ -16,7 +16,7 @@ function thread(id: string, extra: Partial<ThreadInfo> = {}): ThreadInfo {
   return { id, title: `Thread ${id}`, providerId: "claude-code", model: "opus", permission: "accept-edits", status: "idle", archived: false, projectId: "proj_a", ...extra };
 }
 
-/** A fake BB and Studio: threads, the core route, W2's prepare, automations, Bots, runners, router and KV. */
+/** A fake BB and Studio: threads, the core route, W2's prepare, automations, Bots, runners and KV. */
 function world(threads: ThreadInfo[], options: { busy?: string[]; modelMissingOn?: string[]; coreMissing?: boolean; prepareFails?: string[] } = {}) {
   const store = new Map(threads.map((each) => [each.id, { ...each }]));
   const kv = new Map<string, unknown>();
@@ -27,7 +27,6 @@ function world(threads: ThreadInfo[], options: { busy?: string[]; modelMissingOn
   const studioAutomations: StudioAutomation[] = [];
   const bots: BotRef[] = [{ id: "bot_1", name: "Chief", threadId: "main", defaultModel: { providerId: "claude-code", model: "opus" } }];
   const runners = [{ id: "run_1", botId: "bot_1", name: "Comms", threadId: "r1" }];
-  let policy: RouterPolicy = { rules: [{ id: "code", chain: [{ providerId: "claude-code", model: "opus", reasoningLevel: null }, { providerId: "codex", model: "gpt", reasoningLevel: null }] }], defaultChain: [{ providerId: "claude-code", model: "sonnet", reasoningLevel: null }] };
   let failNextBbUpdate = false;
   let failNextBotDefault = false;
   const deps: MoveDeps = {
@@ -68,7 +67,6 @@ function world(threads: ThreadInfo[], options: { busy?: string[]; modelMissingOn
       if (failNextBotDefault) { failNextBotDefault = false; throw new Error("bots table locked"); }
       calls.botDefaults.push(botId); bots.find((each) => each.id === botId)!.defaultModel = { providerId, model };
     },
-    router: { get: async () => policy, set: async (next) => { policy = next; } },
     moveEvents: async (threadId) => { const move = moves.get(threadId); return { move: move ? { seq: move.seq, at: 1, to: move.to } : null, turnStarted: !!move?.turnStarted, turnCompleted: !!move?.turnCompleted, inputAccepted: !!move?.turnCompleted }; },
     handoffDelivered: async () => true,
     ask: async (threadId, question) => { calls.asks.push(threadId); return `answer to ${question}`; },
@@ -77,14 +75,13 @@ function world(threads: ThreadInfo[], options: { busy?: string[]; modelMissingOn
   const service = new MoveProviderService(deps);
   return {
     service, store, kv, calls, moves, busy, bbAutomations, studioAutomations, bots, runners, deps,
-    get policy() { return policy; },
     failNextBbUpdate: () => { failNextBbUpdate = true; },
     failNextBotDefault: () => { failNextBotDefault = true; },
     cli: (argv: string[], callerThreadId: string | null = null) => moveProviderCli(argv, { service, toolDelivery: new ToolDeliveryStore({ get: () => undefined, set: () => {} }), callerThreadId }),
   };
 }
 
-const base = { dryRun: false, automations: true, botDefaults: false, routerRules: false } as const;
+const base = { dryRun: false, automations: true, botDefaults: false } as const;
 const parse = (out: { stdout?: string }) => JSON.parse(out.stdout ?? "null");
 
 /**
@@ -346,13 +343,10 @@ describe("move", () => {
     expect(w.calls.core.map((each) => each.threadId)).toEqual(["a"]);
   });
 
-  it("sets Bot defaults and rewrites router rules when asked", async () => {
+  it("sets Bot defaults when asked", async () => {
     const w = world([thread("a")]);
-    const out = parse(await w.cli(["--from", "claude-code", "--to", TO, "--bot-defaults", "--router-rules", "--json"]));
+    const out = parse(await w.cli(["--from", "claude-code", "--to", TO, "--bot-defaults", "--json"]));
     expect(out.botDefaults).toEqual([{ botId: "bot_1", name: "Chief", from: { providerId: "claude-code", model: "opus" }, to: { providerId: TO, model: MODEL }, result: "patched" }]);
-    expect(out.router).toEqual({ result: "patched", targetsChanged: 2 });
-    expect(w.policy.rules[0]!.chain.map((each) => each.providerId)).toEqual([TO, "codex"]);
-    expect(w.policy.defaultChain).toEqual([{ providerId: TO, model: MODEL, reasoningLevel: null }]);
   });
 });
 
@@ -492,7 +486,7 @@ describe("JSON shape", () => {
   it("has the per-thread fields and a summary", async () => {
     const w = world([thread("a")]);
     const out = parse(await w.cli(["a", "--to", TO, "--json"]));
-    expect(Object.keys(out).sort()).toEqual(["automations", "botDefaults", "dryRun", "router", "summary", "threads", "to"]);
+    expect(Object.keys(out).sort()).toEqual(["automations", "botDefaults", "dryRun", "summary", "threads", "to"]);
     expect(Object.keys(out.threads[0]).sort()).toEqual(["automationsPatched", "from", "handoff", "result", "role", "threadId", "title", "to"]);
     expect(out.to).toEqual({ providerId: TO, model: MODEL, permission: null, historyTokens: 150000 });
   });
@@ -502,15 +496,6 @@ describe("JSON shape", () => {
     const out = await w.cli(["a", "--to", TO]);
     expect(out.stdout).toContain("moved");
     expect(out.stdout).toMatch(/moved 1, already moved 0/);
-  });
-});
-
-describe("router rewrite", () => {
-  it("replaces the old provider's targets and drops duplicates", () => {
-    const policy: RouterPolicy = { rules: [{ id: "r", chain: [{ providerId: "claude-code", model: "opus", reasoningLevel: "high" }, { providerId: "claude-code", model: "sonnet", reasoningLevel: null }] }], defaultChain: [] };
-    const { policy: next, changed } = rewriteRouterPolicy(policy, "claude-code", { providerId: TO, model: MODEL });
-    expect(changed).toBe(2);
-    expect(next.rules[0]!.chain).toEqual([{ providerId: TO, model: MODEL, reasoningLevel: null }]);
   });
 });
 
@@ -562,15 +547,6 @@ describe("ledger parsing", () => {
 // The CLI never reads stdin: nothing here passes any, and every command above returned.
 export type { PermissionMode };
 
-describe("router rules without --from", () => {
-  it("is a note, not a failure: exit 0", async () => {
-    const w = world([thread("a")]);
-    const out = await w.cli(["a", "--to", TO, "--router-rules", "--json"]);
-    expect(out.exitCode).toBe(0);
-    expect(parse(out).router).toMatchObject({ result: "skipped-info", targetsChanged: 0 });
-    expect(w.policy.rules[0]!.chain[0]!.providerId).toBe("claude-code");
-  });
-});
 
 
 describe("review fixes", () => {

@@ -316,6 +316,16 @@ describe("registerSettings on a host", () => {
     await host.harness.lifecycle.dispose();
   });
 
+  it("tells a page whether its call came from BB Studio's app window", async () => {
+    const { host } = plugin();
+    await registerSettings(host.bb, "studio");
+    const callRpc = (host.harness as unknown as { callRpc(method: string, input: unknown, options?: unknown): Promise<unknown> }).callRpc.bind(host.harness);
+    expect(await callRpc("settings.whoami", null)).toEqual({ appWindow: false });
+    expect(await callRpc("settings.whoami", null, { experimental_caller: { kind: "client", studioAppWindow: true } })).toEqual({ appWindow: true });
+    expect(await callRpc("settings.whoami", null, { experimental_caller: { kind: "plugin", studioAppWindow: true } })).toEqual({ appWindow: false });
+    await host.harness.lifecycle.dispose();
+  });
+
   it("serves the API keys' labels and whether each is set, never a key, and saves them in BB's secret files", async () => {
     const { host, dataDir } = plugin();
     await host.bb.storage.kv.set(SETTINGS_MIGRATED_KEY, { at: 1 });

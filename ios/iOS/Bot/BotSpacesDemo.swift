@@ -16,9 +16,6 @@ enum BotSpacesDemo {
     static var strands: Bool { ProcessInfo.processInfo.arguments.contains("-qaStrandsDemo") }
 
 
-    /// `-qaRouterDemo`: Studio answers the model router's notice for Main (a usage limit with Hand off).
-    static var router: Bool { ProcessInfo.processInfo.arguments.contains("-qaRouterDemo") }
-
     static var late: Duration? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-qaSpacesLate") else { return nil }
@@ -249,7 +246,7 @@ enum BotSpacesDemo {
             }
         }
 
-        /// New conversation's choices: three providers (Auto, the model router, last, as when it isn't the default),
+        /// New conversation's choices: two providers,
         /// their models, two projects, the project's defaults and no workspaces yet.
         static func composerOptions(_ path: String) -> Any? {
             let bare = path.split(separator: "?").first.map(String.init) ?? path
@@ -260,7 +257,6 @@ enum BotSpacesDemo {
                 let providers: [[String: Any]] = [
                     ["id": "claude-code", "displayName": "Claude Code", "available": true, "capabilities": modes],
                     ["id": "codex", "displayName": "Codex", "available": true, "capabilities": modes],
-                    ["id": "auto", "displayName": "Auto", "available": true, "capabilities": modes],
                 ]
                 let efforts: [[String: Any]] = ["low", "medium", "high", "xhigh"].map { ["reasoningEffort": $0] }
                 func model(_ id: String, _ name: String, isDefault: Bool = false) -> [String: Any] {
@@ -268,9 +264,7 @@ enum BotSpacesDemo {
                      "isDefault": isDefault]
                 }
                 let models: [[String: Any]]
-                if query.contains("providerId=auto") {
-                    models = [["id": "auto", "model": "auto", "displayName": "Auto", "supportedReasoningEfforts": [Any](), "isDefault": true]]
-                } else if query.contains("providerId=codex") {
+                if query.contains("providerId=codex") {
                     models = [model("gpt-5.2", "GPT-5.2", isDefault: true)]
                 } else {
                     models = [model("claude-opus-5-5", "Opus 5.5", isDefault: true), model("claude-sonnet-5-5", "Sonnet 5.5")]
@@ -320,10 +314,9 @@ enum BotSpacesDemo {
             ]
         }
 
-        /// The provider and model name a New conversation request named (Auto routes the demo's to GPT-5.2).
+        /// The provider and model name a New conversation request named.
         static func startedModel(_ request: [String: Any]?) -> (providerId: String, name: String) {
             switch request?["providerId"] as? String {
-            case "auto": return ("codex", "GPT-5.2 (Auto)")
             case "codex": return ("codex", "GPT-5.2")
             default: return ("claude-code", request?["model"] as? String == "claude-sonnet-5-5" ? "Sonnet 5.5" : "Opus 5.5")
             }
@@ -347,7 +340,6 @@ enum BotSpacesDemo {
         private var chosenTheme: String?
         /// Juniper's state for Pause, Resume and Stop (`-qaSpacesDemo`).
         private var juniperState = "active"
-        private var routerHandedOff = false
         private(set) var mainMadeFrom: String?
 
         /// `strands.tags` for the demo's Main: its first turn in Lisbon trip, the PR turns in the fork's strand, today's in Theme stills.
@@ -557,29 +549,6 @@ enum BotSpacesDemo {
                         "approval": approvalView("pending"),
                     ] as [String: Any]]])
                 }
-            case "router.notice.get":
-                guard BotSpacesDemo.router else { return (404, Data(#"{"ok":false,"error":{"message":"Unknown method"}}"#.utf8)) }
-                guard threadId == BotDemo.threadId, !lock.withLock({ routerHandedOff }) else { return ok(NSNull()) }
-                let target: [String: Any] = ["providerId": "codex", "model": "gpt-5.2", "reasoningLevel": NSNull()]
-                let notice: [String: Any] = ["threadId": threadId, "requestId": "req_demo", "kind": "usage-limit", "failedProviderId": "claude-code",
-                                             "failedProviderName": "Claude Code", "reason": "usage limit", "target": target, "targetName": "GPT-5.2",
-                                             "text": "Claude Code hit its usage limit. Hand off to GPT-5.2 to keep going.", "createdAt": Self.now - 60_000]
-                return ok(notice)
-            case "router.notice.dismiss":
-                lock.withLock { routerHandedOff = true }
-                return ok(["ok": true])
-            case "router.handoff":
-                lock.withLock { routerHandedOff = true }
-                let target: [String: Any] = ["providerId": "codex", "model": "gpt-5.2", "reasoningLevel": NSNull()]
-                return ok(["threadId": "thr_demo_interview", "target": target, "cancelledRetries": 0])
-            case "toolGateway.overview":
-                let servers: [[String: Any]] = [
-                    ["id": "gw_github", "label": "GitHub", "kind": "streamable-http", "status": "running", "enabled": true, "tools": 12],
-                    ["id": "gw_calendar", "label": "Google Calendar", "kind": "streamable-http", "status": "needs-sign-in", "enabled": true, "tools": 4],
-                    ["id": "gw_files", "label": "Files", "kind": "stdio", "status": "off", "enabled": false, "tools": 6],
-                ]
-                let requests: [[String: Any]] = [["id": "gwr_1", "label": "Google Calendar: read events", "why": "To find a free slot for the furnace tune-up", "createdAt": Self.now - 300_000]]
-                return ok(["servers": servers, "requests": requests])
             case Studio.Method.pages_create:
                 // `-qaPageDemo`: a new page is the demo page (Library's + New page).
                 guard ProcessInfo.processInfo.arguments.contains("-qaPageDemo") else { return nil }
@@ -695,9 +664,9 @@ enum BotSpacesDemo {
             case let method where DesignDemo.on && method.hasPrefix("designs."):
                 return DesignDemo.rpc(method, input).map(ok)
             case "bot_get":
-                // Home's default is Auto (the model router); Research names none, so it starts on the project's defaults.
+                // Home's default is Codex; Research names none, so it starts on the project's defaults.
                 switch input["botId"] as? String {
-                case "bot_home": return ok(["bot": ["defaultModel": ["providerId": "auto", "model": "auto", "reasoningLevel": NSNull()]]])
+                case "bot_home": return ok(["bot": ["defaultModel": ["providerId": "codex", "model": "gpt-5.2", "reasoningLevel": NSNull()]]])
                 case "bot_research": return ok(["bot": ["defaultModel": NSNull()]])
                 default: return ok(["bot": ["defaultModel": ["providerId": "claude-code", "model": "claude-opus-5-5", "reasoningLevel": "high"]]])
                 }

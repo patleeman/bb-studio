@@ -1,6 +1,6 @@
 // Move threads to another provider: the parts with no I/O. The permission
 // rule (never wider than now), the KV ledger's shape, the core route's
-// answers mapped to per-item results, and the router-rule rewrite.
+// answers mapped to per-item results.
 // The service (./service.ts) does the I/O; the CLI (./cli.ts) the words.
 
 import { isAcpAgent } from "../provider-family";
@@ -70,8 +70,7 @@ export interface ThreadItem {
   automationsPatched: string[];
 }
 
-/** "skipped-info": not done, by design (a note, not a failure). */
-export type PatchResult = "patched" | "would-patch" | "unchanged" | "failed" | "skipped" | "skipped-info";
+export type PatchResult = "patched" | "would-patch" | "unchanged" | "failed" | "skipped";
 
 export interface AutomationItem {
   automationId: string;
@@ -85,7 +84,6 @@ export interface AutomationItem {
 }
 
 export interface BotDefaultItem { botId: string; name: string; from: { providerId: string | null; model: string | null }; to: { providerId: string; model: string }; result: PatchResult; reason?: string }
-export interface RouterItem { result: PatchResult; targetsChanged: number; reason?: string }
 
 export interface Summary { moved: number; alreadyMoved: number; wouldMove: number; deferred: number; skipped: number; failed: number }
 
@@ -99,9 +97,9 @@ export function summarize(items: readonly ThreadItem[]): Summary {
  * run) and every patch went through; 2: something was skipped, deferred or
  * failed. Bad input (1) is the CLI's.
  */
-export function exitCodeFor(report: { threads: readonly ThreadItem[]; automations: readonly AutomationItem[]; botDefaults: readonly BotDefaultItem[]; router: RouterItem | null }): 0 | 2 {
+export function exitCodeFor(report: { threads: readonly ThreadItem[]; automations: readonly AutomationItem[]; botDefaults: readonly BotDefaultItem[] }): 0 | 2 {
   const threadsOk = report.threads.every((item) => item.result === "moved" || item.result === "already-moved" || item.result === "would-move");
-  const patchesOk = [...report.automations, ...report.botDefaults, ...(report.router ? [report.router] : [])].every((item) => item.result !== "failed" && item.result !== "skipped");
+  const patchesOk = [...report.automations, ...report.botDefaults].every((item) => item.result !== "failed" && item.result !== "skipped");
   return threadsOk && patchesOk ? 0 : 2;
 }
 
@@ -180,12 +178,11 @@ export interface LedgerEntry {
 
 export type Ledger = Record<string, LedgerEntry>;
 
-/** Failed Bot default and router patches (KV `studio.moveProvider.patches`), tried again by a re-run to the same target. */
+/** Failed Bot default patches (KV `studio.moveProvider.patches`), tried again by a re-run to the same target. */
 export const PATCHES_KEY = "studio.moveProvider.patches";
 export interface PatchFailure { providerId: string; model: string; error: string; at: number }
 export interface PatchLedger {
   botDefaults: Record<string, PatchFailure>;
-  router: (PatchFailure & { fromProviderId: string }) | null;
 }
 
 export function parsePatchLedger(value: unknown): PatchLedger {
@@ -196,9 +193,7 @@ export function parsePatchLedger(value: unknown): PatchLedger {
   };
   const botDefaults: Record<string, PatchFailure> = {};
   for (const [id, each] of Object.entries(raw?.botDefaults ?? {})) { const f = failure(each); if (f) botDefaults[id] = f; }
-  const router = failure(raw?.router);
-  const from = (raw?.router as { fromProviderId?: unknown } | null | undefined)?.fromProviderId;
-  return { botDefaults, router: router && typeof from === "string" ? { ...router, fromProviderId: from } : null };
+  return { botDefaults };
 }
 
 export function parseLedger(value: unknown): Ledger {
@@ -232,21 +227,3 @@ function safeJson(text: string): unknown {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-// ---------------------------------------------------------------------------
-// Router rules: a chain target on the old provider points at the new one.
-
-export interface RouterTarget { providerId: string; model: string; reasoningLevel: string | null; label?: string }
-export interface RouterPolicy { rules: { id: string; chain: RouterTarget[] }[]; defaultChain: RouterTarget[] }
-
-export function rewriteRouterPolicy<P extends RouterPolicy>(policy: P, fromProviderId: string, to: { providerId: string; model: string }): { policy: P; changed: number } {
-  let changed = 0;
-  const rewrite = (chain: RouterTarget[]): RouterTarget[] => {
-    const out: RouterTarget[] = [];
-    for (const target of chain) {
-      const next = target.providerId === fromProviderId ? (changed++, { providerId: to.providerId, model: to.model, reasoningLevel: null }) : target;
-      if (!out.some((each) => each.providerId === next.providerId && each.model === next.model)) out.push(next);
-    }
-    return out;
-  };
-  return { policy: { ...policy, rules: policy.rules.map((rule) => ({ ...rule, chain: rewrite(rule.chain) })), defaultChain: rewrite(policy.defaultChain) }, changed };
-}
