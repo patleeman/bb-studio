@@ -277,6 +277,7 @@ export default async function plugin(bb: BbPluginApi) {
     registerLocalPublisher: feedWiring.registerLocalPublisher, onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
     areaAsks: areasWiring.areaAsks, pushRpc: botThreadsWiring.pushRpc, triggers,
     pushing: (conversationId) => feedPushedAt.set(conversationId, Date.now()),
+    onAreasRead: areasWiring.onAreasRead,
   });
 
   // Signals (src/signals/): outside events into the feed, as Studio's own publisher.

@@ -34,8 +34,10 @@ export const notifyInput = z.object({
   conversationId: threadRef.optional(),
   workerId: threadRef.optional(),
   interactionId: threadRef.optional(),
-  /** A Studio Feed item the push is about (Studio's feed push): the phone opens it. */
+  /** A Studio Feed item the push is about (Studio's needs-you push): the phone opens it. */
   feedItemId: threadRef.optional(),
+  /** A needs-you push that says what the reply of the turn running now would: that reply stays quiet for a few minutes (needs-you-quiet.ts). */
+  quietsReply: z.boolean().optional(),
 }).superRefine((input, context) => {
   if ((input.conversationId || input.workerId) && !input.botId) context.addIssue({ code: "custom", path: ["botId"], message: "A conversation or worker needs its Bot." });
   if (input.workerId && !input.conversationId) context.addIssue({ code: "custom", path: ["conversationId"], message: "A worker needs the conversation it reports to." });

@@ -2,6 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { APNS_TOKEN_PREFIX, normalizeDeviceKey, type ExpoMessage } from "./apns.js";
 import { triggerOf, turnPushAllowed, type TurnTrigger } from "./notifications.js";
+import type { NeedsYouQuiet } from "./needs-you-quiet.js";
 import type { StudioApprovals } from "./studio-approvals.js";
 
 /** Option buttons on a question notification; iOS shows about this many before it gets cramped. */
@@ -12,17 +13,17 @@ const CHECKED = Symbol("reply-push-checked");
 type CheckedMessage = ExpoMessage & { [CHECKED]?: true };
 
 const pushIdsOutput = z.object({ botId: z.string().optional(), conversationId: z.string().optional(), workerId: z.string().optional() }).passthrough();
-type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown> };
+type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown>; createdAt?: number };
 
 export type Lookups = Map<string, Promise<Record<string, unknown> | null>>;
 export type TurnLookup = {
-  turns: Map<string, Promise<{ trigger: TurnTrigger; reply: string | null } | null>>;
+  turns: Map<string, Promise<{ trigger: TurnTrigger; reply: string | null; startedAt: number | null } | null>>;
 };
 
 export type RelayFilters = {
   enrichInteractions: (messages: ExpoMessage[], lookups: Lookups) => Promise<void>;
   sentByStudio: (message: ExpoMessage, lookups: Lookups, owners: Map<string, Promise<boolean>>) => Promise<boolean>;
-  quietTurn: (message: ExpoMessage, lookup: TurnLookup) => Promise<boolean>;
+  quietTurn: (message: ExpoMessage, lookup: TurnLookup, needsYou: NeedsYouQuiet) => Promise<boolean>;
 };
 
 const turnOf = (event: EventRow) => event.scope?.turnId ?? event.turnId ?? null;
@@ -98,7 +99,7 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
   }
 
   /** The thread's latest turn: what started it and its final reply. Null when BB's events can't tell. */
-  async function latestTurn(threadId: string): Promise<{ trigger: TurnTrigger; reply: string | null } | null> {
+  async function latestTurn(threadId: string): Promise<{ trigger: TurnTrigger; reply: string | null; startedAt: number | null } | null> {
     try {
       const list = (types: string[], limit: number) => bb.sdk.threads.events.list({ threadId, types, order: "desc", limit: String(limit) } as never) as Promise<EventRow[]>;
       const [started] = await list(["turn/started"], 1);
@@ -112,7 +113,7 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
       const message = items.map((event) => event.data?.item as { type?: string; text?: string } | undefined).find((item) => item?.type === "agentMessage");
       if (!message && completed.length >= 100 && items.length === completed.length) return null;
       const reply = typeof message?.text === "string" && message.text.trim() !== "" ? message.text : null;
-      return { trigger: triggerOf(request?.data ?? null), reply };
+      return { trigger: triggerOf(request?.data ?? null), reply, startedAt: typeof started.createdAt === "number" ? started.createdAt : null };
     } catch {
       return null;
     }
@@ -122,9 +123,10 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
    * BB's own push for a finished turn (push-notifications: it has a
    * subscription), checked against the turn it is about: a keepalive, a
    * quiet reply, a turn with nothing to say, or a turn another thread started
-   * never pushes. True: drop it.
+   * never pushes, nor the reply of a turn a needs-you push already spoke for
+   * (needs-you-quiet.ts). True: drop it.
    */
-  async function quietTurn(message: ExpoMessage, lookup: TurnLookup): Promise<boolean> {
+  async function quietTurn(message: ExpoMessage, lookup: TurnLookup, needsYou: NeedsYouQuiet): Promise<boolean> {
     const data = message.data;
     if (data?.kind !== "turn-finished" || typeof data.subscriptionId !== "string" || typeof data.threadId !== "string" || data.botId !== undefined) return false;
     // Held and sent later (the conversation's window, the desk): decided on its first pass, about its own turn; its "N new" summary stays.
@@ -132,7 +134,7 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
     const threadId = data.threadId;
     if (!lookup.turns.has(threadId)) lookup.turns.set(threadId, latestTurn(threadId));
     const turn = await lookup.turns.get(threadId)!;
-    if (turn !== null && !turnPushAllowed(turn)) return true;
+    if (turn !== null && (!turnPushAllowed(turn) || needsYou.quiets(message, turn.startedAt))) return true;
     (message as CheckedMessage)[CHECKED] = true;
     return false;
   }

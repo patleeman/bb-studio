@@ -17,6 +17,10 @@ export const KEEPALIVE_MARKER = "[studio:cache-keepalive]";
 /** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio src/main-push.ts has the same list). */
 const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 
+/** Studio's Feed action, and the block it carries the user's edits in (bb-studio src/main-push.ts has the same). */
+const FEED_ACTION = /^\s*\[bb feed action\]/u;
+const FEED_EDITS = "```json feed-edits";
+
 /** A message from another thread (a worker's report or a peer). */
 const THREAD_HEADER = /^\s*\[bb message from thread:[^\]\n]*\]/u;
 
@@ -44,6 +48,8 @@ export function triggerOf(request: unknown): TurnTrigger {
   const shown = parts.filter((part) => part.visibility !== "agent-only");
   if (shown.length === 0) return parts.length > 0 ? "relayed" : "user";
   const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text ?? "";
+  // The user's action on a Studio Feed item with words of their own (a reply typed into it): theirs.
+  if (FEED_ACTION.test(text) && text.includes(FEED_EDITS)) return "user";
   return RELAYED_HEADER.test(text) ? "relayed" : "user";
 }
 

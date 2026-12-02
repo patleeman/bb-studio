@@ -20,7 +20,27 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
  * index to collide on. Each statement is `CREATE … IF NOT EXISTS`, so it is
  * safe to run at every start; later columns go in ENSURED_COLUMNS.
  */
+/**
+ * Each raiser's own needs-you mark on a conversation (src/bot/threads.ts
+ * setNeedsYou): the agent's, the user's, a waiting thread's.
+ * bot_threads.needs_you_* shows the newest. BotThreads ensures it too, and
+ * copies in the marks from before it (NEEDS_YOU_FLAGS_BACKFILL).
+ */
+export const NEEDS_YOU_FLAGS_TABLE = `CREATE TABLE IF NOT EXISTS bot_needs_you_flags (
+     thread_id TEXT NOT NULL,
+     source TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (thread_id, source)
+   )`;
+
+/** Marks from before bot_needs_you_flags, kept only in bot_threads.needs_you_*, copied in (a no-op once they are there). */
+export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_flags (thread_id, source, reason, at)
+     SELECT thread_id, COALESCE(needs_you_source, 'bot'), needs_you_reason, COALESCE(needs_you_at, updated_at)
+     FROM bot_threads WHERE needs_you_reason IS NOT NULL AND kind = 'conversation' AND archived_at IS NULL`;
+
 export const ENSURED_TABLES: readonly string[] = [
+  NEEDS_YOU_FLAGS_TABLE,
   // A conversation's Workspace (src/workbench-agent/store.ts): its tabs, open and closed, and its state.
   `CREATE TABLE IF NOT EXISTS thread_workbench_tabs (
      thread_id TEXT NOT NULL,

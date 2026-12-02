@@ -702,7 +702,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       const target = rec.kind === "conversation" ? rec.threadId : rec.ownerConversationId;
       if (!target) return "This worker has no conversation to raise it in; tell the Bot through your result instead.";
       if (rec.kind === "worker") return "A worker doesn't talk to the user. End your turn with the question; your Bot raises it in its conversation.";
-      store.setNeedsYou(target, reason, reason ? "bot" : null);
+      store.setNeedsYou(target, reason, "bot");
       return reason ? "Marked: it is in the user's Feed (one push to their phone) until they reply." : "Cleared.";
     },
   });

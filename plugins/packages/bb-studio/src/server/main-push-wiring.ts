@@ -15,7 +15,7 @@ export interface MainPushDeps {
   bots: Bots;
   botThreads: ReturnType<typeof registerBotThreads>;
   triggers: TriggerEngine;
-  /** When Needs you last pushed about each conversation: Main's own reply push stays quiet a few minutes after it. */
+  /** When the agent's own Needs you mark last pushed about each conversation: the reply of the turn then running stays quiet. */
   feedPushedAt: Map<string, number>;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   restoreMainFailed: (error: unknown) => void;
@@ -44,10 +44,13 @@ export function setupMainPush({ bb, bots, botThreads, triggers, feedPushedAt, pu
   const mainPushes = new MainPushes({
     mainOf: (threadId) => { const bot = bots.list().find((each) => each.threadId === threadId); return bot ? { botId: bot.id, name: bot.name } : null; },
     thread: (threadId) => bb.sdk.threads.get({ threadId }).catch(() => null),
-    lastRequest: async (threadId) => ((await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "1" } as never)) as { data?: unknown }[])[0]?.data ?? null,
+    lastRequest: async (threadId) => {
+      const [row] = (await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "1" } as never)) as { data?: unknown; createdAt?: number }[];
+      return row ? { data: row.data ?? null, at: typeof row.createdAt === "number" ? row.createdAt : null } : null;
+    },
     allowed: (threadId) => repliesAllowed(pushRpc, threadId),
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
-    feedPushedSince: (conversationId, since) => (feedPushedAt.get(conversationId) ?? 0) >= since,
+    needsYouPushedAt: (conversationId) => feedPushedAt.get(conversationId) ?? null,
     defaultProjectId: PERSONAL_PROJECT_ID,
     log: (message) => bb.log.warn(message),
   });

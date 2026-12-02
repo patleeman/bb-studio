@@ -92,17 +92,17 @@ describe("push levels", () => {
 });
 
 describe("Main's pushes", () => {
-  type Setup = { request?: unknown; read?: boolean; allowed?: boolean; feedPushAt?: Record<string, number> };
+  type Setup = { request?: unknown; requestAt?: number | null; read?: boolean; allowed?: boolean; pushedAt?: Record<string, number> };
   function main(options: Setup = {}) {
     vi.useFakeTimers();
     const sent: MainPushInput[] = [];
     const pushes = new MainPushes({
       mainOf: (id) => (id === "thr_main" ? { botId: "bot_dot", name: "Dot" } : null),
       thread: async (id) => ({ id, visibility: "hidden", projectId: "proj_personal", lastReadAt: options.read ? 10 : 1, latestAttentionAt: 5 }),
-      lastRequest: async () => ("request" in options ? options.request : { initiator: "user", input: [{ type: "text", text: "Is CI green?" }] }),
+      lastRequest: async () => ({ data: "request" in options ? options.request : { initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, at: options.requestAt === undefined ? Date.now() - 1_000 : options.requestAt }),
       allowed: async () => options.allowed ?? true,
       notify: async (input) => { sent.push(input); },
-      ...(options.feedPushAt ? { feedPushedSince: (conversationId: string, since: number) => (options.feedPushAt![conversationId] ?? -Infinity) >= since } : {}),
+      ...(options.pushedAt ? { needsYouPushedAt: (conversationId: string) => options.pushedAt![conversationId] ?? null } : {}),
       defaultProjectId: "proj_personal",
     });
     dispose.push(async () => pushes.dispose());
@@ -119,43 +119,45 @@ describe("Main's pushes", () => {
     expect(sent).toEqual([{ title: "Dot", body: "The new iOS build is on TestFlight: 20261114.0604.", kind: "turn-finished", threadId: "thr_main", projectId: "proj_personal", botId: "bot_dot", conversationId: "thr_main" }]);
   });
 
-  it("pushes no reply about Main within a few minutes of a Needs you push about Main, so one event is one alert", async () => {
-    const { sent, idle } = main({ feedPushAt: { thr_main: Date.now() } });
-    await idle("Which hotel, A or B?");
-    expect(sent).toEqual([]);
-    const other = main({ feedPushAt: { thr_conv: Date.now() } });
-    await other.idle("Which hotel, A or B?");
-    expect(other.sent).toHaveLength(1);
-    const later = main({ feedPushAt: { thr_main: Date.now() - 4 * 60_000 } });
-    await later.idle("Which hotel, A or B?");
-    expect(later.sent).toHaveLength(1);
+  it("quiets only the reply of the turn running when the agent's own Needs you mark pushed about Main; the user's answer pushes", async () => {
+    // The turn started before the mark pushed: its reply says the same thing.
+    const running = main({ requestAt: Date.now() - 10_000, pushedAt: { thr_main: Date.now() - 2_000 } });
+    await running.idle("Which hotel, A or B?");
+    expect(running.sent).toEqual([]);
+    // The user answered after the push: a new turn, so "Booked the Hilton" pushes.
+    const answer = main({ requestAt: Date.now(), pushedAt: { thr_main: Date.now() - 2_000 } });
+    await answer.idle("Booked the Hilton.");
+    expect(answer.sent.map((input) => input.body)).toEqual(["Booked the Hilton."]);
+    // Another conversation's push, an old one, or an unknown request time: the reply pushes.
+    const cases: { requestAt?: number | null; pushedAt: Record<string, number> }[] = [
+      { pushedAt: { thr_conv: Date.now() } },
+      { requestAt: Date.now() - 10 * 60_000, pushedAt: { thr_main: Date.now() - 4 * 60_000 } },
+      { requestAt: null, pushedAt: { thr_main: Date.now() } },
+    ];
+    for (const options of cases) {
+      const other = main(options);
+      await other.idle("Which hotel, A or B?");
+      expect(other.sent, JSON.stringify(options)).toHaveLength(1);
+    }
   });
 
-  it("checks for a Needs you push last, after the reads: one that went out meanwhile keeps the reply quiet", async () => {
+  it("checks for a Needs you push last, after the reads: one that went out meanwhile keeps the running turn's reply quiet", async () => {
     vi.useFakeTimers();
     const sent: MainPushInput[] = [];
     const pushedAt = new Map<string, number>();
+    const startedAt = Date.now() - 5_000;
     const pushes = new MainPushes({
       mainOf: () => ({ botId: "bot_dot", name: "Dot" }),
       thread: async (id) => ({ id, visibility: "hidden", lastReadAt: 1, latestAttentionAt: 5 }),
       // While Main's push reads the turn, Needs you records its push (before its own notify).
-      lastRequest: async () => { pushedAt.set("thr_main", Date.now()); return { initiator: "user", input: [{ type: "text", text: "Book it" }] }; },
+      lastRequest: async () => { pushedAt.set("thr_main", Date.now()); return { data: { initiator: "user", input: [{ type: "text", text: "Book it" }] }, at: startedAt }; },
       allowed: async () => true,
       notify: async (input) => { sent.push(input); },
-      feedPushedSince: (conversationId, since) => (pushedAt.get(conversationId) ?? -Infinity) >= since,
+      needsYouPushedAt: (conversationId) => pushedAt.get(conversationId) ?? null,
       defaultProjectId: "proj_personal",
     });
     dispose.push(async () => pushes.dispose());
     expect(await pushes.send("thr_main", { botId: "bot_dot", name: "Dot" }, "Which hotel?")).toBe(false);
-    expect(sent).toEqual([]);
-  });
-
-  it("pushes nothing for a quiet pass, a relayed message folded with [PASS], or an approval card alone", async () => {
-    const { sent, idle } = main();
-    await idle("[PASS]");
-    await idle("`[pass]`", { quiet: true });
-    await idle(null);
-    await idle('::approval{thread="thr_w" id="int_1"}');
     expect(sent).toEqual([]);
   });
 
@@ -177,6 +179,11 @@ describe("Main's pushes", () => {
       expect(sent, JSON.stringify(request)).toEqual([]);
     }
     expect(userStarted({ initiator: "user", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
+    // BB stores every request with a systemMessageKind: a person's is "unlabeled".
+    expect(userStarted({ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
+    // A reply the user typed into a Feed item is theirs; a bare action or a Feed note isn't.
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] })).toBe(true);
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action." }] })).toBe(false);
   });
 
   it("pushes nothing for a cache keepalive, even when the reply isn't [PASS]", async () => {

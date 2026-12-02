@@ -17,7 +17,8 @@
 //   archived_at             out of the sidebar (still searchable): archived
 //                           in BB, finished, or adopted past the cutoff
 //   finished_summary        what a finished conversation decided (step 4)
-//   needs_you_*             why a conversation needs the user, and who raised it
+//   needs_you_*             why a conversation needs the user, and who raised it: the newest
+//                           mark in bot_needs_you_flags, which keeps each raiser's own
 //   latest, latest_at       the conversation's latest reply, for its row
 //   activity_at             its latest real activity: the last turn or item
 //                           event, or a turn Studio saw start or end; BB's
@@ -63,6 +64,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { overlayMirrorLive, type MirrorLive } from "../mirror-live";
+import { ensureTables, NEEDS_YOU_FLAGS_BACKFILL, NEEDS_YOU_FLAGS_TABLE } from "../schema-columns";
 import { kindOf, type BotChange } from "./signal";
 import { taskTitle } from "../tasks/store";
 import { compareWorkers, workerDone, type WorkerSchedule } from "../worker-order";
@@ -740,7 +742,9 @@ const MID_TURN_PAGES = 5;
 export class BotThreads {
   private backfilling: Promise<{ conversations: number; workers: number; archived: number }> | null = null;
 
-  constructor(private readonly deps: BotThreadsDeps) {}
+  constructor(private readonly deps: BotThreadsDeps) {
+    ensureTables(deps.db, [NEEDS_YOU_FLAGS_TABLE, NEEDS_YOU_FLAGS_BACKFILL]);
+  }
 
   private now(): number { return this.deps.now?.() ?? Date.now(); }
 
@@ -1006,6 +1010,7 @@ export class BotThreads {
   /** BB archived (or brought back) a thread. */
   archived(threadId: string, archived: boolean): void {
     const before = this.get(threadId);
+    if (archived) this.deps.db.prepare("DELETE FROM bot_needs_you_flags WHERE thread_id = ?").run(threadId);
     const result = archived
       ? this.deps.db.prepare("UPDATE bot_threads SET archived_at = ?, needs_you_reason = NULL, needs_you_at = NULL, needs_you_source = NULL, updated_at = ? WHERE thread_id = ? AND archived_at IS NULL").run(this.now(), this.now(), threadId)
       : this.deps.db.prepare("UPDATE bot_threads SET archived_at = NULL, updated_at = ? WHERE thread_id = ? AND archived_at IS NOT NULL").run(this.now(), threadId);
@@ -1144,26 +1149,49 @@ export class BotThreads {
   }
 
   /**
-   * Marks a conversation as needing the user (`reason`), or clears it (null).
-   * `source` names who raised it (a worker's id, "bot" or "user"). Raised
-   * again while set, the reason and source change but the time stays the
-   * first raise's: it is the same ask (one Feed item, one push).
+   * Marks a conversation as needing the user (`reason`), or clears a mark
+   * (null). Each raiser keeps its own mark (bot_needs_you_flags): the agent
+   * ("bot"), the user ("user"), or a thread the Bot owns that waits on an
+   * answer (its id). Raised again by the same one while set, the reason
+   * changes and the time stays the first raise's: it is the same ask (one
+   * Feed item, one push). Cleared with a `source`, only that one's mark goes;
+   * without, the agent's and the user's (a waiting thread's goes when it
+   * stops waiting, clearNeedsYouFrom). The row's needs_you_* columns show the
+   * newest mark left, for the sidebar.
    */
   setNeedsYou(threadId: string, reason: string | null, source: string | null = null): boolean {
+    const rec = this.get(threadId);
+    if (!rec || rec.kind !== "conversation") return false;
     const clean = reason?.trim().replace(/\s+/g, " ").slice(0, 200) || null;
-    const before = this.get(threadId);
     const result = clean
-      ? this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = ?, needs_you_at = CASE WHEN needs_you_reason IS NULL THEN ? ELSE needs_you_at END, needs_you_source = ?, updated_at = ? WHERE thread_id = ? AND kind = 'conversation'").run(clean, this.now(), source, this.now(), threadId)
-      : this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = NULL, needs_you_at = NULL, needs_you_source = NULL, updated_at = ? WHERE thread_id = ? AND needs_you_reason IS NOT NULL").run(this.now(), threadId);
-    if (result.changes && before) this.deps.changed([{ botId: before.botId, kinds: ["needs-you"] }]);
+      ? this.deps.db.prepare("INSERT INTO bot_needs_you_flags (thread_id, source, reason, at) VALUES (?, ?, ?, ?) ON CONFLICT (thread_id, source) DO UPDATE SET reason = excluded.reason WHERE reason IS NOT excluded.reason").run(threadId, source ?? "bot", clean, this.now())
+      : source
+        ? this.deps.db.prepare("DELETE FROM bot_needs_you_flags WHERE thread_id = ? AND source = ?").run(threadId, source)
+        : this.deps.db.prepare("DELETE FROM bot_needs_you_flags WHERE thread_id = ? AND source IN ('bot', 'user')").run(threadId);
+    this.showNeedsYou(rec);
     return result.changes > 0;
   }
 
-  /** What `source` raised is over (a worker's wait ended): the conversations it marked are clear again. */
+  /** Every mark left on the Bot's conversations (each raiser's own), oldest first. */
+  needsYouFlags(): { threadId: string; source: string; reason: string; at: number }[] {
+    return (this.deps.db.prepare("SELECT thread_id, source, reason, at FROM bot_needs_you_flags ORDER BY at").all() as { thread_id: string; source: string; reason: string; at: number }[])
+      .map((row) => ({ threadId: row.thread_id, source: row.source, reason: row.reason, at: row.at }));
+  }
+
+  /** The row's needs_you_* columns: the newest mark left, or none. */
+  private showNeedsYou(rec: BotThreadRecord): void {
+    const newest = this.deps.db.prepare("SELECT source, reason, at FROM bot_needs_you_flags WHERE thread_id = ? ORDER BY at DESC LIMIT 1").get(rec.threadId) as { source: string; reason: string; at: number } | undefined;
+    const same = newest ? rec.needsYou?.reason === newest.reason && rec.needsYou.at === newest.at && rec.needsYou.source === newest.source : !rec.needsYou;
+    if (same) return;
+    this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = ?, needs_you_at = ?, needs_you_source = ?, updated_at = ? WHERE thread_id = ?").run(newest?.reason ?? null, newest?.at ?? null, newest?.source ?? null, this.now(), rec.threadId);
+    this.deps.changed([{ botId: rec.botId, kinds: ["needs-you"] }]);
+  }
+
+  /** What `source` raised is over (a worker's wait ended): its marks go. */
   clearNeedsYouFrom(source: string): number {
-    const marked = (this.deps.db.prepare("SELECT bot_id FROM bot_threads WHERE needs_you_source = ?").all(source) as { bot_id: string }[]).map((row) => row.bot_id);
-    const changes = this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = NULL, needs_you_at = NULL, needs_you_source = NULL, updated_at = ? WHERE needs_you_source = ?").run(this.now(), source).changes;
-    if (changes) this.deps.changed(marked.map((botId) => ({ botId, kinds: ["needs-you"] })));
+    const marked = (this.deps.db.prepare("SELECT thread_id FROM bot_needs_you_flags WHERE source = ?").all(source) as { thread_id: string }[]).map((row) => row.thread_id);
+    const changes = this.deps.db.prepare("DELETE FROM bot_needs_you_flags WHERE source = ?").run(source).changes;
+    for (const threadId of marked) { const rec = this.get(threadId); if (rec) this.showNeedsYou(rec); }
     return changes;
   }
 
@@ -1318,6 +1346,7 @@ export class BotThreads {
     const rec = this.get(threadId);
     if (!rec || rec.kind !== "conversation" || rec.isMain) throw new Error("Only a conversation other than Main can be finished.");
     const now = this.now();
+    this.deps.db.prepare("DELETE FROM bot_needs_you_flags WHERE thread_id = ?").run(threadId);
     this.deps.db.prepare("UPDATE bot_threads SET archived_at = COALESCE(archived_at, ?), finished_summary = ?, needs_you_reason = NULL, needs_you_at = NULL, needs_you_source = NULL, updated_at = ? WHERE thread_id = ?").run(now, summary, now, threadId);
     const after = this.get(threadId)!;
     this.deps.changed(rowChanges(rec, after));
@@ -1338,23 +1367,30 @@ export class BotThreads {
    * Reads BB's view of the given threads (status, titles, environments), 200
    * at a time, with bb's live state over the ones mirrored from bb.
    */
-  async facts(threadIds: readonly string[]): Promise<Map<string, ThreadFacts>> {
-    const read = await this.ownFacts(threadIds);
+  /**
+   * BB's facts for these threads. A thread BB can't read is left out; with
+   * `strict`, only one BB doesn't have (404) is, and any other failure throws,
+   * for a caller that must tell "gone" from "unknown" (src/needs-you).
+   */
+  async facts(threadIds: readonly string[], options: { strict?: boolean } = {}): Promise<Map<string, ThreadFacts>> {
+    const read = await this.ownFacts(threadIds, options.strict ?? false);
     if (!this.deps.mirrorLive) return read;
     let live: ReadonlyMap<string, MirrorLive>;
     try { live = this.deps.mirrorLive([...read.keys()]); } catch { return read; }
     return live.size ? overlayMirrorLive(read, live) : read;
   }
 
-  private async ownFacts(threadIds: readonly string[]): Promise<Map<string, ThreadFacts>> {
+  private async ownFacts(threadIds: readonly string[], strict: boolean): Promise<Map<string, ThreadFacts>> {
     const ids = [...new Set(threadIds)];
     const result = new Map<string, ThreadFacts>();
+    // BB's "no such thread" is a 404 (the SDK's RPC error carries the status).
+    const gone = (error: unknown) => { if (strict && (error as { status?: unknown } | null)?.status !== 404) throw error; return null; };
     for (let at = 0; at < ids.length; at += PAGE) {
       const batch = ids.slice(at, at + PAGE);
       const listed = await this.deps.sdk.threads.list({ threadIds: batch, includeHidden: true, limit: PAGE } as never).catch(() => null) as ThreadFacts[] | null;
       for (const thread of listed ?? []) result.set(thread.id, thread);
       if (!listed) for (const id of batch) {
-        const thread = await this.deps.sdk.threads.get({ threadId: id }).catch(() => null) as ThreadFacts | null;
+        const thread = await this.deps.sdk.threads.get({ threadId: id }).catch(gone) as ThreadFacts | null;
         if (thread) result.set(id, thread);
       }
     }

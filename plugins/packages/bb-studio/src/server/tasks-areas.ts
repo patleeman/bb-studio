@@ -160,6 +160,8 @@ export function setupAreas({
   const areaUserWords = ownNameWords();
   let areaLeads: AreaLead[] = [];
   let areaLeadsRead = false;
+  // Told once, when the areas are first read at start (Needs you checks then instead of minutes later).
+  const areasReadListeners = new Set<() => void>();
   const areas = new Areas(areaStore, new TaskStore(db), {
     bot: () => { const bot = bots.stored(); return bot ? { id: bot.id, name: bot.name } : null; },
     runners: () => runnersFrom(db),
@@ -187,8 +189,10 @@ export function setupAreas({
       }));
       areaLeads = found.filter((lead): lead is AreaLead => !!lead);
     } catch (error) { bb.log.warn(`Areas: leads could not be read; kept the last list: ${errorText(error)}`); }
+    const first = !areaLeadsRead;
     areaLeadsRead = true;
     syncAreas("sync");
+    if (first) for (const listener of areasReadListeners) listener();
   };
   void readAreaLeads();
   triggers.every("area-leads", 30 * 60_000, () => { void readAreaLeads(); });
@@ -220,16 +224,22 @@ export function setupAreas({
     const list = taskStep("areas that need the user", () => areas.list());
     if (!list) return null;
     const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
-    return list.flatMap((area) => {
+    const asks: { threadId: string; ref: string; area: string; item: string; at: number }[] = [];
+    for (const area of list) {
+      const open = area.open.filter((item) => item.needsUser);
+      if (!open.length) continue;
       const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
-      if (!home) return [];
-      return area.open.filter((item) => item.needsUser).map((item) => ({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0 }));
-    });
+      // No Main to report into (none yet, or mid-handoff): unknown, so the area's open items don't close.
+      if (!home) return null;
+      for (const item of open) asks.push({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0 });
+    }
+    return asks;
   };
 
   return {
     areas,
     areaStep,
     areaAsks,
+    onAreasRead: (listener: () => void) => { if (areaLeadsRead) listener(); else areasReadListeners.add(listener); },
   };
 }

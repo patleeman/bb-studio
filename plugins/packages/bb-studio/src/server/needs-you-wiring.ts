@@ -28,11 +28,13 @@ export interface NeedsYouWiringDeps {
   areaAsks(): AreaAsk[] | null;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   triggers: TriggerEngine;
-  /** Before a push about a conversation goes out (Main's reply push stays quiet a few minutes after it). */
+  /** Before a push that quiets the running turn's reply goes out about a conversation (src/main-push.ts). */
   pushing(conversationId: string): void;
+  /** Registers a check to run when the areas are read at start (src/server/tasks-areas.ts). */
+  onAreasRead(listener: () => void): void;
 }
 
-export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublisher, onNeedsYouChanged, areaAsks, pushRpc, triggers, pushing }: NeedsYouWiringDeps) {
+export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublisher, onNeedsYouChanged, areaAsks, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
   const store = botThreads.store;
   const publisherRef = { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER };
   const pushes = new NeedsYouPushes({
@@ -43,11 +45,12 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
   });
 
   const publisher = new NeedsYouFeed({
-    asks: () => readAsks({
+    asks: (open) => readAsks({
       bots: () => bots.list().map((bot) => ({ id: bot.id, mainThreadId: bot.threadId ?? null })),
       threadsOf: (botId) => store.listed(botId),
       record: (threadId) => store.get(threadId),
-      facts: (threadIds) => store.facts(threadIds),
+      marks: () => store.needsYouFlags(),
+      facts: (threadIds) => store.facts(threadIds, { strict: true }),
       pending: async (threadId) => ((await bb.sdk.threads.interactions.list({ threadId })) as unknown as Interaction[]).filter((each) => each.status === undefined || each.status === "pending"),
       muted: async (threadId) => {
         const level = (await pushLevels(pushRpc, [threadId]))?.get(threadId);
@@ -55,17 +58,19 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
       },
       areaAsks,
       botOf: (threadId) => bots.forThread(threadId)?.id ?? store.get(threadId)?.botId ?? null,
-    }).catch((error: unknown) => { bb.log.warn(`Needs you: reading what waits on the user failed: ${errorText(error)}`); return null; }),
+    }, open).catch((error: unknown) => { bb.log.warn(`Needs you: reading what waits on the user failed: ${errorText(error)}`); return null; }),
     publish: async (spec, botId) => {
       const target = botId ?? bots.stored()?.id ?? null;
       // The user turned Needs you off in the feed: nothing to publish, nothing to log.
       if (target && feed.store.isOff(target, publisherRef)) return { status: "off" };
       return await feed.publishFromStudio(NEEDS_YOU_PUBLISHER, spec, NEEDS_YOU_CALLBACK, target ?? undefined, null);
     },
-    push: (item, conversationId) => pushes.push(item, conversationId),
+    push: (item, conversationId, quietsReply) => pushes.push(item, conversationId, quietsReply),
     open: () => feed.store.openOf(publisherRef),
     resolve: (item, ok, note) => { feed.resolveFromPlugin(NEEDS_YOU_PUBLISHER, item.key, ok, note, item.botId); },
-    clearFlag: (threadId, at) => { if (store.get(threadId)?.needsYou?.at === at) store.setNeedsYou(threadId, null); },
+    clearFlag: (threadId, source, at) => {
+      if (store.needsYouFlags().some((mark) => mark.threadId === threadId && mark.source === source && mark.at === at)) store.setNeedsYou(threadId, null, source);
+    },
     tell: async (threadId, text) => {
       await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
@@ -80,6 +85,7 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
     },
   });
   const stop = onNeedsYouChanged(() => publisher.poke());
+  onAreasRead(() => publisher.poke());
   // A question or approval starts waiting; a thread's turn ends (the wait may be over, an area run ended); and every few minutes.
   for (const event of ["interaction.pending", "thread.active", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => publisher.poke());
   triggers.every("needs-you", NEEDS_YOU_EVERY_MS, () => publisher.poke());

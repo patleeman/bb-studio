@@ -88,7 +88,7 @@ export async function createDeliveryPipeline(deps: {
     const owners = new Map<string, Promise<boolean>>();
     const lookup: TurnLookup = { turns: new Map() };
     needsYouQuiet.note(messages);
-    const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || needsYouQuiet.quiets(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup)));
+    const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup, needsYouQuiet)));
     messages.forEach((message, index) => {
       if (studios[index]) {
         tickets[index] = { status: "ok" };

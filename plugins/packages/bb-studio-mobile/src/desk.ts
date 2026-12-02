@@ -29,13 +29,17 @@ type Client = DeskBeat & { at: number };
 
 const HOLDABLE_KINDS = new Set(["turn-finished", "needs-you", "pending-interaction", "thread-error"]);
 
-/** A phone push about a thread, which a user at the desk sees there: replies, asks and errors. Loops, tests and keyed alerts are not held. */
+/** A phone push about a thread, which a user at the desk sees there: replies, asks and errors, and Studio's needs-you (keyed per item). Loops, tests and other keyed alerts are not held. */
 export function holdable(message: ExpoMessage): boolean {
   const data = message.data ?? {};
   return typeof data.threadId === "string" && data.threadId !== ""
     && typeof data.kind === "string" && HOLDABLE_KINDS.has(data.kind)
-    && data.category === undefined && data.loopId === undefined && message.collapseId === undefined;
+    && data.category === undefined && data.loopId === undefined && (message.collapseId === undefined || needsYou(message));
 }
+
+/** Studio's needs-you push: held at the desk like the rest, but always sent once the user is away, never dropped as seen or as old. */
+const needsYou = (message: ExpoMessage) => message.data?.kind === "needs-you";
+const expires = (push: HeldPush, now: number) => !needsYou(push.message) && now - push.heldAt > HOLD_MAX_MS;
 
 export type HeldPush = { message: ExpoMessage; heldAt: number };
 
@@ -156,7 +160,7 @@ export class DeskHold {
   check(): void {
     if (this.disposed) return;
     const now = this.now();
-    this.held = this.held.filter((push) => now - push.heldAt <= HOLD_MAX_MS);
+    this.held = this.held.filter((push) => !expires(push, now));
     const here = this.atDesk(now);
     if (this.wasAtDesk && !here) void this.release();
     this.wasAtDesk = here;
@@ -169,10 +173,11 @@ export class DeskHold {
     if (this.disposed || this.held.length === 0) return;
     const now = this.now();
     // The next moment something changes: the oldest push expires, or the last fresh "active" beat goes stale.
-    const expires = Math.min(...this.held.map((push) => push.heldAt + HOLD_MAX_MS + 1));
+    const expiring = this.held.filter((push) => !needsYou(push.message));
+    const expiresAt = expiring.length ? Math.min(...expiring.map((push) => push.heldAt + HOLD_MAX_MS + 1)) : Infinity;
     const fresh = [...this.clients.values()].filter((client) => client.state === "active" && now - client.at <= DESK_FRESH_MS);
     const leaves = fresh.length ? Math.max(...fresh.map((client) => client.at + DESK_FRESH_MS + 1)) : Infinity;
-    const next = Math.min(expires, leaves);
+    const next = Math.min(expiresAt, leaves);
     this.timer = setTimeout(() => { this.timer = null; this.check(); }, Math.max(0, next - now));
     this.timer.unref?.();
   }
@@ -182,7 +187,7 @@ export class DeskHold {
       if (this.disposed) return;
       const now = this.now();
       // Pushes held after the user came back stay held for the next time they leave.
-      const pushes = this.held.filter((push) => now - push.heldAt <= HOLD_MAX_MS);
+      const pushes = this.held.filter((push) => !expires(push, now));
       if (this.atDesk(now) && !this.releaseAll) return;
       this.releaseAll = false;
       this.held = [];
@@ -208,8 +213,9 @@ export class DeskHold {
           late,
         ]).finally(() => { if (timer) clearTimeout(timer); });
       }));
-      const unseen = pushes.filter((_, index) => unique.get(ids[index]!)?.seen !== true);
-      const messages = awayMessages(unseen);
+      const unseen = pushes.filter((push, index) => needsYou(push.message) || unique.get(ids[index]!)?.seen !== true);
+      // Each needs-you goes out as itself (its item, its key); the other unseen pushes as before.
+      const messages = [...unseen.filter((push) => needsYou(push.message)).map((push) => push.message), ...awayMessages(unseen.filter((push) => !needsYou(push.message)))];
       if (messages.length > 0) await this.deps.send(messages);
       if (this.disposed) return;
       this.deps.log?.(`desk: away; ${pushes.length} held, ${unseen.length} unseen, sent ${messages.length}${messages.length ? `: ${messages.map((message) => JSON.stringify(message.title ?? "")).join(", ")}` : ""}`);

@@ -32,11 +32,16 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   Signals, Studio, the Feed or another thread started never pushes its
   reply: what must reach the user comes as Studio's `needs-you` push. When
   the turn can't be read, the push goes out.
-- **No double alert.** For 3 minutes after a `needs-you` push about a
-  conversation, plain reply pushes about it (BB's and Studio's) are dropped
-  (`needs-you-quiet.ts`).
+- **No double alert, no lost reply.** A `needs-you` push with `quietsReply`
+  (the agent's own mark) drops BB's push of the reply of the turn that was
+  running when it came in (for 3 minutes at most). A turn that starts after
+  it (the user's answer) pushes its reply (`needs-you-quiet.ts`).
+- **Needs-you always goes out.** It carries its own collapse key (one per
+  Feed item), so it is never folded into a conversation's reply window. At
+  the desk it is held like the rest, but sent as itself when the user leaves,
+  never dropped as read or as old.
 - **One push per conversation per 3 minutes.** A plain reply push
-  (`turn-finished` or `needs-you`, no `coalesceKey`, no loop, no interaction)
+  (`turn-finished`, no `coalesceKey`, no loop, no interaction)
   goes out at once and opens a window for its conversation (else its thread).
   Later ones wait; when the window ends, the latest goes out as one push,
   "N new · …", with the collapse id `conversation:<id>`, so it replaces the

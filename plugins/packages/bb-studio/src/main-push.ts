@@ -5,8 +5,10 @@
 // runner, Signals, another thread, Studio or the Feed started never pushes
 // its reply (what must reach the user goes through Needs you, bot_needs_you).
 // Not a quiet pass, an approval card alone, a reply the user already read, a
-// Main whose own BB level is input-only or muted, or a reply in the few
-// minutes after a Needs you push about Main (src/needs-you/push.ts). Studio
+// Main whose own BB level is input-only or muted, or the reply of a turn
+// that was already running when the agent's own Needs you mark pushed about
+// Main (src/needs-you/push.ts): the mark says it. A later turn the user
+// starts (their answer) pushes its reply as usual. Studio
 // Mobile groups them: one push per conversation per few minutes
 // (push-window.ts there).
 import { isPassOutput } from "./kit/silent";
@@ -53,6 +55,10 @@ function plainPreview(text: string): string {
 /** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio-mobile's notifications.ts has the same list). */
 const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 
+const FEED_ACTION = /^\s*\[bb feed action\]/u;
+/** The fenced block a feed action carries the user's edits in (src/feed/service.ts actionMessage). */
+const FEED_EDITS = "```json feed-edits";
+
 type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; input?: { type?: string; text?: string; visibility?: string }[] };
 
 /**
@@ -64,10 +70,13 @@ type Request = { initiator?: string; senderThreadId?: string | null; systemMessa
 export function userStarted(request: unknown): boolean {
   if (isPingRequest(request) || !request || typeof request !== "object") return false;
   const data = request as Request;
-  if (data.senderThreadId || data.systemMessageKind || data.initiator !== "user") return false;
+  // BB stores every request with a systemMessageKind ("unlabeled" for a person's); the initiator tells.
+  if (data.senderThreadId || data.initiator !== "user") return false;
   const shown = (Array.isArray(data.input) ? data.input : []).filter((part) => part.visibility !== "agent-only");
   const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text;
   if (text === undefined) return shown.length > 0;
+  // The user's action on a Feed item with words of their own (a reply typed into it): theirs, and they wait for the answer.
+  if (FEED_ACTION.test(text) && text.includes(FEED_EDITS)) return true;
   return !RELAYED_HEADER.test(text);
 }
 
@@ -78,13 +87,13 @@ export interface MainPushDeps {
   /** The Bot whose Main this thread is, or null. */
   mainOf(threadId: string): { botId: string; name: string } | null;
   thread(threadId: string): Promise<Thread | null>;
-  /** The thread's latest client/turn/requested data. */
-  lastRequest(threadId: string): Promise<unknown>;
+  /** The thread's latest client/turn/requested: its data and when it was made (ms; null when unknown). */
+  lastRequest(threadId: string): Promise<{ data: unknown; at: number | null } | null>;
   /** Whether BB's level for the thread lets a finished turn through (src/push-levels.ts). */
   allowed(threadId: string): Promise<boolean>;
   notify(input: MainPushInput): Promise<void>;
-  /** Whether Needs you pushed about this conversation since `since`. */
-  feedPushedSince?(conversationId: string, since: number): boolean;
+  /** When the agent's own Needs you mark last pushed about this conversation, or null. */
+  needsYouPushedAt?(conversationId: string): number | null;
   defaultProjectId: string;
   delayMs?: number;
   log?(message: string): void;
@@ -114,9 +123,10 @@ export class MainPushes {
   async send(threadId: string, bot: { botId: string; name: string }, reply: string): Promise<boolean> {
     const [thread, request] = await Promise.all([this.deps.thread(threadId), this.deps.lastRequest(threadId).catch(() => null)]);
     const read = !thread || ((thread.lastReadAt ?? 0) >= (thread.latestAttentionAt ?? 0) && thread.latestAttentionAt !== undefined);
-    if (!thread || !userStarted(request) || read || !(await this.deps.allowed(threadId))) return false;
-    // Checked last, just before the push: a Needs you push that went out meanwhile keeps this one quiet.
-    if (this.deps.feedPushedSince?.(threadId, Date.now() - FEED_PUSH_QUIET_MS)) return false;
+    if (!thread || !userStarted(request?.data) || read || !(await this.deps.allowed(threadId))) return false;
+    // Checked last, just before the push: a Needs you push that went out meanwhile, while this turn ran, keeps it quiet.
+    const pushedAt = this.deps.needsYouPushedAt?.(threadId) ?? null;
+    if (pushedAt !== null && Date.now() - pushedAt < FEED_PUSH_QUIET_MS && request?.at != null && request.at <= pushedAt) return false;
     await this.deps.notify({
       title: bot.name, body: previewOf(reply), kind: "turn-finished", threadId,
       projectId: thread.projectId || this.deps.defaultProjectId, botId: bot.botId, conversationId: threadId,
