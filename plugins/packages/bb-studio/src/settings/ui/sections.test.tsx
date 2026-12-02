@@ -67,14 +67,14 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Studio's settings sections", () => {
-  it("registers Voice, Recordings and calls, Agent replies, Threads, Smart Queue model and Advanced in order, then Model router, Skill registry, Phone notifications, API keys, Tool Gateway, Agent context and Bring things over from bb last", () => {
+  it("registers Voice, Recordings, Agent replies, Threads, Smart Queue model and Advanced in order, then Model router, Skill registry, Phone notifications, API keys, Tool Gateway, Agent context and Bring things over from bb last", () => {
     expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-jev", "settings-advanced", "model-router", "skills-registry", "mobile-push", "api-keys", "tool-gateway", "agent-context", "bring-over"]);
     expect(sections.get("model-router")).toMatchObject({ title: "Model router" });
     expect(sections.get("api-keys")).toMatchObject({ title: "API keys" });
     expect(sections.get("tool-gateway")).toMatchObject({ title: "Tool Gateway" });
     expect(sections.get("agent-context")).toMatchObject({ title: "Agent context" });
     expect(sections.get("bring-over")).toMatchObject({ title: "Bring things over from bb" });
-    expect([...sections.values()].slice(0, 6).map((section) => section.title)).toEqual(["Voice", "Recordings and calls", "Agent replies", "Threads", "Smart Queue model", "Advanced"]);
+    expect([...sections.values()].slice(0, 6).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Smart Queue model", "Advanced"]);
     // Stable BB draws experimental_page "mobile" sections only for the machine-access plugin, so it's on Studio's page.
     expect(sections.get("mobile-push")).toMatchObject({ title: "Phone notifications" });
     expect(sections.get("mobile-push")!.experimental_page).toBeUndefined();
@@ -153,14 +153,11 @@ describe("Studio's settings sections", () => {
     expect(scroll).toHaveBeenCalledTimes(4);
   });
 
-  it("Recordings: the home server's URL shows only for Home server, and the choice saves", async () => {
+  it("Recordings: no call settings", async () => {
     await render("settings-recordings");
-    expect($("setting-callServerUrl")).toBeNull();
-    await click([...host.querySelectorAll('[role="radio"]')].find((button) => button.textContent === "Home server"));
-    expect(state.set).toHaveBeenCalledWith({ callTranscription: "Home server" });
-    state.values = values({ callTranscription: "Home server" });
-    await render("settings-recordings");
-    expect($("setting-callServerUrl")).not.toBeNull();
+    expect($("setting-autoTitle")).not.toBeNull();
+    expect($("setting-callTranscription")).toBeNull();
+    expect(host.textContent).not.toMatch(/call|WhisperKit|Home server/i);
   });
 
   it("Agent replies: one quote control sets both quote settings", async () => {

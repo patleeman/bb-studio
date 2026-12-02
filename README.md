@@ -24,7 +24,7 @@ Pages, designs, apps, whiteboards and VS Code open beside the conversation, and 
 - **Whiteboards.** Sketch an idea instead of describing it, on the same board as your Bot.
 - **VS Code.** Built in, beside the conversation, with your Bot pointing at the lines it means.
 - **Workbench.** Tabs and splits beside the chat, and ⌘K to find anything.
-- **Voice.** Speaking is faster than typing: dictate into any message, page or comment, and turn a recorded meeting into notes. Dictation and recordings are transcribed by the voice service you choose; recorded Zoom, Meet and FaceTime calls are transcribed on your Mac with WhisperKit by default.
+- **Voice.** Speaking is faster than typing: dictate into any message, page or comment, and turn a recorded meeting into notes. Dictation and recordings are transcribed by the voice service you choose.
 
 ## Platform: apps, not just answers
 

@@ -35,13 +35,10 @@ export type RecordingStatus = z.infer<typeof recordingStatusSchema>;
 export const recordingKindSchema = z.enum(["recording", "dictation"]);
 export type RecordingKind = z.infer<typeof recordingKindSchema>;
 
-/** Where a call's speech becomes text: WhisperKit inside the helper, the home server, or BB's voice service. */
-export const CALL_STT_OPTIONS = ["Local (WhisperKit)", "Home server", "BB voice service"] as const;
-export const callSttSchema = z.enum(["whisperkit", "home-server", "voice-service"]);
-export type CallStt = z.infer<typeof callSttSchema>;
-export const CALL_RETENTION_OPTIONS = ["7 days", "30 days", "Forever"] as const;
+/** Where a saved call's speech became text. Studio no longer records calls. */
+const callSttSchema = z.enum(["whisperkit", "home-server", "voice-service"]);
 
-/** A recording of a call (Zoom, Meet, FaceTime): the app's audio is "Them", the mic is "Me". */
+/** A call recorded before Studio dropped call capture: the app's audio is "Them", the mic is "Me". */
 export const callInfoSchema = z.object({
   /** The app's name, or "All system audio". */
   app: z.string(),
@@ -120,37 +117,6 @@ export type Segment = z.infer<typeof segmentSchema>;
 
 const recordingId = z.string().regex(/^rec_[a-z0-9]{8,32}$/);
 
-export const callAppSchema = z.object({
-  bundleId: z.string(),
-  name: z.string(),
-  pid: z.number(),
-  playing: z.boolean(),
-});
-export type CallApp = z.infer<typeof callAppSchema>;
-
-export const callTargetSchema = z.union([
-  z.object({ bundleIds: z.array(z.string().min(1).max(200)).min(1).max(20) }).strict(),
-  z.object({ all: z.literal(true) }).strict(),
-]);
-export type CallTarget = z.infer<typeof callTargetSchema>;
-
-/** The call being captured now, as the recording bar and live transcript show it. */
-export const callLiveSchema = z.object({
-  recordingId: z.string(),
-  app: z.string(),
-  mic: z.boolean(),
-  startedAt: z.number(),
-  phase: z.enum(["starting", "recording", "stopping"]),
-  /** Text still being transcribed, before its piece's final transcript lands. */
-  partials: z.array(z.object({ speaker: speakerSchema, index: z.number(), text: z.string(), startMs: z.number() })),
-  levels: z.object({ me: z.number(), them: z.number() }),
-  error: z.string().nullable(),
-  /** Local transcription's model while it downloads or loads; null once ready, or without local STT. */
-  model: z.object({ stage: z.string(), progress: z.number() }).nullable(),
-  /** Local transcription failed; the pieces go to BB's voice service instead. */
-  fallback: z.boolean(),
-});
-export type CallLive = z.infer<typeof callLiveSchema>;
 const clientId = z.string().regex(/^[a-z0-9]{6,32}$/);
 
 /** Base64 of 12 MB. A 40s speech segment at 32 kbps is about 160 KB. */
@@ -248,35 +214,6 @@ export const rpcContract = defineRpcContract({
     input: z.object({ id: recordingId }),
     output: z.object({ deleted: z.boolean() }),
   },
-  /** What a call capture can tap here: apps playing audio, and whether this Mac can capture at all. */
-  "recordings.call_sources": {
-    input: z.null(),
-    output: z.object({
-      supported: z.boolean(),
-      /** Why capture isn't possible here, when it isn't. */
-      reason: z.string().nullable(),
-      /** Null when the helper couldn't say. */
-      permission: z.enum(["granted", "denied", "undetermined"]).nullable(),
-      apps: z.array(callAppSchema),
-    }),
-  },
-  /** The call being captured, and whether the one-time consent notice was read. */
-  "recordings.call_status": {
-    input: z.null(),
-    output: z.object({ active: callLiveSchema.nullable(), consented: z.boolean() }),
-  },
-  "recordings.call_consent": {
-    input: z.null(),
-    output: z.object({ consented: z.boolean() }),
-  },
-  "recordings.call_start": {
-    input: z.object({ target: callTargetSchema, app: z.string().trim().min(1).max(120), mic: z.boolean() }).strict(),
-    output: recordingSchema,
-  },
-  "recordings.call_stop": {
-    input: z.object({ id: recordingId }),
-    output: recordingSchema,
-  },
 });
 export type TalkRpcContract = typeof rpcContract;
 
@@ -284,17 +221,3 @@ export type TalkRpcContract = typeof rpcContract;
 export const AUDIO_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}\/[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.[a-z0-9]{1,8}$/;
 
 export const HOLD_KEY_OPTIONS = ["Right Option (Alt)", "Right Command", "Right Control", "Off"] as const;
-
-/** The setting's label as the STT kind the capture uses. */
-export function callSttFor(setting: unknown): CallStt {
-  if (setting === CALL_STT_OPTIONS[1]) return "home-server";
-  if (setting === CALL_STT_OPTIONS[2]) return "voice-service";
-  return "whisperkit";
-}
-
-/** Days to keep call audio, or null for forever. */
-export function callRetentionDays(setting: unknown): number | null {
-  if (setting === "Forever") return null;
-  if (setting === "7 days") return 7;
-  return 30;
-}

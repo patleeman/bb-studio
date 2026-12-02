@@ -1,6 +1,6 @@
 // Studio's settings as the CLI and the `settings.get`/`settings.set` RPCs show
-// them: string values with their secrets redacted (a home server URL with a
-// user and password, the custom Jev endpoint's query token, an Authorization
+// them: string values with their secrets redacted (a URL with a user and
+// password, the custom Jev endpoint's query token, an Authorization
 // header). Studio's own code reads the store, never this view.
 import { holdsRedactedSecret, redactSecrets } from "../redact-secrets";
 

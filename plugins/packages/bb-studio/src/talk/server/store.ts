@@ -13,7 +13,7 @@ import type {
   Speaker,
 } from "../shared/contract";
 import { knownCallInfo } from "../shared/contract";
-import { callTitle, countWords, defaultTitle, joinTranscript, tail } from "../shared/format";
+import { countWords, defaultTitle, joinTranscript, tail } from "../shared/format";
 
 // Historical schema for standalone store tests; Studio freezes its own copy.
 // Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
@@ -121,14 +121,10 @@ export interface NewSegment {
   mimeType: string;
   bytes: number;
   file: string;
-  /** A call's side. */
-  speaker?: Speaker;
-  /** Transcribed elsewhere (the helper's local WhisperKit): the queue leaves it alone. */
-  held?: boolean;
 }
 
-/** A held piece's next attempt: never, until it's released. */
-export const HELD_UNTIL = 8_640_000_000_000_000;
+/** A piece the old call helper was transcribing itself: the queue skipped it until it was released. */
+const HELD_UNTIL = 8_640_000_000_000_000;
 
 const ORDER = "ORDER BY started_at, session_id, idx";
 
@@ -143,26 +139,24 @@ export class TalkStore {
     kind: RecordingKind;
     projectId: string | null;
     threadId: string | null;
-    call?: CallInfo;
   }): Recording {
     const at = this.now();
     this.db
       .prepare(
         `INSERT INTO recordings
            (id, title, title_source, kind, status, project_id, thread_id,
-            created_at, updated_at, heartbeat_at, call)
-         VALUES (?, ?, 'pending', ?, 'recording', ?, ?, ?, ?, ?, ?)`,
+            created_at, updated_at, heartbeat_at)
+         VALUES (?, ?, 'pending', ?, 'recording', ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
-        input.call ? callTitle(at, input.call.app) : defaultTitle(at, input.kind),
+        defaultTitle(at, input.kind),
         input.kind,
         input.projectId,
         input.threadId,
         at,
         at,
         at,
-        input.call ? JSON.stringify(input.call) : null,
       );
     return this.recording(input.id)!;
   }
@@ -300,8 +294,8 @@ export class TalkStore {
       .prepare(
         `INSERT OR IGNORE INTO segments
            (recording_id, id, session_id, idx, started_at, duration_ms,
-            mime_type, bytes, file, status, created_at, speaker, next_attempt_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+            mime_type, bytes, file, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
       )
       .run(
         segment.recordingId,
@@ -314,8 +308,6 @@ export class TalkStore {
         segment.bytes,
         segment.file,
         this.now(),
-        segment.speaker ?? null,
-        segment.held ? HELD_UNTIL : 0,
       );
     if (result.changes === 0) return false;
     this.db.prepare(`UPDATE recordings SET meeting_notes = NULL WHERE id = ?`).run(segment.recordingId);
@@ -353,8 +345,8 @@ export class TalkStore {
   /** When the next pending segment becomes due, or null when none waits. */
   nextDueAt(): number | null {
     const row = this.db
-      .prepare(`SELECT MIN(next_attempt_at) AS at FROM segments WHERE status = 'pending' AND next_attempt_at < ?`)
-      .get(HELD_UNTIL) as { at: number | null };
+      .prepare(`SELECT MIN(next_attempt_at) AS at FROM segments WHERE status = 'pending'`)
+      .get() as { at: number | null };
     return row.at;
   }
 
@@ -513,21 +505,7 @@ export class TalkStore {
     return rows.map((row) => row.id);
   }
 
-  /** Finished calls older than `before` that still have audio and nothing left to transcribe. */
-  callAudioExpired(before: number): string[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id FROM recordings r
-         WHERE call IS NOT NULL AND status = 'done' AND audio_removed_at IS NULL
-           AND COALESCE(ended_at, updated_at) < ?
-           AND NOT EXISTS (SELECT 1 FROM segments s
-                           WHERE s.recording_id = r.id AND s.status IN ('pending', 'failed'))`,
-      )
-      .all(before) as { id: string }[];
-    return rows.map((row) => row.id);
-  }
-
-  /** Calls still marked as capturing: after a restart, their helper is gone. */
+  /** Calls still marked as capturing: Studio no longer records calls, so they finish at startup. */
   capturingCalls(): string[] {
     const rows = this.db
       .prepare(`SELECT id FROM recordings WHERE call IS NOT NULL AND status IN ('recording', 'paused', 'interrupted')`)
@@ -540,38 +518,12 @@ export class TalkStore {
     return raw ? knownCallInfo(JSON.parse(raw) as CallInfo) : null;
   }
 
-  /** A piece the helper finished transcribing; false when it isn't waiting for that (already done, or unknown). */
-  saveFinal(recordingId: string, segmentId: string, text: string): boolean {
-    const row = this.db
-      .prepare(`SELECT status FROM segments WHERE recording_id = ? AND id = ?`)
-      .get(recordingId, segmentId) as { status: SegmentStatus } | undefined;
-    if (!row || row.status !== "pending") return false;
-    this.markTranscribed(recordingId, segmentId, text);
-    return true;
-  }
-
-  /**
-   * Pieces the helper's local transcription won't finish (its model failed,
-   * or it stopped first) go to the transcription queue. Returns how many.
-   */
-  releaseHeld(recordingId: string): number {
+  /** Pieces the old call helper held for its own transcription go to the transcription queue. */
+  releaseHeld(): number {
     const result = this.db
-      .prepare(`UPDATE segments SET next_attempt_at = 0 WHERE recording_id = ? AND status = 'pending' AND next_attempt_at >= ?`)
-      .run(recordingId, HELD_UNTIL);
-    if (result.changes) this.touch(recordingId);
+      .prepare(`UPDATE segments SET next_attempt_at = 0 WHERE status = 'pending' AND next_attempt_at >= ?`)
+      .run(HELD_UNTIL);
     return result.changes;
-  }
-
-  /** Hides "me" pieces that only repeated the other side. */
-  markEcho(recordingId: string, segmentIds: readonly string[]): number {
-    const update = this.db.prepare(`UPDATE segments SET echo = 1 WHERE recording_id = ? AND id = ? AND speaker = 'me' AND echo = 0`);
-    let changes = 0;
-    for (const id of segmentIds) changes += update.run(recordingId, id).changes;
-    if (changes) {
-      this.db.prepare(`UPDATE recordings SET meeting_notes = NULL WHERE id = ?`).run(recordingId);
-      this.touch(recordingId);
-    }
-    return changes;
   }
 
   markAudioRemoved(id: string): boolean {

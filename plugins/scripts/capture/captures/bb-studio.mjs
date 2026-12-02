@@ -160,7 +160,7 @@ return [
         // A staged BB has no Jev key; its plugin-health card would cover the sidebar.
         await dismissProblems(client);
         const unfiltered = await openNew();
-        for (const label of ["Page", "Record a call"]) {
+        for (const label of ["Page", "Recording"]) {
           if (!unfiltered.includes(label)) throw new Error(`New menu did not offer ${label}`);
         }
         // New → Whiteboard (a page holding one) follows Page; there's no bare Drawing.
