@@ -196,7 +196,7 @@ struct FeedAsksModifier: ViewModifier {
             }
             .sheet(isPresented: showing { if case .recipients = $0 { true } else { false } }) {
                 if let action = recipientsAction {
-                    FeedForwardSheet(action: action, suggestions: item.forwardSuggestions) { to, note in runner.recipients(action, to: to, note: note) }
+                    FeedForwardSheet(action: action, suggestions: item.forwardSuggestions, lookup: lookup(action)) { to, note in runner.recipients(action, to: to, note: note) }
                         .presentationDetents([.medium, .large])
                 }
             }
@@ -217,17 +217,31 @@ struct FeedAsksModifier: ViewModifier {
     }
 
     private var confirmTitle: String { if case .confirm(_, let title, _, _)? = asks.step { title } else { "" } }
+
+    /// A script action's publisher can look up recipients (Fastmail contacts); an agent's can't.
+    private func lookup(_ action: FeedCardAction) -> FeedForwardSheet.Lookup? {
+        guard action.kind == .script else { return nil }
+        return { [store, item] query in await store.searchRecipients(item, action: action, query: query) }
+    }
 }
 
-/// Forward's recipients: the publisher's suggestions, or addresses typed in,
-/// and an optional note. Next confirms here, naming them, then sends.
+/// Forward's recipients: the publisher's suggestions, then its lookup's
+/// (contacts) as you type, or addresses typed in, and an optional note. Next
+/// confirms here, naming them, then sends.
 struct FeedForwardSheet: View {
+    typealias Lookup = @MainActor (String) async -> FeedRecipientLookup?
+
     let action: FeedCardAction
     let suggestions: [FeedRecipient]
+    let lookup: Lookup?
     let next: ([FeedRecipient], String) -> Void
     @State private var chosen: [FeedRecipient] = []
     @State private var typed = ""
     @State private var note = ""
+    /// The lookup's people, and the text they were found for.
+    @State private var found: (query: String, people: [FeedRecipient]) = ("", [])
+    /// Set once the publisher says it has no lookup: its note, or "" (then it isn't asked again).
+    @State private var lookupOff: String?
     /// Why the typed text isn't an address, shown under it after Return or Next.
     @State private var problem: String?
     /// Who Next is about to send to, while the confirm asks.
@@ -259,23 +273,14 @@ struct FeedForwardSheet: View {
                         Text(problem).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("feedForwardAddressProblem")
                     }
                 }
-                let matches = suggestions.filter { suggestion in
-                    !chosen.contains(suggestion) && (typed.isEmpty || "\(suggestion.name ?? "") \(suggestion.address)".localizedCaseInsensitiveContains(typed))
-                }
-                if !matches.isEmpty {
-                    Section("Suggested") {
-                        ForEach(matches.prefix(5)) { suggestion in
-                            Button { add(suggestion) } label: { FeedRecipientLabel(recipient: suggestion) }
-                                .accessibilityIdentifier("feedForwardSuggestion")
-                        }
-                    }
-                }
+                FeedForwardPeople(listed: listed, note: lookupOff.flatMap { $0.isEmpty ? nil : $0 }, add: add)
                 Section("Note") {
                     TextField("Add a note (optional)", text: $note, axis: .vertical).accessibilityIdentifier("feedForwardNote")
                 }
             }
             .navigationTitle(action.label)
             .navigationBarTitleDisplayMode(.inline)
+            .task(id: trimmed) { await look(trimmed) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -291,6 +296,19 @@ struct FeedForwardSheet: View {
     }
 
     private var confirmTitle: String { "\(action.label) to \(FeedRecipient.words(confirming ?? []))?" }
+
+    private var listed: (suggested: [FeedRecipient], contacts: [FeedRecipient]) {
+        FeedRecipientLookup.listed(suggestions: suggestions, found: found.query == trimmed ? found.people : [], chosen: chosen, typed: trimmed)
+    }
+
+    /// Looks up what's typed after a pause; typing again cancels it (the task restarts with the text).
+    private func look(_ query: String) async {
+        guard let lookup, lookupOff == nil, query.count >= FeedRecipientLookup.minQuery else { return }
+        try? await Task.sleep(for: FeedRecipientLookup.pause)
+        guard !Task.isCancelled, let answer = await lookup(query), !Task.isCancelled else { return }
+        if !answer.available { lookupOff = answer.note ?? ""; return }
+        found = (query, answer.people)
+    }
 
     /// Whether the typed text can go: empty, or one address the server takes; otherwise says why under it.
     private func checkTyped() -> Bool {
@@ -310,6 +328,36 @@ struct FeedForwardSheet: View {
               checkCount(chosen.count + 1) else { return }
         chosen.append(recipient)
         typed = ""
+    }
+}
+
+/// The people under Forward's field: the card's suggestions, then the
+/// contacts the lookup found, and why there are none when the publisher can't look up.
+struct FeedForwardPeople: View {
+    let listed: (suggested: [FeedRecipient], contacts: [FeedRecipient])
+    let note: String?
+    let add: (FeedRecipient) -> Void
+
+    var body: some View {
+        if !listed.suggested.isEmpty {
+            Section("Suggested") {
+                ForEach(listed.suggested) { suggestion in
+                    Button { add(suggestion) } label: { FeedRecipientLabel(recipient: suggestion) }
+                        .accessibilityIdentifier("feedForwardSuggestion")
+                }
+            }
+        }
+        if !listed.contacts.isEmpty {
+            Section("Contacts") {
+                ForEach(listed.contacts) { contact in
+                    Button { add(contact) } label: { FeedRecipientLabel(recipient: contact) }
+                        .accessibilityIdentifier("feedForwardContact")
+                }
+            }
+        }
+        if let note {
+            Text(note).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("feedForwardLookupNote")
+        }
     }
 }
 
