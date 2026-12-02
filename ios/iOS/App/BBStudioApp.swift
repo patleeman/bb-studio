@@ -150,7 +150,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     completionHandler()
                     return
                 }
-                if let threadId = userInfo["threadId"] as? String {
+                // A Feed push opens its item; any other push its conversation.
+                if let feedItemId = userInfo["feedItemId"] as? String {
+                    await MainActor.run { AppModel.shared.open(.route(.feedItem(id: feedItemId))) }
+                } else if let threadId = userInfo["threadId"] as? String {
                     await MainActor.run { AppModel.shared.open(.conversation(threadId)) }
                 }
             }

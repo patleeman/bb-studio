@@ -21,6 +21,7 @@ import { registerBotTools } from "./src/server/bot-tools";
 import { setupBotsCore } from "./src/server/bots-core";
 import { setupBuiltins } from "./src/server/builtins-wiring";
 import { setupFeed } from "./src/server/feed-wiring";
+import { setupNeedsYou } from "./src/server/needs-you-wiring";
 import { setupSignals } from "./src/server/signals-wiring";
 import { registerStudioCli } from "./src/server/cli";
 import { registerCollectionTools } from "./src/server/collection-tools";
@@ -32,7 +33,7 @@ import { setupRunnersAndAutomations } from "./src/server/runners-automations";
 import { registerScheduleTools } from "./src/server/schedule-tools";
 import { registerBotSkillTools } from "./src/server/skill-tools";
 import { bootstrapStorage } from "./src/server/storage-bootstrap";
-import { setupStrandsAndPush } from "./src/server/strands-push";
+import { setupMainPush } from "./src/server/main-push-wiring";
 import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
@@ -130,7 +131,7 @@ export default async function plugin(bb: BbPluginApi) {
     getMoveHandoffs: () => botThreadsWiring.moveHandoffs,
   });
 
-  // 5. Bot threads, strands, push notifications, finish & trash ---------------
+  // 5. Bot threads, push notifications, finish & trash ------------------------
   const botThreadsWiring = setupBotThreads({
     bb, db, bots: botsCore.bots, botSignal: botsCore.botSignal, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
@@ -140,12 +141,14 @@ export default async function plugin(bb: BbPluginApi) {
     isDisposed, getActing: () => acting,
   });
 
-  const { strands } = setupStrandsAndPush({
-    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
-    studioSettings: builtins.studioSettings, decisions: builtins.decisions, triggers,
-    taskPushedAt: tasksWiring.taskPushedAt, areaAsks: areasWiring.areaAsks,
-    knownSecrets: botThreadsWiring.knownSecrets, pushRpc: botThreadsWiring.pushRpc,
-    restoreMainFailed: botThreadsWiring.restoreMainFailed,
+  // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
+  const feedPushedAt = new Map<string, number>();
+  // The Feed's record of the user's typed replies, set once the feed is wired below.
+  let feedReply: (threadId: string, sequence: number) => boolean = () => false;
+  setupMainPush({
+    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, feedPushedAt,
+    pushRpc: botThreadsWiring.pushRpc, restoreMainFailed: botThreadsWiring.restoreMainFailed,
+    feedReply: (threadId, sequence) => feedReply(threadId, sequence),
   });
 
   const botThreadExtras = setupBotThreadExtras({
@@ -255,7 +258,7 @@ export default async function plugin(bb: BbPluginApi) {
     studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts,
     artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
     minis: builtins.minis, recordings: builtins.recordings, presenceService: botsCore.presenceService,
-    themeService: botsCore.themeService, forestWeather, strands,
+    themeService: botsCore.themeService, forestWeather,
     explore: builtins.explore, pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
     listItems, formatList: formatList as never, overview: hubWiring.overview,
@@ -269,6 +272,16 @@ export default async function plugin(bb: BbPluginApi) {
     sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
+  });
+  feedReply = (threadId, sequence) => feedWiring.feed.store.isReply(threadId, sequence);
+
+  // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as feed items; the only feed items that push.
+  setupNeedsYou({
+    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
+    registerLocalPublisher: feedWiring.registerLocalPublisher, onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
+    areaAsks: areasWiring.areaAsks, pushRpc: botThreadsWiring.pushRpc, triggers,
+    pushing: (conversationId) => feedPushedAt.set(conversationId, Date.now()),
+    onAreasRead: areasWiring.onAreasRead,
   });
 
   // Signals (src/signals/): outside events into the feed, as Studio's own publisher.

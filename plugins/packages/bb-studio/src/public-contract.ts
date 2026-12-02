@@ -18,13 +18,12 @@ import { memoryRpcContract as memory } from "./memory/contract";
 import { linksContract as links } from "./links/contract";
 import { tasksContract as tasks } from "./tasks/rpc-contract";
 import { rpcContract as work } from "./work/contract";
-import { strandsPublicContract as strands } from "./strands/contract";
 import { workspaceEvents } from "./workbench-agent/workspace-contract";
 import { workspaceRpcContract as workspace } from "./workbench-agent/contract";
 import { botThreadsEvents } from "./bot/threads-contract";
 import { feedClientContract, feedEvents, feedItem, feedPayloadSchemas, feedPublisher, feedRpcContract as feed, FEED_CHANGED_CHANNEL } from "./feed/contract";
-export const contractParts = { loops, scheduled, code, decisions, studio, chat, artifacts, drawings, designs, recordings, pages, notes, minis, voiceLive, settings, memory, links, tasks, work, strands, workspace, feed };
-export const rpcContract = defineRpcContract({ ...loops, ...scheduled, ...code, ...decisions, ...studio, ...chat, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...minis, ...voiceLive, ...settings, ...memory, ...links, ...tasks, ...work, ...strands, ...workspace, ...feed });
+export const contractParts = { loops, scheduled, code, decisions, studio, chat, artifacts, drawings, designs, recordings, pages, notes, minis, voiceLive, settings, memory, links, tasks, work, workspace, feed };
+export const rpcContract = defineRpcContract({ ...loops, ...scheduled, ...code, ...decisions, ...studio, ...chat, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...minis, ...voiceLive, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...feed });
 export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents, ...feedEvents };
 
 /**

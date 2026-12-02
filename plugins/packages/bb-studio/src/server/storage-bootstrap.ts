@@ -10,8 +10,6 @@ import { ensureColumns, ensureTables } from "../schema-columns";
 import { StudioServices } from "../services";
 import { claimFirstLoad, finishStudioImport } from "../studio-data/start";
 import { adoptAtStart } from "../tasks/migrate";
-import { retireAgentTasks } from "../tasks/retire";
-import { tasksUnavailable } from "../tasks/store";
 import { TriggerEngine } from "../triggers/engine";
 import { EngineScheduler } from "../triggers/scheduler";
 
@@ -61,15 +59,6 @@ export async function bootstrapStorage(bb: BbPluginApi) {
   ensureTables(db);
   ensureColumns(db);
   adoptAtStart(db, bb.log);
-  // Strands replaced tasks: open agent tasks close as "Moved to strands", after a backup (src/tasks/retire.ts).
-  if (!tasksUnavailable(db)) {
-    try {
-      const retired = retireAgentTasks(db);
-      if (retired.closed.length) bb.log.info(`Tasks: ${retired.closed.length} open agent task(s) moved to strands; backup at ${retired.backup ?? "none"}${retired.pruned.length ? `; ${retired.pruned.length} older backup(s) removed` : ""}.`);
-      if (retired.backupError) bb.log.warn(`Tasks: the backup before moving agent tasks to strands failed (${retired.backupError}); nothing was closed. The next start tries again.`);
-    } catch (error) { bb.log.warn(`Tasks: moving agent tasks to strands failed: ${errorText(error)}`); }
-  }
-
   // Pages and Apps: the item index (src/item-index.ts). Triggers keep it in
   // step; this check puts right whatever one missed, before anything reads it.
   const itemIndex = new ItemIndex(db);

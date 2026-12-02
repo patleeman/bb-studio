@@ -13,16 +13,39 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
   // The model a Bot's Main last ran on (src/bot.ts), saved whenever Studio reads it, so a new
   // Main can start on it after the old one is deleted and can't be read any more.
   bots: [["main_provider_id", "TEXT"], ["main_model", "TEXT"], ["main_reasoning", "TEXT"]],
-  // The strand an item was in before the user's (or a merge's) last move, so it can be undone (src/strands/store.ts).
-  // A reply's tag (src/strands/reply.ts): needs-you or status, its ask line, who tagged it, and when the user marked it done.
-  // The other strands a message is also about (a JSON array of strand ids; null: none), and a reply's quick replies (its ::next buttons, a JSON array).
-  strand_items: [["prev_strand_id", "TEXT"], ["reply_tag", "TEXT"], ["reply_ask", "TEXT"], ["reply_by", "TEXT"], ["reply_resolved_at", "INTEGER"], ["also_strands", "TEXT"], ["reply_quick", "TEXT"], ["quiet", "INTEGER"], ["merge_also", "TEXT"]],
-  // When an agent marked a strand done (strand_note): it folds into Earlier until its next activity (src/strands/store.ts).
-  // The strand it branched from (parent_id), and "trunk" for the conversation's whole-conversation strand (kind).
-  // What a merge changed, so unmerge can put it back: an item's also list (merge_also) and a strand's parent (merge_parent), each a JSON list of {from, value}.
-  // A report the reply passed over quietly (quiet = 1): filed, but not what the user was following.
-  strands: [["done_at", "INTEGER"], ["parent_id", "TEXT"], ["kind", "TEXT"], ["merge_parent", "TEXT"]],
 };
+
+/**
+ * Each raiser's own needs-you mark on a conversation (src/bot/threads.ts
+ * setNeedsYou): the agent's, the user's, a waiting thread's.
+ * bot_threads.needs_you_* shows the newest. BotThreads ensures it too, and
+ * copies in the marks from before it (NEEDS_YOU_FLAGS_BACKFILL).
+ */
+export const NEEDS_YOU_FLAGS_TABLE = `CREATE TABLE IF NOT EXISTS bot_needs_you_flags (
+     thread_id TEXT NOT NULL,
+     source TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (thread_id, source)
+   )`;
+
+/**
+ * The Feed actions Studio sent that carry words the user typed into an item
+ * (src/feed/service.ts): their thread and the sequence BB gave the request.
+ * Only Studio writes it, so a reply push can trust it (src/main-push.ts,
+ * Studio Mobile through needsYou.feedReply). Rows older than a week go.
+ */
+export const FEED_REPLIES_TABLE = `CREATE TABLE IF NOT EXISTS feed_replies (
+     thread_id TEXT NOT NULL,
+     sequence INTEGER NOT NULL,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (thread_id, sequence)
+   )`;
+
+/** Marks from before bot_needs_you_flags, kept only in bot_threads.needs_you_*, copied in (a no-op once they are there). */
+export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_flags (thread_id, source, reason, at)
+     SELECT thread_id, COALESCE(needs_you_source, 'bot'), needs_you_reason, COALESCE(needs_you_at, updated_at)
+     FROM bot_threads WHERE needs_you_reason IS NOT NULL AND kind = 'conversation' AND archived_at IS NULL`;
 
 /**
  * Tables Studio creates when missing, for the same reason: no migration
@@ -30,6 +53,8 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
  * safe to run at every start; later columns go in ENSURED_COLUMNS.
  */
 export const ENSURED_TABLES: readonly string[] = [
+  NEEDS_YOU_FLAGS_TABLE,
+  FEED_REPLIES_TABLE,
   // A conversation's Workspace (src/workbench-agent/store.ts): its tabs, open and closed, and its state.
   `CREATE TABLE IF NOT EXISTS thread_workbench_tabs (
      thread_id TEXT NOT NULL,

@@ -462,7 +462,7 @@ describe("the user's name in STATUS.md", () => {
 });
 
 describe("an area's item that needs the user", () => {
-  it("makes no task: there is no areas.itemTask, and the item stays on the card (the strand that holds the report shows it as needs you)", async () => {
+  it("makes no task: there is no areas.itemTask, and the item stays on the card (the Feed shows it as needs you)", async () => {
     const { rpcContract } = await import("../public-contract");
     expect(Object.keys(rpcContract)).not.toContain("areas.itemTask");
     expect("itemTask" in Areas.prototype).toBe(false);

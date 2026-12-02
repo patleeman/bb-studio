@@ -44,7 +44,6 @@ const EXPECTED_TOOL_ORDER = [
   "area_get",
   "bot_conversations",
   "bot_needs_you",
-  "strand_note",
   "conversation_continue_new",
   "bot_activity_lookup",
   "bot_finish_done",

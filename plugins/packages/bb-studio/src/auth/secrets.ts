@@ -1,12 +1,12 @@
-// Secrets out of everything strands send to Jev or the small model, and out
-// of the lines they keep: known secret values (Studio's API keys) by exact
+// Secrets out of text Studio sends on or keeps (the provider move's
+// handoff transcript): known secret values (Studio's API keys) by exact
 // match, then anything shaped
 // like a token (Studio's redact(): bearer tokens, sk- keys, JWTs, GitHub and
 // Slack tokens, key=value secrets, long token-like strings), plus private key
 // blocks, AWS and Google API keys, passwords in URLs, and the value of any
 // pair named like a secret ("token: …", "password=…", "api_key: …",
 // "AWS_SECRET_ACCESS_KEY=…"), Authorization headers of any scheme and cookies.
-import { redact } from "../auth/scrub";
+import { redact } from "./scrub";
 
 export const REDACTED = "[redacted]";
 

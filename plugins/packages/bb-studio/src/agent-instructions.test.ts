@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { APP_POINTER, CONTINUE_POINTER, endOfReplyPointer, MINI_POINTER, PAGE_POINTER, studioInstructions, STRAND_POINTER } from "./agent-instructions";
+import { APP_POINTER, CONTINUE_POINTER, endOfReplyPointer, MINI_POINTER, NEEDS_YOU_POINTER, PAGE_POINTER, studioInstructions } from "./agent-instructions";
 import { botInstructions } from "./bot/bot";
 import { SKILLS_LINE, skillsCountLine } from "./bot/model";
 import { conversationInstructions } from "./bot/threads";
@@ -60,15 +60,15 @@ it("keeps a typical conversation's instructions within 4,096 characters, the Bot
   expect(instructions).not.toMatch(/memory \(op|memory_search|memory records/);
   expect(at(PAGE_POINTER)).toBeGreaterThan(at("</always-on>"));
   expect(at(MINI_POINTER)).toBeGreaterThan(at(PAGE_POINTER));
-  expect(at(STRAND_POINTER)).toBeGreaterThan(at(MINI_POINTER));
-  expect(at(CONTINUE_POINTER)).toBeGreaterThan(at(STRAND_POINTER));
+  expect(at(NEEDS_YOU_POINTER)).toBeGreaterThan(at(MINI_POINTER));
+  expect(at(CONTINUE_POINTER)).toBeGreaterThan(at(NEEDS_YOU_POINTER));
   expect(instructions).toContain("::next{reply=\"…\" btw=\"…\" do=\"…\"}");
   expect(instructions).toContain("Quick replies to prefer: 👍 Looks good | 🔁 Try another way | ❓ Explain more.");
   expect(instructions.endsWith("Studio kinds: designs are off, don't offer them.")).toBe(true);
 });
 
 /** The pointers that follow the memory slot: none may ever be cut. */
-const POINTERS = [PAGE_POINTER, MINI_POINTER, STRAND_POINTER, CONTINUE_POINTER, endOfReplyPointer({ next: true, explore: true, replies: DEFAULT_REPLIES })!];
+const POINTERS = [PAGE_POINTER, MINI_POINTER, NEEDS_YOU_POINTER, CONTINUE_POINTER, endOfReplyPointer({ next: true, explore: true, replies: DEFAULT_REPLIES })!];
 
 it("fits a realistic Bot with a full 2,000-character always-on skill in 4,096 characters: the skill whole, every pointer, and the skill list as names or a count", () => {
   // At the cap: 2,000 characters of preferences, right-now lines and the check-in list.
@@ -151,7 +151,7 @@ it("never cuts an always-on skill silently: what doesn't fit says so and where t
 });
 
 it("keeps each pointer to one or two lines and says which end-of-reply attributes are on", () => {
-  const pointers = [PAGE_POINTER, MINI_POINTER, APP_POINTER, STRAND_POINTER, CONTINUE_POINTER, endOfReplyPointer({ next: true, explore: true, replies: DEFAULT_REPLIES })!, endOfReplyPointer({ next: false, explore: true, replies: null })!];
+  const pointers = [PAGE_POINTER, MINI_POINTER, APP_POINTER, NEEDS_YOU_POINTER, CONTINUE_POINTER, endOfReplyPointer({ next: true, explore: true, replies: DEFAULT_REPLIES })!, endOfReplyPointer({ next: false, explore: true, replies: null })!];
   for (const pointer of pointers) {
     expect(pointer).not.toContain("\n");
     expect(pointer.length).toBeLessThanOrEqual(320);

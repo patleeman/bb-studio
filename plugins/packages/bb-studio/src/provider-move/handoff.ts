@@ -22,7 +22,7 @@ import { closeSync, mkdirSync, openSync, renameSync, writeSync, chmodSync, statS
 import { readFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isPingRequest } from "../bot/cache";
-import { scrubber, type Scrub } from "../strands/scrub";
+import { scrubber, type Scrub } from "../auth/secrets";
 
 export const HANDOFF_KV_PREFIX = "studio.moveProvider.handoff.";
 export const DEFAULT_HISTORY_TOKENS = 150_000;
@@ -60,7 +60,7 @@ export interface HandoffDeps {
   listEvents(query: { threadId: string; afterSeq: number; limit: number; types: readonly string[] }): Promise<EventRow[]>;
   /** The folder for this thread's transcript (created if missing). */
   dirFor(threadId: string): Promise<string>;
-  /** Known secret values to scrub, as strands do. */
+  /** Known secret values to scrub (src/auth/secrets.ts). */
   secrets?(): Promise<readonly string[]> | readonly string[];
   kv: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void>; delete(key: string): Promise<void> };
   now?(): number;

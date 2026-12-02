@@ -12,8 +12,8 @@ enum BotSpacesDemo {
 
     static let sideThreadId = "thr_demo_side_m3"
 
-    /// `-qaStrandsDemo`: Studio answers `strands.tags` (the footer's strand tag), and the Bot's view nests more workers (a worker's worker, runners under Main).
-    static var strands: Bool { ProcessInfo.processInfo.arguments.contains("-qaStrandsDemo") }
+    /// `-qaNestedWorkersDemo`: the Bot's view nests more workers (a worker's worker, runners under Main).
+    static var nestedWorkers: Bool { ProcessInfo.processInfo.arguments.contains("-qaNestedWorkersDemo") }
 
 
     static var late: Duration? {
@@ -342,18 +342,6 @@ enum BotSpacesDemo {
         private var juniperState = "active"
         private(set) var mainMadeFrom: String?
 
-        /// `strands.tags` for the demo's Main: its first turn in Lisbon trip, the PR turns in the fork's strand, today's in Theme stills.
-        static func strandTagsJSON(_ threadId: String) -> [String: Any] {
-            guard threadId == BotDemo.threadId else { return ["tags": [Any](), "strands": [Any]()] }
-            let tags: [[String: Any]] = [
-                ["turnId": "t1", "seq": 1, "strandId": "str_lisbon"],
-                ["turnId": "t2", "seq": 2, "strandId": "str_fork"],
-                ["turnId": "t3", "seq": 5, "strandId": "str_stills"],
-            ]
-            let names: [[String: Any]] = [["id": "str_lisbon", "title": "Lisbon trip"], ["id": "str_fork", "title": "Studio-native BB fork"],
-                                          ["id": "str_stills", "title": "Theme stills"]]
-            return ["tags": tags, "strands": names]
-        }
 
 
         private(set) var appearanceCalls: [[String: Any]] = []
@@ -382,8 +370,8 @@ enum BotSpacesDemo {
                     out["schedule"] = each.schedule.map { ["label": $0.label, "nextRunAt": now + $0.inMs] } ?? NSNull()
                     return out
                 } : []
-                // `-qaStrandsDemo`: a worker a worker started, a runner's thread under Main, and a second running worker.
-                if botId == "bot_juniper", BotSpacesDemo.strands {
+                // `-qaNestedWorkersDemo`: a worker a worker started, a runner's thread under Main, and a second running worker.
+                if botId == "bot_juniper", BotSpacesDemo.nestedWorkers {
                     let main = (BotDemo.threadId, "Main")
                     var crop = worker("thr_demo_w5", "Crop stills", "done", owner: main, ago: 300_000)
                     crop["spawnedBy"] = "thr_demo_w2"
@@ -559,9 +547,6 @@ enum BotSpacesDemo {
             case "bot_make_main", "bot_new_main":
                 lock.withLock { mainMadeFrom = threadId.isEmpty ? "new" : threadId }
                 return ok(["id": "bot_juniper", "name": "Juniper"])
-            case "strands.tags":
-                guard BotSpacesDemo.strands else { return (404, Data(#"{"ok":false,"error":{"message":"Unknown method"}}"#.utf8)) }
-                return ok(Self.strandTagsJSON(threadId))
             case "bot_worker_approval_resolve":
                 let decision = input["decision"] as? String ?? ""
                 return lock.withLock {
