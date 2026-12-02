@@ -213,9 +213,13 @@ export function setupAreas({
   });
   // Areas' items that need the user, each with the thread its area reports into: a lead's own
   // conversation; a runner's, or the Bot's, the Main (the Needs you feed publisher, src/needs-you).
-  const areaAsks = (): { threadId: string; ref: string; area: string; item: string; at: number }[] => {
+  // Null while they can't be read (the leads not read yet at start, the task tables unavailable):
+  // unknown, not "none", so nothing that is open closes.
+  const areaAsks = (): { threadId: string; ref: string; area: string; item: string; at: number }[] | null => {
+    if (!areaLeadsRead) return null;
+    const list = taskStep("areas that need the user", () => areas.list());
+    if (!list) return null;
     const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
-    const list = areaLeadsRead ? taskStep("areas that need the user", () => areas.list()) ?? [] : [];
     return list.flatMap((area) => {
       const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
       if (!home) return [];

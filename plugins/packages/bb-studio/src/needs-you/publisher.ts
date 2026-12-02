@@ -1,26 +1,28 @@
 // "Needs you": Studio's own feed publisher for what waits on the user in a
-// Bot's conversations. One Feed item per open ask:
+// Bot's threads, and the only thing in Studio that pushes a Feed item to the
+// phone. One Feed item per open ask:
 //
+// - a pending BB question or approval in one of the Bot's threads (Main, a
+//   conversation, a worker), read from BB on each check;
 // - a conversation's flag (bot_threads.needs_you_*): the agent's
-//   bot_needs_you, the user's own mark, or Studio's nudge when a thread the
-//   Bot owns waits on an answer (a BB question or approval);
-// - an area's open item that needs the user, in the conversation the area
-//   reports into.
+//   bot_needs_you or the user's own mark (a flag Studio raised for a waiting
+//   thread is that thread's pending interaction, listed once, above);
+// - an area's open item that needs the user.
 //
 // Each check reads the open asks, publishes an item for each new one and
-// resolves the items whose ask is gone (the user replied, the worker stopped
-// waiting, the agent cleared it, the area moved on): the Feed closes them by
-// itself. A closed key never comes back; a new raise has a new time, so a new
-// key. An item is "high" (the Feed pushes it once, src/feed/push.ts) unless
-// the phone already hears of it otherwise: BB pushes a visible thread's own
-// question or approval, Studio pushes a worker's approval, the user raised
-// the flag themselves, or the conversation is muted. Those stay "normal".
+// resolves the items whose ask is gone (answered, cleared, the area moved
+// on): the Feed closes them by itself. When any source can't be read, the
+// check publishes and resolves nothing. A closed key never comes back; a new
+// raise has a new key. An ask pushes once, when its item is new, and only
+// when nothing else tells the phone: `pushTo` names the conversation the push
+// is about, or is null (BB pushes a visible thread's ask, Studio a worker's
+// approval, the user raised it themselves, or the thread is muted).
 //
 // The first check after the switch from Strands publishes quietly: what is
 // open then was already pushed.
 import { createHash } from "node:crypto";
 import type { FeedCallbackInput, FeedItem, FeedPublishSpec } from "../feed/contract";
-import { linkedThread } from "../feed/push";
+import { linkedThread } from "./push";
 
 export const NEEDS_YOU_PUBLISHER = "studio-needs-you";
 export const NEEDS_YOU_TITLE = "Needs you";
@@ -31,36 +33,51 @@ export const NEEDS_YOU_EVERY_MS = 3 * 60_000;
 export const HANDLED_ACTION = "handled";
 
 export type NeedsYouAsk =
-  | { kind: "flag"; botId: string; threadId: string; conversation: string; reason: string; at: number; push: boolean }
-  | { kind: "area"; botId: string | null; threadId: string; area: string; item: string; ref: string; at: number };
+  /** A conversation's flag; `at` is when it was first raised (it stays while the flag is set). */
+  | { kind: "flag"; botId: string; threadId: string; conversation: string; reason: string; at: number; pushTo: string | null }
+  /** A pending BB question or approval in `threadId` (Main, a conversation or a worker). */
+  | { kind: "ask"; botId: string; threadId: string; interactionId: string; title: string; label: string; pushTo: string | null }
+  | { kind: "area"; botId: string | null; threadId: string; area: string; item: string; ref: string; at: number; pushTo: string | null };
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export function askKey(ask: NeedsYouAsk): string {
-  return ask.kind === "flag" ? `flag:${ask.threadId}:${ask.at}` : `area:${hash(ask.ref)}:${ask.at}`;
+  if (ask.kind === "flag") return `flag:${ask.threadId}:${ask.at}`;
+  if (ask.kind === "ask") return `ask:${ask.threadId}:${ask.interactionId}`;
+  return `area:${hash(ask.ref)}:${ask.at}`;
 }
 
 export function askSpec(ask: NeedsYouAsk): FeedPublishSpec {
-  const link = { label: "Open conversation", href: `/threads/${encodeURIComponent(ask.threadId)}` };
+  const link = { label: ask.kind === "ask" ? "Open thread" : "Open conversation", href: `/threads/${encodeURIComponent(ask.threadId)}` };
   const primary = { id: HANDLED_ACTION, label: "Handled" };
+  const priority = ask.pushTo ? "high" as const : "normal" as const;
   if (ask.kind === "flag") {
     return {
       key: askKey(ask), kind: "task", title: ask.conversation, summary: ask.reason, reason: "Waiting on you in this conversation",
-      payload: { text: ask.reason, notes: `In ${ask.conversation}` }, primary, link, priority: ask.push ? "high" : "normal",
+      payload: { text: ask.reason, notes: `In ${ask.conversation}` }, primary, link, priority,
+    };
+  }
+  if (ask.kind === "ask") {
+    return {
+      key: askKey(ask), kind: "task", title: ask.title, summary: ask.label, reason: "A question or approval waits on you",
+      payload: { text: ask.label, notes: `In ${ask.title}` }, primary, link, priority,
     };
   }
   return {
     key: askKey(ask), kind: "task", title: ask.area, summary: ask.item, reason: `An open item of ${ask.area} that needs you`,
-    payload: { text: ask.item, notes: `From ${ask.area}` }, primary, link, priority: "high",
+    payload: { text: ask.item, notes: `From ${ask.area}` }, primary, link, priority,
   };
 }
 
-export type PublishStatus = "created" | "updated" | "reopened" | "closed" | "capped";
+/** What publishing did: the Feed's answer, or "off" when the user turned this publisher off (nothing to do, nothing to log). */
+export type Published = { status: "created" | "updated" | "reopened" | "closed"; item: FeedItem } | { status: "capped" | "off" };
 
 export interface NeedsYouDeps {
-  /** Every open ask now; null when they couldn't all be read (nothing resolves then). */
+  /** Every open ask now; null when any source couldn't be read (nothing is published or resolved then). */
   asks(): Promise<NeedsYouAsk[] | null>;
-  publish(spec: FeedPublishSpec, botId: string | null, quiet: boolean): Promise<PublishStatus>;
+  publish(spec: FeedPublishSpec, botId: string | null): Promise<Published>;
+  /** The phone push for a new item, about `conversationId` (src/needs-you/push.ts). */
+  push(item: FeedItem, conversationId: string): Promise<void>;
   /** This publisher's open items, every Bot. */
   open(): FeedItem[];
   resolve(item: FeedItem, ok: boolean, note: string): void;
@@ -109,7 +126,13 @@ export class NeedsYouFeed {
       if (this.disposed) return;
       const spec = askSpec(ask);
       keys.add(spec.key);
-      await this.deps.publish(spec, ask.botId, quiet).catch((error: unknown) => this.deps.log?.(`Needs you: publishing ${spec.key} failed: ${error instanceof Error ? error.message : String(error)}`));
+      const published = await this.deps.publish(spec, ask.botId).catch((error: unknown) => {
+        this.deps.log?.(`Needs you: publishing ${spec.key} failed: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      });
+      // One push, when the item is new; an update (a new reason, a new source) never pushes again.
+      if (quiet || !ask.pushTo || published?.status !== "created") continue;
+      await this.deps.push(published.item, ask.pushTo).catch((error: unknown) => this.deps.log?.(`Needs you: the push for ${spec.key} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
     if (quiet) await this.deps.markSeeded();
     for (const item of this.deps.open()) {
@@ -117,7 +140,7 @@ export class NeedsYouFeed {
     }
   }
 
-  /** The user acted on an item: Handled clears the flag, or tells the area's thread. */
+  /** The user acted on an item: Handled clears the flag, tells the area's thread, or (a BB ask) just closes the item. */
   async act(input: FeedCallbackInput, item: FeedItem | null): Promise<void> {
     if (!item || input.actionId !== HANDLED_ACTION) return;
     const threadId = linkedThread(item.link?.href);

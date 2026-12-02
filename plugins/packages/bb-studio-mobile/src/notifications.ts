@@ -14,8 +14,8 @@ export function isQuietCompletion(message: Pick<ExpoMessage, "body" | "data">): 
 
 /** Studio's cache keepalive starts with this (bb-studio src/bot-cache.ts). */
 export const KEEPALIVE_MARKER = "[studio:cache-keepalive]";
-/** Headers of text BB, Studio, an automation or another thread puts in a thread (bb-studio src/kit/relayed.ts). */
-const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
+/** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio src/main-push.ts has the same list). */
+const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 
 /** A message from another thread (a worker's report or a peer). */
 const THREAD_HEADER = /^\s*\[bb message from thread:[^\]\n]*\]/u;
@@ -53,14 +53,14 @@ function isUserFacingReply(text: string | null | undefined): boolean {
 }
 
 /**
- * Whether BB's push for a finished turn reaches the phone. A keepalive never
- * does, nor a quiet pass, nor a turn another thread started (a lead answering
- * its worker's report: the worker's asks and errors push on their own); a
- * turn that ended with no reply (BB's "Finished and waiting for you") only
- * when the user started it.
+ * Whether BB's push for a finished turn reaches the phone: only when the user
+ * started the turn (they sent a message and are waiting), and it ended with a
+ * reply that says something, or with none (BB's "Finished and waiting for
+ * you"). A turn an automation, a check-in, a runner, Signals, Studio, the Feed
+ * or another thread started never pushes its reply: what must reach the user
+ * comes as a needs-you push.
  */
 export function turnPushAllowed(turn: { trigger: TurnTrigger; reply: string | null }): boolean {
-  if (turn.trigger === "keepalive" || turn.trigger === "thread") return false;
-  if (turn.reply === null) return turn.trigger === "user";
-  return isUserFacingReply(turn.reply);
+  if (turn.trigger !== "user") return false;
+  return turn.reply === null || isUserFacingReply(turn.reply);
 }

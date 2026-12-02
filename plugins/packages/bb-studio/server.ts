@@ -141,10 +141,10 @@ export default async function plugin(bb: BbPluginApi) {
     isDisposed, getActing: () => acting,
   });
 
-  // When the Feed last pushed for each Bot: Main's own reply push stays quiet for a few minutes after it.
+  // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
   const feedPushedAt = new Map<string, number>();
   setupMainPush({
-    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, feedPushedAt,
+    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, feedPushedAt,
     pushRpc: botThreadsWiring.pushRpc, restoreMainFailed: botThreadsWiring.restoreMainFailed,
   });
 
@@ -269,15 +269,14 @@ export default async function plugin(bb: BbPluginApi) {
     sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
-    // After a feed push, Main's own reply push stays quiet a few minutes (src/main-push.ts).
-    pushed: (botId) => feedPushedAt.set(botId, Date.now()),
   });
 
-  // Needs you (src/needs-you/): what waits on the user in a Bot's conversations, as feed items that push once.
+  // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as feed items; the only feed items that push.
   setupNeedsYou({
     bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
     registerLocalPublisher: feedWiring.registerLocalPublisher, onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
     areaAsks: areasWiring.areaAsks, pushRpc: botThreadsWiring.pushRpc, triggers,
+    pushing: (conversationId) => feedPushedAt.set(conversationId, Date.now()),
   });
 
   // Signals (src/signals/): outside events into the feed, as Studio's own publisher.

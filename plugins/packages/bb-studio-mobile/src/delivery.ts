@@ -16,6 +16,7 @@ import { appendJournal, JOURNAL_KEY, journalEntry, type JournalEntry, type Journ
 import { isQuietCompletion } from "./notifications.js";
 import { collapseIdFor, PushWindows, summaryBody, windowKey } from "./push-window.js";
 import { redactSecrets } from "./redact.js";
+import { NeedsYouQuiet } from "./needs-you-quiet.js";
 import type { Lookups, RelayFilters, TurnLookup } from "./relay-filters.js";
 
 export type DeliverOptions = { windowed?: boolean; held?: boolean; later?: "desk" | "window" };
@@ -41,6 +42,8 @@ export async function createDeliveryPipeline(deps: {
 }): Promise<DeliveryPipeline> {
   const { bb, serverId, constants, apnsConfig, sender, devices, filters, clearRunner } = deps;
 
+  // A conversation's reply pushes stay quiet for a few minutes after a needs-you push about it.
+  const needsYouQuiet = new NeedsYouQuiet();
   const windows = new PushWindows(async ({ key, messages, shown, held, since }) => {
     const thread = await bb.sdk.threads.get({ threadId: key }).catch(() => null);
     const lastReadAt = thread?.lastReadAt ?? 0;
@@ -84,7 +87,8 @@ export async function createDeliveryPipeline(deps: {
     const lookups: Lookups = new Map();
     const owners = new Map<string, Promise<boolean>>();
     const lookup: TurnLookup = { turns: new Map() };
-    const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup)));
+    needsYouQuiet.note(messages);
+    const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || needsYouQuiet.quiets(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup)));
     messages.forEach((message, index) => {
       if (studios[index]) {
         tickets[index] = { status: "ok" };

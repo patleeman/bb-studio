@@ -1143,12 +1143,17 @@ export class BotThreads {
     if (result.changes) this.deps.changed(rowChanges(null, this.get(threadId)));
   }
 
-  /** Marks a conversation as needing the user (`reason`), or clears it (null). `source` names who raised it (a worker's id, or "bot"). */
+  /**
+   * Marks a conversation as needing the user (`reason`), or clears it (null).
+   * `source` names who raised it (a worker's id, "bot" or "user"). Raised
+   * again while set, the reason and source change but the time stays the
+   * first raise's: it is the same ask (one Feed item, one push).
+   */
   setNeedsYou(threadId: string, reason: string | null, source: string | null = null): boolean {
     const clean = reason?.trim().replace(/\s+/g, " ").slice(0, 200) || null;
     const before = this.get(threadId);
     const result = clean
-      ? this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = ?, needs_you_at = ?, needs_you_source = ?, updated_at = ? WHERE thread_id = ? AND kind = 'conversation'").run(clean, this.now(), source, this.now(), threadId)
+      ? this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = ?, needs_you_at = CASE WHEN needs_you_reason IS NULL THEN ? ELSE needs_you_at END, needs_you_source = ?, updated_at = ? WHERE thread_id = ? AND kind = 'conversation'").run(clean, this.now(), source, this.now(), threadId)
       : this.deps.db.prepare("UPDATE bot_threads SET needs_you_reason = NULL, needs_you_at = NULL, needs_you_source = NULL, updated_at = ? WHERE thread_id = ? AND needs_you_reason IS NOT NULL").run(this.now(), threadId);
     if (result.changes && before) this.deps.changed([{ botId: before.botId, kinds: ["needs-you"] }]);
     return result.changes > 0;

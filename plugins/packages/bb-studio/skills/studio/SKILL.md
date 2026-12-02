@@ -129,8 +129,12 @@ stuff".
 - Say what you are doing in the chat in plain words. Don't post status cards.
 - When only the user can answer or approve, ask in the chat and call
   `bot_needs_you` with a short reason. It goes to the user's Feed (Home) and
-  their phone gets one push. It clears when they reply, and the Feed item
+  their phone gets one push; raising it again while it's open updates the
+  reason and doesn't push again. It clears when they reply, and the Feed item
   closes by itself. BB's own questions and approvals count too.
+- Your replies reach the phone only when the user started the turn. A reply
+  to a check-in, a runner, a worker's report or a feed action doesn't push:
+  if the user must act on it, call `bot_needs_you`.
 - Starting a worker: give it a clear first message with its job. It reports
   to the conversation that started it.
 - Old `::loop` and `::work` cards in past messages show read-only.
@@ -313,9 +317,6 @@ may have been restored).
   is the deep view ("Open thread"), opened as a Workbench tab.
 - `doneLabel` renames Done: Archive for email, Complete for a task, Decline
   for an invite.
-- `priority: "high"` puts the item first and, when it is new, pushes it to
-  the user's phone once (an update doesn't push again). Use it only when they
-  must act soon; `normal` is the default.
 - Only the thread's own Bot has a feed: Main, its conversations and
   workers, its runners and side threads. Other threads get no feed tools.
 - The user edits only each kind's editable fields: `draft.body` and

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "./migrations";
 import { BotThreads, type Signals, type ThreadFacts } from "./bot/threads";
 import { PING_TEXT } from "./bot/cache";
-import { MainPushes, previewOf, type MainPushInput } from "./main-push";
+import { MainPushes, previewOf, userStarted, type MainPushInput } from "./main-push";
 import { quietByDefault, repliesAllowed, type PushLevel } from "./push-levels";
 
 const dispose: (() => Promise<void>)[] = [];
@@ -92,18 +92,17 @@ describe("push levels", () => {
 });
 
 describe("Main's pushes", () => {
-  type Setup = { request?: unknown; read?: boolean; allowed?: boolean; needs?: Record<string, boolean>; feedPushAt?: number };
+  type Setup = { request?: unknown; read?: boolean; allowed?: boolean; feedPushAt?: Record<string, number> };
   function main(options: Setup = {}) {
     vi.useFakeTimers();
     const sent: MainPushInput[] = [];
     const pushes = new MainPushes({
       mainOf: (id) => (id === "thr_main" ? { botId: "bot_dot", name: "Dot" } : null),
       thread: async (id) => ({ id, visibility: "hidden", projectId: "proj_personal", lastReadAt: options.read ? 10 : 1, latestAttentionAt: 5 }),
-      lastRequest: async () => options.request ?? { initiator: "user", input: [{ type: "text", text: "Is CI green?" }] },
+      lastRequest: async () => ("request" in options ? options.request : { initiator: "user", input: [{ type: "text", text: "Is CI green?" }] }),
       allowed: async () => options.allowed ?? true,
       notify: async (input) => { sent.push(input); },
-      ...(options.needs ? { needsUser: (card: { id: string }) => options.needs![card.id] ?? true } : {}),
-      ...(options.feedPushAt !== undefined ? { feedPushedSince: (_botId: string, since: number) => options.feedPushAt! >= since } : {}),
+      ...(options.feedPushAt ? { feedPushedSince: (conversationId: string, since: number) => (options.feedPushAt![conversationId] ?? -Infinity) >= since } : {}),
       defaultProjectId: "proj_personal",
     });
     dispose.push(async () => pushes.dispose());
@@ -120,31 +119,35 @@ describe("Main's pushes", () => {
     expect(sent).toEqual([{ title: "Dot", body: "The new iOS build is on TestFlight: 20261114.0604.", kind: "turn-finished", threadId: "thr_main", projectId: "proj_personal", botId: "bot_dot", conversationId: "thr_main" }]);
   });
 
-  it("pushes the morning card, and a reply that is only a loop or a work card", async () => {
-    const { sent, idle } = main();
-    await idle("## Saturday, Nov 14\n\n**Calendar**\n- 10:00 AM · Swim class\n\n::loops{more=\"2\"}");
-    await idle('::loop{id="loop_1" row="1"}');
-    await idle('::work{id="wc_1"}');
-    expect(sent.map((input) => input.body)).toEqual(["Saturday, Nov 14 · Calendar · 10:00 AM · Swim class", "New on your list", "A work card needs you"]);
-  });
-
-  it("pushes a reply that is only cards only when one of them needs the user: not a worker's running card", async () => {
-    const { sent, idle } = main({ needs: { task_running: false, task_needs: true, loop_mine: true } });
-    await idle('::work{id="task_running"}');
+  it("pushes no reply about Main within a few minutes of a Needs you push about Main, so one event is one alert", async () => {
+    const { sent, idle } = main({ feedPushAt: { thr_main: Date.now() } });
+    await idle("Which hotel, A or B?");
     expect(sent).toEqual([]);
-    await idle('::work{id="task_needs"}');
-    await idle('::loop{id="loop_mine"}');
-    await idle('Started the build.\n::work{id="task_running"}');
-    expect(sent.map((input) => input.body)).toEqual(["A work card needs you", "New on your list", "Started the build."]);
-  });
-
-  it("pushes no Bot reply within a few minutes of a Feed push to the phone, so one event is one push", async () => {
-    const { sent, idle } = main({ feedPushAt: Date.now() });
-    await idle("Disk /var is 99% full; I put it in your Today.");
-    expect(sent).toEqual([]);
-    const later = main({ feedPushAt: Date.now() - 4 * 60_000 });
-    await later.idle("Disk /var is 99% full; I put it in your Today.");
+    const other = main({ feedPushAt: { thr_conv: Date.now() } });
+    await other.idle("Which hotel, A or B?");
+    expect(other.sent).toHaveLength(1);
+    const later = main({ feedPushAt: { thr_main: Date.now() - 4 * 60_000 } });
+    await later.idle("Which hotel, A or B?");
     expect(later.sent).toHaveLength(1);
+  });
+
+  it("checks for a Needs you push last, after the reads: one that went out meanwhile keeps the reply quiet", async () => {
+    vi.useFakeTimers();
+    const sent: MainPushInput[] = [];
+    const pushedAt = new Map<string, number>();
+    const pushes = new MainPushes({
+      mainOf: () => ({ botId: "bot_dot", name: "Dot" }),
+      thread: async (id) => ({ id, visibility: "hidden", lastReadAt: 1, latestAttentionAt: 5 }),
+      // While Main's push reads the turn, Needs you records its push (before its own notify).
+      lastRequest: async () => { pushedAt.set("thr_main", Date.now()); return { initiator: "user", input: [{ type: "text", text: "Book it" }] }; },
+      allowed: async () => true,
+      notify: async (input) => { sent.push(input); },
+      feedPushedSince: (conversationId, since) => (pushedAt.get(conversationId) ?? -Infinity) >= since,
+      defaultProjectId: "proj_personal",
+    });
+    dispose.push(async () => pushes.dispose());
+    expect(await pushes.send("thr_main", { botId: "bot_dot", name: "Dot" }, "Which hotel?")).toBe(false);
+    expect(sent).toEqual([]);
   });
 
   it("pushes nothing for a quiet pass, a relayed message folded with [PASS], or an approval card alone", async () => {
@@ -156,25 +159,24 @@ describe("Main's pushes", () => {
     expect(sent).toEqual([]);
   });
 
-  it("pushes nothing when Main answers a runner, a worker or BB's child notice, unless a card in it needs the user", async () => {
+  it("pushes a reply only when the user started the turn: never one an automation, runner, worker, Signals, Studio or the Feed started", async () => {
     for (const request of [
       { initiator: "agent", senderThreadId: "thr_runner", input: [{ type: "text", text: "[bb message from thread:thr_runner] Disk is fine." }] },
       { initiator: "system", systemMessageKind: "child-completed", input: [{ type: "text", text: "[bb system] @thread:thr_w completed" }] },
       { initiator: "user", input: [{ type: "text", text: "[bb message from thread:thr_w] CI is green." }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb automation due:2026-11-20T13:00:00Z] Morning card" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb studio] From runner Disk: 99% full" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb signals] 2 new events" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb feed] The user marked this open item of Home handled." }] },
+      { initiator: "user", input: [{ type: "text", text: "Your thread is waiting on an answer.", visibility: "agent-only" }] },
+      null,
     ]) {
-      const { sent, idle } = main({ request, needs: { loop_mine: true, task_running: false } });
-      await idle("I stopped the bb-agent container on red4.");
-      await idle('Noted.\n::work{id="task_running"}');
-      expect(sent).toEqual([]);
-      await idle('Your key expires tomorrow.\n::loop{id="loop_mine"}');
-      expect(sent.map((input) => input.body)).toEqual(["Your key expires tomorrow."]);
+      const { sent, idle } = main({ request });
+      await idle("Your key expires tomorrow; renew it in Keychain.");
+      expect(sent, JSON.stringify(request)).toEqual([]);
     }
-  });
-
-  it("still pushes Main's answer to an automation (the morning card)", async () => {
-    const { sent, idle } = main({ request: { initiator: "user", input: [{ type: "text", text: "[bb automation due:2026-11-20T13:00:00Z] Morning card" }] } });
-    await idle("## Friday, Nov 20");
-    expect(sent).toHaveLength(1);
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
   });
 
   it("pushes nothing for a cache keepalive, even when the reply isn't [PASS]", async () => {

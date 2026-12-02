@@ -52469,7 +52469,6 @@
                 ]
               },
               "priority": {
-                "description": "high: first in the feed, and one push to the user's phone when new; only when they must act soon",
                 "type": "string",
                 "enum": [
                   "high",

@@ -6,18 +6,16 @@ import { errorText } from "../hub";
 import { MainPushes } from "../main-push";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { quietByDefault, repliesAllowed } from "../push-levels";
-import { cardNeedsUser, TaskStore } from "../tasks/store";
 import type { TriggerEngine } from "../triggers/engine";
 
 const WORKER_LEVELS_KEY = "push-levels:workers-input-only";
 
 export interface MainPushDeps {
   bb: BbPluginApi;
-  db: ReturnType<BbPluginApi["storage"]["database"]>;
   bots: Bots;
   botThreads: ReturnType<typeof registerBotThreads>;
   triggers: TriggerEngine;
-  /** When the Feed last pushed for each Bot: Main's own reply push stays quiet a few minutes after it. */
+  /** When Needs you last pushed about each conversation: Main's own reply push stays quiet a few minutes after it. */
   feedPushedAt: Map<string, number>;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   restoreMainFailed: (error: unknown) => void;
@@ -27,7 +25,7 @@ export interface MainPushDeps {
  * Periodic Main healing, the one-time worker quiet-push migration and Main
  * reply pushes. "Needs you" pushes come from the Feed (src/needs-you).
  */
-export function setupMainPush({ bb, db, bots, botThreads, triggers, feedPushedAt, pushRpc, restoreMainFailed }: MainPushDeps): void {
+export function setupMainPush({ bb, bots, botThreads, triggers, feedPushedAt, pushRpc, restoreMainFailed }: MainPushDeps): void {
   // Startup, and every 5 minutes: a Bot whose Main was deleted or archived while Studio was off, or
   // when a new Main couldn't start (no host connected yet), gets a new Main. One thread read per Bot.
   const healMains = () => void bots.restoreMains((message) => bb.log.warn(message)).catch(restoreMainFailed);
@@ -49,8 +47,7 @@ export function setupMainPush({ bb, db, bots, botThreads, triggers, feedPushedAt
     lastRequest: async (threadId) => ((await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "1" } as never)) as { data?: unknown }[])[0]?.data ?? null,
     allowed: (threadId) => repliesAllowed(pushRpc, threadId),
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
-    needsUser: (card) => { const store = new TaskStore(db); return cardNeedsUser(store.find(card.id), card.kind, store.find(card.id) ? store.history(card.id) : []); },
-    feedPushedSince: (botId, since) => (feedPushedAt.get(botId) ?? 0) >= since,
+    feedPushedSince: (conversationId, since) => (feedPushedAt.get(conversationId) ?? 0) >= since,
     defaultProjectId: PERSONAL_PROJECT_ID,
     log: (message) => bb.log.warn(message),
   });

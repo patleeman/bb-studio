@@ -141,20 +141,35 @@ describe("BB's push for a finished turn", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
-  it("goes out for a real reply to the user or an automation, never for a lead answering its workers", async () => {
+  it("goes out only for a reply to a turn the user started: never an automation's, a lead's, a peer's, Signals' or the Feed's", async () => {
     const host = await relay({ threads: {
       thr_user: [{ request: user("Ship it?"), reply: "Shipped as v1.2." }],
       thr_relay: [{ request: automation("Check the build"), reply: "The build failed: the signing key expired. Renew it in Keychain." }],
       thr_lead: [{ request: system("[bb system]\n\n@thread:thr_w completed:"), reply: "The review passed; I merged it." }],
       thr_peer: [{ request: agent("Phase 1 is built."), reply: "Thanks, sending it to review." }],
+      thr_signals: [{ request: user("[bb signals] 2 new events"), reply: "A new invite came in; I put it in your feed." }],
+      thr_feed: [{ request: user("[bb feed] The user marked this open item of Home handled."), reply: "Updated the area." }],
     } });
     try {
-      await host.push("thr_user", "Shipped as v1.2.");
-      await host.push("thr_relay", "The build failed: the signing key expired.");
-      await host.push("thr_lead", "The review passed; I merged it.");
-      await host.push("thr_peer", "Thanks, sending it to review.");
-      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_user", "thr_relay"]);
-      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "Shipped as v1.2." }, category: "BB_REPLY" } });
+      for (const threadId of ["thr_user", "thr_relay", "thr_lead", "thr_peer", "thr_signals", "thr_feed"]) await host.push(threadId, "reply");
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_user"]);
+      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "reply" }, category: "BB_REPLY" } });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("stays quiet for a conversation's reply in the few minutes after a needs-you push about it", async () => {
+    vi.useFakeTimers();
+    const host = await relay({ threads: { thr_conv: [{ request: user("Book it?"), reply: "Which hotel?" }], thr_other: [{ request: user("Status?"), reply: "Done." }] } });
+    try {
+      const base = { title: "Dot", projectId: "proj_personal", botId: "dot" } as const;
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", feedItemId: "fd_1" })).toEqual({ ok: true, sent: 1 });
+      await host.push("thr_conv", "Which hotel?");
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Which hotel?", kind: "turn-finished", threadId: "thr_conv", conversationId: "thr_conv" })).toEqual({ ok: true, sent: 0 });
+      await host.push("thr_other", "Done.");
+      expect(host.requests.map((request) => [request.body.threadId, request.body.kind])).toEqual([["thr_conv", "needs-you"], ["thr_other", "turn-finished"]]);
+      await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS + 1_000);
+      await host.push("thr_conv", "Which hotel?");
+      expect(host.requests.at(-1)!.body).toMatchObject({ threadId: "thr_conv", kind: "turn-finished" });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
@@ -238,17 +253,22 @@ describe("rules", () => {
     [automation("Reminder"), "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "[bb studio] Watcher x: y" }] }, "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "note", visibility: "agent-only" }] }, "relayed"],
+    [{ initiator: "user", input: [{ type: "text", text: "[bb signals] 2 new events" }] }, "relayed"],
+    [{ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}" }] }, "relayed"],
+    [{ initiator: "user", input: [{ type: "text", text: "[bb feed] The user marked it handled." }] }, "relayed"],
   ])("trigger of %j is %s", (request, trigger) => expect(triggerOf(request)).toBe(trigger));
 
-  it("allows a push only for a user-facing reply, or a user turn with no reply", () => {
+  it("allows a push only for a turn the user started: a user-facing reply, or none", () => {
     expect(turnPushAllowed({ trigger: "keepalive", reply: "Hello" })).toBe(false);
     expect(turnPushAllowed({ trigger: "user", reply: "[PASS]" })).toBe(false);
     expect(turnPushAllowed({ trigger: "relayed", reply: '::approval{thread="thr_w" id="int_1"}' })).toBe(false);
     expect(turnPushAllowed({ trigger: "relayed", reply: null })).toBe(false);
     expect(turnPushAllowed({ trigger: "continuation", reply: null })).toBe(false);
     expect(turnPushAllowed({ trigger: "user", reply: null })).toBe(true);
-    expect(turnPushAllowed({ trigger: "relayed", reply: '::loop{id="loop_1"}' })).toBe(true);
-    expect(turnPushAllowed({ trigger: "continuation", reply: "CI is green." })).toBe(true);
+    expect(turnPushAllowed({ trigger: "relayed", reply: '::loop{id="loop_1"}' })).toBe(false);
+    expect(turnPushAllowed({ trigger: "relayed", reply: "The build failed." })).toBe(false);
+    expect(turnPushAllowed({ trigger: "continuation", reply: "CI is green." })).toBe(false);
+    expect(turnPushAllowed({ trigger: "user", reply: "CI is green." })).toBe(true);
   });
 
   it("never pushes a turn another thread started: a lead's answer to its worker", () => {

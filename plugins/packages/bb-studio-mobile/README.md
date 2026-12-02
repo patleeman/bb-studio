@@ -24,17 +24,17 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   the push. Actions target only that exact request.
 - **Quiet completions.** A finished turn with no text, or only `[PASS]`, is not
   sent to APNs or Expo. The relay still reports success.
-- **Turns nobody needs to hear about.** For BB's own push of a finished turn,
-  the relay reads the turn: what started it and its final reply. It drops the
-  push for Studio's cache keepalive (whatever it replied), for a final reply
-  of `[PASS]` or only an approval card, and for a turn with no reply at all
-  unless the user started it. A turn another thread started (a message from
-  it, or BB's notice that a child thread completed, failed or stopped)
-  doesn't push: a lead answering its workers is not news for the phone, and
-  what must reach you goes through Studio's Feed (`needs-you`); a worker's
-  own asks and errors push by themselves. Another relayed message (Studio, an
-  automation) or a turn the provider went on with by itself pushes only when
-  it ends in a real reply. When the turn can't be read, the push goes out.
+- **Only turns the user started.** For BB's own push of a finished turn,
+  the relay reads the turn: what started it and its final reply. It pushes
+  only when the user started the turn (a message they sent) and it ended with
+  a reply that says something (not `[PASS]` or only an approval card), or
+  with none. A turn Studio's keepalive, an automation, a check-in, a runner,
+  Signals, Studio, the Feed or another thread started never pushes its
+  reply: what must reach the user comes as Studio's `needs-you` push. When
+  the turn can't be read, the push goes out.
+- **No double alert.** For 3 minutes after a `needs-you` push about a
+  conversation, plain reply pushes about it (BB's and Studio's) are dropped
+  (`needs-you-quiet.ts`).
 - **One push per conversation per 3 minutes.** A plain reply push
   (`turn-finished` or `needs-you`, no `coalesceKey`, no loop, no interaction)
   goes out at once and opens a window for its conversation (else its thread).
@@ -93,8 +93,8 @@ hands-free voice).
 
 - **Grouping.** A push with a `conversationId` is grouped by it
   (`aps.thread-id`), so a conversation and its workers stack together.
-- **`needs-you`.** A conversation that needs the user: Studio's Feed sends it
-  for a new high-priority item. It needs `botId` and `conversationId`, and
+- **`needs-you`.** A conversation that needs the user: Studio's Needs you
+  sends it once for a new ask in the Feed. It needs `botId` and `conversationId`, and
   `threadId` must be the conversation; `feedItemId` names the Feed item, which
   the app opens on a tap. It has no category, so no lock-screen actions.
 - **Worker approvals.** Studio sends one push per approval a Bot's worker

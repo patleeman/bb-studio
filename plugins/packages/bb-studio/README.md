@@ -189,20 +189,30 @@ content, each showing the matching text with the match in bold.
 
 ### Needs you
 
-What waits on you in a Bot's conversations goes to the Bot's Feed (Home) as
-one item each, from Studio's own "Needs you" publisher (`src/needs-you`):
-a conversation flagged with `bot_needs_you` (the agent's, your own mark, or
-Studio's when a thread the Bot owns waits on a BB question or approval), and
-an area's open item that needs you. An item closes itself when its ask is
-gone (you replied, the worker stopped waiting, the area moved on); **Handled**
-clears the flag, or tells the area's thread.
+What waits on you in a Bot's threads goes to the Bot's Feed (Home) as one
+item each, from Studio's own "Needs you" publisher (`src/needs-you`): a BB
+question or approval pending in Main, a conversation or a worker; a
+conversation flagged with `bot_needs_you` (the agent's, or your own mark);
+and an area's open item that needs you. An item closes itself when its ask
+is gone (answered, cleared, the area moved on); **Handled** clears the flag,
+or tells the area's thread. While any of these can't be read (the areas at
+start, BB offline), nothing is published or closed.
 
-A new Feed item with priority "high" pushes to the phone once
-(`src/feed/push.ts`), as a needs-you push about its conversation; tapping it
-opens the item. Studio Mobile holds it while you are at the desk and keeps one
-push per conversation per few minutes. A needs-you item the phone already
-hears of (a visible thread's own question or approval, a worker's, your own
-mark, a muted conversation) lists at normal priority without a push.
+Needs you is the only thing in Studio that pushes a Feed item: no other item
+pushes, whatever its priority. An ask pushes once, when its item is new, and
+only when nothing else tells the phone: a hidden thread's question or
+approval (Main, a hidden worker; a worker's approval has Studio's own push),
+the agent's flag (raising it again while it's open doesn't push again), an
+area's item. A visible thread's ask (BB pushes it), your own mark and a muted
+thread list without a push. The push opens the item (`src/needs-you/push.ts`);
+Studio Mobile holds it while you are at the desk.
+
+Replies push only when you started the turn (you sent a message and are
+waiting): Main's through Studio, other conversations' through BB, checked by
+Studio Mobile. A turn an automation, a check-in, a runner, Signals, Studio,
+the Feed or another thread started never pushes its reply; what must reach
+you comes as a needs-you push. For a few minutes after a needs-you push about
+a conversation, its reply pushes stay quiet.
 
 There are no task tools, no work cards and no personal to-dos any more. Old
 `::loop` and `::work` cards in past messages show read-only; an old `::loops`
