@@ -128,6 +128,7 @@ final class AppModel: ObservableObject {
         // relay, a Live Activity token) doesn't open a socket.
         realtime.subscribeThreadList()
         flushOutboxOnConnect()
+        countBadgeOnFeedChange()
         BotSpacesStore.shared.attach(client: client, realtime: realtime)
         BotLiveActivities.shared.attach(store: BotSpacesStore.shared, client: client)
         idleWatch = EnergyGate.shared.$idle.removeDuplicates().dropFirst().sink { [weak self] idle in
@@ -162,6 +163,7 @@ final class AppModel: ObservableObject {
         realtime.start()
         realtime.subscribeThreadList()
         flushOutboxOnConnect()
+        countBadgeOnFeedChange()
         BotSpacesStore.shared.attach(client: client, realtime: realtime)
         BotLiveActivities.shared.attach(store: BotSpacesStore.shared, client: client)
         BotSpacesStore.shared.askIfUnknown()
@@ -201,6 +203,17 @@ final class AppModel: ObservableObject {
                 Outbox.shared.flush()
                 // Uploads, finishes and deletions of discarded talks waiting for this server.
                 TalkOutbox.shared.kick()
+            }
+        }
+    }
+
+    /// The badge counts every Bot's Needs you, so it follows the Feed whether or not Home is loaded.
+    private func countBadgeOnFeedChange() {
+        let client = client
+        _ = realtime.listen { event in
+            switch event {
+            case .connected, .pluginSignal("studio", Studio.Channel.feed_changed, _): AppBadge.refresh(client)
+            default: break
             }
         }
     }

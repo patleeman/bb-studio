@@ -5,8 +5,8 @@
 // conversation's reply window: it always goes out, held only while the user
 // is at the desk. `feedItemId` lets the phone open the item itself (and gives
 // the push Handled and Snooze), and `badge` sets the app icon to how many
-// items need the user. For the
-// agent's own mark (`quietsReply`), the reply of the turn running when it
+// items need the user across all their Bots (Studio Mobile counts again when
+// it sends a push it held at the desk). For the agent's own mark (`quietsReply`), the reply of the turn running when it
 // went out stays quiet for a few minutes: it says the same thing.
 import type { FeedItem } from "../feed/contract";
 
@@ -31,8 +31,8 @@ export type NeedsYouPushInput = {
 export interface NeedsYouPushDeps {
   projectOf(threadId: string): Promise<string | null>;
   notify(input: NeedsYouPushInput): Promise<void>;
-  /** How many of the Bot's items need the user (Home's Needs-you count): the app's badge. */
-  needsYouCount?(botId: string): number;
+  /** How many items need the user across all their Bots: the app's badge. */
+  needsYouCount?(): number;
   /**
    * Before a push that quiets the running turn's reply goes out: Main's
    * reply push for this conversation checks it (src/main-push.ts). Recorded
@@ -57,7 +57,9 @@ export class NeedsYouPushes {
   async push(item: FeedItem, conversationId: string, quietsReply = false): Promise<void> {
     if (quietsReply) this.deps.pushing?.(conversationId);
     const projectId = (await this.deps.projectOf(conversationId).catch(() => null)) || this.deps.defaultProjectId;
-    const badge = this.deps.needsYouCount?.(item.botId);
+    // A count that fails leaves the badge as it is; the push still goes out.
+    let badge: number | undefined;
+    try { badge = this.deps.needsYouCount?.(); } catch { badge = undefined; }
     await this.deps.notify({
       title: clip(item.title, TITLE_MAX), body: clip(item.summary, BODY_MAX), kind: "needs-you",
       threadId: conversationId, conversationId, botId: item.botId, projectId, feedItemId: item.id,

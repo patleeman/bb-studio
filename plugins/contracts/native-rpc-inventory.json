@@ -622,6 +622,12 @@
     {
       "file": "ios/Shared/Feed.swift",
       "plugin": "studio",
+      "method": "feed.badge",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
       "method": "feed.handled.undo",
       "coverage": "generated method"
     },

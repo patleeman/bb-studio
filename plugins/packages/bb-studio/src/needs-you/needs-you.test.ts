@@ -44,14 +44,14 @@ function setup() {
   } as never);
   hosts.push(host);
   const db = migratedSqlDb();
-  const bots = { forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: (id?: string) => (!id || id === "bot_a" ? { id: "bot_a", threadId: "thr_main" } : null) } as unknown as Bots;
+  const bots = { list: () => [{ id: "bot_a", threadId: "thr_main" }], forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: (id?: string) => (!id || id === "bot_a" ? { id: "bot_a", threadId: "thr_main" } : null) } as unknown as Bots;
   const store = { get: (id: string) => (id.startsWith("thr_") ? { botId: "bot_a", kind: "conversation" } : null) } as unknown as BotThreads;
   const { feed, registerLocalPublisher } = setupFeed({ bb: host.bb, db, triggers: new TriggerEngine(db), getBots: () => bots, getThreadStore: () => store, runnerBot: () => null, sideThreadBot: () => null });
   const pushes = new NeedsYouPushes({
     projectOf: async () => "proj_1",
     notify: async (input) => { await host.bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", input } as never); },
     pushing: (conversationId) => order.push(`pushing:${conversationId}`),
-    needsYouCount: (botId) => feed.home(botId).needsYou,
+    needsYouCount: () => feed.needsYouTotal(),
     defaultProjectId: "proj_personal",
   });
   const ref = { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER };
@@ -154,7 +154,7 @@ describe("BB's questions and approvals are asks of their own", () => {
     await t.check();
     await t.check();
     expect([t.open().length, t.notified.length]).toEqual([1, 1]);
-    // The badge is the Bot's Needs-you count, the new item counted.
+    // The badge is the Needs-you count across the Bots, the new item counted.
     expect(t.notified[0]).toMatchObject({ conversationId: "thr_main", coalesceKey: `needs-you:${t.open()[0]!.id}`, quietsReply: false, badge: 1 });
   });
 

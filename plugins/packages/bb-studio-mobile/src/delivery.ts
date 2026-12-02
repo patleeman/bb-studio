@@ -73,6 +73,11 @@ export async function createDeliveryPipeline(deps: {
       const state = await clearRunner.readState(threadId, workerId ? [workerId] : []);
       return state === undefined ? undefined : settled(state);
     },
+    // The badge a held push carries is counted again when it goes out.
+    badge: () => bb.sdk.plugins.callRpc({
+      pluginId: "studio", method: "needsYou.count", input: {} as never,
+      outputSchema: z.object({ count: z.number().int().min(0) }), signal: AbortSignal.timeout(5_000),
+    }).then((answer) => answer.count, () => undefined),
     send: async (messages) => { await deliver(messages, { windowed: false, held: false, later: "desk" }); },
     log: (message) => bb.log.info(message),
   });

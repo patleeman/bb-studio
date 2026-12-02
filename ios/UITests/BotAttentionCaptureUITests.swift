@@ -47,7 +47,7 @@ final class BotAttentionCaptureUITests: ServerIsolatedUITestCase {
         shot("widget-work")
     }
 
-    /// Now & next small, medium, large and Lock Screen (`-qaStateDemo widgets-nownext`).
+    /// Now & next small, medium, large and Lock Screen, unlocked and locked (`-qaStateDemo widgets-nownext`).
     func testNowNextWidgetsPhone() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone only") }
         launch(["-qaStateDemo", "widgets-nownext"] + widgetState)
@@ -55,6 +55,16 @@ final class BotAttentionCaptureUITests: ServerIsolatedUITestCase {
         if widgetState.isEmpty { XCTAssertTrue(text(containing: "Design sync").exists) }
         sleep(1)
         shot("widget-nownext")
+        let locked = app.descendants(matching: .any)["widget-nownext-locked-accessoryRectangular"]
+        app.swipeUp()
+        XCTAssertTrue(locked.waitForExistence(timeout: 5))
+        if widgetState.isEmpty {
+            // Locked: the counts and the time, never a title.
+            XCTAssertTrue(locked.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 need you · next '")).firstMatch.exists)
+            XCTAssertFalse(locked.staticTexts["Forward the tax voucher"].exists)
+        }
+        sleep(1)
+        shot("widget-nownext-locked")
     }
 
     /// All three widgets extra large, on the iPad.

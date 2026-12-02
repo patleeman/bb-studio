@@ -146,6 +146,7 @@ struct FeedItemPage: View {
             let id = item.id ?? ""
             let next = FeedAskAbout(itemId: id, client: app.client)
             next.refresh = { [store] in await store.fetch(id) }
+            next.current = { [store] in store.item(id).flatMap { FeedAskAbout.draft($0, store: store) } }
             chat = next
             await next.load()
         }

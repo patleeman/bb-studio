@@ -890,8 +890,11 @@ export class FeedService {
 
   /** Filters changed: every Bot's Home redraws its chips. */
   private changedEverywhere(): void {
-    const bots = this.deps.botIds?.() ?? [this.deps.defaultBot()].filter((bot): bot is string => !!bot);
-    for (const botId of bots) this.deps.changed(botId, []);
+    for (const botId of this.allBots()) this.deps.changed(botId, []);
+  }
+
+  private allBots(): string[] {
+    return this.deps.botIds?.() ?? [this.deps.defaultBot()].filter((bot): bot is string => !!bot);
   }
 
   // Handled for you -----------------------------------------------------------
@@ -1099,6 +1102,11 @@ export class FeedService {
     const handled = target ? this.deps.store.handledSince(target, day.start) : [];
     const view = homeView({ items, snoozed, handled, filters: this.deps.store.filters(), now, day, digestUndone: (itemId) => this.deps.store.digestUndone(itemId), digestCleared: (itemId) => this.deps.store.digestCleared(itemId) });
     return { botId: target, now, day, held, ...view };
+  }
+
+  /** How many items need the user across all their Bots: the phone's badge. */
+  needsYouTotal(): number {
+    return this.allBots().reduce((sum, botId) => sum + this.home(botId).needsYou, 0);
   }
 
   // Reads ---------------------------------------------------------------------

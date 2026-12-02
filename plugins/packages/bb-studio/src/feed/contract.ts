@@ -553,6 +553,8 @@ export const feedClientContract = defineRpcContract({
       needsYou: z.number().int().min(0),
     }),
   },
+  /** The app's badge: how many items need the user across all their Bots. */
+  "feed.badge": { input: z.object({}), output: z.object({ count: z.number().int().min(0) }) },
   /** Marks an item read (the user opened it) or unread. */
   "feed.read": { input: z.object({ id, unread: z.boolean().optional() }), output: itemOutput },
   /** Undo on a Handled for you row: the publisher hears it and undoes the work. */

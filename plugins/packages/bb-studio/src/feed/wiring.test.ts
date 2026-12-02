@@ -36,7 +36,7 @@ describe("feed RPCs", () => {
       "feed.overview": {}, "feed.count": {}, "feed.item.get": { id: "fd_x" }, "feed.act": { id: "fd_x", actionId: "send" }, "feed.edit": { id: "fd_x", edits: {} },
       "feed.snooze": { id: "fd_x", until: Date.now() + 60_000 }, "feed.done": { id: "fd_x" }, "feed.dismiss": { id: "fd_x" }, "feed.reopen": { id: "fd_x" },
       "feed.feedback": { id: "fd_x", value: "down" }, "feed.recipients.search": { id: "fd_x", actionId: "forward", query: "ines" },
-      "feed.home": {}, "feed.read": { id: "fd_x" }, "feed.handled.undo": { id: "fh_x" }, "feed.handled.clear": {}, "feed.handled.restore": { ids: ["fh_x"] },
+      "feed.home": {}, "feed.badge": {}, "feed.read": { id: "fd_x" }, "feed.handled.undo": { id: "fh_x" }, "feed.handled.clear": {}, "feed.handled.restore": { ids: ["fh_x"] },
       "feed.ask.target": { id: "fd_x" }, "feed.ask.threads": { id: "fd_x" }, "feed.ask": { id: "fd_x", question: "Why?" }, "feed.ask.reply": { threadId: "thr_x", askId: "ask_x" }, "feed.ask.default": { scope: { filter: "email", item: "fd_x" }, threadId: "thr_main" },
     };
     expect(Object.keys(inputs).sort()).toEqual(Object.keys(feedClientContract).sort());

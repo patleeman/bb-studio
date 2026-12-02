@@ -71,6 +71,7 @@ enum FeedDemo {
                 switch method {
                 case Studio.Method.feed_overview: return ok(overview())
                 case Studio.Method.feed_home: return ok(home())
+                case Studio.Method.feed_badge: return ok(["count": home()["needsYou"] ?? .number(0)])
                 case Studio.Method.feed_read:
                     update(id) { $0 = Self.set($0, "unread", false) }
                     return ok(["item": items[id] ?? .null])

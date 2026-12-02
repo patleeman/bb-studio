@@ -139,22 +139,48 @@ enum NotificationActions {
         return true
     }
 
-    /// Handled or Snooze 1 hour on a Needs-you item; false (open it) without its id.
+    /// Handled or Snooze 1 hour on a Needs-you item; false (open it) without its id. An item
+    /// already closed (answered at the desk, on another device) drops the action quietly.
+    /// Either way the badge is counted again.
     static func handleFeed(_ action: String, _ info: [AnyHashable: Any], now: Date = Date(), client: BBClient = BBClient()) async -> Bool {
         guard let itemId = info["feedItemId"] as? String else { return false }
         let serverId = info["serverId"] as? String
+        let failed = { (error: Error) in
+            await confirm(info["threadId"] as? String ?? "", "Didn't go through: \(BBClient.describe(error)) Tap to open it.", serverId: serverId,
+                          feedItemId: itemId)
+        }
         do {
             try await client.validateNotificationOrigin(serverId)
+        } catch {
+            await failed(error)
+            return true
+        }
+        if await closed(itemId, client: client) {
+            await AppBadge.update(client)
+            return true
+        }
+        do {
             if action == snooze {
                 _ = try await client.feedSnooze(itemId, until: now.addingTimeInterval(snoozeFor))
             } else {
                 _ = try await client.feedAct(itemId, action: "handled", edits: [:])
             }
         } catch {
-            await confirm(info["threadId"] as? String ?? "", "Didn't go through: \(BBClient.describe(error)) Tap to open it.", serverId: serverId,
-                          feedItemId: itemId)
+            // It may have closed on the way.
+            if await !closed(itemId, client: client) { await failed(error) }
         }
+        await AppBadge.update(client)
         return true
+    }
+
+    /// Whether a lock-screen action on the item still has something to do: it is open or snoozed.
+    static func acts(on item: Studio.FeedItem?) -> Bool {
+        item?.state == .new || item?.state == .snoozed
+    }
+
+    /// The item is gone or closed; false when that can't be told (the server can't be reached).
+    private static func closed(_ itemId: String, client: BBClient) async -> Bool {
+        do { return !acts(on: try await client.feedItem(itemId)) } catch { return false }
     }
 
     static func resolveApproval(_ info: [AnyHashable: Any], threadId: String, interactionId: String, approve: Bool,

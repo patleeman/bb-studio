@@ -173,13 +173,47 @@ final class FeedHomeTests: XCTestCase {
 
     func testAskWatchesForTheAgentsEdit() {
         typealias Draft = FeedAskAbout.Draft
-        let asked = Draft(shown: "Hi Ines.", published: "Hi Ines.")
+        let asked = Draft(published: "Hi Ines.")
         XCTAssertEqual(FeedAskAbout.watch(asked, now: asked), .wait, "nothing changed yet")
         XCTAssertEqual(FeedAskAbout.watch(asked, now: nil), .wait)
-        XCTAssertEqual(FeedAskAbout.watch(asked, now: Draft(shown: "Hi Ines!", published: "Hi Ines.")), .stop,
+        XCTAssertEqual(FeedAskAbout.watch(asked, now: Draft(published: "Hi Ines.", typed: "Hi Ines!")), .stop,
                        "the user's own edit ends the watch")
-        XCTAssertEqual(FeedAskAbout.watch(asked, now: Draft(shown: "Hi Ines. 15% off.", published: "Hi Ines. 15% off.")),
+        XCTAssertEqual(FeedAskAbout.watch(asked, now: Draft(published: "Hi Ines. 15% off.")),
                        .edit(FeedAskAbout.Edit(before: "Hi Ines.", after: "Hi Ines. 15% off.")))
+        XCTAssertEqual(FeedAskAbout.watch(asked, now: Draft(published: "Hi Ines. 15% off.", typed: "Hi Ines!")), .stop,
+                       "the user typed during the answer: no Undo, even though the agent edited too")
+        let typedBefore = Draft(published: "Hi Ines.", typed: "Hi Ines, thanks.")
+        XCTAssertEqual(FeedAskAbout.watch(typedBefore, now: Draft(published: "Hi Ines. 15% off.", typed: "Hi Ines, thanks.")), .stop,
+                       "what they typed still covers the agent's version: nothing to keep or undo")
+    }
+
+    @MainActor
+    func testAnAgentEditThatLandedMidTurnShowsKeepAndUndoWhenTheAnswerEnds() {
+        typealias Draft = FeedAskAbout.Draft
+        let chat = FeedAskAbout(itemId: "fd_1", client: BBClient(baseURL: URL(string: "http://ask.test")!))
+        var now: Draft? = Draft(published: "Hi Ines. 15% off.")
+        chat.current = { now }
+        // The agent's feed_update arrived before its answer finished.
+        chat.answered(Draft(published: "Hi Ines."))
+        XCTAssertEqual(chat.edit, FeedAskAbout.Edit(before: "Hi Ines.", after: "Hi Ines. 15% off."))
+        now = Draft(published: "Hi Ines. 15% off.", typed: "Hi Ines. 15% off, thanks.")
+        chat.observe(now)
+        XCTAssertNil(chat.edit, "the user moved on from the agent's version: Undo no longer applies")
+    }
+
+    @MainActor
+    func testAUserEditDuringTheAnswerIsNeverOfferedForUndo() {
+        typealias Draft = FeedAskAbout.Draft
+        let chat = FeedAskAbout(itemId: "fd_1", client: BBClient(baseURL: URL(string: "http://ask.test")!))
+        var now: Draft? = Draft(published: "Hi Ines.", typed: "Hi Ines!")
+        chat.current = { now }
+        chat.answered(Draft(published: "Hi Ines."))
+        XCTAssertNil(chat.edit)
+        // The agent's edit lands afterwards: the watch already ended, so nothing offers to replace what they typed.
+        now = Draft(published: "Hi Ines. 15% off.", typed: "Hi Ines!")
+        chat.observe(now)
+        XCTAssertNil(chat.edit)
+        XCTAssertEqual(now?.shown, "Hi Ines!")
     }
 
     // MARK: The toast, the notification, the widget
@@ -204,6 +238,23 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertFalse(handled, "no feedItemId: the tap opens the app instead")
     }
 
+    func testLockScreenActionsDropQuietlyOnAClosedItemAndCountTheBadgeAgain() async {
+        XCTAssertTrue(NotificationActions.acts(on: Studio.FeedItem(id: "fd_1", state: .snoozed)))
+        XCTAssertFalse(NotificationActions.acts(on: Studio.FeedItem(id: "fd_1", state: .done)))
+        XCTAssertFalse(NotificationActions.acts(on: nil), "gone")
+        let info: [AnyHashable: Any] = ["feedItemId": "fd_1", "serverId": "srv_1", "threadId": "thr_1"]
+
+        let closed = LockScreenServer(state: "done")
+        let droppedQuietly = await NotificationActions.handleFeed(NotificationActions.handled, info, client: closed.client)
+        XCTAssertTrue(droppedQuietly)
+        XCTAssertEqual(closed.calls, ["feed.item.get", "feed.badge"], "already closed: nothing runs, no failure note")
+
+        let open = LockScreenServer(state: "new")
+        let snoozed = await NotificationActions.handleFeed(NotificationActions.snooze, info, client: open.client)
+        XCTAssertTrue(snoozed)
+        XCTAssertEqual(open.calls, ["feed.item.get", "feed.snooze", "feed.badge"])
+    }
+
     func testNowNextListsWhatsStillAheadThenWhatNeedsYou() {
         let now = ms(2, 13, 48)
         let facts = NowNextFacts(timed: [
@@ -218,9 +269,41 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertEqual(facts.zone, utc)
     }
 
+    func testTheLockedLockScreenWidgetSaysOnlyTheCountAndTheTime() {
+        let date = Date(timeIntervalSince1970: Double(ms(2, 13, 48)) / 1000)
+        let timed = [
+            NowNextRow(id: "o", title: "Overdue", at: ms(1, 17), overdue: true),
+            NowNextRow(id: "on", title: "Running", at: ms(2, 13, 30), end: ms(2, 14)),
+            NowNextRow(id: "next", title: "Design sync", at: ms(2, 14)),
+        ]
+        XCTAssertEqual(NowNextFacts(timed: timed, needing: [], needsYou: 2, timeZone: "UTC").lockedSummary(at: date), "2 need you · next 2:00")
+        XCTAssertEqual(NowNextFacts(timed: timed, needing: [], needsYou: 0, timeZone: "UTC").lockedSummary(at: date), "Next 2:00")
+        XCTAssertEqual(NowNextFacts(timed: Array(timed.prefix(2)), needing: [], needsYou: 1, timeZone: "UTC").lockedSummary(at: date), "1 needs you")
+        XCTAssertNil(NowNextFacts.empty.lockedSummary(at: date))
+    }
+
     func testNowNextRedrawsEveryFiveMinutes() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let entries = NowNextProvider.entries(NowNextEntry(date: now, facts: .empty), now: now)
         XCTAssertEqual(entries.map { $0.date.timeIntervalSince(now) }, [0, 300, 600, 900, 1200, 1500])
+    }
+}
+
+/// A server for the lock-screen actions: the item in `state`, and which Studio RPCs ran.
+private final class LockScreenServer: @unchecked Sendable {
+    let client = BBClient(baseURL: URL(string: "http://lock-screen.test")!)
+    private let lock = NSLock()
+    private var called: [String] = []
+    var calls: [String] { lock.withLock { called } }
+
+    init(state: String) {
+        client.transport = { [self] _, path, _ in
+            if path.hasSuffix("/mobile/http/identity") { return (200, Data(#"{"serverId":"srv_1"}"#.utf8)) }
+            let method = String(path.split(separator: "/").last ?? "")
+            lock.withLock { called.append(method) }
+            let item: JSONValue = ["id": "fd_1", "state": .string(state)]
+            let result: JSONValue = method == "feed.badge" ? ["count": 1] : ["item": item]
+            return (200, try JSONEncoder().encode(["ok": true, "result": result] as JSONValue))
+        }
     }
 }

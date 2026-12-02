@@ -31,6 +31,8 @@ async function relay() {
   });
   const read = new Map<string, number>();
   const closedItems = new Set<string>();
+  // Studio's Needs-you count across the Bots; null: Studio doesn't answer.
+  const studio = { count: 2 as number | null };
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   const host = createFakePluginHost({
     pluginId: "mobile", settings: { apnsKey: key, apnsKeyId: "test" },
@@ -42,6 +44,7 @@ async function relay() {
       },
       plugins: {
         callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { itemIds: string[] } }) => {
+          if (pluginId === "studio" && method === "needsYou.count" && studio.count !== null) return { count: studio.count };
           if (pluginId !== "studio" || method !== "needsYou.open") throw new Error(`no ${method}`);
           return { open: input.itemIds.filter((id) => !closedItems.has(id)) };
         },
@@ -60,7 +63,7 @@ async function relay() {
   const beat = (state: "active" | "away", clientId = "desktop-test1") => host.harness.behavior.callRpc("desk_beat", { clientId, state, source: "system" });
   const status = async () => (await host.harness.behavior.callRpc("push_status", null) as { deskHold: unknown }).deskHold;
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-  return { ...host, sent, read, closedItems, push, needsYou, beat, status, settle };
+  return { ...host, sent, read, closedItems, studio, push, needsYou, beat, status, settle };
 }
 
 describe("hold phone notifications while at the desk", () => {
@@ -113,6 +116,24 @@ describe("hold phone notifications while at the desk", () => {
       await host.settle();
       expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Trip", "2 updates while you were away"]);
       expect(host.sent[0]).toMatchObject({ kind: "needs-you", feedItemId: "fd_1", aps: { category: "BB_NEEDS_YOU", badge: 2 } });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("counts the badge again when a held needs-you goes out, and keeps the held one when Studio doesn't answer", async () => {
+    const host = await relay();
+    try {
+      await host.beat("active");
+      await host.needsYou("thr_a", "Trip", "fd_1");
+      host.studio.count = 5;
+      await host.beat("away");
+      await host.settle();
+      expect(host.sent[0]).toMatchObject({ feedItemId: "fd_1", aps: { badge: 5 } });
+      host.studio.count = null;
+      await host.beat("active");
+      await host.needsYou("thr_b", "Hotel", "fd_2");
+      await host.beat("away");
+      await host.settle();
+      expect(host.sent[1]).toMatchObject({ feedItemId: "fd_2", aps: { badge: 2 } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 

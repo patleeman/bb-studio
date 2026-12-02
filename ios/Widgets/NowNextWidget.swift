@@ -55,6 +55,18 @@ struct NowNextFacts: Codable, Hashable {
 
     var zone: TimeZone { timeZone.flatMap(TimeZone.init(identifier:)) ?? .current }
 
+    /// What a locked phone shows in place of the titles: "2 need you · next 2:00", "Next 2:00"
+    /// (the first timed row still to start), "2 need you", or nil when there's neither.
+    func lockedSummary(at now: Date) -> String? {
+        let ms = Int(now.timeIntervalSince1970 * 1000)
+        let next = timed.first { !$0.overdue && ($0.at ?? 0) > ms }?.at
+        let parts = [needsYou > 0 ? FeedHomeFormat.needsYouText(needsYou) : nil, next.map { "next \(FeedHomeFormat.clock($0, timeZone: zone))" }]
+            .compactMap(\.self)
+        guard !parts.isEmpty else { return nil }
+        let summary = parts.joined(separator: " · ")
+        return summary.prefix(1).uppercased() + summary.dropFirst()
+    }
+
     /// Timed rows still to come or running at `now` (overdue ones stay), then what needs you, up to `limit`.
     func rows(at now: Date, limit: Int) -> [NowNextRow] {
         let ms = Int(now.timeIntervalSince1970 * 1000)
@@ -235,24 +247,45 @@ struct NowNextRowView: View {
     }
 }
 
-/// The Lock Screen: the next thing and when, or how many need you.
+/// The Lock Screen: the next thing and when, or how many need you. Its titles are private:
+/// while the phone is locked it shows only the counts and the time ("2 need you · next 2:00").
 struct NowNextLockView: View {
     let entry: NowNextEntry
+    @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
         let next = entry.facts.rows(at: entry.date, limit: 1).first
-        VStack(alignment: .leading, spacing: 1) {
-            Text(entry.facts.needsYou > 0 ? "Next · \(FeedHomeFormat.needsYouText(entry.facts.needsYou))" : "Next")
-                .font(.caption2.weight(.semibold))
-            if let next {
-                Text(next.title).font(.headline).lineLimit(1)
-                if let at = next.at { Text(next.overdue ? "Overdue" : FeedHomeFormat.timeOfDay(at, timeZone: entry.facts.zone)).font(.caption2) }
+        Group {
+            if redaction.contains(.privacy) {
+                NowNextLockedView(summary: entry.facts.lockedSummary(at: entry.date))
             } else {
-                Text("Nothing's next today").font(.caption)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.facts.needsYou > 0 ? "Next · \(FeedHomeFormat.needsYouText(entry.facts.needsYou))" : "Next")
+                        .font(.caption2.weight(.semibold))
+                    if let next {
+                        Text(next.title).font(.headline).lineLimit(1)
+                        if let at = next.at { Text(next.overdue ? "Overdue" : FeedHomeFormat.timeOfDay(at, timeZone: entry.facts.zone)).font(.caption2) }
+                    } else {
+                        Text("Nothing's next today").font(.caption)
+                    }
+                }
+                .privacySensitive()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .widgetURL(WidgetText.link(next.map { "feed/\($0.id)" } ?? "feed", serverURL: entry.serverURL))
+    }
+}
+
+/// The locked Lock Screen widget: "Now & next" and the summary, no titles.
+struct NowNextLockedView: View {
+    let summary: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Now & next").font(.caption2.weight(.semibold))
+            Text(summary ?? "Nothing's next today").font(.subheadline.weight(.semibold)).lineLimit(2)
+        }
     }
 }
 #endif

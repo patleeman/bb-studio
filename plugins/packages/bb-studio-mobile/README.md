@@ -45,6 +45,8 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   the desk it is held like the rest and sent as itself when the user leaves,
   unless its ask is over by then (the thread was read after it was held, or
   Studio says its Feed item is closed, `needsYou.open`); it never expires.
+  Its badge is counted again as it goes out (`needsYou.count`), so it says
+  how many items need the user then, not when it was held.
 - **One push per conversation per 3 minutes.** A plain reply push
   (`turn-finished`, no `coalesceKey`, no loop, no interaction)
   goes out at once and opens a window for its conversation (else its thread).
@@ -108,7 +110,8 @@ hands-free voice).
   `threadId` must be the conversation; `feedItemId` names the Feed item, which
   the app opens on a tap, and gives it the `BB_NEEDS_YOU` category: Handled
   and Snooze 1 hour on the lock screen. `badge`, when sent, becomes
-  `aps.badge`: Studio sends how many items need the user.
+  `aps.badge`: Studio sends how many items need the user across all their
+  Bots.
 - **Worker approvals.** Studio sends one push per approval a Bot's worker
   waits on: kind `pending-interaction`, `threadId` and `conversationId` the
   conversation that shows its card, `workerId` the worker, `interactionId` the

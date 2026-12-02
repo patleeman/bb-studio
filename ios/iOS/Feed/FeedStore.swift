@@ -132,7 +132,6 @@ final class FeedStore {
             let rows = (next.next ?? []) + (next.later ?? []) + (next.inbox ?? [])
             let open = Set(rows.compactMap { $0.item?.id } + (next.held ?? []).flatMap { $0.items ?? [] }.compactMap(\.id))
             for id in extra.keys where open.contains(id) { extra[id] = nil }
-            FeedBadge.show(next.needsYou ?? 0)
             StatusWidgets.reloadNowNextIfChanged(next)
         } catch {
             if home == nil { self.error = BBClient.describe(error, server: client.baseURL) }
@@ -395,13 +394,6 @@ struct FeedToast: Equatable, Identifiable {
     }
 
     static func == (lhs: FeedToast, rhs: FeedToast) -> Bool { lhs.id == rhs.id }
-}
-
-/// The app icon's badge: what needs you on the Bot last loaded (the push sets it too).
-enum FeedBadge {
-    static func show(_ count: Int) {
-        UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { _ in }
-    }
 }
 
 /// What a 👎 says was off (the contract's `feedDownReason`).

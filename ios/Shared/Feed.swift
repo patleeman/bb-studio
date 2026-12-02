@@ -150,6 +150,12 @@ extension BBClient {
         return try await rpc("studio", Studio.Method.feed_home, .object(input))
     }
 
+    /// How many items need the user across all their Bots: the app's badge.
+    public func feedBadge() async throws -> Int {
+        let output: Studio.FeedBadgeOutput = try await rpc("studio", Studio.Method.feed_badge, .object([:]))
+        return output.count ?? 0
+    }
+
     /// Marks an item read (open long enough to be read).
     public func feedRead(_ id: String) async throws -> Studio.FeedItem? {
         try await feedItemCall(Studio.Method.feed_read, ["id": .string(id)])

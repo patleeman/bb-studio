@@ -321,6 +321,7 @@ export function setupFeed(deps: {
     "feed.overview": ({ botId }, context) => { userClient(context); return service.overview(botId); },
     "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
     "feed.home": ({ botId, timeZone }, context) => { userClient(context); return service.home(botId, timeZone); },
+    "feed.badge": (_input, context) => { userClient(context); return { count: service.needsYouTotal() }; },
     "feed.read": ({ id, unread }, context) => { userClient(context); return guard(() => ({ item: service.read(id, unread ?? false) })); },
     "feed.handled.undo": async ({ id }, context) => { userClient(context); try { return { row: await service.undoHandled(id) }; } catch (error) { return refuse(error); } },
     "feed.handled.clear": ({ botId, timeZone }, context) => { userClient(context); return guard(() => ({ ids: service.clearHandled(botId, timeZone) })); },

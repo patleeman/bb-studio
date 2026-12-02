@@ -88,7 +88,7 @@ struct StateDemoSheets: ViewModifier {
 ///   asked you a question, two threads wait on you and one failed, and six run.
 /// - `widgets-bot`: the Bot small, medium and large: a long reply, its chat and the threads it's on.
 /// - `widgets-work`: BB work medium and large.
-/// - `widgets-nownext`: Now & next small, medium, large and Lock Screen: an overdue item, a meeting in 12 minutes, one that needs you.
+/// - `widgets-nownext`: Now & next small, medium, large and Lock Screen (unlocked and locked): an overdue item, a meeting in 12 minutes, one that needs you.
 /// - `widgets-live`: the Bot Live Activity: lock screen, compact and expanded island (design 10e).
 /// On an iPad, every variant shows all three widgets extra large.
 /// `-qaWidgetState empty` draws them with nothing to show; `placeholder`, as
@@ -143,6 +143,10 @@ private struct WidgetsDemo: View {
                     tile("nownext", .systemMedium) { NowNextWidgetView(entry: nowNext, family: .systemMedium) }
                     tile("nownext", .systemLarge) { NowNextWidgetView(entry: nowNext, family: .systemLarge) }
                     tile("nownext", .accessoryRectangular) { NowNextWidgetView(entry: nowNext, family: .accessoryRectangular) }
+                    // As a locked phone draws it: the counts and the time, no titles.
+                    tile("nownext-locked", .accessoryRectangular) {
+                        NowNextWidgetView(entry: nowNext, family: .accessoryRectangular).redacted(reason: .privacy)
+                    }
                 } else if kind == "work" {
                     tile("work", .systemMedium) { WorkWidgetView(entry: work, family: .systemMedium) }
                     tile("work", .systemLarge) { WorkWidgetView(entry: work, family: .systemLarge) }

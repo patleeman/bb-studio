@@ -169,6 +169,7 @@ public enum Studio {
     public static let threadWorkbenchShown = "threadWorkbenchShown"
     public static let feed_overview = "feed.overview"
     public static let feed_home = "feed.home"
+    public static let feed_badge = "feed.badge"
     public static let feed_read = "feed.read"
     public static let feed_handled_undo = "feed.handled.undo"
     public static let feed_handled_clear = "feed.handled.clear"
@@ -291,6 +292,8 @@ public enum Studio {
   public typealias FeedOverview = FeedOverviewOutput
 
   public typealias FeedHome = FeedHomeOutput
+
+  public typealias FeedBadge = FeedBadgeOutput
 
   public typealias FeedRead = FeedReadOutput
 
@@ -5561,6 +5564,20 @@ public enum Studio {
       self.held = held
       self.filters = filters
       self.needsYou = needsYou
+    }
+  }
+
+  public struct FeedBadgeInput: Sendable, Hashable, Codable {
+
+
+    public init() {}
+  }
+
+  public struct FeedBadgeOutput: Sendable, Hashable, Codable {
+    public var count: Int?
+
+    public init(count: Int? = nil) {
+      self.count = count
     }
   }
 

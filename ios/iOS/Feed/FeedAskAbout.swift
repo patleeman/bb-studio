@@ -18,10 +18,14 @@ final class FeedAskAbout {
         var note: String?
     }
 
-    /// The draft at a moment: as shown (with the user's edits) and as its publisher last wrote it.
+    /// The draft at a moment: as its publisher last wrote it (only the agent changes this), and
+    /// what the user typed over it on this phone, if anything.
     struct Draft: Equatable {
-        var shown: String
         var published: String
+        var typed: String?
+
+        /// As the item shows it.
+        var shown: String { typed ?? published }
     }
 
     /// The agent's edit on show: the draft before the question, and as the answer left it.
@@ -48,6 +52,8 @@ final class FeedAskAbout {
     private let client: BBClient
     /// Fetches the item once the answer is done: its turn may have changed it (realtime says so too, when connected).
     var refresh: (() async -> Void)?
+    /// The item's draft now, read when the answer ends: an edit that landed during the turn shows at once.
+    var current: (() -> Draft?)?
     private(set) var target: Studio.FeedAskTargetOutputTarget?
     private(set) var threads: [Studio.FeedAskThreadsOutputThreadsItem] = []
     /// The conversation it goes to: a thread id, or "new".
@@ -128,7 +134,7 @@ final class FeedAskAbout {
                 if reply.done == true || late {
                     self.exchange?.done = true
                     if late { self.exchange?.note = "Still working: open the conversation to follow it." }
-                    self.answered()
+                    self.answered(self.asked)
                     await self.refresh?()
                     return
                 }
@@ -136,20 +142,24 @@ final class FeedAskAbout {
         }
     }
 
-    /// The answer is done: watch the draft for a moment, since its turn's change may arrive after it.
-    private func answered() {
-        guard let asked else { return }
+    /// The answer is done: compare the draft now with the draft asked about (an edit may have landed
+    /// mid-turn), then keep watching for a moment, since the turn's change may arrive after the answer.
+    func answered(_ asked: Draft?) {
         self.asked = nil
+        guard let asked else { return }
         watching = asked
         settling?.cancel()
+        observe(current?())
+        guard watching != nil else { return }
         settling = Task { [weak self] in
             guard (try? await Task.sleep(for: Self.settle)) != nil else { return }
             self?.watching = nil
         }
     }
 
-    /// The item changed: an agent's edit to the published draft shows Keep and Undo; the user's own edit ends the watch,
-    /// and once the draft moves on from the agent's version, Undo no longer applies.
+    /// The item changed: an agent's edit to the published draft shows Keep and Undo; the user's own edit
+    /// ends the watch with no Undo (theirs stays), and once the draft moves on from the agent's version,
+    /// Undo no longer applies.
     func observe(_ draft: Draft?) {
         if let edit, draft?.shown != edit.after { self.edit = nil }
         guard let watching else { return }
@@ -162,9 +172,13 @@ final class FeedAskAbout {
         }
     }
 
+    /// The agent's edit is a change to the published draft; the user's is a change to what they typed.
     nonisolated static func watch(_ asked: Draft, now: Draft?) -> Watch {
-        guard let now, now.shown != asked.shown else { return .wait }
-        return now.published == asked.published ? .stop : .edit(Edit(before: asked.shown, after: now.shown))
+        guard let now else { return .wait }
+        if now.typed != asked.typed { return .stop }
+        guard now.published != asked.published else { return .wait }
+        // What they typed still covers the agent's version: nothing changed on screen to keep or undo.
+        return now.shown == asked.shown ? .stop : .edit(Edit(before: asked.shown, after: now.shown))
     }
 
     func keep() { edit = nil }
@@ -186,11 +200,11 @@ final class FeedAskAbout {
         settling?.cancel()
     }
 
-    /// The draft as Ask compares it: shown with the user's edits, and as published; nil without a draft.
+    /// The draft as Ask compares it: as published, and as typed here; nil without a draft.
     static func draft(_ item: Studio.FeedItem, store: FeedStore) -> Draft? {
         guard let draft = item.payload?["draft"]?.objectValue else { return nil }
         let published = draft["body"]?.stringValue ?? ""
-        return Draft(shown: store.editText(item, "draft.body") ?? published, published: published)
+        return Draft(published: published, typed: store.editText(item, "draft.body").flatMap { $0 == published ? nil : $0 })
     }
 }
 
