@@ -29,6 +29,19 @@ export const NEEDS_YOU_FLAGS_TABLE = `CREATE TABLE IF NOT EXISTS bot_needs_you_f
      PRIMARY KEY (thread_id, source)
    )`;
 
+/**
+ * The Feed actions Studio sent that carry words the user typed into an item
+ * (src/feed/service.ts): their thread and the sequence BB gave the request.
+ * Only Studio writes it, so a reply push can trust it (src/main-push.ts,
+ * Studio Mobile through needsYou.feedReply). Rows older than a week go.
+ */
+export const FEED_REPLIES_TABLE = `CREATE TABLE IF NOT EXISTS feed_replies (
+     thread_id TEXT NOT NULL,
+     sequence INTEGER NOT NULL,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (thread_id, sequence)
+   )`;
+
 /** Marks from before bot_needs_you_flags, kept only in bot_threads.needs_you_*, copied in (a no-op once they are there). */
 export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_flags (thread_id, source, reason, at)
      SELECT thread_id, COALESCE(needs_you_source, 'bot'), needs_you_reason, COALESCE(needs_you_at, updated_at)
@@ -41,6 +54,7 @@ export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_fla
  */
 export const ENSURED_TABLES: readonly string[] = [
   NEEDS_YOU_FLAGS_TABLE,
+  FEED_REPLIES_TABLE,
   // A conversation's Workspace (src/workbench-agent/store.ts): its tabs, open and closed, and its state.
   `CREATE TABLE IF NOT EXISTS thread_workbench_tabs (
      thread_id TEXT NOT NULL,

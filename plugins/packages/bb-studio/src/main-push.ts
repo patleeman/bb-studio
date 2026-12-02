@@ -13,7 +13,6 @@
 // (push-window.ts there).
 import { isPassOutput } from "./kit/silent";
 import { isPingRequest } from "./bot/cache";
-import { FEED_REPLY_KIND } from "./feed/service";
 
 export const MAIN_PUSH_DELAY_MS = 2_000;
 export const FEED_PUSH_QUIET_MS = 3 * 60_000;
@@ -56,35 +55,39 @@ function plainPreview(text: string): string {
 /** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio-mobile's notifications.ts has the same list). */
 const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 
-type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; pluginSubmission?: { pluginId?: string; data?: { kind?: string } }; input?: { type?: string; text?: string; visibility?: string }[] };
+type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; input?: { type?: string; text?: string; visibility?: string }[] };
 
 /**
  * The request a turn answers, from the thread's newest client/turn/requested
  * rows (newest first): the newest, or, when it is BB's provider retry (BB
  * stamps a retry "system" whatever started it), the request it retries.
- * `at`: when the newest was made (the turn running now).
+ * `at`: when the newest was made (the turn running now); `seq`: the thread
+ * sequence of the request it answers (a Feed reply is recorded by it).
  */
-export function turnRequest(rows: readonly { data?: unknown; createdAt?: number }[]): { data: unknown; at: number | null } | null {
+export function turnRequest(rows: readonly { data?: unknown; createdAt?: number; seq?: number }[]): TurnRequest | null {
   const [newest] = rows;
   if (!newest) return null;
   const retried = (newest.data as { retryOfRequestId?: unknown } | undefined)?.retryOfRequestId;
-  const original = typeof retried === "string" ? rows.find((row) => (row.data as { requestId?: unknown } | undefined)?.requestId === retried) : undefined;
-  return { data: (original ?? newest).data ?? null, at: typeof newest.createdAt === "number" ? newest.createdAt : null };
+  const original = (typeof retried === "string" ? rows.find((row) => (row.data as { requestId?: unknown } | undefined)?.requestId === retried) : undefined) ?? newest;
+  return { data: original.data ?? null, at: typeof newest.createdAt === "number" ? newest.createdAt : null, seq: typeof original.seq === "number" ? original.seq : null };
 }
+
+export type TurnRequest = { data: unknown; at: number | null; seq: number | null };
 
 /**
  * Whether the user started the turn: a message they sent, not another
  * thread's, BB's, or text Studio, Signals, the Feed or an automation put in
  * the thread (a plugin's send counts as the user's to BB, so its header
- * tells), and not an agent-only note.
+ * tells), and not an agent-only note. `feedReply`: Studio's own record says
+ * this request is a Feed action carrying words the user typed (FeedStore
+ * isReply): theirs, whatever its header.
  */
-export function userStarted(request: unknown): boolean {
+export function userStarted(request: unknown, feedReply = false): boolean {
   if (isPingRequest(request) || !request || typeof request !== "object") return false;
   const data = request as Request;
   // BB stores every request with a systemMessageKind ("unlabeled" for a person's); the initiator tells.
   if (data.senderThreadId || data.initiator !== "user") return false;
-  // A Feed action carrying words the user typed into the item: their reply (Studio's own mark on its send, FEED_REPLY_KIND).
-  if (data.pluginSubmission?.pluginId === "studio" && data.pluginSubmission.data?.kind === FEED_REPLY_KIND) return true;
+  if (feedReply) return true;
   const shown = (Array.isArray(data.input) ? data.input : []).filter((part) => part.visibility !== "agent-only");
   const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text;
   if (text === undefined) return shown.length > 0;
@@ -98,8 +101,10 @@ export interface MainPushDeps {
   /** The Bot whose Main this thread is, or null. */
   mainOf(threadId: string): { botId: string; name: string } | null;
   thread(threadId: string): Promise<Thread | null>;
-  /** The thread's latest client/turn/requested: its data and when it was made (ms; null when unknown). */
-  lastRequest(threadId: string): Promise<{ data: unknown; at: number | null } | null>;
+  /** The request the thread's newest turn answers (turnRequest): its data, when the turn was asked for, and its sequence. */
+  lastRequest(threadId: string): Promise<TurnRequest | null>;
+  /** Studio's record that the thread's request at `sequence` is a Feed action carrying words the user typed (FeedStore isReply). */
+  feedReply?(threadId: string, sequence: number): boolean;
   /** Whether BB's level for the thread lets a finished turn through (src/push-levels.ts). */
   allowed(threadId: string): Promise<boolean>;
   notify(input: MainPushInput): Promise<void>;
@@ -134,7 +139,8 @@ export class MainPushes {
   async send(threadId: string, bot: { botId: string; name: string }, reply: string): Promise<boolean> {
     const [thread, request] = await Promise.all([this.deps.thread(threadId), this.deps.lastRequest(threadId).catch(() => null)]);
     const read = !thread || ((thread.lastReadAt ?? 0) >= (thread.latestAttentionAt ?? 0) && thread.latestAttentionAt !== undefined);
-    if (!thread || !userStarted(request?.data) || read || !(await this.deps.allowed(threadId))) return false;
+    const feedReply = request?.seq != null && (this.deps.feedReply?.(threadId, request.seq) ?? false);
+    if (!thread || !userStarted(request?.data, feedReply) || read || !(await this.deps.allowed(threadId))) return false;
     // Checked last, just before the push: a Needs you push that went out meanwhile, while this turn ran, keeps it quiet.
     const pushedAt = this.deps.needsYouPushedAt?.(threadId) ?? null;
     if (pushedAt !== null && Date.now() - pushedAt < FEED_PUSH_QUIET_MS && request?.at != null && request.at <= pushedAt) return false;

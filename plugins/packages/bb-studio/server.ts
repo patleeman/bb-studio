@@ -143,9 +143,12 @@ export default async function plugin(bb: BbPluginApi) {
 
   // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
   const feedPushedAt = new Map<string, number>();
+  // The Feed's record of the user's typed replies, set once the feed is wired below.
+  let feedReply: (threadId: string, sequence: number) => boolean = () => false;
   setupMainPush({
     bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, feedPushedAt,
     pushRpc: botThreadsWiring.pushRpc, restoreMainFailed: botThreadsWiring.restoreMainFailed,
+    feedReply: (threadId, sequence) => feedReply(threadId, sequence),
   });
 
   const botThreadExtras = setupBotThreadExtras({
@@ -270,6 +273,7 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
   });
+  feedReply = (threadId, sequence) => feedWiring.feed.store.isReply(threadId, sequence);
 
   // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as feed items; the only feed items that push.
   setupNeedsYou({

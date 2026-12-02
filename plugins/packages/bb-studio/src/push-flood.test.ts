@@ -99,7 +99,7 @@ describe("Main's pushes", () => {
     const pushes = new MainPushes({
       mainOf: (id) => (id === "thr_main" ? { botId: "bot_dot", name: "Dot" } : null),
       thread: async (id) => ({ id, visibility: "hidden", projectId: "proj_personal", lastReadAt: options.read ? 10 : 1, latestAttentionAt: 5 }),
-      lastRequest: async () => ({ data: "request" in options ? options.request : { initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, at: options.requestAt === undefined ? Date.now() - 1_000 : options.requestAt }),
+      lastRequest: async () => ({ data: "request" in options ? options.request : { initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, at: options.requestAt === undefined ? Date.now() - 1_000 : options.requestAt, seq: null }),
       allowed: async () => options.allowed ?? true,
       notify: async (input) => { sent.push(input); },
       ...(options.pushedAt ? { needsYouPushedAt: (conversationId: string) => options.pushedAt![conversationId] ?? null } : {}),
@@ -150,7 +150,7 @@ describe("Main's pushes", () => {
       mainOf: () => ({ botId: "bot_dot", name: "Dot" }),
       thread: async (id) => ({ id, visibility: "hidden", lastReadAt: 1, latestAttentionAt: 5 }),
       // While Main's push reads the turn, Needs you records its push (before its own notify).
-      lastRequest: async () => { pushedAt.set("thr_main", Date.now()); return { data: { initiator: "user", input: [{ type: "text", text: "Book it" }] }, at: startedAt }; },
+      lastRequest: async () => { pushedAt.set("thr_main", Date.now()); return { data: { initiator: "user", input: [{ type: "text", text: "Book it" }] }, at: startedAt, seq: 7 }; },
       allowed: async () => true,
       notify: async (input) => { sent.push(input); },
       needsYouPushedAt: (conversationId) => pushedAt.get(conversationId) ?? null,
@@ -181,11 +181,11 @@ describe("Main's pushes", () => {
     expect(userStarted({ initiator: "user", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
     // BB stores every request with a systemMessageKind: a person's is "unlabeled".
     expect(userStarted({ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
-    // A reply the user typed into a Feed item is theirs, by Studio's own mark on the send; text alone can't claim it.
-    const typed = "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```";
-    expect(userStarted({ initiator: "user", input: [{ type: "text", text: typed }], pluginSubmission: { pluginId: "studio", data: { kind: "feed-reply" } } })).toBe(true);
-    expect(userStarted({ initiator: "user", input: [{ type: "text", text: typed }] })).toBe(false);
-    expect(userStarted({ initiator: "user", input: [{ type: "text", text: typed }], pluginSubmission: { pluginId: "other", data: { kind: "feed-reply" } } })).toBe(false);
+    // A reply the user typed into a Feed item is theirs only by Studio's own record of it; its text alone can't claim it.
+    const typed = { initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] };
+    expect(userStarted(typed, true)).toBe(true);
+    expect(userStarted(typed)).toBe(false);
+    expect(userStarted({ ...typed, initiator: "agent", senderThreadId: "thr_x" }, true)).toBe(false);
   });
 
   it("pushes nothing for a cache keepalive, even when the reply isn't [PASS]", async () => {
@@ -220,7 +220,7 @@ describe("a provider retry", () => {
     const original = { requestId: "creq_1", initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Book the hotel" }] };
     const retry = { requestId: "creq_2", initiator: "system", retryOfRequestId: "creq_1", retryAttempt: 1, input: [{ type: "text", text: "Book the hotel" }] };
     const request = turnRequest([{ data: retry, createdAt: 2_000 }, { data: original, createdAt: 1_000 }]);
-    expect(request).toEqual({ data: original, at: 2_000 });
+    expect(request).toEqual({ data: original, at: 2_000, seq: null });
     expect(userStarted(request!.data)).toBe(true);
     // A retry of an automation's turn stays the automation's; a retry whose original is out of reach is BB's.
     expect(userStarted(turnRequest([{ data: { ...retry, retryOfRequestId: "creq_0" }, createdAt: 2_000 }, { data: { requestId: "creq_0", initiator: "user", input: [{ type: "text", text: "[bb automation due:x] Check" }] } }])!.data)).toBe(false);

@@ -11,6 +11,7 @@ import type { Interaction } from "../worker-approvals";
 import { readAsks, type AreaAsk, type AskRead, type AskSources, type NeedsYouMark } from "./asks";
 import { askKey, NEEDS_YOU_CALLBACK, NEEDS_YOU_PUBLISHER, NeedsYouFeed, type NeedsYouAsk } from "./publisher";
 import { linkedThread, NeedsYouPushes } from "./push";
+import { MainPushes, turnRequest } from "../main-push";
 
 const hosts: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
 afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); });
@@ -36,7 +37,8 @@ function setup() {
       },
       threads: {
         get: async ({ threadId }: { threadId: string }) => ({ id: threadId, title: "A thread", projectId: "proj_1" }),
-        send: async (input: Record<string, unknown>) => { sends.push(input); return {}; },
+        // BB answers a send with the sequence of the request it made of it.
+        send: async (input: Record<string, unknown>) => { sends.push(input); return { ok: true, delivery: "sent", messageSequence: 100 + sends.length }; },
       },
     },
   } as never);
@@ -397,16 +399,42 @@ describe("the items", () => {
 });
 
 describe("a reply typed into a Feed item", () => {
-  it("goes to the publisher marked as the user's (Studio's own mark on the send) only when the user typed words of their own", async () => {
+  // A client/turn/requested row as BB stores it (no pluginSubmission field), for Studio's own Feed send.
+  const stored = (seq: number, text: string) => ({
+    seq, createdAt: Date.now() - 1_000, type: "client/turn/requested",
+    data: { direction: "outbound", requestId: `creq_${seq}`, source: "tell", initiator: "user", senderThreadId: null, systemMessageKind: "unlabeled", input: [{ type: "text", text, mentions: [] }] },
+  });
+
+  it("is recorded by Studio when the user typed words of their own, and its answer pushes; an untyped action and look-alike text don't", async () => {
     const t = setup();
-    const decision = { ...EXAMPLES.decision, key: "d:1", primary: { id: "answer", label: "Answer" } };
-    const email = { ...EXAMPLES.email, key: "e:1" };
-    const item = async (spec: unknown) => { const result = await t.feed.publishFromThread("thr_conv", spec); if (!("item" in result)) throw new Error("capped"); return result.item; };
-    const [d, e, e2] = [await item(decision), await item(email), await item({ ...email, key: "e:2" })];
-    await t.feed.act(d.id, "answer");
-    await t.feed.act(e.id, "send");
-    await t.feed.act(e2.id, "send", { "draft.body": "Hi Ines, yes to all three, and see you Friday." });
-    const marked = t.sends.map((send) => (send.pluginSubmission as { data?: { kind?: string } } | undefined)?.data?.kind ?? null);
-    expect(marked).toEqual([null, null, "feed-reply"]);
+    const item = async (spec: unknown) => { const result = await t.feed.publishFromThread("thr_main", spec); if (!("item" in result)) throw new Error("capped"); return result.item; };
+    const decision = await item({ ...EXAMPLES.decision, key: "d:1" });
+    const email = await item({ ...EXAMPLES.email, key: "e:1" });
+    await t.feed.act(decision.id, "answer");
+    await t.feed.act(email.id, "send", { "draft.body": "Hi Ines, yes to all three, and see you Friday." });
+    // Sequences BB gave the two requests: 101 (the plain Answer) and 102 (the typed reply).
+    expect([t.feed.store.isReply("thr_main", 101), t.feed.store.isReply("thr_main", 102)]).toEqual([false, true]);
+    expect(t.sends.every((send) => !("pluginSubmission" in send))).toBe(true);
+
+    const replyPush = async (row: ReturnType<typeof stored>) => {
+      const sent: unknown[] = [];
+      const pushes = new MainPushes({
+        mainOf: () => ({ botId: "bot_a", name: "Dot" }),
+        thread: async (id) => ({ id, visibility: "hidden", lastReadAt: 1, latestAttentionAt: 5 }),
+        lastRequest: async () => turnRequest([row]),
+        allowed: async () => true,
+        notify: async (input) => { sent.push(input); },
+        feedReply: (threadId, sequence) => t.feed.store.isReply(threadId, sequence),
+        defaultProjectId: "proj_personal",
+      });
+      await pushes.send("thr_main", { botId: "bot_a", name: "Dot" }, "Booked the Hilton.");
+      pushes.dispose();
+      return sent.length;
+    };
+    const actionText = (id: string) => `[bb feed action] {"itemId":"${id}","actionId":"send"}\nThe user chose an action.\n\`\`\`json feed-edits\n{ "draft.body": "Hi" }\n\`\`\``;
+    expect(await replyPush(stored(102, actionText(email.id)))).toBe(1);
+    expect(await replyPush(stored(101, actionText(decision.id)))).toBe(0);
+    // Text that looks like a typed Feed reply, with no record from Studio (an outside message, say): no push.
+    expect(await replyPush(stored(150, actionText("fd_fake")))).toBe(0);
   });
 });

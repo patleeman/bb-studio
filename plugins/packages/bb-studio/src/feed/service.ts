@@ -31,8 +31,6 @@ export const FEED_FEEDBACK_MARKER = "[bb feed feedback]";
 export const FEED_OFF_MARKER = "[bb feed off]";
 export const FEED_CLOSED_MARKER = "[bb feed closed]";
 export const FEED_REOPENED_MARKER = "[bb feed reopened]";
-/** The pluginSubmission kind Studio sets on an action carrying words the user typed: their reply (Main's push and Studio Mobile read it). */
-export const FEED_REPLY_KIND = "feed-reply";
 export const FEED_GONE_NOTE = "Publisher is gone.";
 /** What a plugin publisher's callback gets for each item a signal is about. */
 type TellPlugin = (Omit<FeedCallbackInput, "itemId" | "key"> & { item?: FeedItem })[];
@@ -64,7 +62,12 @@ export interface FeedDeps {
   botExists(botId: string): boolean;
   threadTitle(threadId: string): Promise<string> | string;
   pluginTitle(pluginId: string): Promise<string> | string;
-  /** `typed`: an action carrying words the user typed into the item; the send is marked as their reply (FEED_REPLY_KIND). */
+  /**
+   * `typed`: an action carrying words the user typed into the item. Studio
+   * records that send (its thread and the sequence BB gave the request) as
+   * the user's reply (feed_replies), so its answer pushes like any reply to
+   * them.
+   */
   sendToThread(threadId: string, text: string, typed?: boolean): Promise<void>;
   /** The runner or automation a thread runs for, or null for an ordinary thread. */
   scheduledPublisher?(threadId: string): Promise<Omit<PublisherRef, "title"> & { title: string } | null>;

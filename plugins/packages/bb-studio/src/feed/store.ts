@@ -2,6 +2,7 @@
 // no routing, timers or realtime here (src/feed/service.ts does those).
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { ensureTables, FEED_REPLIES_TABLE } from "../schema-columns";
 import {
   FEED_PROBATION_DOWNS, FEED_PROBATION_RECOVERY,
   type FeedAction, type FeedItem, type FeedPublishSpec, type FeedState,
@@ -72,8 +73,24 @@ export type PublishResult =
   | { status: "closed"; item: FeedItem }
   | { status: "capped"; open: number };
 
+const FEED_REPLY_KEEP_MS = 7 * 24 * 60 * 60_000;
+
 export class FeedStore {
-  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {}
+  constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {
+    ensureTables(db, [FEED_REPLIES_TABLE]);
+  }
+
+  /** Studio sent a Feed action carrying words the user typed; BB gave its request this sequence in the thread. */
+  recordReply(threadId: string, sequence: number): void {
+    const now = this.now();
+    this.db.prepare("INSERT OR IGNORE INTO feed_replies (thread_id, sequence, at) VALUES (?, ?, ?)").run(threadId, sequence, now);
+    this.db.prepare("DELETE FROM feed_replies WHERE at < ?").run(now - FEED_REPLY_KEEP_MS);
+  }
+
+  /** Whether the thread's request at `sequence` is a Feed action carrying words the user typed (recordReply). */
+  isReply(threadId: string, sequence: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM feed_replies WHERE thread_id = ? AND sequence = ?").get(threadId, sequence);
+  }
 
   get(id: string): FeedItem | null {
     const row = this.db.prepare("SELECT * FROM feed_items WHERE id = ?").get(id) as Row | undefined;

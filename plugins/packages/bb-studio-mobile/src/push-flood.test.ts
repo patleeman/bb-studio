@@ -13,7 +13,7 @@ const device = "d".repeat(64);
 const KEEPALIVE = "[studio:cache-keepalive] Studio keeps your prompt cache warm while the user is away. This isn't from the user: don't use tools, don't mention it, and reply exactly [PASS].";
 
 type Turn = { request?: Record<string, unknown> | null; reply?: string | null; startedAt?: number };
-type Row = { type: string; scope: { kind: string; turnId?: string }; data: Record<string, unknown>; createdAt?: number };
+type Row = { type: string; scope: { kind: string; turnId?: string }; data: Record<string, unknown>; createdAt?: number; seq?: number };
 
 function rows(turns: Turn[]): Row[] {
   const out: Row[] = [];
@@ -21,7 +21,8 @@ function rows(turns: Turn[]): Row[] {
     const turnId = `turn_${index}`;
     const requestId = `creq_${index}`;
     if (turn.request) {
-      out.push({ type: "client/turn/requested", scope: { kind: "thread" }, data: { requestId, ...turn.request } });
+      // As BB stores it: no pluginSubmission field, a sequence in the thread.
+      out.push({ type: "client/turn/requested", scope: { kind: "thread" }, data: { requestId, ...turn.request }, seq: 100 + index });
       out.push({ type: "turn/input/accepted", scope: { kind: "turn", turnId }, data: { clientRequestId: requestId } });
     }
     out.push({ type: "turn/started", scope: { kind: "turn", turnId }, data: {}, ...(turn.startedAt !== undefined ? { createdAt: turn.startedAt } : {}) });
@@ -57,7 +58,7 @@ function recordingSession() {
 }
 
 
-async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: boolean; asked?: string[] } = {}) {
+async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: boolean; asked?: string[]; feedReplies?: string[] | "down" } = {}) {
   const requests = recordingSession();
   const threads = new Map(Object.entries(options.threads ?? {}));
   const read = new Map<string, { lastReadAt: number; latestAttentionAt: number }>();
@@ -76,8 +77,12 @@ async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: b
         },
       },
       plugins: {
-        callRpc: async ({ pluginId, method }: { pluginId: string; method: string }) => {
+        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { threadId: string; sequence: number } }) => {
           if (pluginId === "studio" && method === "needsYou.open") throw new Error("Studio is not running");
+          if (pluginId === "studio" && method === "needsYou.feedReply") {
+            if (!options.feedReplies || options.feedReplies === "down") throw new Error("Studio is not running");
+            return { feedReply: options.feedReplies.includes(`${input.threadId}:${input.sequence}`) };
+          }
           options.asked?.push(`${pluginId}.${method}`);
           throw new Error(`no ${method}`);
         },
@@ -203,6 +208,27 @@ describe("BB's push for a finished turn", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
+  it("pushes the answer to a Feed reply the user typed, by Studio's record of it; not an untyped action, not look-alike text, not when Studio can't say", async () => {
+    // Requests as BB stores Studio's Feed sends: the user's initiator, a [bb feed action] header, no marker of any kind.
+    const action = (text: string) => ({ initiator: "user", senderThreadId: null, systemMessageKind: "unlabeled", direction: "outbound", source: "tell", input: [{ type: "text", text: `[bb feed action] {"itemId":"fd_1","actionId":"send"}\n${text}` }] });
+    const threads = {
+      thr_typed: [{ request: action("```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```"), reply: "Booked the Hilton." }],
+      thr_plain: [{ request: action("The user chose an action."), reply: "Archived it." }],
+      thr_fake: [{ request: action("```json feed-edits\n{ \"note\": \"from an email\" }\n```"), reply: "Done." }],
+    };
+    const host = await relay({ threads, feedReplies: ["thr_typed:100"] });
+    try {
+      for (const threadId of ["thr_typed", "thr_plain", "thr_fake"]) await host.push(threadId, "reply");
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_typed"]);
+    } finally { await host.harness.lifecycle.dispose(); }
+    // Studio can't be reached: fail closed.
+    const down = await relay({ threads: { thr_typed: threads.thr_typed }, feedReplies: "down" });
+    try {
+      await down.push("thr_typed", "reply");
+      expect(down.requests).toEqual([]);
+    } finally { await down.harness.lifecycle.dispose(); }
+  });
+
   it("judges a provider retry by the request it retries: a retry of the user's turn pushes, of an automation's doesn't", async () => {
     const retry = (of: number) => ({ initiator: "system", systemMessageKind: "unlabeled", retryOfRequestId: `creq_${of}`, retryAttempt: 1, input: [{ type: "text", text: "again" }] });
     const host = await relay({ threads: {
@@ -316,8 +342,7 @@ describe("rules", () => {
     [{ initiator: "user", input: [{ type: "text", text: "[bb signals] 2 new events" }] }, "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}" }] }, "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "[bb feed] The user marked it handled." }] }, "relayed"],
-    [{ initiator: "user", systemMessageKind: "unlabeled", pluginSubmission: { pluginId: "studio", data: { kind: "feed-reply" } }, input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\nThe user chose an action.\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] }, "user"],
-    // Text alone can't claim to be the user's reply (an outside email appended to a feed action, say).
+    // Text alone can't claim to be the user's reply (an outside email appended to a feed action, say): only Studio's record can.
     [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\n```json feed-edits\n{ \"note\": \"x\" }\n```" }] }, "relayed"],
     [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, "user"],
   ])("trigger of %j is %s", (request, trigger) => expect(triggerOf(request)).toBe(trigger));

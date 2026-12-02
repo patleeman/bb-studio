@@ -13,7 +13,8 @@ const CHECKED = Symbol("reply-push-checked");
 type CheckedMessage = ExpoMessage & { [CHECKED]?: true };
 
 const pushIdsOutput = z.object({ botId: z.string().optional(), conversationId: z.string().optional(), workerId: z.string().optional() }).passthrough();
-type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown>; createdAt?: number };
+type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown>; createdAt?: number; seq?: number };
+const feedReplyOutput = z.object({ feedReply: z.boolean() });
 
 export type Lookups = Map<string, Promise<Record<string, unknown> | null>>;
 export type TurnLookup = {
@@ -98,6 +99,22 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
     return studioApprovals.reached(interactionId, device);
   }
 
+  /**
+   * Text a plugin put in the thread reads as relayed; Studio's Feed action
+   * carrying words the user typed into an item is theirs. Only Studio knows
+   * (it records the requests it sent that way), so ask it; when it can't
+   * answer, the turn stays relayed (no push).
+   */
+  async function feedReplyTrigger(threadId: string, request: EventRow | undefined, trigger: TurnTrigger): Promise<TurnTrigger> {
+    if (trigger !== "relayed" || request?.data?.initiator !== "user" || typeof request.seq !== "number") return trigger;
+    const sequence = request.seq;
+    const answer = await bb.sdk.plugins.callRpc({
+      pluginId: STUDIO_PLUGIN_ID, method: "needsYou.feedReply", input: { threadId, sequence } as never,
+      outputSchema: feedReplyOutput, signal: AbortSignal.timeout(5_000),
+    }).catch(() => null);
+    return answer?.feedReply === true ? "user" : trigger;
+  }
+
   /** The thread's latest turn: what started it and its final reply. Null when BB's events can't tell. */
   async function latestTurn(threadId: string): Promise<{ trigger: TurnTrigger; reply: string | null; startedAt: number | null } | null> {
     try {
@@ -116,7 +133,7 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
       const message = items.map((event) => event.data?.item as { type?: string; text?: string } | undefined).find((item) => item?.type === "agentMessage");
       if (!message && completed.length >= 100 && items.length === completed.length) return null;
       const reply = typeof message?.text === "string" && message.text.trim() !== "" ? message.text : null;
-      return { trigger: triggerOf(request?.data ?? null), reply, startedAt: typeof started.createdAt === "number" ? started.createdAt : null };
+      return { trigger: await feedReplyTrigger(threadId, request, triggerOf(request?.data ?? null)), reply, startedAt: typeof started.createdAt === "number" ? started.createdAt : null };
     } catch {
       return null;
     }

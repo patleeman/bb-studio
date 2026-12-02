@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { BotThreads } from "../bot/threads";
 import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedCallbackInput, type FeedChanged } from "../feed/contract";
-import { FEED_REPLY_KIND, FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
+import { FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
@@ -188,11 +188,10 @@ export function setupFeed(deps: {
     },
     threadGone: async (threadId) => gone(await readThread(threadId)),
     sendToThread: async (threadId, text, typed) => {
-      await bb.sdk.threads.send({
-        threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }],
-        // Only Studio can set this on its own send, so outside text in the message can't fake it.
-        ...(typed ? { pluginSubmission: { pluginId: bb.pluginId, data: { kind: FEED_REPLY_KIND } } } : {}),
-      } as never);
+      const target = await threadHolds.redirect(threadId);
+      const sent = await bb.sdk.threads.send({ threadId: target, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never) as { delivery?: string; messageSequence?: number | null } | undefined;
+      // The user's own words: Studio records the request BB made of them, and only Studio writes that record.
+      if (typed && sent?.delivery === "sent" && typeof sent.messageSequence === "number") store.recordReply(target, sent.messageSequence);
     },
     callPlugin: async (pluginId, method, input) => {
       const local = localPublishers.get(pluginId);

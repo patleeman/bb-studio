@@ -28,7 +28,10 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   the relay reads the turn: what started it and its final reply. It pushes
   only when the user started the turn (a message they sent) and it ended with
   a reply that says something (not `[PASS]` or only an approval card), or
-  with none (a provider retry is judged by the request it retries). A turn
+  with none (a provider retry is judged by the request it retries; a Studio
+  Feed action carrying words the user typed counts as theirs: Studio records
+  those sends, and the relay asks it, `needsYou.feedReply`, pushing nothing
+  when Studio can't answer). A turn
   Studio's keepalive, an automation, a check-in, a runner,
   Signals, Studio, the Feed or another thread started never pushes its
   reply: what must reach the user comes as Studio's `needs-you` push. When

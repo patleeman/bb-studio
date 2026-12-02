@@ -18,11 +18,20 @@ import { threadHolds } from "../thread-holds";
 import type { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 
-/** Studio Mobile asks, before it sends a needs-you push it held at the desk, whether its item is still open. */
+/**
+ * What Studio Mobile asks Studio: before it sends a needs-you push it held
+ * at the desk, whether its item is still open; and whether a turn was the
+ * user's typed Feed reply.
+ */
 export const needsYouRpcContract = defineRpcContract({
   "needsYou.open": {
     input: z.object({ itemIds: z.array(z.string().min(1).max(200)).max(50) }),
     output: z.object({ open: z.array(z.string()) }),
+  },
+  /** Studio Mobile asks whether a turn's request is a Feed action carrying words the user typed (only Studio records those): its reply then pushes. */
+  "needsYou.feedReply": {
+    input: z.object({ threadId: z.string().min(1).max(200), sequence: z.number().int().min(0) }),
+    output: z.object({ feedReply: z.boolean() }),
   },
 });
 
@@ -93,6 +102,7 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
     },
   });
   bb.rpc.register(needsYouRpcContract, {
+    "needsYou.feedReply": ({ threadId, sequence }) => ({ feedReply: feed.store.isReply(threadId, sequence) }),
     "needsYou.open": ({ itemIds }) => ({
       open: itemIds.filter((id) => {
         const item = feed.store.get(id);

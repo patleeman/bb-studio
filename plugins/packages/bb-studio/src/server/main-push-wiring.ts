@@ -19,13 +19,15 @@ export interface MainPushDeps {
   feedPushedAt: Map<string, number>;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   restoreMainFailed: (error: unknown) => void;
+  /** Studio's record of a Feed action carrying the user's typed words (FeedStore isReply). */
+  feedReply: (threadId: string, sequence: number) => boolean;
 }
 
 /**
  * Periodic Main healing, the one-time worker quiet-push migration and Main
  * reply pushes. "Needs you" pushes come from the Feed (src/needs-you).
  */
-export function setupMainPush({ bb, bots, botThreads, triggers, feedPushedAt, pushRpc, restoreMainFailed }: MainPushDeps): void {
+export function setupMainPush({ bb, bots, botThreads, triggers, feedPushedAt, pushRpc, restoreMainFailed, feedReply }: MainPushDeps): void {
   // Startup, and every 5 minutes: a Bot whose Main was deleted or archived while Studio was off, or
   // when a new Main couldn't start (no host connected yet), gets a new Main. One thread read per Bot.
   const healMains = () => void bots.restoreMains((message) => bb.log.warn(message)).catch(restoreMainFailed);
@@ -45,7 +47,8 @@ export function setupMainPush({ bb, bots, botThreads, triggers, feedPushedAt, pu
     mainOf: (threadId) => { const bot = bots.list().find((each) => each.threadId === threadId); return bot ? { botId: bot.id, name: bot.name } : null; },
     thread: (threadId) => bb.sdk.threads.get({ threadId }).catch(() => null),
     // A provider retry is judged by the request it retries (turnRequest).
-    lastRequest: async (threadId) => turnRequest((await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "20" } as never)) as { data?: unknown; createdAt?: number }[]),
+    lastRequest: async (threadId) => turnRequest((await bb.sdk.threads.events.list({ threadId, types: ["client/turn/requested"], order: "desc", limit: "20" } as never)) as { data?: unknown; createdAt?: number; seq?: number }[]),
+    feedReply: (threadId, sequence) => feedReply(threadId, sequence),
     allowed: (threadId) => repliesAllowed(pushRpc, threadId),
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
     needsYouPushedAt: (conversationId) => feedPushedAt.get(conversationId) ?? null,
