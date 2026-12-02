@@ -29,17 +29,9 @@ export function forkFakeHooks(): ForkPluginHooks {
   return {
     experimental_features: {
       threadNotices: true,
-      textCompletion: true,
       deferredAgentTools: true,
       providerMove: true,
     },
-    experimental_completeText: () =>
-      Promise.resolve({
-        ok: false,
-        reason: "unavailable",
-        message: "No AI service in the fake host",
-        ms: 0,
-      }),
     experimental_classifyTurns() {},
     experimental_beforeThreadDelete() {},
     experimental_recoverableThreadDelete() {},
