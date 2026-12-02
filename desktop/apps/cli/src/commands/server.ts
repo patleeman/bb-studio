@@ -1,3 +1,8 @@
+import {
+  beginServerExportTimeout,
+  endServerExportTimeout,
+  parseServerExportTimeout,
+} from "./server-export-timeout.fork.js";
 import { outputJson, reportCommandResult } from "../command-result.js";
 import { createHash, randomBytes } from "node:crypto";
 import { registerForkImportCommands } from "./fork-import.js";
@@ -390,7 +395,14 @@ export function registerServerCommands(
     .command("export")
     .description("Export the bb server's data to an archive")
     .requiredOption("--out <file>", "Write the archive to this file")
+    .option(
+      "--timeout <seconds>",
+      "How long to wait for the server to build the archive (default 1800)",
+      parseServerExportTimeout,
+    )
     .option("--json", "Print machine-readable JSON output")
+    .hook("preAction", beginServerExportTimeout)
+    .hook("postAction", endServerExportTimeout)
     .action(
       action(async (opts: ServerExportCommandOptions) => {
         const outPath = resolve(opts.out);

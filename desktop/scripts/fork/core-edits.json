@@ -157,14 +157,14 @@
       "budget": 6
     },
     "apps/cli/src/commands/server.ts": {
-      "seam": "import-sync",
-      "intent": "Registers the `bb server mirror` commands (commands/fork-import.ts).",
-      "budget": 2
+      "seam": "import-sync, export-timeout",
+      "intent": "Registers the `bb server mirror` commands (commands/fork-import.ts). One fork import (server-export-timeout.fork.ts): `bb server export` takes --timeout <seconds> (default 1800) and two commander hooks (preAction beginServerExportTimeout, postAction endServerExportTimeout) raise undici's headers timeout around the export action only (a process-wide dispatcher swap, fine for this one-shot command); the action body stays upstream's, so a server that needs more than 300 s to build its archive does not fail the export.",
+      "budget": 16
     },
     "apps/server/src/server.ts": {
-      "seam": "import-sync, approvals, skills-registry-policy, thread-successor, text-completion, list-quiet, provider-move, recently-deleted",
-      "intent": "Registers the fork's import routes (/api/v1/fork/import/* and /api/v1/fork/bring-over/*, given the plugin service so a plugin from bb can be added) and approval routes (/api/v1/fork/approvals/*) beside the server-move routes. registerForkImportRoutes also starts the import jobs on their own timer (fork-import/sweeps.ts) when forkBeforeDatabase named a data dir, so it must stay called from createApp. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and registerForkTextCompletion(deps) right after it, so plugins' experimental_completeText can run bb's title task (services/ai/plugin-text-completion.fork.ts). One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. registerForkRecentlyDeletedRoutes (services/threads/thread-recently-deleted.fork.ts, given the plugin service to name the caller) adds /api/v1/fork/threads/delete-plan and /api/v1/fork/threads/:id/restore-deleted.",
-      "budget": 20
+      "seam": "import-sync, approvals, skills-registry-policy, thread-successor, text-completion, list-quiet, provider-move, recently-deleted, headless-approver",
+      "intent": "Registers the fork's import routes (/api/v1/fork/import/* and /api/v1/fork/bring-over/*, given the plugin service so a plugin from bb can be added) and approval routes (/api/v1/fork/approvals/*) beside the server-move routes. registerForkImportRoutes also starts the import jobs on their own timer (fork-import/sweeps.ts) when forkBeforeDatabase named a data dir, so it must stay called from createApp. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and registerForkTextCompletion(deps) right after it, so plugins' experimental_completeText can run bb's title task (services/ai/plugin-text-completion.fork.ts). One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. registerForkRecentlyDeletedRoutes (services/threads/thread-recently-deleted.fork.ts, given the plugin service to name the caller) adds /api/v1/fork/threads/delete-plan and /api/v1/fork/threads/:id/restore-deleted. One fork import and registerForkHeadless(publicApi, deps) right after publicApi's browser-request guard and before every route (services/fork-headless/index.ts): with BB_STUDIO_HEADLESS_APPROVER=1 on a server no desktop app started, its middleware must run before the plugin and bring-over routes (it marks a signed-in browser's plugin RPC and bring-over requests as the app window and strips the headless session cookies and any UI token header before plugin HTTP/WebSocket routes), and it adds /api/v1/fork/headless/* (passkey sign-in).",
+      "budget": 22
     },
     "apps/server/src/services/plugins/plugin-service.ts": {
       "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
@@ -875,6 +875,11 @@
       "seam": "recently-deleted",
       "intent": "refuseBuiltinShadow also calls refuseForkBundledShadow (services/plugins/builtin-registry.fork.ts, imported at the top), so a git, npm or catalog install can't claim a fork-bundled id such as studio (only Studio may keep deleted threads, by id); the registration call passes its source kind so a path install of Studio still replaces the bundled copy.",
       "budget": 6
+    },
+    "apps/server/src/services/server-move/export.ts": {
+      "seam": "export-snapshot",
+      "intent": "One fork import (snapshotServerFile, server-move/snapshot-file.fork.ts). Every plain server-owned file is copied once into the export's private snapshot folder before writeServerArchive runs, and the archive is written from those copies, so a plugin that rewrites a file mid-export (account-pool's hub-token-*.json) cannot fail the archive with digest_mismatch. A file that disappeared since the inventory is left out and logged by name (args.logger).",
+      "budget": 12
     }
   }
 }
