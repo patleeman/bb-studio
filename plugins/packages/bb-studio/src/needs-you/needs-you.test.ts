@@ -384,6 +384,47 @@ describe("the items", () => {
     expect(t.open()).toEqual([]);
   });
 
+  it("each item has one finish: Handled stands in Done's place, and Done from an older client does the same", async () => {
+    const t = setup();
+    t.setAsks([flag(), area]);
+    await t.check();
+    const [first, second] = t.open();
+    expect(first!.primary).toEqual({ id: "handled", label: "Handled", finishes: true });
+    for (const item of [first!, second!]) t.feed.done(item.id);
+    await t.settle();
+    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
+    expect(t.told).toHaveLength(1);
+    expect(t.told[0]!.text).toMatch(/^\[bb feed\] The user marked this open item of Home handled: "Sign the lease"/);
+    // Done stays Done (no resolve on a closed item), and the cleared ask doesn't come back.
+    expect([t.feed.store.get(first!.id)!.state, t.feed.store.get(second!.id)!.state]).toEqual(["done", "done"]);
+    t.setAsks([]);
+    await t.check();
+    expect(t.open()).toEqual([]);
+  });
+
+  it("Won't do clears the mark, tells the agent that raised it and the area's thread, with the reason as data, and the key stays closed", async () => {
+    const t = setup();
+    t.setAsks([flag(), flag({ source: "user", at: 2_000 }), area]);
+    await t.check();
+    const items = t.open();
+    expect(items).toHaveLength(3);
+    for (const item of items) t.feed.wontDo(item.id, "Booked it myself");
+    await t.settle();
+    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }, { threadId: "thr_conv", source: "user", at: 2_000 }]);
+    // The user's own mark is only cleared; the agent's mark and the area hear it.
+    expect(t.told.map((each) => each.threadId)).toEqual(["thr_conv", "thr_lead"]);
+    expect(t.told[0]!.text).toMatch(/won't do .*"Pick a hotel: A or B\?".*don't raise it again/);
+    expect(t.told[1]!.text).toMatch(/won't do this open item of Home: "Sign the lease"/);
+    for (const each of t.told) {
+      expect(each.text.split("\n")[0]).not.toContain("Booked it myself");
+      expect(each.text).toContain('```json feed-reason\n{\n  "reason": "Booked it myself"\n}\n```');
+    }
+    expect(items.map((item) => t.feed.store.get(item.id)!.state)).toEqual(["wont_do", "wont_do", "wont_do"]);
+    // Still raised (a stale read): publishing the same keys leaves them closed.
+    await t.check();
+    expect(t.open()).toEqual([]);
+  });
+
   it("skips quietly when the user turned Needs you off", async () => {
     const t = setup();
     t.db.prepare("INSERT INTO feed_publishers (bot_id, publisher_type, publisher_id, off_at) VALUES ('bot_a', 'plugin', ?, 1)").run(NEEDS_YOU_PUBLISHER);

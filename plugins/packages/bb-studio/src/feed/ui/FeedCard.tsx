@@ -1,11 +1,13 @@
 // One feed item in Studio's frame: the source line (publisher · reason), the
 // kind's body, then the actions row: the primary action, up to 2
-// secondaries, Snooze, Done (or the kind's name for it) and 👍/👎. A 👎 asks
-// what was off in one step, then the card folds to a line with Undo.
+// secondaries, Snooze, Done (or the kind's name for it; none when the
+// primary is the item's finish), Won't do and 👍/👎. Won't do asks for an
+// optional one-line reason. A 👎 asks what was off in one step, then the
+// card folds to a line with Undo.
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../kit/ui/icon";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
-import type { FeedAction, FeedItem } from "../contract";
+import { FEED_WONT_DO_REASON_MAX, type FeedAction, type FeedItem } from "../contract";
 import { FeedBody, type Edits } from "./renderers";
 import { snoozeChoices } from "./snooze";
 import { defaultEdits, primaryBlocked } from "../validate";
@@ -38,16 +40,21 @@ export interface FeedCardProps {
   onSnooze(until: number): void;
   onPickTime(): void;
   onDone(): void;
+  /** Won't do, with the user's optional one-line reason. */
+  onWontDo(reason?: string): void;
   onFeedback(value: "up" | "down" | null, reason?: DownReason, note?: string): void;
   onOpen(href: string, title: string): void;
-  /** The page's ⌘↵: the primary action as its button runs it (confirm, the edits, no trailing save). */
-  controlRef?: { current: { primary(): void } | null };
+  /** The page's keys: ⌘↵ runs the primary as its button does (confirm, the edits, no trailing save); W asks Won't do's reason. */
+  controlRef?: { current: FeedCardControl | null };
   now?: number;
 }
 
-export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onDone, onFeedback, onOpen, controlRef, now = Date.now() }: FeedCardProps) {
+export interface FeedCardControl { primary(): void; wontDo(): void }
+
+export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onDone, onWontDo, onFeedback, onOpen, controlRef, now = Date.now() }: FeedCardProps) {
   const [edits, setEdits] = useState<Edits>(item.edits);
   const [asking, setAsking] = useState(false);
+  const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState<DownReason | null>(null);
   const [note, setNote] = useState("");
   // The failed outcome the user has since changed the answer for: its note is stale until the server drops it.
@@ -91,7 +98,7 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
   const busy = !!item.working;
   const failed = item.outcome && !item.outcome.ok && item.outcome.at !== movedPast ? item.outcome.note ?? "It didn't work." : null;
   const blocked = primaryBlocked(item, { ...defaultEdits(item), ...edits });
-  if (controlRef) controlRef.current = { primary: () => { if (!busy && !blocked) runAction(item.primary); } };
+  if (controlRef) controlRef.current = { primary: () => { if (!busy && !blocked) runAction(item.primary); }, wontDo: () => setDeclining(true) };
 
   if (item.feedback === "down" && !asking) {
     return (
@@ -134,11 +141,13 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
             <DropdownMenuItem data-testid="feed-snooze-pick" onSelect={onPickTime}>Pick a time…</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <button type="button" className={BTN} data-testid="feed-done" onClick={onDone}>{item.doneLabel ?? "Done"}</button>
+        {item.primary.finishes ? null : <button type="button" className={BTN} data-testid="feed-done" onClick={onDone}>{item.doneLabel ?? "Done"}</button>}
+        <button type="button" className={BTN} data-testid="feed-wont-do" aria-expanded={declining} onClick={() => setDeclining((open) => !open)}>Won't do</button>
         <span className="flex-1" />
         <button type="button" className={ICON_BTN} aria-label="Useful" aria-pressed={item.feedback === "up"} onClick={() => onFeedback(item.feedback === "up" ? null : "up")}><Icon name="studio/thumb" className="size-3.5" /></button>
         <button type="button" className={ICON_BTN} aria-label="Not useful" aria-pressed={asking || item.feedback === "down"} data-testid="feed-down" onClick={() => setAsking((open) => !open)}><Icon name="studio/thumb" className="size-3.5 rotate-180" /></button>
       </footer>
+      {declining ? <WontDoForm onCancel={() => setDeclining(false)} onSend={(reason) => { setDeclining(false); onWontDo(reason); }} /> : null}
       {asking ? (
         <form className="mx-3.5 mb-3.5 rounded-md border border-border bg-muted/40 px-3.5 py-3" data-testid="feed-down-form"
           onSubmit={(event) => { event.preventDefault(); setAsking(false); onFeedback("down", reason ?? (note.trim() ? "other" : undefined), note.trim() || undefined); }}>
@@ -157,5 +166,21 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
         </form>
       ) : null}
     </article>
+  );
+}
+
+/** Won't do's one step: an optional one-line reason, sent with Enter. Escape cancels. */
+function WontDoForm({ onSend, onCancel }: { onSend(reason?: string): void; onCancel(): void }) {
+  const [reason, setReason] = useState("");
+  return (
+    <form className="mx-3.5 mb-3.5 flex gap-2 rounded-md border border-border bg-muted/40 px-3.5 py-3" data-testid="feed-wont-do-form"
+      onSubmit={(event) => { event.preventDefault(); onSend(reason.trim() || undefined); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onCancel(); } }}>
+      <input value={reason} onChange={(event) => setReason(event.target.value)} autoFocus maxLength={FEED_WONT_DO_REASON_MAX}
+        placeholder="Why not? (optional)" aria-label="Why you won't do it"
+        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <button type="button" className={BTN} onClick={onCancel}>Cancel</button>
+      <button type="submit" className={PRIMARY} data-testid="feed-wont-do-send">Won't do</button>
+    </form>
   );
 }

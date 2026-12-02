@@ -1,6 +1,6 @@
 // Home: the Bot's feed. The list on the left and one focused item on the
 // right, with the next one peeking below it. J/K move, ⌘↵ acts, S snoozes,
-// E is Done. Deep views (a link, an "Open thread") open as Workbench tabs.
+// E is Done (the primary, when it is the item's finish), W is Won't do. Deep views (a link, an "Open thread") open as Workbench tabs.
 // Publishers on probation are held at the bottom, folded under their name;
 // snoozed items hide until their time behind a quiet "N snoozed".
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { useCall, useLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
 import { SAFE_HREF } from "../validate";
 import { FEED_CHANGED_CHANNEL, type FeedChanged, type FeedItem } from "../contract";
-import { FeedCard, KIND_ICONS, type DownReason } from "./FeedCard";
+import { FeedCard, KIND_ICONS, type DownReason, type FeedCardControl } from "./FeedCard";
 import { feedKey, focusAfterLeaving, moveFocus } from "./keys";
 import type { Edits } from "./renderers";
 import { backAt } from "./snooze";
@@ -55,7 +55,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const [picking, setPicking] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const controlRef = useRef<{ primary(): void } | null>(null);
+  const controlRef = useRef<FeedCardControl | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const now = Date.now();
 
@@ -89,6 +89,11 @@ export default function FeedPage({ botId }: { botId?: string }) {
     setToast({ text: item.doneLabel ? `${item.doneLabel}d` : "Done", undo: () => void reopen(item) });
     return run(() => call("feed.done", { id: item.id }));
   };
+  const wontDo = (item: FeedItem, reason?: string) => {
+    leave(item);
+    setToast({ text: "Won't do", undo: () => void reopen(item) });
+    return run(() => call("feed.wontDo", { id: item.id, ...(reason ? { reason } : {}) }));
+  };
   const feedback = (item: FeedItem, value: "up" | "down" | null, reason?: DownReason, note?: string) => run(async () => {
     const result = await call("feed.feedback", { id: item.id, value, ...(reason ? { reason } : {}), ...(note ? { note } : {}) });
     if (value === "down" && result.probation) setToast({ text: `${item.publisher.title} is held at the bottom`, undo: null });
@@ -109,7 +114,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
     const onKey = (event: KeyboardEvent) => {
       const { focused: item, ids: list, picking: busy, snoozeOpen: menuOpen, done: finish } = keys.current;
       const key = feedKey(event);
-      if (!key || !item || busy) return;
+      // R is an email card's Reply, which that card's own row handles.
+      if (!key || key === "reply" || !item || busy) return;
       // The open Snooze menu owns the arrows and letters.
       if (menuOpen) return;
       event.preventDefault();
@@ -121,7 +127,11 @@ export default function FeedPage({ botId }: { botId?: string }) {
         // As the button does: its confirm, the card's edits, no trailing save; a link primary opens and is done.
         controlRef.current?.primary();
       } else if (key === "snooze") setSnoozeOpen(true);
-      else if (key === "done") void finish(item);
+      else if (key === "done") {
+        // A primary that is the item's finish (Needs you's Handled) stands in Done's place.
+        if (item.primary.finishes) controlRef.current?.primary();
+        else void finish(item);
+      } else if (key === "wontdo") controlRef.current?.wontDo();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -181,7 +191,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
               <Icon name="studio/moon" className="size-3.5" />{snoozed.length} snoozed
             </button> : null}
             {showSnoozed ? <SnoozedList items={snoozed} now={now} onWake={(item) => void reopen(item)} /> : null}
-            <p className="mt-4 px-2.5 text-xs text-muted-foreground" aria-hidden><Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>⌘↵</Kbd> act · <Kbd>S</Kbd> snooze · <Kbd>E</Kbd> done</p>
+            <p className="mt-4 px-2.5 text-xs text-muted-foreground" aria-hidden><Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>⌘↵</Kbd> act · <Kbd>S</Kbd> snooze · <Kbd>E</Kbd> done · <Kbd>W</Kbd> won't do</p>
           </section>
           <section className="flex min-w-0 max-w-[620px] flex-1 flex-col gap-3.5" aria-label="Focused item">
             {error ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
@@ -192,6 +202,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
               onSnooze={(until) => void snooze(focused, until)}
               onPickTime={() => setPicking(true)}
               onDone={() => void done(focused)}
+              onWontDo={(reason) => void wontDo(focused, reason)}
               onFeedback={(value, reason, note) => void feedback(focused, value, reason, note)}
               onOpen={openLink} /> : null}
             {picking && focused ? <PickTime now={now} onCancel={() => setPicking(false)} onPick={(until) => { setPicking(false); void snooze(focused, until); }} /> : null}

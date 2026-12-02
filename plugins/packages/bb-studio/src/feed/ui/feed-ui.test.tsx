@@ -57,7 +57,7 @@ const type = (element: HTMLTextAreaElement | HTMLInputElement, value: string) =>
 const key = (init: KeyboardEventInit, target: EventTarget = window) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
 
 function card(item: FeedItem, handlers: Partial<Parameters<typeof FeedCard>[0]> = {}) {
-  const props = { onAct: vi.fn(), onEdit: vi.fn(), onSnooze: vi.fn(), onPickTime: vi.fn(), onDone: vi.fn(), onFeedback: vi.fn(), onOpen: vi.fn(), ...handlers };
+  const props = { onAct: vi.fn(), onEdit: vi.fn(), onSnooze: vi.fn(), onPickTime: vi.fn(), onDone: vi.fn(), onWontDo: vi.fn(), onFeedback: vi.fn(), onOpen: vi.fn(), ...handlers };
   render(<FeedCard item={item} now={Date.UTC(2026, 11, 1, 15)} {...props} />);
   return props;
 }
@@ -262,15 +262,21 @@ describe("mini app card", () => {
 
 describe("keyboard", () => {
   const event = (init: Partial<KeyboardEvent>) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: document.body, isComposing: false, defaultPrevented: false, ...init }) as KeyboardEvent;
-  it("maps J/K, ⌘↵, S and E, and leaves typing alone", () => {
+  it("maps J/K, ⌘↵, S, E, W and R, and leaves typing alone", () => {
     expect(feedKey(event({ key: "j" }))).toBe("next");
     expect(feedKey(event({ key: "k" }))).toBe("previous");
     expect(feedKey(event({ key: "Enter", metaKey: true }))).toBe("primary");
     expect(feedKey(event({ key: "s" }))).toBe("snooze");
     expect(feedKey(event({ key: "e" }))).toBe("done");
+    expect(feedKey(event({ key: "w" }))).toBe("wontdo");
+    expect(feedKey(event({ key: "W", shiftKey: true }))).toBe("wontdo");
+    expect(feedKey(event({ key: "r" }))).toBe("reply");
+    // ⌘W stays the app's (close the tab).
+    expect(feedKey(event({ key: "w", metaKey: true }))).toBeNull();
     const textarea = document.createElement("textarea");
     document.body.append(textarea);
     expect(feedKey(event({ key: "e", target: textarea }))).toBeNull();
+    expect(feedKey(event({ key: "w", target: textarea }))).toBeNull();
     expect(feedKey(event({ key: "Enter", metaKey: true, target: textarea }))).toBe("primary");
     textarea.remove();
   });
@@ -325,6 +331,47 @@ describe("FeedPage", () => {
     expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_event");
     await act(async () => { [...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(state.call).toHaveBeenCalledWith("feed.reopen", { id: "fd_email" });
+  });
+
+  it("W asks Won't do's optional reason; Enter sends it, with an Undo toast", async () => {
+    state.overview = overview([feedItem("email"), feedItem("event")]);
+    render(<FeedPage />);
+    key({ key: "w" });
+    const input = $<HTMLInputElement>("[data-testid=feed-wont-do-form] input")!;
+    expect(document.activeElement).toBe(input);
+    expect(input.maxLength).toBe(200);
+    // Typing a w in the reason doesn't start Won't do again, or anything else.
+    key({ key: "w" }, input);
+    type(input, "  Not mine to answer ");
+    click($("[data-testid=feed-wont-do-send]"));
+    expect(state.call).toHaveBeenCalledWith("feed.wontDo", { id: "fd_email", reason: "Not mine to answer" });
+    expect(state.call).not.toHaveBeenCalledWith("feed.done", expect.anything());
+    expect($("[data-testid=feed-toast]")?.textContent).toContain("Won't do");
+    expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_event");
+    await act(async () => { [...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(state.call).toHaveBeenCalledWith("feed.reopen", { id: "fd_email" });
+  });
+
+  it("Won't do sends no reason when none is typed, and Escape cancels it", () => {
+    state.overview = overview([feedItem("task")]);
+    render(<FeedPage />);
+    click($("[data-testid=feed-wont-do]"));
+    key({ key: "Escape" }, $("[data-testid=feed-wont-do-form] input")!);
+    expect($("[data-testid=feed-wont-do-form]")).toBeNull();
+    click($("[data-testid=feed-wont-do]"));
+    click($("[data-testid=feed-wont-do-send]"));
+    expect(state.call).toHaveBeenCalledWith("feed.wontDo", { id: "fd_task" });
+  });
+
+  it("a primary that is the item's finish stands in Done's place: no Done button, and E runs it", () => {
+    state.overview = overview([feedItem("task", { primary: { id: "handled", label: "Handled", finishes: true } })]);
+    render(<FeedPage />);
+    expect($("[data-testid=feed-done]")).toBeNull();
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("Handled");
+    expect($("[data-testid=feed-wont-do]")).not.toBeNull();
+    key({ key: "e" });
+    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_task", actionId: "handled", edits: {} });
+    expect(state.call).not.toHaveBeenCalledWith("feed.done", expect.anything());
   });
 
   it("⌘↵ asks for an action's confirm, like its button", () => {

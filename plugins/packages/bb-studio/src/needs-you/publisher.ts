@@ -15,7 +15,12 @@
 // on): the Feed closes them by itself. When any source can't be read, the
 // check publishes and resolves nothing, and a BB ask closes only when its
 // thread was read and the interaction is gone. A closed key never comes back; a new
-// raise has a new key. An ask pushes once, when its item is new, and only
+// raise has a new key.
+//
+// An item's one finish is Handled: it clears the mark or tells the area's
+// thread, and stands in Done's place (Done, its key and swipe, run it; Done
+// from an older client does the same through the close callback). Won't do
+// does that too, saying the user won't do it, with their reason. An ask pushes once, when its item is new, and only
 // when nothing else tells the phone: `pushTo` names the conversation the push
 // is about, or is null (BB pushes a visible thread's ask, Studio a worker's
 // approval, the user raised it themselves, or the thread is muted).
@@ -24,6 +29,7 @@
 // open then was already pushed.
 import { createHash } from "node:crypto";
 import type { FeedCallbackInput, FeedItem, FeedPublishSpec } from "../feed/contract";
+import { dataBlock } from "../feed/service";
 import type { AskRead } from "./asks";
 import { linkedThread } from "./push";
 
@@ -52,23 +58,23 @@ export function askKey(ask: NeedsYouAsk): string {
 
 export function askSpec(ask: NeedsYouAsk): FeedPublishSpec {
   const link = { label: ask.kind === "ask" ? "Open thread" : "Open conversation", href: `/threads/${encodeURIComponent(ask.threadId)}` };
-  const primary = { id: HANDLED_ACTION, label: "Handled" };
+  const primary = { id: HANDLED_ACTION, label: "Handled", finishes: true };
   const priority = ask.pushTo ? "high" as const : "normal" as const;
   if (ask.kind === "flag") {
     return {
       key: askKey(ask), kind: "task", title: ask.conversation, summary: ask.reason, reason: "Waiting on you in this conversation",
-      payload: { text: ask.reason, notes: `In ${ask.conversation}` }, primary, link, priority,
+      payload: { text: ask.reason, notes: `In ${ask.conversation}` }, primary, link, priority, notifyOnClose: true,
     };
   }
   if (ask.kind === "ask") {
     return {
       key: askKey(ask), kind: "task", title: ask.title, summary: ask.label, reason: "A question or approval waits on you",
-      payload: { text: ask.label, notes: `In ${ask.title}` }, primary, link, priority,
+      payload: { text: ask.label, notes: `In ${ask.title}` }, primary, link, priority, notifyOnClose: true,
     };
   }
   return {
     key: askKey(ask), kind: "task", title: ask.area, summary: ask.item, reason: `An open item of ${ask.area} that needs you`,
-    payload: { text: ask.item, notes: `From ${ask.area}` }, primary, link, priority,
+    payload: { text: ask.item, notes: `From ${ask.area}` }, primary, link, priority, notifyOnClose: true,
   };
 }
 
@@ -158,20 +164,50 @@ export class NeedsYouFeed {
     }
   }
 
-  /** The user acted on an item: Handled clears the flag, tells the area's thread, or (a BB ask) just closes the item. */
+  /**
+   * The user finished an item. Handled (an action): its work, then the item
+   * resolves. Done or Won't do in the feed (the close callback, the item
+   * already closed): the same work, nothing to resolve.
+   */
   async act(input: FeedCallbackInput, item: FeedItem | null): Promise<void> {
-    if (!item || input.actionId !== HANDLED_ACTION) return;
+    if (!item) return;
+    if (input.actionId === HANDLED_ACTION) {
+      try {
+        await this.finish(item, null);
+        this.deps.resolve(item, true, "Handled");
+      } catch (error) {
+        this.deps.resolve(item, false, error instanceof Error ? error.message.slice(0, 300) : "Couldn't mark it handled.");
+      }
+      return;
+    }
+    const how = input.actionId === "closed" ? input.closed?.how : undefined;
+    if (how !== "done" && how !== "wont_do") return;
+    try {
+      await this.finish(item, how === "wont_do" ? { reason: input.closed?.reason ?? null } : null);
+    } catch (error) {
+      this.deps.log?.(`Needs you: finishing ${item.key} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Handled (`wontDo` null) or Won't do: a mark is cleared, and the agent
+   * that raised it hears a Won't do; an area's thread hears either, to update
+   * the area. A BB question or approval stays in its thread; only the item closes.
+   */
+  private async finish(item: FeedItem, wontDo: { reason: string | null } | null): Promise<void> {
     const threadId = linkedThread(item.link?.href);
     const [kind, , source, at] = item.key.split(":");
-    try {
-      if (kind === "flag" && threadId && source) this.deps.clearFlag(threadId, source, Number(at));
-      else if (kind === "area" && threadId) {
-        const text = typeof item.payload.text === "string" ? item.payload.text : item.summary;
-        await this.deps.tell(threadId, `[bb feed] The user marked this open item of ${item.title} handled: ${JSON.stringify(text)}. Update the area to match.`);
+    const text = JSON.stringify(typeof item.payload.text === "string" ? item.payload.text : item.summary);
+    const reason = wontDo?.reason ? dataBlock("reason", "the user's reason", { reason: wontDo.reason }) : [];
+    if (kind === "flag" && threadId && source) {
+      this.deps.clearFlag(threadId, source, Number(at));
+      if (wontDo && source === "bot") {
+        await this.deps.tell(threadId, [`[bb feed] The user won't do what you marked as needing them here: ${text}. Their mark is cleared; don't raise it again.`, ...reason].join("\n"));
       }
-      this.deps.resolve(item, true, "Handled");
-    } catch (error) {
-      this.deps.resolve(item, false, error instanceof Error ? error.message.slice(0, 300) : "Couldn't mark it handled.");
+    } else if (kind === "area" && threadId) {
+      await this.deps.tell(threadId, wontDo
+        ? [`[bb feed] The user won't do this open item of ${item.title}: ${text}. Close it in the area as won't do and don't raise it again.`, ...reason].join("\n")
+        : `[bb feed] The user marked this open item of ${item.title} handled: ${text}. Update the area to match.`);
     }
   }
 
