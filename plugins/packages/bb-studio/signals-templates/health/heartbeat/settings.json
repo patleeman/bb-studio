@@ -1,0 +1,19 @@
+{
+  "usage": {
+    "label": "Usage",
+    "command": ["codexbar", "usage", "--provider", "example", "--source", "api", "--no-color"],
+    "credentialsFile": "~/.config/example/.env",
+    "envMap": { "EXAMPLE_API_KEY": "EXAMPLE_API_KEY" },
+    "timeoutSeconds": 60,
+    "fiveHourMinPercent": 20
+  },
+  "failedRuns": {
+    "db": "~/.bb/plugins/automations/data.db",
+    "windowMinutes": 120,
+    "limit": 8
+  },
+  "onDown": "wake",
+  "priority": "normal",
+  "onRecovered": "digest",
+  "runbook": ""
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Service health",
+  "mode": "poll",
+  "command": ["source"],
+  "interval": 3600,
+  "timeout": 120,
+  "rules": "rules",
+  "quietHours": {
+    "start": "03:00",
+    "end": "05:00",
+    "timezone": "America/New_York"
+  },
+  "silentAfter": 11400,
+  "enabled": true
+}

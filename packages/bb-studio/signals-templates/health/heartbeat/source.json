@@ -1,0 +1,15 @@
+{
+  "name": "Heartbeat",
+  "mode": "poll",
+  "command": ["source"],
+  "interval": 7200,
+  "timeout": 120,
+  "rules": "rules",
+  "quietHours": {
+    "start": "23:00",
+    "end": "08:00",
+    "timezone": "America/New_York"
+  },
+  "silentAfter": 22200,
+  "enabled": true
+}

@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// An outage wakes the owner or becomes an alert card (settings.json "onDown"); its recovery resolves it.
+import { runRules } from "./lib/health.mjs";
+
+await runRules();

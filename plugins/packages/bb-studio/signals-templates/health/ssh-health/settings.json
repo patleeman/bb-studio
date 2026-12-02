@@ -1,0 +1,12 @@
+{
+  "ssh": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15"],
+  "host": "user@example-host",
+  "command": "example-health-command",
+  "timeoutSeconds": 100,
+  "busyCheck": null,
+  "worseFactor": 1.4,
+  "onDown": "wake",
+  "priority": "normal",
+  "onRecovered": "wake",
+  "runbook": ""
+}

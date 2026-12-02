@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// The service-health check as a Signals poll source (docs/signals-health.md).
+import { check } from "./lib/checks/service-health.mjs";
+import { runSource } from "./lib/health.mjs";
+
+await runSource(check);
