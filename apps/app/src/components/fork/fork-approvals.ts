@@ -110,3 +110,18 @@ export function nextApprovalForBrowser(
     ) ?? null
   );
 }
+
+export const HEADLESS_SIGN_IN_PATH = "/api/v1/fork/headless";
+
+export async function readHeadlessApprover(): Promise<boolean> {
+  try {
+    const body = await json<{ enabled: boolean }>(
+      await fetch(`${HEADLESS_SIGN_IN_PATH}/status`, {
+        credentials: "same-origin",
+      }),
+    );
+    return body?.enabled === true;
+  } catch {
+    return false;
+  }
+}
