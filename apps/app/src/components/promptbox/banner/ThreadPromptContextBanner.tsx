@@ -1,5 +1,4 @@
 import { REPLY_SECTION_COPY, REPLY_SECTION_ICON, type ParentRelationship } from "./parentRelationship.fork";
-import { useForkThreadContextRowHidden } from "@/components/fork/ForkPromptStack";
 import {
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   type ExperimentalThreadContextSegmentInput,
@@ -1157,7 +1156,6 @@ export function ThreadPromptContextBanner({
 }: ThreadPromptContextBannerProps) {
   const isReadOnly =
     archivedSection !== null || environmentGoneSection !== null;
-  const forkRowHidden = useForkThreadContextRowHidden(input.threadId);
   if (isReadOnly) {
     const environmentGoneCopy = environmentGoneSection
       ? ENVIRONMENT_GONE_STATUS_COPY[environmentGoneSection.status]
@@ -1192,7 +1190,6 @@ export function ThreadPromptContextBanner({
         />
     );
   }
-  if (forkRowHidden) return null;
   return (
     <WritableContextBanner
       input={input}

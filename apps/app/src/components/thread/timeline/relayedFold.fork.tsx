@@ -1,7 +1,6 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useMemo,
   useSyncExternalStore,
   type ReactNode,
@@ -20,16 +19,6 @@ import {
   type ReplyClassifiers,
 } from "@/lib/fork-reply-classifiers";
 import { QuietTurnMarker } from "./ForkQuietTurnMarker.js";
-import {
-  expandTimelineFold,
-  useTimelineFilterExpanded,
-  useTimelineFoldsOf,
-} from "@/lib/fork-timeline-filter";
-import {
-  foldTurnRuns,
-  TurnRunMarkerLine,
-  type TurnRunMarker,
-} from "./turnRunFold.fork.js";
 import {
   collectSearchedMessageAncestorRowIds,
   useSearchMessageLocation,
@@ -86,17 +75,13 @@ const QUIET_FOLD_PREFIX: Record<"running" | "done" | "skipped", string> = {
 
 export class FoldedRows extends Set<string> {
   readonly quiet: ReadonlyMap<string, QuietFold>;
-  /** Rows drawn as a plugin's folded run (turnRunFold.fork.tsx). */
-  readonly runs: ReadonlyMap<string, TurnRunMarker>;
 
   constructor(
     ids: Iterable<string> = [],
     quiet: ReadonlyMap<string, QuietFold> = new Map(),
-    runs: ReadonlyMap<string, TurnRunMarker> = new Map(),
   ) {
     super(ids);
     this.quiet = quiet;
-    this.runs = runs;
   }
 }
 
@@ -116,7 +101,7 @@ function sameQuietDetails(
 
 function sameFoldedRows(a: FoldedRows, b: FoldedRows): boolean {
   if (a === b) return true;
-  if (a.size !== b.size || a.quiet.size !== b.quiet.size || a.runs.size !== b.runs.size) {
+  if (a.size !== b.size || a.quiet.size !== b.quiet.size) {
     return false;
   }
   for (const id of a) {
@@ -130,17 +115,6 @@ function sameFoldedRows(a: FoldedRows, b: FoldedRows): boolean {
       fold.state !== other.state ||
       fold.createdAt !== other.createdAt ||
       !sameQuietDetails(fold.details, other.details)
-    ) {
-      return false;
-    }
-  }
-  for (const [id, run] of a.runs) {
-    const other = b.runs.get(id);
-    if (
-      other === undefined ||
-      run.foldId !== other.foldId ||
-      run.threadId !== other.threadId ||
-      run.label !== other.label
     ) {
       return false;
     }
@@ -405,18 +379,15 @@ export function useRelayedFold(
     getPluginSlotSnapshot,
     getPluginSlotSnapshot,
   );
-  const unfold = useTimelineFilterExpanded();
   const threadId = rows[0]?.threadId ?? null;
-  const runFolds = useTimelineFoldsOf(threadId);
-  // A message link or search result into a folded run keeps that run open.
+  // A message link or search result into a fold keeps that fold open.
   const { target } = useSearchMessageLocation();
   // Only a link into this list's own thread (a delegation's nested list is another thread).
   const forThisThread =
     target !== null && (target.threadId === null || target.threadId === threadId);
   const targetSeq = forThisThread ? target.seq : null;
   const targetMatch = forThisThread ? target.match : null;
-  const fold = useMemo(() => {
-    if (unfold) return { rows, folded: NO_FOLDS, opened: NO_OPENED };
+  return useMemo(() => {
     const targetRowIds =
       targetSeq === null || targetMatch === null
         ? NO_TARGET
@@ -428,51 +399,11 @@ export function useRelayedFold(
       scopeActive,
       targetRowIds,
     );
-    // A plugin's folded runs (status replies), over what the relayed fold left.
-    const runs = foldTurnRuns(relayed.rows, runFolds, {
-      isRelayed: (row) => isRelayedRow(row, slots.replyClassifiers),
-      kept: keptInRunFold,
-      isQuiet: (row) =>
-        row.kind === "conversation" &&
-        row.role === "assistant" &&
-        isQuietReply(row.text, slots.replyClassifiers),
-      targetRowIds,
-    });
-    if (runs.markers.size === 0) {
-      return {
-        rows: relayed.rows,
-        folded: stabilizeFoldedRows(threadId, relayed.folded),
-        opened: runs.opened,
-      };
-    }
     return {
-      rows: runs.rows,
-      folded: stabilizeFoldedRows(
-        threadId,
-        new FoldedRows(relayed.folded, relayed.folded.quiet, runs.markers),
-      ),
-      opened: runs.opened,
+      rows: relayed.rows,
+      folded: stabilizeFoldedRows(threadId, relayed.folded),
     };
-  }, [rows, scopeActive, findStreamingAssistantMessageId, slots.replyClassifiers, unfold, runFolds, targetSeq, targetMatch, threadId]);
-  const opened = fold.opened.join("\n");
-  useEffect(() => {
-    if (threadId === null || opened === "") return;
-    for (const id of opened.split("\n")) expandTimelineFold(threadId, id);
-  }, [threadId, opened]);
-  return fold;
-}
-
-const NO_OPENED: readonly string[] = [];
-
-/** What a folded run never hides: what the relayed fold keeps, alerts, and rows still running. */
-function keptInRunFold(row: ThreadTimelineViewRow): boolean {
-  const status = rowStatus(row);
-  return (
-    !hiddenInFold(row) ||
-    isAlertRow(row) ||
-    status === "pending" ||
-    status === "interrupted"
-  );
+  }, [rows, scopeActive, findStreamingAssistantMessageId, slots.replyClassifiers, targetSeq, targetMatch, threadId]);
 }
 
 export function RelayedRowFolded({
@@ -483,8 +414,6 @@ export function RelayedRowFolded({
   children: ReactNode;
 }) {
   const folds = useContext(RelayedFoldContext);
-  const run = folds.runs.get(rowId);
-  if (run !== undefined) return <TurnRunMarkerLine marker={run} />;
   const quiet = folds.quiet.get(rowId);
   if (quiet !== undefined) {
     return (

@@ -42,10 +42,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
     "ExperimentalHostPage",
     "ExperimentalHostSetting",
     "ExperimentalHostSettingsSection",
-    "ExperimentalHostPromptStackEntry",
-    "ExperimentalPromptStackSource",
-    "experimental_ThreadContextSegments",
-    "ExperimentalThreadContextSegmentsProps",
     "ForkPluginAppSlots.experimental_threadHeader",
     "ExperimentalThreadHeaderRegistration",
     "ExperimentalThreadHeaderArgs",
@@ -99,9 +95,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   "thread-events": [
     "PluginHooks.experimental_threadForkPoint",
     "ExperimentalThreadForkPoint",
-    "PluginHooks.experimental_completeText",
-    "ExperimentalTextCompletionRequest",
-    "ExperimentalTextCompletionResult",
   ],
   "thread-panel": [
     "BbNavigate.experimental_workbench",
@@ -121,15 +114,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
     "ExperimentalNewTabItem.experimental_dragItem",
     "ExperimentalTabRegistration.experimental_showInNewTab",
     "ExperimentalTabRegistration.experimental_newTabGroup",
-  ],
-  "timeline-renderers": [
-    "ForkPluginAppSlots.experimental_timelineFilter",
-    "ExperimentalTimelineFilterRegistration",
-    "ExperimentalTimelineFilter",
-    "ExperimentalTimelineFold",
-    "ExperimentalTimelineZoom",
-    "ExperimentalTimelineZoomViewProps",
-    "ExperimentalTimelineFilterHost",
   ],
   "app-overlay": [
     "ForkPluginAppSlots.experimental_appBackdrop",
