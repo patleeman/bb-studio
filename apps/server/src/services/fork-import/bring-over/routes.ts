@@ -19,7 +19,7 @@ import { restoreBroughtOverWorkspaces } from "./workspace-restore.js";
 import {
   UI_TOKEN_HEADER,
   uiTokenConfigured,
-  uiTokenMatches,
+  isAppWindowRequest,
 } from "./ui-token.js";
 import {
   checkStudioJob,
@@ -88,7 +88,7 @@ export function registerBringOverRoutes(
     const allowed =
       callerThread === null &&
       !cli &&
-      uiTokenMatches(context.req.header(UI_TOKEN_HEADER));
+      isAppWindowRequest(context.req.header(UI_TOKEN_HEADER));
     const entry = {
       route,
       callerThread,
@@ -113,7 +113,7 @@ export function registerBringOverRoutes(
   app.get("/fork/bring-over/gate", (context) =>
     context.json({
       fromApp: uiTokenConfigured(),
-      matches: uiTokenMatches(context.req.header(UI_TOKEN_HEADER)),
+      matches: isAppWindowRequest(context.req.header(UI_TOKEN_HEADER)),
     }),
   );
 
