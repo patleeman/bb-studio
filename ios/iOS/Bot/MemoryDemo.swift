@@ -9,7 +9,10 @@ import Foundation
 /// "Check-in") just before the page's first save lands, to test that a save
 /// never overwrites the Bot's edit: the same section comes back as a
 /// conflict, another section is kept. At the write, not on a count of reads:
-/// Home's Memory row reads Core too.
+/// Home's Bot header reads Core too (Memory's usage in its menus).
+///
+/// `-qaMemoryNearlyFull` adds an always-on skill that brings Core to 1,971
+/// of its 2,000 characters, for the Bot menu's warning.
 final class MemoryDemo: @unchecked Sendable {
     static let shared = MemoryDemo()
     static let methods: Set<String> = [
@@ -78,6 +81,12 @@ final class MemoryDemo: @unchecked Sendable {
         write("trip-planning", "Day-by-day plan with bookings and costs.", "1. One section per day.\n2. Bookings with their codes.", at: now - 9 * day, used: now - 2 * day)
         write("release-notes", "Writes notes from merged changes.", "1. Read the merged changes.\n2. Group them by area.", at: now - 40 * day, state: "stale")
         write("code-review", "The checklist used on every change.", "- Tests pass.\n- No personal data in fixtures.", at: now - 5 * day, used: now - day)
+        if arguments.contains("-qaMemoryNearlyFull") {
+            let line = "- Keep the house notes in the shared folder.\n"
+            let room = 1971 - coreChars()
+            let body = String(String(repeating: line, count: room / line.count + 1).prefix(room - 1)) + "."
+            write("house-notes", "Always on: the house's standing notes.", body, at: now - day, alwaysOn: true)
+        }
     }
 
     func respond(_ name: String, _ input: [String: Any], history: [Conversation]) -> (Int, Data) {
@@ -133,11 +142,15 @@ final class MemoryDemo: @unchecked Sendable {
 
     // MARK: Answers (under the lock)
 
+    private func coreChars() -> Int {
+        skills.values.filter(\.alwaysOn).reduce(0) { $0 + $1.body.trimmingCharacters(in: .whitespacesAndNewlines).count }
+    }
+
     private func core() -> (Int, Data) {
         let always = skills.filter { $0.value.alwaysOn }.sorted { a, b in
             a.key == Self.coreName ? b.key != Self.coreName : b.key == Self.coreName ? false : a.key < b.key
         }
-        let chars = always.reduce(0) { $0 + $1.value.body.trimmingCharacters(in: .whitespacesAndNewlines).count }
+        let chars = coreChars()
         return ok(["chars": chars, "cap": 2000, "over": chars > 2000, "skills": always.map { name, skill in
             ["name": name, "description": skill.description, "body": skill.body, "updatedAt": skill.updatedAt, "warnings": [String](), "core": name == Self.coreName] as [String: Any]
         }])

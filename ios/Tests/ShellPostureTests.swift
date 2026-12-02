@@ -80,8 +80,8 @@ final class ShellPostureTests: XCTestCase {
         XCTAssertEqual(router.path, [.conversation(id: "thr_c")])
     }
 
-    /// Home's Memory row: Core's budget and the skills Memory has, quietly.
-    func testHomesMemoryLine() {
+    /// The Bot menu's Memory item: Core's budget and the skills Memory has, quietly.
+    func testTheBotMenusMemoryLine() {
         let core = MemoryCore(skills: [], chars: 1420, cap: 2000, over: false)
         let skill = { (name: String, state: String?) in MemorySkill(name: name, description: "", updatedAt: 0, state: state) }
         let core1 = MemorySkill(name: "core", description: "", updatedAt: 0, alwaysOn: true)
@@ -90,6 +90,23 @@ final class ShellPostureTests: XCTestCase {
         XCTAssertEqual(MemoryBudget.summary(core: nil, skills: [skill("one", "stale")]), "1 skill")
         XCTAssertEqual(MemoryBudget.summary(core: core, skills: nil), "1,420 / 2,000")
         XCTAssertNil(MemoryBudget.summary(core: nil, skills: nil), "nothing loaded yet: the name alone")
+    }
+
+    /// The menu warns from 95% of Core's cap, so a full Core isn't lost behind a tap.
+    func testTheBotMenuWarnsWhenMemoryIsNearlyFull() {
+        let core = { (chars: Int) in MemoryCore(skills: [], chars: chars, cap: 2000, over: chars > 2000) }
+        XCTAssertNil(MemoryBudget.warning(nil), "nothing loaded yet")
+        XCTAssertNil(MemoryBudget.warning(core(1899)), "under 95%")
+        XCTAssertEqual(MemoryBudget.warning(core(1900)), "Nearly full")
+        XCTAssertEqual(MemoryBudget.warning(core(1971)), "Nearly full")
+        XCTAssertEqual(MemoryBudget.warning(core(2000)), "Nearly full", "at the cap")
+        XCTAssertEqual(MemoryBudget.warning(core(2001)), "Over the limit")
+        XCTAssertNil(MemoryBudget.warning(MemoryCore(skills: [], chars: 0, cap: 0, over: false)), "no cap")
+        let skills = [MemorySkill(name: "one", description: "", updatedAt: 0)]
+        XCTAssertEqual(MemoryBudget.menuLine(core: core(1420), skills: skills), "1,420 / 2,000 · 1 skill", "the usage")
+        XCTAssertEqual(MemoryBudget.menuLine(core: core(1971), skills: skills), "Nearly full · 1,971 / 2,000", "one line: no skill count")
+        XCTAssertEqual(MemoryBudget.menuLine(core: core(2050), skills: nil), "Over the limit · 2,050 / 2,000")
+        XCTAssertNil(MemoryBudget.menuLine(core: nil, skills: nil))
     }
 
     func testHomeBesideOrOverTheConversation() {
