@@ -1,3 +1,4 @@
+import { registerForkHeadless } from "./services/fork-headless/index.js";
 import {
   getOrCreateServerId,
   listThreadIdsWithProvisioningQueueWaitsForProvider,
@@ -1004,6 +1005,7 @@ export function createApp(
     }
     return next();
   });
+  registerForkHeadless(publicApi, deps);
   const pluginCatalogService = createPluginCatalogService({
     db: deps.db,
     appVersion: deps.config.appVersion,
