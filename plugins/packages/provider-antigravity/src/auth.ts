@@ -95,46 +95,84 @@ async function readMacKeychainSecret(): Promise<string | null> {
   }
 }
 
-async function readFallbackFileCredentials(): Promise<AntigravityCredentials | null> {
-  const home = os.homedir();
-  const candidates = [
+/**
+ * Files where the agy CLI keeps its own sign-in when there is no OS keychain
+ * (Linux, Windows). agy 1.5.x writes the go-keyring JSON payload to
+ * `antigravity-oauth-token`; the `oauth_creds.json` names are older layouts.
+ * The provider only reads these files and never copies the token anywhere.
+ */
+export function antigravityCredentialFiles(home: string): string[] {
+  return [
+    path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
     path.join(home, ".gemini", "antigravity-cli", "oauth_creds.json"),
     path.join(home, ".gemini", "oauth_creds.json"),
   ];
-  for (const filePath of candidates) {
+}
+
+export function parseCredentialFile(raw: string): AntigravityCredentials | null {
+  const fromKeyringFormat = parseKeyringSecret(raw);
+  if (fromKeyringFormat !== null) return fromKeyringFormat;
+
+  try {
+    const parsed = fallbackFileSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    const expired =
+      parsed.data.expiry_date !== undefined &&
+      parsed.data.expiry_date <= Date.now();
+    return {
+      accessToken: parsed.data.access_token,
+      email: parsed.data.email ?? null,
+      authMethod: null,
+      expired,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface ReadAntigravityCredentialsDeps {
+  platform?: NodeJS.Platform;
+  home?: string;
+  readKeychain?: () => Promise<string | null>;
+  readFile?: (filePath: string) => Promise<string>;
+}
+
+async function readFileCredentials(
+  home: string,
+  readFile: (filePath: string) => Promise<string>,
+): Promise<AntigravityCredentials | null> {
+  for (const filePath of antigravityCredentialFiles(home)) {
     let raw: string;
     try {
-      raw = await fs.readFile(filePath, "utf8");
+      raw = await readFile(filePath);
     } catch {
       continue;
     }
-    const fromKeyringFormat = parseKeyringSecret(raw);
-    if (fromKeyringFormat !== null) return fromKeyringFormat;
-
-    try {
-      const parsed = fallbackFileSchema.safeParse(JSON.parse(raw));
-      if (!parsed.success) continue;
-      const expired =
-        parsed.data.expiry_date !== undefined &&
-        parsed.data.expiry_date <= Date.now();
-      return {
-        accessToken: parsed.data.access_token,
-        email: parsed.data.email ?? null,
-        authMethod: null,
-        expired,
-      };
-    } catch {
-      continue;
-    }
+    const parsed = parseCredentialFile(raw);
+    if (parsed !== null) return parsed;
   }
   return null;
 }
 
-export async function readAntigravityCredentials(): Promise<AntigravityCredentials | null> {
-  const secret = await readMacKeychainSecret();
-  if (secret !== null) {
-    const parsed = parseKeyringSecret(secret);
-    if (parsed !== null) return parsed;
+/**
+ * Reads the sign-in that the agy CLI already holds. On macOS agy stores it in
+ * the login keychain; elsewhere it stores it in its own file under
+ * ~/.gemini/antigravity-cli. Both are read-only here.
+ */
+export async function readAntigravityCredentials(
+  deps: ReadAntigravityCredentialsDeps = {},
+): Promise<AntigravityCredentials | null> {
+  const platform = deps.platform ?? process.platform;
+  const home = deps.home ?? os.homedir();
+  const readFile =
+    deps.readFile ?? ((filePath: string) => fs.readFile(filePath, "utf8"));
+
+  if (platform === "darwin") {
+    const secret = await (deps.readKeychain ?? readMacKeychainSecret)();
+    if (secret !== null) {
+      const parsed = parseKeyringSecret(secret);
+      if (parsed !== null) return parsed;
+    }
   }
-  return readFallbackFileCredentials();
+  return readFileCredentials(home, readFile);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseKeyringSecret } from "./auth.js";
+import { parseKeyringSecret, readAntigravityCredentials } from "./auth.js";
 import { createAntigravityBridgeLineHandler } from "./host.js";
 import { parseLatestCliVersionFromChangelog } from "./maintenance.js";
 import { normalizeAntigravityUsage } from "./usage.js";
@@ -38,6 +38,81 @@ describe("parseKeyringSecret", () => {
   it("returns null for malformed input", () => {
     expect(parseKeyringSecret("")).toBeNull();
     expect(parseKeyringSecret("not-json")).toBeNull();
+  });
+});
+
+describe("readAntigravityCredentials", () => {
+  const agyPayload = JSON.stringify({
+    token: { access_token: "ya29.file-token", expiry: "2099-01-01T00:00:00Z" },
+    auth_method: "consumer",
+    id_token_email: "user@example.com",
+  });
+  const agyFile = "/home/u/.gemini/antigravity-cli/antigravity-oauth-token";
+
+  it("on Linux reads agy's own token file and never asks the keychain", async () => {
+    const readKeychain = vi.fn(async () => "unused");
+    const readFile = vi.fn(async (filePath: string) => {
+      if (filePath === agyFile) return agyPayload;
+      throw new Error("ENOENT");
+    });
+    const credentials = await readAntigravityCredentials({
+      platform: "linux",
+      home: "/home/u",
+      readKeychain,
+      readFile,
+    });
+    expect(readKeychain).not.toHaveBeenCalled();
+    expect(readFile).toHaveBeenCalledWith(agyFile);
+    expect(credentials).toEqual({
+      accessToken: "ya29.file-token",
+      email: "user@example.com",
+      authMethod: "consumer",
+      expired: false,
+    });
+  });
+
+  it("on Linux falls back to the older oauth_creds.json layout", async () => {
+    const credentials = await readAntigravityCredentials({
+      platform: "linux",
+      home: "/home/u",
+      readFile: async (filePath) => {
+        if (filePath === "/home/u/.gemini/oauth_creds.json") {
+          return JSON.stringify({ access_token: "ya29.old", email: "old@example.com" });
+        }
+        throw new Error("ENOENT");
+      },
+    });
+    expect(credentials?.email).toBe("old@example.com");
+  });
+
+  it("on Linux returns null when agy is not signed in", async () => {
+    const credentials = await readAntigravityCredentials({
+      platform: "linux",
+      home: "/home/u",
+      readFile: async () => {
+        throw new Error("ENOENT");
+      },
+    });
+    expect(credentials).toBeNull();
+  });
+
+  it("on macOS uses the keychain first and skips the files", async () => {
+    const readFile = vi.fn(async () => agyPayload);
+    const credentials = await readAntigravityCredentials({
+      platform: "darwin",
+      home: "/Users/u",
+      readKeychain: async () =>
+        `go-keyring-base64:${Buffer.from(
+          JSON.stringify({
+            token: { access_token: "ya29.keychain" },
+            id_token_email: "mac@example.com",
+          }),
+          "utf8",
+        ).toString("base64")}`,
+      readFile,
+    });
+    expect(credentials?.accessToken).toBe("ya29.keychain");
+    expect(readFile).not.toHaveBeenCalled();
   });
 });
 
