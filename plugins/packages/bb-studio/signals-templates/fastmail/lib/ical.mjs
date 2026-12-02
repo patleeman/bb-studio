@@ -209,6 +209,9 @@ export function parseEvents(text, { me = new Set(), fallbackTz = "UTC" } = {}) {
         myStatus: mine ? mine.status : iAmOrganizer ? "accepted" : null,
         iAmOrganizer,
         recurring: Boolean(one("RRULE") || one("RDATE")),
+        rrule: one("RRULE")?.value ?? null,
+        // Occurrences of the series that were removed (an occurrence deleted in Fastmail).
+        exdates: props.filter((p) => p.name === "EXDATE").flatMap((p) => p.value.split(",").map((v) => parseDate({ ...p, value: v }, fallbackTz)?.ms)).filter(Number.isFinite),
       });
     }
   }

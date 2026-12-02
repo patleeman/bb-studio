@@ -14,6 +14,11 @@
 //       addresses; the query is never printed.
 //   node test/live-check.mjs calendar [--dir <installed fastmail-calendar>]
 //       read-only: PROPFIND the calendar home, a sync-collection REPORT, a 2-day range REPORT.
+//   node test/live-check.mjs sync [--signals <Signals data folder>] [--mail-dir …] [--calendar-dir …]
+//       read-only: reads the open cards Signals listed in each installed source's cards.json and
+//       checks each one against Fastmail as a resync would (the mail's Inbox, Trash, $seen and
+//       replies in Sent; the event's time, status and the user's answer). Prints counts only: open
+//       cards checked, and how many would change, by change. Changes nothing, prints no event.
 //   node test/live-check.mjs invite-roundtrip --calendar <name or number> [--dir …]
 //       WRITES: creates a test event 30 days out with a made-up organizer (example.invalid,
 //       SCHEDULE-AGENT=CLIENT so the server sends no scheduling mail), accepts it through the
@@ -178,12 +183,79 @@ async function calendar({ roundtrip }) {
   }
 }
 
+async function sync() {
+  const signals = opt("--signals");
+  const mailDir = resolve(opt("--mail-dir") ?? (signals ? join(signals, "sources", "fastmail-mail") : join(here, "..", "mail")));
+  const calDir = resolve(opt("--calendar-dir") ?? (signals ? join(signals, "sources", "fastmail-calendar") : join(here, "..", "calendar")));
+  const counts = (changes) => {
+    const by = {};
+    for (const { change } of changes) by[change] = (by[change] ?? 0) + 1;
+    return Object.entries(by).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
+  };
+  const { readCards, loadSettings, readSecrets, stateFile } = await import("../lib/util.mjs");
+  let failed = false;
+
+  // Mail: the read-only token, as the source uses it.
+  process.env.SIGNALS_DIR = mailDir;
+  const { MailSync, mailCards } = await import("../lib/mail.mjs");
+  const { Jmap } = await import("../lib/jmap.mjs");
+  const mailOpen = mailCards(readCards(mailDir));
+  if (!mailOpen.length) console.log("mail: open cards checked: 0; would change: 0");
+  else {
+    const settings = loadSettings({ sessionUrl: "https://api.fastmail.com/jmap/session", credentialsFile: "~/.config/staff/fastmail-api.env", tokenKey: "FASTMAIL_API_TOKEN", myAddresses: [] }, mailDir);
+    const token = readSecrets(settings, [settings.tokenKey])[settings.tokenKey];
+    if (!token) {
+      console.log("mail: no read-only token; skipped");
+      failed = true;
+    } else {
+      try {
+        const jmap = new Jmap({ sessionUrl: settings.sessionUrl, token });
+        await jmap.connect();
+        const mail = new MailSync({ jmap, cache: stateFile("correspondents.json", mailDir), settings, log: () => {} });
+        const changes = await mail.checkCards(mailOpen, { touched: null });
+        console.log(`mail: open cards checked: ${mailOpen.length}; would change: ${changes.length} (${counts(changes)})`);
+      } catch (err) {
+        // A status or the error's kind only: a message may hold a path with the account's address.
+        console.log("mail: check failed:", err.status ? `HTTP ${err.status}` : err.name ?? "error");
+        failed = true;
+      }
+    }
+  }
+
+  // Calendar: CalDAV reads (multiget, GET) only.
+  process.env.SIGNALS_DIR = calDir;
+  const { openCalendar, watchedCalendars } = await import("../lib/account.mjs");
+  const { calendarCards, checkCalendarCards } = await import("../lib/calendar.mjs");
+  const calOpen = calendarCards(readCards(calDir));
+  if (!calOpen.length) console.log("calendar: open cards checked: 0; would change: 0");
+  else {
+    const { settings, dav, me, error } = openCalendar();
+    if (error) {
+      console.log("calendar: credentials missing; skipped");
+      failed = true;
+    } else {
+      try {
+        const prevIndex = stateFile("calendar-index.json", calDir).read({});
+        const calendars = await watchedCalendars(dav, settings);
+        const changes = await checkCalendarCards({ dav, cards: calOpen, prevIndex, ctx: { me, tz: settings.timezone, now: Date.now() }, calendars });
+        console.log(`calendar: open cards checked: ${calOpen.length}; would change: ${changes.length} (${counts(changes)})`);
+      } catch (err) {
+        // A status or the error's kind only: a message may hold a path with the account's address.
+        console.log("calendar: check failed:", err.status ? `HTTP ${err.status}` : err.name ?? "error");
+        failed = true;
+      }
+    }
+  }
+  if (failed) process.exit(1);
+}
+
 if (mode === "mail") await mail();
+else if (mode === "sync") await sync();
 else if (mode === "mail-actions") await mailActions();
 else if (mode === "contacts") await contacts();
 else if (mode === "calendar") await calendar({ roundtrip: false });
 else if (mode === "invite-roundtrip") await calendar({ roundtrip: true });
 else {
-  console.log("usage: live-check.mjs mail | mail-actions | contacts | calendar | invite-roundtrip --calendar <name> [--dir <source folder>]");
+  console.log("usage: live-check.mjs mail | mail-actions | contacts | calendar | sync [--signals <folder>] | invite-roundtrip --calendar <name> [--dir <source folder>]");
   process.exit(2);
 }
