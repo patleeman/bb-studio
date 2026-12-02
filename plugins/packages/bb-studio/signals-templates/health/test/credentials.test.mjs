@@ -131,7 +131,8 @@ test("heartbeat: envMap values from credentialsCommand reach the usage CLI", asy
   const cmd = secretCommand(root);
   const cli = fakeCommand(root, "usage", `if (process.env.API_KEY !== "go ${SECRET}") { console.error("401"); process.exit(1); }
 console.log("5-hour: 80% left\\nWeekly: 60% left");`);
-  const dir = install("heartbeat", "hb", { usage: { label: "Go", command: [cli], credentialsCommand: [cmd], envMap: { API_KEY: "GO_KEY" } } });
+  // failedRuns off: the template's default db is under HOME, which a clean env lacks.
+  const dir = install("heartbeat", "hb", { usage: { label: "Go", command: [cli], credentialsCommand: [cmd], envMap: { API_KEY: "GO_KEY" } }, failedRuns: null });
   const r = await poll(dir);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.events, []);
