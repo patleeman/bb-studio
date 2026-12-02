@@ -8,34 +8,15 @@
 // source's actions/ folder; a link out of it is refused (config.ts,
 // scriptPath). What the user typed goes on stdin as JSON, never in arguments
 // or the environment.
-import type { FeedItem } from "../feed/contract";
+import { FEED_SCRIPT_NAME, type FeedScriptCall, type FeedScriptResult, type FeedScriptRunner } from "../feed/contract";
+
+export type { FeedScriptCall, FeedScriptResult, FeedScriptRunner };
 
 /** The feed publisher id Signals uses: Studio's own, not an installed plugin's. */
 export const SIGNALS_PUBLISHER_ID = "studio-signals";
 
-/** A script action's file name: plain, no paths (the feed's contract checks it too). */
-export const SCRIPT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
-// The feed's script hook. Its contract (src/feed/contract.ts) names these FeedScriptCall,
-// FeedScriptResult and FeedScriptRunner; the feed calls the runner a publisher set
-// (FeedService.setScriptRunner) for a script action on one of its cards, with Working… meanwhile.
-export interface FeedScriptCall {
-  /** The card, as the feed has it; its publisher and key pick the source. */
-  item: FeedItem;
-  actionId: string;
-  /** The script's file name in the source's actions/ folder. */
-  script: string;
-  /** The user's edits of the card's fields. */
-  edits: Record<string, unknown>;
-  /** What the action asked for before it ran: { reason } or { forward: { to, note } }. */
-  input: Record<string, unknown> | null;
-}
-
-/** The script's answer: close (ok) or fail, with a note for the card and an outcome name. */
-export interface FeedScriptResult { ok: boolean; note: string | null; outcome: string | null }
-
-/** Runs a script action; never throws (a refusal is ok: false with the reason). */
-export type FeedScriptRunner = (call: FeedScriptCall) => Promise<FeedScriptResult>;
+/** A script action's file name: plain, no paths (the feed's contract checks it first). */
+export const SCRIPT_NAME = FEED_SCRIPT_NAME;
 
 /** The key a script gets for its own idempotency: stable per card and action. */
 export const idempotencyKey = (call: Pick<FeedScriptCall, "item" | "actionId">) => `${call.item.key}:${call.actionId}`;

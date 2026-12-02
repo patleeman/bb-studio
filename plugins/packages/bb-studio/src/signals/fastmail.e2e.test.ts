@@ -34,6 +34,45 @@ const editJson = (path: string, change: (value: Record<string, unknown>) => void
 };
 const batchOf = (text: string) => JSON.parse(/```json signals-events\n([\s\S]*?)\n```/.exec(text)![1]!) as { id: string; kind: string; source: string }[];
 
+/** Signals and the feed as Studio wires them (src/server/signals-wiring.ts), with Comms and Home staged as runners. */
+async function wire(root: string) {
+  const db = migratedSqlDb();
+  const engine = new TriggerEngine(db);
+  const feedStore = new FeedStore(db);
+  const sent: { threadId: string; text: string }[] = [];
+  const asked: unknown[] = [];
+  let signals: SignalsService | null = null;
+  const feed = new FeedService({
+    store: feedStore, triggers: engine,
+    botForThread: () => null, defaultBot: () => "bot_main", botExists: (id) => id === "bot_main",
+    threadTitle: () => "t", pluginTitle: (id) => (id === PLUGIN ? "Signals" : id),
+    sendToThread: async () => {},
+    callPlugin: async (_pluginId, _method, input) => { void signals!.callback(input, "bot_main"); },
+    changed: () => {},
+  });
+  const runners = { byId: (id: string) => (id === "run_comms" || id === "run_home" ? { id, name: id, botId: "bot_main", threadId: `thr_${id}` } : null), liveThread: async (id: string) => `thr_${id}` };
+  signals = new SignalsService({
+    db, root,
+    feed: {
+      publish: async (spec, botId, capGroup) => {
+        const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
+        return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
+      },
+      resolve: (key, ok, note, botId, keepOpen) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false); },
+    },
+    wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
+    // Jev, staged: a confident "FYI only".
+    ask: async (input) => { asked.push(input); return { ok: true, answers: { route: { type: "choice", choice: "digest", confidence: 0.9 } } }; },
+    defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
+    timing: { batchMs: 30, wakeBatchMs: 300, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200, pollMs: 300 },
+  });
+  const service = signals;
+  feed.setScriptRunner(PLUGIN, (call) => service.runScriptAction(call));
+  services.push(service);
+  await service.start();
+  return { signals: service, feed, feedStore, sent, asked };
+}
+
 describe("Fastmail templates through Signals", () => {
   it("mail wakes Comms, a stranger goes through Jev, the 'starts soon' card's primary is its call link, the invite card's Accept acts, and stopping ends the push script", async () => {
     const fake = mock = await createMock();
@@ -52,38 +91,7 @@ describe("Fastmail templates through Signals", () => {
     // Before Signals starts: the user wrote to a friend (the correspondents cache learns it).
     fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
 
-    const db = migratedSqlDb();
-    const engine = new TriggerEngine(db);
-    const feedStore = new FeedStore(db);
-    const sent: { threadId: string; text: string }[] = [];
-    const asked: unknown[] = [];
-    let signals: SignalsService | null = null;
-    const feed = new FeedService({
-      store: feedStore, triggers: engine,
-      botForThread: () => null, defaultBot: () => "bot_main", botExists: (id) => id === "bot_main",
-      threadTitle: () => "t", pluginTitle: (id) => (id === PLUGIN ? "Signals" : id),
-      sendToThread: async () => {},
-      callPlugin: async (_pluginId, _method, input) => { void signals!.callback(input, "bot_main"); },
-      changed: () => {},
-    });
-    const runners = { byId: (id: string) => (id === "run_comms" || id === "run_home" ? { id, name: id, botId: "bot_main", threadId: `thr_${id}` } : null), liveThread: async (id: string) => `thr_${id}` };
-    signals = new SignalsService({
-      db, root,
-      feed: {
-        publish: async (spec, botId, capGroup) => {
-          const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
-          return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
-        },
-        resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
-      },
-      wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
-      // Jev, staged: a confident "FYI only".
-      ask: async (input) => { asked.push(input); return { ok: true, answers: { route: { type: "choice", choice: "digest", confidence: 0.9 } } }; },
-      defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
-      timing: { batchMs: 30, wakeBatchMs: 300, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200, pollMs: 300 },
-    });
-    services.push(signals);
-    await signals.start();
+    const { signals, feed, feedStore, sent, asked } = await wire(root);
 
     // Both sources come up: the push connection is open, the calendar has its first positions.
     await until(() => fake.clientCount() > 0 && existsSync(join(mailDir, "state", "correspondents.json")), 10_000, "mail connected");
@@ -137,5 +145,66 @@ describe("Fastmail templates through Signals", () => {
     await signals.dispose();
     services.length = 0;
     await until(() => fake.clientCount() === 0, 5000, "push script gone");
+  }, 60_000);
+
+  it("email cards act on the mail: Draft reply asks Comms, Send reply sends once, Archive and Forward run the source's script", async () => {
+    const fake = mock = await createMock();
+    const root = scratchRoot();
+    execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
+    const mailDir = join(root, "sources", "fastmail-mail");
+    writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
+    writeFileSync(join(root, "actions.env"), `FASTMAIL_ACTIONS_TOKEN=${fake.writeToken}\n`, { mode: 0o600 });
+    // mailCards stays as the template ships it (on).
+    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), actionsCredentialsFile: join(root, "actions.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1 }));
+    editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
+    editJson(join(root, "sources", "fastmail-calendar", "source.json"), (s) => { s.enabled = false; });
+    fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
+
+    const { signals, feed, feedStore, sent } = await wire(root);
+    await until(() => fake.clientCount() > 0 && existsSync(join(mailDir, "state", "correspondents.json")), 10_000, "mail connected");
+    const open = () => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.kind === "email");
+    const cardFor = async (emailId: string) => {
+      await until(() => open().some((i) => (i.payload as { mail?: { emailId?: string } }).mail?.emailId === emailId), 10_000, `card for ${emailId}`);
+      return open().find((i) => (i.payload as { mail?: { emailId?: string } }).mail?.emailId === emailId)!;
+    };
+
+    // A friend's mail is a card, not a wake: Draft reply first (no draft yet), Archive is the finish.
+    fake.addEmail({ id: "E1", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Dinner?", preview: "Are you free Friday", body: "Are you free Friday?" });
+    const card = await cardFor("E1");
+    expect(card.actions.map((a) => [a.id, a.type])).toEqual([["draft", "agent"], ["archive", "script"], ["forward", "script"], ["snooze", "snooze"], ["read", "script"], ["wont_do", "close"]]);
+    expect(card.finish).toBe("archive");
+    expect(sent.filter((m) => m.threadId === "thr_run_comms")).toEqual([]);
+
+    // Draft reply wakes Comms with the card; its draft comes back on the card, which stays open.
+    await feed.act(card.id, "draft");
+    await until(() => sent.some((m) => m.threadId === "thr_run_comms"), 8000, "Comms asked for a draft");
+    expect(sent.find((m) => m.threadId === "thr_run_comms")!.text).toContain(`signals_card_draft with key "${card.key}"`);
+    expect(await signals.attachDraft(card.key, { body: "Friday works." }, async (owner) => owner === "run_comms")).toMatchObject({ ok: true });
+    const drafted = feedStore.get(card.id)!;
+    expect(drafted).toMatchObject({ closedAs: null, working: null, payload: { draft: { body: "Friday works." } } });
+    expect(drafted.actions[0]).toMatchObject({ id: "send", type: "script", script: "mail" });
+
+    // Send reply runs actions/mail with the user's edit: one reply goes out and the card closes as sent.
+    await feed.act(card.id, "send", { "draft.body": "Friday works, 7pm?" });
+    await until(() => feedStore.get(card.id)?.closedAs != null, 15_000, "sent");
+    expect(feedStore.get(card.id)).toMatchObject({ closedAs: "sent" });
+    expect(fake.sent).toHaveLength(1);
+    expect(fake.sent[0]).toMatchObject({ emailId: expect.any(String), to: ["friend@example.test"], subject: "Re: Dinner?" });
+    expect(fake.sent[0]!.body).toContain("Friday works, 7pm?");
+
+    // Archive and Forward on the next card: the script acts on Fastmail and the card closes with its outcome.
+    fake.addEmail({ id: "E2", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Photos", body: "From the trip" });
+    const photos = await cardFor("E2");
+    await feed.act(photos.id, "forward", {}, { forward: { to: [{ address: "kim@example.test" }], note: "FYI" } });
+    await until(() => feedStore.get(photos.id)?.closedAs != null, 15_000, "forwarded");
+    expect(feedStore.get(photos.id)).toMatchObject({ closedAs: "forwarded" });
+    expect(fake.sent.at(-1)).toMatchObject({ to: ["kim@example.test"], subject: "Fwd: Photos" });
+
+    fake.addEmail({ id: "E3", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Old thread" });
+    const old = await cardFor("E3");
+    await feed.act(old.id, "archive");
+    await until(() => feedStore.get(old.id)?.closedAs != null, 15_000, "archived");
+    expect(feedStore.get(old.id)).toMatchObject({ closedAs: "archived" });
+    expect(fake.email("E3")).toMatchObject({ mailboxIds: { "mb-archive": true } });
   }, 60_000);
 });

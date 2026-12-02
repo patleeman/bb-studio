@@ -71,7 +71,7 @@ export function setupSignals(deps: {
         const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
       },
-      resolve: (key, ok, note, botId) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined); },
+      resolve: (key, ok, note, botId, keepOpen) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },
     wake: ownerWaker({
       runners: deps.runners, threadGone,
@@ -94,6 +94,9 @@ export function setupSignals(deps: {
       });
     },
   });
+
+  // A script action on a Signals card runs the publishing source's actions/<script> (src/signals/script-actions.ts).
+  deps.feed.setScriptRunner(SIGNALS_PLUGIN_ID, (call) => service.runScriptAction(call));
 
   // Draft reply on a Signals card wakes the source's owner (SignalsService.askForDraft); it hands the draft back here.
   bb.agents.registerTool({
@@ -125,6 +128,7 @@ export function setupSignals(deps: {
   bb.onDispose(async () => {
     if (timer) clearTimeout(timer);
     unregister();
+    deps.feed.setScriptRunner(SIGNALS_PLUGIN_ID, null);
     await service.dispose();
   });
   return { signals: service };

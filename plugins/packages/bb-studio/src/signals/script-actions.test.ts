@@ -22,12 +22,12 @@ process.stdout.write(JSON.stringify({ cursor: String(lines.length) }) + "\\n");`
 const RULES = `${READ_STDIN}
 const { events } = await readInput();
 process.stdout.write(JSON.stringify({ results: events.map((e) => ({ id: e.id, result: "card", card: { kind: "text", title: e.summary, summary: e.summary, payload: { markdown: e.summary }, primary: { id: "go", label: "Go" } } })) }));`;
-// Echoes what it got, and answers as the call's input asks.
+// Echoes what it got, and answers as the call's edits.test asks.
 const ECHO = `${READ_STDIN}
 import { writeFileSync } from "node:fs";
 const input = await readInput();
 writeFileSync("got.json", JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), input }));
-const want = input.input ?? {};
+const want = input.edits?.test ?? {};
 if (want.sleep) await new Promise((done) => setTimeout(done, want.sleep));
 if (want.exit) { process.stderr.write("it broke\\n"); process.exit(want.exit); }
 process.stdout.write(JSON.stringify(want.answer ?? { ok: true, note: "Done it", outcome: "archived" }) + "\\nignored second line\\n");`;
@@ -82,22 +82,22 @@ describe("running a script action", () => {
 
   it("maps the answer: ok false, a non-zero exit, a bad outcome name, no output", async () => {
     const { call } = await stage();
-    expect(await call({ input: { answer: { ok: false, note: "Fastmail said no" } } })).toEqual({ ok: false, note: "Fastmail said no", outcome: null });
-    expect(await call({ input: { exit: 3 } })).toEqual({ ok: false, note: "it broke", outcome: null });
-    expect(await call({ input: { answer: { ok: true, note: "Fine", outcome: "Not An Outcome!" } } })).toEqual({ ok: true, note: "Fine", outcome: null });
-    expect(await call({ input: { answer: "just text" } })).toEqual({ ok: true, note: null, outcome: null });
+    expect(await call({ edits: { test: { answer: { ok: false, note: "Fastmail said no" } } } })).toEqual({ ok: false, note: "Fastmail said no", outcome: null });
+    expect(await call({ edits: { test: { exit: 3 } } })).toEqual({ ok: false, note: "it broke", outcome: null });
+    expect(await call({ edits: { test: { answer: { ok: true, note: "Fine", outcome: "Not An Outcome!" } } } })).toEqual({ ok: true, note: "Fine", outcome: null });
+    expect(await call({ edits: { test: { answer: "just text" } } })).toEqual({ ok: true, note: null, outcome: null });
   });
 
   it("stops a script at the limit and says so", async () => {
     const { call } = await stage(400);
     const started = Date.now();
-    expect(await call({ input: { sleep: 5_000 } })).toEqual({ ok: false, note: "The action timed out.", outcome: null });
+    expect(await call({ edits: { test: { sleep: 5_000 } } })).toEqual({ ok: false, note: "The action timed out.", outcome: null });
     expect(Date.now() - started).toBeLessThan(4_000);
   });
 
   it("runs one action per card at a time", async () => {
     const { call } = await stage();
-    const first = call({ input: { sleep: 500 } });
+    const first = call({ edits: { test: { sleep: 500 } } });
     expect(await call()).toEqual({ ok: false, note: "An action is already running on this card.", outcome: null });
     expect((await first).ok).toBe(true);
     expect((await call()).ok).toBe(true);
