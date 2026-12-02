@@ -8,6 +8,10 @@ enum NotificationActions {
     static let reply = "BB_REPLY_TEXT"
     /// `BB_CHOICE_<index>`: an option button added by the notification extension.
     static let choicePrefix = "BB_CHOICE_"
+    /// A Needs-you item's finish (its `handled` action) and Snooze 1 hour.
+    static let handled = "BB_FEED_HANDLED"
+    static let snooze = "BB_FEED_SNOOZE"
+    static let snoozeFor: TimeInterval = 60 * 60
 
     static func register() {
         let fixed = categories()
@@ -42,6 +46,12 @@ enum NotificationActions {
             identifier: reply, title: "Reply", options: [.authenticationRequired],
             icon: UNNotificationActionIcon(systemImageName: "arrowshape.turn.up.left"), textInputButtonTitle: "Send",
             textInputPlaceholder: "Reply")
+        let handled = UNNotificationAction(
+            identifier: handled, title: "Handled", options: [.authenticationRequired],
+            icon: UNNotificationActionIcon(systemImageName: "checkmark.circle"))
+        let snooze = UNNotificationAction(
+            identifier: snooze, title: "Snooze 1 hour", options: [.authenticationRequired],
+            icon: UNNotificationActionIcon(systemImageName: "moon"))
         let fixed: Set = [
             UNNotificationCategory(identifier: "BB_APPROVAL", actions: [approve, deny], intentIdentifiers: []),
             UNNotificationCategory(identifier: "BB_PLAN", actions: [approvePlan, keepPlanning], intentIdentifiers: []),
@@ -50,6 +60,8 @@ enum NotificationActions {
             UNNotificationCategory(identifier: "BB_REPLY", actions: [replyAction], intentIdentifiers: []),
             // The extension swaps in a per-options category; this is the fallback if it doesn't run.
             UNNotificationCategory(identifier: "BB_CHOICE", actions: [answer], intentIdentifiers: []),
+            // A feed item that needs you (`feedItemId`): close it as handled, or snooze it.
+            UNNotificationCategory(identifier: "BB_NEEDS_YOU", actions: [handled, snooze], intentIdentifiers: []),
         ]
         return fixed
     }
@@ -76,6 +88,7 @@ enum NotificationActions {
     /// Runs a lock-screen action. Returns false when the app should open the thread instead.
     static func handle(_ response: UNNotificationResponse) async -> Bool {
         let info = response.notification.request.content.userInfo
+        if [handled, snooze].contains(response.actionIdentifier) { return await handleFeed(response.actionIdentifier, info) }
         guard let threadId = info["threadId"] as? String else { return false }
         let interactionId = info["interactionId"] as? String
         guard [approve, deny, reply].contains(response.actionIdentifier) || response.actionIdentifier.hasPrefix(choicePrefix) else { return false }
@@ -126,6 +139,24 @@ enum NotificationActions {
         return true
     }
 
+    /// Handled or Snooze 1 hour on a Needs-you item; false (open it) without its id.
+    static func handleFeed(_ action: String, _ info: [AnyHashable: Any], now: Date = Date(), client: BBClient = BBClient()) async -> Bool {
+        guard let itemId = info["feedItemId"] as? String else { return false }
+        let serverId = info["serverId"] as? String
+        do {
+            try await client.validateNotificationOrigin(serverId)
+            if action == snooze {
+                _ = try await client.feedSnooze(itemId, until: now.addingTimeInterval(snoozeFor))
+            } else {
+                _ = try await client.feedAct(itemId, action: "handled", edits: [:])
+            }
+        } catch {
+            await confirm(info["threadId"] as? String ?? "", "Didn't go through: \(BBClient.describe(error)) Tap to open it.", serverId: serverId,
+                          feedItemId: itemId)
+        }
+        return true
+    }
+
     static func resolveApproval(_ info: [AnyHashable: Any], threadId: String, interactionId: String, approve: Bool,
                                 plan: Bool, client: BBClient) async throws {
         if !plan, let worker = try await workerThread(info, threadId: threadId, client: client) {
@@ -168,12 +199,13 @@ enum NotificationActions {
     }
 
     /// A quiet follow-up notification when an action fails.
-    static func confirm(_ threadId: String, _ body: String, serverId: String?) async {
+    static func confirm(_ threadId: String, _ body: String, serverId: String?, feedItemId: String? = nil) async {
         let content = UNMutableNotificationContent()
         content.title = "BB"
         content.body = body
         content.userInfo = ["threadId": threadId]
         if let serverId { content.userInfo["serverId"] = serverId }
+        if let feedItemId { content.userInfo["feedItemId"] = feedItemId }
         content.threadIdentifier = threadId
         try? await UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

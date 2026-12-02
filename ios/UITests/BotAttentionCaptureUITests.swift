@@ -47,6 +47,16 @@ final class BotAttentionCaptureUITests: ServerIsolatedUITestCase {
         shot("widget-work")
     }
 
+    /// Now & next small, medium, large and Lock Screen (`-qaStateDemo widgets-nownext`).
+    func testNowNextWidgetsPhone() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone only") }
+        launch(["-qaStateDemo", "widgets-nownext"] + widgetState)
+        XCTAssertTrue(app.descendants(matching: .any)["widget-nownext-systemLarge"].waitForExistence(timeout: 20))
+        if widgetState.isEmpty { XCTAssertTrue(text(containing: "Design sync").exists) }
+        sleep(1)
+        shot("widget-nownext")
+    }
+
     /// All three widgets extra large, on the iPad.
     func testWidgetsExtraLargePad() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }

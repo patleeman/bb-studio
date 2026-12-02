@@ -209,8 +209,8 @@ final class AppModel: ObservableObject {
     /// go through the shared link router; the rest: `reply/<id>`, `capture`,
     /// `dictate`, `record`, `write`, `handsfree`, `new`, `studio` (or `talk`),
     /// `usage`, `archived`, `drawing[s][/<id>]`, `pages`, `recordings`,
-    /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `loops`
-    /// and `settings`. Anything else opens the conversation list.
+    /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `loops`,
+    /// `settings` and `feed[/<item id>]` (Home, or the item opened). Anything else opens the conversation list.
     func handle(_ url: URL) {
         guard AppLink.handles(url), AppLink.acceptsOrigin(url, serverURL: serverURL) else { return }
         let id = url.pathComponents.dropFirst().first
@@ -242,6 +242,7 @@ final class AppModel: ObservableObject {
         case "artifact", "artifacts": .studio(kind: "artifact", id.map { .artifact(id: $0) })
         case "design", "designs": .studio(kind: "design", id.map { .design(id: $0) })
         case "bot": .bot(id)
+        case "feed": id.map { .route(.feedItem(id: $0)) } ?? .bot(nil)
         case "mini", "minis": .studio(kind: "mini", id.map { .mini(id: $0) })
         case "dictate": .sheet(.dictation(threadId: id, autoStart: true))
         case "record": .sheet(.recording)

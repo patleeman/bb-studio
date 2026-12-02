@@ -9,8 +9,11 @@ import os
 /// an action leaves its item Working… (`-qaFeedDemoResolve` resolves it a
 /// second later; the store hears no realtime offline, so it shows on the
 /// next load). It refuses a decision's primary sent with no choice. `-qaFeedDemoGone <id>`: that item's publisher is gone, so an
-/// action fails with "Publisher is gone." Other requests go to whatever
-/// answered before.
+/// action fails with "Publisher is gone." Home (`feed.home`) places the
+/// items as the server does, roughly: today's timed ones in Now & next, later
+/// ones after, the rest in the Inbox, with three Handled rows; Ask answers
+/// in two beats and, on an item with a draft, adds a line to it. Other
+/// requests go to whatever answered before.
 enum FeedDemo {
     static var variant: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -32,7 +35,7 @@ enum FeedDemo {
 
     @MainActor static func install() {
         guard let variant else { return }
-        let state = State(items: variant == "empty" ? [] : Fixtures.items(), snoozed: Fixtures.snoozed())
+        let state = State(items: variant == "empty" ? [] : Fixtures.today() + Fixtures.items(), snoozed: Fixtures.snoozed())
         let previous = BBClient.demoTransport
         BBClient.demoTransport = { method, path, body in
             let prefix = "/api/v1/plugins/studio/rpc/"
@@ -48,6 +51,10 @@ enum FeedDemo {
         private let lock = NSLock()
         private var items: [String: JSONValue] = [:]
         private var order: [String] = []
+        private var handled: [JSONValue] = Fixtures.handled()
+        private var cleared: Set<String> = []
+        /// Asks by id: the item and when it went.
+        private var asks: [String: (itemId: String, at: Date)] = [:]
 
         init(items: [JSONValue], snoozed: [JSONValue]) {
             for item in items + snoozed {
@@ -63,6 +70,30 @@ enum FeedDemo {
             return lock.withLock {
                 switch method {
                 case Studio.Method.feed_overview: return ok(overview())
+                case Studio.Method.feed_home: return ok(home())
+                case Studio.Method.feed_read:
+                    update(id) { $0 = Self.set($0, "unread", false) }
+                    return ok(["item": items[id] ?? .null])
+                case Studio.Method.feed_handled_undo:
+                    handled = handled.map { $0["id"]?.stringValue == id ? Self.set($0, "undone", true) : $0 }
+                    return ok(["ok": true])
+                case Studio.Method.feed_handled_clear:
+                    let ids = handled.compactMap { $0["id"]?.stringValue }.filter { !cleared.contains($0) }
+                    cleared.formUnion(ids)
+                    return ok(["ids": .array(ids.map(JSONValue.string))])
+                case Studio.Method.feed_handled_restore:
+                    let ids = Set((input["ids"]?.arrayValue ?? []).compactMap(\.stringValue))
+                    cleared.subtract(ids)
+                    return ok(["restored": .number(Double(ids.count))])
+                case Studio.Method.feed_ask_threads: return ok(askThreads(id))
+                case Studio.Method.feed_ask:
+                    let askId = "ask_\(asks.count + 1)"
+                    asks[askId] = (id, Date())
+                    let thread = input["threadId"]?.stringValue
+                    let title = thread == "thr_demo_main" ? "Main" : thread == "new" ? "Pricing question" : publisher(id)
+                    return ok(["threadId": .string(thread == "new" ? "thr_demo_new" : thread ?? "thr_demo_owner"), "title": .string(title),
+                               "askId": .string(askId)])
+                case Studio.Method.feed_ask_reply: return ok(askReply(input["askId"]?.stringValue ?? ""))
                 case Studio.Method.feed_item_get: return ok(["item": items[id] ?? .null])
                 case Studio.Method.feed_act:
                     if let refusal = refusal(id, input) { return refused(refusal) }
@@ -128,6 +159,107 @@ enum FeedDemo {
             return ["botId": .string(FeedDemo.botId), "items": .array(open), "held": [], "snoozed": .array(snoozed),
                     "doneToday": .number(Double(done + 7))]
         }
+
+        /// Home as the server places it (src/feed/home.ts), simplified: when an item happens
+        /// (an event's start, a task's due, a snooze's end) puts it in Now & next or after it.
+        private func home() -> JSONValue {
+            let calendar = Calendar.current
+            let start = calendar.startOfDay(for: Date())
+            let ms = { (date: Date) in (date.timeIntervalSince1970 * 1000).rounded() }
+            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+            let tomorrowEnd = calendar.date(byAdding: .day, value: 2, to: start) ?? start
+            var next: [(Double, JSONValue)] = [], later: [(Double, JSONValue)] = [], inbox: [JSONValue] = []
+            for item in order.compactMap({ items[$0] }) {
+                let state = item["state"]?.stringValue
+                guard state == "new" || state == "snoozed" else { continue }
+                let kind = item["kind"]?.stringValue ?? ""
+                let snoozed = state == "snoozed"
+                let at = snoozed ? item["snoozeUntil"]?.numberValue : Self.when(item, kind: kind)
+                let needsYou = kind == "decision" || kind == "invite" || item["priority"]?.stringValue == "high"
+                var row: [String: JSONValue] = ["item": item, "overdue": false, "snoozed": .bool(snoozed), "toAnswer": .bool(kind == "invite"),
+                                                "needsYou": .bool(needsYou && !snoozed), "filters": .array(Self.filters(kind).map(JSONValue.string))]
+                guard let at else { inbox.append(.object(row)); continue }
+                row["at"] = .number(at)
+                if let finish = item["payload"]?["end"]?.numberValue { row["end"] = .number(finish) }
+                if at < ms(end) {
+                    row["overdue"] = .bool(kind == "task" && at < State.now)
+                    next.append((at, .object(row)))
+                } else {
+                    later.append((at, .object(row)))
+                }
+            }
+            let isOverdue = { (row: JSONValue) in row["overdue"] == .bool(true) }
+            let sortedNext = next.sorted { isOverdue($0.1) != isOverdue($1.1) ? isOverdue($0.1) : $0.0 < $1.0 }.map(\.1)
+            let sortedInbox = inbox.enumerated().sorted { lhs, rhs in
+                let a = lhs.element["needsYou"] == .bool(true), b = rhs.element["needsYou"] == .bool(true)
+                return a != b ? a : lhs.offset < rhs.offset
+            }.map(\.element)
+            let rows = sortedNext + sortedInbox
+            let count = { (filter: String) in rows.filter { ($0["filters"]?.arrayValue ?? []).contains(.string(filter)) }.count }
+            let needsYou = rows.filter { $0["needsYou"] == .bool(true) }.count
+            let tomorrow = later.filter { $0.0 < ms(tomorrowEnd) }.count
+            return [
+                "botId": .string(FeedDemo.botId), "now": .number(State.now),
+                "day": ["start": .number(ms(start)), "end": .number(ms(end)), "tomorrowEnd": .number(ms(tomorrowEnd)),
+                        "timeZone": .string(TimeZone.current.identifier)],
+                "next": .array(sortedNext), "later": .array(later.sorted { $0.0 < $1.0 }.map(\.1)), "tomorrow": .number(Double(tomorrow)),
+                "inbox": .array(sortedInbox), "held": [],
+                "handled": .array(handled.filter { !cleared.contains($0["id"]?.stringValue ?? "") }),
+                "filters": [
+                    ["id": "email", "name": "Email", "icon": "Mail", "count": .number(Double(count("email")))],
+                    ["id": "calendar", "name": "Calendar", "icon": "Calendar", "count": .number(Double(count("calendar")))],
+                ],
+                "needsYou": .number(Double(needsYou)),
+            ]
+        }
+
+        private static func when(_ item: JSONValue, kind: String) -> Double? {
+            switch kind {
+            case "event", "invite": item["payload"]?["start"]?.numberValue
+            case "task": item["payload"]?["due"]?.numberValue
+            default: nil
+            }
+        }
+
+        private static func filters(_ kind: String) -> [String] {
+            switch kind {
+            case "email": ["email"]
+            case "event", "invite": ["calendar"]
+            default: []
+            }
+        }
+
+        private func publisher(_ id: String) -> String { items[id]?["publisher"]?["title"]?.stringValue ?? "Main" }
+
+        private func askThreads(_ id: String) -> JSONValue {
+            let owner = publisher(id)
+            return [
+                "target": ["threadId": "thr_demo_owner", "title": .string(owner), "via": "owner"],
+                "threads": [
+                    ["threadId": "thr_demo_owner", "title": .string(owner), "role": "owner"],
+                    ["threadId": "thr_demo_main", "title": "Main", "role": "main"],
+                ],
+            ]
+        }
+
+        /// Half the answer after a second, all of it after two; then, on an item with a draft, the draft gains a line.
+        private func askReply(_ askId: String) -> JSONValue {
+            guard let ask = asks[askId] else { return ["text": "", "done": true] }
+            let elapsed = Date().timeIntervalSince(ask.at)
+            let full = "Yes, up to 15% off year two. I added a line to the draft."
+            if elapsed < 1 { return ["text": "", "done": false] }
+            if elapsed < 2 { return ["text": .string(String(full.prefix(28))), "done": false] }
+            if let body = items[ask.itemId]?["payload"]?["draft"]?["body"]?.stringValue, !body.hasSuffix(Self.addedLine) {
+                update(ask.itemId) { item in
+                    guard case .object(var payload)? = item["payload"] else { return }
+                    payload["draft"] = ["body": .string(body + Self.addedLine)]
+                    item = Self.set(item, "payload", .object(payload))
+                }
+            }
+            return ["text": .string(full), "done": true]
+        }
+
+        static let addedLine = " If you renew for two years, we can take 15% off year two."
 
         private func update(_ id: String, _ change: (inout JSONValue) -> Void) {
             guard var item = items[id] else { return }
@@ -209,6 +341,7 @@ extension FeedDemo {
                 "link": link.map { ["label": .string($0.0), "href": .string($0.1)] } ?? .null,
                 "priority": .string(priority), "state": .string(state), "snoozeUntil": snoozeUntil, "expiresAt": .null,
                 "createdAt": at(-age), "updatedAt": at(-age), "feedback": .null, "edits": [:], "working": .null, "outcome": .null,
+                "unread": .bool(kind == "email" || kind == "waiting"),
             ]
             // A server with actions sends the resolved list; without them the phone reads primary / secondary / doneLabel.
             if let actions {
@@ -351,6 +484,31 @@ extension FeedDemo {
                 item("fd_broken", kind: "email", publisher: "Inbox sweep", reason: nil,
                      title: "A message that didn't parse", summary: "Its payload is missing the sender",
                      payload: ["subject": "No sender"], primary: ("open", "Open"), priority: "low", age: 14 * hour),
+            ]
+        }
+
+        /// Today's timed items: an overdue task and a meeting in 12 minutes.
+        static func today() -> [JSONValue] {
+            [
+                item("fd_overdue", kind: "task", publisher: "Household", reason: "From last week's mail",
+                     title: "Forward the tax voucher", summary: "Due yesterday",
+                     payload: ["text": "Forward the tax voucher to the accountant", "due": at(-20 * hour)],
+                     primary: ("open", "Open voucher"), doneLabel: "Complete", age: 30 * hour),
+                item("fd_meeting", kind: "event", publisher: "Calendar", reason: "Notes from last week's sync",
+                     title: "Design sync", summary: "In 12 minutes",
+                     payload: ["title": "Design sync", "start": at(12 * minute), "end": at(42 * minute), "location": "Zoom",
+                               "attendees": [["name": "Mara Okafor"], ["name": "Rui Tanaka"], ["name": "Ana Silva"]]],
+                     primary: ("join", "Join call"), age: 26 * hour),
+            ]
+        }
+
+        /// What publishers did on their own today.
+        static func handled() -> [JSONValue] {
+            [
+                ["id": "fd_digest:e1", "text": "Archived 14 newsletters and promos", "who": "Chief of Staff", "at": at(-3 * hour), "undo": true],
+                ["id": "fd_digest:e2", "text": "Filed 3 receipts to Library", "who": "Chief of Staff", "at": at(-2 * hour), "undo": true,
+                 "link": ["label": "Open", "href": "bb://page/pg_duo_launch"]],
+                ["id": "fd_digest:e3", "text": "Accepted Friday's team lunch, per your rule", "who": "Calendar", "at": at(-1 * hour), "undo": false],
             ]
         }
 

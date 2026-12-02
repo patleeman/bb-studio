@@ -23,7 +23,7 @@ struct HomeView: View {
         List {
             Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
                 .listRowBackground(Color.clear)
-            HomeFeedSection(store: feed, column: column)
+            HomeFeedSection(store: feed)
             Section { HomeMemoryRow(botId: bot.id) }
             conversations
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })

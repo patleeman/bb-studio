@@ -44,9 +44,11 @@ enum FeedNav {
     }
 }
 
-/// An item opened whole (3b): its card at full size, its link, 👍/👎, and
-/// the actions in a bottom bar (the first two and ⋯). While its draft has
-/// the keyboard the bar is Done and the primary, kept above the keyboard.
+/// An item opened whole (12c): its card at full size, the actions under it
+/// (the first two and ⋯), its link and 👍/👎, and Ask about this at the
+/// foot. On the folded Duo the actions stay in a bar at the foot, by the
+/// thumb. While its draft has the keyboard the foot is Done and the primary,
+/// kept above the keyboard. Open a moment, it's marked read.
 struct FeedItemScreen: View {
     let itemId: String
     let store: FeedStore
@@ -95,14 +97,24 @@ struct FeedItemPage: View {
     @Binding var editing: Bool
     let leave: () -> Void
     @State private var askingWhy = false
+    @State private var chat: FeedAskAbout?
+    @FocusState private var asking: Bool
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.shellPosture) private var posture
+
+    static let readAfter: Duration = .milliseconds(800)
 
     private var open: Bool { item.state == .new || item.state == .snoozed }
+    private var actionsShown: Bool { open && !editing && !askingWhy }
+    /// The folded Duo's top half is out of the thumb's reach.
+    private var barAtFoot: Bool { posture == .folded }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if item.state != .new { FeedStateBanner(item: item, store: store) }
                 FeedCardContent(context: FeedContext(item: item, store: store, full: true))
+                if actionsShown, !barAtFoot { FeedItemBar(item: item, store: store, editing: $editing, sent: leave, inline: true) }
                 FeedLinks(item: item)
                 if open {
                     if askingWhy {
@@ -120,8 +132,29 @@ struct FeedItemPage: View {
         .scrollDismissesKeyboard(.interactively)
         .environment(\.feedEditing, $editing)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if open, !askingWhy { FeedItemBar(item: item, store: store, editing: $editing, sent: leave) }
+            if editing, open {
+                FeedItemBar(item: item, store: store, editing: $editing, sent: leave)
+            } else {
+                VStack(spacing: 0) {
+                    if let chat { FeedAskPanel(item: item, store: store, chat: chat, focused: $asking) }
+                    if actionsShown, barAtFoot { FeedItemBar(item: item, store: store, editing: $editing, sent: leave) }
+                }
+            }
         }
+        .task(id: item.id) {
+            chat?.stop()
+            let id = item.id ?? ""
+            let next = FeedAskAbout(itemId: id, client: app.client)
+            next.refresh = { [store] in await store.fetch(id) }
+            chat = next
+            await next.load()
+        }
+        .task(id: item.id) {
+            guard (try? await Task.sleep(for: Self.readAfter)) != nil else { return }
+            await store.markRead(item)
+        }
+        .onChange(of: FeedAskAbout.draft(item, store: store)) { _, draft in chat?.observe(draft) }
+        .onDisappear { chat?.stop() }
     }
 }
 
@@ -147,6 +180,8 @@ struct FeedItemBar: View {
     let store: FeedStore
     @Binding var editing: Bool
     let sent: () -> Void
+    /// Under the card, not a bar: no fill or margins of its own.
+    var inline = false
     @State private var asks = FeedAsks()
     @EnvironmentObject private var app: AppModel
 
@@ -163,9 +198,9 @@ struct FeedItemBar: View {
                 FeedActionsRow(item: item, store: store, primaryTrailing: true, feedbackInMenu: false, runner: runner, askWhy: {})
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, inline ? 0 : 16)
+        .padding(.vertical, inline ? 0 : 8)
+        .background(inline ? AnyShapeStyle(.clear) : AnyShapeStyle(.bar))
         .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feedItemBar")

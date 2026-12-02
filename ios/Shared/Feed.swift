@@ -53,6 +53,16 @@ extension StudioJSONValue {
         return nil
     }
 
+    public var objectValue: [String: StudioJSONValue]? {
+        if case .object(let fields) = self { return fields }
+        return nil
+    }
+
+    public var arrayValue: [StudioJSONValue]? {
+        if case .array(let items) = self { return items }
+        return nil
+    }
+
     public static func from(_ value: JSONValue) -> StudioJSONValue {
         switch value {
         case .null: .null
@@ -129,6 +139,58 @@ extension BBClient {
         if let reason { input["reason"] = .string(reason) }
         if let note, !note.isEmpty { input["note"] = .string(note) }
         return try await rpc("studio", Studio.Method.feed_feedback, .object(input))
+    }
+
+    // MARK: Home (one list: Now & next, the Inbox, Handled for you)
+
+    /// Home's list for the user's day in `timeZone`.
+    public func feedHome(botId: String?, timeZone: String = TimeZone.current.identifier) async throws -> Studio.FeedHomeOutput {
+        var input: [String: JSONValue] = ["timeZone": .string(timeZone)]
+        if let botId { input["botId"] = .string(botId) }
+        return try await rpc("studio", Studio.Method.feed_home, .object(input))
+    }
+
+    /// Marks an item read (open long enough to be read).
+    public func feedRead(_ id: String) async throws -> Studio.FeedItem? {
+        try await feedItemCall(Studio.Method.feed_read, ["id": .string(id)])
+    }
+
+    /// Undoes a Handled row: its publisher hears it first.
+    public func feedHandledUndo(_ id: String) async throws {
+        let _: Studio.FeedHandledUndoOutput = try await rpc("studio", Studio.Method.feed_handled_undo, ["id": .string(id)])
+    }
+
+    /// Hides today's Handled rows; the ids bring them back (`feedHandledRestore`).
+    public func feedHandledClear(botId: String?, timeZone: String = TimeZone.current.identifier) async throws -> [String] {
+        var input: [String: JSONValue] = ["timeZone": .string(timeZone)]
+        if let botId { input["botId"] = .string(botId) }
+        let output: Studio.FeedHandledClearOutput = try await rpc("studio", Studio.Method.feed_handled_clear, .object(input))
+        return output.ids ?? []
+    }
+
+    public func feedHandledRestore(botId: String?, ids: [String]) async throws {
+        var input: [String: JSONValue] = ["ids": .array(ids.map { .string($0) })]
+        if let botId { input["botId"] = .string(botId) }
+        let _: Studio.FeedHandledRestoreOutput = try await rpc("studio", Studio.Method.feed_handled_restore, .object(input))
+    }
+
+    // MARK: Ask about this
+
+    /// Who Ask goes to by default for an item, and the conversations it may go to instead.
+    public func feedAskThreads(_ id: String) async throws -> Studio.FeedAskThreadsOutput {
+        try await rpc("studio", Studio.Method.feed_ask_threads, ["id": .string(id)])
+    }
+
+    /// Asks about an item: to `threadId`, "new" for a new conversation, or nil for the default.
+    public func feedAsk(_ id: String, question: String, threadId: String?) async throws -> Studio.FeedAskOutput {
+        var input: [String: JSONValue] = ["id": .string(id), "question": .string(question)]
+        if let threadId { input["threadId"] = .string(threadId) }
+        return try await rpc("studio", Studio.Method.feed_ask, .object(input))
+    }
+
+    /// The answer so far, and whether its turn is over.
+    public func feedAskReply(threadId: String, askId: String) async throws -> Studio.FeedAskReplyOutput {
+        try await rpc("studio", Studio.Method.feed_ask_reply, ["threadId": .string(threadId), "askId": .string(askId)])
     }
 
     private func feedItemCall(_ method: String, _ input: JSONValue) async throws -> Studio.FeedItem? {
