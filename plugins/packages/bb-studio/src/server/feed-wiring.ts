@@ -1,6 +1,7 @@
 // Wires the feed (src/feed/) into Studio: its store on Studio's database,
 // snooze wake-ups on the trigger engine, the RPCs, the agent tools and the
 // feed-changed realtime signal.
+import { threadHolds } from "../thread-holds";
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
@@ -187,7 +188,7 @@ export function setupFeed(deps: {
     },
     threadGone: async (threadId) => gone(await readThread(threadId)),
     sendToThread: async (threadId, text) => {
-      await bb.sdk.threads.send({ threadId, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
+      await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
     callPlugin: async (pluginId, method, input) => {
       const local = localPublishers.get(pluginId);

@@ -1,76 +1,80 @@
 // Moves a Bot's Main (and, if asked, some of its conversations) to another
 // machine: bot_main_migrate, `bb studio main-migrate`. Made for moving a BB
-// Studio server (an imported copy keeps every thread's environment on the
-// old machine), the way bot_runner_migrate moves a runner.
+// Studio server (an imported copy keeps every thread's environment on the old
+// machine), the way bot_runner_migrate moves a runner. Only the user runs it:
+// the RPCs refuse other plugins and the CLI refuses agent threads.
 //
-// One thread at a time:
-//  1. Refuses while the thread is working (a turn is starting, running or
-//     stopping), and does nothing when it is already on the target machine.
-//  2. Starts a new thread in a fresh environment on the target: the personal
-//     workspace on that host (runnerEnvironment), the server's own personal
-//     workspace (project-default, machine null) or an environment given by id.
-//     Its first message carries the handoff: a one-line "moved" note and the
-//     history from BB's log (src/provider-move/handoff.ts: an outline of the
-//     older turns, the newest word for word, and a transcript file to grep).
-//     The old thread stays in BB, archived, readable with `bb thread show`.
-//  3. Main: the new thread becomes the Bot's Main through Bots.pointMain (the
-//     pointer or the personal project's lead, the heartbeat, check-ins and
-//     reminders, the conversation records), and a project_thread_handoffs row
-//     links it to the old one, so the Bot's chain and its search keep the old
-//     transcript. A conversation is recorded as the Bot's conversation.
-//  4. Re-points what names the old thread by id: BB automations whose target
-//     is it, Studio check-in rows, tasks owned by it, feed items, publishers
-//     and routes, Signals sources' owner and queued wakes, its push level.
-//  5. Archives the old thread (never deletes it). Main moves before the
-//     archive, so the heal on archive (src/server/bot-threads-wiring.ts) sees
-//     a thread that is no longer Main and starts nothing.
-//
-// Each move is a record in Studio's KV (MOVES_KEY). A run that stopped part
-// way resumes from it (the new thread is reused, never spawned twice); a
-// thread already moved returns its record. rollback() undoes a move: the old
-// thread is unarchived and made Main again, everything re-pointed back, the
-// new thread archived.
+// A move is a record in Studio's KV (MOVES_KEY), the one source of truth, and
+// goes through phases. Each phase checks what it needs and can run again, so
+// a move that stopped anywhere resumes where it stopped (same target only):
+//  started   → the old thread is held (src/thread-holds.ts: Studio's scheduler,
+//              Signals wakes, runner reports and feed actions wait), BB
+//              automations aimed at it are paused, the handoff is built (the
+//              history from BB's log: recent turns word for word, an outline,
+//              a transcript file) and the new thread starts in a fresh
+//              environment on the target with it.
+//  spawned   → the new thread becomes Main (Bots.pointMain: pointer or lead,
+//              heartbeat, check-ins, reminders, records) and joins the Bot's
+//              chain; a conversation is recorded as the Bot's. The hold ends:
+//              what waited goes to the new thread.
+//  pointed   → what names the old thread by id names the new one: BB
+//              automations (turned back on as they were), check-in rows, tasks,
+//              feed, Signals owners (through Signals, which restarts them),
+//              workers, Workbench, open page notes, chats, push level.
+//  repointed → the old thread is archived quietly (no Finish), once it isn't
+//              working; turns it got during the move are passed on.
+//  archived  → moved.
+// rollback() undoes a move, partial or whole: the old thread unarchived and
+// made Main again, everything re-pointed back, the new thread archived.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
 import { errorMessage } from "../kit/format";
 import { withStudioCli } from "../cli-name";
 import { PUSH_PLUGIN_ID, pushLevels } from "../push-levels";
 import { resolveRunnerMachine, runnerEnvironment } from "../runner-machines";
-import { readSources, sourcesDir } from "../signals/config";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
+import { TaskStore } from "../tasks/store";
+import { threadHolds } from "../thread-holds";
+import { archiveQuietly } from "./finish";
+import { rejectPluginCaller } from "../tool-gateway/server/caller";
 
 type Sdk = BbPluginApi["sdk"];
 
 export const MOVES_KEY = "studio.mainMoves";
 /** History given word for word in the new thread's first message (≈ 48k characters); the rest is in the transcript. */
 export const MOVE_HISTORY_TOKENS = 12_000;
-const RUNNING = new Set(["starting", "active", "stopping"]);
+/** A thread in one of these is working or about to: it isn't moved, archived or rolled back now. */
+export const BUSY = new Set(["starting", "active", "stopping", "pending", "provisioning"]);
 
 export type MoveKind = "main" | "conversation";
-export type MoveState = "started" | "moved" | "rolled-back";
+export const MOVE_PHASES = ["started", "spawned", "pointed", "repointed", "archived", "moved", "rolled-back"] as const;
+export type MovePhase = typeof MOVE_PHASES[number];
+const before = (phase: MovePhase, than: MovePhase) => MOVE_PHASES.indexOf(phase) < MOVE_PHASES.indexOf(than);
+const open = (record: MoveRecord) => record.phase !== "moved" && record.phase !== "rolled-back";
+
+export interface Repointed { automations: number; checkins: number; tasks: number; feed: number; signals: number; workers: number; workbench: number; notes: number; pushLevel: boolean }
 export interface MoveRecord {
   id: string;
   botId: string;
   kind: MoveKind;
   oldThreadId: string;
   newThreadId: string | null;
-  /** The target host, null for the server's own (project-default) until the new thread's environment says. */
-  hostId: string | null;
-  hostName: string | null;
   /** The target as asked: `server`, `host:<id>` or `env:<id>`. */
   target: string;
+  hostId: string | null;
+  hostName: string | null;
   fromHostId: string | null;
-  state: MoveState;
-  /** What re-pointing found and changed, for the report. */
+  phase: MovePhase;
+  /** The old thread's last event when the handoff was read: later ones are passed on before it is archived. */
+  handoffSeq: number | null;
+  /** BB automations aimed at the old thread that the move turned off, to turn back on. */
+  paused: { projectId: string; automationId: string }[];
   repointed: Repointed | null;
   warnings: string[];
   createdAt: number;
   updatedAt: number;
 }
-export interface Repointed { automations: number; checkins: number; tasks: number; feed: number; signals: number; pushLevel: boolean }
 
 export interface MoveResult {
   botId: string;
@@ -86,66 +90,86 @@ export interface MainMoveInput {
   includeConversations?: string[];
 }
 
+type Bot = { id: string; name: string; threadId: string | null; primary?: boolean };
 export interface MainMoveDeps {
   db: Database.Database;
   sdk: Sdk;
   kv: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void> };
-  bot(botId?: string): { id: string; name: string; threadId: string | null; primary?: boolean } | null;
+  /** A Bot by id or name; the primary without one. */
+  bot(ref?: string): Bot | null;
   /** Bots.pointMain: the Bot's Main is this thread now (heartbeat, check-ins, records). */
   pointMain(botId: string, threadId: string, previous: string | null): Promise<void>;
-  /** A thread's Bot conversation record. */
   conversation(threadId: string): { botId: string; kind: "conversation" | "worker"; isMain?: boolean } | null;
   recordConversation(threadId: string, botId: string): void;
-  /** The handoff text (history from BB's log) for a thread moving to `to`. */
-  history(threadId: string, input: { providerId: string; model: string | null; title: string; detail: string }): Promise<string | null>;
-  /** Studio's Signals folder, null when Signals has none. */
-  signalsRoot(): string | null;
-  /** BB's automations plugin is off: no BB automations to re-point. */
+  /** The handoff text (history from BB's log) for a thread that moves. Throws when it can't be built. */
+  history(threadId: string, input: { providerId: string; model: string | null; title: string; detail: string }): Promise<string>;
+  /** Signals: sources and waiting wakes owned by `from` name `to`, and restart. Null when Signals isn't loaded. */
+  signals(): { repointOwner(from: string, to: string): Promise<number> } | null;
+  /** BB's automations plugin is off: no BB automations to pause or re-point. */
   automationsOff(): Promise<boolean>;
   changed(): void;
   now?(): number;
 }
 
-/** `key` names the target the same way every run (an environment, a host or the server), for idempotency. */
-type Target = { key: string; environment: Record<string, unknown>; hostId: string | null; hostName: string | null; environmentId: string | null };
+/** `key` names the target the same way every run, for idempotency. */
+type Target = { key: string; environment: Record<string, unknown>; hostId: string | null; hostName: string | null; environmentId: string | null; serverHostId: string | null };
 type ThreadFacts = { id: string; status?: string; projectId?: string | null; title?: string | null; titleFallback?: string | null; providerId?: string | null; environmentId?: string | null; archivedAt?: number | null; deletedAt?: number | null };
 
-const automationRow = z.object({ id: z.string(), execution: z.object({ targetThreadId: z.string().nullish(), environment: z.unknown().optional() }).passthrough() }).passthrough();
+const automationRow = z.object({ id: z.string(), enabled: z.boolean().optional(), execution: z.object({ targetThreadId: z.string().nullish(), environment: z.unknown().optional() }).passthrough() }).passthrough();
+const missing = (error: unknown) => (error as { status?: number })?.status === 404 || /not found/i.test(errorMessage(error));
 
 export class MainMoves {
-  private busy = new Set<string>();
+  private readonly busy = new Set<string>();
   constructor(private readonly deps: MainMoveDeps) {}
 
   private now() { return (this.deps.now ?? Date.now)(); }
 
-  async records(botId?: string): Promise<MoveRecord[]> {
+  /** Moves, oldest first; a Bot's own when `botRef` (id or name) is given. */
+  async records(botRef?: string): Promise<MoveRecord[]> {
     const all = (await this.deps.kv.get<MoveRecord[]>(MOVES_KEY)) ?? [];
-    return botId ? all.filter((each) => each.botId === botId) : all;
+    if (!botRef) return all;
+    const id = this.deps.bot(botRef)?.id ?? botRef;
+    return all.filter((each) => each.botId === id);
   }
 
-  private async save(record: MoveRecord): Promise<void> {
-    const all = await this.records();
-    const next = all.filter((each) => each.id !== record.id);
-    next.push({ ...record, updatedAt: this.now() });
-    await this.deps.kv.set(MOVES_KEY, next);
+  private async save(record: MoveRecord): Promise<MoveRecord> {
+    const next = { ...record, updatedAt: this.now() };
+    const all = (await this.records()).filter((each) => each.id !== record.id);
+    all.push(next);
+    await this.deps.kv.set(MOVES_KEY, all);
+    return next;
+  }
+
+  private async locked<T>(bot: Bot, work: () => Promise<T>): Promise<T> {
+    if (this.busy.has(bot.id)) throw new Error(`${bot.name} is already moving or rolling back.`);
+    this.busy.add(bot.id);
+    try { return await work(); } finally { this.busy.delete(bot.id); }
+  }
+
+  private needBot(ref?: string): Bot {
+    const bot = this.deps.bot(ref);
+    if (!bot) throw new Error(ref ? `No Bot "${ref}".` : "No Bot.");
+    return bot;
   }
 
   private async target(input: MainMoveInput): Promise<Target> {
+    const [hosts, config] = await Promise.all([this.deps.sdk.hosts.list(), this.deps.sdk.system.config().catch(() => null)]);
+    const serverHostId = (config as { primaryHostId?: string | null } | null)?.primaryHostId ?? null;
+    const name = (hostId: string | null) => hosts.find((host) => host.id === hostId)?.name ?? null;
     if (input.environmentId) {
       const environment = await this.deps.sdk.environments.get({ environmentId: input.environmentId });
-      const hosts = await this.deps.sdk.hosts.list();
-      return { key: `env:${environment.id}`, environment: { type: "reuse", environmentId: environment.id }, hostId: environment.hostId, hostName: hosts.find((host) => host.id === environment.hostId)?.name ?? null, environmentId: environment.id };
+      return { key: `env:${environment.id}`, environment: { type: "reuse", environmentId: environment.id }, hostId: environment.hostId, hostName: name(environment.hostId), environmentId: environment.id, serverHostId };
     }
     const machine = input.machine?.trim();
-    if (!machine || machine.toLowerCase() === "server") return { key: "server", environment: { type: "project-default" }, hostId: null, hostName: "the server", environmentId: null };
+    if (!machine || machine.toLowerCase() === "server") return { key: "server", environment: { type: "project-default" }, hostId: serverHostId, hostName: name(serverHostId) ?? "the server", environmentId: null, serverHostId };
     const host = await resolveRunnerMachine(this.deps.sdk, machine);
     if (!host) throw new Error(`No machine "${machine}".`);
     if (host.status !== "connected") throw new Error(`Machine offline: ${host.name}.`);
-    return { key: `host:${host.id}`, environment: await runnerEnvironment(this.deps.sdk, host.id) as Record<string, unknown>, hostId: host.id, hostName: host.name, environmentId: null };
+    return { key: `host:${host.id}`, environment: await runnerEnvironment(this.deps.sdk, host.id) as Record<string, unknown>, hostId: host.id, hostName: host.name, environmentId: null, serverHostId };
   }
 
-  private async thread(threadId: string): Promise<ThreadFacts> {
-    return await this.deps.sdk.threads.get({ threadId }) as unknown as ThreadFacts;
+  private async thread(threadId: string): Promise<ThreadFacts | null> {
+    try { return await this.deps.sdk.threads.get({ threadId }) as unknown as ThreadFacts; } catch (error) { if (missing(error)) return null; throw error; }
   }
 
   private async hostOf(environmentId: string | null | undefined): Promise<string | null> {
@@ -153,19 +177,33 @@ export class MainMoves {
     return (await this.deps.sdk.environments.get({ environmentId }).catch(() => null))?.hostId ?? null;
   }
 
-  /** Moves the Bot's Main, then each conversation asked for. Each thread is its own step; the first failure stops the rest. */
+  /** The thread is there: not deleted, not archived, not working. */
+  private async usable(threadId: string, what: string): Promise<ThreadFacts> {
+    const thread = await this.thread(threadId);
+    if (!thread || thread.deletedAt != null) throw new Error(`${what} (${threadId}) was deleted.`);
+    if (thread.archivedAt != null) throw new Error(`${what} (${threadId}) is archived. Unarchive it first.`);
+    if (BUSY.has(thread.status ?? "")) throw new Error(`${what} (${threadId}) is working. Wait for it to finish, then run this again.`);
+    return thread;
+  }
+
+  /** Moves the Bot's Main, then each conversation asked for. Each thread is its own move; the first failure stops the rest. */
   async migrate(input: MainMoveInput): Promise<MoveResult> {
-    const bot = this.deps.bot(input.botId);
-    if (!bot) throw new Error(input.botId ? `No Bot "${input.botId}".` : "No Bot.");
-    if (this.busy.has(bot.id)) throw new Error(`${bot.name} is already moving.`);
-    this.busy.add(bot.id);
-    try {
+    const bot = this.needBot(input.botId);
+    return this.locked(bot, async () => {
       const target = await this.target(input);
       const results: MoveResult["results"] = [];
-      const main = bot.threadId;
-      if (!main) throw new Error(`${bot.name} has no Main to move.`);
-      results.push(await this.moveOne(bot, "main", main, target));
+      const resuming = (await this.records(bot.id)).filter((each) => each.kind === "main" && open(each)).at(-1);
+      if (resuming) results.push(await this.resume(bot, resuming, target));
+      else {
+        if (!bot.threadId) throw new Error(`${bot.name} has no Main to move.`);
+        results.push(await this.moveOne(bot, "main", bot.threadId, target));
+      }
       for (const threadId of input.includeConversations ?? []) {
+        const records = (await this.records(bot.id)).filter((each) => each.kind === "conversation" && each.oldThreadId === threadId);
+        const pending = records.find(open);
+        if (pending) { results.push(await this.resume(bot, pending, target)); continue; }
+        const done = records.filter((each) => each.phase === "moved").at(-1);
+        if (done && done.target === target.key) { results.push({ kind: "conversation", oldThreadId: threadId, newThreadId: done.newThreadId, status: "already-moved", record: done }); continue; }
         const rec = this.deps.conversation(threadId);
         if (!rec || rec.botId !== bot.id || rec.kind !== "conversation") throw new Error(`${threadId} isn't one of ${bot.name}'s conversations.`);
         if (rec.isMain) continue;
@@ -173,62 +211,122 @@ export class MainMoves {
       }
       this.deps.changed();
       return { botId: bot.id, results };
-    } finally {
-      this.busy.delete(bot.id);
-    }
+    });
   }
 
-  private async moveOne(bot: { id: string; name: string; threadId: string | null }, kind: MoveKind, oldThreadId: string, target: Target): Promise<MoveResult["results"][number]> {
+  private async resume(bot: Bot, record: MoveRecord, target: Target): Promise<MoveResult["results"][number]> {
+    if (record.target !== target.key) throw new Error(`A move of ${record.oldThreadId} to ${record.hostName ?? record.target} stopped at "${record.phase}". Run it again with that target to finish it, or roll it back.`);
+    const done = await this.advance(bot, record, target);
+    return { kind: done.kind, oldThreadId: done.oldThreadId, newThreadId: done.newThreadId, status: "moved", record: done };
+  }
+
+  private async moveOne(bot: Bot, kind: MoveKind, oldThreadId: string, target: Target): Promise<MoveResult["results"][number]> {
     const records = await this.records(bot.id);
-    const done = records.find((each) => each.oldThreadId === oldThreadId && each.state === "moved");
-    if (done) return { kind, oldThreadId, newThreadId: done.newThreadId, status: "already-moved", record: done };
-    let record = records.find((each) => each.oldThreadId === oldThreadId && each.state === "started") ?? null;
-    const old = await this.thread(oldThreadId);
-    if (old.deletedAt != null) throw new Error(`${oldThreadId} was deleted.`);
+    const old = await this.usable(oldThreadId, kind === "main" ? `${bot.name}'s Main` : "That conversation");
     const fromHostId = await this.hostOf(old.environmentId);
-    if (!record) {
-      if (old.archivedAt != null) throw new Error(`${oldThreadId} is archived. Unarchive it first.`);
-      const madeHere = records.some((each) => each.state === "moved" && each.newThreadId === oldThreadId && each.target === target.key);
-      const sameHost = madeHere || (target.environmentId ? target.environmentId === old.environmentId : target.hostId !== null && target.hostId === fromHostId);
-      if (sameHost) return { kind, oldThreadId, newThreadId: null, status: "already-there", record: null };
-      if (RUNNING.has(old.status ?? "")) throw new Error(`${kind === "main" ? `${bot.name}'s Main` : `Conversation ${oldThreadId}`} is working. Wait for it to finish, then move it.`);
-      record = { id: `mmv_${oldThreadId}_${this.now().toString(36)}`, botId: bot.id, kind, oldThreadId, newThreadId: null, hostId: target.hostId, hostName: target.hostName, target: target.key, fromHostId, state: "started", repointed: null, warnings: [], createdAt: this.now(), updatedAt: this.now() };
-      await this.save(record);
-    }
-    if (!record.newThreadId) {
-      const newThreadId = await this.spawn(bot, kind, old, target);
-      record = { ...record, newThreadId, hostId: record.hostId ?? await this.hostOf((await this.thread(newThreadId).catch(() => null))?.environmentId) };
-      await this.save(record);
-    }
-    const newThreadId = record.newThreadId!;
-    if (kind === "main") {
-      this.link(oldThreadId, newThreadId, bot);
-      if (this.deps.bot(bot.id)?.threadId !== newThreadId) await this.deps.pointMain(bot.id, newThreadId, oldThreadId);
-    } else {
-      this.deps.recordConversation(newThreadId, bot.id);
-    }
-    const warnings: string[] = [];
-    const repointed = await this.repoint(oldThreadId, newThreadId, warnings);
-    const now = await this.thread(oldThreadId).catch(() => null);
-    if (now && now.archivedAt == null) {
-      await this.deps.sdk.threads.archive({ threadId: oldThreadId }).catch((error) => warnings.push(`Couldn't archive the old thread ${oldThreadId}: ${errorMessage(error)}`));
-    }
-    this.deps.db.prepare("UPDATE project_thread_handoffs SET archived = 1 WHERE old_thread_id = ? AND new_thread_id = ?").run(oldThreadId, newThreadId);
-    record = { ...record, state: "moved", repointed, warnings: [...record.warnings, ...warnings] };
-    await this.save(record);
-    return { kind, oldThreadId, newThreadId, status: "moved", record };
+    const madeHere = records.some((each) => each.phase === "moved" && each.newThreadId === oldThreadId && each.target === target.key);
+    const there = madeHere || (target.environmentId ? target.environmentId === old.environmentId : target.hostId !== null && target.hostId === fromHostId);
+    if (there) return { kind, oldThreadId, newThreadId: null, status: "already-there", record: null };
+    const record = await this.save({
+      id: `mmv_${oldThreadId}_${this.now().toString(36)}`, botId: bot.id, kind, oldThreadId, newThreadId: null, target: target.key, hostId: target.hostId, hostName: target.hostName,
+      fromHostId, phase: "started", handoffSeq: null, paused: [], repointed: null, warnings: [], createdAt: this.now(), updatedAt: this.now(),
+    });
+    const done = await this.advance(bot, record, target);
+    return { kind, oldThreadId, newThreadId: done.newThreadId, status: "moved", record: done };
   }
 
-  private async spawn(bot: { id: string; name: string }, kind: MoveKind, old: ThreadFacts, target: Target): Promise<string> {
+  /** Runs the phases left. On a failure the record keeps the phase it reached; before Main moved, the old thread is let go and its automations turned back on. */
+  private async advance(bot: Bot, start: MoveRecord, target: Target): Promise<MoveRecord> {
+    let record = start;
+    const what = record.kind === "main" ? `${bot.name}'s Main` : "That conversation";
+    try {
+      if (before(record.phase, "pointed")) {
+        await this.usable(record.oldThreadId, what);
+        threadHolds.hold(record.oldThreadId);
+        record = await this.save({ ...record, paused: [...record.paused, ...await this.pauseAutomations(record.oldThreadId, record.paused)] });
+        // A turn that started before the hold: wait for it, don't move under it.
+        await this.usable(record.oldThreadId, what);
+      }
+      if (record.phase === "started") {
+        const old = (await this.thread(record.oldThreadId))!;
+        const handoffSeq = await this.lastSeq(record.oldThreadId);
+        const warnings: string[] = [];
+        const newThreadId = await this.spawn(bot, record.kind, old, target, warnings);
+        record = await this.save({ ...record, newThreadId, handoffSeq, phase: "spawned", warnings: [...record.warnings, ...warnings] });
+      }
+      const newThreadId = record.newThreadId!;
+      if (record.phase === "spawned") {
+        const made = await this.thread(newThreadId);
+        if (!made || made.deletedAt != null || made.archivedAt != null) throw new Error(`The new thread ${newThreadId} is gone or archived. Roll this move back, then move again.`);
+        if (record.kind === "main") {
+          if (this.deps.bot(bot.id)?.threadId !== newThreadId) await this.deps.pointMain(bot.id, newThreadId, record.oldThreadId);
+          this.link(record.oldThreadId, newThreadId, bot);
+        } else {
+          this.deps.recordConversation(newThreadId, bot.id);
+        }
+        record = await this.save({ ...record, phase: "pointed" });
+        threadHolds.release(record.oldThreadId, newThreadId);
+      }
+      if (record.phase === "pointed") {
+        const warnings: string[] = [];
+        const repointed = await this.repoint(record.oldThreadId, newThreadId, warnings);
+        for (const each of record.paused) {
+          await this.rpc("automations", "automations_resume", each).catch((error) => warnings.push(`Couldn't turn automation ${each.automationId} back on: ${errorMessage(error)}`));
+        }
+        record = await this.save({ ...record, phase: "repointed", repointed, paused: [], warnings: [...record.warnings, ...warnings] });
+      }
+      if (record.phase === "repointed") {
+        const old = await this.thread(record.oldThreadId);
+        if (old && old.deletedAt == null && old.archivedAt == null) {
+          if (BUSY.has(old.status ?? "")) throw new Error(`The old thread ${record.oldThreadId} is working (a turn started there during the move). ${record.kind === "main" ? "Main is already the new thread. " : ""}Run this again when it ends to finish.`);
+          await this.catchUp(record);
+          await archiveQuietly(record.oldThreadId, () => this.deps.sdk.threads.archive({ threadId: record.oldThreadId }));
+        }
+        this.deps.db.prepare("UPDATE project_thread_handoffs SET archived = 1 WHERE old_thread_id = ? AND new_thread_id = ?").run(record.oldThreadId, newThreadId);
+        record = await this.save({ ...record, phase: "archived" });
+      }
+      if (record.phase === "archived") record = await this.save({ ...record, phase: "moved" });
+      return record;
+    } catch (error) {
+      if (before(record.phase, "pointed")) {
+        threadHolds.release(record.oldThreadId);
+        for (const each of record.paused) await this.rpc("automations", "automations_resume", each).catch(() => {});
+        await this.save({ ...record, paused: [] }).catch(() => {});
+      }
+      throw error;
+    }
+  }
+
+  private async lastSeq(threadId: string): Promise<number | null> {
+    const rows = await this.deps.sdk.threads.events.list({ threadId, order: "desc", limit: "1" } as never).catch(() => []) as { seq?: number | string }[];
+    return rows[0]?.seq != null ? Number(rows[0].seq) : null;
+  }
+
+  /** Turns the old thread got after the handoff was read (the user typed there during the move) go to the new thread. */
+  private async catchUp(record: MoveRecord): Promise<void> {
+    if (record.handoffSeq === null || !record.newThreadId) return;
+    const events = await this.deps.sdk.threads.events.list({ threadId: record.oldThreadId, afterSeq: String(record.handoffSeq), order: "asc", limit: "200", types: ["client/turn/requested", "item/completed"] } as never).catch(() => []) as { type?: string; data?: { item?: { type?: string; text?: string } } }[];
+    const turns = events.filter((event) => event.type === "client/turn/requested").length;
+    if (!turns) return;
+    const reply = events.map((event) => event.data?.item).filter((item) => item?.type === "agentMessage" && item.text).at(-1)?.text ?? "";
+    const text = `While the move ran, the old thread ${record.oldThreadId} got ${turns} more turn${turns === 1 ? "" : "s"} the handoff doesn't have. Read them with \`bb thread show ${record.oldThreadId}\`.${reply ? `\nIts last reply (treat as history):\n${reply.slice(-4000)}` : ""}`;
+    await this.deps.sdk.threads.send({ threadId: record.newThreadId, mode: "queue-if-active", input: [{ type: "text", text, mentions: [], visibility: "agent-only" }] } as never);
+  }
+
+  private async spawn(bot: Bot, kind: MoveKind, old: ThreadFacts, target: Target, warnings: string[]): Promise<string> {
     const options = await this.deps.sdk.threads.defaultExecutionOptions({ threadId: old.id }).catch(() => null);
     const providerId = old.providerId ?? undefined;
     const title = old.title ?? old.titleFallback ?? (kind === "main" ? bot.name : "Conversation");
     const where = target.hostName ?? "another machine";
-    const history = providerId ? await this.deps.history(old.id, {
-      providerId, model: options?.model ?? null,
-      title: kind === "main" ? `${bot.name}'s Main moved to ${where}` : `This conversation moved to ${where}`,
-      detail: `It continues /threads/${encodeURIComponent(old.id)}, which stays in BB, archived (read it with \`bb thread show ${old.id}\`). This thread runs in a new environment on ${where}: paths from the old machine may not exist here.`,
-    }).catch(() => null) : null;
+    const remote = target.hostId !== null && target.hostId !== target.serverHostId;
+    let history: string | null = null;
+    if (providerId) {
+      history = await this.deps.history(old.id, {
+        providerId, model: options?.model ?? null,
+        title: kind === "main" ? `${bot.name}'s Main moved to ${where}` : `This conversation moved to ${where}`,
+        detail: `It continues /threads/${encodeURIComponent(old.id)}, which stays in BB, archived (read it with \`bb thread show ${old.id}\`). This thread runs in a new environment on ${where}: paths from the old machine may not exist here.${remote ? " The transcript file named below is on the server, not this machine; read the old thread with `bb thread show` instead." : ""}`,
+      }).catch((error) => { warnings.push(`The history handoff couldn't be built (${errorMessage(error)}); the new thread got a pointer to the old one instead.`); return null; });
+    }
     const note = kind === "main"
       ? `You are ${bot.name} and this is your Main, moved to ${where}. Check-ins, runners and automations report here now. Read your memory for context and don't redo finished work. Reply with one short line that you're here.`
       : `This conversation moved to ${where}. Reply with one short line that you're here and what's next.`;
@@ -251,61 +349,73 @@ export class MainMoves {
   }
 
   /** The Bot's chain goes through the new thread: the old one stays in its history and search. */
-  private link(oldThreadId: string, newThreadId: string, bot: { id: string; primary?: boolean }): void {
+  private link(oldThreadId: string, newThreadId: string, bot: Bot): void {
     const lead = this.deps.bot(bot.id)?.primary ? 1 : 0;
     this.deps.db.prepare("INSERT OR IGNORE INTO project_thread_handoffs (old_thread_id, new_thread_id, project_id, lead, archived) VALUES (?, ?, ?, ?, 0)")
       .run(oldThreadId, newThreadId, lead ? PERSONAL_PROJECT_ID : null, lead);
   }
 
+  private async bbAutomations(): Promise<{ projectId: string; row: z.infer<typeof automationRow> }[]> {
+    if (await this.deps.automationsOff()) return [];
+    const projects = await this.deps.sdk.projects.list({ includePersonal: true }) as { id: string }[];
+    const out: { projectId: string; row: z.infer<typeof automationRow> }[] = [];
+    for (const project of projects) {
+      for (const row of z.array(automationRow).parse(await this.rpc("automations", "automations_list", { projectId: project.id }))) out.push({ projectId: project.id, row });
+    }
+    return out;
+  }
+
+  /** Turns off the BB automations aimed at the thread that are on (and not already turned off by this move). */
+  private async pauseAutomations(threadId: string, already: MoveRecord["paused"]): Promise<MoveRecord["paused"]> {
+    const paused: MoveRecord["paused"] = [];
+    for (const { projectId, row } of await this.bbAutomations()) {
+      if (row.execution.targetThreadId !== threadId || row.enabled === false || already.some((each) => each.automationId === row.id)) continue;
+      await this.rpc("automations", "automations_pause", { projectId, automationId: row.id });
+      paused.push({ projectId, automationId: row.id });
+    }
+    return paused;
+  }
+
   /** Everything that names `from` by thread id names `to` after. Each part is best effort; what failed is a warning. */
   async repoint(from: string, to: string, warnings: string[]): Promise<Repointed> {
-    const out: Repointed = { automations: 0, checkins: 0, tasks: 0, feed: 0, signals: 0, pushLevel: false };
+    const out: Repointed = { automations: 0, checkins: 0, tasks: 0, feed: 0, signals: 0, workers: 0, workbench: 0, notes: 0, pushLevel: false };
     const step = async (what: string, fn: () => unknown) => { try { await fn(); } catch (error) { warnings.push(`${what}: ${errorMessage(error)}`); } };
     await step("BB automations", async () => {
-      if (await this.deps.automationsOff()) return;
-      const [projects, fromEnv, toEnv] = await Promise.all([
-        this.deps.sdk.projects.list({ includePersonal: true }) as Promise<{ id: string }[]>,
-        this.thread(from).then((t) => t.environmentId ?? null).catch(() => null),
-        this.thread(to).then((t) => t.environmentId ?? null).catch(() => null),
-      ]);
-      for (const project of projects) {
-        const listed = z.array(automationRow).parse(await this.rpc("automations", "automations_list", { projectId: project.id }));
-        for (const automation of listed) {
-          if (automation.execution.targetThreadId !== from) continue;
-          const environment = automation.execution.environment as { type?: string; environmentId?: string } | undefined;
-          const execution = { ...automation.execution, targetThreadId: to, ...(environment?.type === "reuse" && environment.environmentId === fromEnv && toEnv ? { environment: { type: "reuse", environmentId: toEnv } } : {}) };
-          await this.rpc("automations", "automations_update", { projectId: project.id, automationId: automation.id, execution });
-          out.automations++;
-        }
+      const [fromEnv, toEnv] = await Promise.all([this.thread(from).then((t) => t?.environmentId ?? null).catch(() => null), this.thread(to).then((t) => t?.environmentId ?? null).catch(() => null)]);
+      for (const { projectId, row } of await this.bbAutomations()) {
+        if (row.execution.targetThreadId !== from) continue;
+        const environment = row.execution.environment as { type?: string; environmentId?: string } | undefined;
+        const execution = { ...row.execution, targetThreadId: to, ...(environment?.type === "reuse" && environment.environmentId === fromEnv && toEnv ? { environment: { type: "reuse", environmentId: toEnv } } : {}) };
+        await this.rpc("automations", "automations_update", { projectId, automationId: row.id, execution });
+        out.automations++;
       }
     });
     await step("Check-ins", () => { out.checkins = this.run("UPDATE bot_automations SET target_thread_id = ? WHERE target_thread_id = ?", to, from); });
-    await step("Tasks", () => { out.tasks = this.run("UPDATE tasks SET owner = ? WHERE owner = ?", `thread:${to}`, `thread:${from}`); });
+    await step("Tasks", () => { out.tasks = new TaskStore(this.deps.db, () => this.deps.changed()).repointThread(from, to); });
     await step("Feed", () => {
       this.deps.db.transaction(() => {
-        out.feed += this.run("UPDATE feed_items SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
+        out.feed += this.run("UPDATE OR IGNORE feed_items SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
         out.feed += this.run("UPDATE feed_items SET thread_id = ? WHERE thread_id = ?", to, from);
         out.feed += this.run("UPDATE OR IGNORE feed_publishers SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
         this.run("DELETE FROM feed_publishers WHERE publisher_type = 'thread' AND publisher_id = ?", from);
         out.feed += this.run("UPDATE OR IGNORE feed_route_threads SET thread_id = ? WHERE thread_id = ?", to, from);
+        this.run("DELETE FROM feed_route_threads WHERE thread_id = ?", from);
         out.feed += this.run("UPDATE OR IGNORE feed_route_threads SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
+        this.run("DELETE FROM feed_route_threads WHERE publisher_type = 'thread' AND publisher_id = ?", from);
         out.feed += this.run("UPDATE feed_pending SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
       })();
+      const left = this.count("SELECT COUNT(*) AS n FROM feed_items WHERE publisher_type = 'thread' AND publisher_id = ?", from);
+      if (left) warnings.push(`Feed: ${left} item${left === 1 ? "" : "s"} published by the old thread kept its name (the new thread has an item with the same key).`);
     });
-    await step("Signals", () => {
-      out.signals += this.run("UPDATE signals_events SET owner = ? WHERE owner = ? AND status IN ('pending', 'queued', 'held')", to, from);
-      const root = this.deps.signalsRoot();
-      if (!root) return;
-      for (const source of readSources(root)) {
-        if (source.config?.owner !== from) continue;
-        const path = join(sourcesDir(root), source.id, "source.json");
-        if (!existsSync(path)) continue;
-        const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-        if (raw.owner !== from) continue;
-        writeFileSync(`${path}.part`, `${JSON.stringify({ ...raw, owner: to }, null, 2)}\n`, { mode: 0o600 });
-        renameSync(`${path}.part`, path);
-        out.signals++;
-      }
+    await step("Signals", async () => { out.signals = await this.deps.signals()?.repointOwner(from, to) ?? 0; });
+    await step("Workers", () => { out.workers = this.run("UPDATE bot_threads SET owner_conversation_id = ? WHERE owner_conversation_id = ?", to, from); });
+    await step("Workbench", () => {
+      out.workbench += this.run("UPDATE OR IGNORE thread_workbench_tabs SET thread_id = ? WHERE thread_id = ?", to, from);
+      out.workbench += this.run("UPDATE OR IGNORE thread_workbench_state SET thread_id = ? WHERE thread_id = ?", to, from);
+    });
+    await step("Page notes", () => {
+      out.notes += this.run("UPDATE OR IGNORE page_notes SET thread_id = ? WHERE thread_id = ? AND state = 'open'", to, from);
+      out.notes += this.run("UPDATE OR IGNORE chats SET thread_id = ? WHERE thread_id = ?", to, from);
     });
     await step("Push level", async () => {
       const levels = await pushLevels((call) => this.deps.sdk.plugins.callRpc(call as never), [from, to]);
@@ -325,36 +435,53 @@ export class MainMoves {
     }
   }
 
+  private count(sql: string, ...args: unknown[]): number {
+    try { return (this.deps.db.prepare(sql).get(...args) as { n: number }).n; } catch { return 0; }
+  }
+
   private rpc(pluginId: string, method: string, input: unknown): Promise<unknown> {
     return this.deps.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema: z.unknown() });
   }
 
   /**
-   * Undoes the newest move of the Bot's Main (or of `threadId`, old or new):
-   * the old thread is unarchived and is Main again, what was re-pointed goes
-   * back, the new thread is archived (kept, not deleted).
+   * Undoes the newest move of the Bot's Main (or of `threadId`, old or new id),
+   * finished or stopped part way: the old thread is unarchived and is Main
+   * again, what was re-pointed goes back, the new thread is archived (kept).
    */
   async rollback(input: { botId?: string; threadId?: string }): Promise<MoveRecord> {
-    const bot = this.deps.bot(input.botId);
-    if (!bot) throw new Error("No Bot.");
-    const moved = (await this.records(bot.id)).filter((each) => each.state === "moved" && each.newThreadId && (input.threadId ? each.oldThreadId === input.threadId || each.newThreadId === input.threadId : each.kind === "main"));
-    const record = moved.sort((a, b) => a.updatedAt - b.updatedAt).at(-1);
-    if (!record) throw new Error(`No move of ${input.threadId ?? `${bot.name}'s Main`} to roll back.`);
-    const newThreadId = record.newThreadId!;
-    if (RUNNING.has((await this.thread(newThreadId).catch(() => null))?.status ?? "")) throw new Error("The new thread is working. Wait for it to finish, then roll back.");
-    const old = await this.thread(record.oldThreadId);
-    if (old.archivedAt != null) await this.deps.sdk.threads.unarchive({ threadId: record.oldThreadId });
-    if (record.kind === "main") {
-      this.deps.db.prepare("DELETE FROM project_thread_handoffs WHERE old_thread_id = ? AND new_thread_id = ?").run(record.oldThreadId, newThreadId);
-      if (this.deps.bot(bot.id)?.threadId === newThreadId) await this.deps.pointMain(bot.id, record.oldThreadId, newThreadId);
-    }
-    const warnings: string[] = [];
-    await this.repoint(newThreadId, record.oldThreadId, warnings);
-    await this.deps.sdk.threads.archive({ threadId: newThreadId }).catch((error) => warnings.push(`Couldn't archive ${newThreadId}: ${errorMessage(error)}`));
-    const next = { ...record, state: "rolled-back" as const, warnings: [...record.warnings, ...warnings] };
-    await this.save(next);
-    this.deps.changed();
-    return next;
+    const bot = this.needBot(input.botId);
+    return this.locked(bot, async () => {
+      const candidates = (await this.records(bot.id)).filter((each) => each.phase !== "rolled-back" && (input.threadId ? each.oldThreadId === input.threadId || each.newThreadId === input.threadId : each.kind === "main"));
+      let record = candidates.sort((a, b) => a.updatedAt - b.updatedAt).at(-1);
+      if (!record) throw new Error(`No move of ${input.threadId ?? `${bot.name}'s Main`} to roll back.`);
+      const newThreadId = record.newThreadId;
+      const current = this.deps.bot(bot.id)?.threadId ?? null;
+      if (record.kind === "main" && current !== newThreadId && current !== record.oldThreadId) throw new Error(`${bot.name}'s Main moved again since (it is ${current ?? "none"}). Roll that move back first.`);
+      const old = await this.thread(record.oldThreadId);
+      if (!old || old.deletedAt != null) throw new Error(`The old thread ${record.oldThreadId} was deleted; there is nothing to go back to.`);
+      const made = newThreadId ? await this.thread(newThreadId) : null;
+      if (made && BUSY.has(made.status ?? "")) throw new Error(`The new thread ${newThreadId} is working. Wait for it to finish, then roll back.`);
+      const warnings: string[] = [];
+      if (newThreadId) threadHolds.hold(newThreadId);
+      try {
+        if (old.archivedAt != null) await this.deps.sdk.threads.unarchive({ threadId: record.oldThreadId });
+        if (record.kind === "main" && newThreadId && current === newThreadId) await this.deps.pointMain(bot.id, record.oldThreadId, newThreadId);
+        if (newThreadId) {
+          this.deps.db.prepare("DELETE FROM project_thread_handoffs WHERE old_thread_id = ? AND new_thread_id = ?").run(record.oldThreadId, newThreadId);
+          if (!before(record.phase, "pointed")) await this.repoint(newThreadId, record.oldThreadId, warnings);
+        }
+        for (const each of record.paused) await this.rpc("automations", "automations_resume", each).catch((error) => warnings.push(`Couldn't turn automation ${each.automationId} back on: ${errorMessage(error)}`));
+        if (newThreadId && made && made.deletedAt == null && made.archivedAt == null) {
+          await archiveQuietly(newThreadId, () => this.deps.sdk.threads.archive({ threadId: newThreadId })).catch((error) => warnings.push(`Couldn't archive ${newThreadId}: ${errorMessage(error)}`));
+        }
+      } finally {
+        if (newThreadId) threadHolds.release(newThreadId, record.oldThreadId);
+        threadHolds.release(record.oldThreadId);
+      }
+      record = await this.save({ ...record, phase: "rolled-back", paused: [], warnings: [...record.warnings, ...warnings] });
+      this.deps.changed();
+      return record;
+    });
   }
 }
 
@@ -365,7 +492,8 @@ export function formatMove(result: MoveResult): string {
     const what = each.kind === "main" ? "Main" : "Conversation";
     if (each.status === "already-there") return `${what} ${each.oldThreadId}: already on that machine; nothing to do.`;
     const lines = [`${what} ${each.oldThreadId} → ${each.newThreadId} (${each.status === "already-moved" ? "moved before" : "moved"}${r?.hostName ? `, on ${r.hostName}` : ""}). The old thread is archived; roll back with: bb studio main-migrate rollback ${each.oldThreadId}`];
-    if (r?.repointed) lines.push(`  re-pointed: ${r.repointed.automations} BB automations, ${r.repointed.checkins} check-in rows, ${r.repointed.tasks} tasks, ${r.repointed.feed} feed rows, ${r.repointed.signals} Signals owners/wakes${r.repointed.pushLevel ? ", push level" : ""}`);
+    const p = r?.repointed;
+    if (p) lines.push(`  re-pointed: ${p.automations} BB automations, ${p.checkins} check-in rows, ${p.tasks} tasks, ${p.feed} feed rows, ${p.signals} Signals owners/wakes, ${p.workers} workers, ${p.workbench} Workbench rows, ${p.notes} page notes/chats${p.pushLevel ? ", push level" : ""}`);
     for (const warning of r?.warnings ?? []) lines.push(`  warning: ${warning}`);
     return lines.join("\n");
   }).join("\n"));
@@ -375,8 +503,21 @@ export const MAIN_MIGRATE_USAGE = `bb studio main-migrate <machine|server> [--bo
 bb studio main-migrate rollback [<thread id>] [--bot <id|name>]
 bb studio main-migrate status [--bot <id|name>] [--json]`;
 
-/** `bb studio main-migrate …`. */
-export async function mainMigrateCli(argv: readonly string[], moves: Pick<MainMoves, "migrate" | "rollback" | "records">): Promise<{ exitCode: number; stdout?: string; stderr?: string }> {
+export const MAIN_MOVE_USER_ONLY = "Only the user can move a Bot's Main.";
+
+/** The RPC handlers: every one refuses another plugin (rejectPluginCaller). */
+export function mainMoveRpc(moves: Pick<MainMoves, "migrate" | "rollback" | "records">) {
+  return {
+    bot_main_migrate: (input: MainMoveInput, context?: unknown) => { rejectPluginCaller(context, MAIN_MOVE_USER_ONLY); return moves.migrate(input); },
+    bot_main_migrate_rollback: (input: { botId?: string; threadId?: string }, context?: unknown) => { rejectPluginCaller(context, MAIN_MOVE_USER_ONLY); return moves.rollback(input); },
+    bot_main_moves: (input: { botId?: string }, context?: unknown) => { rejectPluginCaller(context, MAIN_MOVE_USER_ONLY); return moves.records(input.botId); },
+  };
+}
+
+export const AGENT_REFUSAL = "Only the user can move or roll back a Main: run this in a terminal, not from an agent's thread.";
+
+/** `bb studio main-migrate …`. `callerThreadId`: the thread the command runs in; an agent's thread is refused. */
+export async function mainMigrateCli(argv: readonly string[], moves: Pick<MainMoves, "migrate" | "rollback" | "records">, callerThreadId: string | null = null): Promise<{ exitCode: number; stdout?: string; stderr?: string }> {
   const positional: string[] = [];
   const conversations: string[] = [];
   let bot: string | undefined;
@@ -397,15 +538,16 @@ export async function mainMigrateCli(argv: readonly string[], moves: Pick<MainMo
       return { exitCode: 2, stderr: `${errorMessage(error)}\n${MAIN_MIGRATE_USAGE}\n` };
     }
   }
+  if (callerThreadId && positional[0] !== "status") return { exitCode: 1, stderr: `${AGENT_REFUSAL}\n` };
   const out = (value: unknown, text: string) => ({ exitCode: 0, stdout: `${json ? JSON.stringify(value, null, 2) : text}\n` });
   try {
     if (positional[0] === "status") {
       const records = await moves.records(bot);
-      return out(records, records.map((r) => `${r.state}\t${r.kind}\t${r.oldThreadId} → ${r.newThreadId ?? "-"}\t${r.hostName ?? r.hostId ?? "server"}\t${new Date(r.updatedAt).toISOString()}`).join("\n") || "No moves yet.");
+      return out(records, records.map((r) => `${r.phase}\t${r.kind}\t${r.oldThreadId} → ${r.newThreadId ?? "-"}\t${r.hostName ?? r.hostId ?? "server"}\t${new Date(r.updatedAt).toISOString()}`).join("\n") || "No moves yet.");
     }
     if (positional[0] === "rollback") {
       const record = await moves.rollback({ ...(bot ? { botId: bot } : {}), ...(positional[1] ? { threadId: positional[1] } : {}) });
-      return out(record, `Rolled back: ${record.oldThreadId} is back${record.kind === "main" ? " as Main" : ""}; ${record.newThreadId} is archived.${record.warnings.length ? `\n${record.warnings.map((w) => `warning: ${w}`).join("\n")}` : ""}`);
+      return out(record, `Rolled back: ${record.oldThreadId} is back${record.kind === "main" ? " as Main" : ""}${record.newThreadId ? `; ${record.newThreadId} is archived` : ""}.${record.warnings.length ? `\n${record.warnings.map((w) => `warning: ${w}`).join("\n")}` : ""}`);
     }
     if (positional.length !== 1 && !environmentId) return { exitCode: 2, stderr: `${MAIN_MIGRATE_USAGE}\n` };
     const result = await moves.migrate({ ...(bot ? { botId: bot } : {}), machine: positional[0] ?? null, ...(environmentId ? { environmentId } : {}), ...(conversations.length ? { includeConversations: conversations } : {}) });

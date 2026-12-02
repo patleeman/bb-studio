@@ -7,7 +7,7 @@ import type { BotCacheWarmer } from "../bot/cache";
 import type { registerBotFinish } from "../bot/finish";
 import type { registerBotTrash } from "../bot/trash";
 import type { BotMaintenance } from "../bot/maintenance";
-import type { MainMoves } from "../bot/main-move";
+import { mainMoveRpc, type MainMoves } from "../bot/main-move";
 import type { BotNudges } from "../bot/nudge";
 import type { BotOwnedThreads } from "../bot/owned";
 import type { BotPageState } from "../bot/page-state";
@@ -381,9 +381,8 @@ export function registerStudioRpc({
     bot_runner_create: ({ botId, ...input }) => { bots.requireStudio(botId, "runners"); return runners.create(input, botId); },
     bot_runner_update: async ({ botId, ...input }) => { automations.guardRunner(input.id, botId); return runners.update(input, botId); },
     bot_runner_migrate: ({ botId, ...input }) => runners.migrate(input, botId),
-    bot_main_migrate: (input) => mainMoves.migrate(input),
-    bot_main_migrate_rollback: (input) => mainMoves.rollback(input),
-    bot_main_moves: ({ botId }) => mainMoves.records(botId ? bots.stored(botId)?.id ?? botId : bots.stored()?.id),
+    // Only the user moves a Main (src/bot/main-move.ts): never another plugin.
+    ...mainMoveRpc(mainMoves),
     bot_runner_machines: () => runners.machines(),
     bot_runner_preflight: ({ botId, ...input }) => runners.preflight(input, botId),
     bot_runner_install_provider: ({ botId, ...input }) => runners.installProvider(input, botId),

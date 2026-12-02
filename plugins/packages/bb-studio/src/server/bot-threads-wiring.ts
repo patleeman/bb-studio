@@ -28,10 +28,10 @@ import { registerOnboarding } from "../onboarding-register";
 import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
 import { moveProviderContract } from "../provider-move/contract";
 import { buildHandoff, MoveHandoffs, type HandoffDeps } from "../provider-move/handoff";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { MainMoves, MOVE_HISTORY_TOKENS } from "../bot/main-move";
 import { automationsPluginOff } from "../automations-plugin";
-import { signalsDir } from "../signals/config";
+import type { SignalsService } from "../signals/service";
 import { quietByDefault } from "../push-levels";
 import type { Runners } from "../runners";
 import type { StudioServices } from "../services";
@@ -163,6 +163,8 @@ export function setupBotThreads({
     kv: bb.storage.kv,
     log: (message) => bb.log.warn(message),
   };
+  // Signals starts later (server.ts attaches it): a move before then has no Signals to re-point.
+  let signalsService: SignalsService | null = null;
   const mainMoves = new MainMoves({
     db, sdk: bb.sdk, kv: bb.storage.kv,
     bot: (ref) => ref ? bots.stored(ref) ?? bots.list().find((each) => each.name.toLowerCase() === ref.trim().toLowerCase()) ?? null : bots.stored(),
@@ -171,9 +173,10 @@ export function setupBotThreads({
     recordConversation: (threadId, botId) => { botThreads.store.recordConversation(threadId, botId); },
     history: async (threadId, input) => {
       const built = await buildHandoff(handoffDeps, { threadId, from: { providerId: input.providerId, model: input.model }, to: { providerId: input.providerId, model: input.model }, historyTokens: MOVE_HISTORY_TOKENS, headline: { title: input.title, detail: input.detail } });
-      return await readFile(built.handoffPath, "utf8");
+      // The text goes into the new thread's first message; the transcript stays for it to grep.
+      try { return await readFile(built.handoffPath, "utf8"); } finally { await rm(built.handoffPath, { force: true }).catch(() => undefined); }
     },
-    signalsRoot: () => { try { return signalsDir(bb.server.experimental_dataDir, bb.pluginId); } catch { return null; } },
+    signals: () => signalsService,
     automationsOff: automationsPluginOff(bb.sdk),
     changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["conversations"] as const }))),
   });
@@ -231,6 +234,7 @@ export function setupBotThreads({
     knownSecrets,
     moveHandoffs,
     mainMoves,
+    attachSignals: (service: SignalsService) => { signalsService = service; },
     pushRpc,
   };
 }

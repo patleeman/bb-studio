@@ -280,11 +280,12 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // Signals (src/signals/): outside events into the feed, as Studio's own publisher.
-  setupSignals({
+  const signalsWiring = setupSignals({
     bb, db, feed: feedWiring.feed, registerLocalPublisher: feedWiring.registerLocalPublisher,
     runners: runnersWiring.runners, systemOne: (input, signal) => builtins.decisions.ask.systemOne(input as never, signal) as never,
     defaultBot: () => botsCore.bots.stored()?.id ?? null, isDisposed,
   });
+  botThreadsWiring.attachSignals(signalsWiring.signals);
 
   agentConfig.registerMergedTools();
 

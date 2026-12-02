@@ -8,6 +8,7 @@ import type { FeedCallbackInput } from "../feed/contract";
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
 import { signalsDir } from "../signals/config";
+import { threadHolds } from "../thread-holds";
 import { SIGNALS_CHANGED_CHANNEL, signalsRpcContract } from "../signals/contract";
 import { SIGNALS_CALLBACK, SignalsService, type SignalsDeps } from "../signals/service";
 
@@ -34,7 +35,8 @@ export function ownerWaker(deps: {
       if (await deps.threadGone(owner)) throw new Error(`Thread ${owner} is archived or deleted.`);
       threadId = owner;
     }
-    await deps.send(threadId, text);
+    // A thread that is moving (src/thread-holds.ts): the wake goes where it moved.
+    await deps.send(await threadHolds.redirect(threadId), text);
   };
 }
 

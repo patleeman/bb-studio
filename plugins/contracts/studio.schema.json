@@ -16423,13 +16423,42 @@
                             "null"
                           ]
                         },
-                        "state": {
+                        "phase": {
                           "type": "string",
                           "enum": [
                             "started",
+                            "spawned",
+                            "pointed",
+                            "repointed",
+                            "archived",
                             "moved",
                             "rolled-back"
                           ]
+                        },
+                        "handoffSeq": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "projectId": {
+                                "type": "string"
+                              },
+                              "automationId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "projectId",
+                              "automationId"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "repointed": {
                           "anyOf": [
@@ -16451,6 +16480,15 @@
                                 "signals": {
                                   "type": "number"
                                 },
+                                "workers": {
+                                  "type": "number"
+                                },
+                                "workbench": {
+                                  "type": "number"
+                                },
+                                "notes": {
+                                  "type": "number"
+                                },
                                 "pushLevel": {
                                   "type": "boolean"
                                 }
@@ -16461,6 +16499,9 @@
                                 "tasks",
                                 "feed",
                                 "signals",
+                                "workers",
+                                "workbench",
+                                "notes",
                                 "pushLevel"
                               ],
                               "additionalProperties": false
@@ -16493,7 +16534,9 @@
                         "hostName",
                         "target",
                         "fromHostId",
-                        "state",
+                        "phase",
+                        "handoffSeq",
+                        "paused",
                         "repointed",
                         "warnings",
                         "createdAt",
@@ -16587,13 +16630,42 @@
               "null"
             ]
           },
-          "state": {
+          "phase": {
             "type": "string",
             "enum": [
               "started",
+              "spawned",
+              "pointed",
+              "repointed",
+              "archived",
               "moved",
               "rolled-back"
             ]
+          },
+          "handoffSeq": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "automationId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "automationId"
+              ],
+              "additionalProperties": false
+            }
           },
           "repointed": {
             "anyOf": [
@@ -16615,6 +16687,15 @@
                   "signals": {
                     "type": "number"
                   },
+                  "workers": {
+                    "type": "number"
+                  },
+                  "workbench": {
+                    "type": "number"
+                  },
+                  "notes": {
+                    "type": "number"
+                  },
                   "pushLevel": {
                     "type": "boolean"
                   }
@@ -16625,6 +16706,9 @@
                   "tasks",
                   "feed",
                   "signals",
+                  "workers",
+                  "workbench",
+                  "notes",
                   "pushLevel"
                 ],
                 "additionalProperties": false
@@ -16657,7 +16741,9 @@
           "hostName",
           "target",
           "fromHostId",
-          "state",
+          "phase",
+          "handoffSeq",
+          "paused",
           "repointed",
           "warnings",
           "createdAt",
@@ -16727,13 +16813,42 @@
                 "null"
               ]
             },
-            "state": {
+            "phase": {
               "type": "string",
               "enum": [
                 "started",
+                "spawned",
+                "pointed",
+                "repointed",
+                "archived",
                 "moved",
                 "rolled-back"
               ]
+            },
+            "handoffSeq": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "paused": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "automationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "automationId"
+                ],
+                "additionalProperties": false
+              }
             },
             "repointed": {
               "anyOf": [
@@ -16755,6 +16870,15 @@
                     "signals": {
                       "type": "number"
                     },
+                    "workers": {
+                      "type": "number"
+                    },
+                    "workbench": {
+                      "type": "number"
+                    },
+                    "notes": {
+                      "type": "number"
+                    },
                     "pushLevel": {
                       "type": "boolean"
                     }
@@ -16765,6 +16889,9 @@
                     "tasks",
                     "feed",
                     "signals",
+                    "workers",
+                    "workbench",
+                    "notes",
                     "pushLevel"
                   ],
                   "additionalProperties": false
@@ -16797,7 +16924,9 @@
             "hostName",
             "target",
             "fromHostId",
-            "state",
+            "phase",
+            "handoffSeq",
+            "paused",
             "repointed",
             "warnings",
             "createdAt",

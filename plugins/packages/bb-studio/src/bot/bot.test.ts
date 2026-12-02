@@ -1842,6 +1842,8 @@ it("end to end: Main on host A moves to host B; its heartbeat and a BB automatio
   stub("environments.listProviders", async () => [{ id: "personal-workspace", acceptsEmptyInputs: true, machineAvailability: {} }]);
   stub("projects.list", async () => [{ id: PERSONAL_PROJECT_ID }]);
   stub("threads.unarchive", async ({ threadId }: { threadId: string }) => { x.threads.set(threadId, { ...x.threads.get(threadId)!, archivedAt: null }); return {}; });
+  stub("system.config", async () => ({ primaryHostId: "host_a" }));
+  stub("threads.events.list", async () => [{ seq: 1, type: "item/completed" }]);
   x.spawn.mockImplementationOnce(async (args) => {
     const env = args as unknown as { environment: { machine: { hostId: string } } };
     const made = x.add({ id: "t_b", projectId: args.projectId, title: args.title ?? null, environmentId: "env_b", status: "idle" });
@@ -1852,7 +1854,7 @@ it("end to end: Main on host A moves to host B; its heartbeat and a BB automatio
   const moves = new MainMoves({
     db: x.db as never, sdk: x.bb.sdk, kv: { get: async <T>(key: string) => kv.get(key) as T | undefined, set: async (key, value) => { kv.set(key, value); } },
     bot: (ref) => x.bots.stored(ref), pointMain: (botId, threadId, previous) => x.bots.moveMain(botId, threadId, previous),
-    conversation: () => null, recordConversation: () => {}, history: async () => "history", signalsRoot: () => null, automationsOff: async () => false, changed: () => {},
+    conversation: () => null, recordConversation: () => {}, history: async () => "history", signals: () => null, automationsOff: async () => false, changed: () => {},
   });
 
   const result = await moves.migrate({ machine: "box-b" });

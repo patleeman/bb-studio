@@ -639,29 +639,42 @@ reports once per outage, shows machine offline, and resumes when it reconnects.
 
 ### Main machine
 
-To move a Bot's Main to another machine (for example after a server move, when
-an imported Main still runs in the old machine's folder), run
-`bb studio main-migrate <machine|server> [--bot <id|name>] [--conversation <thread id>]…`.
-Use `--environment <env id>` instead of a machine to reuse an existing
-environment. `server` (or null) uses the server's own personal workspace.
+The user moves a Bot's Main to another machine (for example after a server
+move, when an imported Main still runs in the old machine's folder) with
+`bb studio main-migrate <machine|server> [--bot <id|name>] [--conversation <thread id>]…`,
+run in a terminal. The command refuses an agent's thread, and other plugins
+can't call it. Tell the user the command; don't run it. `--environment <env id>`
+reuses an existing environment instead of a machine. `server` uses the server's
+own personal workspace.
 
-- It refuses while Main (or a listed conversation) is working. Wait for the
-  turn to end.
-- It starts a new thread in a fresh environment there (the host's
-  `personal-workspace`, like runners). The new thread gets a handoff with the
-  newest turns word for word, an outline of the rest, and a transcript file to
-  grep. The old thread stays in the Bot's history and search.
-- The new thread becomes Main: heartbeat, check-ins, reminders, runner reports
-  and push routing go there. BB automations whose target is the old Main, tasks
-  it owns, feed publishers and routes, Signals sources whose `owner` is the old
-  thread, and its push level move to the new one. The old thread is archived,
-  not deleted.
-- It is safe to run again. A Main already on that machine is left alone, and a
-  move that stopped part way finishes without starting a second thread. Exit
-  code 3 means it moved but some re-pointing failed; read the warnings.
-- `bb studio main-migrate status` lists moves.
-  `bb studio main-migrate rollback [<thread id>]` unarchives the old thread, makes it Main again, re-points everything back and
-  archives the new one.
+- It refuses while Main, or a listed conversation, is working or starting.
+- While it runs, Studio's own runs to that thread (check-ins, reminders,
+  Signals wakes, runner reports, feed actions) wait, and BB automations aimed
+  at it are paused. They go to the new thread after the move.
+- It starts a new thread in a fresh environment there. The new thread gets a
+  handoff: the newest turns word for word, an outline of the rest, and a
+  transcript file. The old thread stays in the Bot's history and search.
+- The new thread becomes Main. Heartbeat, check-ins, reminders and runner
+  reports go there. Anything that named the old thread moves to the new one:
+  - BB automations;
+  - tasks;
+  - feed publishers and routes;
+  - Signals sources' `owner`;
+  - workers;
+  - Workbench tabs;
+  - open page notes;
+  - the push level.
+- The old thread is archived quietly (no Finish card), not deleted. If the user
+  typed into it during the move, the new thread is told. If it is still working
+  then, the move stops; run the command again when it is idle to finish.
+- Running the command again is safe. A Main already on that machine is left
+  alone. A move that stopped part way picks up where it stopped (same target
+  only) and never starts a second thread. Exit code 3 means it moved but some
+  re-pointing failed; read the warnings.
+- `bb studio main-migrate status` lists moves and the step each one reached.
+  `bb studio main-migrate rollback [<thread id>]` undoes a move, finished or
+  partial. It unarchives the old thread, makes it Main again, re-points
+  everything back and archives the new one.
 
 "Continue in new" does not move a Main: the new conversation reuses the old
 conversation's environment, so it stays on the same machine.

@@ -1,3 +1,4 @@
+import { HELD_REASON, threadHolds } from "../thread-holds";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { migratedPluginDb } from "../test/migrated-db";
@@ -69,6 +70,22 @@ it("sends a due run as the automations plugin does: the marker, the prompt, stee
   x.target.current = { threadId: "thr", prompt: "Again.", permissionMode: "full" };
   await x.due();
   expect(x.send.mock.calls[1]![0]).toMatchObject({ permissionMode: "full", input: [{ text: "[bb automation due:trg_runner_run_1]\n\nAgain." }] });
+});
+
+it("keeps a run due while its thread is held for a move, then sends it to the thread the run resolves to", async () => {
+  const x = await setup();
+  x.scheduler.ensure(KEY, HOURLY, true);
+  threadHolds.hold("thr");
+  try {
+    await x.due();
+    expect(x.send).not.toHaveBeenCalled();
+    expect(x.scheduler.runs(KEY)[0]).toMatchObject({ status: "skipped", error: HELD_REASON });
+    // Main moved: the resolver names the new thread, which isn't held.
+    x.add({ id: "thr_new", environmentId: "env_thr" });
+    x.target.current = { threadId: "thr_new", prompt: "Check the inbox." };
+    await x.engine.tick();
+    expect(x.send.mock.calls.map(([c]) => c.threadId)).toEqual(["thr_new"]);
+  } finally { threadHolds.release("thr"); }
 });
 
 it("closes a run when its thread goes idle (succeeded, with the reply) or fails (failed, with the error)", async () => {
