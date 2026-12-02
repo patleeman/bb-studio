@@ -27,7 +27,11 @@ import { readMirroredSince, readMirrorLive } from "../mirror-live";
 import { registerOnboarding } from "../onboarding-register";
 import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
 import { moveProviderContract } from "../provider-move/contract";
-import { MoveHandoffs } from "../provider-move/handoff";
+import { buildHandoff, MoveHandoffs, type HandoffDeps } from "../provider-move/handoff";
+import { readFile } from "node:fs/promises";
+import { MainMoves, MOVE_HISTORY_TOKENS } from "../bot/main-move";
+import { automationsPluginOff } from "../automations-plugin";
+import { signalsDir } from "../signals/config";
 import { quietByDefault } from "../push-levels";
 import type { Runners } from "../runners";
 import type { StudioServices } from "../services";
@@ -147,6 +151,32 @@ export function setupBotThreads({
     kv: bb.storage.kv,
     log: (message) => bb.log.warn(message),
   });
+  // A Bot's Main (and conversations) moved to another machine (src/bot/main-move.ts): the same history handoff, under its own heading.
+  const handoffDeps: HandoffDeps = {
+    listEvents: async ({ threadId, afterSeq, limit, types }) => await bb.sdk.threads.events.list({ threadId, afterSeq: String(afterSeq), order: "asc", limit: String(limit), types: [...types] as unknown as NonNullable<Parameters<typeof bb.sdk.threads.events.list>[0]["types"]> }) as { seq?: number; type?: string; createdAt?: number; data?: unknown }[],
+    dirFor: async (threadId) => {
+      const location = await bb.sdk.threads.storageLocation({ threadId }).catch(() => null);
+      const root = location?.storageRootPath;
+      return root && existsSync(root) ? join(root, "studio-move", threadId) : join(dirname(db.name), "move-provider", threadId);
+    },
+    secrets: knownSecrets,
+    kv: bb.storage.kv,
+    log: (message) => bb.log.warn(message),
+  };
+  const mainMoves = new MainMoves({
+    db, sdk: bb.sdk, kv: bb.storage.kv,
+    bot: (ref) => ref ? bots.stored(ref) ?? bots.list().find((each) => each.name.toLowerCase() === ref.trim().toLowerCase()) ?? null : bots.stored(),
+    pointMain: (botId, threadId, previous) => bots.moveMain(botId, threadId, previous),
+    conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain } : null; },
+    recordConversation: (threadId, botId) => { botThreads.store.recordConversation(threadId, botId); },
+    history: async (threadId, input) => {
+      const built = await buildHandoff(handoffDeps, { threadId, from: { providerId: input.providerId, model: input.model }, to: { providerId: input.providerId, model: input.model }, historyTokens: MOVE_HISTORY_TOKENS, headline: { title: input.title, detail: input.detail } });
+      return await readFile(built.handoffPath, "utf8");
+    },
+    signalsRoot: () => { try { return signalsDir(bb.server.experimental_dataDir, bb.pluginId); } catch { return null; } },
+    automationsOff: automationsPluginOff(bb.sdk),
+    changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["conversations"] as const }))),
+  });
   bb.rpc.register(moveProviderContract, {
     "moveProvider.prepare": ({ threadId, from, to, historyTokens }) => moveHandoffs.prepare(threadId, { from, to, historyTokens }),
   });
@@ -200,6 +230,7 @@ export function setupBotThreads({
     threadSeeds,
     knownSecrets,
     moveHandoffs,
+    mainMoves,
     pushRpc,
   };
 }

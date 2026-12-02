@@ -335,6 +335,13 @@ const botPageState = z.object({ groupNames: z.record(z.string(), z.string()), di
 /** A Bot's runner (src/runners.ts): a long-lived thread on its own schedule that reports only through runner_report. */
 const runnerSchedule = heartbeatRunSchema.omit({ enabled: true, time: true }).extend({ time: heartbeatRunSchema.shape.time.default("09:00") });
 const runnerLevel = z.enum(["log", "tell", "urgent"]);
+const mainMoveRecord = z.object({
+  id: z.string(), botId: z.string(), kind: z.enum(["main", "conversation"]), oldThreadId: z.string(), newThreadId: z.string().nullable(),
+  hostId: z.string().nullable(), hostName: z.string().nullable(), target: z.string(), fromHostId: z.string().nullable(), state: z.enum(["started", "moved", "rolled-back"]),
+  repointed: z.object({ automations: z.number(), checkins: z.number(), tasks: z.number(), feed: z.number(), signals: z.number(), pushLevel: z.boolean() }).nullable(),
+  warnings: z.array(z.string()), createdAt: z.number(), updatedAt: z.number(),
+});
+const mainMoveResult = z.object({ botId: z.string(), results: z.array(z.object({ kind: z.enum(["main", "conversation"]), oldThreadId: z.string(), newThreadId: z.string().nullable(), status: z.enum(["moved", "already-moved", "already-there"]), record: mainMoveRecord.nullable() })) });
 const runner = z.object({
   machine: z.string().nullable().optional(), machineName: z.string().nullable().optional(), machineOffline: z.boolean().optional(),
   id: z.string(),
@@ -655,6 +662,12 @@ export const rpcContract = defineRpcContract({
   bot_runner_create: { input: z.object({ botId, name: runnerName, job: runnerJob, schedule: runnerSchedule, machine: z.string().nullable().optional(), confirm: z.boolean().optional() }), output: runner },
   bot_runner_update: { input: z.object({ botId, id: runnerId, name: runnerName.optional(), job: runnerJob.optional(), schedule: runnerSchedule.optional(), machine: z.string().nullable().optional(), confirm: z.boolean().optional() }), output: runner },
   bot_runner_migrate: { input: z.object({ botId, id: runnerId, machine: z.string().nullable(), confirm: z.boolean().optional() }), output: runner },
+  /** Moves the Bot's Main (and the conversations listed) to another machine with a handoff; the old threads are archived (src/bot/main-move.ts). machine null or "server": the server's own personal workspace. */
+  bot_main_migrate: { input: z.object({ botId, machine: z.string().nullable().optional(), environmentId: z.string().optional(), includeConversations: z.array(z.string()).max(50).optional() }), output: mainMoveResult },
+  /** Undoes the newest move of the Main (or of a moved thread, old or new id). */
+  bot_main_migrate_rollback: { input: z.object({ botId, threadId: z.string().optional() }), output: mainMoveRecord },
+  /** The Bot's Main and conversation moves. */
+  bot_main_moves: { input: forBot, output: z.array(mainMoveRecord) },
   bot_runner_machines: { input: forBot, output: z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean() })) },
   bot_runner_install_provider: { input: z.object({ botId, id: runnerId.optional(), machine: z.string() }), output: z.object({ ok: z.literal(true) }) },
   bot_runner_preflight: { input: z.object({ botId, id: runnerId.optional(), machine: z.string().nullable().optional(), job: runnerJob }), output: z.object({ machine: z.string().nullable(), machineName: z.string().nullable(), warnings: z.array(z.string()), blocked: z.string().nullable(), install: z.boolean(), providerName: z.string(), signInHint: z.string().nullable() }) },

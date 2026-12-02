@@ -112,7 +112,7 @@ async function setup(migrations = MIGRATIONS) {
   const userSkillsDir = await mkdtemp(join(tmpdir(), "bot-skills-"));
   const memory = { exists: (id: string) => pages.has(id), markdown: (id: string) => pages.get(id)?.markdown ?? null };
   bots.current = new Bots({ db, sdk: bb.sdk, leads, changed: () => {}, presenceChanged: () => {}, memory, userSkillsDir });
-  return { send, clock, engine, scheduler, bb, db, leads, bots: bots.current, threads, add, spawn, stop, callRpc, automations, pages, userSkillsDir, update, list, pending, replies, get, del, execution, providerDefaults, projectDefault, noModel, signedOut };
+  return { harness, send, clock, engine, scheduler, bb, db, leads, bots: bots.current, threads, add, spawn, stop, callRpc, automations, pages, userSkillsDir, update, list, pending, replies, get, del, execution, providerDefaults, projectDefault, noModel, signedOut };
 }
 
 /** What each check-in on Studio's scheduler sends when it runs: its key, the thread it wakes and the prompt after the marker. */
@@ -1825,4 +1825,54 @@ it("pointMain() keeps heartbeat_was_on = 1 if restoring the heartbeat fails", as
   expect(restored).toBeTruthy();
   const row = x.db.prepare("SELECT heartbeat_was_on FROM bots WHERE id = ?").get(id) as { heartbeat_was_on: number };
   expect(row.heartbeat_was_on).toBe(1);
+});
+
+it("end to end: Main on host A moves to host B; its heartbeat and a BB automation targeting Main go to the new thread, the old one is archived and stays in the chain", async () => {
+  const x = await setup();
+  const { MainMoves } = await import("./main-move");
+  await x.bots.create({ name: "Dot", avatar: "🟣" });
+  const oldMain = x.bots.stored()!.threadId!;
+  x.threads.set(oldMain, { ...x.threads.get(oldMain)!, environmentId: "env_a", status: "idle" });
+  await x.bots.setRun({ enabled: true, cadence: "hourly" });
+  x.automations.push({ id: "a_brief", name: "Brief", enabled: true, trigger: {}, execution: { targetThreadId: oldMain, prompt: "Morning brief" } });
+  const envs: Record<string, { id: string; hostId: string }> = { env_a: { id: "env_a", hostId: "host_a" } };
+  const stub = (name: string, fn: (...args: never[]) => unknown) => (x.harness.sdk as unknown as { stub(name: string, fn: unknown): void }).stub(name, fn);
+  stub("hosts.list", async () => [{ id: "host_a", name: "laptop", status: "connected" }, { id: "host_b", name: "box-b", status: "connected" }]);
+  stub("environments.get", async ({ environmentId }: { environmentId: string }) => envs[environmentId]);
+  stub("environments.listProviders", async () => [{ id: "personal-workspace", acceptsEmptyInputs: true, machineAvailability: {} }]);
+  stub("projects.list", async () => [{ id: PERSONAL_PROJECT_ID }]);
+  stub("threads.unarchive", async ({ threadId }: { threadId: string }) => { x.threads.set(threadId, { ...x.threads.get(threadId)!, archivedAt: null }); return {}; });
+  x.spawn.mockImplementationOnce(async (args) => {
+    const env = args as unknown as { environment: { machine: { hostId: string } } };
+    const made = x.add({ id: "t_b", projectId: args.projectId, title: args.title ?? null, environmentId: "env_b", status: "idle" });
+    envs.env_b = { id: "env_b", hostId: env.environment.machine.hostId };
+    return made;
+  });
+  const kv = new Map<string, unknown>();
+  const moves = new MainMoves({
+    db: x.db as never, sdk: x.bb.sdk, kv: { get: async <T>(key: string) => kv.get(key) as T | undefined, set: async (key, value) => { kv.set(key, value); } },
+    bot: (ref) => x.bots.stored(ref), pointMain: (botId, threadId, previous) => x.bots.moveMain(botId, threadId, previous),
+    conversation: () => null, recordConversation: () => {}, history: async () => "history", signalsRoot: () => null, automationsOff: async () => false, changed: () => {},
+  });
+
+  const result = await moves.migrate({ machine: "box-b" });
+
+  expect(result.results[0]).toMatchObject({ status: "moved", oldThreadId: oldMain, newThreadId: "t_b" });
+  expect(envs.env_b!.hostId).toBe("host_b");
+  expect(x.bots.stored()!.threadId).toBe("t_b");
+  expect(x.leads.storedLead(PERSONAL_PROJECT_ID)).toBe("t_b");
+  expect((await checkins(x)).map((each) => each.threadId)).toEqual(["t_b"]);
+  expect((x.automations[0]!.execution as { targetThreadId: string }).targetThreadId).toBe("t_b");
+  expect(x.threads.get(oldMain)!.archivedAt).toBe(5);
+  expect(x.bots.chain()).toEqual([oldMain, "t_b"]);
+  // Run again: nothing more happens.
+  expect((await moves.migrate({ machine: "host_b" })).results[0]!.status).toBe("already-there");
+
+  // Roll back: the old Main is back, its heartbeat and the automation with it.
+  await moves.rollback({});
+  expect(x.bots.stored()!.threadId).toBe(oldMain);
+  expect(x.threads.get(oldMain)!.archivedAt).toBeNull();
+  expect((await checkins(x)).map((each) => each.threadId)).toEqual([oldMain]);
+  expect((x.automations[0]!.execution as { targetThreadId: string }).targetThreadId).toBe(oldMain);
+  expect(x.threads.get("t_b")!.archivedAt).toBe(5);
 });

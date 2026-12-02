@@ -637,6 +637,35 @@ The user signs in directly there using the provider hint; never copy credentials
 An offline machine skips due runs without falling back to the Mac. Studio
 reports once per outage, shows machine offline, and resumes when it reconnects.
 
+### Main machine
+
+To move a Bot's Main to another machine (for example after a server move, when
+an imported Main still runs in the old machine's folder), run
+`bb studio main-migrate <machine|server> [--bot <id|name>] [--conversation <thread id>]…`.
+Use `--environment <env id>` instead of a machine to reuse an existing
+environment. `server` (or null) uses the server's own personal workspace.
+
+- It refuses while Main (or a listed conversation) is working. Wait for the
+  turn to end.
+- It starts a new thread in a fresh environment there (the host's
+  `personal-workspace`, like runners). The new thread gets a handoff with the
+  newest turns word for word, an outline of the rest, and a transcript file to
+  grep. The old thread stays in the Bot's history and search.
+- The new thread becomes Main: heartbeat, check-ins, reminders, runner reports
+  and push routing go there. BB automations whose target is the old Main, tasks
+  it owns, feed publishers and routes, Signals sources whose `owner` is the old
+  thread, and its push level move to the new one. The old thread is archived,
+  not deleted.
+- It is safe to run again. A Main already on that machine is left alone, and a
+  move that stopped part way finishes without starting a second thread. Exit
+  code 3 means it moved but some re-pointing failed; read the warnings.
+- `bb studio main-migrate status` lists moves.
+  `bb studio main-migrate rollback [<thread id>]` unarchives the old thread, makes it Main again, re-points everything back and
+  archives the new one.
+
+"Continue in new" does not move a Main: the new conversation reuses the old
+conversation's environment, so it stays on the same machine.
+
 ## Agent guide
 
 Your instructions carry one-line pointers to these; the full rules are here.

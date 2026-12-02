@@ -707,6 +707,11 @@ export class Bots {
     this.deps.changed();
   }
 
+  /** A Main moved to another machine (src/bot/main-move.ts): the Bot's Main is `threadId` now, as pointMain moves it. */
+  async moveMain(botId: string, threadId: string, previous: string | null): Promise<void> {
+    await this.pointMain(this.need(botId), threadId, previous);
+  }
+
   /**
    * Its heartbeat and active check-ins and reminders that a lost Main turned
    * off (before Studio made a new Main) come back on, from now.

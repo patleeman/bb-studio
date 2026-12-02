@@ -3694,6 +3694,15 @@ of Staff", with the same thread and check-ins; rename it from its page.
     schedule, reports and automation, starts a new hidden thread with the last
     3 reports as a handoff, retargets the automation, then archives the old thread.
     Spawn, retarget or handoff failures preserve the old thread and target.
+  - **Main**: `bbs studio main-migrate <machine|server> [--bot …] [--conversation …]`
+    (RPC `bot_main_migrate`, `src/bot/main-move.ts`) moves a Bot's Main, and any
+    conversations named, to a fresh environment on another machine. The new thread
+    gets the history handoff (recent turns, an outline, a transcript file) and
+    becomes Main. Automations, check-ins, tasks, feed routes, Signals owners and
+    the push level that named the old thread move to it. The old thread is archived
+    and stays in the Bot's chain. The command refuses while Main is working, does
+    nothing when Main is already on that machine, and resumes a move that stopped
+    part way. `bbs studio main-migrate rollback` undoes it.
   - **Offline machines**: due runs are skipped, with **machine offline** in the
     runner state and one Bot alert per outage. There is no queue or fallback.
     Studio suspends the automation during the outage so BB does not retry the

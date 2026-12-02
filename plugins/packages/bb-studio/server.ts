@@ -179,7 +179,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb, hub: builtins.hub, searchIndex: hubWiring.searchIndex, tags: hubWiring.tags,
     stars: hubWiring.stars, tabs: hubWiring.tabs, changes, itemIndex, workspace: hubWiring.workspace,
     services, providerComments: hubWiring.providerComments, projectLeads: botsCore.projectLeads,
-    bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, botFinish: botThreadExtras.botFinish,
+    bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, mainMoves: botThreadsWiring.mainMoves, botFinish: botThreadExtras.botFinish,
     botTrash: botThreadExtras.botTrash, nudges: botCare.nudges, ownedThreads: runnersWiring.ownedThreads,
     sideThreads: botCare.sideThreads, themes: botsCore.themes, themeService: botsCore.themeService,
     themeGpu: botsCore.themeGpu, presenceService: botsCore.presenceService, presenceChecks: botsCore.presenceChecks,
@@ -267,7 +267,7 @@ export default async function plugin(bb: BbPluginApi) {
     explore: builtins.explore, pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
     listItems, formatList: formatList as never, overview: hubWiring.overview,
-    starredItems: views.starredItems, resolveProject, moveItemsReport,
+    starredItems: views.starredItems, resolveProject, moveItemsReport, mainMoves: botThreadsWiring.mainMoves,
   });
 
   // The feed (src/feed/): its tools come after the others so the earlier order, and prompt caches, stay.

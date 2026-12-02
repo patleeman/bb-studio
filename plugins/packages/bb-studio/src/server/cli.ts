@@ -38,6 +38,7 @@ import type { ToolGateway } from "../tool-gateway/server/register";
 import { botCli, BOT_USAGE, moveProviderCli, MOVE_USAGE, runnerCli, RUNNER_USAGE, toolDeliveryCli, TOOL_DELIVERY_USAGE } from "../provider-move/cli";
 import type { MoveProviderService } from "../provider-move/service";
 import type { ToolDeliveryStore } from "../tool-delivery";
+import { MAIN_MIGRATE_USAGE, mainMigrateCli, type MainMoves } from "../bot/main-move";
 
 const MAX_LISTED = 100;
 
@@ -53,6 +54,8 @@ const cliPath = (path: string, cwd: string | undefined) => (isAbsolute(path) ? p
 
 export interface StudioCliDeps {
   bb: BbPluginApi;
+  /** Moves of a Bot's Main to another machine (src/bot/main-move.ts). */
+  mainMoves?: MainMoves;
   hub: StudioHub;
   moveProvider: MoveProviderService;
   toolDelivery: ToolDeliveryStore;
@@ -120,6 +123,7 @@ export function registerStudioCli({
   starredItems,
   resolveProject,
   moveItemsReport,
+  mainMoves,
 }: StudioCliDeps): void {
   bb.cli.register(studioCliRegistration({
     name: "studio",
@@ -151,6 +155,7 @@ export function registerStudioCli({
       { name: "move-provider", summary: "Move threads to another provider with their history; status and verify", usage: MOVE_USAGE },
       { name: "bot", summary: "A Bot's default model for new conversations", usage: BOT_USAGE },
       { name: "runner", summary: "Move runners' threads to another provider", usage: RUNNER_USAGE },
+      { name: "main-migrate", summary: "Move a Bot's Main (and conversations) to another machine; status and rollback", usage: MAIN_MIGRATE_USAGE },
       { name: "tool-delivery", summary: "How each provider's sessions get Studio's on-demand tools", usage: TOOL_DELIVERY_USAGE },
       { name: "strands", summary: "A conversation's strands (its lines of work), their live states, and how its newest messages were sorted", usage: STRANDS_USAGE },
     ],
@@ -169,6 +174,7 @@ export function registerStudioCli({
       if (argv[0] === "presence") return runPresenceCli(argv.slice(1), { service: presenceService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)) });
       if (argv[0] === "theme") return runThemeCli(argv.slice(1), { service: themeService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)), weather: { sky: () => forestWeather.sky(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), setCity: (city) => forestWeather.setCity(city) }, sky: { place: () => forestWeather.place(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), preview: () => readPreview(bb.storage.kv), setPreview: (at) => writePreview(bb.storage.kv, at), view: () => readView(bb.storage.kv), setView: (view) => writeView(bb.storage.kv, view), now: () => Date.now(), zoneOffsetMinutes: () => -new Date().getTimezoneOffset() } });
       if (argv[0] === "strands") return strands.cli(argv.slice(1), ctx);
+      if (argv[0] === "main-migrate") return mainMoves ? mainMigrateCli(argv.slice(1), mainMoves) : { exitCode: 1, stderr: "Main moves aren't loaded.\n" };
       if (argv[0] === "move-provider" || argv[0] === "bot" || argv[0] === "runner" || argv[0] === "tool-delivery") {
         const moveDeps = { service: moveProvider, toolDelivery, callerThreadId: ctx.threadId ?? null };
         if (argv[0] === "move-provider") return moveProviderCli(argv.slice(1), moveDeps);
