@@ -7,7 +7,7 @@ import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
 import { errorText } from "../hub";
-import { STUDIO_PLUGIN_ID, STUDIO_REALTIME_CHANNEL } from "../kit/contract";
+import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { rpcErrorStatus } from "../kit/server/index";
 import { registerLoops } from "../loops/register";
 import { scheduledContract, scheduledItems } from "../loops/scheduled";
@@ -21,12 +21,11 @@ import { registerTasks } from "../tasks/register";
 import { SpawnLinks } from "../tasks/spawn";
 import { assertTasksReady, TaskStore, tasksUnavailable } from "../tasks/store";
 import { registerUserTasks } from "../tasks/user";
-import { registerToolGateway } from "../tool-gateway/server/register";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { registerWorkCards } from "../work/register";
 
-export interface TasksAndGatewayDeps {
+export interface TasksDeps {
   bb: BbPluginApi;
   db: ReturnType<BbPluginApi["storage"]["database"]>;
   bots: Bots;
@@ -34,16 +33,15 @@ export interface TasksAndGatewayDeps {
   studioSettings: StudioSettingsStore;
   tagsChanged: () => void;
   postToBot: (text: string) => Promise<void>;
-  onToolGatewayRequested: () => void;
   getRunners: () => Runners;
   onAreaRunEnd: () => void;
 }
 
 /**
- * Registers loops, work cards, tasks, Tool Gateway, user tasks, and automation
- * tasks, along with the scheduler/thread listeners that settle them.
+ * Registers loops, work cards, tasks, user tasks, and automation tasks, along
+ * with the scheduler/thread listeners that settle them.
  */
-export async function setupTasksAndGateway({
+export function setupTasks({
   bb,
   db,
   bots,
@@ -51,10 +49,9 @@ export async function setupTasksAndGateway({
   studioSettings,
   tagsChanged,
   postToBot,
-  onToolGatewayRequested,
   getRunners,
   onAreaRunEnd,
-}: TasksAndGatewayDeps) {
+}: TasksDeps) {
   // When a strand's "needs you" push went out, by Bot: Main's own reply push stays quiet for a few minutes after it.
   const taskPushedAt = new Map<string, number>();
   const loops = registerLoops(bb, db);
@@ -70,17 +67,6 @@ export async function setupTasksAndGateway({
   });
   const threadFacts = () => listThreadFacts(bb.sdk as never);
   registerTasks(bb, db, postToBot, undefined, undefined, { links: spawnLinks, check: async () => (await userTasks.check()).problems });
-  // A request for an MCP server makes no to-do: it is "needs you" on its strand (src/strands/states.ts), which pushes once.
-  const toolGateway = await registerToolGateway(bb, {
-    db,
-    dataDir: bb.server.experimental_dataDir,
-    pluginId: STUDIO_PLUGIN_ID,
-    todos: {
-      create: async () => { onToolGatewayRequested(); return null; },
-      close: async () => {},
-    },
-  });
-  bb.onDispose(() => toolGateway.dispose());
   const userTasks = registerUserTasks(bb, db, {
     zone: () => loopTimeZone(process.env, studioSettings.current().todosTimeZone),
     dir: taskThreads,
@@ -119,7 +105,6 @@ export async function setupTasksAndGateway({
     taskThreads,
     linkStore,
     threadFacts,
-    toolGateway,
     automationTasks,
     taskStep,
     syncAutomationTasks,

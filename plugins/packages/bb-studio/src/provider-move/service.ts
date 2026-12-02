@@ -3,7 +3,7 @@
 // first, then core's POST /api/v1/threads/:id/move-provider, which clears the
 // provider session and swaps provider and model in one transaction. Then the
 // Studio side: BB automations and Studio automations that target the thread,
-// Bots' default models, router rules.
+// Bots' default models.
 //
 // Idempotent and resumable. A thread already on the target is
 // "already-moved" without a core call, and its patches run again (each one
@@ -20,10 +20,10 @@
 // the same threads in the same order with the same reasons.
 import { moveMaxChars } from "./handoff";
 import {
-  coreOutcome, DEFAULT_HISTORY_TOKENS, ledgerStateFor, LEDGER_KEY, parseLedger, parsePatchLedger, PATCHES_KEY, rewriteRouterPolicy, summarize, targetPermission,
+  coreOutcome, DEFAULT_HISTORY_TOKENS, ledgerStateFor, LEDGER_KEY, parseLedger, parsePatchLedger, PATCHES_KEY, summarize, targetPermission,
   type PatchLedger,
   type AutomationItem, type BotDefaultItem, type CoreMoveBody, type CoreMoveResponse, type Ledger, type LedgerEntry, type MoveRequest,
-  type PermissionMode, type Role, type RouterItem, type RouterPolicy, type Summary, type ThreadItem,
+  type PermissionMode, type Role, type Summary, type ThreadItem,
 } from "./core";
 
 export interface ThreadInfo {
@@ -100,7 +100,6 @@ export interface MoveDeps {
   studioAutomations(threadIds: readonly string[]): StudioAutomation[];
   setStudioAutomationModel(id: string, providerId: string, model: string): void;
   setBotDefault(botId: string, providerId: string, model: string): Promise<void>;
-  router?: { get(): Promise<RouterPolicy>; set(policy: RouterPolicy): Promise<void> };
   moveEvents(threadId: string): Promise<MoveEventStatus>;
   /** W2: whether the stored handoff was delivered to the first turn; null when it can't say. */
   handoffDelivered?(threadId: string, moveAt: number | null): Promise<boolean | null>;
@@ -131,7 +130,6 @@ export interface MoveOptions {
   /** Patch BB and Studio automations that target moved threads. */
   automations: boolean;
   botDefaults: boolean;
-  routerRules: boolean;
   /** A running thread is skipped, not deferred. */
   noDefer?: boolean;
   /** The thread running this command: never moved from inside itself. */
@@ -144,7 +142,6 @@ export interface MoveReport {
   threads: ThreadItem[];
   automations: AutomationItem[];
   botDefaults: BotDefaultItem[];
-  router: RouterItem | null;
   summary: Summary;
 }
 
@@ -259,10 +256,8 @@ export class MoveProviderService {
     const owedBots = Object.entries(patches.botDefaults).filter(([, f]) => f.providerId === options.to && f.model === model).map(([id]) => id);
     const botTargets = [...new Set([...(options.botDefaults ? botIds : []), ...owedBots])];
     const botDefaults = botTargets.length ? await this.patchBotDefaults(botTargets, options.to, model, options.dryRun) : [];
-    const owedRouter = patches.router && patches.router.providerId === options.to && patches.router.model === model ? patches.router : null;
-    const router = options.routerRules || owedRouter ? await this.patchRouter(selection.from ?? owedRouter?.fromProviderId, options.to, model, options.dryRun) : null;
-    if (!options.dryRun) await this.recordOtherPatches(botDefaults, router, selection.from ?? owedRouter?.fromProviderId ?? null, options.to, model);
-    return { dryRun: options.dryRun, to: { providerId: options.to, model, permission: options.permission ?? null, historyTokens }, threads: items, automations, botDefaults, router, summary: summarize(items) };
+    if (!options.dryRun) await this.recordBotDefaultPatches(botDefaults, options.to, model);
+    return { dryRun: options.dryRun, to: { providerId: options.to, model, permission: options.permission ?? null, historyTokens }, threads: items, automations, botDefaults, summary: summarize(items) };
   }
 
   private inFlightItem(thread: ThreadInfo, role: Role, request: MoveRequest): ThreadItem {
@@ -290,7 +285,7 @@ export class MoveProviderService {
     return write;
   }
 
-  private recordOtherPatches(botDefaults: readonly BotDefaultItem[], router: RouterItem | null, fromProviderId: string | null, providerId: string, model: string): Promise<void> {
+  private recordBotDefaultPatches(botDefaults: readonly BotDefaultItem[], providerId: string, model: string): Promise<void> {
     const write = this.ledgerWrite.then(async () => {
       const patches = await this.patchLedger();
       const at = this.now();
@@ -298,8 +293,6 @@ export class MoveProviderService {
         if (each.result === "failed") patches.botDefaults[each.botId] = { providerId, model, error: each.reason ?? "failed", at };
         else delete patches.botDefaults[each.botId];
       }
-      if (router?.result === "failed" && fromProviderId) patches.router = { providerId, model, fromProviderId, error: router.reason ?? "failed", at };
-      else if (router && router.result !== "failed") patches.router = null;
       await this.deps.kv.set(PATCHES_KEY, patches);
     });
     this.ledgerWrite = write.catch(() => {});
@@ -451,20 +444,6 @@ export class MoveProviderService {
     return out;
   }
 
-  private async patchRouter(fromProviderId: string | undefined, providerId: string, model: string, dryRun: boolean): Promise<RouterItem> {
-    if (!this.deps.router) return { result: "skipped", targetsChanged: 0, reason: "the router isn't loaded" };
-    if (!fromProviderId) return { result: "skipped-info", targetsChanged: 0, reason: "--router-rules rewrites only with --from; router rules left as they are" };
-    try {
-      const { policy, changed } = rewriteRouterPolicy(await this.deps.router.get(), fromProviderId, { providerId, model });
-      if (!changed) return { result: "unchanged", targetsChanged: 0 };
-      if (dryRun) return { result: "would-patch", targetsChanged: changed };
-      await this.deps.router.set(policy);
-      return { result: "patched", targetsChanged: changed };
-    } catch (error) {
-      return { result: "failed", targetsChanged: 0, reason: errorText(error) };
-    }
-  }
-
   /** Runners with a thread, a Bot's (by id or name) or every Bot's; null for an unknown Bot. */
   runners(botRef?: string): { id: string; name: string; threadId: string }[] | null {
     const bot = botRef ? resolveBot(this.deps.bots(), botRef) : null;
@@ -482,7 +461,7 @@ export class MoveProviderService {
     if (!chosen) throw new MoveInputError(`${providerId} has no default model; give --model.`);
     if (target.models.length && !target.models.includes(chosen)) throw new MoveInputError(`${providerId} doesn't offer ${chosen}. It offers: ${target.models.slice(0, 20).join(", ")}.`);
     const [item] = await this.patchBotDefaults([bot.id], providerId, chosen, dryRun);
-    if (!dryRun) await this.recordOtherPatches([item!], null, null, providerId, chosen);
+    if (!dryRun) await this.recordBotDefaultPatches([item!], providerId, chosen);
     return item!;
   }
 

@@ -20,7 +20,6 @@ import { createMoveProvider } from "../provider-move/register";
 import type { registerPages } from "../pages/server";
 import type { ProjectLeads } from "../project-lead";
 import type { MoveHandoffs } from "../provider-move/handoff";
-import type { registerRouter } from "../router/register";
 import type { SearchIndex } from "../search-index";
 import type { SkillLearning } from "../skill-learning";
 import type { registerTalk } from "../talk/server";
@@ -58,7 +57,6 @@ export interface PlatformLifecycleDeps {
   projectLeads: ProjectLeads;
   automations: Automations;
   learning: SkillLearning;
-  modelRouter: Awaited<ReturnType<typeof registerRouter>>;
   moveHandoffs: MoveHandoffs;
   isClassifier: (title: string | null | undefined) => boolean;
   tagsChanged: () => void;
@@ -92,7 +90,6 @@ export function setupPlatformLifecycle({
   projectLeads,
   automations,
   learning,
-  modelRouter,
   moveHandoffs,
   isClassifier,
   tagsChanged,
@@ -159,7 +156,6 @@ export function setupPlatformLifecycle({
     botThreads: async (botId) => [...new Set([...bots.chain(botId), ...(await bots.started(botId)).map((thread) => thread.id)])],
     setBotDefault: async (botId, providerId, model) => { await bots.setDefaultModel({ botId, providerId, model }); },
     leadThreads: () => projectLeads.list().flatMap((lead) => (lead.leadThreadId ? [lead.leadThreadId] : [])),
-    router: { get: async () => modelRouter.current(), set: async (policy) => { await modelRouter.setPolicy(policy as never); } },
     // The handoff (src/provider-move/handoff.ts): built at move time; delivered when the first turn after the move got it
     // (not just its header). "Stored handoff gone" isn't the signal: it is forgotten only on the turn after.
     prepare: (threadId, input) => moveHandoffs.prepare(threadId, input),

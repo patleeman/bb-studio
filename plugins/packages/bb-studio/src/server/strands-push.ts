@@ -29,7 +29,6 @@ export interface StrandsPushDeps {
   knownSecrets: () => Promise<string[]>;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   restoreMainFailed: (error: unknown) => void;
-  setToolGatewayRequested: (fn: () => void) => void;
 }
 
 /**
@@ -49,7 +48,6 @@ export function setupStrandsAndPush({
   knownSecrets,
   pushRpc,
   restoreMainFailed,
-  setToolGatewayRequested,
 }: StrandsPushDeps) {
   // Strands (src/strands): each turn of a Bot's conversations sorted into a line of work, with live states.
   const strands = registerStrands(bb, db, {
@@ -152,7 +150,6 @@ export function setupStrandsAndPush({
     bb.onDispose(() => strandPushes.dispose());
     for (const event of ["interaction.pending", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => strandPushes.poke());
     triggers.every("strands-push", STRAND_PUSH_EVERY_MS, () => strandPushes.poke());
-    setToolGatewayRequested(() => strandPushes.poke());
   }
   bb.events.on("thread.idle", (event) => mainPushes.idle(event));
 

@@ -36,8 +36,7 @@ import { TagStore } from "../tags";
 import { TALK_TOOLS } from "../talk/server";
 import { THEME_TOOLS } from "../theme/agent-tools";
 import { ToolDeliveryStore } from "../tool-delivery";
-import { requireAppWindow } from "../tool-gateway/server/caller";
-import type { ToolGateway } from "../tool-gateway/server/register";
+import { requireAppWindow } from "../app-window";
 import { withToolLabel } from "../tool-labels";
 import { ON_DEMAND_EXTRAS, scopeEntries, scopeTools, trioInstructions, type Scope, type ScopeKind } from "../tool-scope";
 import { registerScopedTools, ScopeMemory } from "../tool-scope-tools";
@@ -134,9 +133,7 @@ export interface AgentConfigDeps {
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   getBots: () => Bots;
   getRunners: () => Runners;
-  getToolGateway: () => ToolGateway | null;
   getMemoryService: () => MemoryService;
-  onLeanStoreReady: (store: LeanStore) => void;
 }
 
 /**
@@ -162,17 +159,13 @@ export async function setupAgentConfig({
   getBotThreads,
   getBots,
   getRunners,
-  getToolGateway,
   getMemoryService,
-  onLeanStoreReady,
 }: AgentConfigDeps) {
   for (const tool of appTools({ ...familyDeps, index: itemIndex })) bb.agents.registerTool(tool as never);
   // Tool scope (src/tool-scope.ts): each thread kind loads its own tools; the
   // rest come on demand, natively deferred (Claude Code; Codex when BB has the
-  // `defer` flag) or through studio_tool_* (other providers, and lean mode), which
-  // then also reach Tool Gateway's MCP tools.
+  // `defer` flag) or through studio_tool_* (other providers, and lean mode).
   const leanModes = new LeanStore(bb.storage.kv as never);
-  onLeanStoreReady(leanModes);
   await leanModes.load().catch((error) => bb.log.warn(`Lean context settings unreadable; using Auto: ${errorText(error)}`));
   // Tool delivery per provider (src/tool-delivery.ts): `bbs studio tool-delivery <provider> <mode>`.
   const toolDelivery = new ToolDeliveryStore(bb.storage.kv as never);
@@ -215,7 +208,7 @@ export async function setupAgentConfig({
   };
   /** A fixed list (a skill review fork, a paused Bot): remembered as its scope, offered under the merged names. */
   const fixedTools = (context: { thread: { id: string }; provider: { id: string; model: string } }, names: readonly string[]) => {
-    const scope: Scope = { kind: "worker", loaded: [...names], onDemand: [], delivery: "none", gateway: false };
+    const scope: Scope = { kind: "worker", loaded: [...names], onDemand: [], delivery: "none" };
     scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model });
     return presentedEntries(scope).entries as never;
   };
@@ -231,7 +224,7 @@ export async function setupAgentConfig({
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
     // A Visual Chat thread works with that plugin's canvas tools only (src/voice/live/canvas-plugin.ts).
     if (isCanvasThreadOrigin(context.origin)) return { tools: [], skills: [], instructions: "" };
-    if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none", gateway: false }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
+    if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     // The apps family's tools, while any app type is on.
@@ -268,11 +261,9 @@ export async function setupAgentConfig({
     // A runner is told its job and how to report; it reports with runner_report only.
     const runner = bot ? null : runners.forThread(context.thread.id, context.pluginMetadata);
     const which = bot ? conversationNote(context.thread.id) : "";
-    let gateway: { tools: string[]; instructions: string } = { tools: [], instructions: "" };
-    try { gateway = getToolGateway()?.agentConfiguration({ providerId: context.provider.id, projectId: context.project.id }) ?? gateway; } catch { /* Tool Gateway never breaks Studio's configure(). */ }
     // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
     const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
-    const full = [...tools, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : []), ...gateway.tools];
+    const full = [...tools, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).
@@ -287,8 +278,8 @@ export async function setupAgentConfig({
       const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: kind === "runner" ? [] : ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
       scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model });
       const presented = presentedEntries(scope);
-      const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand, scope.gateway) : "";
-      return { tools: presented.entries as never, instructions: [instructions, scope.gateway ? "" : gateway.instructions, trio].filter(Boolean).join("\n\n").trim() };
+      const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand) : "";
+      return { tools: presented.entries as never, instructions: [instructions, trio].filter(Boolean).join("\n\n").trim() };
     };
     return { ...build([]), skills: lean ? [] : ["studio-code", "studio", ...(bot ? ["themes", "presences"] : [])], rescope: build };
   };
@@ -321,7 +312,7 @@ export async function setupAgentConfig({
   };
   bb.rpc.register(contextLeanContract, {
     "contextLean.get": async () => ({ providers: await leanRows() }),
-    // Only BB Studio's own app window changes it, as with Tool Gateway (src/tool-gateway/server/caller.ts).
+    // Only BB Studio's own app window changes it (src/app-window.ts).
     "contextLean.set": async ({ providerId, mode }, context?: unknown) => {
       requireAppWindow(context);
       const rows = await leanRows();

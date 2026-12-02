@@ -13,7 +13,7 @@ type CliResult = { exitCode: number; stdout?: string; stderr?: string };
 export const MOVE_USAGE = [
   "bb studio move-provider [<thread-id>…] [--from <provider>] [--project <id>] [--bot <id|name>] [--include-archived] [--runners] [--exclude-main]",
   "    --to <provider> [--model <model>] [--permission accept-edits|auto|full] [--history-tokens <n>]",
-  "    [--automations] [--bot-defaults] [--router-rules] [--no-defer] [--dry-run] [--json]",
+  "    [--automations] [--bot-defaults] [--no-defer] [--dry-run] [--json]",
   "bb studio move-provider status [<thread-id>…] [--json]",
   "bb studio move-provider verify <thread-id>…|--all [--probe \"<question>\"] [--json]",
   "bb studio move-provider cancel <thread-id>…|--all-deferred [--json]",
@@ -23,7 +23,7 @@ export const RUNNER_USAGE = "bb studio runner move-provider <runner id|name>…|
 export const TOOL_DELIVERY_USAGE = `bb studio tool-delivery [<provider> ${TOOL_DELIVERY_MODES.join("|")}] [--json]`;
 
 const MOVE_SPEC: CliSpec = {
-  flags: ["--include-archived", "--runners", "--exclude-main", "--automations", "--bot-defaults", "--router-rules", "--no-defer", "--dry-run", "--json"],
+  flags: ["--include-archived", "--runners", "--exclude-main", "--automations", "--bot-defaults", "--no-defer", "--dry-run", "--json"],
   options: ["--from", "--project", "--bot", "--to", "--model", "--permission", "--history-tokens"],
 };
 
@@ -49,7 +49,7 @@ function moveOptions(parsed: Extract<ReturnType<typeof parseCliArgs>, { ok: true
   return {
     to, model: parsed.options.get("--model"), permission: permission as MoveOptions["permission"], historyTokens,
     dryRun: parsed.flags.has("--dry-run"), automations: parsed.flags.has("--automations"), botDefaults: parsed.flags.has("--bot-defaults"),
-    routerRules: parsed.flags.has("--router-rules"), noDefer: parsed.flags.has("--no-defer"), callerThreadId,
+    noDefer: parsed.flags.has("--no-defer"), callerThreadId,
   };
 }
 
@@ -87,7 +87,6 @@ export function formatReport(report: MoveReport): string {
   for (const item of report.threads) lines.push(threadLine(item));
   for (const each of report.automations) lines.push(`  automation ${each.automationId} (${each.kind}) ${JSON.stringify(each.name)} → ${each.result}${each.reason ? ` (${each.reason})` : ""}`);
   for (const each of report.botDefaults) lines.push(`  bot default ${each.name}: ${each.from.providerId ?? "none"}/${each.from.model ?? "none"} → ${each.to.providerId}/${each.to.model} ${each.result}${each.reason ? ` (${each.reason})` : ""}`);
-  if (report.router) lines.push(`  router rules: ${report.router.result}${report.router.targetsChanged ? ` (${report.router.targetsChanged} targets)` : ""}${report.router.reason ? ` (${report.router.reason})` : ""}`);
   const s = report.summary;
   lines.push(`moved ${s.moved}, already moved ${s.alreadyMoved}, would move ${s.wouldMove}, deferred ${s.deferred}, skipped ${s.skipped}, failed ${s.failed}`);
   return `${lines.join("\n")}\n`;
@@ -105,13 +104,12 @@ async function statusCli(argv: readonly string[], deps: MoveCliDeps): Promise<Cl
   const rows = await deps.service.status(parsed.positional);
   const patches = await deps.service.patchLedger();
   const counts = countBy(rows, (row) => row.ledger ?? "none");
-  const patchFailures = rows.reduce((sum, row) => sum + row.patchErrors.length, 0) + Object.keys(patches.botDefaults).length + (patches.router ? 1 : 0);
+  const patchFailures = rows.reduce((sum, row) => sum + row.patchErrors.length, 0) + Object.keys(patches.botDefaults).length;
   // Anything still to do (a failed or deferred move, a failed patch) exits 2: "re-run until status exits 0".
   const exitCode = rows.some((row) => row.ledger === "failed" || row.ledger === "deferred") || patchFailures > 0 ? 2 : 0;
-  if (parsed.flags.has("--json")) return json({ threads: rows, counts, patches: { failures: patchFailures, botDefaults: patches.botDefaults, router: patches.router } }, exitCode);
+  if (parsed.flags.has("--json")) return json({ threads: rows, counts, patches: { failures: patchFailures, botDefaults: patches.botDefaults } }, exitCode);
   const patchLines = [
     ...Object.entries(patches.botDefaults).map(([id, f]) => `failed patch: Bot ${id} default → ${f.providerId}/${f.model}: ${f.error}`),
-    ...(patches.router ? [`failed patch: router rules ${patches.router.fromProviderId} → ${patches.router.providerId}/${patches.router.model}: ${patches.router.error}`] : []),
   ];
   if (!rows.length && !patchLines.length) return { exitCode, stdout: "No moves recorded.\n" };
   return { exitCode, stdout: `${[...rows.map(statusLine), ...patchLines].join("\n")}\n${Object.entries(counts).map(([key, value]) => `${key} ${value}`).join(", ")}${patchFailures ? `, failed patches ${patchFailures}` : ""}\n` };

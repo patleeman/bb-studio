@@ -2,7 +2,6 @@ import { useStudioPageTitle } from "./src/ui/page-bar";
 import { ApprovalCard } from "./src/ui/conversations/ApprovalCard";
 import { registerCodeApp } from "./src/code/register";
 import { registerSettingsApp } from "./src/settings/ui/sections";
-import { registerRouterNotice } from "./src/router/ui/RouterNotice";
 import { registerBringOverLink } from "./src/bring-over/ui/FirstChatLink";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ComponentType } from "react";
 import { StudioWorkspace, WorkspaceBridge } from "./src/ui/Workspace";
@@ -284,7 +283,6 @@ export default definePluginApp((app) => {
   // Studio's settings sections (src/settings/ui), first so they keep their
   // order after BB's API key fields; and push status on BB's Mobile page.
   registerSettingsApp(app);
-  registerRouterNotice(app);
   // The first chat links to Settings → Bring things over from bb while bb is on this Mac (src/bring-over).
   registerBringOverLink(app);
   hideBbSkills(app.slots);

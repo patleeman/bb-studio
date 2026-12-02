@@ -11,7 +11,7 @@ import { EVENT_TYPES, type EventRow } from "./turns";
 import { JEV_TIMEOUT_MS, STRANDS_CALLER } from "./detector";
 import { StrandService, type WorkerFact } from "./service";
 import { StrandStore } from "./store";
-import { isAppWindow } from "../tool-gateway/server/caller";
+import { isAppWindow } from "../app-window";
 import type { Interaction } from "../worker-approvals";
 
 type Failure = { ok: false; unavailable: boolean; error: string };
@@ -33,7 +33,7 @@ export interface StrandsRegisterDeps {
   conversationOfWorker?(threadId: string): string | null;
   /** An area's item that needs the user, and the conversation's own flag; see StrandServiceDeps.extraAsks. */
   extraAsks?(threadId: string): { id: string; kind: "area" | "flag"; label: string; at: number }[];
-  /** Secret values to keep out of what strands send and keep: Studio's API keys, Tool Gateway's secrets. */
+  /** Secret values to keep out of what strands send and keep: Studio's API keys. */
   secrets(): Promise<readonly string[]>;
   /** The Studio setting strands_richSorting. */
   richSorting?(): boolean;

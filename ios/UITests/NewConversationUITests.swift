@@ -55,7 +55,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
                       "model, reasoning and permissions")
         shot("3-model-menu")
         provider.tap()
-        XCTAssertTrue(app.buttons["Auto"].waitForExistence(timeout: 5), "Auto, the model router, is a choice")
+        XCTAssertTrue(app.buttons["Codex"].waitForExistence(timeout: 5), "Codex is a choice")
         app.buttons["Codex"].tap()
         XCTAssertTrue(waitFor(agent, label: "GPT-5.2"), "Codex's model: \(agent.label)")
 
@@ -124,7 +124,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         item.tap()
     }
 
-    func testANewConversationWithAnotherBotStartsOnItsAuto() throws {
+    func testANewConversationWithAnotherBotStartsOnItsDefault() throws {
         try XCTSkipIf(duo, "the phone's test")
         launch()
         openNewConversation()
@@ -136,8 +136,8 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         shot("4-bots")
         home.tap()
         XCTAssertTrue(waitFor(any("newConversationWith"), label: "Home"), "it says Home now")
-        XCTAssertTrue(waitFor(app.buttons["newThreadAgent"], label: "Auto"), "Home's default is Auto: \(app.buttons["newThreadAgent"].label)")
-        shot("5-new-home-auto")
+        XCTAssertTrue(waitFor(app.buttons["newThreadAgent"], label: "GPT-5.2"), "Home's default is GPT-5.2: \(app.buttons["newThreadAgent"].label)")
+        shot("5-new-home-default")
         type("Water the plants on Friday", in: "Message Home")
         app.buttons["newConversationStart"].tap()
         XCTAssertTrue(app.staticTexts["Water the plants on Friday"].waitForExistence(timeout: 15), "it opens, in Home")

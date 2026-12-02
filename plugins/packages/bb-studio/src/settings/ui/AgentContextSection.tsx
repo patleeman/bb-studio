@@ -1,14 +1,14 @@
 // Settings › Agent context: lean context per provider (src/context-lean.ts).
 // One row per provider, Auto / Lean / Full; the description states what a
 // Bot conversation gets with that provider now. Reads go through the app's
-// RPC client; a change goes with this launch's app token, as Tool Gateway's
+// RPC client; a change goes with this launch's app token, as bring-over's
 // do, and the server refuses it from anywhere but BB Studio's own window.
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "../../kit/format";
 import type { ContextLeanProvider, contextLeanContract } from "../../context-lean-contract";
 import { uiToken } from "../../bring-over/api";
-import { canChange, READ_ONLY_NOTE } from "../../tool-gateway/ui/api";
+import { canChange, READ_ONLY_NOTE } from "./app-window";
 import { Card, Row, Segmented, SubHeading } from "./controls";
 
 async function setMode(input: { providerId: string; mode: Mode }, load: typeof fetch = fetch): Promise<ContextLeanProvider[]> {

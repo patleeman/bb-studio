@@ -4,7 +4,6 @@ import { displayTitle as artifactTitle, versionType as artifactVersionType } fro
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import { registerCode } from "../code/server";
-import { leanFor, type LeanStore } from "../context-lean";
 import { registerDashboards } from "../dashboards/server";
 import { registerDecisions } from "../decisions/server";
 import { registerDesign } from "../design/server";
@@ -22,7 +21,6 @@ import { registerMinis } from "../minis/server";
 import { registerPages } from "../pages/server";
 import { refreshProviderFamilies } from "../provider-family";
 import { importReactionsSettings } from "../reactions/server";
-import { registerRouter } from "../router/register";
 import type { SearchIndex } from "../search-index";
 import type { StudioServices } from "../services";
 import { registerSettings } from "../settings/register";
@@ -48,13 +46,12 @@ export interface BuiltinsWiringDeps {
   getBots: () => Bots;
   getEntryTitle: (kind: "automation" | "todo", id: string) => Promise<string | null>;
   getRunnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null>;
-  getLeanStore: () => LeanStore | null;
 }
 
 /**
  * Registers all built-in Studio kinds (artifacts, whiteboards, designs,
  * dashboards, mini apps, code, workbench, pages, recordings), settings,
- * decisions, model router, explore, reactions import, skills registry gate,
+ * decisions, explore, reactions import, skills registry gate,
  * kind settings, and the StudioHub instance.
  */
 export async function setupBuiltins({
@@ -70,7 +67,6 @@ export async function setupBuiltins({
   getBots,
   getEntryTitle,
   getRunnerDispatch,
-  getLeanStore,
 }: BuiltinsWiringDeps) {
   // Kinds built into Studio (docs/merging-add-ons.md); the hub calls them in-process.
   let appCards = false;
@@ -122,12 +118,9 @@ export async function setupBuiltins({
   // BB allows one message.dispatch hook per plugin; Decisions owns it and asks
   // the runner guard (assigned below, once runners exist) first.
   const decisions = await registerDecisions(bb, settings, (context) => getRunnerDispatch(context));
-  // The model router (src/router): Auto in the pickers, rules picked by Jev, the usage-limit notice.
-  // Auto reports whether its pick runs lean (Settings › Agent context); the lean settings load further down.
-  // Which providers are ACP agents (src/provider-family.ts): the router, Lean and moves ask synchronously.
+  // Which providers are ACP agents (src/provider-family.ts): Lean and moves ask synchronously.
   // Not awaited: BB answers `providers.list` only once every plugin has loaded, this one included.
   void refreshProviderFamilies(bb.sdk.providers, true);
-  const modelRouter = await registerRouter(bb, { systemOne: decisions.ask.systemOne }, { lean: (providerId, model) => leanFor(getLeanStore()?.current ?? {}, providerId, model) });
   let settingValues: Record<string, unknown> = await settings.get();
   appCards = settingValues.appCards === true;
   const explore = registerExploreBuiltin(bb, db, settingValues);
@@ -237,7 +230,6 @@ export async function setupBuiltins({
     code,
     threadWorkspace,
     decisions,
-    modelRouter,
     explore,
     reactionsImport,
     pages,

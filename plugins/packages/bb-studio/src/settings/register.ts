@@ -14,7 +14,7 @@ import { describeMigration, LEGACY_SETTINGS, migrateSettings, needsSettingsMigra
 import { appWindowKeysIn, StudioSettingsStore } from "./store";
 import { SETTINGS_CHANNEL } from "./schema";
 import { loopTimeZone } from "./constants";
-import { isAppWindow, rejectPluginCaller, requireAppWindow } from "../tool-gateway/server/caller";
+import { isAppWindow, rejectPluginCaller, requireAppWindow } from "../app-window";
 
 const MOBILE_PLUGIN_ID = "mobile";
 /** After a migration, Studio reloads itself this long after loading, so BB's page drops the old fields. */
@@ -85,6 +85,7 @@ export async function registerSettings(bb: BbPluginApi, pluginId: string): Promi
       await store.set(nextValues, { appWindow: isAppWindow(context) });
       return answer();
     },
+    "settings.whoami": async (_input: null, context?: unknown) => ({ appWindow: isAppWindow(context) }),
     "settings.keys.get": () => apiKeys(),
     "settings.keys.set": async ({ values }, context?: unknown) => {
       rejectPluginCaller(context, "Only the user can change Studio API keys.");

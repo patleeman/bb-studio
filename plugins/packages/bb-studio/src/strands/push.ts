@@ -2,8 +2,8 @@
 // in place of the old task hand-off push (BB_LOOP).
 //
 // A check runs a little after anything that can make a strand need the user
-// (a BB question or approval, a worker going idle or failing, a Tool Gateway
-// request) and every few minutes as a fallback. It reads, live, each Bot's
+// (a BB question or approval, a worker going idle or failing) and every few
+// minutes as a fallback. It reads, live, each Bot's
 // conversations active in the last day that have a strand not marked done
 // (StrandService.needsYouCheck), and pushes once for each strand that is
 // "needs you" now and wasn't at the last check. What it knew about the
@@ -22,9 +22,9 @@
 //
 // The push-flood rules still hold:
 // - no push for an ask BB pushes itself: a question or approval in a thread
-//   BB shows (Main and workers' threads aside, BB pushes those); a Tool
-//   Gateway request, an area's item that needs the user and a conversation's
-//   flag (bot_needs_you) always push;
+//   BB shows (Main and workers' threads aside, BB pushes those); an area's
+//   item that needs the user and a conversation's flag (bot_needs_you) always
+//   push;
 // - no push for an ask in a turn another thread started (a worker's or a
 //   runner's report waking the conversation);
 // - the push is a plain "needs-you" push about the conversation, so Studio

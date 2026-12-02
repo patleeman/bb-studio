@@ -1,13 +1,9 @@
 import Foundation
 
 /// The model a new conversation starts on, as the desktop's composer picks
-/// it: a Bot's conversation starts on the Bot's default model (which may be
-/// Auto, the model router), else on the project's defaults; whatever the user
-/// picks in the composer wins.
+/// it: a Bot's conversation starts on the Bot's default model, else on the
+/// project's defaults; whatever the user picks in the composer wins.
 public enum NewConversationChoice {
-    /// BB's provider id for Auto, the model router's picker entry (`EXPERIMENTAL_AUTO_PROVIDER_ID`).
-    public static let auto = "auto"
-
     /// What the pickers show as Default: the Bot's model over the project's
     /// defaults (the project still gives the permission mode when the Bot names none).
     public static func defaults(bot: ExecutionChoice?, project: ExecutionChoice?) -> ExecutionChoice? {
@@ -22,12 +18,10 @@ public enum NewConversationChoice {
     /// named by its model id (`models` are the provider's options). Its
     /// reasoning is a rung of BB's ladder the model supports: the pick, else
     /// the default, else the model's own; none for a model without efforts.
-    /// Auto's one model is Auto, with no reasoning.
     public static func resolve(provider: String, model: String, reasoning: String, permission: String,
                                defaults: ExecutionChoice?, shownProvider: String?, models: [ExecutionOptions.Model]) -> ExecutionChoice {
         let providerId = provider.isEmpty ? (defaults?.providerId ?? shownProvider) : provider
         let permissionMode = permission.isEmpty ? defaults?.permissionMode : permission
-        if providerId == auto { return ExecutionChoice(providerId: auto, model: auto, permissionMode: permissionMode) }
         let followsDefault = provider.isEmpty || provider == defaults?.providerId
         let picked = model.isEmpty ? nil : (option(model, in: models)?.model ?? model)
         let offered = models.first { $0.isDefault == true } ?? models.first
