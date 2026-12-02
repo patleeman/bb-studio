@@ -211,6 +211,24 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     expect(signals.overview().sources[0]).toMatchObject({ id: "p", enabled: false, status: "off" });
   });
 
+  it("a moved thread: sources it owns and its waiting wakes name the new thread, and the source restarts with it", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const dir = source(root, "p", { mode: "push", command: ["run"], owner: "thr_old" }, { run: `console.log('{"status":"connected"}'); setInterval(() => {}, 1000);` });
+    source(root, "q", { mode: "push", command: ["run"], owner: "run_comms" }, { run: `console.log('{"status":"connected"}'); setInterval(() => {}, 1000);` });
+    const { signals } = harness(db, root, { offset: 0 });
+    await signals.start();
+    await until(() => signals.state("p")?.connected === true, 5000, "connected");
+    db.prepare("INSERT INTO signals_events (source, event_id, kind, at, received_at, summary, body, owner, status) VALUES ('p', 'e1', 'x.wake', 1, 1, 's', '{}', 'thr_old', 'queued')").run();
+    expect(await signals.repointOwner("thr_old", "thr_new")).toBe(2);
+    expect(JSON.parse(readFileSync(join(dir, "source.json"), "utf8"))).toMatchObject({ owner: "thr_new", mode: "push" });
+    expect(db.prepare("SELECT owner FROM signals_events WHERE event_id = 'e1'").get()).toEqual({ owner: "thr_new" });
+    // The running source took the new owner (reload restarted it with the changed config).
+    await until(() => signals.state("p")?.connected === true, 5000, "reconnected");
+    expect(signals.overview().sources.find((each) => each.id === "p")).toMatchObject({ owner: "thr_new" });
+    expect(await signals.repointOwner("thr_none", "thr_x")).toBe(0);
+  });
+
   it("caps each source's open cards at the feed's 5, outside the digest and alerts", async () => {
     const db = migratedSqlDb();
     const root = scratchRoot();

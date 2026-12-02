@@ -16311,6 +16311,631 @@
         "additionalProperties": false
       }
     },
+    "bot_main_migrate": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "botId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "machine": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environmentId": {
+            "type": "string"
+          },
+          "includeConversations": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "botId": {
+            "type": "string"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "conversation"
+                  ]
+                },
+                "oldThreadId": {
+                  "type": "string"
+                },
+                "newThreadId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "moved",
+                    "already-moved",
+                    "already-there"
+                  ]
+                },
+                "record": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "botId": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "main",
+                            "conversation"
+                          ]
+                        },
+                        "oldThreadId": {
+                          "type": "string"
+                        },
+                        "newThreadId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hostId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hostName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "target": {
+                          "type": "string"
+                        },
+                        "fromHostId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "phase": {
+                          "type": "string",
+                          "enum": [
+                            "started",
+                            "spawned",
+                            "pointed",
+                            "repointed",
+                            "archived",
+                            "moved",
+                            "rolled-back"
+                          ]
+                        },
+                        "handoffSeq": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "paused": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "projectId": {
+                                "type": "string"
+                              },
+                              "automationId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "projectId",
+                              "automationId"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "repointed": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "automations": {
+                                  "type": "number"
+                                },
+                                "checkins": {
+                                  "type": "number"
+                                },
+                                "tasks": {
+                                  "type": "number"
+                                },
+                                "feed": {
+                                  "type": "number"
+                                },
+                                "signals": {
+                                  "type": "number"
+                                },
+                                "workers": {
+                                  "type": "number"
+                                },
+                                "workbench": {
+                                  "type": "number"
+                                },
+                                "notes": {
+                                  "type": "number"
+                                },
+                                "pushLevel": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "automations",
+                                "checkins",
+                                "tasks",
+                                "feed",
+                                "signals",
+                                "workers",
+                                "workbench",
+                                "notes",
+                                "pushLevel"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "createdAt": {
+                          "type": "number"
+                        },
+                        "updatedAt": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "botId",
+                        "kind",
+                        "oldThreadId",
+                        "newThreadId",
+                        "hostId",
+                        "hostName",
+                        "target",
+                        "fromHostId",
+                        "phase",
+                        "handoffSeq",
+                        "paused",
+                        "repointed",
+                        "warnings",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "oldThreadId",
+                "newThreadId",
+                "status",
+                "record"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "botId",
+          "results"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bot_main_migrate_rollback": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "botId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "threadId": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "botId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "main",
+              "conversation"
+            ]
+          },
+          "oldThreadId": {
+            "type": "string"
+          },
+          "newThreadId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "fromHostId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "started",
+              "spawned",
+              "pointed",
+              "repointed",
+              "archived",
+              "moved",
+              "rolled-back"
+            ]
+          },
+          "handoffSeq": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "automationId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "automationId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "repointed": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "automations": {
+                    "type": "number"
+                  },
+                  "checkins": {
+                    "type": "number"
+                  },
+                  "tasks": {
+                    "type": "number"
+                  },
+                  "feed": {
+                    "type": "number"
+                  },
+                  "signals": {
+                    "type": "number"
+                  },
+                  "workers": {
+                    "type": "number"
+                  },
+                  "workbench": {
+                    "type": "number"
+                  },
+                  "notes": {
+                    "type": "number"
+                  },
+                  "pushLevel": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "automations",
+                  "checkins",
+                  "tasks",
+                  "feed",
+                  "signals",
+                  "workers",
+                  "workbench",
+                  "notes",
+                  "pushLevel"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "botId",
+          "kind",
+          "oldThreadId",
+          "newThreadId",
+          "hostId",
+          "hostName",
+          "target",
+          "fromHostId",
+          "phase",
+          "handoffSeq",
+          "paused",
+          "repointed",
+          "warnings",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bot_main_moves": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "botId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "botId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "main",
+                "conversation"
+              ]
+            },
+            "oldThreadId": {
+              "type": "string"
+            },
+            "newThreadId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hostId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hostName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "type": "string"
+            },
+            "fromHostId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "started",
+                "spawned",
+                "pointed",
+                "repointed",
+                "archived",
+                "moved",
+                "rolled-back"
+              ]
+            },
+            "handoffSeq": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "paused": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "automationId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "automationId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "repointed": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "automations": {
+                      "type": "number"
+                    },
+                    "checkins": {
+                      "type": "number"
+                    },
+                    "tasks": {
+                      "type": "number"
+                    },
+                    "feed": {
+                      "type": "number"
+                    },
+                    "signals": {
+                      "type": "number"
+                    },
+                    "workers": {
+                      "type": "number"
+                    },
+                    "workbench": {
+                      "type": "number"
+                    },
+                    "notes": {
+                      "type": "number"
+                    },
+                    "pushLevel": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "automations",
+                    "checkins",
+                    "tasks",
+                    "feed",
+                    "signals",
+                    "workers",
+                    "workbench",
+                    "notes",
+                    "pushLevel"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "createdAt": {
+              "type": "number"
+            },
+            "updatedAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "botId",
+            "kind",
+            "oldThreadId",
+            "newThreadId",
+            "hostId",
+            "hostName",
+            "target",
+            "fromHostId",
+            "phase",
+            "handoffSeq",
+            "paused",
+            "repointed",
+            "warnings",
+            "createdAt",
+            "updatedAt"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
     "bot_runner_machines": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

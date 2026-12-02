@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem } from "../feed/contract";
-import { actionPath, logsDir, readSources, scriptPath, setEnabled, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
+import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
 import type { SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
 import { localDay, quietUntil } from "./quiet";
@@ -225,6 +225,23 @@ export class SignalsService {
     setEnabled(entry.dir, enabled);
     if (!enabled) for (const alert of this.store.alerts(id)) this.clearAlert(alert.key, entry, "Turned off");
     await this.reload();
+  }
+
+  /**
+   * A thread moved (src/bot/main-move.ts): sources owned by `from` and its
+   * events waiting for a wake name `to`, and the changed sources restart with
+   * it. Returns how many sources and events changed.
+   */
+  async repointOwner(from: string, to: string): Promise<number> {
+    let changed = 0;
+    for (const entry of readSources(this.deps.root)) {
+      if (entry.config?.owner !== from) continue;
+      setOwner(entry.dir, to);
+      changed++;
+    }
+    changed += this.store.repointOwner(from, to);
+    if (changed) await this.reload();
+    return changed;
   }
 
   /** Restarts a source (a stopped push script, Run now for poll). */

@@ -28,6 +28,7 @@
 //   - one run at a time: while a run of this trigger is going, a due run is
 //     skipped;
 //   - a run ends when its thread goes idle (succeeded) or fails (failed).
+import { HELD_REASON, threadHolds } from "../thread-holds";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import type { Schedule } from "../schedule";
@@ -324,6 +325,7 @@ export class EngineScheduler {
       }
       return wait(why);
     }
+    if (threadHolds.isHeld(thread.id)) return wait(HELD_REASON);
     if (!await this.hostUp(thread)) return wait("No host connected.");
     const going = this.deps.db.prepare("SELECT * FROM trigger_runs WHERE trigger_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1").get(id) as RunRow | undefined;
     if (going) {

@@ -88,6 +88,11 @@ export class SignalsStore {
       .run(status, releaseAt, source, id, ...from).changes > 0;
   }
 
+  /** Events not yet delivered that wake `from` wake `to` (a moved thread). */
+  repointOwner(from: string, to: string): number {
+    return this.db.prepare("UPDATE signals_events SET owner = ? WHERE owner = ? AND status IN ('pending', 'queued', 'held')").run(to, from).changes;
+  }
+
   get(source: string, id: string): EventRow | null {
     return (this.db.prepare("SELECT * FROM signals_events WHERE source = ? AND event_id = ?").get(source, id) as EventRow | undefined) ?? null;
   }
