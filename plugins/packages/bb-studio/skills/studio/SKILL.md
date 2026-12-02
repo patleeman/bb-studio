@@ -298,8 +298,8 @@ with `notifyOnClose`), or `link` (the app opens `href`; with an `outcome` it
 also closes the item). `script` actions are for Signals' sources only.
 `outcome` names how the item ended when the action closes it (`archived`,
 `sent`, `accepted`; lowercase); Home counts the day's closes by outcome.
-`key` claims one letter on the desktop keyboard; J, K, S, E and W are
-Studio's, and a letter already taken on the card is dropped (feed_publish
+`key` claims one letter on the desktop keyboard; J, K, S, E, W, N, T and G
+are Studio's, and a letter already taken on the card is dropped (feed_publish
 says so). `confirm` asks first, naming you. An action that sends, forwards,
 merges, posts or pays (an id that starts with such a verb, or such an
 `outcome`), or one you mark `irreversible: true`, needs a `confirm`;

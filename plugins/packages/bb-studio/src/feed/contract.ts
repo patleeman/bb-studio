@@ -222,7 +222,7 @@ export const feedActionSpec = z.object({
   href: z.string().max(2000).optional(),
   script: z.string().regex(FEED_SCRIPT_NAME, "Use a plain script name such as mail.").optional(),
   outcome: feedOutcomeName.optional(),
-  /** One letter for the desktop's keyboard; Studio's own (J, K, S, E, W) and a letter already taken on the card are dropped. */
+  /** One letter for the desktop's keyboard; Studio's own (J, K, S, E, W, N, T, G) and a letter already taken on the card are dropped. */
   key: z.string().regex(/^[a-z]$/, "Use one lowercase letter.").optional(),
   confirm: oneLine(300).optional(),
   asks: feedActionAsks.optional(),

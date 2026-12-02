@@ -1,9 +1,11 @@
-// Home: the Bot's feed. The list on the left and one focused item on the
-// right, with the next one peeking below it. J/K move, ⌘↵ acts, S snoozes,
-// E runs the item's finish (Archive, Complete), W is Won't do, and a letter
-// an action claimed runs it. Deep views (a link, an "Open thread") open as Workbench tabs.
-// Publishers on probation are held at the bottom, folded under their name;
-// snoozed items hide until their time behind a quiet "N snoozed".
+// Home (the approved V1): one list in two groups beside the reading pane.
+// Left: the day and the filter chips, NOW & NEXT (today's timed items, on a
+// faint tint with the now-line, four at most), the INBOX, and Handled for
+// you folded at the bottom. Right: the open item drawn by its kind, its
+// action bar, and Ask underneath. Keys: J/K move, ↵ opens, ⌘↵ acts, E
+// finishes, S snoozes, W is Won't do, N goes to what needs you, T asks,
+// "." opens More, / searches, ⇧E clears Handled, G then N or I jumps to a
+// group, ? shows them all; ⌘K has the filters and Home's commands.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../../kit/ui/icon";
@@ -14,54 +16,88 @@ import { useCall, useLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
 import { SAFE_HREF } from "../validate";
 import { outcomeWords } from "../actions";
-import { FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedItem, type FeedItemAction } from "../contract";
-import { FeedCard, KIND_ICONS, type DownReason, type FeedCardControl } from "./FeedCard";
-import { feedKey, focusAfterLeaving, moveFocus } from "./keys";
+import { FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
+import { AskChat } from "./AskChat";
+import { FeedCard, type DownReason, type FeedCardControl } from "./FeedCard";
+import { HomeList, Kbd } from "./HomeList";
+import { MeetingBody, type StripMeeting } from "./MeetingBody";
+import { setHomeCommands } from "./home-commands";
+import { homeSections, navOrder, nextNeedingYou } from "./home-format";
+import { focusAfterLeaving, homeKey, moveFocus } from "./keys";
 import type { Edits } from "./renderers";
 import { backAt } from "./snooze";
 
 interface Toast { text: string; undo: (() => void) | null }
 const TOAST_MS = 6_000;
+/** An item counts as read once it stays open this long (J/K through the list doesn't read everything). */
+const READ_AFTER_MS = 800;
+/** G waits this long for its second key. */
+const CHORD_MS = 1_500;
 
-export function greeting(now: number): string {
-  const hour = new Date(now).getHours();
-  return hour < 5 ? "Good evening." : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+const userZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** The clock Home draws with, a tick a minute (the now-line, "in 12m"). */
+function useNow(stepMs = 30_000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), stepMs); return () => clearInterval(timer); }, [stepMs]);
+  return now;
 }
 
-export const readyLine = (count: number) => (count === 1 ? "1 thing is ready." : `${count} things are ready.`);
-
 export default function FeedPage({ botId }: { botId?: string }) {
-  const overview = useLive("feed.overview", botId ? { botId } : {}, { pollMs: 60_000 });
+  const [timeZone] = useState(userZone);
+  const home = useLive("feed.home", { ...(botId ? { botId } : {}), timeZone }, { pollMs: 60_000 });
   const call = useCall();
   // Deep views go through the link router, as a Bot page's rows do: beside the page in the workbench, URLs outside.
   const open = useOpenLink();
-  const { refresh } = overview;
-  const target = overview.data?.botId ?? botId ?? null;
+  const { refresh } = home;
+  const target = home.data?.botId ?? botId ?? null;
   useRealtime(FEED_CHANGED_CHANNEL, useCallback((event: unknown) => {
     const changed = event as FeedChanged | null;
     if (!changed || !target || changed.botId === target) refresh();
   }, [refresh, target]));
+  const now = useNow();
 
-  const items = useMemo(() => overview.data?.items ?? [], [overview.data]);
-  const held = useMemo(() => overview.data?.held ?? [], [overview.data]);
-  const snoozed = useMemo(() => overview.data?.snoozed ?? [], [overview.data]);
-  const [showHeld, setShowHeld] = useState(true);
-  const [showSnoozed, setShowSnoozed] = useState(false);
-  const [closedHere, setClosedHere] = useState<FeedItem[]>([]);
-  const all = useMemo(() => [...items, ...(showHeld ? held.flatMap((group) => group.items) : [])], [items, held, showHeld]);
-  const ids = useMemo(() => all.map((item) => item.id), [all]);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [query, setQuery] = useState<string | null>(null);
+  const [nextOpen, setNextOpen] = useState(false);
+  const [tomorrowOpen, setTomorrowOpen] = useState(false);
+  const [handledOpen, setHandledOpen] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(true);
   const [focus, setFocus] = useState<string | null>(null);
-  const focused = all.find((item) => item.id === focus) ?? all[0] ?? null;
-  const next = focused ? all[all.indexOf(focused) + 1] ?? null : null;
   const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [help, setHelp] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editBefore, setEditBefore] = useState<string | null>(null);
   const controlRef = useRef<FeedCardControl | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const now = Date.now();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const askRef = useRef<HTMLInputElement>(null);
+
+  const data = home.data;
+  const view = useMemo(() => homeSections(data ?? { next: [], later: [], inbox: [], day: { tomorrowEnd: 0 } }, { filter, query: query ?? "", nextOpen, tomorrowOpen }), [data, filter, query, nextOpen, tomorrowOpen]);
+  const held = useMemo(() => data?.held ?? [], [data]);
+  const handled = useMemo(() => data?.handled ?? [], [data]);
+  const heldRows = useMemo<FeedHomeRow[]>(() => (heldOpen ? held.flatMap((group) => group.items) : []).map((item) => ({ item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [] })), [held, heldOpen]);
+  const rows = useMemo(() => [...view.next, ...view.tomorrow, ...view.inbox, ...heldRows], [view, heldRows]);
+  const ids = useMemo(() => [...navOrder(view), ...heldRows.map((row) => row.item.id), ...(handledOpen ? handled.map((row) => row.id) : [])], [view, heldRows, handled, handledOpen]);
+  const current = focus && ids.includes(focus) ? focus : ids[0] ?? null;
+  const focusedRow = rows.find((row) => row.item.id === current) ?? null;
+  const focused = focusedRow?.item ?? null;
+  const focusedHandled = focused ? null : handled.find((row) => row.id === current) ?? null;
 
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), TOAST_MS); return () => clearTimeout(timer); }, [toast]);
+  useEffect(() => { setSnoozeOpen(false); setMoreOpen(false); setPicking(false); setEditBefore(null); }, [focused?.id]);
+
+  const markRead = useCallback((item: FeedItem) => { if (item.unread) void call("feed.read", { id: item.id }).then(() => refresh(), () => {}); }, [call, refresh]);
+  // Open long enough to be read: it isn't unread any more.
+  useEffect(() => {
+    if (!focused?.unread) return;
+    const timer = setTimeout(() => markRead(focused), READ_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [focused, markRead]);
 
   const run = useCallback(async (work: () => Promise<unknown>) => {
     setError(null);
@@ -69,15 +105,12 @@ export default function FeedPage({ botId }: { botId?: string }) {
     refresh();
   }, [refresh]);
 
-  const leave = (item: FeedItem) => {
-    setFocus(focusAfterLeaving(ids, item.id));
-    setClosedHere((list) => [item, ...list.filter((entry) => entry.id !== item.id)].slice(0, 5));
-  };
-  const reopen = (item: FeedItem) => run(async () => {
-    await call("feed.reopen", { id: item.id });
-    setClosedHere((list) => list.filter((entry) => entry.id !== item.id));
-    setFocus(item.id);
-  });
+  const select = useCallback((id: string | null) => {
+    setFocus(id);
+    if (id) listRef.current?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  const leave = (item: FeedItem) => select(focusAfterLeaving(ids, item.id));
+  const reopen = (item: FeedItem) => run(async () => { await call("feed.reopen", { id: item.id }); setFocus(item.id); });
 
   /** An action; one that closes the item at once (a close action, a link with an outcome) leaves the list with an Undo. */
   const act = (item: FeedItem, action: FeedItemAction, edits: Edits, input: FeedActionInput | null) => {
@@ -104,111 +137,138 @@ export default function FeedPage({ botId }: { botId?: string }) {
       if (outcome.via === "none") setError(`Couldn't open ${title}. ${outcome.reason}`);
     });
   };
-
+  const undoHandled = (row: FeedHandledRow) => run(async () => {
+    await call("feed.handled.undo", { id: row.id });
+    setToast({ text: `Undoing: ${row.text}`, undo: null });
+  });
+  const clearHandled = () => run(async () => {
+    const { cleared } = await call("feed.handled.clear", { ...(target ? { botId: target } : {}), timeZone });
+    if (cleared) setToast({ text: cleared === 1 ? "Cleared 1 handled" : `Cleared ${cleared} handled`, undo: null });
+    setHandledOpen(false);
+  });
+  const openSearch = () => { setQuery((current) => current ?? ""); setTimeout(() => searchRef.current?.focus(), 0); };
+  const toNeedsYou = () => { const to = nextNeedingYou(rows, current); if (to) select(to); };
 
   // One listener for the page's life; it reads the latest render through a ref.
-  const keys = useRef({ focused, ids, picking, snoozeOpen });
-  keys.current = { focused, ids, picking, snoozeOpen };
+  const latest = useRef({ focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows });
+  latest.current = { focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows };
+  const actions = useRef({ select, toNeedsYou, openSearch, clearHandled, markRead, openLink });
+  actions.current = { select, toNeedsYou, openSearch, clearHandled, markRead, openLink };
   useEffect(() => {
+    let chord = 0;
     const onKey = (event: KeyboardEvent) => {
-      const { focused: item, ids: list, picking: busy, snoozeOpen: menuOpen } = keys.current;
-      const key = feedKey(event);
-      if (!key || !item || busy) return;
-      // The open Snooze menu owns the arrows and letters.
-      if (menuOpen) return;
-      if (typeof key === "object") {
-        // E, W and the letters actions claimed; a letter no action has does nothing.
-        if (controlRef.current?.key(key.letter)) event.preventDefault();
+      const state = latest.current;
+      const doing = actions.current;
+      const key = homeKey(event);
+      if (!key) return;
+      if (key === "escape") {
+        if (state.help) { event.preventDefault(); setHelp(false); }
+        else if (askRef.current && document.activeElement === askRef.current) askRef.current.blur();
         return;
       }
-      event.preventDefault();
-      if (key === "next" || key === "previous") {
-        const to = moveFocus(list, item.id, key);
-        setFocus(to);
-        listRef.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.scrollIntoView?.({ block: "nearest" });
-      } else if (key === "primary") {
-        // As the button does: its confirm, the card's edits, no trailing save; a link primary opens and is done.
-        controlRef.current?.primary();
-      } else if (key === "snooze") setSnoozeOpen(true);
+      if (state.picking || state.help) return;
+      // The open Snooze or More menu owns the arrows and letters.
+      if (state.snoozeOpen || state.moreOpen) return;
+      const gWaiting = Date.now() - chord < CHORD_MS;
+      chord = 0;
+      if (typeof key === "object" && key.letter === "g") { event.preventDefault(); chord = Date.now(); return; }
+      if (gWaiting && (key === "needsYou" || (typeof key === "object" && key.letter === "i"))) {
+        event.preventDefault();
+        const first = key === "needsYou" ? state.rows.find((row) => row.at != null) : state.rows.find((row) => row.at == null);
+        if (first) doing.select(first.item.id);
+        return;
+      }
+      if (key === "next" || key === "previous") { event.preventDefault(); doing.select(moveFocus(state.ids, state.current, key)); return; }
+      if (key === "needsYou") { event.preventDefault(); doing.toNeedsYou(); return; }
+      if (key === "search") { event.preventDefault(); doing.openSearch(); return; }
+      if (key === "help") { event.preventDefault(); setHelp(true); return; }
+      if (key === "clearHandled") { event.preventDefault(); void doing.clearHandled(); return; }
+      if (state.focusedHandled) {
+        const row = state.focusedHandled;
+        if (key === "open" && row.link) { event.preventDefault(); doing.openLink(row.link.href, row.link.label); }
+        return;
+      }
+      const item = state.focused;
+      if (!item) return;
+      if (key === "open") { event.preventDefault(); doing.markRead(item); return; }
+      if (key === "ask") { event.preventDefault(); askRef.current?.focus(); return; }
+      if (key === "more") { event.preventDefault(); setMoreOpen(true); return; }
+      if (key === "snooze") { event.preventDefault(); setSnoozeOpen(true); return; }
+      if (key === "primary") { event.preventDefault(); controlRef.current?.primary(); return; }
+      // E, W and the letters actions claimed; a letter no action has does nothing.
+      if (typeof key === "object" && controlRef.current?.key(key.letter)) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const count = items.length;
-  const loaded = overview.data != null;
-  const row = (item: FeedItem, faint = false) => (
-    <button key={item.id} type="button" data-row={item.id} data-testid="feed-row" aria-current={focused?.id === item.id ? "true" : undefined} onClick={() => setFocus(item.id)}
-      className={`flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] text-muted-foreground hover:bg-state-hover aria-[current=true]:bg-primary/10 aria-[current=true]:text-foreground aria-[current=true]:ring-1 aria-[current=true]:ring-primary/30 ${faint ? "opacity-60" : ""}`}>
-      <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-[5px] bg-muted"><Icon name={KIND_ICONS[item.kind]} className="size-3" /></span>
-      <span className="min-w-0 flex-1">{item.title}</span>
-      {item.working ? <span className="text-[11px]">Working…</span> : null}
-    </button>
-  );
+  // ⌘K: the filters and Home's commands, while Home is open.
+  const chips = data?.filters;
+  useEffect(() => setHomeCommands([
+    { key: "studio:home:filter:all", title: "Filter: All", icon: "Filter", keywords: ["home", "filter"], run: () => setFilter(null) },
+    ...(chips ?? []).map((chip) => ({ key: `studio:home:filter:${chip.id}`, title: `Filter: ${chip.name}`, icon: "Filter", keywords: ["home", "filter"], run: () => setFilter(chip.id) })),
+    { key: "studio:home:needs-you", title: "Home: Next that needs you", icon: "AlertCircle", keywords: ["home"], shortcut: "N", run: () => actions.current.toNeedsYou() },
+    { key: "studio:home:search", title: "Home: Search", icon: "Search", keywords: ["home", "find"], shortcut: "/", run: () => actions.current.openSearch() },
+    { key: "studio:home:clear-handled", title: "Home: Clear Handled for you", icon: "CircleCheck", keywords: ["home", "handled"], shortcut: "⇧E", run: () => void actions.current.clearHandled() },
+    { key: "studio:home:keys", title: "Home: Keyboard shortcuts", icon: "CircleQuestion", keywords: ["home", "keys", "help"], shortcut: "?", run: () => setHelp(true) },
+  ]), [chips]);
+
+  const loaded = data != null;
+  const day = data?.day ?? { start: now, end: now, tomorrowEnd: now, timeZone };
+  const total = data ? data.next.length + data.inbox.length : 0;
+  const meetings = useMemo<StripMeeting[]>(() => [...(data?.next ?? []), ...(data?.later ?? [])]
+    .filter((row) => row.item.kind === "event" || row.item.kind === "invite")
+    .map((row) => { const payload = row.item.payload as { start: number; end: number }; return { id: row.item.id, title: row.item.title, start: payload.start, end: payload.end }; }), [data]);
+  const meeting = focused && (focused.kind === "event" || focused.kind === "invite");
 
   return (
-    <BotPageLayout title="Home" testId="feed-page" wide actions={
-      <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}
-        className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">
-        <Icon name="Zap" className="size-3.5" />Signals
-      </button>
+    <BotPageLayout title="Home" testId="feed-page" fill actions={
+      <>
+        {data?.needsYou ? (
+          <button type="button" onClick={toNeedsYou} data-testid="home-needs-you" className="inline-flex h-6 items-center gap-1.5 rounded-full bg-primary/15 px-2.5 text-xs font-semibold text-primary">
+            <i aria-hidden className="size-[7px] rounded-full bg-primary" />{data.needsYou} need{data.needsYou === 1 ? "s" : ""} you
+          </button>
+        ) : null}
+        <span className="hidden items-center gap-1 text-xs text-muted-foreground @3xl/bot-page:flex">Search <Kbd>/</Kbd> · Filter <Kbd>⌘K</Kbd> · Keys <Kbd>?</Kbd></span>
+        <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">
+          <Icon name="Zap" className="size-3.5" />Signals
+        </button>
+      </>
     }>
-      {loaded && !all.length ? (
-        <section data-testid="feed-empty" className="flex min-h-[60vh] flex-col items-center justify-center text-center">
-          <h1 className="text-[26px] font-medium">Nothing needs you.</h1>
-          {overview.data!.doneToday ? <p className="mt-2 text-sm text-muted-foreground">You cleared {overview.data!.doneToday} today.</p> : null}
-          {snoozed.length ? <button type="button" className="mt-5 inline-flex items-center gap-1.5 text-[12.5px] text-muted-foreground hover:text-foreground" onClick={() => setShowSnoozed((shown) => !shown)}>
-            <Icon name="studio/moon" className="size-3.5" />{snoozed.length} snoozed
-          </button> : null}
-          {showSnoozed ? <SnoozedList items={snoozed} now={now} onWake={(item) => void reopen(item)} /> : null}
-        </section>
-      ) : (
-        <div className="flex gap-12 pt-6 @max-3xl/bot-page:flex-col">
-          <section className="w-[340px] shrink-0 @max-3xl/bot-page:w-full" aria-label="Feed">
-            <h1 className="text-[26px] font-medium leading-tight">{greeting(now)}<br /><span className="text-muted-foreground">{loaded ? readyLine(count) : " "}</span></h1>
-            <div ref={listRef} className="mt-6 flex flex-col gap-0.5" data-testid="feed-list">
-              {closedHere.map((item) => (
-                <div key={item.id} className="flex items-start gap-2.5 px-2.5 py-2 text-[13px] text-muted-foreground/70 line-through" data-testid="feed-row-closed">
-                  <span aria-hidden className="grid size-5 shrink-0 place-items-center"><Icon name="Check" className="size-3" /></span>{item.title}
-                </div>
-              ))}
-              {items.map((item) => row(item))}
-              {held.map((group) => (
-                <div key={`${group.publisher.type}:${group.publisher.id}`} className="mt-1.5 border-t border-border pt-1.5" data-testid="feed-held">
-                  <div className="flex items-center gap-2.5 px-2.5 py-2 text-[12.5px] text-muted-foreground">
-                    <Icon name="Pause" className="size-3.5" />
-                    <span><b className="font-medium text-foreground/80">{group.publisher.title}</b> · {group.items.length} held</span>
-                    <span className="flex-1" />
-                    <button type="button" onClick={() => setShowHeld((shown) => !shown)} className="hover:text-foreground">{showHeld ? "Hide" : "Show"}</button>
-                  </div>
-                  {showHeld ? group.items.map((item) => row(item, true)) : null}
-                </div>
-              ))}
-            </div>
-            {snoozed.length ? <button type="button" className="mt-3 inline-flex items-center gap-1.5 px-2.5 text-[12px] text-muted-foreground hover:text-foreground" onClick={() => setShowSnoozed((shown) => !shown)} data-testid="feed-snoozed-link">
-              <Icon name="studio/moon" className="size-3.5" />{snoozed.length} snoozed
-            </button> : null}
-            {showSnoozed ? <SnoozedList items={snoozed} now={now} onWake={(item) => void reopen(item)} /> : null}
-            <p className="mt-4 px-2.5 text-xs text-muted-foreground" aria-hidden><Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>⌘↵</Kbd> act · <Kbd>S</Kbd> snooze · <Kbd>E</Kbd> finish · <Kbd>W</Kbd> won't do</p>
-          </section>
-          <section className="flex min-w-0 max-w-[620px] flex-1 flex-col gap-3.5" aria-label="Focused item">
-            {error ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
-            {focused ? <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef}
-              snoozeOpen={snoozeOpen} onSnoozeOpenChange={setSnoozeOpen}
+      <div className="flex min-h-0 flex-1 gap-2 @max-3xl/bot-page:flex-col">
+        <HomeList view={view} day={day} now={now} tomorrow={view.tomorrowCount} total={total} filters={data?.filters ?? []}
+          filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} searchRef={searchRef}
+          selected={current} onSelect={select}
+          nextOpen={nextOpen} onNextOpen={setNextOpen} tomorrowOpen={tomorrowOpen} onTomorrowOpen={setTomorrowOpen}
+          handled={handled} handledOpen={handledOpen} onHandledOpen={setHandledOpen}
+          onUndo={(row) => void undoHandled(row)} onOpenHandled={(row) => row.link && openLink(row.link.href, row.link.label)}
+          held={held} heldOpen={heldOpen} onHeldOpen={setHeldOpen} listRef={listRef} />
+        <section aria-label="Reading pane" data-testid="home-pane" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
+          {error ? <p role="alert" className="mx-5 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
+          {focused ? (
+            <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef} variant="pane"
+              body={meeting ? <MeetingBody item={focused} others={meetings} dayStart={day.start} timeZone={day.timeZone} /> : undefined}
+              highlight={editBefore != null ? { "draft.body": editBefore } : undefined}
+              snoozeOpen={snoozeOpen} onSnoozeOpenChange={setSnoozeOpen} moreOpen={moreOpen} onMoreOpenChange={setMoreOpen}
               onAct={(action, edits, input) => void act(focused, action, edits, input)}
               onEdit={(edits) => edit(focused, edits)}
               onSnooze={(until) => void snooze(focused, until)}
               onPickTime={() => setPicking(true)}
               onFeedback={(value, reason, note) => void feedback(focused, value, reason, note)}
-              onOpen={openLink} /> : null}
-            {picking && focused ? <PickTime now={now} onCancel={() => setPicking(false)} onPick={(until) => { setPicking(false); void snooze(focused, until); }} /> : null}
-            {next ? <article aria-hidden className="pointer-events-none h-[84px] overflow-hidden rounded-lg border border-border bg-card opacity-45 [mask-image:linear-gradient(#000,transparent)]" data-testid="feed-peek">
-              <div className="flex items-center gap-2 px-[18px] pt-3.5 text-xs text-muted-foreground"><Icon name={KIND_ICONS[next.kind]} className="size-3" />{next.publisher.title}</div>
-              <div className="px-[18px] py-2 text-[15px] font-semibold">{next.title}</div>
-            </article> : null}
-          </section>
-        </div>
-      )}
+              onOpen={openLink}
+              below={<>
+                {picking ? <PickTime now={now} onCancel={() => setPicking(false)} onPick={(until) => { setPicking(false); void snooze(focused, until); }} /> : null}
+                <AskChat item={focused} inputRef={askRef} onEditShown={setEditBefore} onOpenThread={(threadId, title) => openLink(`/threads/${encodeURIComponent(threadId)}`, title)} />
+              </>} />
+          ) : focusedHandled ? (
+            <HandledPane row={focusedHandled} timeZone={day.timeZone} onUndo={() => void undoHandled(focusedHandled)} onOpen={() => focusedHandled.link && openLink(focusedHandled.link.href, focusedHandled.link.label)} />
+          ) : loaded ? (
+            <div className="grid flex-1 place-items-center text-[13px] text-muted-foreground" data-testid="home-pane-empty">{ids.length ? "Pick something on the left." : "Nothing needs you."}</div>
+          ) : null}
+        </section>
+      </div>
+      {help ? <KeySheet onClose={() => setHelp(false)} /> : null}
       {toast ? (
         <div role="status" data-testid="feed-toast" className="fixed right-5 bottom-5 z-50 flex h-11 items-center gap-3 rounded-lg bg-popover pr-2 pl-3.5 text-[13px] text-popover-foreground shadow-lg ring-1 ring-border">
           <Icon name="studio/moon" className="size-3.5 text-muted-foreground" />
@@ -221,21 +281,35 @@ export default function FeedPage({ botId }: { botId?: string }) {
   );
 }
 
-function Kbd({ children }: { children: string }) {
-  return <kbd className="rounded border border-border px-1 font-sans text-[11px] text-muted-foreground">{children}</kbd>;
+function HandledPane({ row, timeZone, onUndo, onOpen }: { row: FeedHandledRow; timeZone: string; onUndo(): void; onOpen(): void }) {
+  return (
+    <div className="px-5 pt-3.5" data-testid="home-handled-pane">
+      <div className="text-xs text-muted-foreground">{row.who} · Handled for you · {new Date(row.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone })}</div>
+      <h1 className="mt-2 text-lg font-semibold">{row.text}</h1>
+      <div className="mt-3 flex gap-2">
+        {row.undone ? <span className="text-[13px] text-muted-foreground">Undone</span> : row.undo ? <button type="button" className="h-7 rounded-md bg-muted px-3 text-[12.5px] font-medium" onClick={onUndo}>Undo</button> : null}
+        {row.link ? <button type="button" className="h-7 rounded-md bg-muted px-3 text-[12.5px] font-medium" onClick={onOpen}>{row.link.label}</button> : null}
+      </div>
+    </div>
+  );
 }
 
-function SnoozedList({ items, now, onWake }: { items: FeedItem[]; now: number; onWake(item: FeedItem): void }) {
+export const HOME_KEYS: [string, string][] = [
+  ["J / K", "Next or previous row"], ["↵", "Open the row"], ["⌘↵", "The item's main action"], ["E", "Finish (Done, Archive)"],
+  ["S", "Snooze"], ["W", "Won't do"], ["N", "Next that needs you"], ["T", "Ask about it"], [".", "More actions"], ["/", "Search"],
+  ["⌘K", "Commands and filters"], ["⇧E", "Clear Handled for you"], ["G then N / I", "Go to Now & next or the Inbox"], ["Esc", "Leave the Ask field"], ["?", "These keys"],
+];
+
+function KeySheet({ onClose }: { onClose(): void }) {
   return (
-    <ul className="mt-2 flex w-full flex-col gap-0.5 text-left" data-testid="feed-snoozed">
-      {items.map((item) => (
-        <li key={item.id} className="flex items-center gap-2.5 px-2.5 py-1.5 text-[12.5px] text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">{item.title}</span>
-          {item.snoozeUntil ? <span>{backAt(item.snoozeUntil, now)}</span> : null}
-          <button type="button" className="text-primary hover:underline" onClick={() => onWake(item)}>Bring back</button>
-        </li>
-      ))}
-    </ul>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40" onClick={onClose} data-testid="home-keys">
+      <div role="dialog" aria-label="Home keys" className="w-[360px] rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-xl" onClick={(event) => event.stopPropagation()}>
+        <h2 className="mb-2 text-sm font-semibold">Keys on Home</h2>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+          {HOME_KEYS.map(([key, does]) => <div key={key} className="contents"><dt><Kbd>{key}</Kbd></dt><dd className="text-muted-foreground">{does}</dd></div>)}
+        </dl>
+      </div>
+    </div>
   );
 }
 
@@ -244,7 +318,7 @@ function PickTime({ now, onPick, onCancel }: { now: number; onPick(until: number
   const [value, setValue] = useState(local(now + 24 * 3_600_000));
   const until = new Date(value).getTime();
   return (
-    <form data-testid="feed-pick-time" className="flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-3 text-[13px]"
+    <form data-testid="feed-pick-time" className="mx-5 mb-3 flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-3 text-[13px]"
       onSubmit={(event) => { event.preventDefault(); if (until > Date.now()) onPick(until); }}
       onKeyDown={(event) => { if (event.key === "Escape") onCancel(); }}>
       <label className="flex flex-1 items-center gap-2">Snooze until

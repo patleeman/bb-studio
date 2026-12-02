@@ -100,16 +100,37 @@ export interface FeedActionBarProps {
   onSnooze(until: number): void;
   onPickTime(): void;
   now: number;
+  /** Home's pane: each button shows its key (⌘↵, E, S, W, a claimed letter). */
+  hints?: boolean;
+  /** Home's "." key opens More. */
+  moreOpen?: boolean;
+  onMoreOpenChange?(open: boolean): void;
 }
 
+/** The key an action answers to on Home: S Snooze, ⌘↵ the primary, E the finish, W Won't do, else the letter it claimed. */
+export function actionHint(item: FeedItem, action: FeedItemAction, index: number): string | null {
+  if (action.type === "snooze") return "S";
+  if (index === 0) return "⌘↵";
+  if (action.id === item.finish) return "E";
+  if (action.id === WONT_DO_ID) return "W";
+  return action.key ? action.key.toUpperCase() : null;
+}
+
+const HINT = "rounded border border-current/30 px-1 font-sans text-[10.5px] font-medium leading-[15px] opacity-70";
+
 /** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. */
-export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now }: FeedActionBarProps) {
+export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now, hints = false, moreOpen, onMoreOpenChange }: FeedActionBarProps) {
   const shown = item.actions.slice(0, visible);
   const more = item.actions.slice(visible);
   const publisherMore = more.filter((action) => !isStudioAction(action.id));
   const studioMore = more.filter((action) => isStudioAction(action.id));
   // While one action is in flight the others that need the publisher wait; links, closes and Snooze don't.
   const waits = (action: FeedItemAction) => busy && (action.type === "agent" || action.type === "script");
+  const hint = (action: FeedItemAction, index: number) => {
+    const key = hints ? actionHint(item, action, index) : null;
+    return key ? <kbd className={HINT}>{key}</kbd> : null;
+  };
+  const snoozeInMore = more.some((action) => action.type === "snooze");
   const snoozeItems = (
     <>
       {snoozeChoices(now).map((choice) => <DropdownMenuItem key={choice.id} data-testid={`feed-snooze-${choice.id}`} onSelect={() => onSnooze(choice.until)}>{choice.label}</DropdownMenuItem>)}
@@ -136,7 +157,7 @@ export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESK
           return (
             <DropdownMenu key={action.id} open={snoozeOpen} onOpenChange={onSnoozeOpenChange}>
               <DropdownMenuTrigger asChild>
-                <button type="button" className={FEED_BTN} data-testid="feed-snooze">{action.label}<Icon name="ChevronDown" className="size-3" /></button>
+                <button type="button" className={FEED_BTN} data-testid="feed-snooze">{action.label}{hint(action, index) ?? <Icon name="ChevronDown" className="size-3" />}</button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">{snoozeItems}</DropdownMenuContent>
             </DropdownMenu>
@@ -146,15 +167,16 @@ export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESK
           return (
             <button key={action.id} type="button" data-testid="feed-primary" data-action={action.id} className={`${FEED_PRIMARY} mr-1.5`}
               disabled={waits(action) || !!blocked} title={blocked ?? undefined} onClick={() => run(action)}>
-              {busy && waits(action) ? "Working…" : failed ? `Try again: ${action.label}` : action.label}
+              {busy && waits(action) ? "Working…" : failed ? `Try again: ${action.label}` : action.label}{hint(action, index)}
             </button>
           );
         }
-        return <button key={action.id} type="button" className={FEED_BTN} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}</button>;
+        return <button key={action.id} type="button" className={FEED_BTN} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}{hint(action, index)}</button>;
       })}
       {more.length ? (
         // Snooze in More still answers S: the view's menu state opens it here.
-        <DropdownMenu open={snoozeOpen && !shown.some((action) => action.type === "snooze") ? true : undefined} onOpenChange={onSnoozeOpenChange}>
+        <DropdownMenu open={moreOpen || (snoozeOpen && snoozeInMore) ? true : undefined}
+          onOpenChange={(open) => { if (snoozeInMore) onSnoozeOpenChange?.(open); onMoreOpenChange?.(open); }}>
           <DropdownMenuTrigger asChild>
             <button type="button" className={FEED_BTN} data-testid="feed-more" aria-label="More actions">More<Icon name="ChevronDown" className="size-3" /></button>
           </DropdownMenuTrigger>

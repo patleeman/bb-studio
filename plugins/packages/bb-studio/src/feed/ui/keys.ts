@@ -7,6 +7,26 @@ import { isTypingTarget } from "../../ui/typing-target";
 
 export type FeedKey = "next" | "previous" | "primary" | "snooze" | { letter: string };
 
+/** Home's keys besides the card's: Enter opens, N the next that needs you, T asks, . More, / search, ? the key sheet, ⇧E clears Handled, Esc leaves. */
+export type HomeKey = Exclude<FeedKey, { letter: string }> | "open" | "needsYou" | "ask" | "more" | "search" | "help" | "clearHandled" | "escape" | { letter: string };
+
+export function homeKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target" | "isComposing" | "defaultPrevented">): HomeKey | null {
+  if (event.defaultPrevented || event.isComposing) return null;
+  if (event.key === "Escape") return "escape";
+  const base = feedKey(event);
+  if (base === "primary" || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event as KeyboardEvent)) return base;
+  switch (event.key) {
+    case "Enter": return "open";
+    case "E": return event.shiftKey ? "clearHandled" : base;
+    case "n": case "N": return "needsYou";
+    case "t": case "T": return "ask";
+    case ".": return "more";
+    case "/": return "search";
+    case "?": return "help";
+    default: return base;
+  }
+}
+
 export function feedKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target" | "isComposing" | "defaultPrevented">): FeedKey | null {
   if (event.defaultPrevented || event.isComposing) return null;
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) return "primary";
