@@ -875,6 +875,11 @@
       "seam": "recently-deleted",
       "intent": "refuseBuiltinShadow also calls refuseForkBundledShadow (services/plugins/builtin-registry.fork.ts, imported at the top), so a git, npm or catalog install can't claim a fork-bundled id such as studio (only Studio may keep deleted threads, by id); the registration call passes its source kind so a path install of Studio still replaces the bundled copy.",
       "budget": 6
+    },
+    "apps/server/src/services/server-move/export.ts": {
+      "seam": "export-snapshot",
+      "intent": "One fork import (snapshotServerFile, server-move/snapshot-file.fork.ts). Every plain server-owned file is copied once into the export's private snapshot folder before writeServerArchive runs, and the archive is written from those copies, so a plugin that rewrites a file mid-export (account-pool's hub-token-*.json) cannot fail the archive with digest_mismatch. A file that disappeared since the inventory is left out.",
+      "budget": 12
     }
   }
 }
