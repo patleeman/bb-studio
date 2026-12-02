@@ -25,5 +25,4 @@ export const FORK_COMPONENT_FIELDS: {
   newTabItems: [],
   commandPalettes: ["component"],
   appBackdrops: ["component"],
-  timelineFilters: [],
 };
