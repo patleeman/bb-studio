@@ -58,7 +58,7 @@ function sessionFetch(session) {
     return new Response(JSON.stringify({
       username: ME, primaryAccounts: { "urn:ietf:params:jmap:mail": "A1" },
       apiUrl: "https://api.fastmail.com/jmap/api/", eventSourceUrl: "https://api.fastmail.com/jmap/event/?types={types}&closeafter={closeafter}&ping={ping}",
-      downloadUrl: "https://www.fastmail.com/jmap/download/{accountId}/{blobId}/{name}?type={type}", ...session,
+      downloadUrl: "https://www.fastmailusercontent.com/jmap/download/{accountId}/{blobId}/{name}?type={type}", ...session,
     }));
   };
   return { f, calls };
@@ -68,9 +68,9 @@ test("a JMAP session can't send the token off the Fastmail origins or off https"
   const good = sessionFetch({});
   const jmap = new Jmap({ sessionUrl: "https://api.fastmail.com/jmap/session", token: "t", fetch: good.f });
   await jmap.connect();
-  assert.equal(good.calls[0].redirect, "error");
+  assert.equal(good.calls[0].redirect, "manual");
   for (const [key, value] of [["apiUrl", "https://evil.example/api"], ["apiUrl", "http://api.fastmail.com/jmap/api/"], ["eventSourceUrl", "//evil.example/es"],
-    ["downloadUrl", "https://evil.example/d/{blobId}"], ["apiUrl", "https://api.fastmail.com.evil.example/"], ["apiUrl", undefined]]) {
+    ["downloadUrl", "https://evil.example/d/{blobId}"], ["downloadUrl", "http://www.fastmailusercontent.com/d"], ["downloadUrl", "https://fastmailusercontent.com.evil.example/d"], ["apiUrl", "https://api.fastmail.com.evil.example/"], ["apiUrl", undefined]]) {
     const bad = sessionFetch({ [key]: value });
     const client = new Jmap({ sessionUrl: "https://api.fastmail.com/jmap/session", token: "t", fetch: bad.f });
     await assert.rejects(client.connect(), /refusing|no apiUrl|isn't a URL/, `${key}=${value}`);
@@ -82,6 +82,15 @@ test("a JMAP session can't send the token off the Fastmail origins or off https"
 test("sameOrigin allows another https fastmail.com host only when asked", () => {
   assert.equal(sameOrigin("https://www.fastmail.com/x", "https://api.fastmail.com/s", "x", { fastmailOk: true }).host, "www.fastmail.com");
   assert.throws(() => sameOrigin("https://www.fastmail.com/x", "https://api.fastmail.com/s", "x"), /refusing/);
+});
+
+test("a redirect is refused, never followed with credentials", async () => {
+  const redirecting = async () => new Response(null, { status: 302, headers: { Location: "https://evil.example/x" } });
+  const jmap = new Jmap({ sessionUrl: "https://api.fastmail.com/jmap/session", token: "t", fetch: redirecting });
+  await assert.rejects(jmap.connect(), (err) => err.refused && /redirect \(HTTP 302\)/.test(err.message));
+  const dav = new CalDav({ base: "https://caldav.fastmail.com", username: ME, password: "pw", fetch: redirecting });
+  await assert.rejects(dav.get("/dav/x.ics"), (err) => err.refused && /redirect/.test(err.message));
+  await assert.rejects(dav.put("/dav/x.ics", "x", '"1"'), (err) => err.refused && /redirect/.test(err.message));
 });
 
 // ---- setPartstat's scope

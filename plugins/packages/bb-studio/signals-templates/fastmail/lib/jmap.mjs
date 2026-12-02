@@ -1,5 +1,5 @@
 // A minimal JMAP client (RFC 8620/8621) and an EventSource reader for its push stream.
-import { HttpError, sameOrigin, trustedEndpoint } from "./util.mjs";
+import { HttpError, refuseRedirect, sameOrigin, trustedEndpoint } from "./util.mjs";
 
 export const USING_MAIL = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
 
@@ -13,7 +13,8 @@ export class Jmap {
   }
 
   async connect() {
-    const res = await this.fetch(this.sessionUrl, { headers: this.auth, redirect: "error", signal: AbortSignal.timeout(30_000) });
+    const res = await this.fetch(this.sessionUrl, { headers: this.auth, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    refuseRedirect(res, "the JMAP session");
     if (!res.ok) throw new HttpError(res.status, "JMAP session");
     const session = await res.json();
     // The token only ever goes to the session's own origin or an https fastmail.com host.
@@ -37,11 +38,12 @@ export class Jmap {
   async call(methodCalls, using = USING_MAIL) {
     const res = await this.fetch(this.session.apiUrl, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: { ...this.auth, "Content-Type": "application/json" },
       body: JSON.stringify({ using, methodCalls }),
       signal: AbortSignal.timeout(60_000),
     });
+    refuseRedirect(res, "the JMAP API");
     if (!res.ok) throw new HttpError(res.status, "JMAP API");
     return (await res.json()).methodResponses;
   }
@@ -83,9 +85,10 @@ export class Jmap {
       touch();
       const res = await this.fetch(this.eventSourceUrl({ types, ping }), {
         headers: { ...this.auth, Accept: "text/event-stream" },
-        redirect: "error",
+        redirect: "manual",
         signal: ctrl.signal,
       });
+      refuseRedirect(res, "the JMAP EventSource");
       if (!res.ok) throw new HttpError(res.status, "JMAP EventSource");
       onOpen?.();
       const parser = sseParser(onEvent);

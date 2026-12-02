@@ -163,7 +163,7 @@ The scripts send credentials only to Fastmail:
 - `sessionUrl` and `caldavUrl` must be https on a fastmail.com host. Loopback
   addresses are also allowed, for the test server.
 - A JMAP session's `apiUrl`, `eventSourceUrl`, `downloadUrl` and `uploadUrl`
-  must be on the session's own origin or on an https fastmail.com host.
+  must be on the session's own origin, or on an https host of fastmail.com or Fastmail's content domain, fastmailusercontent.com.
 - Every CalDAV href must resolve to the CalDAV server's origin. That covers
   settings, the server's XML, `--href` and a card's `event.data.href`.
   Absolute and protocol-relative hrefs to anywhere else are refused before any

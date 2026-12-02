@@ -88,6 +88,8 @@ export class HttpError extends Error {
 }
 
 const FASTMAIL_HOST = /(^|\.)fastmail\.com$/i;
+/** Fastmail's own hosts a JMAP session may point at: its API and its content domain (downloads). */
+const FASTMAIL_SESSION_HOST = /(^|\.)(fastmail\.com|fastmailusercontent\.com)$/i;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
@@ -118,7 +120,7 @@ export function trustedEndpoint(raw, what) {
 /**
  * A URL a server handed us (a JMAP session's apiUrl, an href in CalDAV XML, an event's href),
  * resolved against `base`: it must stay on `base`'s origin, or (for JMAP) on an https
- * fastmail.com host. Refused before any request carries the credentials.
+ * fastmail.com or fastmailusercontent.com host. Refused before any request carries the credentials.
  */
 export function sameOrigin(raw, base, what, { fastmailOk = false } = {}) {
   let url;
@@ -128,8 +130,21 @@ export function sameOrigin(raw, base, what, { fastmailOk = false } = {}) {
     throw new RefusedUrl(`${what} isn't a URL`);
   }
   if (url.origin === new URL(base).origin) return url;
-  if (fastmailOk && url.protocol === "https:" && FASTMAIL_HOST.test(url.hostname)) return url;
+  if (fastmailOk && url.protocol === "https:" && FASTMAIL_SESSION_HOST.test(url.hostname)) return url;
   throw new RefusedUrl(`refusing ${what} outside ${new URL(base).origin}: ${url.origin}`);
+}
+
+/**
+ * Authenticated requests never follow redirects (the credentials would go along). They use
+ * redirect "manual", not "error": Node's fetch ignores an abort on a long-lived stream opened
+ * with "error" (seen on the JMAP EventSource), which would hang the push source's reconnect.
+ * A 3xx comes back as a response; this refuses it.
+ */
+export function refuseRedirect(res, what) {
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+    throw new RefusedUrl(`${what} answered with a redirect (HTTP ${res.status}); not following it with credentials`);
+  }
+  return res;
 }
 
 export const clip = (text, max) => {

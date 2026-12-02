@@ -1,5 +1,5 @@
 // A minimal CalDAV client (RFC 4791, sync-collection from RFC 6578) for Fastmail's calendars.
-import { HttpError, sameOrigin, trustedEndpoint } from "./util.mjs";
+import { HttpError, refuseRedirect, sameOrigin, trustedEndpoint } from "./util.mjs";
 
 const xmlUnescape = (s) =>
   s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -64,11 +64,12 @@ export class CalDav {
   async request(method, url, { body, headers = {}, ok = [200, 201, 204, 207] } = {}) {
     const res = await this.fetch(this.url(url), {
       method,
-      redirect: "error",
+      redirect: "manual",
       headers: { ...this.auth, ...(body ? { "Content-Type": 'application/xml; charset="utf-8"' } : {}), ...headers },
       body,
       signal: AbortSignal.timeout(60_000),
     });
+    refuseRedirect(res, `CalDAV ${method}`);
     const text = await res.text();
     if (!ok.includes(res.status)) {
       const err = new HttpError(res.status, `CalDAV ${method}`);
@@ -161,7 +162,8 @@ export class CalDav {
   /** Writes an object; with `etag`, only if it hasn't changed since (412 otherwise). */
   async put(href, data, etag) {
     const headers = { "Content-Type": "text/calendar; charset=utf-8", ...(etag ? { "If-Match": etag } : { "If-None-Match": "*" }) };
-    const res = await this.fetch(this.url(href), { method: "PUT", redirect: "error", headers: { ...this.auth, ...headers }, body: data, signal: AbortSignal.timeout(60_000) });
+    const res = await this.fetch(this.url(href), { method: "PUT", redirect: "manual", headers: { ...this.auth, ...headers }, body: data, signal: AbortSignal.timeout(60_000) });
+    refuseRedirect(res, "CalDAV PUT");
     await res.text();
     if (![200, 201, 204].includes(res.status)) throw new HttpError(res.status, "CalDAV PUT");
     return { status: res.status, etag: res.headers.get("etag") };
