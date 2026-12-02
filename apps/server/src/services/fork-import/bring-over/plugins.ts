@@ -11,6 +11,7 @@ export const HIDDEN_PLUGIN_IDS: ReadonlySet<string> = new Set([
   "studio",
   "studio-visual-chat",
   "mobile",
+  "agent-plugins",
   "push-notifications",
   "automations",
   "storage-retention",
