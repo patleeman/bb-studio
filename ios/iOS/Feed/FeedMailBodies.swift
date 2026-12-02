@@ -62,6 +62,10 @@ struct FeedEmailBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             FeedPersonLine(name: payload.from?.name ?? "", detail: payload.from?.address, at: FeedTime.date(payload.received))
+            if !payload.replyElsewhere.isEmpty {
+                Text("Reply goes to \(payload.replyElsewhere.joined(separator: ", "))")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.orange).accessibilityIdentifier("feedReplyTo")
+            }
             Text(payload.subject ?? "").font(.headline)
             if context.full {
                 if let size = payload.threadSize, size > 1 {

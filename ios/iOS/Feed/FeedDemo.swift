@@ -70,6 +70,13 @@ enum FeedDemo {
                         update(id) { $0 = Self.set($0, "outcome", ["ok": false, "note": "Publisher is gone.", "at": .number(Self.now), "gone": true]) }
                         return ok(["item": items[id] ?? .null])
                     }
+                    // As the server: a close action (Won't do, Handled) closes the item at once, with its outcome.
+                    let actionId = input["actionId"]?.stringValue
+                    if case .array(let list)? = items[id]?["actions"],
+                       let action = list.first(where: { $0["id"]?.stringValue == actionId }), action["type"]?.stringValue == "close" {
+                        update(id) { $0 = Self.set(Self.set($0, "state", .string(actionId == "wont_do" ? "wont_do" : "done")), "closedAs", action["outcome"] ?? .null) }
+                        return ok(["item": items[id] ?? .null])
+                    }
                     let resolve = ProcessInfo.processInfo.arguments.contains("-qaFeedDemoResolve")
                     update(id) {
                         $0 = Self.set($0, "outcome", .null)
@@ -185,8 +192,9 @@ extension FeedDemo {
         static func item(_ id: String, kind: String, publisher: String, reason: String?, title: String, summary: String,
                          payload: JSONValue, primary: (String, String), secondary: [(String, String, String?)] = [],
                          doneLabel: String? = nil, link: (String, String)? = nil, priority: String = "normal",
-                         state: String = "new", snoozeUntil: JSONValue = .null, age: Double = 0) -> JSONValue {
-            [
+                         state: String = "new", snoozeUntil: JSONValue = .null, age: Double = 0,
+                         actions: [JSONValue]? = nil, finish: String? = nil, swipe: [String]? = nil) -> JSONValue {
+            var item: JSONValue = [
                 "id": .string(id), "botId": .string(FeedDemo.botId),
                 "publisher": ["type": "thread", "id": .string("thr_demo_\(publisher.lowercased().replacingOccurrences(of: " ", with: "_"))"), "title": .string(publisher)],
                 "key": .string(id), "kind": .string(kind), "title": .string(title), "summary": .string(summary),
@@ -202,7 +210,33 @@ extension FeedDemo {
                 "priority": .string(priority), "state": .string(state), "snoozeUntil": snoozeUntil, "expiresAt": .null,
                 "createdAt": at(-age), "updatedAt": at(-age), "feedback": .null, "edits": [:], "working": .null, "outcome": .null,
             ]
+            // A server with actions sends the resolved list; without them the phone reads primary / secondary / doneLabel.
+            if let actions {
+                item = State.set(item, "actions", .array(actions))
+                item = State.set(item, "finish", finish.map(JSONValue.string) ?? .null)
+                item = State.set(item, "swipe", .array((swipe ?? []).map(JSONValue.string)))
+            }
+            return item
         }
+
+        /// One resolved action, as the server sends it (src/feed/actions.ts).
+        static func action(_ id: String, _ label: String, _ type: String = "agent", outcome: String? = nil, key: String? = nil, asks: String? = nil) -> JSONValue {
+            var fields: [String: JSONValue] = ["id": .string(id), "label": .string(label), "type": .string(type)]
+            if let outcome { fields["outcome"] = .string(outcome) }
+            if let key { fields["key"] = .string(key) }
+            if let asks { fields["asks"] = .string(asks) }
+            return .object(fields)
+        }
+
+        /// An email's defaults with a draft: Send reply, Archive (the finish), Forward, Snooze, Mark read, Won't reply.
+        static let emailActions: [JSONValue] = [
+            action("send", "Send reply", outcome: "sent"),
+            action("archive", "Archive", outcome: "archived", key: "a"),
+            action("forward", "Forward", outcome: "forwarded", key: "f", asks: "recipients"),
+            action("snooze", "Snooze", "snooze", key: "s"),
+            action("read", "Mark read", outcome: "read", key: "m"),
+            action("wont_do", "Won't reply", "close", outcome: "wont_do", key: "w", asks: "reason"),
+        ]
 
         static func items() -> [JSONValue] {
             [
@@ -214,9 +248,12 @@ extension FeedDemo {
                         "body": "Before our budget call on Friday, could you confirm three things: does the 20-seat tier keep this year's price, can seats move between teams, and is the export API extra?",
                         "threadSize": 3,
                         "draft": ["body": "Hi Ines, yes to all three: the 20-seat tier keeps this year's price if you renew before Jan 15; seats move freely and billing follows the count on the 1st; the export API is in the base plan."],
+                        "replyTo": [["name": "Northpine billing", "address": "billing@example.com"]],
+                        "forwardTo": [["name": "Sam Ortiz", "address": "sam@example.com"], ["name": "Ada Brenner", "address": "ada@example.com"]],
                      ],
-                     primary: ("send", "Send"), secondary: [("open_thread", "Open thread", "bb://page/pg_duo_launch")],
-                     doneLabel: "Archive", link: ("Open thread", "bb://page/pg_duo_launch"), priority: "high", age: 2 * hour),
+                     primary: ("send", "Send reply"), secondary: [("read", "Mark read", nil)],
+                     doneLabel: "Archive", link: ("Open thread", "bb://page/pg_duo_launch"), priority: "high", age: 2 * hour,
+                     actions: emailActions, finish: "archive", swipe: ["archive"]),
                 item("fd_invite", kind: "invite", publisher: "Calendar", reason: "Invitation from Theo Lindqvist",
                      title: "Design sync clashes with the dentist", summary: "Thu 2:00 · everyone free at 4:00",
                      payload: [

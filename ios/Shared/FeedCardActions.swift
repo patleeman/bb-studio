@@ -153,9 +153,9 @@ public struct FeedRecipient: Identifiable, Equatable, Hashable, Sendable {
         return .object(fields)
     }
 
-    /// A typed address the server takes: one @, a dot after it, no spaces.
+    /// A typed address the server takes (feedActionInput): one @, a dot after it, no spaces, and one address (no , or ;).
     public static func valid(_ text: String) -> Bool {
-        text.range(of: #"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$"#, options: .regularExpression) != nil
+        text.count <= 320 && text.range(of: #"^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$"#, options: .regularExpression) != nil
     }
 
     /// "Ines Varga and theo@example.com", for the confirm.
@@ -174,5 +174,13 @@ extension Studio.FeedItem {
             guard case .object(let fields) = entry, let address = fields["address"]?.stringValue else { return nil }
             return FeedRecipient(name: fields["name"]?.stringValue, address: address)
         }
+    }
+}
+
+extension Studio.FeedEmailPayload {
+    /// Where Send reply goes when that isn't the sender (`replyTo`), as the desktop card says it: "Reply goes to …".
+    public var replyElsewhere: [String] {
+        let sender = from?.address?.lowercased()
+        return (replyTo ?? []).compactMap(\.address).filter { $0.lowercased() != sender }
     }
 }

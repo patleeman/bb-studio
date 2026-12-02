@@ -72,9 +72,10 @@ struct FeedActionRunner {
         }
     }
 
-    /// Sending to someone always confirms, naming them.
+    /// Forward's recipients, once its sheet confirmed them by name (inside the
+    /// sheet: a dialog shown while the sheet closes would never appear).
     func recipients(_ action: FeedCardAction, to: [FeedRecipient], note: String) {
-        asks.step = .confirm(action, title: "\(action.label) to \(FeedRecipient.words(to))?", from: nil, input: .forward(to: to, note: note))
+        perform(action, input: .forward(to: to, note: note))
     }
 }
 
@@ -219,7 +220,7 @@ struct FeedAsksModifier: ViewModifier {
 }
 
 /// Forward's recipients: the publisher's suggestions, or addresses typed in,
-/// and an optional note. Next confirms, naming them.
+/// and an optional note. Next confirms here, naming them, then sends.
 struct FeedForwardSheet: View {
     let action: FeedCardAction
     let suggestions: [FeedRecipient]
@@ -227,7 +228,13 @@ struct FeedForwardSheet: View {
     @State private var chosen: [FeedRecipient] = []
     @State private var typed = ""
     @State private var note = ""
+    /// Why the typed text isn't an address, shown under it after Return or Next.
+    @State private var problem: String?
+    /// Who Next is about to send to, while the confirm asks.
+    @State private var confirming: [FeedRecipient]?
     @Environment(\.dismiss) private var dismiss
+
+    private var trimmed: String { typed.trimmingCharacters(in: .whitespaces) }
 
     private var all: [FeedRecipient] {
         let address = typed.trimmingCharacters(in: .whitespaces)
@@ -245,8 +252,12 @@ struct FeedForwardSheet: View {
                     }
                     TextField("Name or address", text: $typed)
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .onSubmit { add(FeedRecipient(address: typed.trimmingCharacters(in: .whitespaces))) }
+                        .onSubmit { if checkTyped() { add(FeedRecipient(address: trimmed)) } }
+                        .onChange(of: typed) { problem = nil }
                         .accessibilityIdentifier("feedForwardAddress")
+                    if let problem {
+                        Text(problem).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("feedForwardAddressProblem")
+                    }
                 }
                 let matches = suggestions.filter { suggestion in
                     !chosen.contains(suggestion) && (typed.isEmpty || "\(suggestion.name ?? "") \(suggestion.address)".localizedCaseInsensitiveContains(typed))
@@ -268,10 +279,24 @@ struct FeedForwardSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Next") { next(all, note) }.disabled(all.isEmpty).accessibilityIdentifier("feedForwardNext")
+                    Button("Next") { if checkTyped() { confirming = all } }
+                        .disabled(all.isEmpty && trimmed.isEmpty).accessibilityIdentifier("feedForwardNext")
                 }
             }
+            .confirmationDialog(confirmTitle, isPresented: Binding { confirming != nil } set: { if !$0 { confirming = nil } },
+                                titleVisibility: .visible) {
+                Button(action.label) { if let to = confirming { next(to, note) } }.accessibilityIdentifier("feedConfirm")
+            }
         }
+    }
+
+    private var confirmTitle: String { "\(action.label) to \(FeedRecipient.words(confirming ?? []))?" }
+
+    /// Whether the typed text can go: empty, or one address the server takes; otherwise says why under it.
+    private func checkTyped() -> Bool {
+        guard !trimmed.isEmpty, !FeedRecipient.valid(trimmed) else { return true }
+        problem = "Type one full address, like name@example.com, or pick a suggestion."
+        return false
     }
 
     private func add(_ recipient: FeedRecipient) {

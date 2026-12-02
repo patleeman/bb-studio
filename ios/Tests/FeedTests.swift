@@ -246,6 +246,19 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(mail.forwardSuggestions.map(\.address), ["theo@example.com", "no-at"])
         XCTAssertFalse(FeedRecipient.valid("no-at"))
         XCTAssertTrue(FeedRecipient.valid("theo@example.com"))
+        // The server's rule: one address, so no list separators.
+        XCTAssertFalse(FeedRecipient.valid("theo@example.com,ines@example.com"))
+        XCTAssertFalse(FeedRecipient.valid("theo@example.com;"))
+        XCTAssertFalse(FeedRecipient.valid("Theo <theo@example.com>"))
+    }
+
+    func testReplyGoesElsewhereOnlyWhenReplyToIsNotTheSender() {
+        var payload = Studio.FeedEmailPayload(from: .init(name: "Ines", address: "ines@example.com"))
+        XCTAssertEqual(payload.replyElsewhere, [])
+        payload.replyTo = [.init(address: "INES@example.com")]
+        XCTAssertEqual(payload.replyElsewhere, [], "the sender, in other case")
+        payload.replyTo = [.init(address: "ines@example.com"), .init(name: "Billing", address: "billing@example.com")]
+        XCTAssertEqual(payload.replyElsewhere, ["billing@example.com"])
     }
 
     func testWhatAnActionAskedForGoesAsTheContractsInput() {
