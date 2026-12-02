@@ -597,10 +597,10 @@ export class FeedStore {
     return this.db.prepare("UPDATE feed_handled SET undone_at = ? WHERE id = ? AND undone_at IS NULL AND undo = 1").run(this.now(), id).changes > 0;
   }
 
-  /** Clears a Bot's handled rows since `since` (⇧E); answers their ids. */
-  clearHandled(botId: string, since: number): string[] {
+  /** Clears a Bot's handled rows since `since` (⇧E), `limit` at most, newest first; answers their ids. */
+  clearHandled(botId: string, since: number, limit: number): string[] {
     return this.db.transaction(() => {
-      const ids = (this.db.prepare("SELECT id FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL").all(botId, since) as { id: string }[]).map((row) => row.id);
+      const ids = (this.db.prepare("SELECT id FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL ORDER BY at DESC LIMIT ?").all(botId, since, limit) as { id: string }[]).map((row) => row.id);
       const clear = this.db.prepare("UPDATE feed_handled SET cleared_at = ? WHERE id = ?");
       for (const id of ids) clear.run(this.now(), id);
       return ids;

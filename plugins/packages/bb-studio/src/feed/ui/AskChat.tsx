@@ -16,6 +16,8 @@ import type { FeedAskTarget, FeedItem } from "../contract";
 import { editValue } from "./renderers";
 
 const POLL_MS = 1_000;
+/** After the answer is done, how long its turn's change to the draft may take to arrive here. */
+const SETTLE_MS = 5_000;
 /** How long an answer may take before the chat stops waiting (the conversation still has it). */
 const GIVE_UP_MS = 10 * 60_000;
 
@@ -56,6 +58,8 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
   const [edit, setEdit] = useState<{ before: string; after: string } | null>(null);
   // The draft when the question went: as shown, and as published.
   const asked = useRef<{ shown: string; published: string } | null>(null);
+  // From the answer's end, for a moment: the draft as it was asked about, watched for the turn's change.
+  const [watching, setWatching] = useState<{ shown: string; published: string } | null>(null);
   const draft = draftOf(item);
   const published = publishedDraft(item);
 
@@ -72,6 +76,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
   useEffect(() => {
     setPicked(null); setExchange(null); setEdit(null); setError(null); setQuestion("");
     asked.current = null;
+    setWatching(null);
     return load();
   }, [load]);
 
@@ -90,15 +95,25 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
     return () => { live = false; clearInterval(timer); };
   }, [call, exchange?.askId, exchange?.done, exchange?.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // When the answer is done: the agent's edit to keep or undo, if its turn changed the draft.
+  // When the answer is done, watch the draft for a moment: its turn's change may arrive after the answer.
   useEffect(() => {
     if (!exchange?.done || !asked.current) return;
-    const before = asked.current;
+    setWatching(asked.current);
     asked.current = null;
-    if (draft == null || published == null || published === before.published || draft === before.shown) return;
-    setEdit({ before: before.shown, after: draft });
-    onEditShown(before.shown);
-  }, [exchange?.done]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [exchange?.done]);
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setTimeout(() => setWatching(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [watching]);
+  // The agent's edit to keep or undo: the published draft changed. The user's own edit ends the watch.
+  useEffect(() => {
+    if (!watching || draft == null || published == null || draft === watching.shown) return;
+    setWatching(null);
+    if (published === watching.published) return;
+    setEdit({ before: watching.shown, after: draft });
+    onEditShown(watching.shown);
+  }, [watching, draft, published, onEditShown]);
 
   const settle = useCallback(() => { setEdit(null); onEditShown(null); }, [onEditShown]);
   // Once the draft moves on from the agent's version (the user edits it), Undo no longer applies.
@@ -115,6 +130,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
     if (!text) return;
     setError(null);
     if (edit) settle();
+    setWatching(null);
     asked.current = draft != null && published != null ? { shown: draft, published } : null;
     try {
       const sent = await call("feed.ask", { id: item.id, question: text, ...(picked && picked !== target?.threadId ? { threadId: picked } : {}) });

@@ -13,7 +13,7 @@ import { isTypingTarget } from "../../ui/typing-target";
 import { FEED_CHANGED_CHANNEL, type FeedHomeRow } from "../contract";
 import { headsUp } from "../home";
 import { clock, soon } from "./home-format";
-import { isHomeOpen, requestHomeFocus } from "./home-focus";
+import { isHomeKey, requestHomeFocus } from "./home-focus";
 import { FEED_SUBPATH } from "./route";
 
 const userZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -36,11 +36,11 @@ export function headsUpText(next: FeedHomeRow | null, needsYou: number, now: num
 }
 
 // G then N opens the popover of the header that mounted last (the focused
-// pane's, in practice); an open Home keeps the chord for its own list.
+// pane's, in practice); a key inside an open Home is that Home's.
 const openers: (() => void)[] = [];
 let chord = 0;
 function onKey(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event) || isHomeOpen()) return;
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event) || isHomeKey(event.target)) return;
   const key = event.key.toLowerCase();
   const waiting = Date.now() - chord < CHORD_MS;
   chord = key === "g" ? Date.now() : 0;

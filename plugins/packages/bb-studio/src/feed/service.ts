@@ -22,7 +22,7 @@
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
 import {
-  FEED_PUBLISHER_CAP, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
+  FEED_HANDLED_RESTORE_MAX, FEED_PUBLISHER_CAP, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
   type FeedActionInput, type FeedAskScope, type FeedAskTarget, type FeedCallbackInput, type FeedFilterSpec, type FeedHandledSpec, type FeedItem, type FeedItemAction,
   type FeedLookupRunner, type FeedPublishSpec, type FeedRecipient, type FeedScriptRunner,
 } from "./contract";
@@ -994,15 +994,16 @@ export class FeedService {
   /**
    * ⇧E: hides today's Handled rows, older digest items' entries included
    * (the items stay open). Nothing is undone or closed; the ids it answers
-   * bring the rows back (restoreHandled).
+   * bring the rows back (restoreHandled). It hides as many as one Undo can
+   * bring back (FEED_HANDLED_RESTORE_MAX); the rest wait for the next ⇧E.
    */
   clearHandled(botId: string | undefined, timeZone?: string): string[] {
     const target = botId ?? this.deps.defaultBot();
     if (!target) return [];
     const day = homeDay(this.now(), zoneOrLocal(timeZone));
-    const ids = this.deps.store.clearHandled(target, day.start);
+    const ids = this.deps.store.clearHandled(target, day.start, FEED_HANDLED_RESTORE_MAX);
     for (const item of this.deps.store.list(target, ["new"]).filter((each) => each.kind === "digest")) {
-      const rows = todaysDigestRows(item, day, [], this.deps.store.digestCleared(item.id));
+      const rows = todaysDigestRows(item, day, [], this.deps.store.digestCleared(item.id)).slice(0, FEED_HANDLED_RESTORE_MAX - ids.length);
       if (!rows.length) continue;
       this.deps.store.markDigestCleared(item.id, rows.map((row) => row.id.slice(item.id.length + 1)), true);
       ids.push(...rows.map((row) => row.id));

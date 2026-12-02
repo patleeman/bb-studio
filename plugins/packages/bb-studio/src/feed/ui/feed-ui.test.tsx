@@ -846,6 +846,82 @@ describe("FeedPage (Home)", () => {
     });
   });
 
+  describe("second review fixes", () => {
+    const undo = () => act(async () => { [...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+
+    it("Undo after E opens the item again once the list has it; meanwhile the open row stays", async () => {
+      const list = [mail("fd_a", "Ines Varga"), feedItem("email"), mail("fd_c", "Mara Ito")];
+      state.overview = home(list);
+      render(<FeedPage />);
+      key({ key: "j" });
+      expect(open()).toBe("fd_email");
+      key({ key: "e" });
+      expect(open()).toBe("fd_c");
+      state.overview = home([list[0]!, list[2]!]);
+      render(<FeedPage />);
+      await undo();
+      expect(state.call).toHaveBeenCalledWith("feed.reopen", { id: "fd_email" });
+      expect(open()).toBe("fd_c");
+      state.overview = home(list);
+      render(<FeedPage />);
+      expect(open()).toBe("fd_email");
+    });
+
+    it("a row asked for that never comes: after a moment, the row that was open stays", async () => {
+      const list = [mail("fd_a", "Ines Varga"), mail("fd_b", "Rui Costa")];
+      state.overview = home(list);
+      render(<FeedPage />);
+      key({ key: "j" });
+      act(() => requestHomeFocus("fd_ghost", false));
+      expect(open()).toBe("fd_b");
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+      state.overview = home([mail("fd_new", "Mara Ito"), ...list]);
+      render(<FeedPage />);
+      expect(open()).toBe("fd_b");
+    });
+
+    it("G then N opens the line's popover when the key is outside an open Home", () => {
+      state.overview = home([at("fd_soon", 0.2), mail("fd_m1", "Ines Varga")]);
+      render(<><FeedPage /><HeadsUp /></>);
+      const line = $<HTMLElement>("[data-testid=heads-up]")!;
+      act(() => line.focus());
+      key({ key: "g" });
+      key({ key: "n" });
+      expect(line.closest("[data-open]")).not.toBeNull();
+    });
+
+    it("Keep/Undo still shows when the agent's change lands after the answer, but not once the moment has passed", async () => {
+      const item = feedItem("email");
+      const edited = { ...item, payload: { ...item.payload, draft: { body: "Short." } } };
+      state.overview = home([item]);
+      state.answers["feed.ask"] = { threadId: "thr_main", title: "Main", askId: "ask_1" };
+      state.answers["feed.ask.reply"] = { text: "Done", done: true };
+      render(<FeedPage />);
+      await flush();
+      const ask = async () => {
+        const input = $<HTMLInputElement>("[data-testid=home-ask-input]")!;
+        act(() => input.focus());
+        type(input, "Shorter?");
+        await act(async () => { input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+      };
+      await ask();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      state.overview = home([edited]);
+      render(<FeedPage />);
+      await flush();
+      expect($("[data-testid=home-ask-edit]")).not.toBeNull();
+      click([...container.querySelectorAll("[data-testid=home-ask-edit] button")].find((button) => button.textContent?.includes("Keep"))!);
+      // Asked again: a change that lands after the moment isn't the answer's.
+      await ask();
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      state.overview = home([{ ...edited, payload: { ...edited.payload, draft: { body: "Shorter." } } }]);
+      render(<FeedPage />);
+      await flush();
+      expect($("[data-testid=home-ask-edit]")).toBeNull();
+    });
+  });
+
   describe("the title-bar line outside Home", () => {
     const needs = () => mail("fd_need", "Trip planning", { publisher: { type: "plugin", id: "studio-needs-you", title: "Trip planning" } });
     const popoverRows = () => [...container.querySelectorAll("[data-testid=heads-up-row]")].map((row) => row.getAttribute("data-row"));

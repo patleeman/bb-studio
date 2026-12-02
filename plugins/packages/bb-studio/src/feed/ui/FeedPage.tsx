@@ -37,6 +37,8 @@ const TOAST_MS = 6_000;
 const READ_AFTER_MS = 800;
 /** G waits this long for its second key. */
 const CHORD_MS = 1_500;
+/** How long a row asked for before it's listed (Undo's reopen, the title-bar line's ↵) waits for the list to bring it. */
+const ARRIVE_MS = 3_000;
 
 const userZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -89,12 +91,24 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const rows = useMemo(() => [...view.next, ...view.tomorrow, ...view.inbox, ...heldRows], [view, heldRows]);
   const ids = useMemo(() => [...navOrder(view), ...heldRows.map((row) => row.item.id), ...(handledOpen ? handled.map((row) => row.id) : [])], [view, heldRows, handled, handledOpen]);
   // When the open row leaves (closed here, elsewhere, or by a refresh), its neighbour opens, not the top.
+  // A row asked for before the list has it (Undo's reopen, the title-bar line) is waited for a moment;
+  // meanwhile the row that was open stays open.
   const shownIds = useRef<readonly string[]>([]);
-  const current = focus && ids.includes(focus) ? focus : (focus ? neighbourStaying(shownIds.current, focus, ids) : null) ?? ids[0] ?? null;
+  const lastCurrent = useRef<string | null>(null);
+  const left = focus != null && !ids.includes(focus) && shownIds.current.includes(focus);
+  const waiting = focus != null && !ids.includes(focus) && !left;
+  const stillOpen = lastCurrent.current && ids.includes(lastCurrent.current) ? lastCurrent.current : null;
+  const current = focus && ids.includes(focus) ? focus : (left ? neighbourStaying(shownIds.current, focus, ids) : waiting ? stillOpen : null) ?? ids[0] ?? null;
   useEffect(() => {
     if (ids.length) shownIds.current = ids;
-    if (focus && current && focus !== current && !ids.includes(focus)) setFocus(current);
-  }, [ids, focus, current]);
+    lastCurrent.current = current;
+  });
+  useEffect(() => {
+    if (left && current) { setFocus(current); return; }
+    if (!waiting) return;
+    const timer = setTimeout(() => setFocus((now) => (now === focus ? lastCurrent.current : now)), ARRIVE_MS);
+    return () => clearTimeout(timer);
+  }, [left, waiting, focus, current]);
   const focusedRow = rows.find((row) => row.item.id === current) ?? null;
   const focused = focusedRow?.item ?? null;
   const focusedHandled = focused ? null : handled.find((row) => row.id === current) ?? null;
@@ -139,7 +153,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
       setAskFor(wanted.ask ? wanted.id : null);
     };
     take();
-    return attachHome(take);
+    return attachHome(take, () => scopeRef.current);
   }, []);
   useEffect(() => {
     if (!askFor || focused?.id !== askFor) return;

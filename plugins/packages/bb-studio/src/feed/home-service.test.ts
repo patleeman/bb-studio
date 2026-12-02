@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
-import type { FeedCallbackInput, FeedItem, FeedPublishSpec } from "./contract";
+import { FEED_HANDLED_RESTORE_MAX, feedClientContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import { FEED_UNDO_MARKER, FeedError, FeedService, type FeedDeps, type Published } from "./service";
 import { FeedStore } from "./store";
 import { EXAMPLES } from "./test/items";
@@ -269,6 +269,18 @@ describe("Handled for you", () => {
     feed.clearHandled(undefined, ZONE);
     expect(feed.restoreHandled("bot_other", hidden)).toBe(0);
     expect(feed.home(undefined, ZONE).handled).toEqual([]);
+  });
+});
+
+describe("Clearing Handled for you", () => {
+  it("hides no more than one Undo can bring back; the rest wait for the next clear", async () => {
+    const { feed } = setup();
+    const rows = Array.from({ length: FEED_HANDLED_RESTORE_MAX + 1 }, (_, index) => ({ id: `h${index}`, text: `Archived ${index}` }));
+    for (let at = 0; at < rows.length; at += 50) await feed.handledFromThread("thr_sweep", rows.slice(at, at + 50));
+    const hidden = feed.clearHandled(undefined, ZONE);
+    expect(hidden).toHaveLength(FEED_HANDLED_RESTORE_MAX);
+    expect(feedClientContract["feed.handled.restore"].input.safeParse({ ids: hidden }).success).toBe(true);
+    expect(feed.clearHandled(undefined, ZONE)).toHaveLength(1);
   });
 });
 
