@@ -14,6 +14,7 @@ import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
 import { registerFeedTools } from "../feed/tools";
 import { FeedValidationError } from "../feed/validate";
+import { HANDLED_ACTION, NEEDS_YOU_PUBLISHER } from "../needs-you/publisher";
 
 const SIGNAL_MS = 150;
 
@@ -33,7 +34,8 @@ export function setupFeed(deps: {
   claimThread?: (threadId: string, botId: string) => Promise<unknown>;
 }) {
   const { bb } = deps;
-  const store = new FeedStore(deps.db);
+  // Needs you items from before actions: their agent Handled is now the close it is on new items.
+  const store = new FeedStore(deps.db, undefined, { legacyCloses: { [`plugin:${NEEDS_YOU_PUBLISHER}`]: { action: HANDLED_ACTION, outcome: "handled" } } });
 
   // Coalesce bursts (a sweep, a publish and its trigger) into one signal per Bot.
   const pending = new Map<string, Set<string>>();

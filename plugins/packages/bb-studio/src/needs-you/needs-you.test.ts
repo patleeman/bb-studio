@@ -405,6 +405,22 @@ describe("the items", () => {
     expect(t.open()).toEqual([]);
   });
 
+  it("an item saved before actions reads its agent Handled as the Handled close, so a tap closes it at once", async () => {
+    const t = setup();
+    t.setAsks([flag()]);
+    await t.check();
+    const [item] = t.open();
+    // As the older Needs you saved it: Handled for the publisher to do, then Done.
+    t.db.prepare("UPDATE feed_items SET action_list = NULL, primary_action = ?, secondary = '[]', done_label = NULL WHERE id = ?").run(JSON.stringify({ id: "handled", label: "Handled" }), item!.id);
+    const old = t.feed.store.get(item!.id)!;
+    expect(old.actions.map((action) => [action.id, action.type, action.outcome])).toEqual([["handled", "close", "handled"], ["snooze", "snooze", undefined], ["wont_do", "close", "wont_do"]]);
+    expect(old).toMatchObject({ finish: "handled", swipe: ["handled"] });
+    await t.feed.act(item!.id, "handled");
+    await t.settle();
+    expect(t.feed.store.get(item!.id)).toMatchObject({ state: "done", closedAs: "handled", working: null });
+    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
+  });
+
   it("Won't do clears the mark, tells the agent that raised it and the area's thread, with the reason as data, and the key stays closed", async () => {
     const t = setup();
     t.setAsks([flag(), flag({ source: "user", at: 2_000 }), area]);

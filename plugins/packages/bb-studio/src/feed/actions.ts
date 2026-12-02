@@ -95,7 +95,12 @@ export interface ActionSource {
   primary?: FeedAction | undefined;
   secondary?: FeedAction[] | undefined;
   doneLabel?: string | null | undefined;
+  /** Reading an item saved before actions: its publisher's older agent action that now closes it (Needs you's Handled). */
+  legacyClose?: LegacyClose | undefined;
 }
+
+/** A publisher's older agent action (`action`) read as a close with `outcome`, made the finish in place of Done. */
+export interface LegacyClose { action: string; outcome: string }
 
 export interface ResolvedActions {
   actions: FeedItemAction[];
@@ -172,6 +177,11 @@ export function resolveActions(source: ActionSource): ResolvedActions {
   const warnings: string[] = [];
   if ((source.actions || source.finish !== undefined) && (source.primary || source.secondary || source.doneLabel)) {
     return { actions: [], finish: null, problems: ["Give actions, or primary / secondary / doneLabel, not both."], warnings };
+  }
+  if (source.primary && source.legacyClose?.action === source.primary.id) {
+    const { primary, legacyClose } = source;
+    const actions = [close(primary.id, primary.label, legacyClose.outcome), ...(source.secondary ?? []).map((action) => fromLegacy(action, source.kind, false)), SNOOZE, wontDo()];
+    return { actions, finish: primary.id, problems, warnings };
   }
   if (source.primary) return { actions: legacyActions(source.kind, source.primary, source.secondary ?? [], source.doneLabel), finish: LEGACY_DONE_ID, problems, warnings };
   if (!source.primary && (source.secondary || source.doneLabel)) problems.push("secondary and doneLabel go with primary.");
