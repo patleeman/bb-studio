@@ -5766,22 +5766,22 @@ public enum Studio {
   public struct FeedAskOutput: Sendable, Hashable, Codable {
     public var threadId: String?
     public var title: String?
-    public var after: Int?
+    public var askId: String?
 
-    public init(threadId: String? = nil, title: String? = nil, after: Int? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, askId: String? = nil) {
       self.threadId = threadId
       self.title = title
-      self.after = after
+      self.askId = askId
     }
   }
 
   public struct FeedAskReplyInput: Sendable, Hashable, Codable {
     public var threadId: String?
-    public var after: Int?
+    public var askId: String?
 
-    public init(threadId: String? = nil, after: Int? = nil) {
+    public init(threadId: String? = nil, askId: String? = nil) {
       self.threadId = threadId
-      self.after = after
+      self.askId = askId
     }
   }
 

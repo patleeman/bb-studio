@@ -37,7 +37,7 @@ describe("feed RPCs", () => {
       "feed.snooze": { id: "fd_x", until: Date.now() + 60_000 }, "feed.done": { id: "fd_x" }, "feed.dismiss": { id: "fd_x" }, "feed.reopen": { id: "fd_x" },
       "feed.feedback": { id: "fd_x", value: "down" }, "feed.recipients.search": { id: "fd_x", actionId: "forward", query: "ines" },
       "feed.home": {}, "feed.read": { id: "fd_x" }, "feed.handled.undo": { id: "fh_x" }, "feed.handled.clear": {},
-      "feed.ask.target": { id: "fd_x" }, "feed.ask.threads": { id: "fd_x" }, "feed.ask": { id: "fd_x", question: "Why?" }, "feed.ask.reply": { threadId: "thr_x", after: 1 }, "feed.ask.default": { scope: { filter: "email" }, threadId: "thr_main" },
+      "feed.ask.target": { id: "fd_x" }, "feed.ask.threads": { id: "fd_x" }, "feed.ask": { id: "fd_x", question: "Why?" }, "feed.ask.reply": { threadId: "thr_x", askId: "ask_x" }, "feed.ask.default": { scope: { filter: "email", item: "fd_x" }, threadId: "thr_main" },
     };
     expect(Object.keys(inputs).sort()).toEqual(Object.keys(feedClientContract).sort());
     for (const [method, input] of Object.entries(inputs)) await expect(call(method, input, evil), method).rejects.toThrow(/Only the user's clients/);
@@ -58,17 +58,17 @@ describe("Ask about this", () => {
     const sends: { threadId: string; text: string }[] = [];
     const spawns: Record<string, unknown>[] = [];
     let status = "running";
-    const rows = [
-      { kind: "conversation", role: "user", text: "earlier", messageSeq: 3 },
+    // The thread before the question: an earlier exchange whose answer must never pass for this one's.
+    const rows: { kind: string; role: string; text: string }[] = [
+      { kind: "conversation", role: "user", text: "earlier" },
       { kind: "conversation", role: "assistant", text: "Old answer" },
-      { kind: "conversation", role: "user", text: "the question", messageSeq: 7 },
-      { kind: "conversation", role: "assistant", text: "Yes: 15% off year two." },
     ];
     const host = createFakePluginHost({ pluginId: "studio", sdk: {
       plugins: { list: async () => ({ plugins: [{ id: "deliveries", name: "Deliveries" }] }) },
       threads: {
         get: async ({ threadId }: { threadId: string }) => ({ title: threadId === "thr_main" ? "Main" : "Comms", projectId: "proj_1", environmentId: "env_1", status }),
-        send: async ({ threadId, input }: { threadId: string; input: { text: string }[] }) => { sends.push({ threadId, text: input[0]!.text }); return { delivery: "sent", messageSequence: 7 }; },
+        // Steered into a running turn: BB gives no sequence, and the message shows up later.
+        send: async ({ threadId, input }: { threadId: string; input: { text: string }[] }) => { sends.push({ threadId, text: input[0]!.text }); return { delivery: "steered" }; },
         timeline: async () => ({ rows }),
         spawn: async (request: Record<string, unknown>) => { spawns.push(request); return { id: "thr_new" }; },
       },
@@ -84,32 +84,45 @@ describe("Ask about this", () => {
     } as unknown as BotThreads;
     setupFeed({ bb: host.bb, db, triggers: new TriggerEngine(db), getBots: () => bots, getThreadStore: () => store, runnerBot: () => null, sideThreadBot: () => null });
     const call = host.harness.behavior.callRpc.bind(host.harness.behavior);
-    return { call, sends, spawns, recorded, done: () => { status = "idle"; } };
+    const say = (role: "user" | "assistant", text: string) => { rows.push({ kind: "conversation", role, text }); };
+    return { call, sends, spawns, recorded, say, done: () => { status = "idle"; } };
   }
   const deliveries = { experimental_caller: { kind: "plugin" as const, pluginId: "deliveries" } };
 
   it("offers Main and recent conversations, asks Main with the item as data, and reads the answer after the question", async () => {
-    const { call, sends, done } = askSetup();
+    const { call, sends, say, done } = askSetup();
     const { item } = await call("feed.publish", { item: email, callback: "deliveries.act" }, deliveries) as { item: FeedItem };
     await expect(call("feed.ask.threads", { id: item.id })).resolves.toEqual({
       target: { threadId: "thr_main", title: "Main", via: "main" },
       threads: [{ threadId: "thr_main", title: "Main", role: "main" }, { threadId: "thr_comms", title: "Comms", role: "recent" }],
     });
-    await expect(call("feed.ask", { id: item.id, question: "Can we offer a discount?" })).resolves.toEqual({ threadId: "thr_main", title: "Main", after: 7 });
-    expect(sends[0]!.text).toMatch(/^\[bb feed ask\] /);
+    const asked = await call("feed.ask", { id: item.id, question: "Can we offer a discount?" }) as { threadId: string; title: string; askId: string };
+    expect(asked).toEqual({ threadId: "thr_main", title: "Main", askId: expect.stringMatching(/^ask_/) });
+    expect(sends[0]!.text.startsWith(`[bb feed ask] {"ask":"${asked.askId}",`)).toBe(true);
     expect(sends[0]!.text).toMatch(/```json feed-item\n[\s\S]*"subject": "Renewal questions for next year"[\s\S]*```\n\nCan we offer a discount\?$/);
     expect(sends[0]!.text).toMatch(/It isn't your item/);
-    await expect(call("feed.ask.reply", { threadId: "thr_main", after: 7 })).resolves.toEqual({ text: "Yes: 15% off year two.", done: false });
+    // Not in the thread yet (steered, no sequence): no answer, not done, even with the thread idle and an old answer above.
     done();
-    await expect(call("feed.ask.reply", { threadId: "thr_main", after: 7 })).resolves.toMatchObject({ done: true });
+    await expect(call("feed.ask.reply", { threadId: "thr_main", askId: asked.askId })).resolves.toEqual({ text: "", done: false });
+    say("user", sends[0]!.text);
+    await expect(call("feed.ask.reply", { threadId: "thr_main", askId: asked.askId })).resolves.toEqual({ text: "", done: false });
+    say("assistant", "Yes: 15% off year two.");
+    await expect(call("feed.ask.reply", { threadId: "thr_main", askId: asked.askId })).resolves.toEqual({ text: "Yes: 15% off year two.", done: true });
+    // A later question ends this one's answer.
+    say("user", "something else");
+    say("assistant", "Another answer");
+    await expect(call("feed.ask.reply", { threadId: "thr_main", askId: asked.askId })).resolves.toEqual({ text: "Yes: 15% off year two.", done: true });
     await expect(call("feed.ask", { id: item.id, question: "Hi", threadId: "thr_elsewhere" })).rejects.toThrow(/Pick a thread/);
   });
 
-  it("starts a new conversation in the Bot with the question as its first message", async () => {
+  it("starts a new conversation in the Bot with the question as its first message, and doesn't tell it the item is its own", async () => {
     const { call, spawns, recorded } = askSetup();
     const { item } = await call("feed.publish", { item: email, callback: "deliveries.act" }, deliveries) as { item: FeedItem };
-    await expect(call("feed.ask", { id: item.id, question: "Summarize it", threadId: "new" })).resolves.toMatchObject({ threadId: "thr_new", after: -1 });
+    await expect(call("feed.ask", { id: item.id, question: "Summarize it", threadId: "new" })).resolves.toMatchObject({ threadId: "thr_new", askId: expect.stringMatching(/^ask_/) });
     expect(spawns[0]).toMatchObject({ projectId: "proj_1", environment: { type: "reuse", environmentId: "env_1" }, pluginMetadata: { botConversation: "bot_main" } });
+    const first = (spawns[0]!.input as { text: string }[])[0]!.text;
+    expect(first).toMatch(/It isn't your item/);
+    expect(first).not.toMatch(/feed_update/);
     expect(recorded).toEqual(["thr_new"]);
   });
 });
@@ -120,6 +133,7 @@ describe("feed.filters and feed.handled", () => {
     const deliveries = { experimental_caller: { kind: "plugin" as const, pluginId: "deliveries" } };
     await expect(call("feed.filters", { filters: [{ id: "pkg", name: "Packages", match: {} }] })).rejects.toThrow(/for plugins/);
     await expect(call("feed.filters", { filters: [{ id: "pkg", name: "Packages", match: {} }] }, deliveries)).resolves.toEqual({ filters: [{ id: "pkg", name: "Packages", match: {} }] });
+    await expect(call("feed.handled", { entries: [{ id: "h1", text: "Rescheduled the delivery", undo: true }] }, deliveries)).rejects.toThrow(/needs a callback/);
     const handled = await call("feed.handled", { entries: [{ id: "h1", text: "Rescheduled the delivery", undo: true }], callback: "deliveries.act" }, deliveries) as { rows: { publisher: unknown; undo: boolean }[] };
     expect(handled.rows).toMatchObject([{ publisher: { type: "plugin", id: "deliveries", title: "Deliveries" }, undo: true }]);
     await call("feed.publish", { item: email, callback: "deliveries.act" }, deliveries);

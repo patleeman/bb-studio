@@ -66,12 +66,35 @@ function offset(at: number, timeZone: string): number {
   return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(at / 1000) * 1000;
 }
 
-/** Midnight of a calendar day in the zone (a day may overflow: Date.UTC carries it). */
+/** The calendar date of an instant in the zone, as one comparable number (20261202). */
+function dateOf(at: number, timeZone: string): number {
+  const wall = wallClock(at, timeZone);
+  return wall.year * 10_000 + wall.month * 100 + wall.day;
+}
+
+/**
+ * When a calendar day starts in the zone (a day may overflow: Date.UTC
+ * carries it): the first instant whose local date is that day. Usually
+ * midnight; in a zone that springs forward at 00:00 (America/Santiago) the
+ * day starts at 01:00, so this goes by the local date, not by offsets alone.
+ */
 function midnight(year: number, month: number, day: number, timeZone: string): number {
   const guess = Date.UTC(year, month - 1, day);
+  const target = new Date(guess);
+  const want = target.getUTCFullYear() * 10_000 + (target.getUTCMonth() + 1) * 100 + target.getUTCDate();
+  const starts = (at: number) => dateOf(at, timeZone) === want && dateOf(at - 60_000, timeZone) < want;
+  // The offset at the guess, then again from that answer (a day whose offset differs from the guess's).
   const first = guess - offset(guess, timeZone);
-  // Again from the first answer, for a day whose offset differs from the guess's (DST).
-  return guess - offset(first, timeZone);
+  const second = guess - offset(first, timeZone);
+  if (starts(second)) return second;
+  if (starts(first)) return first;
+  // Midnight doesn't exist that day: the first minute that has the date, within the zones' ±14 h.
+  let low = Math.floor((guess - 15 * 3_600_000) / 60_000), high = Math.ceil((guess + 15 * 3_600_000) / 60_000);
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (dateOf(middle * 60_000, timeZone) >= want) high = middle; else low = middle + 1;
+  }
+  return low * 60_000;
 }
 
 export interface HomeDay {
@@ -172,6 +195,8 @@ export interface HomeInput {
   filters: FilterDeclaration[];
   now: number;
   day: HomeDay;
+  /** An older digest item's entries the user undid, by item id. */
+  digestUndone?: (itemId: string) => readonly string[];
 }
 
 export interface HomeView {
@@ -192,14 +217,17 @@ const PRIORITY = { high: 0, normal: 1, low: 2 } as const;
 
 const unanswered = (item: FeedItem) => item.kind === "invite" && ((item.payload as { response?: unknown }).response ?? "none") === "none";
 
-/** The digest kind's entries as Handled rows (the older way to say what was handled). */
-export function digestRows(item: FeedItem): HandledRow[] {
+/** The digest kind's entries as Handled rows (the older way to say what was handled); `undone`: entries the user already undid. */
+export function digestRows(item: FeedItem, undone: readonly string[] = []): HandledRow[] {
   const entries = (item.payload as { entries?: { id: string; text: string; at?: number; undoable?: boolean }[] }).entries ?? [];
   const canUndo = item.actions.some((action) => action.id === "undo");
-  return entries.map((entry) => ({
-    id: `${item.id}#${entry.id}`, text: entry.text, who: item.publisher.title, at: entry.at ?? item.createdAt,
-    undo: !!entry.undoable && canUndo, link: null, undone: false, publisher: item.publisher,
-  }));
+  return entries.map((entry) => {
+    const done = undone.includes(entry.id);
+    return {
+      id: `${item.id}#${entry.id}`, text: entry.text, who: item.publisher.title, at: entry.at ?? item.createdAt,
+      undo: !!entry.undoable && canUndo && !done, link: null, undone: done, publisher: item.publisher,
+    };
+  });
 }
 
 export function homeView(input: HomeInput): HomeView {
@@ -214,7 +242,7 @@ export function homeView(input: HomeInput): HomeView {
   });
 
   for (const item of input.items) {
-    if (item.kind === "digest") { handled.push(...digestRows(item).filter((entry) => entry.at >= day.start)); continue; }
+    if (item.kind === "digest") { handled.push(...digestRows(item, input.digestUndone?.(item.id)).filter((entry) => entry.at >= day.start)); continue; }
     const anchor = item.anchor;
     if (unanswered(item) && anchor) { next.push(row(item, { at: anchor.at, end: anchorEnd(anchor), toAnswer: true })); continue; }
     if (!anchor) { inbox.push(row(item, {})); continue; }

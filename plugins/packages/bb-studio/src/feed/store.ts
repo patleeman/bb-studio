@@ -25,7 +25,7 @@ interface Row {
   thread_id: string | null; notify_close: number; close_reason: string | null;
   action_list: string | null; closed_as: string | null;
   anchor: string | null; ends_at: number | null; tags: string | null; filter_ids: string | null;
-  unread: number | null; surfaced_at: number | null; owner_thread: string | null;
+  unread: number | null; surfaced_at: number | null; owner_thread: string | null; digest_undone: string | null;
 }
 
 interface HandledDbRow {
@@ -155,6 +155,21 @@ export class FeedStore {
     ensureTables(db, [FEED_REPLIES_TABLE, FEED_FILTERS_TABLE, FEED_HANDLED_TABLE, FEED_ASK_DEFAULTS_TABLE]);
     ensureColumns(db, { feed_items: ENSURED_COLUMNS.feed_items! });
     this.legacyCloses = options.legacyCloses ?? {};
+    this.backfillEnds();
+  }
+
+  /** Open meetings saved before ends_at: their end from the payload, so they leave the list (and the count) when they end. */
+  private backfillEnds(): void {
+    const rows = this.db.prepare("SELECT id, kind, payload, anchor FROM feed_items WHERE ends_at IS NULL AND kind IN ('event','invite') AND state IN ('new','snoozed')").all() as { id: string; kind: FeedItem["kind"]; payload: string; anchor: string | null }[];
+    if (!rows.length) return;
+    const set = this.db.prepare("UPDATE feed_items SET ends_at = ? WHERE id = ?");
+    this.db.transaction(() => {
+      for (const row of rows) {
+        let end: number | null = null;
+        try { end = anchorEnd(anchorOf({ kind: row.kind, payload: JSON.parse(row.payload) as Record<string, unknown> }, row.anchor ? JSON.parse(row.anchor) as FeedAnchor : null)); } catch { /* a row that won't parse keeps no end */ }
+        if (end != null) set.run(end, row.id);
+      }
+    })();
   }
 
   private toItem = (row: Row): FeedItem => toItem(row, this.legacyCloses);
@@ -201,7 +216,8 @@ export class FeedStore {
   }
 
   /** The thread a Studio publisher named as the item's owner (Ask about this goes there by default). */
-  ownerThread(id: string): string | null {
+  /** Who Ask goes to by default for a Studio publisher's item: a thread id, or a runner id (its live thread is read when asked). */
+  owner(id: string): string | null {
     return (this.db.prepare("SELECT owner_thread FROM feed_items WHERE id = ?").get(id) as { owner_thread: string | null } | undefined)?.owner_thread ?? null;
   }
 
@@ -545,7 +561,23 @@ export class FeedStore {
     return (this.db.prepare("SELECT * FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL ORDER BY at DESC").all(botId, since) as HandledDbRow[]).map(handledRow);
   }
 
-  /** Marks a row undone; false when it was already (an Undo is told once). */
+  /** An older digest item's entries the user undid. */
+  digestUndone(id: string): string[] {
+    const row = this.db.prepare("SELECT digest_undone FROM feed_items WHERE id = ?").get(id) as { digest_undone: string | null } | undefined;
+    return row?.digest_undone ? JSON.parse(row.digest_undone) as string[] : [];
+  }
+
+  /** Marks one digest entry undone; false when it was already. */
+  markDigestUndone(id: string, entry: string): boolean {
+    return this.db.transaction(() => {
+      const undone = this.digestUndone(id);
+      if (undone.includes(entry)) return false;
+      this.db.prepare("UPDATE feed_items SET digest_undone = ? WHERE id = ?").run(JSON.stringify([...undone, entry]), id);
+      return true;
+    })();
+  }
+
+  /** Marks a row undone (after its publisher heard it); false when it was already. */
   markUndone(id: string): boolean {
     return this.db.prepare("UPDATE feed_handled SET undone_at = ? WHERE id = ? AND undone_at IS NULL AND undo = 1").run(this.now(), id).changes > 0;
   }
@@ -557,7 +589,7 @@ export class FeedStore {
 
   // Ask about this -----------------------------------------------------------
 
-  /** The thread the user chose for Ask in a scope ("publisher:<type>:<id>", "filter:<id>"); null clears it. */
+  /** The thread the user chose for Ask in a scope ("publisher:<type>:<id>", "filter:<type>:<id>:<scope prefix>:<filter id>"); null clears it. */
   setAskDefault(botId: string, scope: string, threadId: string | null): void {
     if (threadId) {
       this.db.prepare("INSERT INTO feed_ask_defaults (bot_id, scope, thread_id, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (bot_id, scope) DO UPDATE SET thread_id = excluded.thread_id, updated_at = excluded.updated_at")

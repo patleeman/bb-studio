@@ -51024,10 +51024,16 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 60
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
                   }
                 },
                 "required": [
-                  "filter"
+                  "filter",
+                  "item"
                 ]
               }
             ]
@@ -51194,16 +51200,14 @@
           "title": {
             "type": "string"
           },
-          "after": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+          "askId": {
+            "type": "string"
           }
         },
         "required": [
           "threadId",
           "title",
-          "after"
+          "askId"
         ],
         "additionalProperties": false
       }
@@ -51218,15 +51222,15 @@
             "minLength": 1,
             "maxLength": 200
           },
-          "after": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+          "askId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "required": [
           "threadId",
-          "after"
+          "askId"
         ]
       },
       "output": {

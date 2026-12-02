@@ -81,6 +81,19 @@ describe("publish: anchor, tags, filters", () => {
   });
 });
 
+describe("meetings saved before ends_at", () => {
+  it("get their end from the payload at start, so they leave the list and the count when they end", async () => {
+    const { db, clock, feed } = setup();
+    const item = await itemOf(feed.publishFromThread("thr_sweep", meeting("cal:old", T0 + HOUR, T0 + 2 * HOUR)));
+    db.prepare("UPDATE feed_items SET ends_at = NULL WHERE id = ?").run(item.id);
+    const store = new FeedStore(db, () => clock.now);
+    expect((db.prepare("SELECT ends_at FROM feed_items WHERE id = ?").get(item.id) as { ends_at: number }).ends_at).toBe(T0 + 2 * HOUR);
+    clock.now = T0 + 2 * HOUR + MIN;
+    expect(store.count("bot_main")).toBe(0);
+    expect(store.expire().map((each) => each.id)).toEqual([item.id]);
+  });
+});
+
 describe("unread", () => {
   it("a new item is unread; opening reads it; new facts make it unread again", async () => {
     const { feed, changes } = setup();
@@ -189,6 +202,49 @@ describe("Handled for you", () => {
     await expect(feed.undoHandled(plain!.id)).rejects.toThrow(/can't be undone/);
   });
 
+  it("a failed Undo changes nothing and can be tried again; a second press while one is on its way tells no one", async () => {
+    let fail = true;
+    const { feed, sent } = setup({ sendToThread: async (threadId, text) => { if (fail) throw new Error("offline"); await new Promise((done) => setTimeout(done, 5)); sent.push({ threadId, text }); } });
+    const [row] = await feed.handledFromThread("thr_sweep", [{ id: "news", text: "Archived 3 newsletters", undo: true }]);
+    await expect(feed.undoHandled(row!.id)).rejects.toThrow(/Nothing was undone/);
+    expect(feed.home(undefined, ZONE).handled).toMatchObject([{ id: row!.id, undo: true, undone: false }]);
+    fail = false;
+    const first = feed.undoHandled(row!.id);
+    await expect(feed.undoHandled(row!.id)).rejects.toThrow(/already on its way/);
+    await expect(first).resolves.toMatchObject({ undone: true });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("refuses a plugin's Undo entry without a callback to hear it", async () => {
+    const { feed } = setup();
+    await expect(feed.handledFromPlugin("deliveries", [{ id: "x", text: "Rescheduled", undo: true }], null)).rejects.toThrow(/needs a callback/);
+    await expect(feed.handledFromPlugin("deliveries", [{ id: "x", text: "Rescheduled" }], null)).resolves.toHaveLength(1);
+  });
+
+  it("an older digest's Undo undoes one entry, once; the others and the digest stay", async () => {
+    const { feed, sent } = setup();
+    const item = await itemOf(feed.publishFromThread("thr_sweep", { ...EXAMPLES.digest, primary: undefined, secondary: undefined, key: "digest:two", payload: { entries: [{ id: "e1", text: "Archived 12 newsletters", undoable: true, at: T0 - HOUR }, { id: "e2", text: "Muted a thread", undoable: true, at: T0 - HOUR }] } }));
+    await feed.undoHandled(`${item.id}#e1`);
+    expect(sent.filter((each) => each.text.includes('"actionId":"undo"'))).toHaveLength(1);
+    expect(feed.home(undefined, ZONE).handled).toMatchObject([{ id: `${item.id}#e1`, undo: false, undone: true }, { id: `${item.id}#e2`, undo: true, undone: false }]);
+    // The publisher answers for that entry and keeps the digest open; the same entry isn't sent again.
+    await feed.resolveFromThread("thr_sweep", { id: item.id }, true, null, true);
+    await expect(feed.undoHandled(`${item.id}#e1`)).resolves.toMatchObject({ undone: true });
+    expect(sent.filter((each) => each.text.includes('"actionId":"undo"'))).toHaveLength(1);
+    await feed.undoHandled(`${item.id}#e2`);
+    expect(sent.filter((each) => each.text.includes('"actionId":"undo"'))).toHaveLength(2);
+    expect(feed.store.get(item.id)?.state).toBe("new");
+  });
+
+  it("a Signals digest offers no Undo (its entries can't be undone), so nothing closes it", async () => {
+    const { feed, calls } = setup();
+    const item = await itemOf(feed.publishFromStudio("studio-signals", { ...EXAMPLES.digest, primary: { id: "keep", label: "Keep all" }, secondary: undefined, key: "signals:digest:2026-12-02", payload: { period: "2026-12-02", entries: [{ id: "a", text: "Dropped a newsletter", at: T0 - HOUR }] } }, "signals.cb", undefined, null));
+    expect(feed.home(undefined, ZONE).handled).toMatchObject([{ id: `${item.id}#a`, undo: false }]);
+    await expect(feed.undoHandled(`${item.id}#a`)).rejects.toThrow(/can't be undone/);
+    expect(calls).toEqual([]);
+    expect(feed.store.get(item.id)?.state).toBe("new");
+  });
+
   it("maps an older digest item's entries, runs its Undo, and Clear closes it as kept", async () => {
     const { feed, sent } = setup();
     const item = await itemOf(feed.publishFromThread("thr_sweep", { ...EXAMPLES.digest, primary: undefined, secondary: undefined, key: "digest:today", payload: { entries: [{ id: "e1", text: "Archived 12 newsletters", undoable: true, at: T0 - HOUR }] } }));
@@ -218,12 +274,37 @@ describe("Ask about this", () => {
     expect(await feed.askTarget(card.id)).toEqual({ threadId: "thr_comms", title: "Comms", via: "owner" });
 
     feed.filtersFromPlugin("deliveries", [{ id: "pkg", name: "Packages", match: {} }]);
-    feed.setAskDefault(undefined, { filter: "Packages" }, "thr_comms");
+    feed.setAskDefault(undefined, { filter: "Packages", item: plugin.id }, "thr_comms");
     expect(await feed.askTarget(plugin.id)).toMatchObject({ threadId: "thr_comms", via: "filter" });
     feed.setAskDefault(undefined, { publisher: { type: "plugin", id: "deliveries" } }, "thr_main");
     expect(await feed.askTarget(plugin.id)).toMatchObject({ threadId: "thr_main", via: "publisher" });
     feed.setAskDefault(undefined, { publisher: { type: "plugin", id: "deliveries" } }, null);
     expect(await feed.askTarget(plugin.id)).toMatchObject({ via: "filter" });
+  });
+
+  it("a filter default is the declaring publisher's: another publisher's chip of the same name keeps its own target", async () => {
+    const { feed } = setup();
+    const parcel = await itemOf(feed.publishFromPlugin("deliveries", { ...EXAMPLES.custom, key: "pkg:1" }, "deliveries.act"));
+    const order = await itemOf(feed.publishFromPlugin("shop", { ...EXAMPLES.custom, key: "order:1" }, "shop.act"));
+    feed.filtersFromPlugin("deliveries", [{ id: "pkg", name: "Packages", match: {} }]);
+    feed.filtersFromPlugin("shop", [{ id: "orders", name: "Packages", match: {} }]);
+    expect(feed.home(undefined, ZONE).filters).toEqual([{ id: "packages", name: "Packages", icon: null, count: 2 }]);
+    feed.setAskDefault(undefined, { filter: "Packages", item: parcel.id }, "thr_comms");
+    expect(await feed.askTarget(parcel.id)).toMatchObject({ threadId: "thr_comms", via: "filter" });
+    expect(await feed.askTarget(order.id)).toMatchObject({ threadId: "thr_main", via: "main" });
+    const other = await itemOf(feed.publishFromThread("thr_sweep", mail("mail:9")));
+    expect(() => feed.setAskDefault(undefined, { filter: "Packages", item: other.id }, "thr_comms")).toThrow(/isn't in Packages/);
+  });
+
+  it("a runner owner is read when asked: its live thread now, Main once the runner is gone", async () => {
+    const live = { thread: "thr_run_a" as string | null };
+    const { feed } = setup({ ownerThread: async (owner) => (owner === "run_abc" ? live.thread : owner) });
+    const card = await itemOf(feed.publishFromStudio("studio-signals", { ...EXAMPLES.email, primary: undefined, secondary: undefined, key: "signals:fastmail:2", actions: ["archive"] }, "signals.cb", undefined, "signals:fastmail:", { owner: "run_abc" }));
+    expect(await feed.askTarget(card.id)).toMatchObject({ threadId: "thr_run_a", via: "owner" });
+    live.thread = "thr_run_b";
+    expect(await feed.askTarget(card.id)).toMatchObject({ threadId: "thr_run_b", via: "owner" });
+    live.thread = null;
+    expect(await feed.askTarget(card.id)).toMatchObject({ threadId: "thr_main", via: "main" });
   });
 
   it("skips an owner thread that's gone", async () => {

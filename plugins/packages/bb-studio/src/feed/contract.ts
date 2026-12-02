@@ -497,7 +497,8 @@ export type FeedAskTarget = z.infer<typeof feedAskTarget>;
 /** What an Ask default belongs to: one publisher, or one filter chip. */
 export const feedAskScope = z.union([
   z.object({ publisher: feedPublisher.pick({ type: true, id: true }) }),
-  z.object({ filter: z.string().min(1).max(60) }),
+  /** A chip as the given item's publisher declared it. */
+  z.object({ filter: z.string().min(1).max(60), item: id }),
 ]);
 export type FeedAskScope = z.infer<typeof feedAskScope>;
 
@@ -575,15 +576,20 @@ export const feedClientContract = defineRpcContract({
    * Asks a thread about an item: the question, with the item as a fenced
    * `json feed-item` block (data). `threadId` "new" starts a conversation
    * in the Bot; without it, the item's Ask target. Answers the thread and
-   * the sequence of the question, for feed.ask.reply.
+   * the question's own id (`askId`, in its first line), for feed.ask.reply.
    */
   "feed.ask": {
     input: z.object({ id, question: text(4000), threadId: z.string().min(1).max(200).optional() }),
-    output: z.object({ threadId: z.string(), title: z.string(), after: z.number().int() }),
+    output: z.object({ threadId: z.string(), title: z.string(), askId: z.string() }),
   },
-  /** The thread's answer so far, after the question (`after`); `done` when its turn ended. */
+  /**
+   * The thread's answer so far to the question `askId`: what it wrote after
+   * that question's own message. Empty and not done until the message is in
+   * the thread (a queued or steered one arrives later); `done` when the
+   * turn that answers it ended.
+   */
   "feed.ask.reply": {
-    input: z.object({ threadId: text(200), after: z.number().int() }),
+    input: z.object({ threadId: text(200), askId: text(100) }),
     output: z.object({ text: z.string(), done: z.boolean() }),
   },
   /** How many items wait in a Bot's feed (the sidebar's Home count); held publishers' items don't count. */

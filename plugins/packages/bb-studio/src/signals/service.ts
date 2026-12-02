@@ -540,7 +540,8 @@ export class SignalsService {
   async callback(input: FeedCallbackInput, botId: string | null): Promise<void> {
     if (["closed", "reopened", "feedback", "turned-off"].includes(input.actionId)) return;
     const resolve = (ok: boolean, note: string | null) => this.deps.feed.resolve(input.key, ok, note, botId);
-    if (input.key.startsWith("signals:digest:")) { resolve(true, null); return; }
+    // An older digest: Keep all closes it; its entries can't be undone (nothing it did is reversible), so Undo leaves it open.
+    if (input.key.startsWith("signals:digest:")) { if (input.actionId === "undo") resolve(false, "Signals can't undo this."); else resolve(true, null); return; }
     if (input.key.startsWith("signals:alert:")) {
       const source = input.key.split(":")[2]!;
       await this.restart(source);

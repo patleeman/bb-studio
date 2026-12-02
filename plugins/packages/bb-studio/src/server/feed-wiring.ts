@@ -1,6 +1,7 @@
 // Wires the feed (src/feed/) into Studio: its store on Studio's database,
 // snooze wake-ups on the trigger engine, the RPCs, the agent tools and the
 // feed-changed realtime signal.
+import { randomUUID } from "node:crypto";
 import { threadHolds } from "../thread-holds";
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -163,6 +164,11 @@ export function setupFeed(deps: {
     defaultBot: () => deps.getBots().stored()?.id ?? null,
     botIds: () => deps.getBots().list().map((bot) => bot.id),
     mainThread: (botId) => deps.getBots().stored(botId)?.threadId ?? null,
+    ownerThread: async (owner) => {
+      if (!owner.startsWith("run_")) return owner;
+      if (!deps.runners?.byId(owner)) return null;
+      return deps.runners.liveThread(owner, false);
+    },
     botExists: (botId) => !!deps.getBots().stored(botId),
     threadTitle: async (threadId) => {
       const thread = await bb.sdk.threads.get({ threadId }).catch(() => null) as { title?: string | null; titleFallback?: string | null } | null;
@@ -248,25 +254,32 @@ export function setupFeed(deps: {
   const ask = async (id: string, question: string, threadId: string | undefined) => {
     const item = store.get(id);
     if (!item) throw new FeedError(`No feed item ${id}.`, "not_found");
-    const { target, threads } = await askThreads(id);
-    const owner = await service.publisherOf(threadId && threadId !== "new" ? threadId : target.threadId ?? "").then((publisher) => publisher.type === item.publisher.type && publisher.id === item.publisher.id, () => false);
-    const text = askMessage(item, question, owner);
+    const askId = `ask_${randomUUID()}`;
     if (threadId === "new") {
-      const made = await newConversation(item.botId, `About: ${item.title}`, text);
-      return { threadId: made, title: `About: ${item.title}`, after: -1 };
+      // A new conversation doesn't own the item: it can't change it.
+      const made = await newConversation(item.botId, `About: ${item.title}`, askMessage(item, question, false, askId));
+      return { threadId: made, title: `About: ${item.title}`, askId };
     }
+    const { target, threads } = await askThreads(id);
     const chosen = threadId ?? target.threadId;
     // Only a thread the picker offers: the target, the owner, Main or a recent conversation of the item's Bot.
     const known = chosen === target.threadId ? { threadId: chosen, title: target.title ?? "A thread" } : threads.find((each) => each.threadId === chosen);
     if (!chosen || !known) throw new FeedError("Pick a thread to ask.");
     const to = await threadHolds.redirect(chosen);
-    const sent = await bb.sdk.threads.send({ threadId: to, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never) as { messageSequence?: number | null } | undefined;
-    return { threadId: to, title: known.title ?? "A thread", after: sent?.messageSequence ?? -1 };
+    // Only the publisher's own thread may change the item (feed_update): Main or another conversation is told it can't.
+    const own = item.publisher.type !== "plugin" && await service.publisherOf(to).then((publisher) => publisher.type === item.publisher.type && publisher.id === item.publisher.id, () => false);
+    await bb.sdk.threads.send({ threadId: to, mode: "steer-if-active", input: [{ type: "text", text: askMessage(item, question, own, askId), mentions: [] }] } as never);
+    return { threadId: to, title: known.title ?? "A thread", askId };
   };
 
-  type Row = { kind?: string; role?: string; text?: string; messageSeq?: number; children?: Row[] };
-  /** The assistant's text after the question: the user row at `after` (the first user row for a new thread), then what follows. */
-  const askReply = async (threadId: string, after: number) => {
+  type Row = { kind?: string; role?: string; text?: string; children?: Row[] };
+  /**
+   * The assistant's text after the question's own message, found by its ask
+   * id. Until that message is in the thread (queued behind a turn, or
+   * steered in later) there is no answer yet, so an older one is never read
+   * as this one's; done once the thread is idle with an answer after it.
+   */
+  const askReply = async (threadId: string, askId: string) => {
     const [page, thread] = await Promise.all([
       bb.sdk.threads.timeline({ threadId, segmentLimit: "4" } as never) as Promise<{ rows?: Row[] }>,
       bb.sdk.threads.get({ threadId }) as Promise<{ status?: string | null }>,
@@ -274,9 +287,14 @@ export function setupFeed(deps: {
     const rows: Row[] = [];
     const walk = (list: Row[]) => { for (const row of list) { rows.push(row); if (Array.isArray(row.children)) walk(row.children); } };
     walk(page.rows ?? []);
-    const start = rows.findIndex((row) => row.role === "user" && (after < 0 || row.messageSeq === after));
-    const text = start < 0 ? "" : rows.slice(start + 1).filter((row) => row.role === "assistant" && row.text).map((row) => row.text!.trim()).join("\n\n");
-    return { text, done: start >= 0 && thread.status === "idle" };
+    const mark = `"ask":${JSON.stringify(askId)}`;
+    const start = rows.findIndex((row) => row.role === "user" && typeof row.text === "string" && row.text.includes(mark));
+    if (start < 0) return { text: "", done: false };
+    const after = rows.slice(start + 1);
+    // The next question in the thread ends this one's answer.
+    const end = after.findIndex((row) => row.role === "user");
+    const text = (end < 0 ? after : after.slice(0, end)).filter((row) => row.role === "assistant" && row.text).map((row) => row.text!.trim()).join("\n\n");
+    return { text, done: !!text && (end >= 0 || thread.status === "idle") };
   };
 
   const refuse = (error: unknown): never => {
@@ -309,7 +327,7 @@ export function setupFeed(deps: {
     "feed.ask.target": async ({ id }, context) => { userClient(context); try { return { target: await service.askTarget(id) }; } catch (error) { return refuse(error); } },
     "feed.ask.threads": async ({ id }, context) => { userClient(context); try { return await askThreads(id); } catch (error) { return refuse(error); } },
     "feed.ask": async ({ id, question, threadId }, context) => { userClient(context); try { return await ask(id, question, threadId); } catch (error) { return refuse(error); } },
-    "feed.ask.reply": async ({ threadId, after }, context) => { userClient(context); try { return await askReply(threadId, after); } catch (error) { return refuse(error); } },
+    "feed.ask.reply": async ({ threadId, askId }, context) => { userClient(context); try { return await askReply(threadId, askId); } catch (error) { return refuse(error); } },
     "feed.ask.default": ({ botId, scope, threadId }, context) => { userClient(context); return guard(() => { service.setAskDefault(botId, scope, threadId); return { ok: true as const }; }); },
     "feed.item.get": ({ id }, context) => { userClient(context); return { item: store.get(id) }; },
     "feed.act": async ({ id, actionId, edits, input }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}, input ?? null) }; } catch (error) { return refuse(error); } },

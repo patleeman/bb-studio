@@ -35,6 +35,17 @@ describe("homeDay", () => {
     const spring = homeDay(Date.UTC(2026, 2, 8, 12, 0), ZONE);
     expect(spring.end - spring.start).toBe(23 * HOUR);
   });
+
+  it("starts at 01:00 where the clocks spring forward at midnight (America/Santiago)", () => {
+    // Sept 6 2026: 00:00 doesn't exist in Santiago; the day starts at 01:00 (-03), 04:00 UTC.
+    const spring = homeDay(Date.UTC(2026, 8, 6, 15, 0), "America/Santiago");
+    expect(spring.start).toBe(Date.UTC(2026, 8, 6, 4, 0));
+    expect(spring.end).toBe(Date.UTC(2026, 8, 7, 3, 0));
+    const before = homeDay(Date.UTC(2026, 8, 5, 15, 0), "America/Santiago");
+    expect(before.end).toBe(spring.start);
+    // Falling back at midnight (Apr 5): Apr 4's last hour repeats, and Apr 5 starts after it.
+    expect(homeDay(Date.UTC(2026, 3, 5, 15, 0), "America/Santiago").start).toBe(Date.UTC(2026, 3, 5, 4, 0));
+  });
 });
 
 describe("anchorOf", () => {
