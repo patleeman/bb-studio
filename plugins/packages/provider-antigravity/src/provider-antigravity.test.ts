@@ -114,6 +114,27 @@ describe("readAntigravityCredentials", () => {
     expect(credentials?.accessToken).toBe("ya29.keychain");
     expect(readFile).not.toHaveBeenCalled();
   });
+
+  it("on macOS with no keychain entry reads only the two older files", async () => {
+    const read: string[] = [];
+    const credentials = await readAntigravityCredentials({
+      platform: "darwin",
+      home: "/Users/u",
+      readKeychain: async () => null,
+      readFile: async (filePath) => {
+        read.push(filePath);
+        if (filePath === "/Users/u/.gemini/oauth_creds.json") {
+          return JSON.stringify({ access_token: "ya29.old", email: "old@example.com" });
+        }
+        throw new Error("ENOENT");
+      },
+    });
+    expect(read).toEqual([
+      "/Users/u/.gemini/antigravity-cli/oauth_creds.json",
+      "/Users/u/.gemini/oauth_creds.json",
+    ]);
+    expect(credentials?.email).toBe("old@example.com");
+  });
 });
 
 describe("normalizeAntigravityUsage", () => {

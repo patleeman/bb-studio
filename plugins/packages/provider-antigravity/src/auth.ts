@@ -95,17 +95,29 @@ async function readMacKeychainSecret(): Promise<string | null> {
   }
 }
 
+const LEGACY_CREDENTIAL_FILES = [
+  [".gemini", "antigravity-cli", "oauth_creds.json"],
+  [".gemini", "oauth_creds.json"],
+] as const;
+
 /**
- * Files where the agy CLI keeps its own sign-in when there is no OS keychain
- * (Linux, Windows). agy 1.5.x writes the go-keyring JSON payload to
- * `antigravity-oauth-token`; the `oauth_creds.json` names are older layouts.
- * The provider only reads these files and never copies the token anywhere.
+ * Files where the agy CLI keeps its own sign-in. On Linux, where there is no
+ * keychain, agy 1.5.x writes the go-keyring JSON payload to
+ * `antigravity-oauth-token`. macOS reads only the keychain and then the two
+ * older `oauth_creds.json` files, as before. The provider only reads these
+ * files and never copies the token anywhere.
  */
-export function antigravityCredentialFiles(home: string): string[] {
+export function antigravityCredentialFiles(
+  home: string,
+  platform: NodeJS.Platform,
+): string[] {
+  const legacy = LEGACY_CREDENTIAL_FILES.map((parts) =>
+    path.join(home, ...parts),
+  );
+  if (platform === "darwin") return legacy;
   return [
     path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
-    path.join(home, ".gemini", "antigravity-cli", "oauth_creds.json"),
-    path.join(home, ".gemini", "oauth_creds.json"),
+    ...legacy,
   ];
 }
 
@@ -139,9 +151,10 @@ export interface ReadAntigravityCredentialsDeps {
 
 async function readFileCredentials(
   home: string,
+  platform: NodeJS.Platform,
   readFile: (filePath: string) => Promise<string>,
 ): Promise<AntigravityCredentials | null> {
-  for (const filePath of antigravityCredentialFiles(home)) {
+  for (const filePath of antigravityCredentialFiles(home, platform)) {
     let raw: string;
     try {
       raw = await readFile(filePath);
@@ -156,7 +169,7 @@ async function readFileCredentials(
 
 /**
  * Reads the sign-in that the agy CLI already holds. On macOS agy stores it in
- * the login keychain; elsewhere it stores it in its own file under
+ * the login keychain; on Linux it stores it in its own file under
  * ~/.gemini/antigravity-cli. Both are read-only here.
  */
 export async function readAntigravityCredentials(
@@ -174,5 +187,5 @@ export async function readAntigravityCredentials(
       if (parsed !== null) return parsed;
     }
   }
-  return readFileCredentials(home, readFile);
+  return readFileCredentials(home, platform, readFile);
 }
