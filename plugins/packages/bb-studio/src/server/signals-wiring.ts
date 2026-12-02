@@ -63,8 +63,8 @@ export function setupSignals(deps: {
     db: deps.db,
     root: signalsDir(bb.server.experimental_dataDir),
     feed: {
-      publish: async (spec, botId) => {
-        const result = await deps.feed.publishFromPlugin(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined);
+      publish: async (spec, botId, capGroup) => {
+        const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined); },

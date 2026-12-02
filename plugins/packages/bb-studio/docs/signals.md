@@ -261,5 +261,7 @@ events from its `events.jsonl` after the cursor, a rules script that maps
   `studio-signals`; installed plugins can't publish or resolve as it). Card
   keys are `signals:<source>:<event id>`, the digest's
   `signals:digest:<YYYY-MM-DD>`, alerts `signals:alert:<source>:<kind>`.
-- Signals holds at most 5 open feed items at once (the feed's per-publisher
-  cap); past it, a card is logged as failed with "The feed is full".
+- Each source holds at most 5 open cards (the feed's per-publisher cap,
+  counted per source for Signals); past it, a card is logged as failed. The
+  digest and alerts are outside the cap. `digest` and `alert` are reserved
+  source ids.

@@ -6,6 +6,8 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 
 export const SOURCE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Ids the feed keys of the digest and alerts use (signals:digest:…, signals:alert:…). */
+export const RESERVED_IDS = new Set(["digest", "alert"]);
 export const EX_CONFIG = 78;
 
 const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -54,6 +56,7 @@ export function readSources(root: string): SourceEntry[] {
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name);
     if (!SOURCE_ID.test(name) || !statSync(path).isDirectory()) continue;
+    if (RESERVED_IDS.has(name)) { entries.push({ id: name, dir: path, config: null, error: `"${name}" is reserved; rename the folder.` }); continue; }
     entries.push(readSource(name, path));
   }
   return entries;

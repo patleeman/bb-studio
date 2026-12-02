@@ -58,8 +58,8 @@ function harness(db: Database.Database, root: string, clock: { offset: number })
   signals = new SignalsService({
     db, root, now,
     feed: {
-      publish: async (spec, botId) => {
-        const result = await feed.publishFromPlugin(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined);
+      publish: async (spec, botId, capGroup) => {
+        const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
@@ -207,5 +207,32 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     expect(signals.state("p")).toBeNull();
     expect(JSON.parse(readFileSync(join(dir, "source.json"), "utf8")).enabled).toBe(false);
     expect(signals.overview().sources[0]).toMatchObject({ id: "p", enabled: false, status: "off" });
+  });
+
+  it("caps each source's open cards at the feed's 5, outside the digest and alerts", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const cards = (prefix: string) => Array.from({ length: 7 }, (_, i) => line("x.card", `${prefix}${i}`)).join("\n");
+    const run = `import { readFileSync } from "node:fs"; for (const line of readFileSync("events.jsonl", "utf8").split("\\n").filter(Boolean)) console.log(line);`;
+    for (const id of ["a", "b"]) {
+      const dir = source(root, id, { mode: "poll", command: ["run"], interval: 3600, rules: "rules" }, { run, rules: RULES });
+      writeFileSync(join(dir, "events.jsonl"), `${cards(id)}\n${line("x.digest", `${id}-g`)}\n`);
+    }
+    source(root, "digest", { mode: "poll", command: ["run"] }, { run: "" });
+    source(root, "c", { mode: "push", command: ["run"] }, { run: "process.exit(78);" });
+    const { signals, feedStore } = harness(db, root, { offset: 0 });
+    await signals.start();
+    await until(() => signals.store.get("a", "a-g")?.status === "done" && signals.store.get("b", "b-g")?.status === "done", 8000, "both sources handled");
+    await signals.idle();
+    const open = feedStore.openOf({ type: "plugin", id: PLUGIN });
+    expect(open.filter((item) => item.key.startsWith("signals:a:"))).toHaveLength(5);
+    expect(open.filter((item) => item.key.startsWith("signals:b:"))).toHaveLength(5);
+    expect(open.filter((item) => item.kind === "digest")).toHaveLength(1);
+    expect(signals.store.get("a", "a5")).toMatchObject({ status: "failed", note: expect.stringMatching(/5 open cards from this source/) });
+    // The digest and alerts publish though every source is full; a reserved folder name can't run.
+    expect(signals.overview().sources.find((entry) => entry.id === "digest")?.error).toMatch(/reserved/);
+    await until(() => signals.state("c")?.status === "stopped", 5000, "c stopped");
+    await signals.checkHealth();
+    expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).some((item) => item.key === "signals:alert:c:down")).toBe(true);
   });
 });

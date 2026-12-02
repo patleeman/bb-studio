@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type Database from "better-sqlite3";
-import type { FeedCallbackInput, FeedItem } from "../feed/contract";
+import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem } from "../feed/contract";
 import { actionPath, logsDir, readSources, scriptPath, setEnabled, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
 import type { SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
@@ -30,7 +30,8 @@ const WAKE_ATTEMPTS = 3;
 
 export type PublishStatus = "created" | "updated" | "reopened" | "capped" | "closed";
 export interface SignalsFeed {
-  publish(spec: Record<string, unknown>, botId: string | null): Promise<{ status: PublishStatus; item?: FeedItem }>;
+  /** `capGroup`: a key prefix the feed's per-publisher cap counts within (one source's cards); null: outside the cap (the digest, alerts). */
+  publish(spec: Record<string, unknown>, botId: string | null, capGroup: string | null): Promise<{ status: PublishStatus; item?: FeedItem }>;
   resolve(key: string, ok: boolean, note: string | null, botId: string | null): void;
 }
 
@@ -77,6 +78,9 @@ export interface EventView {
 /** JSON for a fenced block: no backticks, so nothing in it can close the fence. */
 const fencedJson = (value: unknown) => JSON.stringify(value, null, 2).replace(/`/g, "\\u0060");
 const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** The key prefix of a source's cards: the feed caps each source's open cards on its own. */
+export const cardGroup = (source: string) => `signals:${source}:`;
 
 /** A card's feed key: signals:<source>:<event id>, hashed when that's too long. */
 export function cardKey(source: string, id: string): string {
@@ -372,11 +376,11 @@ export class SignalsService {
     let { n } = saved;
     let entries = [line, ...saved.entries.filter((existing) => existing.id !== line.id)].slice(0, DIGEST_MAX);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = await this.deps.feed.publish(digestSpec(day, n, entries), botId).catch((error: Error) => ({ status: "error" as const, error }));
+      const result = await this.deps.feed.publish(digestSpec(day, n, entries), botId, null).catch((error: Error) => ({ status: "error" as const, error }));
       if (result.status === "closed") { n += 1; entries = [line]; continue; }
       if (result.status === "error") return `Digest: ${result.error.message}`.slice(0, 300);
       this.store.saveDigest(botId, day, n, entries, now);
-      return result.status === "capped" ? "Digest: the feed is full for Signals" : null;
+      return null;
     }
     return "Digest: closed";
   }
@@ -387,8 +391,8 @@ export class SignalsService {
     const { action: _action, ...fields } = card;
     const spec = { ...fields, key: cardKey(entry.id, event.id), priority: priority === "urgent" ? "high" : "normal", reason: fields.reason ?? `From ${entry.config?.name ?? entry.id}` };
     try {
-      const result = await this.deps.feed.publish(spec, botId);
-      const note = result.status === "capped" ? "The feed is full for Signals" : result.status === "closed" ? "The user closed this card" : null;
+      const result = await this.deps.feed.publish(spec, botId, cardGroup(entry.id));
+      const note = result.status === "capped" ? `The feed has ${FEED_PUBLISHER_CAP} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
       this.store.finish(entry.id, event.id, note ? "failed" : "done", note, this.now());
     } catch (error) {
       this.store.finish(entry.id, event.id, "failed", `Card: ${(error as Error)?.message ?? error}`.slice(0, 300), this.now());
@@ -476,7 +480,7 @@ export class SignalsService {
       key, kind: "text", title: short(title, 300), summary: short(detail, 1000),
       payload: { markdown: `**${title}**\n\n${detail}\n\nLog: \`logs/${entry.id}.log\` in the Signals folder.` },
       primary: { id: "restart", label: "Restart" }, priority: kind === "down" ? "high" : "normal",
-    }, botId).catch((error: Error) => this.deps.warn(`signals: couldn't publish the ${kind} alert for ${entry.id}: ${error.message}`));
+    }, botId, null).catch((error: Error) => this.deps.warn(`signals: couldn't publish the ${kind} alert for ${entry.id}: ${error.message}`));
   }
 
   private clearAlert(key: string, entry: SourceEntry | null, note: string): void {
