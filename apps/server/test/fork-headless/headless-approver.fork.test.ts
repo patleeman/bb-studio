@@ -10,6 +10,8 @@ import {
 } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { createAdaptorServer } from "@hono/node-server";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { makeTempDir } from "@bb/test-helpers";
@@ -27,9 +29,15 @@ import {
 import {
   adoptUiTokenHash,
   resetUiTokenForTests,
+  isAppWindowRequest,
   UI_TOKEN_HEADER,
-  uiTokenMatches,
 } from "../../src/services/fork-import/bring-over/ui-token.js";
+import {
+  checkPublicKey,
+  EDDSA,
+  ES256,
+  RS256,
+} from "../../src/services/fork-headless/webauthn.js";
 import { forkAppWindowCaller } from "../../src/services/plugins/fork-app-window-caller.js";
 
 const ORIGIN = "https://red5.example.ts.net";
@@ -89,9 +97,9 @@ class SoftAuthenticator {
 
   get(
     challenge: string,
-    options: { flags?: number; signer?: KeyObject } = {},
+    options: { flags?: number; signer?: KeyObject; counter?: number } = {},
   ): Record<string, unknown> {
-    this.counter += 1;
+    this.counter = options.counter ?? this.counter + 1;
     const clientDataJSON = Buffer.from(
       JSON.stringify({ type: "webauthn.get", challenge, origin: ORIGIN }),
     );
@@ -147,14 +155,25 @@ async function setup(env: Record<string, string> = ENV) {
       : new Response(String(error), { status: 500 }),
   );
   registerForkHeadless(app, { config: { dataDir }, logger: silent }, env);
-  app.get("/probe", (context) =>
+  const appWindow = (context: {
+    req: { header(name: string): string | undefined };
+  }) =>
+    "studioAppWindow" in
+    forkAppWindowCaller({ kind: "client" }, (name) => context.req.header(name));
+  app.post("/plugins/studio/rpc/:method", (context) =>
+    context.json({ appWindow: appWindow(context) }),
+  );
+  app.get("/fork/bring-over/gate", (context) =>
     context.json({
-      matches: uiTokenMatches(context.req.header(UI_TOKEN_HEADER)),
-      appWindow:
-        "studioAppWindow" in
-        forkAppWindowCaller({ kind: "client" }, (name) =>
-          context.req.header(name),
-        ),
+      matches: isAppWindowRequest(context.req.header(UI_TOKEN_HEADER)),
+    }),
+  );
+  app.all("/plugins/studio/http/*", (context) =>
+    context.json({
+      cookie: context.req.header("cookie") ?? null,
+      token: context.req.header(UI_TOKEN_HEADER) ?? null,
+      appWindow: appWindow(context),
+      gate: isAppWindowRequest(context.req.header(UI_TOKEN_HEADER)),
     }),
   );
   const post = (path: string, body: unknown, headers = browserHeaders()) =>
@@ -223,7 +242,7 @@ describe("headless approver switch", () => {
     const { app } = await setup();
     expect(headlessApprover()).toBeNull();
     expect((await app.request("/fork/headless/status")).status).toBe(404);
-    const probe = await app.request("/probe", {
+    const probe = await app.request("/fork/bring-over/gate", {
       headers: { [UI_TOKEN_HEADER]: "desktop" },
     });
     expect(await probe.json()).toMatchObject({ matches: true });
@@ -329,51 +348,188 @@ describe("headless approver enrollment", () => {
 });
 
 describe("headless approver sign-in", () => {
-  it("adds the UI token only to a signed-in browser's same-origin requests", async () => {
+  it("marks only a signed-in browser's plugin RPC and bring-over requests as the app window", async () => {
     const context = await setup();
     const authenticator = new SoftAuthenticator();
     await enroll(context, authenticator);
-    const probe = async (headers: Record<string, string>) =>
-      (await (await context.app.request("/probe", { headers })).json()) as {
-        matches: boolean;
-        appWindow: boolean;
-      };
+    const probe = async (headers: Record<string, string>) => {
+      const rpc = (await (
+        await context.app.request("/plugins/studio/rpc/whoami", {
+          method: "POST",
+          headers,
+          body: "null",
+        })
+      ).json()) as { appWindow: boolean };
+      const gate = (await (
+        await context.app.request("/fork/bring-over/gate", { headers })
+      ).json()) as { matches: boolean };
+      return { rpc: rpc.appWindow, bringOver: gate.matches };
+    };
+    const none = { rpc: false, bringOver: false };
 
-    expect(await probe(browserHeaders())).toEqual({
-      matches: false,
-      appWindow: false,
-    });
+    expect(await probe(browserHeaders())).toEqual(none);
     const cookies = await signIn(context, authenticator);
-    expect(cookieValue(cookies, "bb_headless")).not.toBeNull();
+    for (const name of [
+      "bb_headless",
+      "bb_headless_rpc",
+      "bb_headless_bring_over",
+      "bb_approver",
+    ]) {
+      expect(cookieValue(cookies, name)).not.toBeNull();
+    }
+    const loginOptions = (await (
+      await context.post("/login/options", {})
+    ).json()) as { challenge: string };
+    const second = await context.post(
+      "/login",
+      authenticator.get(loginOptions.challenge),
+    );
+    const paths = Object.fromEntries(
+      second.headers
+        .getSetCookie()
+        .map((line) => [line.split("=")[0], /Path=([^;]+)/u.exec(line)?.[1]]),
+    );
+    expect(paths).toMatchObject({
+      bb_headless: "/api/v1/fork/headless",
+      bb_headless_rpc: "/api/v1/plugins",
+      bb_headless_bring_over: "/api/v1/fork/bring-over",
+      bb_approver: "/api/v1/fork/approvals",
+    });
 
     expect(await probe(browserHeaders(cookies))).toEqual({
-      matches: true,
-      appWindow: true,
+      rpc: true,
+      bringOver: true,
     });
-    // An agent or the CLI holding the cookie still gets nothing.
+    // An agent or the CLI holding the cookies still gets nothing.
     for (const extra of <Record<string, string>[]>[
       { "x-bb-caller-thread": "thr_agent" },
       { "x-bb-cli": "1" },
       { "sec-fetch-site": "same-site" },
     ]) {
-      expect(await probe({ ...browserHeaders(cookies), ...extra })).toEqual({
-        matches: false,
+      expect(await probe({ ...browserHeaders(cookies), ...extra })).toEqual(
+        none,
+      );
+    }
+    // Each cookie works only for its own path's scope.
+    const rpcValue = cookieValue(cookies, "bb_headless_rpc")!;
+    expect(
+      await probe(
+        browserHeaders(
+          `bb_headless=${rpcValue}; bb_headless_bring_over=${rpcValue}`,
+        ),
+      ),
+    ).toEqual({ rpc: false, bringOver: false });
+    const register = await context.post(
+      "/register/options",
+      {},
+      browserHeaders(`bb_headless=${rpcValue}`),
+    );
+    expect(register.status).toBe(403);
+    expect(await probe(browserHeaders("bb_headless_rpc=forged"))).toEqual(none);
+  });
+
+  it("never hands the session cookies or a UI token to plugin HTTP and WebSocket routes", async () => {
+    const context = await setup();
+    const authenticator = new SoftAuthenticator();
+    await enroll(context, authenticator);
+    const cookies = await signIn(context, authenticator);
+    for (const method of ["GET", "POST"]) {
+      const response = await context.app.request("/plugins/studio/http/echo", {
+        method,
+        headers: {
+          ...browserHeaders(`${cookies}; theme=dark`),
+          [UI_TOKEN_HEADER]: "anything",
+        },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      });
+      expect(await response.json()).toEqual({
+        cookie: "theme=dark",
+        token: null,
         appWindow: false,
+        gate: false,
       });
     }
-    expect(
-      await probe({
-        cookie: "bb_headless=forged",
-        "sec-fetch-site": "same-origin",
-      }),
-    ).toEqual({ matches: false, appWindow: false });
-
-    const out = await context.post("/logout", {}, browserHeaders(cookies));
-    expect(out.status).toBe(200);
-    expect(await probe(browserHeaders(cookies))).toEqual({
-      matches: false,
-      appWindow: false,
+    const upgrade = await context.app.request("/plugins/studio/http/socket", {
+      headers: {
+        ...browserHeaders(cookies),
+        upgrade: "websocket",
+        connection: "Upgrade",
+      },
     });
+    expect(await upgrade.json()).toMatchObject({ cookie: null, token: null });
+  });
+
+  it("strips them on a real node server too", async () => {
+    const context = await setup();
+    const authenticator = new SoftAuthenticator();
+    await enroll(context, authenticator);
+    const cookies = await signIn(context, authenticator);
+    const server = createAdaptorServer({ fetch: context.app.fetch });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const { port } = server.address() as AddressInfo;
+      const response = await fetch(
+        `http://127.0.0.1:${port}/plugins/studio/http/echo`,
+        {
+          headers: {
+            ...browserHeaders(`${cookies}; theme=dark`),
+            [UI_TOKEN_HEADER]: "anything",
+          },
+        },
+      );
+      expect(await response.json()).toEqual({
+        cookie: "theme=dark",
+        token: null,
+        appWindow: false,
+        gate: false,
+      });
+      const rpc = await fetch(
+        `http://127.0.0.1:${port}/plugins/studio/rpc/whoami`,
+        { method: "POST", headers: browserHeaders(cookies), body: "null" },
+      );
+      expect(await rpc.json()).toEqual({ appWindow: true });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("logout ends the approver session on the server", async () => {
+    const context = await setup();
+    const authenticator = new SoftAuthenticator();
+    await enroll(context, authenticator);
+    const cookies = await signIn(context, authenticator);
+    const approver = cookieValue(cookies, "bb_approver");
+    expect(forkApprovalRegistry().isApprover(approver)).toBe(true);
+
+    // The browser sends only the cookie whose path matches logout.
+    const headlessOnly = `bb_headless=${cookieValue(cookies, "bb_headless")}`;
+    expect(
+      (
+        await context.post(
+          "/logout",
+          {},
+          {
+            ...browserHeaders(headlessOnly),
+            "sec-fetch-site": "cross-site",
+          },
+        )
+      ).status,
+    ).toBe(403);
+    expect(forkApprovalRegistry().isApprover(approver)).toBe(true);
+
+    const out = await context.post("/logout", {}, browserHeaders(headlessOnly));
+    expect(out.status).toBe(200);
+    expect(forkApprovalRegistry().isApprover(approver)).toBe(false);
+    const rpc = (await (
+      await context.app.request("/plugins/studio/rpc/whoami", {
+        method: "POST",
+        headers: browserHeaders(cookies),
+        body: "null",
+      })
+    ).json()) as { appWindow: boolean };
+    expect(rpc.appWindow).toBe(false);
   });
 
   it("lets the signed-in browser answer a plugin approval", async () => {
@@ -435,6 +591,100 @@ describe("headless approver sign-in", () => {
     );
   });
 
+  it("rejects a sign counter that does not grow once either side is nonzero", async () => {
+    const context = await setup();
+    const authenticator = new SoftAuthenticator();
+    await enroll(context, authenticator);
+    const challenge = async () =>
+      (
+        (await (await context.post("/login/options", {})).json()) as {
+          challenge: string;
+        }
+      ).challenge;
+    expect(
+      (
+        await context.post(
+          "/login",
+          authenticator.get(await challenge(), { counter: 5 }),
+        )
+      ).status,
+    ).toBe(200);
+    for (const counter of [0, 5, 4]) {
+      expect(
+        (
+          await context.post(
+            "/login",
+            authenticator.get(await challenge(), { counter }),
+          )
+        ).status,
+      ).toBe(403);
+    }
+    expect(
+      (
+        await context.post(
+          "/login",
+          authenticator.get(await challenge(), { counter: 6 }),
+        )
+      ).status,
+    ).toBe(200);
+  });
+
+  it("answers malformed sign-in data with 400", async () => {
+    const context = await setup();
+    const authenticator = new SoftAuthenticator();
+    await enroll(context, authenticator);
+    const options = (await (
+      await context.post("/login/options", {})
+    ).json()) as {
+      challenge: string;
+    };
+    const response = await context.post("/login", {
+      ...authenticator.get(options.challenge),
+      clientDataJSON: Buffer.from("null").toString("base64url"),
+    });
+    expect(response.status).toBe(400);
+    const again = (await (await context.post("/login/options", {})).json()) as {
+      challenge: string;
+    };
+    const empty = await context.post("/login", {
+      ...authenticator.get(again.challenge),
+      credentialId: "",
+    });
+    expect(empty.status).toBe(400);
+  });
+
+  it("keeps sign-in working while another client floods the challenge store", async () => {
+    const context = await setup();
+    const authenticator = new SoftAuthenticator();
+    await enroll(context, authenticator);
+    const mine = (await (
+      await context.post(
+        "/login/options",
+        {},
+        {
+          ...browserHeaders(),
+          "x-forwarded-for": "100.64.0.2",
+        },
+      )
+    ).json()) as { challenge: string };
+    for (let index = 0; index < 50; index += 1) {
+      const flood = await context.post(
+        "/login/options",
+        {},
+        {
+          ...browserHeaders(),
+          "x-forwarded-for": "100.64.0.9",
+        },
+      );
+      expect(flood.status).toBe(200);
+    }
+    const response = await context.post(
+      "/login",
+      authenticator.get(mine.challenge),
+    );
+    expect(response.status).toBe(200);
+  });
+
   it("adds a second passkey from a signed-in browser without a code", async () => {
     const context = await setup();
     const first = new SoftAuthenticator();
@@ -451,5 +701,45 @@ describe("headless approver sign-in", () => {
     );
     expect(response.status).toBe(200);
     expect(headlessApprover()?.store.list()).toHaveLength(2);
+  });
+});
+
+describe("passkey public keys", () => {
+  const spki = (key: KeyObject) =>
+    key.export({ type: "spki", format: "der" }) as Buffer;
+  it("accepts P-256, Ed25519 and RSA 2048", () => {
+    expect(() =>
+      checkPublicKey(
+        spki(generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey),
+        ES256,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      checkPublicKey(spki(generateKeyPairSync("ed25519").publicKey), EDDSA),
+    ).not.toThrow();
+    expect(() =>
+      checkPublicKey(
+        spki(generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey),
+        RS256,
+      ),
+    ).not.toThrow();
+  });
+
+  it("refuses another curve, a short RSA key and a mismatched algorithm", () => {
+    expect(() =>
+      checkPublicKey(
+        spki(generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey),
+        ES256,
+      ),
+    ).toThrow(/does not match/u);
+    expect(() =>
+      checkPublicKey(
+        spki(generateKeyPairSync("rsa", { modulusLength: 1024 }).publicKey),
+        RS256,
+      ),
+    ).toThrow(/does not match/u);
+    expect(() =>
+      checkPublicKey(spki(generateKeyPairSync("ed25519").publicKey), ES256),
+    ).toThrow(/does not match/u);
   });
 });
