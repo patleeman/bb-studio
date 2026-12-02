@@ -1,88 +1,103 @@
 import SwiftUI
 
-/// An action button's meaning: the publisher's (sent with the edits) or a link (opened, never sent).
-/// A link primary (only an event's call link) is the action itself: opening it marks the item done.
-struct FeedActionSpec: Identifiable, Equatable {
-    var id: String
-    var label: String
-    var href: String?
-    var confirm: String?
-
-    init?(id: String?, label: String?, href: String?, confirm: String?) {
-        guard let id, let label else { return nil }
-        self.id = id
-        self.label = label
-        self.href = href
-        self.confirm = confirm
+/// What an action waits on before it runs: Won't do's reason, Forward's
+/// recipients, a confirm (the publisher's, naming it, or Forward's, naming
+/// the recipients), or a snooze time. One per card, row or screen.
+@MainActor @Observable
+final class FeedAsks {
+    enum Step: Equatable {
+        case reason(FeedCardAction)
+        case recipients(FeedCardAction)
+        case confirm(FeedCardAction, title: String, from: String?, input: FeedActionInput?)
+        case snooze
     }
-
-    /// Opening this link is the item's primary action, so the item is done once it opens.
-    func closesOnOpen(_ item: Studio.FeedItem) -> Bool {
-        href != nil && id == item.primary?.id
-    }
-
-    static func primary(_ item: Studio.FeedItem) -> FeedActionSpec? {
-        item.primary.flatMap { FeedActionSpec(id: $0.id, label: $0.label, href: $0.href, confirm: $0.confirm) }
-    }
-
-    /// At most two (the contract's cap, held here too). A digest's `undo` is
-    /// its entries' Undo, not a button of its own.
-    static func secondary(_ item: Studio.FeedItem) -> [FeedActionSpec] {
-        (item.secondary ?? []).prefix(2)
-            .filter { !(item.kind == .digest && $0.id == "undo") }
-            .compactMap { FeedActionSpec(id: $0.id, label: $0.label, href: $0.href, confirm: $0.confirm) }
-    }
+    var step: Step?
 }
 
-/// Runs an action: a link opens (pushed, as a deep view), a confirm asks first, anything else goes to the publisher.
+/// Runs an action, one step at a time: a link opens (pushed, as a deep
+/// view; with an outcome it also closes the item), an action that asks or
+/// confirms asks first, a close action closes the item at once, and an
+/// agent or script action goes to the publisher.
 @MainActor
 struct FeedActionRunner {
     let item: Studio.FeedItem
     let store: FeedStore
     let app: AppModel
-    /// After the publisher has it: the pushed screen moves on.
+    let asks: FeedAsks
+    /// After the publisher has it, or it closed: the pushed screen moves on.
     var sent: () -> Void = {}
 
-    func run(_ action: FeedActionSpec) {
-        if let href = action.href {
-            FeedNav.follow(href, app: app)
-            if action.closesOnOpen(item) {
-                store.done(item)
-                sent()
+    func run(_ action: FeedCardAction) {
+        switch action.kind {
+        case .snooze:
+            asks.step = .snooze
+        case .link:
+            if let href = action.href { FeedNav.follow(href, app: app) }
+            if action.outcome != nil { perform(action, input: nil) }
+        default:
+            if action.ask == .reason { asks.step = .reason(action); return }
+            if action.ask == .recipients { asks.step = .recipients(action); return }
+            if let confirm = action.confirm {
+                asks.step = .confirm(action, title: confirm, from: item.publisher?.title, input: nil)
+                return
             }
+            perform(action, input: nil)
+        }
+    }
+
+    /// Runs it now, with what it asked for.
+    func perform(_ action: FeedCardAction, input: FeedActionInput?) {
+        asks.step = nil
+        if action.closesAtOnce {
+            store.close(item, action, input: input)
+            sent()
             return
         }
-        if action.id == item.primary?.id, store.primaryBlocked(item) != nil { return }
+        if action.id == item.cardActions.first?.id, store.primaryBlocked(item) != nil { return }
         Task {
-            await store.act(item, action: action.id)
+            await store.act(item, action: action.id, input: input)
             // It stays while its failure shows: the call's, or the publisher's at once (gone).
             let id = item.id ?? ""
             if store.failures[id] == nil, store.item(id).flatMap(store.failedOutcome) == nil { sent() }
         }
     }
+
+    /// The reason typed (or none): a confirm still asks, if the action has one.
+    func reason(_ action: FeedCardAction, _ text: String) {
+        let input = FeedActionInput.reason(from: text)
+        if let confirm = action.confirm {
+            asks.step = .confirm(action, title: confirm, from: item.publisher?.title, input: input)
+        } else {
+            perform(action, input: input)
+        }
+    }
+
+    /// Sending to someone always confirms, naming them.
+    func recipients(_ action: FeedCardAction, to: [FeedRecipient], note: String) {
+        asks.step = .confirm(action, title: "\(action.label) to \(FeedRecipient.words(to))?", from: nil, input: .forward(to: to, note: note))
+    }
 }
 
-/// The actions row (2f): one primary, Snooze, Done (the kind's label) and
-/// ⋯ (the secondaries and 👍/👎). On the open Duo's card, a pushed screen's
-/// bar and the folded Duo, the primary sits last, by the thumb.
+/// The actions row (6c): the first two actions (the first is the primary)
+/// and ⋯ with the rest, Studio's Snooze and Won't do last, then 👍/👎. On
+/// the open Duo's card, a pushed screen's bar and the folded Duo, the
+/// primary sits last, by the thumb.
 struct FeedActionsRow: View {
     let item: Studio.FeedItem
     let store: FeedStore
     var primaryTrailing = false
-    /// ⋯ with the secondaries and 👍/👎 (Home's card); a pushed screen shows them in its content.
-    var secondaryInMenu = true
+    /// 👍/👎 in ⋯ (Home's card); a pushed screen shows them in its content.
+    var feedbackInMenu = true
     let runner: FeedActionRunner
     let askWhy: () -> Void
 
     var body: some View {
+        let actions = item.cardActions
+        let second = actions.dropFirst().first
         HStack(spacing: 8) {
             if !primaryTrailing { FeedPrimaryButton(item: item, store: store, runner: runner); Spacer(minLength: 4) }
-            FeedSnoozeButton(item: item, store: store)
-            FeedDoneButton(item: item, store: store)
-            // A pushed screen has its secondaries and 👍/👎 in its content: no ⋯ there.
-            if secondaryInMenu {
-                FeedMoreMenu(item: item, store: store, secondaries: FeedActionSpec.secondary(item), runner: runner, askWhy: askWhy)
-            }
+            if let second { FeedSecondButton(item: item, action: second, runner: runner) }
+            FeedMoreMenu(item: item, store: store, actions: Array(actions.dropFirst(2)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
             if primaryTrailing { Spacer(minLength: 4); FeedPrimaryButton(item: item, store: store, runner: runner) }
         }
     }
@@ -94,32 +109,44 @@ struct FeedPrimaryButton: View {
     let item: Studio.FeedItem
     let store: FeedStore
     let runner: FeedActionRunner
-    @State private var confirming = false
     @Environment(\.look) private var look
 
     var body: some View {
-        if let action = FeedActionSpec.primary(item) {
-            Button {
-                if action.confirm != nil { confirming = true } else { runner.run(action) }
-            } label: {
+        if let action = item.cardActions.first {
+            Button { runner.run(action) } label: {
                 Text(label(action)).font(.body.weight(.semibold)).lineLimit(1)
                     .padding(.horizontal, 8).frame(minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .tint(look.accent)
-            .disabled(item.working != nil || store.primaryBlocked(item) != nil)
+            .disabled((action.needsPublisher && item.working != nil) || store.primaryBlocked(item) != nil)
             .accessibilityHint(store.primaryBlocked(item) ?? "")
             .accessibilityIdentifier("feedPrimary")
-            .confirmationDialog(action.confirm ?? "", isPresented: $confirming, titleVisibility: .visible) {
-                Button(action.label) { runner.run(action) }
-            }
         }
     }
 
-    private func label(_ action: FeedActionSpec) -> String {
-        if item.working != nil { return "Working…" }
-        return store.failedOutcome(item) != nil ? "Try again" : action.label
+    private func label(_ action: FeedCardAction) -> String {
+        if item.working != nil, action.needsPublisher { return "Working…" }
+        return store.failedOutcome(item) != nil && action.needsPublisher ? "Try again" : action.label
+    }
+}
+
+/// The second action, beside the primary.
+struct FeedSecondButton: View {
+    let item: Studio.FeedItem
+    let action: FeedCardAction
+    let runner: FeedActionRunner
+
+    var body: some View {
+        Button { runner.run(action) } label: {
+            Text(action.label).font(.subheadline.weight(.medium)).lineLimit(1).frame(minHeight: 34)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(.primary)
+        .disabled(action.needsPublisher && item.working != nil)
+        .accessibilityIdentifier("feedAction-\(action.id)")
     }
 }
 
@@ -135,37 +162,133 @@ struct FeedRoundLabel: View {
     }
 }
 
-/// Snooze: the menu's times, worked out on the phone each minute, and "Pick a time…".
-struct FeedSnoozeButton: View {
+/// Shows what the card's open ask needs: Won't do's reason (an alert with
+/// one line), Forward's recipients (a sheet), a confirm (naming who asks, or
+/// the recipients), or Pick a time for Snooze.
+struct FeedAsksModifier: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
-    @State private var picking = false
+    let runner: FeedActionRunner
+    @State private var reason = ""
+
+    private var asks: FeedAsks { runner.asks }
+
+    private func showing(_ match: @escaping (FeedAsks.Step) -> Bool) -> Binding<Bool> {
+        Binding(get: { asks.step.map(match) ?? false }, set: { if !$0 { asks.step = nil } })
+    }
+
+    private var reasonAction: FeedCardAction? { if case .reason(let action)? = asks.step { action } else { nil } }
+    private var recipientsAction: FeedCardAction? { if case .recipients(let action)? = asks.step { action } else { nil } }
+
+    func body(content: Content) -> some View {
+        content
+            .alert(reasonAction?.label ?? "", isPresented: showing { if case .reason = $0 { true } else { false } }) {
+                TextField("Why not? (optional)", text: $reason).accessibilityIdentifier("feedReasonField")
+                Button("Cancel", role: .cancel) { reason = "" }
+                Button(reasonAction?.label ?? "Won't do") {
+                    if let action = reasonAction { runner.reason(action, reason) }
+                    reason = ""
+                }
+                .accessibilityIdentifier("feedReasonSend")
+            } message: {
+                Text("It leaves the feed, and \(item.publisher?.title ?? "its publisher") won't raise it again.")
+            }
+            .sheet(isPresented: showing { if case .recipients = $0 { true } else { false } }) {
+                if let action = recipientsAction {
+                    FeedForwardSheet(action: action, suggestions: item.forwardSuggestions) { to, note in runner.recipients(action, to: to, note: note) }
+                        .presentationDetents([.medium, .large])
+                }
+            }
+            .confirmationDialog(confirmTitle, isPresented: showing { if case .confirm = $0 { true } else { false } }, titleVisibility: .visible) {
+                if case .confirm(let action, _, _, let input)? = asks.step {
+                    Button(action.label) { runner.perform(action, input: input) }.accessibilityIdentifier("feedConfirm")
+                }
+            } message: {
+                if case .confirm(_, _, let from?, _)? = asks.step { Text("Asked by \(from)") }
+            }
+            .sheet(isPresented: showing { $0 == .snooze }) {
+                FeedSnoozePicker { until in
+                    asks.step = nil
+                    store.snooze(item, until: until)
+                }
+                .presentationDetents([.medium, .large])
+            }
+    }
+
+    private var confirmTitle: String { if case .confirm(_, let title, _, _)? = asks.step { title } else { "" } }
+}
+
+/// Forward's recipients: the publisher's suggestions, or addresses typed in,
+/// and an optional note. Next confirms, naming them.
+struct FeedForwardSheet: View {
+    let action: FeedCardAction
+    let suggestions: [FeedRecipient]
+    let next: ([FeedRecipient], String) -> Void
+    @State private var chosen: [FeedRecipient] = []
+    @State private var typed = ""
+    @State private var note = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var all: [FeedRecipient] {
+        let address = typed.trimmingCharacters(in: .whitespaces)
+        guard FeedRecipient.valid(address), !chosen.contains(where: { $0.id == address.lowercased() }) else { return chosen }
+        return chosen + [FeedRecipient(address: address)]
+    }
 
     var body: some View {
-        TimelineView(.everyMinute) { timeline in
-            Menu {
-                ForEach(FeedSnooze.choices(now: timeline.date)) { choice in
-                    Button { store.snooze(item, until: choice.until) } label: {
-                        Text(choice.title)
-                        Text(FeedSnooze.menuTime(choice.until, now: timeline.date))
+        NavigationStack {
+            Form {
+                Section("To") {
+                    ForEach(chosen) { recipient in
+                        Label(recipient.title, systemImage: "person.crop.circle")
+                            .swipeActions { Button("Remove", role: .destructive) { chosen.removeAll { $0 == recipient } } }
                     }
-                    .accessibilityIdentifier("feedSnooze-\(choice.id)")
+                    TextField("Name or address", text: $typed)
+                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit { add(FeedRecipient(address: typed.trimmingCharacters(in: .whitespaces))) }
+                        .accessibilityIdentifier("feedForwardAddress")
                 }
-                Divider()
-                Button("Pick a time…") { picking = true }.accessibilityIdentifier("feedSnoozePick")
-            } label: {
-                FeedRoundLabel(symbol: "moon")
+                let matches = suggestions.filter { suggestion in
+                    !chosen.contains(suggestion) && (typed.isEmpty || "\(suggestion.name ?? "") \(suggestion.address)".localizedCaseInsensitiveContains(typed))
+                }
+                if !matches.isEmpty {
+                    Section("Suggested") {
+                        ForEach(matches.prefix(5)) { suggestion in
+                            Button { add(suggestion) } label: { FeedRecipientLabel(recipient: suggestion) }
+                                .accessibilityIdentifier("feedForwardSuggestion")
+                        }
+                    }
+                }
+                Section("Note") {
+                    TextField("Add a note (optional)", text: $note, axis: .vertical).accessibilityIdentifier("feedForwardNote")
+                }
             }
-            .menuOrder(.fixed)
-            .accessibilityLabel("Snooze")
-            .accessibilityIdentifier("feedSnooze")
+            .navigationTitle(action.label)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Next") { next(all, note) }.disabled(all.isEmpty).accessibilityIdentifier("feedForwardNext")
+                }
+            }
         }
-        .sheet(isPresented: $picking) {
-            FeedSnoozePicker { until in
-                picking = false
-                store.snooze(item, until: until)
-            }
-            .presentationDetents([.medium, .large])
+    }
+
+    private func add(_ recipient: FeedRecipient) {
+        guard FeedRecipient.valid(recipient.address), !chosen.contains(where: { $0.id == recipient.id }) else { return }
+        chosen.append(recipient)
+        typed = ""
+    }
+}
+
+/// A suggested recipient: their name, and the address under it.
+struct FeedRecipientLabel: View {
+    let recipient: FeedRecipient
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(recipient.title).foregroundStyle(.primary)
+            if recipient.name != nil { Text(recipient.address).font(.footnote).foregroundStyle(.secondary) }
         }
     }
 }
@@ -193,42 +316,33 @@ struct FeedSnoozePicker: View {
     }
 }
 
-/// Done, by the kind's name for it (Archive, Complete, Decline). Not a 👎.
-struct FeedDoneButton: View {
-    let item: Studio.FeedItem
-    let store: FeedStore
-
-    var body: some View {
-        Button { store.done(item) } label: { FeedRoundLabel(symbol: FeedKindStyle.doneSymbol(item.doneLabel)) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.doneLabel ?? "Done")
-            .accessibilityIdentifier("feedDone")
-    }
-}
-
-/// ⋯: the secondaries, then Useful / Not useful.
+/// ⋯: the actions after the first two (the publisher's, then Studio's
+/// Snooze, with its times, and Won't do), then Useful / Not useful.
 struct FeedMoreMenu: View {
     let item: Studio.FeedItem
     let store: FeedStore
-    let secondaries: [FeedActionSpec]
+    let actions: [FeedCardAction]
+    var feedback = true
     let runner: FeedActionRunner
     let askWhy: () -> Void
 
     var body: some View {
         Menu {
-            ForEach(secondaries) { action in
-                Button { runner.run(action) } label: {
-                    Label(action.label, systemImage: action.href == nil ? "arrow.up.forward.circle" : "arrow.up.right.square")
-                }
-                .accessibilityIdentifier("feedSecondary-\(action.id)")
+            Section {
+                ForEach(actions.filter { !$0.isStudio }) { action in menuItem(action) }
             }
             Section {
-                Button { Task { await store.feedback(item, up: true) } } label: {
-                    Label("Useful", systemImage: item.feedback == .up ? "hand.thumbsup.fill" : "hand.thumbsup")
+                ForEach(actions.filter(\.isStudio)) { action in menuItem(action) }
+            }
+            if feedback {
+                Section {
+                    Button { Task { await store.feedback(item, up: true) } } label: {
+                        Label("Useful", systemImage: item.feedback == .up ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }
+                    .accessibilityIdentifier("feedUp")
+                    Button(action: askWhy) { Label("Not useful", systemImage: "hand.thumbsdown") }
+                        .accessibilityIdentifier("feedDown")
                 }
-                .accessibilityIdentifier("feedUp")
-                Button(action: askWhy) { Label("Not useful", systemImage: "hand.thumbsdown") }
-                    .accessibilityIdentifier("feedDown")
             }
         } label: {
             FeedRoundLabel(symbol: "ellipsis")
@@ -236,6 +350,28 @@ struct FeedMoreMenu: View {
         .menuOrder(.fixed)
         .accessibilityLabel("More")
         .accessibilityIdentifier("feedMore")
+    }
+
+    @ViewBuilder private func menuItem(_ action: FeedCardAction) -> some View {
+        if action.kind == .snooze {
+            Menu {
+                ForEach(FeedSnooze.choices(now: Date())) { choice in
+                    Button { store.snooze(item, until: choice.until) } label: {
+                        Text(choice.title)
+                        Text(FeedSnooze.menuTime(choice.until, now: Date()))
+                    }
+                    .accessibilityIdentifier("feedSnooze-\(choice.id)")
+                }
+                Button("Pick a time…") { runner.asks.step = .snooze }.accessibilityIdentifier("feedSnoozePick")
+            } label: {
+                Label(action.label, systemImage: "moon")
+            }
+            .accessibilityIdentifier("feedSnooze")
+        } else {
+            Button { runner.run(action) } label: { Label(action.label, systemImage: FeedKindStyle.actionSymbol(action)) }
+                .disabled(action.needsPublisher && item.working != nil)
+                .accessibilityIdentifier("feedAction-\(action.id)")
+        }
     }
 }
 

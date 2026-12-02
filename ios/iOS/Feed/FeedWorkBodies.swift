@@ -80,7 +80,9 @@ struct FeedDigestBody: View {
 
     /// Undo needs the publisher's `undo` action, as on the desktop.
     private var canUndo: Bool {
-        context.item.primary?.id == "undo" || (context.item.secondary ?? []).contains { $0.id == "undo" }
+        let item = context.item
+        return item.actions.map { $0.contains { $0.id == "undo" } }
+            ?? (item.primary?.id == "undo" || (item.secondary ?? []).contains { $0.id == "undo" })
     }
 
     private func undo(_ entry: Studio.FeedDigestPayloadEntriesItem) {

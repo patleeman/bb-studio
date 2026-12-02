@@ -207,17 +207,57 @@ final class FeedPayloadTests: XCTestCase {
         }
     }
 
-    func testOnlyALinkPrimaryClosesOnOpen() throws {
+    func testAnOlderServersItemGetsItsActionsFromPrimarySecondaryAndDone() throws {
         let join = try item("event", #"{"title":"Standup","start":1796200000000,"end":1796200900000}"#)
         var linked = join
         linked.primary = Studio.FeedItemPrimary(id: "join", label: "Join", href: "https://meet.example.com/abc")
-        let primary = try XCTUnwrap(FeedActionSpec.primary(linked))
-        XCTAssertTrue(primary.closesOnOpen(linked))
-        // A link secondary opens and leaves the item; a publisher's primary isn't a link at all.
-        let secondary = try XCTUnwrap(FeedActionSpec.secondary(join).first)
-        XCTAssertNotNil(secondary.href)
-        XCTAssertFalse(secondary.closesOnOpen(join))
-        XCTAssertFalse(try XCTUnwrap(FeedActionSpec.primary(join)).closesOnOpen(join))
+        // An event's call link closes the item once open, through feed.done (an older server's feed.act refuses links).
+        let primary = try XCTUnwrap(linked.cardActions.first)
+        XCTAssertEqual(primary.kind, .link)
+        XCTAssertTrue(primary.closesAtOnce)
+        XCTAssertTrue(primary.viaDone)
+        // A link secondary only opens; a publisher's primary goes to it.
+        XCTAssertEqual(join.cardActions.map(\.id), ["send", "open", "done", "snooze"])
+        XCTAssertFalse(join.cardActions[1].closesAtOnce)
+        XCTAssertEqual(join.cardActions[0].kind, .agent)
+        // Done is its finish and right swipe; it has no Won't do.
+        XCTAssertEqual(join.finishAction?.id, "done")
+        XCTAssertEqual(join.swipeRight.map(\.id), ["done"])
+        XCTAssertNil(join.wontDoAction)
+    }
+
+    func testTheServersActionsComeInOrderWithTheirSteps() throws {
+        let actions = #"""
+        ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived","key":"a"},
+         {"id":"forward","label":"Forward","type":"script","script":"mail","outcome":"forwarded","asks":"recipients"},{"id":"snooze","label":"Snooze","type":"snooze","key":"s"},
+         {"id":"teleport","label":"Teleport","type":"teleport"},{"id":"wont_do","label":"Won't reply","type":"close","outcome":"wont_do","key":"w","asks":"reason"}],
+         "finish":"archive","swipe":["archive"],"closedAs":null
+        """#
+        let mail = try item("email", #"{"from":{"name":"Ines"},"subject":"Hi","received":1796143350125,"body":"Hi","forwardTo":[{"name":"Theo Lind","address":"theo@example.com"},{"address":"no-at"}]}"#, extra: actions)
+        // A type this build doesn't know is left off.
+        XCTAssertEqual(mail.cardActions.map(\.id), ["send", "archive", "forward", "snooze", "wont_do"])
+        XCTAssertEqual(mail.cardActions[2].ask, .recipients)
+        XCTAssertTrue(mail.cardActions[2].needsPublisher)
+        XCTAssertEqual(mail.finishAction?.id, "archive")
+        XCTAssertEqual(mail.swipeRight.map(\.id), ["archive"])
+        let wontDo = try XCTUnwrap(mail.wontDoAction)
+        XCTAssertTrue(wontDo.closesAtOnce)
+        XCTAssertEqual(wontDo.ask, .reason)
+        XCTAssertEqual(mail.forwardSuggestions.map(\.address), ["theo@example.com", "no-at"])
+        XCTAssertFalse(FeedRecipient.valid("no-at"))
+        XCTAssertTrue(FeedRecipient.valid("theo@example.com"))
+    }
+
+    func testWhatAnActionAskedForGoesAsTheContractsInput() {
+        XCTAssertNil(FeedActionInput.reason(from: "  \n "))
+        XCTAssertEqual(FeedActionInput.reason(from: " Not\n mine ")?.json, ["reason": "Not mine"])
+        XCTAssertEqual(FeedActionInput.reason(from: String(repeating: "x", count: 250)), .reason(String(repeating: "x", count: 200)))
+        let forward = FeedActionInput.forward(to: [FeedRecipient(name: "Theo Lind", address: "theo@example.com"), FeedRecipient(address: "ines@example.com")], note: "  ")
+        XCTAssertEqual(forward.json, ["forward": ["to": [["name": "Theo Lind", "address": "theo@example.com"], ["address": "ines@example.com"]]]])
+        XCTAssertEqual(FeedRecipient.words([FeedRecipient(name: "Theo Lind", address: "t@example.com"), FeedRecipient(address: "i@example.com"), FeedRecipient(address: "d@example.com")]),
+                       "Theo Lind, i@example.com and d@example.com")
+        XCTAssertEqual(FeedCardAction.outcomeWords("wont_do"), "Won't do")
+        XCTAssertEqual(FeedCardAction.outcomeWords("already_archived"), "Already archived")
     }
 
     func testEditsAndUnknownStatesDecode() throws {

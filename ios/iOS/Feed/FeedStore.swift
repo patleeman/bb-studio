@@ -2,8 +2,9 @@ import Foundation
 import SwiftUI
 
 /// A Bot's feed on the phone: the overview (`feed.overview`), reloaded on
-/// `feed-changed` and on reconnect, and every action on an item. Snooze,
-/// Done and 👎 take the item off at once and say so in a toast with Undo
+/// `feed-changed` and on reconnect, and every action on an item. Snooze, a
+/// close action (Done, Complete, Won't do) and 👎 take the item off at once
+/// and say so in a toast with Undo
 /// (`feed.reopen`). Edits typed here are kept per item, saved with
 /// `feed.edit` once typing pauses, and travel with the primary action.
 @MainActor @Observable
@@ -191,14 +192,14 @@ final class FeedStore {
     /// What an action sends: on the primary, what the card shows chosen
     /// untouched first, so what's shown selected is exactly what's sent.
     func sendEdits(_ item: Studio.FeedItem, action: String) -> [String: JSONValue] {
-        var edits = action == item.primary?.id ? item.defaultEdits.mapValues(\.json) : [:]
+        var edits = action == item.cardActions.first?.id ? item.defaultEdits.mapValues(\.json) : [:]
         for (key, value) in allEdits(item) { edits[key] = value }
         return edits
     }
 
     /// Why the primary can't go yet (a decision with no choice), or nil.
     func primaryBlocked(_ item: Studio.FeedItem) -> String? {
-        item.primaryBlocked(sendEdits(item, action: item.primary?.id ?? ""))
+        item.primaryBlocked(sendEdits(item, action: item.cardActions.first?.id ?? ""))
     }
 
     /// The publisher's failure note, unless the user has changed the answer since.
@@ -212,14 +213,14 @@ final class FeedStore {
 
     /// Sends an action (with the edits) to the publisher; the item shows Working… until it resolves.
     /// `extra` adds edits for this action only (a digest entry's Undo).
-    func act(_ item: Studio.FeedItem, action: String, extra: [String: JSONValue] = [:]) async {
+    func act(_ item: Studio.FeedItem, action: String, extra: [String: JSONValue] = [:], input: FeedActionInput? = nil) async {
         guard let id = item.id else { return }
         saves[id]?.cancel()
         failures[id] = nil
         var edits = sendEdits(item, action: action)
         for (key, value) in extra { edits[key] = value }
         do {
-            if let next = try await client.feedAct(id, action: action, edits: edits) { replace(next) }
+            if let next = try await client.feedAct(id, action: action, edits: edits, input: input) { replace(next) }
             if extra.isEmpty { drafts[id] = nil }
         } catch {
             failures[id] = BBClient.describe(error, server: client.baseURL)
@@ -230,8 +231,14 @@ final class FeedStore {
         takeOff(item, message: FeedSnooze.toast(until, now: now)) { client, id in try await client.feedSnooze(id, until: until) }
     }
 
-    func done(_ item: Studio.FeedItem) {
-        takeOff(item, message: Self.doneMessage(item.doneLabel)) { client, id in try await client.feedDone(id) }
+    /// A close action (Done, Complete, Won't do, an event's call link once
+    /// open): off at once, with its outcome and Undo. A server before actions closes it with `feed.done`.
+    func close(_ item: Studio.FeedItem, _ action: FeedCardAction, input: FeedActionInput? = nil) {
+        let message = action.viaDone ? Self.doneMessage(action.label) : FeedCardAction.outcomeWords(action.outcome ?? "done")
+        let edits = sendEdits(item, action: action.id)
+        takeOff(item, message: message) { client, id in
+            action.viaDone ? try await client.feedDone(id) : try await client.feedAct(id, action: action.id, edits: edits, input: input)
+        }
     }
 
     /// "Archived", "Completed", "Declined"; "Done" for Done.

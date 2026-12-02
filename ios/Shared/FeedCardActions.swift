@@ -1,0 +1,178 @@
+import Foundation
+
+// MARK: A feed card's actions (plugins/packages/bb-studio/src/feed/actions.ts)
+
+/// One of a card's actions as the phone runs it: the server's list, or, from
+/// a server before actions, one made from the older primary / secondary /
+/// doneLabel.
+public struct FeedCardAction: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case agent, script, link, close, snooze }
+    public enum Ask: Equatable, Sendable { case reason, recipients }
+
+    public var id: String
+    public var label: String
+    public var kind: Kind
+    public var href: String?
+    /// How the item ends when this action closes it (archived, wont_do…).
+    public var outcome: String?
+    public var confirm: String?
+    public var ask: Ask?
+    /// A server before actions: this closes the item with `feed.done` (its
+    /// Done, or an event's call link), since its `feed.act` can't.
+    public var viaDone = false
+
+    public static let snoozeId = "snooze"
+    public static let wontDoId = "wont_do"
+
+    /// Studio's own (Snooze, Won't do): last in More unless the publisher placed them.
+    public var isStudio: Bool { id == Self.snoozeId || id == Self.wontDoId }
+
+    /// Closes the item at once, without the publisher doing anything (a close action, a link with an outcome).
+    public var closesAtOnce: Bool { kind == .close || (kind == .link && outcome != nil) }
+
+    /// Sent to the publisher (or its script), so it waits while another action is in flight.
+    public var needsPublisher: Bool { kind == .agent || kind == .script }
+}
+
+extension Studio.FeedItem {
+    /// The card's actions in order; the first is the primary. A digest's
+    /// `undo` is its entries' Undo, not a button of its own.
+    public var cardActions: [FeedCardAction] {
+        let all = actions.map { $0.compactMap(FeedCardAction.init) } ?? legacyActions
+        return all.filter { !(kind == .digest && $0.id == "undo") }
+    }
+
+    /// The action the phone's right swipe runs when there is one (Archive, Complete).
+    public var finishAction: FeedCardAction? {
+        guard let finish = actions == nil ? "done" : finish else { return nil }
+        return cardActions.first { $0.id == finish }
+    }
+
+    /// What a right swipe offers: the finish, or the kind's equal answers (an invite's Accept and Decline).
+    public var swipeRight: [FeedCardAction] {
+        let ids = actions == nil ? ["done"] : (swipe ?? [])
+        return ids.compactMap { id in cardActions.first { $0.id == id } }
+    }
+
+    /// Won't do, when the server has it (not before actions).
+    public var wontDoAction: FeedCardAction? { cardActions.first { $0.id == FeedCardAction.wontDoId } }
+
+    /// A server before actions: the primary, the secondaries, then Done.
+    private var legacyActions: [FeedCardAction] {
+        var list: [FeedCardAction] = []
+        if let primary, let id = primary.id, let label = primary.label {
+            let link = primary.href != nil
+            // An event's call link is the action itself: opening it marks the item done.
+            list.append(FeedCardAction(id: id, label: label, kind: link ? .link : .agent, href: primary.href,
+                                       outcome: link && kind == .event ? "done" : nil, confirm: primary.confirm, viaDone: link && kind == .event))
+        }
+        for action in (secondary ?? []).prefix(2) {
+            guard let id = action.id, let label = action.label else { continue }
+            list.append(FeedCardAction(id: id, label: label, kind: action.href != nil ? .link : .agent, href: action.href, confirm: action.confirm))
+        }
+        list.append(FeedCardAction(id: "done", label: doneLabel ?? "Done", kind: .close, outcome: "done", viaDone: true))
+        list.append(FeedCardAction(id: FeedCardAction.snoozeId, label: "Snooze", kind: .snooze))
+        return list
+    }
+}
+
+extension FeedCardAction {
+    init?(_ item: Studio.FeedItemActionsItem) {
+        guard let id = item.id, let label = item.label else { return nil }
+        let kind: Kind
+        switch item.type {
+        case .agent: kind = .agent
+        case .script: kind = .script
+        case .link: kind = .link
+        case .close: kind = .close
+        case .snooze: kind = .snooze
+        // A kind this build doesn't know: left off the card rather than run wrongly.
+        case .unknown, nil: return nil
+        }
+        let ask: Ask?
+        switch item.asks {
+        case .reason: ask = .reason
+        case .recipients: ask = .recipients
+        case .unknown, nil: ask = nil
+        }
+        self.init(id: id, label: label, kind: kind, href: item.href, outcome: item.outcome, confirm: item.confirm, ask: ask)
+    }
+
+    /// A closed item's outcome in words, for the toast ("archived" → "Archived"), as the desktop says it.
+    public static func outcomeWords(_ outcome: String) -> String {
+        switch outcome {
+        case "wont_do": return "Won't do"
+        case "read": return "Marked read"
+        case "tentative": return "Maybe"
+        default:
+            let words = outcome.replacingOccurrences(of: "_", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+    }
+}
+
+/// What an action asked the user for (`feedActionInput`): Won't do's reason, Forward's recipients and note.
+public enum FeedActionInput: Equatable, Sendable {
+    case reason(String)
+    case forward(to: [FeedRecipient], note: String)
+
+    /// The reason as the server keeps it: one line, at most 200 characters; nil when empty.
+    public static func reason(from text: String) -> FeedActionInput? {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? nil : .reason(String(line.prefix(200)))
+    }
+
+    public var json: JSONValue {
+        switch self {
+        case .reason(let text): return ["reason": .string(text)]
+        case .forward(let to, let note):
+            var forward: [String: JSONValue] = ["to": .array(to.map(\.json))]
+            let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { forward["note"] = .string(trimmed) }
+            return ["forward": .object(forward)]
+        }
+    }
+}
+
+/// Someone to forward to: a suggestion (`payload.forwardTo`) or a typed address.
+public struct FeedRecipient: Identifiable, Equatable, Hashable, Sendable {
+    public var name: String?
+    public var address: String
+    public var id: String { address.lowercased() }
+
+    public init(name: String? = nil, address: String) {
+        self.name = name
+        self.address = address
+    }
+
+    public var title: String { name.flatMap { $0.isEmpty ? nil : $0 } ?? address }
+
+    var json: JSONValue {
+        var fields: [String: JSONValue] = ["address": .string(address)]
+        if let name, !name.isEmpty { fields["name"] = .string(name) }
+        return .object(fields)
+    }
+
+    /// A typed address the server takes: one @, a dot after it, no spaces.
+    public static func valid(_ text: String) -> Bool {
+        text.range(of: #"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$"#, options: .regularExpression) != nil
+    }
+
+    /// "Ines Varga and theo@example.com", for the confirm.
+    public static func words(_ list: [FeedRecipient]) -> String {
+        let names = list.map(\.title)
+        guard names.count > 2, let last = names.last else { return names.joined(separator: " and ") }
+        return names.dropLast().joined(separator: ", ") + " and " + last
+    }
+}
+
+extension Studio.FeedItem {
+    /// The publisher's suggestions for Forward (`payload.forwardTo`).
+    public var forwardSuggestions: [FeedRecipient] {
+        guard case .array(let list)? = payload?["forwardTo"] else { return [] }
+        return list.compactMap { entry in
+            guard case .object(let fields) = entry, let address = fields["address"]?.stringValue else { return nil }
+            return FeedRecipient(name: fields["name"]?.stringValue, address: address)
+        }
+    }
+}

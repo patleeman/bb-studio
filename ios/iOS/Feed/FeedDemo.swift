@@ -142,7 +142,7 @@ enum FeedDemo {
         /// so the UI tests see whether the phone sent what it shows chosen.
         private func refusal(_ id: String, _ input: JSONValue) -> String? {
             guard let item = items[id], let decoded = Studio.FeedItem.decode(Studio.FeedItem.self, from: .from(item)),
-                  input["actionId"]?.stringValue == decoded.primary?.id else { return nil }
+                  input["actionId"]?.stringValue == decoded.cardActions.first?.id else { return nil }
             var edits = (decoded.edits ?? [:]).mapValues(\.json)
             if case .object(let sent)? = input["edits"] { for (key, value) in sent { edits[key] = value } }
             return decoded.primaryBlocked(edits)
