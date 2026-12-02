@@ -91,7 +91,7 @@ describe("mail push source", () => {
     assert.ok(cache.addresses.includes("friend@example.test"));
 
     mock.addEmail({ id: "E1", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Dinner?", preview: "Are you free Friday" });
-    mock.addEmail({ id: "E2", from: [{ name: "Shop", email: "news@shop.example.test" }], subject: "Sale", "header:List-Unsubscribe:asText": "<mailto:u@shop>" });
+    mock.addEmail({ id: "E2", from: [{ name: "Shop", email: "news@shop.example.test" }], subject: "Sale", "header:List-Unsubscribe": " <mailto:u@shop>" });
     mock.addEmail({ id: "E3", threadId: "T-mine", from: [{ name: "Robin", email: "robin@example.test" }], subject: "Re: plan", inReplyTo: ["S2@example.test"] });
     mock.addEmail({ id: "E4", from: [{ name: "Stranger", email: "someone@example.test" }], subject: "Quick question" });
     mock.addEmail({ id: "E5", mailboxIds: { "mb-drafts": true }, keywords: { $draft: true } });
@@ -102,6 +102,7 @@ describe("mail push source", () => {
     const e1 = events[0];
     assert.equal(e1.summary, "Friend: Dinner? — Are you free Friday");
     assert.equal(e1.link, "https://app.fastmail.com/mail/Inbox/TE1.E1");
+    assert.equal(events[1].data.listUnsubscribe, true);
     assert.equal(events[2].data.repliesToMyThread, true);
     assert.ok(src.lines.findLastIndex((l) => "cursor" in l) > src.lines.findIndex((l) => l.id === "mail:E4"));
 

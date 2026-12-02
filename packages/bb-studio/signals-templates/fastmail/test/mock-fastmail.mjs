@@ -17,7 +17,37 @@ export async function createEvil() {
   return { base: `http://127.0.0.1:${server.address().port}`, hits, close: () => new Promise((done) => { server.closeAllConnections?.(); server.close(done); }) };
 }
 
-export async function createMock({ token = "test-token", user = "user@example.test", password = "test-app-password" } = {}) {
+// Strict like Fastmail: Email/get accepts only RFC 8621 Email properties, and header:<Name>:<form>
+// only in the forms §4.1.2 allows for that header (Fastmail answers invalidArguments otherwise,
+// e.g. for header:List-Unsubscribe:asText). /get calls over maxObjectsInGet are requestTooLarge.
+const EMAIL_PROPS = new Set([
+  "id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo",
+  "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt", "hasAttachment",
+  "preview", "bodyStructure", "bodyValues", "textBody", "htmlBody", "attachments", "headers",
+]);
+const ADDRESS_HEADERS = ["from", "sender", "reply-to", "to", "cc", "bcc", "resent-from", "resent-sender", "resent-reply-to", "resent-to", "resent-cc", "resent-bcc"];
+const FORMS_FOR = new Map([
+  ...["subject", "comments", "keywords", "list-id"].map((h) => [h, ["raw", "text"]]),
+  ...ADDRESS_HEADERS.map((h) => [h, ["raw", "addresses", "groupedaddresses"]]),
+  ...["message-id", "in-reply-to", "references", "resent-message-id"].map((h) => [h, ["raw", "messageids"]]),
+  ...["date", "resent-date"].map((h) => [h, ["raw", "date"]]),
+  ...["list-help", "list-unsubscribe", "list-subscribe", "list-post", "list-owner", "list-archive"].map((h) => [h, ["raw", "urls"]]),
+]);
+const FORMS = ["raw", "text", "addresses", "groupedaddresses", "messageids", "date", "urls"];
+
+/** True when `prop` is an Email property Fastmail accepts in Email/get. */
+export function validEmailProperty(prop) {
+  if (EMAIL_PROPS.has(prop)) return true;
+  const m = /^header:([!-9;-~]+?)(?::as([A-Za-z]+))?(:all)?$/.exec(prop);
+  if (!m) return false;
+  const form = (m[2] ?? "raw").toLowerCase();
+  if (m[2] && form === "raw") return false; // Raw is the default, written without a suffix
+  if (!FORMS.includes(form)) return false;
+  const allowed = FORMS_FOR.get(m[1].toLowerCase());
+  return !allowed || allowed.includes(form);
+}
+
+export async function createMock({ token = "test-token", user = "user@example.test", password = "test-app-password", maxObjectsInGet = 4096 } = {}) {
   const accountId = "A1";
   const mailboxes = [
     { id: "mb-inbox", role: "inbox", name: "Inbox" },
@@ -34,7 +64,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
     ["work", { name: "Work", token: 1, objects: new Map(), log: [] }],
   ]);
   const puts = [];
-  const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0 };
+  const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0, emailGets: [] };
   let failAuth = false;
   // Test hooks: a hostile session, hostile hrefs in sync replies, PUTs answered 412.
   const hooks = { session: {}, syncHrefs: [], conflictPuts: 0 };
@@ -58,8 +88,15 @@ export async function createMock({ token = "test-token", user = "user@example.te
       case "Mailbox/get":
         return { accountId, state: "m1", list: mailboxes, notFound: [] };
       case "Email/get": {
-        const list = (args.ids ?? []).map((id) => emails.get(id)).filter(Boolean);
-        return { accountId, state: String(emailState), list, notFound: (args.ids ?? []).filter((id) => !emails.has(id)) };
+        if (!Array.isArray(args.ids)) return ["error", { type: "requestTooLarge" }];
+        if (args.ids.length > maxObjectsInGet) return ["error", { type: "requestTooLarge" }];
+        const props = args.properties ?? ["id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt", "hasAttachment", "preview"];
+        const bad = props.findIndex((p) => typeof p !== "string" || !validEmailProperty(p));
+        if (bad >= 0) return ["error", { type: "invalidArguments", arguments: [`properties[${bad}:${props[bad]}]`] }];
+        stats.emailGets.push({ ids: args.ids.length, properties: [...props] });
+        const pick = (e) => Object.fromEntries([["id", e.id], ...props.map((p) => [p, e[p] ?? null])]);
+        const list = args.ids.filter((id) => emails.has(id)).map((id) => pick(emails.get(id)));
+        return { accountId, state: String(emailState), list, notFound: args.ids.filter((id) => !emails.has(id)) };
       }
       case "Email/changes": {
         const since = Number(args.sinceState);
@@ -74,6 +111,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
         return { accountId, queryState: "q", ids: ids.slice(0, args.limit ?? 256), position: 0 };
       }
       case "Thread/get": {
+        if (!Array.isArray(args.ids) || args.ids.length > maxObjectsInGet) return ["error", { type: "requestTooLarge" }];
         const list = (args.ids ?? []).map((tid) => ({ id: tid, emailIds: [...emails.values()].filter((e) => e.threadId === tid).map((e) => e.id) }));
         return { accountId, state: "t", list, notFound: [] };
       }
@@ -205,7 +243,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
           uploadUrl: `${base}/jmap/upload/{accountId}/`,
           primaryAccounts: { "urn:ietf:params:jmap:core": accountId, "urn:ietf:params:jmap:mail": accountId },
           accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: true, accountCapabilities: {} } },
-          capabilities: { "urn:ietf:params:jmap:core": {}, "urn:ietf:params:jmap:mail": {} },
+          capabilities: { "urn:ietf:params:jmap:core": { maxObjectsInGet, maxCallsInRequest: 50 }, "urn:ietf:params:jmap:mail": {} },
           state: "s1",
           ...hooks.session,
         }), "application/json");
@@ -256,7 +294,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
         id, threadId: `T${id}`, mailboxIds: { "mb-inbox": true }, keywords: {}, from: [{ name: "Sam Example", email: "sam@example.test" }],
         sender: null, to: [{ name: "User", email: user }], cc: [], replyTo: null, subject: "Hello", preview: "Hi there",
         receivedAt: new Date().toISOString(), messageId: [`${id}@example.test`], inReplyTo: null, references: null, hasAttachment: false,
-        "header:List-Id:asText": null, "header:List-Unsubscribe:asText": null, "header:Auto-Submitted:asText": null,
+        "header:List-Id:asText": null, "header:List-Unsubscribe": null, "header:Auto-Submitted:asText": null,
         "header:Precedence:asText": null, "header:X-Auto-Response-Suppress:asText": null, bcc: [],
         ...partial,
       };
