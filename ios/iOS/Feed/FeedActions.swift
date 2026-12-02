@@ -238,8 +238,8 @@ struct FeedForwardSheet: View {
     @State private var chosen: [FeedRecipient] = []
     @State private var typed = ""
     @State private var note = ""
-    /// The lookup's people, and the text they were found for.
-    @State private var found: (query: String, people: [FeedRecipient]) = ("", [])
+    /// The lookup's last people: listed until new ones come (a busy answer keeps them).
+    @State private var found: [FeedRecipient] = []
     /// Set once the publisher says it has no lookup: its note, or "" (then it isn't asked again).
     @State private var lookupOff: String?
     /// Why the typed text isn't an address, shown under it after Return or Next.
@@ -298,16 +298,19 @@ struct FeedForwardSheet: View {
     private var confirmTitle: String { "\(action.label) to \(FeedRecipient.words(confirming ?? []))?" }
 
     private var listed: (suggested: [FeedRecipient], contacts: [FeedRecipient]) {
-        FeedRecipientLookup.listed(suggestions: suggestions, found: found.query == trimmed ? found.people : [], chosen: chosen, typed: trimmed)
+        FeedRecipientLookup.listed(suggestions: suggestions, found: trimmed.count >= FeedRecipientLookup.minQuery ? found : [], chosen: chosen, typed: trimmed)
     }
 
     /// Looks up what's typed after a pause; typing again cancels it (the task restarts with the text).
     private func look(_ query: String) async {
         guard let lookup, lookupOff == nil, query.count >= FeedRecipientLookup.minQuery else { return }
         try? await Task.sleep(for: FeedRecipientLookup.pause)
-        guard !Task.isCancelled, let answer = await lookup(query), !Task.isCancelled else { return }
-        if !answer.available { lookupOff = answer.note ?? ""; return }
-        found = (query, answer.people)
+        guard !Task.isCancelled else { return }
+        switch await FeedRecipientLookup.ask(query, lookup) {
+        case .found(let people): found = people
+        case .off(let note): lookupOff = note ?? ""
+        case .keep: break
+        }
     }
 
     /// Whether the typed text can go: empty, or one address the server takes; otherwise says why under it.

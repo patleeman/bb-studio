@@ -416,11 +416,13 @@ export const feedClientContract = defineRpcContract({
    * Fastmail one searches the user's contacts). Names and addresses only, at
    * most 20; the client lists them after the card's own suggestions
    * (payload.forwardTo). `available` false: this card's publisher has no
-   * lookup (the client stops asking for this card). Sends nothing.
+   * lookup (the client stops asking for this card). `busy`: a newer query
+   * took this one's place; the client keeps its last people and asks once
+   * more. Sends nothing.
    */
   "feed.recipients.search": {
     input: z.object({ id, actionId: text(60), query: z.string().max(FEED_RECIPIENTS_QUERY_MAX) }),
-    output: z.object({ people: z.array(feedRecipient).max(FEED_RECIPIENTS_MAX), available: z.boolean(), note: z.string().nullable() }),
+    output: z.object({ people: z.array(feedRecipient).max(FEED_RECIPIENTS_MAX), available: z.boolean(), note: z.string().nullable(), busy: z.boolean().optional() }),
   },
   /** Saves edits without acting (a draft typed on one device shows on the other; a custom card's edits). */
   "feed.edit": { input: z.object({ id, edits: z.record(z.string(), z.unknown()) }), output: itemOutput },
@@ -517,8 +519,8 @@ export type FeedScriptRunner = (call: FeedScriptCall) => Promise<FeedScriptResul
 
 /** What Studio gives a recipients lookup (feed.recipients.search): the card, its action that asks, and the query. */
 export interface FeedLookupCall { item: FeedItem; actionId: string; script: string; query: string }
-/** The lookup's answer, unchecked: the feed keeps only full addresses, once each, at most 20. */
-export interface FeedLookupResult { people: unknown[]; available: boolean; note: string | null }
+/** The lookup's answer, unchecked: the feed keeps only full addresses, once each, at most 20. `busy`: a newer lookup took its place. */
+export interface FeedLookupResult { people: unknown[]; available: boolean; note: string | null; busy?: boolean }
 /** Looks up recipients; never throws (a failure is `{ people: [], note }`). */
 export type FeedLookupRunner = (call: FeedLookupCall) => Promise<FeedLookupResult>;
 

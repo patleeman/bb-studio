@@ -14,7 +14,7 @@ export type { FeedLookupCall, FeedLookupResult, FeedScriptCall, FeedScriptResult
 
 /** A recipients lookup's limit: it runs as the user types. */
 export const LOOKUP_TIMEOUT_MS = 10_000;
-/** Lookups running at once on one card; a faster typist's extra ones are refused (the client asks again). */
+/** Lookups running at once on one card; a newer one stops the oldest, which answers busy. */
 export const LOOKUPS_PER_CARD = 2;
 
 /** The feed publisher id Signals uses: Studio's own, not an installed plugin's. */

@@ -213,14 +213,19 @@ export const LOOKUP_MIN = 2;
 /** The most people the list under the field shows: the publisher's suggestions first, then the lookup's. */
 const SHOWN = 8;
 
+/** After a busy answer (a newer lookup took its place on the server), the one more try's wait. */
+export const LOOKUP_RETRY_MS = 300;
+
 /**
  * The publisher's lookup for what's typed (feed.recipients.search: Fastmail
- * contacts), after a pause; an answer for older text is dropped. Once the
- * publisher says it has none, it isn't asked again for this panel.
+ * contacts), after a pause; an answer for older text is dropped. The last
+ * people found stay listed until new ones come, so a busy answer (a newer
+ * lookup took its place) keeps them and asks once more. Once the publisher
+ * says it has no lookup, it isn't asked again for this panel.
  */
 function useRecipientLookup(item: FeedItem, action: FeedItemAction, typed: string) {
   const call = useCall();
-  const [found, setFound] = useState<{ query: string; people: FeedRecipient[] }>({ query: "", people: [] });
+  const [people, setPeople] = useState<FeedRecipient[]>([]);
   const [off, setOff] = useState<string | null>(null);
   const asked = useRef(0);
   const query = typed.trim();
@@ -228,16 +233,19 @@ function useRecipientLookup(item: FeedItem, action: FeedItemAction, typed: strin
   useEffect(() => {
     if (!usable) return;
     const mine = ++asked.current;
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = (retry: boolean) => {
       void call("feed.recipients.search", { id: item.id, actionId: action.id, query }).then((answer) => {
         if (mine !== asked.current) return;
         if (!answer.available) { setOff(answer.note ?? ""); return; }
-        setFound({ query, people: answer.people });
+        if (answer.busy) { if (retry) timer = setTimeout(() => ask(false), LOOKUP_RETRY_MS); return; }
+        setPeople(answer.people);
       }, () => { /* the typed address still works */ });
-    }, LOOKUP_DEBOUNCE_MS);
+    };
+    timer = setTimeout(() => ask(true), LOOKUP_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [call, item.id, action.id, query, usable]);
-  return { people: usable && found.query === query ? found.people : [], note: off || null };
+  return { people: usable ? people : [], note: off || null };
 }
 
 /** Forward's recipients: the publisher's suggestions (payload.forwardTo), then its lookup's (contacts) as you type, or typed addresses; and an optional note. */

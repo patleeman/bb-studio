@@ -261,6 +261,49 @@ describe("renderers", () => {
     }
   });
 
+  it("Forward keeps the last contacts when the server says busy, and asks once more", async () => {
+    vi.useFakeTimers();
+    try {
+      const forward = { id: "forward", label: "Forward", type: "script" as const, script: "mail", outcome: "forwarded", key: "f", asks: "recipients" as const };
+      const item = withActions("email");
+      const queries: string[] = [];
+      let busy = 0;
+      state.call.mockImplementation(async (method: string, input: unknown) => {
+        if (method !== "feed.recipients.search") return { probation: false };
+        const { query } = input as { query: string };
+        queries.push(query);
+        if (busy-- > 0) return { people: [], available: true, note: null, busy: true };
+        return { people: [{ name: `For ${query}`, address: `${query}@example.com` }], available: true, note: null };
+      });
+      card({ ...item, actions: item.actions.map((action) => (action.id === "forward" ? forward : action)) });
+      click($("[data-testid=feed-action-forward]"));
+      const field = $<HTMLInputElement>("[aria-label='Recipient address']")!;
+      const contacts = () => [...container.querySelectorAll("[data-testid=feed-recipient-contact]")].map((each) => each.textContent);
+      type(field, "th");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      // Busy twice for "theo": the last people stay listed, it asks once more after 300 ms, then stops.
+      busy = 2;
+      type(field, "theo");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(queries).toEqual(["th", "theo", "theo"]);
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      // Busy once: the retry's answer replaces them.
+      busy = 1;
+      type(field, "theod");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(queries.slice(3)).toEqual(["theod", "theod"]);
+      expect(contacts()).toEqual(["For theodtheod@example.com"]);
+    } finally {
+      vi.useRealTimers();
+      state.call.mockImplementation(async () => ({ probation: false }));
+    }
+  });
+
   it("Forward stops adding at 20 people", () => {
     const people = Array.from({ length: 21 }, (_, i) => ({ address: `p${i}@example.com` }));
     card(withActions("email", { payload: { ...EXAMPLES.email.payload, forwardTo: people } }));

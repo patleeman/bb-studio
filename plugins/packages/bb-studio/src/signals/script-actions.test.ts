@@ -142,21 +142,36 @@ process.stdout.write(JSON.stringify({ ok: true, available: true, people: [{ name
     expect(Date.now() - started).toBeLessThan(4_000);
   });
 
-  it("isn't held by the card's running action, and runs at most two at once per card", async () => {
+  it("isn't held by the card's running action", async () => {
     const { look, call } = await lookup();
     const acting = call({ edits: { test: { sleep: 1_500 } } });
     expect((await look("ines")).people).toHaveLength(2);
-    // Two slow ones still running (the service's dispose stops them): a third waits for the next letter.
-    void look("slow"); void look("slow");
-    expect(await look("ines")).toEqual({ people: [], available: true, note: "Still looking up the last few letters." });
     expect((await acting).ok).toBe(true);
   });
 
-  it("only Signals' own cards, and the same script rules as actions", async () => {
-    const { look, item } = await lookup();
-    expect(await look("ines", { item: { ...item, publisher: { type: "plugin", id: "someone-else", title: "X" } } })).toEqual({ people: [], available: true, note: "Only a Signals source's cards run its scripts." });
-    expect((await look("ines", { script: "../rules" })).people).toEqual([]);
-    expect(await look("ines", { item: { ...item, key: "signals:mail:mail:M2" } })).toMatchObject({ people: [], note: "Signals no longer has the source of this card." });
+  it("the newest query wins while two are running: the oldest is stopped and answers busy", async () => {
+    const { look } = await lookup();
+    const started = Date.now();
+    const first = look("slow");
+    const second = look("slow");
+    // A third query stops the first one's process; the newest always runs.
+    expect(await look("ines")).toEqual({ people: [{ name: "Ines Varga", address: "ines@example.test" }, "junk"], available: true, note: null });
+    expect(await first).toEqual({ people: [], available: true, note: null, busy: true });
+    expect(Date.now() - started).toBeLessThan(4_000);
+    // Two running again (the second and a third slow one): the next query stops the second.
+    void look("slow");
+    expect((await look("ines")).people).toHaveLength(2);
+    expect(await second).toEqual({ people: [], available: true, note: null, busy: true });
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
+  it("a card with no source, or a source that is off, has no lookup (the clients stop asking)", async () => {
+    const { look, item, signals } = await lookup();
+    expect(await look("ines", { item: { ...item, publisher: { type: "plugin", id: "someone-else", title: "X" } } })).toEqual({ people: [], available: false, note: "Only a Signals source's cards run its scripts." });
+    expect(await look("ines", { script: "../rules" })).toMatchObject({ people: [], available: false });
+    expect(await look("ines", { item: { ...item, key: "signals:mail:mail:M2" } })).toEqual({ people: [], available: false, note: "Signals no longer has the source of this card." });
+    await signals.setEnabled("mail", false);
+    expect(await look("ines")).toEqual({ people: [], available: false, note: "mail is turned off in Signals." });
   });
 });
 

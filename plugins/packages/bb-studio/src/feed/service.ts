@@ -282,7 +282,7 @@ export class FeedService {
    * lookup. What comes back is checked as Forward's input is: a full address,
    * once each, a name of at most 200, at most 20 people.
    */
-  async searchRecipients(id: string, actionId: string, query: string): Promise<{ people: FeedRecipient[]; available: boolean; note: string | null }> {
+  async searchRecipients(id: string, actionId: string, query: string): Promise<{ people: FeedRecipient[]; available: boolean; note: string | null; busy?: boolean }> {
     const item = this.open(id);
     if (item.state !== "new" && item.state !== "snoozed") throw new FeedError(`This item is ${item.state}.`, "closed");
     const action = item.actions.find((candidate) => candidate.id === actionId);
@@ -310,7 +310,7 @@ export class FeedService {
       if (people.length === FEED_RECIPIENTS_MAX) break;
     }
     const note = typeof result.note === "string" && result.note.trim() ? result.note.replace(/\s+/g, " ").trim().slice(0, 300) : null;
-    return { people, available: result.available !== false, note };
+    return { people, available: result.available !== false, note, ...(result.busy === true ? { busy: true } : {}) };
   }
 
   // Publishers --------------------------------------------------------------

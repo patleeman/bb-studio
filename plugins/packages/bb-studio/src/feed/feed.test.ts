@@ -1338,6 +1338,9 @@ describe("actions", () => {
     // Nothing typed: the publisher isn't asked.
     expect(await env.feed.searchRecipients(item.id, "forward", "   ")).toEqual({ people: [], available: true, note: null });
     expect(asked).toHaveLength(1);
+    // A lookup a newer one took the place of says busy; the client keeps its last people.
+    answer = { people: [], available: true, note: null, busy: true } as typeof answer;
+    expect(await env.feed.searchRecipients(item.id, "forward", "ines")).toEqual({ people: [], available: true, note: null, busy: true });
     answer = { people: [], available: false, note: "No contacts for this token." };
     expect(await env.feed.searchRecipients(item.id, "forward", "ines")).toEqual({ people: [], available: false, note: "No contacts for this token." });
     // Only an action that asks for recipients, on an open item.

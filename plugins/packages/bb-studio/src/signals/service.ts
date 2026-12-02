@@ -165,8 +165,8 @@ export class SignalsService {
   private readonly inFlight = new Map<string, { cleared: boolean }>();
   /** Cards with a script action running now: one at a time per card. */
   private readonly acting = new Set<string>();
-  /** Recipients lookups running, by item id. */
-  private readonly looking = new Map<string, number>();
+  /** Recipients lookups running, by item id, oldest first; each can be told to give way. */
+  private readonly looking = new Map<string, { supersede(): void }[]>();
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
@@ -667,31 +667,40 @@ export class SignalsService {
    * (Forward's contacts, as the user types): the same actions/<script>, run
    * with "lookup" and {lookup: {kind: "recipients", query}} on stdin, which
    * only reads. Not one-at-a-time with the card's action (a lookup never
-   * changes anything), but at most LOOKUPS_PER_CARD at once per card;
-   * LOOKUP_TIMEOUT_MS. The query isn't logged. Never throws.
+   * changes anything). At most LOOKUPS_PER_CARD run per card: a newer query
+   * stops the oldest (its process group), which answers `busy`, so the
+   * newest always runs. LOOKUP_TIMEOUT_MS. The query isn't logged. A card
+   * with no source, or a source that is off, answers `available: false`.
+   * Never throws.
    */
   async runLookup(call: FeedLookupCall): Promise<FeedLookupResult> {
-    const none = (note: string | null, available = true): FeedLookupResult => ({ people: [], available, note });
     const { item } = call;
     const found = this.cardScript(item, call.script);
-    if ("refused" in found) return none(found.refused);
+    if ("refused" in found) return { people: [], available: false, note: found.refused };
     const { entry, path } = found;
-    const running = this.looking.get(item.id) ?? 0;
-    if (running >= LOOKUPS_PER_CARD) return none("Still looking up the last few letters.");
-    this.looking.set(item.id, running + 1);
+    const running = this.looking.get(item.id) ?? [];
+    this.looking.set(item.id, running);
+    // The oldest gives way: the user has typed past it.
+    while (running.length >= LOOKUPS_PER_CARD) running.shift()!.supersede();
+    let superseded = false;
+    let handle: ScriptHandle | null = null;
+    const slot = { supersede: () => { superseded = true; void handle?.kill(); } };
+    running.push(slot);
     const log = this.supervisors.get(entry.id)?.log;
     try {
       const run = await runToEnd({
         path, args: ["lookup"], cwd: entry.dir, env: this.env(entry), timeoutMs: Math.min(this.actionMs, LOOKUP_TIMEOUT_MS), maxStdout: ACTION_MAX_STDOUT,
         input: JSON.stringify({ source: entry.id, action: "lookup", actionId: call.actionId, lookup: { kind: "recipients", query: call.query }, item: { key: item.key, kind: item.kind } }),
-        onStderr: (text) => log?.write(text), register: (handle) => this.track(handle),
+        onStderr: (text) => log?.write(text),
+        register: (started) => { handle = started; const untrack = this.track(started); if (superseded) void started.kill(); return untrack; },
       });
-      return readLookup(run, lastLine);
+      return superseded ? { people: [], available: true, note: null, busy: true } : readLookup(run, lastLine);
     } catch (error) {
-      return none(`The lookup couldn't run: ${(error as Error)?.message ?? error}`.slice(0, 300));
+      return { people: [], available: true, note: `The lookup couldn't run: ${(error as Error)?.message ?? error}`.slice(0, 300) };
     } finally {
-      const left = (this.looking.get(item.id) ?? 1) - 1;
-      if (left > 0) this.looking.set(item.id, left); else this.looking.delete(item.id);
+      const at = running.indexOf(slot);
+      if (at >= 0) running.splice(at, 1);
+      if (!running.length && this.looking.get(item.id) === running) this.looking.delete(item.id);
     }
   }
 

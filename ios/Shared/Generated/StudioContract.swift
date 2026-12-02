@@ -5467,11 +5467,13 @@ public enum Studio {
     public var people: [FeedRecipientsSearchOutputPeopleItem]?
     public var available: Bool?
     public var note: String?
+    public var busy: Bool?
 
-    public init(people: [FeedRecipientsSearchOutputPeopleItem]? = nil, available: Bool? = nil, note: String? = nil) {
+    public init(people: [FeedRecipientsSearchOutputPeopleItem]? = nil, available: Bool? = nil, note: String? = nil, busy: Bool? = nil) {
       self.people = people
       self.available = available
       self.note = note
+      self.busy = busy
     }
   }
 

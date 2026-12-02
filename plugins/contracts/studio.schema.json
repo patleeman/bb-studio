@@ -50434,6 +50434,9 @@
               "string",
               "null"
             ]
+          },
+          "busy": {
+            "type": "boolean"
           }
         },
         "required": [

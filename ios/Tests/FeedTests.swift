@@ -281,6 +281,38 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertFalse(FeedRecipientLookup(.init()).available)
     }
 
+    @MainActor
+    func testABusyLookupKeepsTheLastPeopleAndAsksOnceMore() async {
+        let ines = FeedRecipient(name: "Ines Varga", address: "ines@example.com")
+        var answers: [FeedRecipientLookup?] = []
+        var asked: [String] = []
+        let lookup: @MainActor (String) async -> FeedRecipientLookup? = { query in
+            asked.append(query)
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
+        // Busy, then found: the retry's people.
+        answers = [FeedRecipientLookup(busy: true), FeedRecipientLookup(people: [ines])]
+        var outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .found([ines]))
+        XCTAssertEqual(asked, ["ines", "ines"])
+        // Busy twice: keep the last people, and no third try.
+        asked = []
+        answers = [FeedRecipientLookup(busy: true), FeedRecipientLookup(busy: true), FeedRecipientLookup(people: [ines])]
+        outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .keep)
+        XCTAssertEqual(asked.count, 2)
+        // A failed call keeps them too; a publisher with none stops the asking.
+        answers = []
+        outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .keep)
+        answers = [FeedRecipientLookup(available: false, note: "No contacts for this token.")]
+        outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .off("No contacts for this token."))
+        // The server's busy flag reads through.
+        XCTAssertTrue(FeedRecipientLookup(.init(people: [], available: true, busy: true)).busy)
+        XCTAssertFalse(FeedRecipientLookup(.init(people: [], available: true)).busy)
+    }
+
     func testForwardListsTheCardsSuggestionsThenContactsNotAlreadyThere() {
         let theo = FeedRecipient(name: "Theo Lind", address: "theo@example.com")
         let sam = FeedRecipient(name: "Sam Ortiz", address: "sam@example.com")

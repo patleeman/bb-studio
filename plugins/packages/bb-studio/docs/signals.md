@@ -258,9 +258,13 @@ card, at once and with no agent turn; the feed shows Working… meanwhile.
   `{"source", "action": "lookup", "actionId", "lookup": {"kind": "recipients", "query"}, "item": {"key", "kind"}}`
   on stdin. It answers `{"ok": true, "available": true, "people": [{"name"?, "address"}], "note": null}`
   and must only read. `available: false` tells the clients this card has no
-  lookup. A lookup isn't held by the card's running action; at most two run
-  at once per card, 10 s each. The feed keeps only full addresses, once each,
-  at most 20. The Fastmail mail source uses it for contacts.
+  lookup (Signals says so itself for a card with no source or a source that
+  is off). A lookup isn't held by the card's running action. At most two run
+  per card: a newer query stops the oldest one's process group, and that one
+  answers `busy: true`, so the newest query always runs; a client keeps its
+  last people on busy and asks once more after 300 ms. 10 s each. The feed
+  keeps only full addresses, once each, at most 20. The Fastmail mail source
+  uses it for contacts.
 
 **Draft reply.** An agent action with the id `draft` on such a card wakes
 the source's owner with the card's event as data. The owner writes the

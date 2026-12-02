@@ -285,9 +285,11 @@ echo '{"action":"lookup","lookup":{"kind":"recipients","query":"ines"}}' | actio
 - **Nothing kept:** no cache, and the source log says only how many were
   found, never the query or who.
 - **Limits:** 6 s a request and 8 s in all inside the script; Signals stops a
-  lookup at 10 s, runs at most two at once per card, and never holds one
-  behind the card's running action (a lookup only reads). The feed keeps only
-  valid addresses, once each, at most 20.
+  lookup at 10 s and never holds one behind the card's running action (a
+  lookup only reads). At most two run per card: a newer query stops the
+  oldest, which answers `busy`, and the clients keep their last people and
+  ask once more after 300 ms. The people found stay listed while the next
+  lookup runs. The feed keeps only valid addresses, once each, at most 20.
 
 ## Events
 
