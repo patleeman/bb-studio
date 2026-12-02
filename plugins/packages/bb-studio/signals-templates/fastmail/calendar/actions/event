@@ -1,20 +1,20 @@
 #!/usr/bin/env node
-// The action script for "starts in 10 minutes" cards. Got it (seen) resolves the card; Snooze
-// asks the next poll runs to show it again in 5 minutes (state/snoozes.json). Join is a link the
-// app opens itself, so it never reaches this script.
-import { readStdinJson, stateFile } from "../lib/util.mjs";
+// The action script for "starts in 10 minutes" cards. Join opens the call link on this Mac (the
+// default browser or the meeting app). The link comes from calendar data, so only https URLs are
+// opened, passed as one argument, never through a shell. Snooze is the feed's own.
+import { spawn } from "node:child_process";
+import { loadSettings, readStdinJson } from "../lib/util.mjs";
 
+const reply = (ok, note) => {
+  process.stdout.write(JSON.stringify({ ok, note }));
+  process.exit(ok ? 0 : 1);
+};
 const { action, event } = await readStdinJson();
-if (action === "snooze") {
-  const snoozes = stateFile("snoozes.json");
-  const until = Date.now() + 5 * 60_000;
-  if (event?.data?.end && event.data.end <= until) {
-    process.stdout.write(JSON.stringify({ ok: true, note: "It ends before then; not snoozed" }));
-    process.exit(0);
-  }
-  const base = { ...event, id: String(event.id).replace(/:snooze:\d+$/, "") };
-  snoozes.write([...snoozes.read([]).filter((s) => s.event.id !== base.id), { until, event: base }]);
-  process.stdout.write(JSON.stringify({ ok: true, note: "Snoozed for 5 minutes" }));
-} else {
-  process.stdout.write(JSON.stringify({ ok: true, note: action === "seen" ? "Seen" : `Done: ${action}` }));
-}
+if (action !== "join") reply(false, `Unknown action ${action}`);
+const url = event?.data?.conference;
+if (typeof url !== "string" || !/^https:\/\/[^\s]+$/i.test(url)) reply(false, "This event has no call link");
+const settings = loadSettings({ openCommand: process.platform === "darwin" ? ["open"] : ["xdg-open"] });
+const [command, ...args] = settings.openCommand;
+const child = spawn(command, [...args, url], { stdio: "ignore", detached: true });
+child.on("error", (err) => reply(false, `Couldn't open the link: ${err.message}`));
+child.on("exit", (code) => (code === 0 ? reply(true, "Opened the call on the Mac") : reply(false, `Couldn't open the link (exit ${code})`)));

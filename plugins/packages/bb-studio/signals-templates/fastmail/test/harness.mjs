@@ -4,6 +4,19 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
+const children = new Set();
+const track = (child) => {
+  children.add(child);
+  child.on("exit", () => children.delete(child));
+  return child;
+};
+
+/** Kills every script still running (for a test's after hook). */
+export function killAll() {
+  for (const child of children) child.kill("SIGKILL");
+  children.clear();
+}
+
 function env(dir, id, mode, cursor, extra = {}) {
   return {
     PATH: process.env.PATH, HOME: extra.HOME ?? process.env.HOME, USER: process.env.USER ?? "", LANG: "C.UTF-8", TZ: "UTC",
@@ -14,7 +27,7 @@ function env(dir, id, mode, cursor, extra = {}) {
 /** spawnSync's shape, without blocking the event loop (the fake server runs in the same process). */
 export function run(file, args, { cwd, env: e, input = "", timeout = 30_000 } = {}) {
   return new Promise((done) => {
-    const child = spawn(file, args, { cwd, env: e ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = track(spawn(file, args, { cwd, env: e ?? process.env, stdio: ["pipe", "pipe", "pipe"] }));
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => (stdout += c));
@@ -40,7 +53,7 @@ export async function runPoll(dir, { id = "fastmail-calendar", cursor = "", home
 
 /** Starts a push source: {lines, next(predicate, ms), stop(), exited}. */
 export function startPush(dir, { id = "fastmail-mail", cursor = "", home } = {}) {
-  const child = spawn("./source", [], { cwd: dir, env: env(dir, id, "push", cursor, { HOME: home }), stdio: ["pipe", "pipe", "pipe"] });
+  const child = track(spawn("./source", [], { cwd: dir, env: env(dir, id, "push", cursor, { HOME: home }), stdio: ["pipe", "pipe", "pipe"] }));
   const lines = [];
   const waiters = [];
   let stderr = "";

@@ -74,7 +74,11 @@ const eventPayload = (data, title) => ({
 
 const titleOf = (event) => String(event.summary).replace(/^(New|Changed|Cancelled|Invite): /, "").split(" — ")[0].slice(0, 300) || "Event";
 
-/** The "starts in N minutes" card: Join (a link) when there's a call, Snooze, and Got it. */
+/**
+ * The "starts in N minutes" card, for events with a call link. Join (the primary) opens the call on
+ * the Mac through actions/event; Open link opens it on whatever device shows the card. The feed
+ * draws Snooze itself.
+ */
 export function soonCard(event) {
   const d = event.data;
   const title = `${titleOf(event).replace(/ starts in \d+ minutes?$/, "")}`;
@@ -83,11 +87,8 @@ export function soonCard(event) {
     title: `${title} in ${d.minutes} min`.slice(0, 300),
     summary: event.summary,
     payload: eventPayload(d, title),
-    primary: { id: "seen", label: "Got it" },
-    secondary: [
-      ...(d.conference ? [{ id: "join", label: "Join", href: d.conference }] : []),
-      { id: "snooze", label: "Snooze 5 min" },
-    ],
+    primary: { id: "join", label: "Join" },
+    secondary: [{ id: "open-link", label: "Open link", href: d.conference }],
     expiresAt: Math.max(d.end, d.start + 60_000),
     action: "event",
   };
@@ -111,7 +112,8 @@ export function inviteCard(event) {
 
 /**
  * One calendar event's result. ctx: {settings, now}.
- * - cal.soon: the template card (urgent, so quiet hours don't hold it).
+ * - cal.soon: the template card (urgent, so quiet hours don't hold it) when there's a call link;
+ *   without one there's nothing to join, and Home was already woken for it.
  * - cal.invite: wake Comms (or an invite card when settings.invites is "card").
  * - cal.new / changed / cancelled within 24 h (either the new or the old time): wake Home,
  *   urgent within 2 h. Later ones go to the digest; events the user declined too.
@@ -122,6 +124,7 @@ export function decideCalendar(event, { settings, now }) {
   const comms = settings.commsOwner || undefined;
   if (event.kind === "cal.soon") {
     if (settings.soonCards === false) return { id: event.id, result: "drop", note: "soon cards are off" };
+    if (!d.conference || !/^https:\/\//i.test(d.conference)) return { id: event.id, result: "drop", note: "no call link" };
     return { id: event.id, result: "card", priority: "urgent", card: soonCard(event) };
   }
   const starts = [d.start, d.previous?.start].filter((s) => typeof s === "number");

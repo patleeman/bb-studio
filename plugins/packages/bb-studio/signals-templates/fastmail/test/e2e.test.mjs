@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { run, runAction, runPoll, runRules, startPush } from "./harness.mjs";
+import { killAll, run, runAction, runPoll, runRules, startPush } from "./harness.mjs";
 import { createMock, ics } from "./mock-fastmail.mjs";
 
 const templates = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,6 +51,7 @@ before(async () => {
 });
 
 after(async () => {
+  killAll();
   await mock.close();
   rmSync(root, { recursive: true, force: true });
 });
@@ -259,20 +260,20 @@ describe("calendar poll source", () => {
     cursor = (await runPoll(calDir, { cursor })).cursor;
   });
 
-  test("Snooze on a 'starts soon' card shows it again on a later poll", async () => {
+  test("Join on a 'starts soon' card opens the call link (through settings.openCommand)", async () => {
+    const opener = join(root, "opener");
+    writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(root, "opened.txt")}"\n`, { mode: 0o755 });
+    editJson(join(calDir, "settings.json"), (s) => (s.openCommand = [opener]));
     const r = await runPoll(calDir, { cursor });
     const soon = r.events.find((e) => e.kind === "cal.soon");
-    const snooze = await runAction(calDir, "event", { action: "snooze", event: soon, item: {} });
-    assert.equal(snooze.code, 0);
-    assert.equal(snooze.out.note, "Snoozed for 5 minutes");
-    editJson(join(calDir, "state", "snoozes.json"), (list) => (list[0].until = Date.now() - 1000));
-    const later = await runPoll(calDir, { cursor: r.cursor });
-    const again = later.events.find((e) => e.id.includes(":snooze:"));
-    assert.ok(again, JSON.stringify(later.events));
-    assert.ok(again.id.startsWith(soon.id));
-    assert.deepEqual(JSON.parse(readFileSync(join(calDir, "state", "snoozes.json"), "utf8")), []);
-    assert.equal((await runAction(calDir, "event", { action: "seen", event: soon, item: {} })).out.note, "Seen");
-    cursor = later.cursor;
+    const joined = await runAction(calDir, "event", { action: "join", event: soon, item: {} });
+    assert.equal(joined.code, 0, joined.stderr);
+    assert.deepEqual(joined.out, { ok: true, note: "Opened the call on the Mac" });
+    assert.equal(readFileSync(join(root, "opened.txt"), "utf8"), "https://meet.google.com/aaa-bbbb-ccc");
+    const noLink = await runAction(calDir, "event", { action: "join", event: { ...soon, data: { ...soon.data, conference: "javascript:alert(1)" } }, item: {} });
+    assert.equal(noLink.code, 1);
+    assert.equal(noLink.out.note, "This event has no call link");
+    cursor = r.cursor;
   });
 
   test("a moved event is cal.changed; a deleted one is cal.cancelled", async () => {

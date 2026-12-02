@@ -204,6 +204,7 @@ export async function createMock({ token = "test-token", user = "user@example.te
         clients.add(res);
         const ping = Number(url.searchParams.get("ping")) || 0;
         const timer = ping ? setInterval(() => res.write(`event: ping\ndata: {"interval":${ping}}\n\n`), Math.min(ping, 1) * 1000) : null;
+        timer?.unref();
         res.on("close", () => {
           clearInterval(timer);
           clients.delete(res);

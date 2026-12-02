@@ -52,7 +52,7 @@ The Signals data folder is `<Studio data dir>/signals`. On BB Studio that is
    - `commsOwner`, `homeOwner`: the wake targets. The installer sets them.
    - `myAddresses`: extra addresses of yours (aliases), lowercase. The CalDAV username always counts. The mail source also learns your From addresses from Sent.
    - Mail: `knownAddresses`, `knownDomains` (always wake Comms), `dropSenders` (regexes for senders to drop), `mailLink` (the web link template).
-   - Calendar: `timezone` (for all-day and floating times and the summaries), `calendars` (names or hrefs to watch; empty means all event calendars), `soonMinutes` (10), `soonCards` (true), `invites` (`"wake"` wakes Comms; `"card"` publishes an invite card with Accept, Maybe and Decline).
+   - Calendar: `timezone` (for all-day and floating times and the summaries), `calendars` (names or hrefs to watch; empty means all event calendars), `soonMinutes` (10), `soonCards` (true), `invites` (`"wake"` wakes Comms; `"card"` publishes an invite card with Accept, Maybe and Decline), `openCommand` (what Join runs with the link; default `["open"]` on macOS).
    - The quiet hours are in `source.json`.
 4. **Turn them on** from the Signals page.
 5. **Check** them with the live check below, then watch the Signals page's recent-events log for a day.
@@ -75,7 +75,8 @@ The rules script reads the batch plus `settings.json` and `state/correspondents.
 
 | Event | Result |
 |---|---|
-| `cal.soon` (starts within 10 minutes) | card, urgent: kind `event`, "<title> in N min"; buttons **Got it**, **Join** (a link, when the event has a call) and **Snooze 5 min** (`actions/event`) |
+| `cal.soon` (starts within 10 minutes) with an https call link | card, urgent: kind `event`, "<title> in N min"; **Join** (primary: `actions/event` opens the call on the Mac) and **Open link** (opens it on the device showing the card); the feed's own Snooze |
+| `cal.soon` without a call link | drop (nothing to join; Home was already woken for it within 2 h) |
 | `cal.invite` (someone else's event with you as an attendee who hasn't answered) | wake Comms (urgent within 2 h); or, with `invites: "card"`, an invite card answered by `actions/answer-invite` |
 | `cal.new`, `cal.changed`, `cal.cancelled` starting (at the new or the old time) within 24 h | wake Home, urgent within 2 h |
 | the same, later than 24 h or already over | digest |
@@ -89,10 +90,16 @@ recurring meetings count too. For each timed, not cancelled, not declined
 instance, it prints `cal.soon` with the id `soon:<uid>:<start>`. The same
 instance prints the same id on each run until it starts. Signals drops the
 repeats, so there is one card per meeting. The rules turn it into the template
-card. Snooze writes `state/snoozes.json`, and the first run after 5 minutes
-prints the event again with a new id (`…:snooze:<time>`), which makes a new
-card. Join is a link action (`href`) that the app opens itself. The feed never
-lets a link be the primary button, so the primary is "Got it".
+card, but only for events with an https call link.
+
+The feed sets the buttons. It refuses a link as the primary button, and a
+primary that only marks the card seen ("Got it"). It also draws its own
+Snooze, so `snooze` can't be a publisher's action. So the primary, **Join**,
+runs `actions/event`, which opens the call link on the Mac with
+`settings.openCommand` (`open` on macOS). The link comes from calendar data,
+so only an https URL is opened, as one argument and never through a shell.
+**Open link** is a link button that opens the call on whatever device shows
+the card, such as the phone.
 
 ## The invite helper
 
@@ -142,7 +149,6 @@ touch. Personal data stays in the data folder:
 
 - `fastmail-mail/state/correspondents.json`: the addresses you've written to, and your own From addresses.
 - `fastmail-calendar/state/calendar-index.json`: the last-seen version of each changed event, so the source can tell new from changed and say what a deleted event was. Ended one-off events are dropped after 7 days.
-- `fastmail-calendar/state/snoozes.json`: snoozed soon cards.
 
 The cursor (Signals' `cursor.json`) holds the JMAP Email state for mail, and
 the CalDAV sync token per calendar for the calendar source. A first run, or a
@@ -164,7 +170,8 @@ node --test test/*.test.mjs
 ```
 
 - `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted).
-- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential, an expired state, the poll cursor, invites accepted through the card action and the CLI, Snooze, and a moved or deleted event.
+- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential, an expired state, the poll cursor, invites accepted through the card action and the CLI, Join, and a moved or deleted event.
+- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's Join runs its action, and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits.
 
 These tests run with `node --test`, not with the package's vitest suite, which covers `src/` only.
 
@@ -192,7 +199,7 @@ stored PARTSTAT, and deletes the event. Never point it at a real invite.
 - [ ] A newsletter drops with its reason, and a new sender gets an `ask`.
 - [ ] A reply in your own thread wakes Comms.
 - [ ] An event you create for later today wakes Home. Move it to next week: a digest line.
-- [ ] An event 12 minutes out gives a "starts in 10 minutes" card about two minutes later. Join opens the call, and Snooze brings the card back 5 minutes later.
+- [ ] An event 12 minutes out gives a "starts in 10 minutes" card about two minutes later. Join opens the call on the Mac, and Open link opens it on the phone.
 - [ ] `invite list` shows your pending invites. `live-check invite-roundtrip` passes, which needs an app password with calendar write access.
 - [ ] Stop and start `fastmail-mail`: mail received while it was down arrives once, with no repeats.
 - [ ] Rename the token file: the source stops with a "down" alert that names the file, and starts again after the file is restored and the source restarted.
