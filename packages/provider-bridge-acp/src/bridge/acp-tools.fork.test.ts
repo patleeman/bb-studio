@@ -197,7 +197,7 @@ describe("forkCheckAcpToolCall", () => {
 
   it("refuses a tool the session was not offered, matched exactly", () => {
     for (const name of [
-      "tool_gateway_call",
+      "unoffered_tool_call",
       "Pages_read",
       "pages_read ",
       "agent_plugins_",
