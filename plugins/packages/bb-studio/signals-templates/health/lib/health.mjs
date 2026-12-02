@@ -7,6 +7,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CredentialsError, parseEnv, readCredentials } from "./credentials.mjs";
+
+export { hasCredentials } from "./credentials.mjs";
 
 /** A setting or credentials problem: the source exits 78 and Signals stops it until the config changes. */
 export class ConfigError extends Error {}
@@ -44,16 +47,20 @@ export function sshHost(host, what = "host") {
 export function readEnvFile(path, keys) {
   let text;
   try { text = readFileSync(expandHome(path), "utf8"); } catch (error) { throw new ConfigError(`can't read the credentials file (${error.code ?? "error"})`); }
-  const out = {};
-  for (const line of text.split("\n")) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-    if (!m || !keys.includes(m[1])) continue;
-    let value = m[2];
-    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1);
-    else value = value.replace(/\s+#.*$/, "");
-    out[m[1]] = value;
+  return parseEnv(text, keys);
+}
+
+/**
+ * The values of `keys` from `credentialsCommand` (run without a shell) or `credentialsFile` in `s`;
+ * the command wins when both are set (lib/credentials.mjs). A failure is a ConfigError (exit 78).
+ */
+export function readSettingsCredentials(s, keys) {
+  try {
+    return readCredentials(s, keys, readEnvFile);
+  } catch (error) {
+    if (error instanceof CredentialsError) throw new ConfigError(error.message);
+    throw error;
   }
-  return out;
 }
 
 /**

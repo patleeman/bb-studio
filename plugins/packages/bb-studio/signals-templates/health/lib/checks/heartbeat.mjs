@@ -1,6 +1,6 @@
 // Heartbeat: a usage meter's 5-hour window (through a CLI that prints "5-hour: N% left" and
 // "Weekly:"), and failed automation runs in a recent window (bb's automations database, read-only).
-import { ConfigError, expandHome, readEnvFile, run } from "../health.mjs";
+import { ConfigError, expandHome, hasCredentials, readSettingsCredentials, run } from "../health.mjs";
 
 export function usageProblems(label, output, minPercent) {
   if (!/Weekly:/.test(output)) return [`${label} usage check failed: ${output.trim().split("\n").slice(-2).join(" ").slice(0, 300) || "no output"}`];
@@ -12,8 +12,8 @@ async function usage(u, quick) {
   if (!Array.isArray(u.command) || !u.command.length) throw new ConfigError("usage.command: a command list");
   const env = { ...process.env };
   const map = u.envMap ?? {};
-  if (u.credentialsFile && Object.keys(map).length) {
-    const values = readEnvFile(u.credentialsFile, Object.values(map));
+  if (hasCredentials(u) && Object.keys(map).length) {
+    const values = readSettingsCredentials(u, Object.values(map));
     for (const [to, from] of Object.entries(map)) if (values[from]) env[to] = values[from];
   }
   const r = await run(u.command[0], u.command.slice(1), { env, timeoutMs: (quick ? 15 : u.timeoutSeconds ?? 60) * 1000 });
