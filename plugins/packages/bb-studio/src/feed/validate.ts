@@ -55,6 +55,8 @@ export function validatePublish(input: unknown, now: number): FeedPublishSpec {
   for (const action of actions) {
     if (action.href && !SAFE_HREF.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
   }
+  if (spec.secondary?.some((action) => action.finishes)) problems.push("finishes is for the primary action only.");
+  if (spec.primary.finishes && spec.primary.href) problems.push("A primary that finishes the item can't be a link.");
   if (spec.link && !SAFE_HREF.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
   if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
 

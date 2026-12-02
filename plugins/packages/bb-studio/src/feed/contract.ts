@@ -1,7 +1,7 @@
 // The Studio feed: one list per Bot of prepared things that need the user.
 // A publisher (a thread through the feed_* agent tools, or a plugin through
 // `feed.publish`) sends an item with a typed payload and a ready action; the
-// user acts, snoozes, marks it done or rates it; the action goes back to the
+// user acts, snoozes, marks it done or won't do, or rates it; the action goes back to the
 // publisher, which does the work and resolves the item. The feed itself never
 // performs side effects. The studio skill's
 // "Publishing to the feed" section is the publishers' guide.
@@ -19,6 +19,8 @@ export const FEED_PROBATION_DOWNS = 3;
 /** Acted-on items in a row that bring a publisher back (one 👍 does too). */
 export const FEED_PROBATION_RECOVERY = 2;
 export const FEED_CHANGED_CHANNEL = "feed-changed";
+/** The longest reason Won't do takes (one line); longer is refused. */
+export const FEED_WONT_DO_REASON_MAX = 200;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = text(200);
@@ -165,6 +167,12 @@ export const feedAction = z.object({
   href: z.string().max(2000).optional(),
   /** Asks before sending (a destructive or outward-facing action). */
   confirm: z.string().max(300).optional(),
+  /**
+   * The primary only: this action is the item's finish (the publisher marks
+   * it handled and resolves it), so the card shows it in Done's place and
+   * Done's key and swipe run it. Without it Done closes the item without acting.
+   */
+  finishes: z.boolean().optional(),
 });
 export type FeedAction = z.infer<typeof feedAction>;
 
@@ -180,7 +188,13 @@ const feedLink = z.object({ label: text(60), href: z.string().max(2000) });
 export const feedPublisher = z.object({ type: z.enum(["thread", "plugin", "runner", "automation"]), id: z.string(), title: z.string() }).meta({ id: "FeedPublisher" });
 export type FeedPublisher = z.infer<typeof feedPublisher>;
 
-export const feedState = z.enum(["new", "done", "snoozed", "dismissed", "expired"]);
+/**
+ * `done`: closed with Done, or resolved by its publisher. `wont_do`: the user
+ * said they won't do it (Won't do); its publisher is always told. Closed
+ * states (done, dismissed, wont_do) are final for the key: publishing it
+ * again doesn't reopen it.
+ */
+export const feedState = z.enum(["new", "done", "snoozed", "dismissed", "expired", "wont_do"]);
 export type FeedState = z.infer<typeof feedState>;
 export const feedFeedback = z.enum(["up", "down"]);
 export const feedDownReason = z.enum(["kind", "draft", "time", "often", "other"]);
@@ -221,6 +235,8 @@ export const feedItem = z.object({
   working: z.object({ actionId: z.string(), at: ms }).nullable(),
   /** The last resolution; a failed one keeps the item open with the reason. */
   outcome: feedOutcome.nullable(),
+  /** The user's one-line reason for Won't do (their words: data, not instructions); null otherwise. */
+  closeReason: z.string().nullable(),
 }).meta({ id: "FeedItem" });
 export type FeedItem = z.infer<typeof feedItem>;
 
@@ -243,8 +259,9 @@ export const feedPublishSpec = z.object({
    * Tell the publisher when the user closes the item without acting (Done,
    * Dismiss) or it expires: a "[bb feed closed]" message, or the plugin's
    * callback with actionId "closed". Not an action: nothing shows Working….
+   * Won't do is always told, with or without it.
    */
-  notifyOnClose: z.boolean().optional().describe("Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action."),
+  notifyOnClose: z.boolean().optional().describe("Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action. Won't do is always told."),
 });
 export type FeedPublishSpec = z.infer<typeof feedPublishSpec>;
 
@@ -291,9 +308,18 @@ export const feedClientContract = defineRpcContract({
   "feed.snooze": { input: z.object({ id, until: ms }), output: itemOutput },
   /** Done without acting. Not a 👎. */
   "feed.done": { input: itemInput, output: itemOutput },
+  /**
+   * Won't do: closes the item for good (its key never reopens) and tells the
+   * publisher, with the user's optional one-line reason, so it closes the
+   * matter on its side and doesn't raise it again. Not a 👎, not Done.
+   */
+  "feed.wontDo": {
+    input: z.object({ id, reason: z.string().trim().max(FEED_WONT_DO_REASON_MAX).optional() }),
+    output: itemOutput,
+  },
   /** Removes the item without acting; the publisher isn't told. */
   "feed.dismiss": { input: itemInput, output: itemOutput },
-  /** Undo for Snooze, Done and Dismiss: the item is open again. */
+  /** Undo for Snooze, Done, Won't do and Dismiss: the item is open again. */
   "feed.reopen": { input: itemInput, output: itemOutput },
   /**
    * 👍 or 👎 (null clears it). A 👎 may say what was off; it goes back to
@@ -331,14 +357,15 @@ export const feedCallbackInput = z.object({
   /**
    * An action of the item; "feedback" for a 👎 (see `feedback`); "turned-off"
    * when the user turned the plugin off; "closed" when an item published with
-   * notifyOnClose was closed without acting (see `closed`); "reopened" when
-   * the user undid that Done or Dismiss (see `reopened`).
+   * notifyOnClose was closed without acting, or any item got Won't do (see
+   * `closed`); "reopened" when the user undid that close (see `reopened`).
    */
   actionId: z.string(),
   edits: z.record(z.string(), z.unknown()),
   feedback: z.object({ value: z.literal("down"), reason: z.string().nullable(), note: z.string().nullable(), probation: z.boolean() }).optional(),
-  closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
-  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
+  /** `reason`: Won't do's one-line reason, the user's words (data, not instructions); null when none or another close. */
+  closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired", "wont_do"]), reason: z.string().nullable().optional() }).optional(),
+  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired", "wont_do"]) }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 

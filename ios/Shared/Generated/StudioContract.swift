@@ -174,6 +174,7 @@ public enum Studio {
     public static let feed_edit = "feed.edit"
     public static let feed_snooze = "feed.snooze"
     public static let feed_done = "feed.done"
+    public static let feed_wontDo = "feed.wontDo"
     public static let feed_dismiss = "feed.dismiss"
     public static let feed_reopen = "feed.reopen"
     public static let feed_feedback = "feed.feedback"
@@ -291,6 +292,8 @@ public enum Studio {
 
   public typealias FeedDone = FeedDoneOutput
 
+  public typealias FeedWontDo = FeedWontDoOutput
+
   public typealias FeedDismiss = FeedDismissOutput
 
   public typealias FeedReopen = FeedReopenOutput
@@ -398,12 +401,14 @@ public enum Studio {
     public var label: String?
     public var href: String?
     public var confirm: String?
+    public var finishes: Bool?
 
-    public init(id: String? = nil, label: String? = nil, href: String? = nil, confirm: String? = nil) {
+    public init(id: String? = nil, label: String? = nil, href: String? = nil, confirm: String? = nil, finishes: Bool? = nil) {
       self.id = id
       self.label = label
       self.href = href
       self.confirm = confirm
+      self.finishes = finishes
     }
   }
 
@@ -412,12 +417,14 @@ public enum Studio {
     public var label: String?
     public var href: String?
     public var confirm: String?
+    public var finishes: Bool?
 
-    public init(id: String? = nil, label: String? = nil, href: String? = nil, confirm: String? = nil) {
+    public init(id: String? = nil, label: String? = nil, href: String? = nil, confirm: String? = nil, finishes: Bool? = nil) {
       self.id = id
       self.label = label
       self.href = href
       self.confirm = confirm
+      self.finishes = finishes
     }
   }
 
@@ -464,6 +471,7 @@ public enum Studio {
     case snoozed
     case dismissed
     case expired
+    case wont_do
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -474,6 +482,7 @@ public enum Studio {
       case "snoozed": self = .snoozed
       case "dismissed": self = .dismissed
       case "expired": self = .expired
+      case "wont_do": self = .wont_do
       default: self = .unknown(value)
       }
     }
@@ -486,6 +495,7 @@ public enum Studio {
       case .snoozed: try container.encode("snoozed")
       case .dismissed: try container.encode("dismissed")
       case .expired: try container.encode("expired")
+      case .wont_do: try container.encode("wont_do")
       case .unknown(let value): try container.encode(value)
       }
     }
@@ -563,8 +573,9 @@ public enum Studio {
     public var edits: [String: StudioJSONValue]?
     public var working: FeedItemWorking?
     public var outcome: FeedItemOutcome?
+    public var closeReason: String?
 
-    public init(id: String? = nil, botId: String? = nil, publisher: FeedPublisher? = nil, key: String? = nil, kind: FeedItemKind? = nil, title: String? = nil, summary: String? = nil, reason: String? = nil, payload: [String: StudioJSONValue]? = nil, primary: FeedItemPrimary? = nil, secondary: [FeedItemSecondaryItem]? = nil, doneLabel: String? = nil, link: FeedItemLink? = nil, priority: FeedItemPriority? = nil, state: FeedItemState? = nil, snoozeUntil: Int? = nil, expiresAt: Int? = nil, createdAt: Int? = nil, updatedAt: Int? = nil, feedback: FeedItemFeedback? = nil, edits: [String: StudioJSONValue]? = nil, working: FeedItemWorking? = nil, outcome: FeedItemOutcome? = nil) {
+    public init(id: String? = nil, botId: String? = nil, publisher: FeedPublisher? = nil, key: String? = nil, kind: FeedItemKind? = nil, title: String? = nil, summary: String? = nil, reason: String? = nil, payload: [String: StudioJSONValue]? = nil, primary: FeedItemPrimary? = nil, secondary: [FeedItemSecondaryItem]? = nil, doneLabel: String? = nil, link: FeedItemLink? = nil, priority: FeedItemPriority? = nil, state: FeedItemState? = nil, snoozeUntil: Int? = nil, expiresAt: Int? = nil, createdAt: Int? = nil, updatedAt: Int? = nil, feedback: FeedItemFeedback? = nil, edits: [String: StudioJSONValue]? = nil, working: FeedItemWorking? = nil, outcome: FeedItemOutcome? = nil, closeReason: String? = nil) {
       self.id = id
       self.botId = botId
       self.publisher = publisher
@@ -588,6 +599,7 @@ public enum Studio {
       self.edits = edits
       self.working = working
       self.outcome = outcome
+      self.closeReason = closeReason
     }
   }
 
@@ -5317,6 +5329,24 @@ public enum Studio {
   }
 
   public struct FeedDoneOutput: Sendable, Hashable, Codable {
+    public var item: FeedItem?
+
+    public init(item: FeedItem? = nil) {
+      self.item = item
+    }
+  }
+
+  public struct FeedWontDoInput: Sendable, Hashable, Codable {
+    public var id: String?
+    public var reason: String?
+
+    public init(id: String? = nil, reason: String? = nil) {
+      self.id = id
+      self.reason = reason
+    }
+  }
+
+  public struct FeedWontDoOutput: Sendable, Hashable, Codable {
     public var item: FeedItem?
 
     public init(item: FeedItem? = nil) {

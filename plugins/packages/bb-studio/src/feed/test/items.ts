@@ -31,6 +31,6 @@ export function feedItem(kind: FeedKind, overrides: Partial<FeedItem> = {}): Fee
     kind, title: spec.title, summary: spec.summary, reason: spec.reason ?? null, payload: spec.payload,
     primary: spec.primary, secondary: spec.secondary ?? [], doneLabel: spec.doneLabel ?? null, link: spec.link ?? null,
     priority: "normal", state: "new", snoozeUntil: null, expiresAt: null, createdAt: T, updatedAt: T,
-    feedback: null, edits: {}, working: null, outcome: null, ...overrides,
+    feedback: null, edits: {}, working: null, outcome: null, closeReason: null, ...overrides,
   };
 }

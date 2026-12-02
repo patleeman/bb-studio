@@ -29,7 +29,11 @@ export function registerFeedTools(bb: Pick<BbPluginApi, "agents">, feed: () => F
       try {
         const result = await feed().publishFromThread(ctx.threadId, input);
         if (result.status === "capped") return `Not published: you have ${result.open} open items in the feed (the limit is ${FEED_PUBLISHER_CAP}). Resolve or update one first.\n${(await feed().openOfThread(ctx.threadId)).map(line).join("\n")}`;
-        if (result.status === "closed") return `Not published: the user already closed ${result.item.id} (${result.item.state}). Use a new key for a new occurrence.`;
+        if (result.status === "closed") {
+          return result.item.state === "wont_do"
+            ? `Not published: the user marked ${result.item.id} Won't do. Don't raise it again under any key; only a genuinely new occurrence gets a new key.`
+            : `Not published: the user already closed ${result.item.id} (${result.item.state}). Use a new key for a new occurrence.`;
+        }
         return `${result.status === "created" ? "Published" : result.status === "reopened" ? "Published again" : "Updated"}: ${line(result.item)}`;
       } catch (error) { return failure(error); }
     },

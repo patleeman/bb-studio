@@ -13,6 +13,8 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
   // The model a Bot's Main last ran on (src/bot.ts), saved whenever Studio reads it, so a new
   // Main can start on it after the old one is deleted and can't be read any more.
   bots: [["main_provider_id", "TEXT"], ["main_model", "TEXT"], ["main_reasoning", "TEXT"]],
+  // Won't do's one-line reason (src/feed/store.ts); FeedStore ensures it too.
+  feed_items: [["close_reason", "TEXT"]],
 };
 
 /**

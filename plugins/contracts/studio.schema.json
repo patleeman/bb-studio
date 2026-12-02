@@ -49020,6 +49020,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -49052,6 +49055,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -49108,7 +49114,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -49230,6 +49237,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -49255,7 +49268,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -49430,6 +49444,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -49462,6 +49479,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -49518,7 +49538,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -49640,6 +49661,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -49665,7 +49692,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -49811,6 +49839,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -49843,6 +49874,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -49899,7 +49933,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -50021,6 +50056,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -50046,7 +50087,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -50187,6 +50229,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -50219,6 +50264,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -50275,7 +50323,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -50397,6 +50446,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -50422,7 +50477,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -50561,6 +50617,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -50593,6 +50652,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -50649,7 +50711,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -50771,6 +50834,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -50796,7 +50865,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -50929,6 +50999,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -50961,6 +51034,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -51017,7 +51093,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -51139,6 +51216,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -51164,7 +51247,394 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
+            ],
+            "additionalProperties": false
+          },
+          "FeedPublisher": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "thread",
+                  "plugin",
+                  "runner",
+                  "automation"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "feed.wontDo": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "item": {
+            "$ref": "#/$defs/FeedItem"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+          "FeedItem": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "botId": {
+                "type": "string"
+              },
+              "publisher": {
+                "$ref": "#/$defs/FeedPublisher"
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email",
+                  "event",
+                  "invite",
+                  "task",
+                  "waiting",
+                  "digest",
+                  "github_pr",
+                  "diff",
+                  "suggested_schedule",
+                  "decision",
+                  "text",
+                  "custom"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "payload": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "primary": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60,
+                    "pattern": "^[a-z][a-z0-9_.-]*$"
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "href": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "additionalProperties": false
+              },
+              "secondary": {
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[a-z][a-z0-9_.-]*$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "href": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "confirm": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "doneLabel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "link": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      "href": {
+                        "type": "string",
+                        "maxLength": 2000
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "href"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "normal",
+                  "low"
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "new",
+                  "done",
+                  "snoozed",
+                  "dismissed",
+                  "expired",
+                  "wont_do"
+                ]
+              },
+              "snoozeUntil": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "updatedAt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "feedback": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "up",
+                      "down"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "edits": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "working": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "actionId": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "actionId",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "outcome": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "at": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "gone": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "ok",
+                      "note",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "botId",
+              "publisher",
+              "key",
+              "kind",
+              "title",
+              "summary",
+              "reason",
+              "payload",
+              "primary",
+              "secondary",
+              "doneLabel",
+              "link",
+              "priority",
+              "state",
+              "snoozeUntil",
+              "expiresAt",
+              "createdAt",
+              "updatedAt",
+              "feedback",
+              "edits",
+              "working",
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -51297,6 +51767,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -51329,6 +51802,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -51385,7 +51861,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -51507,6 +51984,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -51532,7 +52015,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -51665,6 +52149,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -51697,6 +52184,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -51753,7 +52243,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -51875,6 +52366,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -51900,7 +52397,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -52066,6 +52564,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -52098,6 +52599,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -52154,7 +52658,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -52276,6 +52781,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -52301,7 +52812,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -52406,6 +52918,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -52437,6 +52952,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -52482,7 +53000,7 @@
                 "maximum": 9007199254740991
               },
               "notifyOnClose": {
-                "description": "Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action.",
+                "description": "Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action. Won't do is always told.",
                 "type": "boolean"
               }
             },
@@ -52600,6 +53118,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -52632,6 +53153,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -52688,7 +53212,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -52810,6 +53335,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -52835,7 +53366,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -52988,6 +53520,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -53020,6 +53555,9 @@
                     "confirm": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "finishes": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -53076,7 +53614,8 @@
                   "done",
                   "snoozed",
                   "dismissed",
-                  "expired"
+                  "expired",
+                  "wont_do"
                 ]
               },
               "snoozeUntil": {
@@ -53198,6 +53737,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "closeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -53223,7 +53768,8 @@
               "feedback",
               "edits",
               "working",
-              "outcome"
+              "outcome",
+              "closeReason"
             ],
             "additionalProperties": false
           },
@@ -53609,6 +54155,9 @@
                 "confirm": {
                   "type": "string",
                   "maxLength": 300
+                },
+                "finishes": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -53641,6 +54190,9 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 300
+                  },
+                  "finishes": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -53697,7 +54249,8 @@
                 "done",
                 "snoozed",
                 "dismissed",
-                "expired"
+                "expired",
+                "wont_do"
               ]
             },
             "snoozeUntil": {
@@ -53819,6 +54372,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "closeReason": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -53844,7 +54403,8 @@
             "feedback",
             "edits",
             "working",
-            "outcome"
+            "outcome",
+            "closeReason"
           ],
           "additionalProperties": false
         },

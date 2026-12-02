@@ -230,6 +230,7 @@ export function setupFeed(deps: {
     "feed.edit": ({ id, edits }, context) => { userClient(context); return guard(() => ({ item: service.edit(id, edits) })); },
     "feed.snooze": ({ id, until }, context) => { userClient(context); return guard(() => ({ item: service.snooze(id, until) })); },
     "feed.done": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.done(id) })); },
+    "feed.wontDo": ({ id, reason }, context) => { userClient(context); return guard(() => ({ item: service.wontDo(id, reason) })); },
     "feed.dismiss": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.dismiss(id) })); },
     "feed.reopen": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.reopen(id) })); },
     "feed.feedback": async ({ id, value, reason, note }, context) => { userClient(context); try { return await service.feedback(id, value, reason, note); } catch (error) { return refuse(error); } },
