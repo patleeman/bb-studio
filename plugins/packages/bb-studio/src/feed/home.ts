@@ -281,9 +281,10 @@ export function homeView(input: HomeInput): HomeView {
 
 /**
  * The title-bar line outside Home: the next timed row due within the hour
- * (or overdue), and how many need you. Null hides the line.
+ * (else the first overdue one), and how many need you. Null hides the line.
  */
 export function headsUp(view: Pick<HomeView, "next" | "needsYou">, now: number, withinMs = 60 * 60_000): { next: HomeRow | null; needsYou: number } | null {
-  const next = view.next.find((each) => !each.snoozed && !each.toAnswer && each.at != null && (each.overdue || each.at - now <= withinMs) && (each.end == null || each.end > now)) ?? null;
+  const timed = view.next.filter((each) => !each.snoozed && !each.toAnswer && each.at != null && (each.end == null || each.end > now));
+  const next = timed.find((each) => !each.overdue && each.at! - now <= withinMs) ?? timed.find((each) => each.overdue) ?? null;
   return next || view.needsYou ? { next, needsYou: view.needsYou } : null;
 }

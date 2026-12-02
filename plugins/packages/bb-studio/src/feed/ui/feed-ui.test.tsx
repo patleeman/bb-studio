@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   call: vi.fn(async (method: string, _input: unknown) => (method in state.answers ? state.answers[method] : { probation: false }) as unknown),
   refresh: vi.fn(),
   open: vi.fn(async (_link: string, _options: unknown) => ({ via: "relay" }) as unknown),
+  navigate: vi.fn(),
 }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   Markdown: ({ content }: { content: string }) => <div data-markdown>{content}</div>,
@@ -21,6 +22,7 @@ vi.mock("../../ui/live", () => ({
   useCall: () => state.call,
   useLive: () => ({ data: state.overview, error: null, loading: false, refresh: state.refresh }),
 }));
+vi.mock("../../kit/app/index", () => ({ openAppPath: state.navigate, studioPath: (kind: string) => `/studio/${kind}` }));
 vi.mock("../../links/open", () => ({ useOpenLink: () => state.open }));
 vi.mock("../../ui/bot-page", () => ({ BotPageLayout: ({ children, testId, actions }: { children?: ReactNode; testId?: string; actions?: ReactNode }) => <div data-testid={testId}>{actions}{children}</div> }));
 vi.mock("../../kit/ui/dropdown-menu", () => ({
@@ -38,6 +40,8 @@ vi.mock("../../kit/ui/dropdown-menu", () => ({
 const { FeedCard } = await import("./FeedCard");
 const { default: FeedPage } = await import("./FeedPage");
 const { homeCommands } = await import("./home-commands");
+const { HeadsUp, headsUpText } = await import("./HeadsUp");
+const { requestHomeFocus } = await import("./home-focus");
 const { homeDay, homeView } = await import("../home");
 const { cardContent } = await import("./CustomCard");
 const { feedKey, moveFocus, focusAfterLeaving } = await import("./keys");
@@ -50,7 +54,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   // mockReset puts back vi.fn's own implementation, which answers from state.answers.
-  state.call.mockReset(); state.refresh.mockClear(); state.open.mockClear();
+  state.call.mockReset(); state.refresh.mockClear(); state.open.mockClear(); state.navigate.mockClear();
   state.answers = {};
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
@@ -686,5 +690,59 @@ describe("FeedPage (Home)", () => {
     state.overview = home([]);
     render(<FeedPage />);
     expect($("[data-testid=feed-empty]")?.textContent).toContain("Nothing needs you.");
+  });
+
+  describe("the title-bar line outside Home", () => {
+    const needs = () => mail("fd_need", "Trip planning", { publisher: { type: "plugin", id: "studio-needs-you", title: "Trip planning" } });
+    const popoverRows = () => [...container.querySelectorAll("[data-testid=heads-up-row]")].map((row) => row.getAttribute("data-row"));
+    const popoverOpen = () => $("[data-testid=heads-up]")!.closest("[data-open]") !== null;
+
+    it("says what's next within the hour and how many need you, and nothing when neither applies", () => {
+      state.overview = home([at("fd_soon", 0.2), at("fd_later", 3), needs(), mail("fd_m1", "Ines Varga")]);
+      render(<HeadsUp />);
+      expect($("[data-testid=heads-up]")?.textContent).toBe("Next: fd_soon in 12m·1 needs you");
+      expect(popoverRows()).toEqual(["fd_soon", "fd_later", "fd_need"]);
+      state.overview = home([at("fd_later", 3), mail("fd_m1", "Ines Varga")]);
+      render(<><HeadsUp /></>);
+      expect(container.innerHTML).toBe("");
+      const row = (hours: number, overrides = {}) => ({ item: at("fd_x", hours), at: NOW + hours * HOUR, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [], ...overrides });
+      expect(headsUpText(row(0.75), 2, NOW, "UTC")).toEqual({ next: "Next: fd_x at 2:33", needs: "2 need you" });
+      expect(headsUpText(row(-1, { overdue: true }), 0, NOW, "UTC")).toEqual({ next: "Next: fd_x overdue", needs: null });
+    });
+
+    it("opens with G then N; ↵ on a row opens it in Home, T opens it with the cursor in Ask", async () => {
+      state.overview = home([at("fd_soon", 0.2), at("fd_later", 3), needs()]);
+      render(<HeadsUp />);
+      expect(popoverOpen()).toBe(false);
+      key({ key: "g" });
+      key({ key: "n" });
+      expect(popoverOpen()).toBe(true);
+      click($("[data-row=fd_later]"));
+      expect(state.navigate).toHaveBeenCalledWith("/studio/home");
+      render(<FeedPage />);
+      expect(open()).toBe("fd_later");
+      render(<HeadsUp />);
+      key({ key: "t" }, $("[data-row=fd_need]")!);
+      render(<FeedPage />);
+      await flush();
+      expect(open()).toBe("fd_need");
+      expect(document.activeElement).toBe($("[data-testid=home-ask-input]"));
+    });
+
+    it("an open Home shows the row at once, clearing its search, and keeps G then N for its own list", () => {
+      state.overview = home([at("fd_soon", 0.2), mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      render(<><FeedPage /><HeadsUp /></>);
+      key({ key: "/" });
+      type($<HTMLInputElement>("[data-testid=home-search]")!, "Ines");
+      expect(rows()).toEqual(["fd_m1"]);
+      act(() => $<HTMLInputElement>("[data-testid=home-search]")!.blur());
+      act(() => requestHomeFocus("fd_m2", false));
+      expect(rows()).toEqual(["fd_soon", "fd_m1", "fd_m2"]);
+      expect(open()).toBe("fd_m2");
+      key({ key: "g" });
+      key({ key: "n" });
+      expect(popoverOpen()).toBe(false);
+      expect(open()).toBe("fd_soon");
+    });
   });
 });

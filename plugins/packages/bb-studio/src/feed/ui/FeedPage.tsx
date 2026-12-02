@@ -22,6 +22,7 @@ import { FeedCard, type DownReason, type FeedCardControl } from "./FeedCard";
 import { HomeList, Kbd } from "./HomeList";
 import { MeetingBody, type StripMeeting } from "./MeetingBody";
 import { setHomeCommands } from "./home-commands";
+import { attachHome, takeHomeFocus } from "./home-focus";
 import { homeSections, navOrder, nextNeedingYou } from "./home-format";
 import { focusAfterLeaving, homeKey, moveFocus } from "./keys";
 import type { Edits } from "./renderers";
@@ -105,10 +106,31 @@ export default function FeedPage({ botId }: { botId?: string }) {
     refresh();
   }, [refresh]);
 
-  const select = useCallback((id: string | null) => {
-    setFocus(id);
-    if (id) listRef.current?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.scrollIntoView?.({ block: "nearest" });
+  const select = useCallback((id: string | null) => setFocus(id), []);
+  // The open row stays in view, also when it arrives before its list has loaded.
+  useEffect(() => {
+    if (current) listRef.current?.querySelector<HTMLElement>(`[data-row="${current}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [current]);
+
+  // A row the title-bar line opened (HeadsUp.tsx): shown unfiltered, and with T the cursor in its Ask.
+  const [askFor, setAskFor] = useState<string | null>(null);
+  useEffect(() => {
+    const take = () => {
+      const wanted = takeHomeFocus();
+      if (!wanted) return;
+      setFilter(null);
+      setQuery(null);
+      setFocus(wanted.id);
+      setAskFor(wanted.ask ? wanted.id : null);
+    };
+    take();
+    return attachHome(take);
   }, []);
+  useEffect(() => {
+    if (!askFor || focused?.id !== askFor) return;
+    setAskFor(null);
+    askRef.current?.focus();
+  }, [askFor, focused?.id]);
   const leave = (item: FeedItem) => select(focusAfterLeaving(ids, item.id));
   const reopen = (item: FeedItem) => run(async () => { await call("feed.reopen", { id: item.id }); setFocus(item.id); });
 

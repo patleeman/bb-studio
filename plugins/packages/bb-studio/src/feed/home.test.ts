@@ -160,12 +160,14 @@ describe("filters", () => {
 });
 
 describe("headsUp", () => {
-  it("names what is due within the hour and counts what needs you; null hides the line", () => {
+  it("names what is due within the hour, else what is overdue, and counts what needs you; null hides the line", () => {
     const soon = view([meeting(NOW + 12 * MIN, NOW + HOUR)]);
     expect(headsUp(soon, NOW)?.next?.item.title).toBe("Design sync");
     expect(headsUp(view([meeting(NOW + 3 * HOUR, NOW + 4 * HOUR)]), NOW)).toBeNull();
     const needs = { ...feedItem("task"), anchor: null, publisher: { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER_ID, title: "Needs you" } };
     expect(headsUp(view([needs]), NOW)).toEqual({ next: null, needsYou: 1 });
     expect(headsUp(view([task(NOW - HOUR)]), NOW)?.next?.overdue).toBe(true);
+    // Something coming up within the hour comes before what's overdue.
+    expect(headsUp(view([task(NOW - 26 * HOUR), meeting(NOW + 12 * MIN, NOW + HOUR)]), NOW)?.next?.item.title).toBe("Design sync");
   });
 });
