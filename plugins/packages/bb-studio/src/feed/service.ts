@@ -647,6 +647,13 @@ export class FeedService {
   done(id: string): FeedItem {
     const item = this.open(id);
     const finish = item.actions.find((action) => action.id === item.finish);
+    // An older client's Done runs the finish, as E and the swipe do: an email's Archive goes to its publisher.
+    if (finish && (finish.type === "agent" || finish.type === "script") && !item.working) {
+      this.act(id, finish.id).catch((error: unknown) => this.deps.warn?.(`feed: ${finish.label}: ${error instanceof Error ? error.message : String(error)}`));
+      // act marks the item working before it awaits anything; if it refused, Done closes the item as it always did.
+      const started = this.deps.store.get(id);
+      if (started?.working?.actionId === finish.id) return started;
+    }
     return this.close(id, "done", { outcome: finish?.type === "close" ? finish.outcome ?? "done" : "done" });
   }
 

@@ -420,7 +420,13 @@ export class FeedStore {
   outcomesSince(botId: string, since: number): Record<string, number> {
     const rows = this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
       WHERE bot_id = ? AND state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? GROUP BY 1`).all(botId, since) as { outcome: string; n: number }[];
-    return Object.fromEntries(rows.map((row) => [row.outcome, row.n]));
+    // A script's "already_archived" (done before the user got to it) counts as archived.
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      const outcome = row.outcome.replace(/^already_(?=[a-z])/, "");
+      counts[outcome] = (counts[outcome] ?? 0) + row.n;
+    }
+    return counts;
   }
 
   // Probation -------------------------------------------------------------

@@ -1249,6 +1249,10 @@ describe("actions", () => {
     expect(env.store.get(drafting.id)).toMatchObject({ state: "new", working: null, outcome: { ok: true, note: "Drafted" } });
 
     expect(env.feed.overview().outcomesToday).toEqual({ filed: 1, sent: 1 });
+    // A script's "already_sent" (sent before the user got to it) counts as sent.
+    const already = await publish(mail({ key: "d" }));
+    env.store.setState(already.id, "done", null, { outcome: "already_sent" });
+    expect(env.feed.overview().outcomesToday).toEqual({ filed: 1, sent: 2 });
     expect(env.feed.reopen(filed.id).closedAs).toBeNull();
   });
 
@@ -1310,6 +1314,15 @@ describe("actions", () => {
     const handled = await env.feed.publishFromThread("thr_a", { ...EXAMPLES.task, key: "h", primary: undefined, doneLabel: undefined, actions: [{ id: "handled", label: "Handled", type: "close", outcome: "handled" }], finish: "handled" });
     if (handled.status === "capped") throw new Error("capped");
     expect(env.feed.done(handled.item.id).closedAs).toBe("handled");
+    // An email's finish is Archive, which the publisher does: Done sends it, as E and the swipe do, and older clients call it Archive.
+    const archived = made(await env.feed.publishFromThread("thr_a", mail()));
+    expect(archived).toMatchObject({ finish: "archive", doneLabel: "Archive" });
+    expect(env.feed.done(archived.id)).toMatchObject({ state: "new", working: { actionId: "archive" } });
+    await flush();
+    expect(env.sent.at(-1)!.text).toContain(`"itemId":"${archived.id}"`);
+    expect(env.sent.at(-1)!.text).toContain('"actionId":"archive"');
+    // Done on an item already working closes it, as it always did.
+    expect(env.feed.done(archived.id)).toMatchObject({ state: "done", closedAs: "done" });
   });
 
   it("an update keeps the kind's defaults following the payload, or the publisher's list", async () => {

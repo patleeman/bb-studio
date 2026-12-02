@@ -233,7 +233,8 @@ export function legacyFields(actions: FeedItemAction[], finish: string | null): 
   const primary = work.find((action) => action.type !== "link") ?? work[0] ?? actions[0]!;
   const secondary = work.filter((action) => action !== primary && action.id !== finish && action.type !== "close").slice(0, 2);
   const done = actions.find((action) => action.id === finish);
-  return { primary: toLegacy(primary), secondary: secondary.map(toLegacy), doneLabel: done?.type === "close" ? done.label : null };
+  // An older client's Done runs the finish (FeedService.done), so it takes the finish's name.
+  return { primary: toLegacy(primary), secondary: secondary.map(toLegacy), doneLabel: done?.label ?? null };
 }
 
 /** A closed item's outcome in words, for a toast or the day's tally ("archived" → "Archived"). */
