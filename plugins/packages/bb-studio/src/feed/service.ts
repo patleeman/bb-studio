@@ -665,6 +665,9 @@ export class FeedService {
 
   private close(id: string, state: "done" | "dismissed" | "wont_do", how: { reason?: string | null; outcome?: string } = {}): FeedItem {
     const item = this.open(id);
+    // A script acts on the world at once (archive, send) and can't be called back: the card waits for it (30 s at most).
+    const running = item.working ? item.actions.find((action) => action.id === item.working!.actionId) : undefined;
+    if (running?.type === "script") throw new FeedError(`${item.publisher.title} is still running ${running.label}, and it may still go through. Try again when it finishes.`);
     const open = item.state === "new" || item.state === "snoozed";
     const next = this.deps.store.setState(id, state, null, how)!;
     this.deps.triggers.remove(FEED_TRIGGER_OWNER, id);

@@ -1268,6 +1268,17 @@ describe("actions", () => {
       { actionId: "archive", script: "mail", input: null },
       { actionId: "forward", script: "mail", input: { forward: { to: [{ address: "ines@example.com" }] } } },
     ]);
+    // While a script runs, the card can't be closed under it: it may still archive or send.
+    let finish!: (result: { ok: boolean; note: string | null; outcome: string | null }) => void;
+    env.feed.setScriptRunner("studio-signals", () => new Promise((done) => { finish = done; }));
+    const third = made(await env.feed.publishFromStudio("studio-signals", { ...spec, key: "mail:3" }, "cb", undefined, null));
+    await env.feed.act(third.id, "archive");
+    await expect(env.feed.act(third.id, "wont_do", {}, { reason: "Not mine" })).rejects.toThrow(/still running Archive, and it may still go through/);
+    expect(() => env.feed.done(third.id)).toThrow(/still running Archive/);
+    expect(() => env.feed.dismiss(third.id)).toThrow(/still running Archive/);
+    finish({ ok: false, note: "Fastmail said no", outcome: null });
+    await flush();
+    expect(env.feed.wontDo(third.id, "Not mine")).toMatchObject({ state: "wont_do" });
     // Without its runner (Signals stopped), the action says so and nothing runs.
     env.feed.setScriptRunner("studio-signals", null);
     await expect(env.feed.act(second.id, "archive")).rejects.toThrow(/can't run Archive now/);
