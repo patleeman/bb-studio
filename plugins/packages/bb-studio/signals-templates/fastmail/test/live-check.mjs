@@ -8,6 +8,10 @@
 //   node test/live-check.mjs mail-actions [--dir <installed fastmail-mail>]
 //       read-only: the actions token's session (is the account writable, is Email submission
 //       there, is a snooze capability there) and how many identities it may send as. Sends nothing.
+//   node test/live-check.mjs contacts [--query <text>] [--dir <installed fastmail-mail>]
+//       read-only: with the actions token, whether the session offers JMAP contacts (RFC 9610) and
+//       how many people a lookup finds (default query "a"). Prints the count only, no names or
+//       addresses; the query is never printed.
 //   node test/live-check.mjs calendar [--dir <installed fastmail-calendar>]
 //       read-only: PROPFIND the calendar home, a sync-collection REPORT, a 2-day range REPORT.
 //   node test/live-check.mjs invite-roundtrip --calendar <name or number> [--dir …]
@@ -89,6 +93,27 @@ async function mailActions() {
   console.log('ready: email cards can act. Turn them on with "mailCards": true in the mail source\'s settings.json.');
 }
 
+async function contacts() {
+  process.env.SIGNALS_DIR = resolve(opt("--dir") ?? join(here, "..", "mail"));
+  const { loadSettings } = await import("../lib/util.mjs");
+  const { ACTIONS_DEFAULTS, ActionError, openActions } = await import("../lib/mail-actions.mjs");
+  const { CONTACTS, contactsAccount, searchContacts } = await import("../lib/contacts.mjs");
+  let jmap;
+  try {
+    jmap = await openActions(loadSettings(ACTIONS_DEFAULTS), { needsSubmission: false, timeoutMs: 15_000 });
+  } catch (err) {
+    console.log(err instanceof ActionError ? `not ready: ${err.message}` : `session failed: ${err.message}`);
+    process.exit(err instanceof ActionError ? 78 : 1);
+  }
+  console.log("contacts capability:", CONTACTS in (jmap.session.capabilities ?? {}), "contacts account:", Boolean(contactsAccount(jmap.session)));
+  const found = await searchContacts(jmap, opt("--query") ?? "a").catch((err) => {
+    console.log("lookup failed:", err.message);
+    process.exit(1);
+  });
+  if (!found.available) { console.log(`not ready: ${found.note}`); process.exit(78); }
+  console.log("people found:", found.people.length);
+}
+
 async function calendar({ roundtrip }) {
   process.env.SIGNALS_DIR = resolve(opt("--dir") ?? join(here, "..", "calendar"));
   const { openCalendar, watchedCalendars } = await import("../lib/account.mjs");
@@ -155,9 +180,10 @@ async function calendar({ roundtrip }) {
 
 if (mode === "mail") await mail();
 else if (mode === "mail-actions") await mailActions();
+else if (mode === "contacts") await contacts();
 else if (mode === "calendar") await calendar({ roundtrip: false });
 else if (mode === "invite-roundtrip") await calendar({ roundtrip: true });
 else {
-  console.log("usage: live-check.mjs mail | mail-actions | calendar | invite-roundtrip --calendar <name> [--dir <source folder>]");
+  console.log("usage: live-check.mjs mail | mail-actions | contacts | calendar | invite-roundtrip --calendar <name> [--dir <source folder>]");
   process.exit(2);
 }
