@@ -315,7 +315,7 @@ describe("feed contract", () => {
   it("names every RPC the plan lists", () => {
     expect(Object.keys(feedRpcContract).sort()).toEqual([
       "feed.act", "feed.count", "feed.dismiss", "feed.done", "feed.edit", "feed.feedback", "feed.item.get",
-      "feed.overview", "feed.publish", "feed.reopen", "feed.resolve", "feed.snooze",
+      "feed.overview", "feed.publish", "feed.recipients.search", "feed.reopen", "feed.resolve", "feed.snooze",
     ]);
   });
 });

@@ -97,7 +97,8 @@ The card:
   a line under the sender on the desktop) and Send reply asks first, naming them.
 - `forwardTo`: up to 20 suggestions for Forward's recipients: people you forwarded to recently, then
   the people you wrote to most recently (`state/correspondents.json`'s `recent`, from Sent), never
-  the sender or you.
+  the sender or you. As you type a name or address (two letters or more), Forward also lists your
+  Fastmail contacts after these (the `lookup` below, through `feed.recipients.search`).
 - actions: **Send reply**, **Archive**, **Forward** and **Mark read** (script actions:
   `actions/mail`, below), **Snooze** and **Won't reply** (the feed's own). Archive is the finish
   (E, the phone's swipe). With no draft yet, Send reply shows as **Draft reply**: Signals wakes
@@ -171,7 +172,8 @@ What an answer changes:
 
 `sources/fastmail-mail/actions/mail` acts on one message, with no agent, the
 moment the user taps: **send** (a drafted reply), **forward** (the message, to
-someone), **archive** (the thread) and **read** (mark the thread read).
+someone), **archive** (the thread) and **read** (mark the thread read). It also
+answers Forward's **lookup** of your contacts as you type (below).
 
 ```sh
 echo '{"action":"archive","key":"mail:M1","email":{"emailId":"M1"}}' | actions/mail archive
@@ -252,6 +254,41 @@ create, before anything is written. Check a new token with
 `node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail`.
 It is read-only and sends nothing.
 
+## Contacts lookup
+
+While you type in Forward's field (desktop panel or phone sheet), the feed
+asks the card's publisher for matching people: `feed.recipients.search`, which
+Signals runs as `actions/mail lookup` with
+`{"lookup": {"kind": "recipients", "query": "…"}}` on stdin. The card's
+suggestions (`forwardTo`) stay first; contacts follow, at most 8 listed in all.
+The clients wait 250 ms after the last key and look up only from two letters on.
+
+```sh
+echo '{"action":"lookup","lookup":{"kind":"recipients","query":"ines"}}' | actions/mail lookup
+```
+
+- **Over JMAP for Contacts (RFC 9610):** one request with `ContactCard/query`
+  (`{"operator": "OR", "conditions": [{"name": q}, {"email": q}]}`, limit 20)
+  and `ContactCard/get` of `name` and `emails` by back-reference. A server
+  that refuses that filter is asked again with the free-text one
+  (`{"text": q}`). Names come from `name.full`, else the name's components;
+  each address of a card is one person, preferred first, and only addresses
+  the feed takes (one `@`, a dot after it) are kept. A name or address that
+  starts with the query comes first.
+- **Output:** `{"ok": true, "available": true, "people": [{"name"?, "address"}], "note": null}`,
+  at most 20 people, names and addresses only. When the token's session has no
+  `urn:ietf:params:jmap:contacts`, `available` is false and the note says the
+  token needs the Contacts scope; the clients then stop asking for that card
+  and show the note under the field.
+- **Token:** the actions token (as for the other actions), never the mail
+  source's read-only one. A token with full scope includes Contacts.
+- **Nothing kept:** no cache, and the source log says only how many were
+  found, never the query or who.
+- **Limits:** 6 s a request and 8 s in all inside the script; Signals stops a
+  lookup at 10 s, runs at most two at once per card, and never holds one
+  behind the card's running action (a lookup only reads). The feed keeps only
+  valid addresses, once each, at most 20.
+
 ## Events
 
 `mail.new` data: `emailId`, `threadId`, `messageId`, `inReplyTo`, `subject`,
@@ -324,8 +361,9 @@ node --test test/*.test.mjs
 - `test/security.test.mjs`: the URL pinning (hostile hrefs and JMAP sessions never get a request with credentials), `setPartstat`'s scope (a VALARM's ATTENDEE, another attendee, a folded UID, a series with overrides and a new override), call-link validation, state file permissions and bad `dropSenders` patterns.
 - `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted).
 - `test/mail-actions.test.mjs`: the mail action script against the fake server, which takes writes the way Fastmail does (`Email/set` patches and creates, `EmailSubmission/set` with creation references and `onSuccessUpdateEmail`, `Identity/get`; `accountReadOnly` for the read-only token, `unknownMethod` without the submission capability). Archive and read act once; send and forward go out once across retries, a second run at the same time, a submission Fastmail took but answered too late, and a draft left behind; a refused submission leaves no draft and is never `ok`; a card whose sender doesn't match sends nothing; no, read-only or refused tokens write nothing; slow answers end in a note within the limit.
+- `test/contacts.test.mjs`: the contacts lookup against the fake server's `ContactCard/query` and `/get` (RFC 9610 filters, OR, back-references; contacts only for the writable token, and hooks for a token without them and a server that takes only the free-text filter). People by name and by address, at most 20, names and addresses only, nothing written; nothing typed asks nothing; no contacts capability answers `available: false` with a note; the read-only token and a missing token look up nothing; a slow server ends in a note within the limit.
 - `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential or a failing `credentialsCommand`, credentials from a command, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series.
-- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits. With `mailCards` on, a friend's mail is an email card: Draft reply wakes Comms and its draft comes back on the open card; Send reply, Forward and Archive run `actions/mail` through the feed's script runner, act on the fake Fastmail once, and close the card as `sent`, `forwarded` and `archived`.
+- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits. With `mailCards` on, a friend's mail is an email card: Draft reply wakes Comms and its draft comes back on the open card; Forward's field finds a contact through `feed.recipients.search` and the same script's lookup; Send reply, Forward and Archive run `actions/mail` through the feed's script runner, act on the fake Fastmail once, and close the card as `sent`, `forwarded` and `archived`.
 
 These tests run with `node --test`, not with the package's vitest suite, which covers `src/` only.
 
@@ -336,9 +374,14 @@ These tests run with `node --test`, not with the package's vitest suite, which c
 ```sh
 node test/live-check.mjs mail --dir <signals>/sources/fastmail-mail          # read-only
 node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail  # read-only: the actions token
+node test/live-check.mjs contacts --dir <signals>/sources/fastmail-mail      # read-only: the contacts lookup
 node test/live-check.mjs calendar --dir <signals>/sources/fastmail-calendar  # read-only
 node test/live-check.mjs invite-roundtrip --calendar <name or number> --dir …  # writes, then deletes
 ```
+
+`contacts` uses the actions token: it prints whether the session offers JMAP
+contacts and how many people a lookup finds (`--query <text>`, default `a`),
+never a name, address or the query. Exit 78 when the token has no contacts.
 
 `invite-roundtrip` creates a test event 30 days out. Its organizer is made up
 (`organizer@example.invalid`), and `SCHEDULE-AGENT=CLIENT` keeps the server
@@ -348,6 +391,7 @@ stored PARTSTAT, and deletes the event. Never point it at a real invite.
 ### Checklist after install
 
 - [ ] `live-check mail`: the session works, `calendars over JMAP: false`, the EventSource opens, and a ping arrives within about 30 s.
+- [ ] `live-check contacts`: `contacts capability: true` and a non-zero count for a common letter. Then Forward on an email card: typing two letters of a contact's name lists them under the card's suggestions.
 - [ ] `live-check calendar`: PROPFIND and REPORT work, and the number of event calendars is right. Subscribed calendars are read-only, which is fine for polling.
 - [ ] The Signals page shows `fastmail-mail` connected, with a heartbeat every minute, and `fastmail-calendar` running every 60 s.
 - [ ] A mail from someone you've written to wakes Comms within seconds (the recent-events log shows `wake`, "known correspondent").
