@@ -56,6 +56,7 @@ import { threadModel } from "./thread-model";
 import { rpcErrorStatus } from "./kit/server/index";
 import { mapPool } from "./kit/pool";
 import { errorMessage } from "./kit/format";
+import { threadHolds } from "./thread-holds";
 
 type Sdk = BbPluginApi["sdk"];
 /** SDK 0.6.104 overloads timeline (a delta read too); a full read has `rows`. */
@@ -907,7 +908,7 @@ export const TRIAGE_NOTE = "Urgent report. You decide what the user sees: if you
  */
 export async function alertBot(sdk: Sdk, input: { botThreadId: string; senderThreadId?: string | null; line: string; note?: string; push?: { botId: string; title: string; body: string; coalesceKey: string } | null }): Promise<void> {
   await sdk.threads.send({
-    threadId: input.botThreadId, mode: "auto", ...(input.senderThreadId ? { senderThreadId: input.senderThreadId } : {}),
+    threadId: await threadHolds.redirect(input.botThreadId), mode: "auto", ...(input.senderThreadId ? { senderThreadId: input.senderThreadId } : {}),
     input: [
       { type: "text", text: input.senderThreadId ? input.line : markStudioLine(input.line), mentions: [] },
       { type: "text", text: input.note ?? "Runner report, already shown to the user as is. Don't reply or acknowledge it; reply exactly [PASS] unless it asks you to act on something.", mentions: [], visibility: "agent-only" },

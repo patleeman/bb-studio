@@ -116,6 +116,16 @@ export function setEnabled(dir: string, enabled: boolean): void {
   renameSync(temp, file);
 }
 
+/** Names another owner (a runner or thread id) in its source.json, keeping every other field. */
+export function setOwner(dir: string, owner: string): void {
+  const file = join(dir, "source.json");
+  const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  raw.owner = owner;
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(raw, null, 2)}\n`);
+  renameSync(temp, file);
+}
+
 /** The saved cursor (cursor.json), or null. */
 export function readCursor(dir: string): string | null {
   try {

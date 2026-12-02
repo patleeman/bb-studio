@@ -156,6 +156,15 @@ export class TaskStore {
     this.changed();
   }
 
+  /** A thread moved (src/bot/main-move.ts): the tasks it owns or that belong to its conversation name the new thread. Returns how many changed. */
+  repointThread(from: string, to: string): number {
+    const owner = `thread:${from}`;
+    const tasks = this.rows("SELECT record FROM tasks WHERE owner = ? OR conversation = ?", owner, from)
+      .map((t) => ({ ...t, owner: t.owner === owner ? `thread:${to}` : t.owner, conversation: t.conversation === from ? to : t.conversation }));
+    this.saveAll(tasks);
+    return tasks.length;
+  }
+
   event(id: string, type: string, data: unknown = {}): void {
     this.db.prepare("INSERT INTO task_events (task_id, type, at, data) VALUES (?, ?, ?, ?)").run(id, type, this.now(), JSON.stringify(data));
   }
