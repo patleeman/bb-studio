@@ -157,9 +157,9 @@
       "budget": 6
     },
     "apps/cli/src/commands/server.ts": {
-      "seam": "import-sync",
-      "intent": "Registers the `bb server mirror` commands (commands/fork-import.ts).",
-      "budget": 2
+      "seam": "import-sync, export-timeout",
+      "intent": "Registers the `bb server mirror` commands (commands/fork-import.ts). One fork import (server-export-timeout.fork.ts): `bb server export` takes --timeout <seconds> (default 1800) and runs inside withServerExportTimeout, which raises undici's headers timeout for the export only, so a server that needs more than 300 s to build its archive does not fail the export.",
+      "budget": 16
     },
     "apps/server/src/server.ts": {
       "seam": "import-sync, approvals, skills-registry-policy, thread-successor, text-completion, list-quiet, provider-move, recently-deleted, headless-approver",
