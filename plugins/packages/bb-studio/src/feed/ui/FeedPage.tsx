@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../../kit/ui/icon";
-import { openAppPath } from "../../kit/app/index";
 import { SIGNALS_PATH } from "../../signals/ui/route";
 import { errorMessage } from "../../kit/format";
 import { BotPageLayout } from "../../ui/bot-page";
@@ -141,7 +140,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
 
   return (
     <BotPageLayout title="Home" testId="feed-page" wide actions={
-      <button type="button" data-testid="feed-signals-link" onClick={() => openAppPath(SIGNALS_PATH)}
+      <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}
         className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">
         <Icon name="Zap" className="size-3.5" />Signals
       </button>
