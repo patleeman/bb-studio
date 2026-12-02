@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
-import { FEED_PUBLISHER_CAP, FEED_WONT_DO_REASON_MAX, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
+import { z } from "zod";
+import { FEED_PUBLISHER_CAP, FEED_WONT_DO_REASON_MAX, feedHandledSpec, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MARKER, FEED_FEEDBACK_MARKER, FEED_GONE_NOTE, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedPublisherGone, FeedService, type FeedDeps } from "./service";
 import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
@@ -314,8 +315,9 @@ describe("FeedService", () => {
 describe("feed contract", () => {
   it("names every RPC the plan lists", () => {
     expect(Object.keys(feedRpcContract).sort()).toEqual([
-      "feed.act", "feed.count", "feed.dismiss", "feed.done", "feed.edit", "feed.feedback", "feed.item.get",
-      "feed.overview", "feed.publish", "feed.recipients.search", "feed.reopen", "feed.resolve", "feed.snooze",
+      "feed.act", "feed.ask", "feed.ask.default", "feed.ask.reply", "feed.ask.target", "feed.ask.threads", "feed.count", "feed.dismiss", "feed.done", "feed.edit", "feed.feedback", "feed.filters",
+      "feed.handled", "feed.handled.clear", "feed.handled.undo", "feed.home", "feed.item.get",
+      "feed.overview", "feed.publish", "feed.read", "feed.recipients.search", "feed.reopen", "feed.resolve", "feed.snooze",
     ]);
   });
 });
@@ -327,7 +329,11 @@ describe("the studio skill's feed section", () => {
     const section = skill.slice(skill.indexOf("## Publishing to the feed"), skill.indexOf("## Conversations and workers"));
     const examples = [...section.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => JSON.parse(match[1]!));
     expect(examples.length).toBeGreaterThanOrEqual(4);
-    for (const example of examples) expect(() => validatePublish(example, 1_700_000_000_000), example.key).not.toThrow();
+    for (const example of examples) {
+      // feed_handled's input, or feed_publish's.
+      if ("entries" in example && !("kind" in example)) expect(z.array(feedHandledSpec).min(1).safeParse(example.entries).success).toBe(true);
+      else expect(() => validatePublish(example, 1_700_000_000_000), example.key).not.toThrow();
+    }
     expect(section).toContain("[bb feed action]");
     for (const kind of Object.keys(EXAMPLES)) expect(section).toContain(`| \`${kind}\` |`);
   });

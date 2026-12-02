@@ -3,7 +3,7 @@
 // guide; the tool descriptions stay short.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { FEED_PUBLISHER_CAP, feedAction, feedActionSpec, feedPublishSpec, type FeedItem } from "./contract";
+import { FEED_FILTERS_MAX, FEED_HANDLED_MAX, FEED_PUBLISHER_CAP, feedAction, feedActionSpec, feedAnchor, feedFilterSpec, feedHandledSpec, feedPublishSpec, feedTag, type FeedItem } from "./contract";
 import { FEED_ACTION_MARKER, FeedError, type FeedService } from "./service";
 import { FeedValidationError } from "./validate";
 
@@ -55,6 +55,9 @@ export function registerFeedTools(bb: Pick<BbPluginApi, "agents">, feed: () => F
       secondary: z.array(feedAction).max(2).optional(),
       priority: z.enum(["high", "normal", "low"]).optional(),
       expiresAt: z.number().int().optional(),
+      anchor: feedAnchor.optional(),
+      tags: z.array(feedTag).max(8).optional(),
+      filters: z.array(z.string()).max(FEED_FILTERS_MAX).optional(),
     }),
     execute: async ({ id, key, ...changes }, ctx) => {
       if (!id && !key) return "Give id or key.";
@@ -72,6 +75,30 @@ export function registerFeedTools(bb: Pick<BbPluginApi, "agents">, feed: () => F
       try {
         const item = await feed().resolveFromThread(ctx.threadId, { id, key }, ok, note?.trim() || null, keepOpen ?? false);
         return !ok ? `Marked ${item.id} failed; it stays in the feed with your note.` : keepOpen ? `Done; ${item.id} stays in the feed.` : `Resolved ${item.id}.`;
+      } catch (error) { return failure(error); }
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "feed_filters",
+    description: `Declare your filters: chips on the user's Home that show your items that match (at most ${FEED_FILTERS_MAX}). Each is { id, name, icon?, match: { kind?, tag?, keyPrefix? } }; an empty match takes all your items, and an item you publish with filters: [id] is in that one too. Filters with the same name from any publisher are one chip. This replaces what you declared before; [] takes them away. A runner or automation declares once for all its runs.`,
+    parameters: z.object({ filters: z.array(feedFilterSpec).max(FEED_FILTERS_MAX) }),
+    execute: async ({ filters }, ctx) => {
+      try {
+        const declared = await feed().filtersFromThread(ctx.threadId, filters);
+        return declared.length ? `Declared: ${declared.map((filter) => `${filter.id} (${filter.name})`).join(", ")}.` : "Your filters are gone.";
+      } catch (error) { return failure(error); }
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "feed_handled",
+    description: `Tell the user what you did for them, without asking: rows under "Handled for you" at the bottom of Home, for today only (never counted or pushed). Each entry is { id, text, who?, at?, undo? | link? }; sending an id again updates it. With undo: true the user may undo it, and you get "[bb feed undo]" with the id: undo the work then. Use it instead of a feed item for things that are done.`,
+    parameters: z.object({ entries: z.array(feedHandledSpec).min(1).max(FEED_HANDLED_MAX) }),
+    execute: async ({ entries }, ctx) => {
+      try {
+        const rows = await feed().handledFromThread(ctx.threadId, entries);
+        return `Handled: ${rows.length === 1 ? "1 entry" : `${rows.length} entries`} on Home.`;
       } catch (error) { return failure(error); }
     },
   });

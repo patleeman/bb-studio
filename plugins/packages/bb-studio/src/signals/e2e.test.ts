@@ -66,6 +66,8 @@ function harness(db: Database.Database, root: string, clock: { offset: number },
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
       item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
+      handled: async (entries, botId) => { await feed.handledFromPlugin(PLUGIN, entries, null, botId); },
+      filters: (parts) => feed.filtersFromStudio(PLUGIN, parts),
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { if (options.wakeMs) await new Promise((resolve) => setTimeout(resolve, options.wakeMs)); sent.push({ threadId, text }); } }),
     defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
@@ -148,11 +150,12 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     // Drop: logged only.
     expect(first.signals.store.get("push", "d1")).toMatchObject({ result: "drop", status: "done" });
 
-    // Digest: one card for the day with both lines.
+    // Digest: a Handled for you row each, no feed card.
     const items = first.feedStore.openOf({ type: "plugin", id: PLUGIN });
-    const digest = items.find((item) => item.kind === "digest")!;
-    expect(digest.publisher.title).toBe("Signals");
-    expect((digest.payload as { entries: unknown[] }).entries).toHaveLength(2);
+    expect(items.some((item) => item.kind === "digest")).toBe(false);
+    const handled = first.feedStore.handledSince("bot_main", 0);
+    expect(handled).toHaveLength(2);
+    expect(handled[0]).toMatchObject({ publisher: { title: "Signals" }, undo: false });
 
     // Card: its button runs the action script with the event, then the item is resolved.
     const card = items.find((item) => item.key === "signals:push:c1")!;
@@ -248,10 +251,9 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     const open = feedStore.openOf({ type: "plugin", id: PLUGIN });
     expect(open.filter((item) => item.key.startsWith("signals:a:"))).toHaveLength(5);
     expect(open.filter((item) => item.key.startsWith("signals:b:"))).toHaveLength(5);
-    // Both sources' digest lines reach the one card (serialized per Bot).
-    const digests = open.filter((item) => item.kind === "digest");
-    expect(digests).toHaveLength(1);
-    expect((digests[0]!.payload as { entries: unknown[] }).entries).toHaveLength(2);
+    // Both sources' digest lines are Handled rows, outside the cap.
+    expect(open.some((item) => item.kind === "digest")).toBe(false);
+    expect(feedStore.handledSince("bot_main", 0)).toHaveLength(2);
     expect(signals.store.get("a", "a5")).toMatchObject({ status: "failed", note: expect.stringMatching(/5 open cards from this source/) });
     // The digest and alerts publish though every source is full; a reserved folder name can't run.
     expect(signals.overview().sources.find((entry) => entry.id === "digest")?.error).toMatch(/reserved/);

@@ -31,7 +31,7 @@ const CODE = ["code_workspace_open", "code_editor_state", "code_show", "code_edi
 const WORKBENCH = ["workbench_list", "workbench_open", "workbench_tab", "workbench_arrange"];
 const LOOKS = ["theme", "presence"];
 /** Publishing to the feed: Main, conversations, workers and runners prepare items for the user. */
-const FEED = ["feed_publish", "feed_update", "feed_resolve"];
+const FEED = ["feed_publish", "feed_update", "feed_resolve", "feed_handled", "feed_filters"];
 
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {

@@ -15,7 +15,11 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
   bots: [["main_provider_id", "TEXT"], ["main_model", "TEXT"], ["main_reasoning", "TEXT"]],
   // The feed (src/feed/store.ts; FeedStore ensures these too): Won't do's one-line reason, the
   // card's actions as published (src/feed/actions.ts) and how a closed item ended (its outcome).
-  feed_items: [["close_reason", "TEXT"], ["action_list", "TEXT"], ["closed_as", "TEXT"]],
+  feed_items: [["close_reason", "TEXT"], ["action_list", "TEXT"], ["closed_as", "TEXT"],
+    // Home (src/feed/home.ts): the anchor (JSON) and when a meeting ends (it leaves then), the tags and own filter ids (JSON), the unread mark
+    // (1 unread; NULL, an item from before it, reads as read), when it last came to the Inbox, and the
+    // thread Ask goes to by default (a Signals source's owner).
+    ["anchor", "TEXT"], ["ends_at", "INTEGER"], ["tags", "TEXT"], ["filter_ids", "TEXT"], ["unread", "INTEGER"], ["surfaced_at", "INTEGER"], ["owner_thread", "TEXT"]],
 };
 
 /**
@@ -45,6 +49,55 @@ export const FEED_REPLIES_TABLE = `CREATE TABLE IF NOT EXISTS feed_replies (
      PRIMARY KEY (thread_id, sequence)
    )`;
 
+/**
+ * The filters each publisher declared for Home's chips (src/feed/home.ts).
+ * `scope`: a part of the publisher with its own filters (a Signals source),
+ * '' for the whole publisher; `scope_prefix` binds them to that part's keys.
+ */
+export const FEED_FILTERS_TABLE = `CREATE TABLE IF NOT EXISTS feed_filters (
+     publisher_type TEXT NOT NULL,
+     publisher_id TEXT NOT NULL,
+     scope TEXT NOT NULL,
+     filter_id TEXT NOT NULL,
+     spec TEXT NOT NULL,
+     scope_prefix TEXT,
+     position INTEGER NOT NULL,
+     declared_at INTEGER NOT NULL,
+     PRIMARY KEY (publisher_type, publisher_id, scope, filter_id)
+   )`;
+
+/**
+ * Handled for you (src/feed/store.ts): what a publisher did for the user,
+ * shown until the day ends. `entry_id` is the publisher's id for it.
+ */
+export const FEED_HANDLED_TABLE = `CREATE TABLE IF NOT EXISTS feed_handled (
+     id TEXT PRIMARY KEY,
+     bot_id TEXT NOT NULL,
+     publisher_type TEXT NOT NULL,
+     publisher_id TEXT NOT NULL,
+     publisher_title TEXT NOT NULL,
+     entry_id TEXT NOT NULL,
+     text TEXT NOT NULL,
+     who TEXT,
+     at INTEGER NOT NULL,
+     undo INTEGER NOT NULL,
+     link TEXT,
+     callback TEXT,
+     thread_id TEXT,
+     undone_at INTEGER,
+     cleared_at INTEGER,
+     UNIQUE (bot_id, publisher_type, publisher_id, entry_id)
+   )`;
+
+/** The thread Ask about this goes to, per Bot, for one publisher's items or one filter's (scope "publisher:<type>:<id>" or "filter:<id>"). */
+export const FEED_ASK_DEFAULTS_TABLE = `CREATE TABLE IF NOT EXISTS feed_ask_defaults (
+     bot_id TEXT NOT NULL,
+     scope TEXT NOT NULL,
+     thread_id TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (bot_id, scope)
+   )`;
+
 /** Marks from before bot_needs_you_flags, kept only in bot_threads.needs_you_*, copied in (a no-op once they are there). */
 export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_flags (thread_id, source, reason, at)
      SELECT thread_id, COALESCE(needs_you_source, 'bot'), needs_you_reason, COALESCE(needs_you_at, updated_at)
@@ -58,6 +111,10 @@ export const NEEDS_YOU_FLAGS_BACKFILL = `INSERT OR IGNORE INTO bot_needs_you_fla
 export const ENSURED_TABLES: readonly string[] = [
   NEEDS_YOU_FLAGS_TABLE,
   FEED_REPLIES_TABLE,
+  FEED_FILTERS_TABLE,
+  FEED_HANDLED_TABLE,
+  `CREATE INDEX IF NOT EXISTS feed_handled_day ON feed_handled (bot_id, at)`,
+  FEED_ASK_DEFAULTS_TABLE,
   // A conversation's Workspace (src/workbench-agent/store.ts): its tabs, open and closed, and its state.
   `CREATE TABLE IF NOT EXISTS thread_workbench_tabs (
      thread_id TEXT NOT NULL,

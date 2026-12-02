@@ -67,10 +67,14 @@ export function setupSignals(deps: {
     db: deps.db,
     root: signalsDir(bb.server.experimental_dataDir, bb.pluginId),
     feed: {
-      publish: async (spec, botId, capGroup) => {
-        const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
+      publish: async (spec, botId, capGroup, owner) => {
+        // Ask about a card goes to its source's owner: a thread, or a runner's thread.
+        const ownerThread = owner?.startsWith("run_") ? deps.runners.byId(owner)?.threadId ?? null : owner ?? null;
+        const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup, { owner: ownerThread });
         return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
       },
+      handled: async (entries, botId) => { await deps.feed.handledFromPlugin(SIGNALS_PLUGIN_ID, entries, null, botId); },
+      filters: (parts) => deps.feed.filtersFromStudio(SIGNALS_PLUGIN_ID, parts),
       item: (key, botId) => { const owner = botId ?? deps.defaultBot(); return owner ? deps.feed.store.byKey(owner, { type: "plugin", id: SIGNALS_PLUGIN_ID }, key) : null; },
       resolve: (key, ok, note, botId, keepOpen) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },

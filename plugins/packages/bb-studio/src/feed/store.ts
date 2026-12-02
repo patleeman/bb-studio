@@ -2,12 +2,13 @@
 // no routing, timers or realtime here (src/feed/service.ts does those).
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { ENSURED_COLUMNS, ensureColumns, ensureTables, FEED_REPLIES_TABLE } from "../schema-columns";
+import { ENSURED_COLUMNS, ensureColumns, ensureTables, FEED_ASK_DEFAULTS_TABLE, FEED_FILTERS_TABLE, FEED_HANDLED_TABLE, FEED_REPLIES_TABLE } from "../schema-columns";
 import { type LegacyClose, legacyFields, resolveActions, swipeOf } from "./actions";
 import {
   FEED_PROBATION_DOWNS, FEED_PROBATION_RECOVERY,
-  type FeedAction, type FeedActionSpec, type FeedItem, type FeedItemAction, type FeedState,
+  type FeedAction, type FeedActionSpec, type FeedAnchor, type FeedFilterSpec, type FeedHandledSpec, type FeedItem, type FeedItemAction, type FeedState,
 } from "./contract";
+import { anchorEnd, anchorOf, type FilterDeclaration, type HandledRow } from "./home";
 import type { CheckedPublish } from "./validate";
 
 /** A publisher: a thread, a plugin, or a runner or automation whose run threads come and go (src/feed/service.ts). */
@@ -23,7 +24,24 @@ interface Row {
   edits: string; working_action: string | null; working_at: number | null; outcome: string | null; callback: string | null;
   thread_id: string | null; notify_close: number; close_reason: string | null;
   action_list: string | null; closed_as: string | null;
+  anchor: string | null; ends_at: number | null; tags: string | null; filter_ids: string | null;
+  unread: number | null; surfaced_at: number | null; owner_thread: string | null;
 }
+
+interface HandledDbRow {
+  id: string; bot_id: string; publisher_type: PublisherRef["type"]; publisher_id: string; publisher_title: string;
+  entry_id: string; text: string; who: string | null; at: number; undo: number; link: string | null;
+  callback: string | null; thread_id: string | null; undone_at: number | null; cleared_at: number | null;
+}
+
+const handledRow = (row: HandledDbRow): HandledRow => ({
+  id: row.id, text: row.text, who: row.who ?? row.publisher_title, at: row.at, undo: !!row.undo,
+  link: row.link ? JSON.parse(row.link) : null, undone: row.undone_at != null,
+  publisher: { type: row.publisher_type, id: row.publisher_id, title: row.publisher_title },
+});
+
+/** Handled rows are kept a week (Home shows today's). */
+const HANDLED_KEEP_MS = 7 * 86_400_000;
 
 /**
  * The card's actions as saved (action_list): what the publisher gave
@@ -67,6 +85,7 @@ const PRIORITY_ORDER = "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 EL
 function toItem(row: Row, legacyCloses: LegacyCloses): FeedItem {
   const payload = JSON.parse(row.payload) as Record<string, unknown>;
   const { actions, finish } = actionsOf(row, payload, legacyCloses);
+  const given = row.anchor ? JSON.parse(row.anchor) as FeedAnchor : null;
   return {
     id: row.id,
     botId: row.bot_id,
@@ -96,6 +115,11 @@ function toItem(row: Row, legacyCloses: LegacyCloses): FeedItem {
     outcome: row.outcome ? JSON.parse(row.outcome) : null,
     closeReason: row.close_reason ?? null,
     closedAs: CLOSED_STATES.includes(row.state) ? row.closed_as ?? row.state : null,
+    anchor: anchorOf({ kind: row.kind, payload }, given),
+    tags: row.tags ? JSON.parse(row.tags) as string[] : [],
+    filters: row.filter_ids ? JSON.parse(row.filter_ids) as string[] : [],
+    unread: row.unread === 1,
+    surfacedAt: row.surfaced_at ?? row.created_at,
   };
 }
 
@@ -110,6 +134,8 @@ export interface PublishOptions {
   capGroup?: string | null;
   /** A plugin publisher's callback method. */
   callback?: string | null;
+  /** The thread Ask about this goes to by default (Studio's own publishers: a Signals source's owner). */
+  owner?: string | null;
   /** The thread publishing it now (a thread publisher's own id, or a runner's or automation's run thread). */
   threadId?: string | null;
 }
@@ -126,7 +152,7 @@ export class FeedStore {
   private readonly legacyCloses: LegacyCloses;
 
   constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now, options: FeedStoreOptions = {}) {
-    ensureTables(db, [FEED_REPLIES_TABLE]);
+    ensureTables(db, [FEED_REPLIES_TABLE, FEED_FILTERS_TABLE, FEED_HANDLED_TABLE, FEED_ASK_DEFAULTS_TABLE]);
     ensureColumns(db, { feed_items: ENSURED_COLUMNS.feed_items! });
     this.legacyCloses = options.legacyCloses ?? {};
   }
@@ -166,6 +192,22 @@ export class FeedStore {
   givenActions(id: string): SavedActions["given"] {
     const row = this.db.prepare("SELECT action_list FROM feed_items WHERE id = ?").get(id) as { action_list: string | null } | undefined;
     return row?.action_list ? (JSON.parse(row.action_list) as SavedActions).given : null;
+  }
+
+  /** What the publisher gave for the item's anchor, tags and own filters (feed_update keeps them). */
+  givenHome(id: string): { anchor: FeedAnchor | null; tags: string[]; filters: string[] } {
+    const row = this.db.prepare("SELECT anchor, tags, filter_ids FROM feed_items WHERE id = ?").get(id) as Pick<Row, "anchor" | "tags" | "filter_ids"> | undefined;
+    return { anchor: row?.anchor ? JSON.parse(row.anchor) : null, tags: row?.tags ? JSON.parse(row.tags) : [], filters: row?.filter_ids ? JSON.parse(row.filter_ids) : [] };
+  }
+
+  /** The thread a Studio publisher named as the item's owner (Ask about this goes there by default). */
+  ownerThread(id: string): string | null {
+    return (this.db.prepare("SELECT owner_thread FROM feed_items WHERE id = ?").get(id) as { owner_thread: string | null } | undefined)?.owner_thread ?? null;
+  }
+
+  /** The user opened the item (read), or marked it unread. */
+  setUnread(id: string, unread: boolean): FeedItem | null {
+    return this.update(id, "unread = @unread", { unread: unread ? 1 : 0 });
   }
 
   /**
@@ -264,6 +306,12 @@ export class FeedStore {
       link: spec.link ? JSON.stringify(spec.link) : null, priority: spec.priority ?? "normal",
       expires_at: spec.expiresAt ?? null, callback: options.callback ?? null,
       thread_id: options.threadId ?? null, notify_close: spec.notifyOnClose ? 1 : 0,
+      anchor: spec.anchor ? JSON.stringify(spec.anchor) : null,
+      // A meeting leaves when it ends (expire() closes it then), unless it expires sooner.
+      ends_at: anchorEnd(anchorOf({ kind: spec.kind, payload: spec.payload }, spec.anchor)),
+      tags: spec.tags?.length ? JSON.stringify([...new Set(spec.tags)]) : null,
+      filter_ids: spec.filters?.length ? JSON.stringify([...new Set(spec.filters)]) : null,
+      owner_thread: options.owner ?? null,
     };
     if (existing) {
       const reopen = existing.state === "expired";
@@ -272,16 +320,19 @@ export class FeedStore {
       this.db.prepare(`UPDATE feed_items SET publisher_title = @publisher_title, kind = @kind, title = @title, summary = @summary, reason = @reason,
           payload = @payload, primary_action = @primary_action, secondary = @secondary, done_label = @done_label, action_list = @action_list, link = @link,
           priority = @priority, expires_at = @expires_at, callback = COALESCE(@callback, callback), thread_id = COALESCE(@thread_id, thread_id), notify_close = @notify_close, updated_at = @now,
-          outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}'" : ""}
-          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, closed_as = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL, told_closed = 0" : ""}
+          anchor = @anchor, ends_at = @ends_at, tags = @tags, filter_ids = @filter_ids, owner_thread = COALESCE(@owner_thread, owner_thread),
+          outcome = CASE WHEN working_action IS NULL THEN NULL ELSE outcome END${payloadChanged ? ", edits = '{}', unread = 1" : ""}
+          ${reopen ? ", state = 'new', snooze_until = NULL, closed_at = NULL, closed_as = NULL, feedback = NULL, edits = '{}', working_action = NULL, working_at = NULL, outcome = NULL, told_closed = 0, unread = 1, surfaced_at = @now" : ""}
         WHERE id = @id`).run({ ...fields, now, id: existing.id });
       return { status: reopen ? "reopened" : "updated", item: this.get(existing.id)! };
     }
     const id = `fd_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
     this.db.prepare(`INSERT INTO feed_items (id, bot_id, publisher_type, publisher_id, publisher_title, key, kind, title, summary, reason,
-        payload, primary_action, secondary, done_label, action_list, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback, thread_id, notify_close)
+        payload, primary_action, secondary, done_label, action_list, link, priority, state, snooze_until, expires_at, created_at, updated_at, edits, callback, thread_id, notify_close,
+        anchor, ends_at, tags, filter_ids, unread, surfaced_at, owner_thread)
       VALUES (@id, @bot_id, @publisher_type, @publisher_id, @publisher_title, @key, @kind, @title, @summary, @reason,
-        @payload, @primary_action, @secondary, @done_label, @action_list, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback, @thread_id, @notify_close)`)
+        @payload, @primary_action, @secondary, @done_label, @action_list, @link, @priority, 'new', NULL, @expires_at, @now, @now, '{}', @callback, @thread_id, @notify_close,
+        @anchor, @ends_at, @tags, @filter_ids, 1, @now, @owner_thread)`)
       .run({ ...fields, id, bot_id: botId, publisher_type: publisher.type, publisher_id: publisher.id, key: spec.key, now });
     return { status: "created", item: this.get(id)! };
   }
@@ -372,15 +423,16 @@ export class FeedStore {
       const rows = (ids
         ? ids.map((id) => this.db.prepare("SELECT * FROM feed_items WHERE id = ? AND state = 'snoozed' AND snooze_until <= ?").get(id, now))
         : this.db.prepare("SELECT * FROM feed_items WHERE state = 'snoozed' AND snooze_until <= ?").all(now)).filter(Boolean) as Row[];
-      for (const row of rows) this.setState(row.id, "new");
+      // Back at the top of the Inbox, unread.
+      for (const row of rows) { this.setState(row.id, "new"); this.update(row.id, "unread = 1, surfaced_at = @now"); }
       return rows.map((row) => this.get(row.id)!);
     })();
   }
 
-  /** Open items past their expiry: expired. Answers them. */
+  /** Open items past their expiry, and meetings that ended: expired. Answers them. */
   expire(): FeedItem[] {
     return this.db.transaction(() => {
-      const rows = this.db.prepare("SELECT * FROM feed_items WHERE state IN ('new','snoozed') AND expires_at IS NOT NULL AND expires_at <= ?").all(this.now()) as Row[];
+      const rows = this.db.prepare("SELECT * FROM feed_items WHERE state IN ('new','snoozed') AND ((expires_at IS NOT NULL AND expires_at <= @now) OR (ends_at IS NOT NULL AND ends_at <= @now))").all({ now: this.now() }) as Row[];
       for (const row of rows) this.setState(row.id, "expired");
       return rows.map((row) => this.get(row.id)!);
     })();
@@ -390,13 +442,14 @@ export class FeedStore {
   list(botId: string, states: FeedState[]): FeedItem[] {
     const marks = states.map(() => "?").join(",");
     const order = states.length === 1 && states[0] === "snoozed" ? "snooze_until ASC" : `${PRIORITY_ORDER}, created_at DESC`;
-    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) ORDER BY ${order}`).all(botId, ...states, this.now()) as Row[]).map(this.toItem);
+    const now = this.now();
+    return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) AND (ends_at IS NULL OR ends_at > ?) ORDER BY ${order}`).all(botId, ...states, now, now) as Row[]).map(this.toItem);
   }
 
   /** Open (new) items for the sidebar's count, held publishers' left out. */
   count(botId: string): number {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items i LEFT JOIN feed_publishers p ON p.bot_id = i.bot_id AND p.publisher_type = i.publisher_type AND p.publisher_id = i.publisher_id
-      WHERE i.bot_id = ? AND i.state = 'new' AND (i.expires_at IS NULL OR i.expires_at > ?) AND p.probation_since IS NULL`).get(botId, this.now()) as { n: number }).n;
+      WHERE i.bot_id = ? AND i.state = 'new' AND (i.expires_at IS NULL OR i.expires_at > @now) AND (i.ends_at IS NULL OR i.ends_at > @now) AND p.probation_since IS NULL AND i.kind <> 'digest'`).get(botId, { now: this.now() }) as { n: number }).n;
   }
 
   /** "type:id" of a Bot's publishers on probation, in one query. */
@@ -427,6 +480,95 @@ export class FeedStore {
       counts[outcome] = (counts[outcome] ?? 0) + row.n;
     }
     return counts;
+  }
+
+  // Filters ----------------------------------------------------------------
+
+  /**
+   * Replaces what a publisher declared for one scope ('' for the whole
+   * publisher, a Signals source's id for its part); `scopePrefix` binds
+   * that scope's filters to its keys.
+   */
+  setFilters(publisher: Omit<PublisherRef, "title">, scope: string, filters: FeedFilterSpec[], scopePrefix: string | null = null): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM feed_filters WHERE publisher_type = ? AND publisher_id = ? AND scope = ?").run(publisher.type, publisher.id, scope);
+      const insert = this.db.prepare("INSERT INTO feed_filters (publisher_type, publisher_id, scope, filter_id, spec, scope_prefix, position, declared_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      filters.forEach((filter, index) => insert.run(publisher.type, publisher.id, scope, filter.id, JSON.stringify(filter), scopePrefix, index, this.now()));
+    })();
+  }
+
+  /** Every declared filter, in the order they were declared (a publisher that declares again goes last). */
+  filters(): FilterDeclaration[] {
+    return (this.db.prepare("SELECT publisher_type, publisher_id, spec, scope_prefix FROM feed_filters ORDER BY rowid").all() as { publisher_type: PublisherRef["type"]; publisher_id: string; spec: string; scope_prefix: string | null }[])
+      .map((row) => ({ publisher: { type: row.publisher_type, id: row.publisher_id }, spec: JSON.parse(row.spec) as FeedFilterSpec, scopePrefix: row.scope_prefix }));
+  }
+
+  /** The scopes a publisher declared filters for ('' and, for Signals, its sources). */
+  filterScopes(publisher: Omit<PublisherRef, "title">): string[] {
+    return (this.db.prepare("SELECT DISTINCT scope FROM feed_filters WHERE publisher_type = ? AND publisher_id = ?").all(publisher.type, publisher.id) as { scope: string }[]).map((row) => row.scope);
+  }
+
+  // Handled for you ----------------------------------------------------------
+
+  /** Adds or updates (same entry id) what a publisher handled; answers the rows. Rows older than a week go. */
+  addHandled(botId: string, publisher: PublisherRef, entries: FeedHandledSpec[], options: { callback?: string | null; threadId?: string | null } = {}): HandledRow[] {
+    return this.db.transaction(() => {
+      const now = this.now();
+      const ids: string[] = [];
+      for (const entry of entries) {
+        const existing = this.db.prepare("SELECT id FROM feed_handled WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND entry_id = ?")
+          .get(botId, publisher.type, publisher.id, entry.id) as { id: string } | undefined;
+        const id = existing?.id ?? `fh_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+        this.db.prepare(`INSERT INTO feed_handled (id, bot_id, publisher_type, publisher_id, publisher_title, entry_id, text, who, at, undo, link, callback, thread_id)
+            VALUES (@id, @bot, @type, @publisher, @title, @entry, @text, @who, @at, @undo, @link, @callback, @thread)
+          ON CONFLICT (id) DO UPDATE SET publisher_title = excluded.publisher_title, text = excluded.text, who = excluded.who, at = excluded.at, undo = excluded.undo, link = excluded.link,
+            callback = COALESCE(excluded.callback, callback), thread_id = COALESCE(excluded.thread_id, thread_id)`)
+          .run({
+            id, bot: botId, type: publisher.type, publisher: publisher.id, title: publisher.title, entry: entry.id, text: entry.text, who: entry.who ?? null,
+            at: entry.at ?? now, undo: entry.undo ? 1 : 0, link: entry.link ? JSON.stringify(entry.link) : null, callback: options.callback ?? null, thread: options.threadId ?? null,
+          });
+        ids.push(id);
+      }
+      this.db.prepare("DELETE FROM feed_handled WHERE at < ?").run(now - HANDLED_KEEP_MS);
+      return ids.map((id) => this.handled(id)!.row);
+    })();
+  }
+
+  /** One handled row, with what telling its publisher needs. */
+  handled(id: string): { row: HandledRow; botId: string; entryId: string; callback: string | null; threadId: string | null } | null {
+    const row = this.db.prepare("SELECT * FROM feed_handled WHERE id = ?").get(id) as HandledDbRow | undefined;
+    return row ? { row: handledRow(row), botId: row.bot_id, entryId: row.entry_id, callback: row.callback, threadId: row.thread_id } : null;
+  }
+
+  /** A Bot's handled rows since `since` that the user hasn't cleared, newest first. */
+  handledSince(botId: string, since: number): HandledRow[] {
+    return (this.db.prepare("SELECT * FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL ORDER BY at DESC").all(botId, since) as HandledDbRow[]).map(handledRow);
+  }
+
+  /** Marks a row undone; false when it was already (an Undo is told once). */
+  markUndone(id: string): boolean {
+    return this.db.prepare("UPDATE feed_handled SET undone_at = ? WHERE id = ? AND undone_at IS NULL AND undo = 1").run(this.now(), id).changes > 0;
+  }
+
+  /** Clears a Bot's handled rows since `since` (⇧E); answers how many. */
+  clearHandled(botId: string, since: number): number {
+    return this.db.prepare("UPDATE feed_handled SET cleared_at = ? WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL").run(this.now(), botId, since).changes;
+  }
+
+  // Ask about this -----------------------------------------------------------
+
+  /** The thread the user chose for Ask in a scope ("publisher:<type>:<id>", "filter:<id>"); null clears it. */
+  setAskDefault(botId: string, scope: string, threadId: string | null): void {
+    if (threadId) {
+      this.db.prepare("INSERT INTO feed_ask_defaults (bot_id, scope, thread_id, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (bot_id, scope) DO UPDATE SET thread_id = excluded.thread_id, updated_at = excluded.updated_at")
+        .run(botId, scope, threadId, this.now());
+    } else {
+      this.db.prepare("DELETE FROM feed_ask_defaults WHERE bot_id = ? AND scope = ?").run(botId, scope);
+    }
+  }
+
+  askDefault(botId: string, scope: string): string | null {
+    return (this.db.prepare("SELECT thread_id FROM feed_ask_defaults WHERE bot_id = ? AND scope = ?").get(botId, scope) as { thread_id: string } | undefined)?.thread_id ?? null;
   }
 
   // Probation -------------------------------------------------------------

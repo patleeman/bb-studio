@@ -22,9 +22,12 @@
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
 import {
-  FEED_PUBLISHER_CAP, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedOutcomeName, feedRecipient,
-  type FeedActionInput, type FeedCallbackInput, type FeedItem, type FeedItemAction, type FeedLookupRunner, type FeedPublishSpec, type FeedRecipient, type FeedScriptRunner,
+  FEED_PUBLISHER_CAP, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
+  type FeedActionInput, type FeedAskScope, type FeedAskTarget, type FeedCallbackInput, type FeedFilterSpec, type FeedHandledSpec, type FeedItem, type FeedItemAction,
+  type FeedLookupRunner, type FeedPublishSpec, type FeedRecipient, type FeedScriptRunner,
 } from "./contract";
+import { filterId, filtersOf, homeDay, homeView, mergeFilters, zoneOrLocal, type HandledRow } from "./home";
+import { z } from "zod";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
 
@@ -34,6 +37,8 @@ export const FEED_FEEDBACK_MARKER = "[bb feed feedback]";
 export const FEED_OFF_MARKER = "[bb feed off]";
 export const FEED_CLOSED_MARKER = "[bb feed closed]";
 export const FEED_REOPENED_MARKER = "[bb feed reopened]";
+export const FEED_UNDO_MARKER = "[bb feed undo]";
+export const FEED_ASK_MARKER = "[bb feed ask]";
 export const FEED_GONE_NOTE = "Publisher is gone.";
 /** What a plugin publisher's callback gets for each item a signal is about. */
 type TellPlugin = (Omit<FeedCallbackInput, "itemId" | "key"> & { item?: FeedItem })[];
@@ -90,6 +95,10 @@ export interface FeedDeps {
   changed(botId: string, itemIds: string[]): void;
   /** Start of the local day, for "done today". */
   startOfDay?(now: number): number;
+  /** A Bot's Main thread (Ask about this goes there when the item has no owner). */
+  mainThread?(botId: string): string | null;
+  /** Every Bot (a filter change redraws each Home's chips); the default Bot without it. */
+  botIds?(): string[];
   warn?(message: string): void;
 }
 
@@ -224,6 +233,33 @@ export function reopenedMessage(item: FeedItem, how: CloseHow, routed = false): 
   ].join("\n");
 }
 
+/**
+ * Ask about this: the user's question to a thread, with the item as data.
+ * The question is the user's own words (this is their message); the item's
+ * title, payload and draft are a publisher's words, so they go only in the
+ * fenced block. A draft edit goes through feed_update by its owner.
+ */
+export function askMessage(item: FeedItem, question: string, own: boolean): string {
+  return [
+    `${FEED_ASK_MARKER} ${JSON.stringify({ itemId: item.id, key: item.key, kind: item.kind })}`,
+    `The user is asking you about a ${item.kind} item on their Home (the item is in the block below). Answer here, briefly.${own
+      ? ` If they ask you to change its draft, change it with feed_update (id "${item.id}") and say what you changed; they keep or undo it on Home.`
+      : " It isn't your item, so you can't change it; say what you would change."}`,
+    ...dataBlock("item", "the item as its publisher sent it", { title: item.title, summary: item.summary, reason: item.reason, publisher: item.publisher.title, payload: item.payload, edits: item.edits }),
+    "",
+    question.trim(),
+  ].join("\n");
+}
+
+/** What a publisher hears when the user undoes one of its Handled for you entries: undo the work. The entry is data. */
+export function handledUndoMessage(row: HandledRow, entryId: string): string {
+  return [
+    `${FEED_UNDO_MARKER} ${JSON.stringify({ handledId: row.id, id: entryId })}`,
+    "The user pressed Undo on something you reported as handled for them (your entry id is in the line above). Undo that work now. If it can't be undone, tell the user in one line why. Don't call feed_resolve: this isn't a feed item.",
+    ...dataBlock("handled", "the entry as you reported it", { id: entryId, text: row.text }),
+  ].join("\n");
+}
+
 export function offMessage(): string {
   return `${FEED_OFF_MARKER} The user turned off your feed items. feed_publish will refuse them; tell the user in chat only when they ask.`;
 }
@@ -339,12 +375,12 @@ export class FeedService {
    * cap counts within (Signals: one source's cards), or null for an item
    * outside any cap (Signals' digest and alerts).
    */
-  async publishFromStudio(pluginId: string, input: unknown, callback: string, botId: string | undefined, capGroup: string | null): Promise<Published> {
+  async publishFromStudio(pluginId: string, input: unknown, callback: string, botId: string | undefined, capGroup: string | null, options: { owner?: string | null } = {}): Promise<Published> {
     const target = botId ?? this.deps.defaultBot();
     if (!target || !this.deps.botExists(target)) throw new FeedError(botId ? `No Bot ${botId}.` : "There is no Bot to publish to.");
     const publisher: PublisherRef = { type: "plugin", id: pluginId, title: await this.deps.pluginTitle(pluginId) };
     if (capGroup !== null && !validatePublish(input, this.now()).key.startsWith(capGroup)) throw new FeedError("The key must start with its cap group.");
-    return { ...this.publish(target, publisher, input, callback, null, capGroup), botId: target };
+    return { ...this.publish(target, publisher, input, callback, null, capGroup, options.owner ?? null), botId: target };
   }
 
   /**
@@ -368,11 +404,11 @@ export class FeedService {
     return this.deps.store.openOf(await this.publisherOf(threadId));
   }
 
-  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null): PublishResult & { warnings: string[] } {
+  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null): PublishResult & { warnings: string[] } {
     if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
     const spec = validatePublish(input, this.now());
     this.checkScripts(publisher, spec);
-    const result = this.deps.store.publish(botId, publisher, spec, { cap: FEED_PUBLISHER_CAP, callback, threadId, ...(capGroup !== undefined ? { capGroup } : {}) });
+    const result = this.deps.store.publish(botId, publisher, spec, { cap: FEED_PUBLISHER_CAP, callback, threadId, owner, ...(capGroup !== undefined ? { capGroup } : {}) });
     if (result.status !== "capped" && result.status !== "closed") {
       this.syncSnoozeTrigger(result.item);
       this.deps.changed(botId, [result.item.id]);
@@ -391,6 +427,7 @@ export class FeedService {
   /** feed_update: changes some fields of a thread's own item (by id or key); the rest stay. */
   async updateFromThread(threadId: string, ref: { id?: string; key?: string }, changes: Partial<FeedPublishSpec>): Promise<FeedItem> {
     const { item, publisher } = await this.ownItem(threadId, ref);
+    const given = this.deps.store.givenHome(item.id);
     const spec: FeedPublishSpec = {
       key: item.key, kind: changes.kind ?? item.kind, title: changes.title ?? item.title, summary: changes.summary ?? item.summary,
       reason: changes.reason ?? item.reason ?? undefined, payload: changes.payload ?? item.payload,
@@ -398,6 +435,9 @@ export class FeedService {
       link: changes.link ?? item.link ?? undefined,
       priority: changes.priority ?? item.priority, expiresAt: changes.expiresAt ?? item.expiresAt ?? undefined,
       notifyOnClose: this.deps.store.delivery(item.id)?.notifyClose ?? false,
+      ...((changes.anchor ?? given.anchor) ? { anchor: changes.anchor ?? given.anchor! } : {}),
+      tags: changes.tags ?? given.tags,
+      filters: changes.filters ?? given.filters,
     };
     // The item's own feed, whatever Bot the thread resolves to now.
     const result = this.publish(item.botId, { ...publisher, title: item.publisher.title }, spec, null, threadId);
@@ -790,6 +830,195 @@ export class FeedService {
       }], true);
     }
     return { item: next, probation };
+  }
+
+  /** The user opened an item (read), or marked it unread. */
+  read(id: string, unread = false): FeedItem {
+    const item = this.open(id);
+    if (item.unread === unread) return item;
+    const next = this.deps.store.setUnread(id, unread)!;
+    this.deps.changed(item.botId, [id]);
+    return next;
+  }
+
+  // Filters -------------------------------------------------------------------
+
+  /** Checks a filter list (at most 3, ids unique); throws FeedError naming the problem. */
+  private checkFilters(input: unknown): FeedFilterSpec[] {
+    const parsed = feedFilterList.safeParse(input);
+    if (!parsed.success) throw new FeedError(`Filters refused: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "filters"}: ${issue.message}`).join("; ")}.`);
+    return parsed.data;
+  }
+
+  /** feed_filters: a thread declares its publisher's filters (a runner's or automation's for all its runs). */
+  async filtersFromThread(threadId: string, input: unknown): Promise<FeedFilterSpec[]> {
+    const filters = this.checkFilters(input);
+    this.deps.store.setFilters(await this.publisherOf(threadId), "", filters);
+    this.changedEverywhere();
+    return filters;
+  }
+
+  /** feed.filters: a plugin declares its filters. */
+  filtersFromPlugin(pluginId: string, input: unknown): FeedFilterSpec[] {
+    const filters = this.checkFilters(input);
+    this.deps.store.setFilters({ type: "plugin", id: pluginId }, "", filters);
+    this.changedEverywhere();
+    return filters;
+  }
+
+  /**
+   * One of Studio's own publishers declares the filters of one of its parts
+   * (a Signals source: `scope` its id, `keyPrefix` its cards' keys), and
+   * drops the parts no longer there (`keep`).
+   */
+  filtersFromStudio(pluginId: string, parts: { scope: string; keyPrefix: string; filters: unknown }[]): string[] {
+    const publisher = { type: "plugin" as const, id: pluginId };
+    const problems: string[] = [];
+    const scopes = new Set(parts.map((part) => part.scope));
+    for (const scope of this.deps.store.filterScopes(publisher)) if (!scopes.has(scope)) this.deps.store.setFilters(publisher, scope, []);
+    for (const part of parts) {
+      try { this.deps.store.setFilters(publisher, part.scope, this.checkFilters(part.filters), part.keyPrefix); } catch (error) {
+        this.deps.store.setFilters(publisher, part.scope, []);
+        problems.push(`${part.scope}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    this.changedEverywhere();
+    return problems;
+  }
+
+  /** Filters changed: every Bot's Home redraws its chips. */
+  private changedEverywhere(): void {
+    const bots = this.deps.botIds?.() ?? [this.deps.defaultBot()].filter((bot): bot is string => !!bot);
+    for (const botId of bots) this.deps.changed(botId, []);
+  }
+
+  // Handled for you -----------------------------------------------------------
+
+  private checkHandled(input: unknown): FeedHandledSpec[] {
+    const parsed = z.array(feedHandledSpec).min(1).max(50).safeParse(input);
+    if (!parsed.success) throw new FeedError(`Handled refused: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "entries"}: ${issue.message}`).join("; ")}.`);
+    return parsed.data;
+  }
+
+  private addHandled(botId: string, publisher: PublisherRef, input: unknown, options: { callback?: string | null; threadId?: string | null }): HandledRow[] {
+    if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
+    const rows = this.deps.store.addHandled(botId, publisher, this.checkHandled(input), options);
+    this.deps.changed(botId, []);
+    return rows;
+  }
+
+  /** feed_handled: what a thread (or its runner or automation) handled for the user. */
+  async handledFromThread(threadId: string, input: unknown): Promise<HandledRow[]> {
+    const botId = this.deps.botForThread(threadId);
+    if (!botId) throw new FeedError("This thread has no Bot, so it has no feed.");
+    const publisher = await this.publisherOf(threadId);
+    const rows = this.addHandled(botId, publisher, input, { threadId });
+    this.deliverPending(publisher, threadId);
+    return rows;
+  }
+
+  /** feed.handled from a plugin (or Studio's own publishers: Signals). `callback` hears Undo. */
+  async handledFromPlugin(pluginId: string, input: unknown, callback: string | null, botId?: string): Promise<HandledRow[]> {
+    const target = botId ?? this.deps.defaultBot();
+    if (!target || !this.deps.botExists(target)) throw new FeedError(botId ? `No Bot ${botId}.` : "There is no Bot to publish to.");
+    return this.addHandled(target, { type: "plugin", id: pluginId, title: await this.deps.pluginTitle(pluginId) }, input, { callback });
+  }
+
+  /**
+   * Undo on a Handled row: the publisher hears it once (a thread by message,
+   * a runner or automation in its live thread, a plugin by its callback).
+   * An older digest item's entry runs that item's Undo action.
+   */
+  async undoHandled(id: string): Promise<HandledRow | null> {
+    const digest = /^(fd_[A-Za-z0-9]+)#(.+)$/.exec(id);
+    if (digest) {
+      const item = await this.act(digest[1]!, "undo", { entry: digest[2]! });
+      return { id, text: "", who: item.publisher.title, at: item.updatedAt, undo: true, link: null, undone: true, publisher: item.publisher };
+    }
+    const found = this.deps.store.handled(id);
+    if (!found) throw new FeedError(`No handled entry ${id}.`, "not_found");
+    if (!found.row.undo) throw new FeedError("This one can't be undone.");
+    if (!this.deps.store.markUndone(id)) return this.deps.store.handled(id)!.row;
+    const { row, entryId } = found;
+    this.deps.changed(found.botId, []);
+    try {
+      if (row.publisher.type === "plugin") {
+        if (!found.callback) throw new Error("The plugin gave no callback.");
+        await this.deps.callPlugin(row.publisher.id, found.callback, { itemId: id, key: entryId, actionId: "handled.undo", edits: {}, handled: { id: entryId, text: row.text } });
+      } else if (row.publisher.type === "thread") {
+        if (await this.deps.threadGone?.(row.publisher.id)) throw new FeedPublisherGone();
+        await this.deps.sendToThread(row.publisher.id, handledUndoMessage(row, entryId));
+      } else {
+        const text = handledUndoMessage(row, entryId);
+        const live = await this.deps.liveThread?.(row.publisher, { lastThreadId: found.threadId, botId: found.botId, create: true, firstMessage: () => text });
+        if (!live) throw new FeedPublisherGone();
+        if (!live.delivered) await this.deps.sendToThread(live.threadId, text);
+      }
+    } catch (error) {
+      this.deps.warn?.(`feed: couldn't undo ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      throw new FeedError(error instanceof FeedPublisherGone ? FEED_GONE_NOTE : `Couldn't reach ${row.publisher.title}.`);
+    }
+    return this.deps.store.handled(id)!.row;
+  }
+
+  /** ⇧E: today's Handled rows go, and the older digest items close as kept. Nothing is undone. */
+  clearHandled(botId: string | undefined, timeZone?: string): number {
+    const target = botId ?? this.deps.defaultBot();
+    if (!target) return 0;
+    const day = homeDay(this.now(), zoneOrLocal(timeZone));
+    let cleared = this.deps.store.clearHandled(target, day.start);
+    for (const item of this.deps.store.list(target, ["new"]).filter((each) => each.kind === "digest")) {
+      const keep = item.actions.find((action) => action.id === item.finish && action.type === "close");
+      this.close(item.id, "done", { outcome: keep?.outcome ?? "done" });
+      cleared += 1;
+    }
+    this.deps.changed(target, []);
+    return cleared;
+  }
+
+  // Ask about this ------------------------------------------------------------
+
+  private askScope(scope: FeedAskScope): string {
+    return "publisher" in scope ? `publisher:${scope.publisher.type}:${scope.publisher.id}` : `filter:${filterId(scope.filter)}`;
+  }
+
+  setAskDefault(botId: string | undefined, scope: FeedAskScope, threadId: string | null): void {
+    const target = botId ?? this.deps.defaultBot();
+    if (!target) throw new FeedError("There is no Bot.");
+    this.deps.store.setAskDefault(target, this.askScope(scope), threadId);
+  }
+
+  /**
+   * Where Ask about this goes: the default the user set for the item's
+   * publisher, else for one of its filters, else the item's owner (its
+   * thread, a runner's or automation's live thread, the thread a Studio
+   * publisher named), else the Bot's Main.
+   */
+  async askTarget(id: string): Promise<FeedAskTarget> {
+    const item = this.open(id);
+    const titled = async (threadId: string | null, via: FeedAskTarget["via"]): Promise<FeedAskTarget> =>
+      ({ threadId, title: threadId ? await this.deps.threadTitle(threadId) : null, via: threadId ? via : "none" });
+    const chosen = this.deps.store.askDefault(item.botId, this.askScope({ publisher: item.publisher }));
+    if (chosen) return titled(chosen, "publisher");
+    for (const filter of filtersOf(item, mergeFilters(this.deps.store.filters()))) {
+      const byFilter = this.deps.store.askDefault(item.botId, this.askScope({ filter }));
+      if (byFilter) return titled(byFilter, "filter");
+    }
+    const owner = item.publisher.type === "plugin"
+      ? this.deps.store.ownerThread(id)
+      : await this.threadFor(item, false).then((found) => found?.threadId ?? null, () => null);
+    if (owner) return titled(owner, "owner");
+    return titled(this.deps.mainThread?.(item.botId) ?? null, "main");
+  }
+
+  /** Home's one list (src/feed/home.ts) on the user's clock. */
+  home(botId?: string, timeZone?: string) {
+    const now = this.now();
+    const day = homeDay(now, zoneOrLocal(timeZone));
+    const { botId: target, items, held, snoozed } = this.overview(botId);
+    const handled = target ? this.deps.store.handledSince(target, day.start) : [];
+    const view = homeView({ items, snoozed, handled, filters: this.deps.store.filters(), now, day });
+    return { botId: target, now, day, held, ...view };
   }
 
   // Reads ---------------------------------------------------------------------

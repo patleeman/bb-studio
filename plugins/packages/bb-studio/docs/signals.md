@@ -48,7 +48,8 @@ Signals only runs scripts from its data folder, as the user Studio runs as:
   "quietHours": { "start": "22:00", "end": "07:00", "timezone": "America/New_York" },
   "silentAfter": 21600,
   "maxEventsPerMinute": 60,
-  "enabled": true
+  "enabled": true,
+  "filters": [{ "id": "mail", "name": "Email", "icon": "Mail", "match": { "kind": "email" } }]
 }
 ```
 
@@ -61,11 +62,12 @@ Signals only runs scripts from its data folder, as the user Studio runs as:
 | `timeout` | seconds, 5–3600 | 60 | Poll only: a run still going after this is killed (SIGTERM, then SIGKILL after 5 s). |
 | `rules` | string | none | The rules script, relative to the folder. Without one, every event gets the default. |
 | `owner` | `run_…` \| `thr_…` | none | Who `wake` reaches by default: a runner (its live thread) or a thread. |
-| `bot` | string | the default Bot | Whose feed the source's cards, digest and alerts go to. |
+| `bot` | string | the default Bot | Whose feed the source's cards, Handled rows and alerts go to. |
 | `quietHours` | `{start, end, timezone}` | none | `HH:MM` in the IANA timezone. Inside it, wakes and cards that aren't urgent wait until it ends. |
 | `silentAfter` | seconds, ≥ 60 | push 21600, poll none | No event for this long raises a "silent" alert. |
 | `maxEventsPerMinute` | 1–10000 | 60 | Over this, further events in the minute are logged as `limited` and not handled; an alert is raised. |
 | `enabled` | boolean | true | Off: the script isn't run. The page's toggle rewrites this field. |
+| `filters` | `[{ id, name, icon?, match: { kind?, tag? } }]`, at most 3 | none | Filter chips on Home for this source's cards. Chips with the same name (from any source or publisher) are one. An invalid list is dropped with a warning in the log. |
 
 An invalid `source.json` shows on the Signals page with its error; the source
 doesn't run.
@@ -195,9 +197,9 @@ priority; with no `owner`, `digest`.
 ## The results
 
 - **drop:** logged only.
-- **digest:** one line in the Bot's "Handled for you" card for the day (feed
-  kind `digest`, key `signals:digest:<YYYY-MM-DD>`), updated in place; the
-  newest 50 lines show.
+- **digest:** one row under Handled for you at the bottom of Home (the
+  source's name and the rule's `text`), shown until the day ends; never
+  counted or pushed. A card's Ask about this goes to the source's `owner`.
 - **card:** published to the feed with Signals as the publisher. When the
   user presses a button, Signals runs the card's action script; on exit 0
   the item is resolved, otherwise it stays open with the failure note.
@@ -320,9 +322,10 @@ templates too: `signals-templates/health/`, documented in [signals-health.md](si
   the Library or as its own sidebar row).
 - Feed items carry the publisher **Signals** (the in-process publisher id
   `studio-signals`; installed plugins can't publish or resolve as it). Card
-  keys are `signals:<source>:<event id>`, the digest's
-  `signals:digest:<YYYY-MM-DD>`, alerts `signals:alert:<source>:<kind>:<raised at>`.
+  keys are `signals:<source>:<event id>`, alerts
+  `signals:alert:<source>:<kind>:<raised at>`; an older digest card's
+  `signals:digest:<YYYY-MM-DD>` still shows as Handled rows.
 - Each source holds at most 5 open cards (the feed's per-publisher cap,
-  counted per source for Signals); past it, a card is logged as failed. The
-  digest and alerts are outside the cap. `digest` and `alert` are reserved
+  counted per source for Signals); past it, a card is logged as failed.
+  Handled rows and alerts are outside the cap. `digest` and `alert` are reserved
   source ids.

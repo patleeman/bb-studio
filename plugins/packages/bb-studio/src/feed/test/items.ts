@@ -1,6 +1,7 @@
 // One ready item per kind, for tests and the staged demo. Made-up people and data only.
 import { legacyFields, resolveActions, swipeOf } from "../actions";
 import type { FeedItem, FeedKind, FeedPublishSpec } from "../contract";
+import { anchorOf } from "../home";
 
 const T = Date.UTC(2026, 11, 1, 17, 0);
 const HOUR = 3_600_000;
@@ -33,6 +34,7 @@ export function feedItem(kind: FeedKind, overrides: Partial<FeedItem> = {}, spec
     kind, title: spec.title, summary: spec.summary, reason: spec.reason ?? null, payload: spec.payload,
     actions, finish, swipe: swipeOf(kind, spec.payload, actions, finish), ...legacy, link: spec.link ?? null,
     priority: "normal", state: "new", snoozeUntil: null, expiresAt: null, createdAt: T, updatedAt: T,
-    feedback: null, edits: {}, working: null, outcome: null, closeReason: null, closedAs: null, ...overrides,
+    feedback: null, edits: {}, working: null, outcome: null, closeReason: null, closedAs: null,
+    anchor: anchorOf({ kind, payload: spec.payload }, spec.anchor), tags: spec.tags ?? [], filters: spec.filters ?? [], unread: true, surfacedAt: T, ...overrides,
   };
 }
