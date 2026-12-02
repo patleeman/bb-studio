@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Fastmail mail, a Signals PUSH source. Holds Fastmail's JMAP EventSource open; on each Email
 // change it runs Email/changes from the saved state and prints a mail.new event per new message,
-// then the new cursor. Credentials: a read-only JMAP API token with the Email scope, read from
+// a mail.sync event per open email card (Signals' cards.json) whose mail was read, archived,
+// deleted or replied to in Fastmail, then the new cursor. Credentials: a read-only JMAP API token with the Email scope, read from
 // settings.credentialsCommand or settings.credentialsFile (never printed or logged). Exit 78 when it's missing or rejected.
 import { Jmap } from "./lib/jmap.mjs";
-import { MailSync } from "./lib/mail.mjs";
-import { credentialsWhere, emit, fatalConfig, loadSettings, log, readSecrets, sleep, stateFile, status } from "./lib/util.mjs";
+import { MailSync, mailCards } from "./lib/mail.mjs";
+import { credentialsWhere, emit, fatalConfig, loadSettings, log, readCards, readSecrets, sleep, stateFile, status } from "./lib/util.mjs";
 
 const settings = loadSettings({
   sessionUrl: "https://api.fastmail.com/jmap/session",
@@ -63,8 +64,9 @@ function requestSync() {
   running = (async () => {
     do {
       again = false;
-      const { events, state: next, reset, more } = await mail.changes(state);
-      if (reset) log("the saved Email state was too old; starting from now (changes in between are skipped)");
+      // The open email cards Signals wrote to cards.json: changes to their mail update them.
+      const { events, state: next, reset, more, checked } = await mail.changes(state, mailCards(readCards()));
+      if (reset) log(`the saved Email state was too old; starting from now (new mail in between is skipped; ${checked} open card(s) checked against Fastmail)`);
       for (const event of events) emit(event);
       state = next;
       emit({ cursor: JSON.stringify({ v: 1, mail: state }) });

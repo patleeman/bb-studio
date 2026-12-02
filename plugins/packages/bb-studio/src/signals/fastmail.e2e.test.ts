@@ -61,7 +61,8 @@ async function wire(root: string) {
       item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
       handled: async (entries, botId) => { await feed.handledFromPlugin(PLUGIN, entries, null, botId); },
       filters: (parts) => feed.filtersFromStudio(PLUGIN, parts),
-      resolve: (key, ok, note, botId, keepOpen) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false); },
+      resolve: (key, ok, note, botId, keepOpen, outcome) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false, outcome); },
+      read: (key, botId) => { const item = feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key); if (item) feed.read(item.id, false); },
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
     // Jev, staged: a confident "FYI only".
@@ -213,5 +214,146 @@ describe("Fastmail templates through Signals", () => {
     await until(() => feedStore.get(old.id)?.closedAs != null, 15_000, "archived");
     expect(feedStore.get(old.id)).toMatchObject({ closedAs: "archived" });
     expect(fake.email("E3")).toMatchObject({ mailboxIds: { "mb-archive": true } });
+  }, 60_000);
+
+  it("changes made in Fastmail reach the email cards: read keeps the card, archived, deleted and replied close it with a Handled row, and a lost Email state checks every open card", async () => {
+    const fake = mock = await createMock();
+    const root = scratchRoot();
+    execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
+    const mailDir = join(root, "sources", "fastmail-mail");
+    writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
+    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: true }));
+    editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
+    editJson(join(root, "sources", "fastmail-calendar", "source.json"), (s) => { s.enabled = false; });
+    fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
+
+    const { signals, feedStore } = await wire(root);
+    await until(() => fake.clientCount() > 0 && existsSync(join(mailDir, "state", "correspondents.json")), 10_000, "mail connected");
+    const cardOf = (emailId: string) => feedStore.openOf({ type: "plugin", id: PLUGIN }).concat()
+      .find((i) => (i.payload as { mail?: { emailId?: string } }).mail?.emailId === emailId) ?? null;
+    const keyOf = (emailId: string) => `signals:fastmail-mail:mail:${emailId}`;
+    const item = (emailId: string) => feedStore.byKey("bot_main", { type: "plugin", id: PLUGIN }, keyOf(emailId));
+    const handled = () => feedStore.handledSince("bot_main", 0).map((row) => row.text);
+    const friend = (id: string, subject: string) => fake.addEmail({ id, from: [{ name: "Friend", email: "friend@example.test" }], subject });
+
+    for (const [id, subject] of [["E1", "Dinner?"], ["E2", "Photos"], ["E3", "Old news"], ["E4", "Plans"]] as const) friend(id, subject);
+    await until(() => ["E1", "E2", "E3", "E4"].every((id) => cardOf(id)), 10_000, "four email cards");
+    // Signals lists them for the source in cards.json.
+    await until(() => (JSON.parse(readFileSync(join(mailDir, "cards.json"), "utf8")) as { cards: unknown[] }).cards.length === 4, 5000, "cards.json");
+    expect(item("E1")).toMatchObject({ state: "new", unread: true });
+
+    // Read in Fastmail: the card is read and stays open.
+    fake.updateEmail("E1", { "keywords/$seen": true });
+    await until(() => item("E1")?.unread === false, 8000, "E1 read");
+    expect(item("E1")).toMatchObject({ state: "new", closedAs: null });
+
+    // Archived in Fastmail: closed as archived, "in Fastmail", with a Handled row.
+    fake.updateEmail("E2", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-archive": true });
+    await until(() => item("E2")?.state === "done", 8000, "E2 archived");
+    expect(item("E2")).toMatchObject({ closedAs: "archived", outcome: { ok: true, note: "in Fastmail" } });
+    expect(handled()).toContain("Archived in Fastmail: Friend: Photos");
+
+    // Moved to Trash: deleted.
+    fake.updateEmail("E3", { "mailboxIds/mb-inbox": null, "mailboxIds/mb-trash": true });
+    await until(() => item("E3")?.state === "done", 8000, "E3 deleted");
+    expect(item("E3")).toMatchObject({ closedAs: "deleted" });
+    expect(handled()).toContain("Deleted in Fastmail: Friend: Old news");
+
+    // A reply from Fastmail: the user's message in Sent on the card's thread closes it as replied.
+    fake.addEmail({ id: "R4", threadId: "TE4", mailboxIds: { "mb-sent": true }, keywords: { $seen: true }, from: [{ email: fake.user }], to: [{ email: "friend@example.test" }], subject: "Re: Plans" });
+    await until(() => item("E4")?.state === "done", 8000, "E4 replied");
+    expect(item("E4")).toMatchObject({ closedAs: "replied", outcome: { ok: true, note: "in Fastmail" } });
+    expect(handled()).toContain("Replied in Fastmail: Friend: Plans");
+    // The read card was left alone by all of it.
+    expect(item("E1")).toMatchObject({ state: "new", unread: false });
+    // Each change is one logged event, dropped by the rules with its update.
+    expect(signals.store.recent(50, "fastmail-mail").filter((row) => row.kind === "mail.sync").map((row) => [row.result, row.note]).sort())
+      .toEqual([["drop", "archived in Fastmail"], ["drop", "deleted in Fastmail"], ["drop", "read in Fastmail"], ["drop", "replied in Fastmail"]]);
+
+    // The server forgets the saved Email state: the next change can't be calculated, so the source
+    // starts from now and checks every open card against Fastmail. E5 was destroyed meanwhile.
+    friend("E5", "Tickets");
+    await until(() => !!cardOf("E5"), 10_000, "E5 card");
+    await until(() => (JSON.parse(readFileSync(join(mailDir, "cards.json"), "utf8")) as { cards: { id: string }[] }).cards.some((c) => c.id === "mail:E5"), 5000, "E5 listed");
+    fake.forgetEmailStates();
+    fake.destroyEmail("E5");
+    await until(() => item("E5")?.state === "done", 8000, "E5 deleted by the resync");
+    expect(item("E5")).toMatchObject({ closedAs: "deleted" });
+    expect(readFileSync(join(root, "logs", "fastmail-mail.log"), "utf8")).toMatch(/starting from now .*2 open card\(s\) checked/);
+    expect(item("E1")).toMatchObject({ state: "new", unread: false });
+  }, 60_000);
+
+  it("changes made in Fastmail reach the calendar cards: a moved meeting updates its soon and invite cards, an answer or a cancel closes them, Home hears the move, and an expired sync token checks every open card", async () => {
+    const fake = mock = await createMock();
+    const root = scratchRoot();
+    execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
+    const calDir = join(root, "sources", "fastmail-calendar");
+    writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD=${fake.password}\n`, { mode: 0o600 });
+    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card" }));
+    editJson(join(calDir, "source.json"), (s) => { delete s.quietHours; });
+    editJson(join(root, "sources", "fastmail-mail", "source.json"), (s) => { s.enabled = false; });
+
+    const { feedStore, sent } = await wire(root);
+    await until(() => existsSync(join(calDir, "cursor.json")), 10_000, "calendar cursor");
+    const now = Math.floor(Date.now() / 1000) * 1000; // iCalendar times are whole seconds
+    const link = "https://meet.google.com/aaa-bbbb-ccc";
+    const org = { name: "Org Person", address: "org@example.test" };
+    const standup = (start: number, end: number, extra: Record<string, unknown> = {}) => ics({ uid: "standup", summary: "Standup", start, end, created: now, description: link, ...extra });
+    const pitch = (start: number, partstat = "NEEDS-ACTION") => ics({ uid: "inv-1", summary: "Pitch review", start, end: start + HOUR, created: now, organizer: org, attendees: [{ name: "User", address: fake.user, partstat }] });
+    fake.setEvent("personal", "standup.ics", standup(now + 8 * MIN, now + 23 * MIN));
+    fake.setEvent("work", "invite.ics", pitch(now + 3 * HOUR));
+    const open = (kind: string) => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.kind === kind);
+    await until(() => open("event").length === 1 && open("invite").length === 1, 10_000, "soon and invite cards");
+    const soon = open("event")[0]!;
+    const invite = open("invite")[0]!;
+    expect(soon.anchor).toMatchObject({ at: now + 8 * MIN });
+
+    // The standup moves 3 minutes earlier: its soon card shows the new time, anchor and expiry; no second card.
+    fake.setEvent("personal", "standup.ics", standup(now + 5 * MIN, now + 20 * MIN, { sequence: 1 }));
+    await until(() => (feedStore.get(soon.id)?.payload as { start?: number }).start === now + 5 * MIN, 8000, "soon card moved");
+    expect(feedStore.get(soon.id)).toMatchObject({ state: "new", title: "Standup in 5 min", expiresAt: now + 20 * MIN, anchor: { type: "start", at: now + 5 * MIN, end: now + 20 * MIN } });
+    expect(feedStore.get(soon.id)!.primary).toMatchObject({ id: "join", href: link });
+    // Home owns its own meeting items: it is woken, with a note saying what to do.
+    await until(() => sent.some((m) => m.threadId === "thr_run_home" && /moved in Fastmail: update your Now & next item/.test(m.text)), 8000, "Home told of the move");
+    await new Promise((resolve) => setTimeout(resolve, 800)); // a few more runs: still one soon card
+    expect(open("event")).toHaveLength(1);
+
+    // The invite moves: its card follows, still waiting for an answer.
+    fake.setEvent("work", "invite.ics", pitch(now + 5 * HOUR));
+    await until(() => (feedStore.get(invite.id)?.payload as { start?: number }).start === now + 5 * HOUR, 8000, "invite moved");
+    expect(feedStore.get(invite.id)).toMatchObject({ state: "new", anchor: { at: now + 5 * HOUR } });
+
+    // Accepted in Fastmail: the invite card closes as accepted.
+    fake.setEvent("work", "invite.ics", pitch(now + 5 * HOUR, "ACCEPTED"));
+    await until(() => feedStore.get(invite.id)?.state === "done", 8000, "invite answered");
+    expect(feedStore.get(invite.id)).toMatchObject({ closedAs: "accepted", outcome: { ok: true, note: "in Fastmail" } });
+    expect(feedStore.handledSince("bot_main", 0).map((r) => r.text)).toContain("Accepted in Fastmail: Invite: Pitch review");
+    expect(fake.puts).toEqual([]); // nothing was written to the calendar
+
+    // The standup moves to this afternoon (over 2 h away): the soon card closes as moved.
+    fake.setEvent("personal", "standup.ics", standup(now + 4 * HOUR, now + 5 * HOUR, { sequence: 2 }));
+    await until(() => feedStore.get(soon.id)?.state === "done", 8000, "soon card closed");
+    expect(feedStore.get(soon.id)).toMatchObject({ closedAs: "moved" });
+
+    // Deleted in Fastmail: closed as cancelled.
+    fake.setEvent("personal", "sync.ics", ics({ uid: "sync", summary: "Sync", start: now + 7 * MIN, end: now + 30 * MIN, created: now, description: link }));
+    await until(() => open("event").length === 1, 8000, "sync card");
+    const sync = open("event")[0]!;
+    fake.deleteEvent("personal", "sync.ics");
+    await until(() => feedStore.get(sync.id)?.state === "done", 8000, "sync cancelled");
+    expect(feedStore.get(sync.id)).toMatchObject({ closedAs: "cancelled", outcome: { note: "in Fastmail" } });
+    expect(feedStore.handledSince("bot_main", 0).map((r) => r.text)).toContain("Cancelled in Fastmail: Sync in 7 min");
+
+    // The sync token expires while a meeting is cancelled: the source starts from now and checks
+    // every open card of that calendar, which closes the cancelled one.
+    fake.setEvent("personal", "retro.ics", ics({ uid: "retro", summary: "Retro", start: now + 9 * MIN, end: now + 40 * MIN, created: now, description: link }));
+    await until(() => open("event").length === 1, 8000, "retro card");
+    const retro = open("event")[0]!;
+    await until(() => (JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as { cards: { id: string }[] }).cards.some((c) => c.id === retro.key.split(":").slice(2).join(":")), 5000, "retro listed");
+    fake.setEvent("personal", "retro.ics", ics({ uid: "retro", summary: "Retro", start: now + 9 * MIN, end: now + 40 * MIN, created: now, description: link, status: "CANCELLED" }));
+    fake.expireSync("personal");
+    await until(() => feedStore.get(retro.id)?.state === "done", 8000, "retro cancelled by the resync");
+    expect(feedStore.get(retro.id)).toMatchObject({ closedAs: "cancelled" });
+    expect(readFileSync(join(root, "logs", "fastmail-calendar.log"), "utf8")).toMatch(/sync token expired; starting from now .*1 open card\(s\) checked/);
   }, 60_000);
 });

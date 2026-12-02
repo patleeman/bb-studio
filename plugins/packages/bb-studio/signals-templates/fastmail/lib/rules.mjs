@@ -160,7 +160,9 @@ const eventPayload = (data, title) => ({
   ...(data.calendar ? { calendar: String(data.calendar).slice(0, 200) } : {}),
 });
 
-const titleOf = (event) => String(event.summary).replace(/^(New|Changed|Cancelled|Invite): /, "").split(" — ")[0].slice(0, 300) || "Event";
+const titleOf = (event) => (typeof event.data?.title === "string" && event.data.title
+  ? event.data.title.slice(0, 300)
+  : String(event.summary).replace(/^(New|Changed|Cancelled|Invite): /, "").split(" — ")[0].slice(0, 300) || "Event");
 
 /**
  * The "starts in N minutes" card, for events with an https call link. Its primary, Join, is the
@@ -169,7 +171,7 @@ const titleOf = (event) => String(event.summary).replace(/^(New|Changed|Cancelle
  */
 export function soonCard(event) {
   const d = event.data;
-  const title = `${titleOf(event).replace(/ starts in \d+ minutes?$/, "")}`;
+  const title = event.data?.title ? titleOf(event) : `${titleOf(event).replace(/ starts in \d+ minutes?$/, "")}`;
   return {
     kind: "event",
     title: `${title} in ${d.minutes} min`.slice(0, 300),
@@ -194,6 +196,58 @@ export function inviteCard(event) {
     expiresAt: Math.max(d.end, d.start),
     action: "answer-invite",
   };
+}
+
+/** Where a sync update says the change happened (the card's note and its Handled row). */
+export const SYNC_NOTE = "in Fastmail";
+
+/**
+ * A mail.sync event (the source saw the mail behind an open card change in Fastmail): read marks
+ * the card read and keeps it; archived, deleted and replied close it with that outcome.
+ */
+export function decideMailSync(event) {
+  const d = event.data ?? {};
+  if (typeof d.card !== "string" || !["read", "archived", "deleted", "replied"].includes(d.change)) return { id: event.id, result: "drop", note: "unknown mail change" };
+  if (d.change === "read") return { id: event.id, result: "drop", note: `read ${SYNC_NOTE}`, updates: [{ id: d.card, read: true }] };
+  return { id: event.id, result: "drop", note: `${d.change} ${SYNC_NOTE}`, updates: [{ id: d.card, close: d.change, note: SYNC_NOTE }] };
+}
+
+/**
+ * A cal.sync event (the event behind an open soon or invite card changed in Fastmail):
+ * - cancelled or deleted: the card closes as cancelled;
+ * - an invite answered: it closes with the answer (accepted, declined, tentative); a soon card's
+ *   meeting declined closes as declined;
+ * - moved or edited: the card is published again with the new time (its anchor follows the
+ *   payload) and expiry; a soon card whose meeting moved more than 2 h away (or is over), or lost
+ *   its call link, closes as moved.
+ */
+export function decideCalendarSync(event, { now }) {
+  const d = event.data ?? {};
+  const close = (outcome, note) => ({ id: event.id, result: "drop", note: `${note} ${SYNC_NOTE}`, updates: [{ id: d.card, close: outcome, note: SYNC_NOTE }] });
+  if (typeof d.card !== "string" || !["cal.soon", "cal.invite"].includes(d.cardKind)) return { id: event.id, result: "drop", note: "unknown calendar change" };
+  if (d.change === "cancelled") return close("cancelled", "cancelled");
+  if (d.change === "answered" && ["accepted", "declined", "tentative"].includes(d.myStatus)) return close(d.myStatus, `answered ${d.myStatus}`);
+  if (d.change === "declined") return close("declined", "declined");
+  if (d.change !== "moved" && d.change !== "edited") return { id: event.id, result: "drop", note: "unknown calendar change" };
+  if (typeof d.start !== "number" || typeof d.end !== "number") return { id: event.id, result: "drop", note: "no time" };
+  if (d.cardKind === "cal.soon") {
+    if (d.start - now > 2 * HOUR || Math.max(d.end, d.start + 60_000) <= now) return close("moved", "moved");
+    if (!httpsLink(d.conference)) return close("moved", "lost its call link");
+    const minutes = Math.max(1, Math.round((d.start - now) / 60_000));
+    return { id: event.id, result: "drop", note: `${d.change} ${SYNC_NOTE}`, updates: [{ id: d.card, card: soonCard({ ...event, data: { ...d, minutes } }) }] };
+  }
+  return { id: event.id, result: "drop", note: `${d.change} ${SYNC_NOTE}`, updates: [{ id: d.card, card: inviteCard(event) }] };
+}
+
+/** What Home should do with its own meeting item for a calendar change (Home owns those items; Signals never edits them). */
+function homeNote(event, urgency) {
+  const d = event.data ?? {};
+  const moved = event.kind === "cal.changed" && d.previous && (d.previous.start !== d.start || d.previous.end !== d.end);
+  const what = event.kind === "cal.cancelled"
+    ? `cancelled ${SYNC_NOTE}: close your Now & next item for this meeting (uid in data)`
+    : moved ? `moved ${SYNC_NOTE}: update your Now & next item to the new time (data.previous has the old one)`
+      : event.kind === "cal.changed" ? `changed ${SYNC_NOTE}: update your Now & next item if it shows this meeting` : null;
+  return (what ? `${urgency}; ${what}` : urgency).slice(0, 200);
 }
 
 /**
@@ -224,7 +278,7 @@ export function decideCalendar(event, { settings, now }) {
   if (d.removed && !d.start) return { id: event.id, result: "drop", note: "removed, time unknown" };
   if (d.myStatus === "declined" && event.kind !== "cal.cancelled") return { id: event.id, result: "digest", note: "you declined it" };
   if (soonest <= 24 * HOUR) {
-    return { id: event.id, result: "wake", ...(home ? { owner: home } : {}), priority: urgent ? "urgent" : "normal", note: urgent ? "within 2 h" : "within 24 h" };
+    return { id: event.id, result: "wake", ...(home ? { owner: home } : {}), priority: urgent ? "urgent" : "normal", note: homeNote(event, urgent ? "within 2 h" : "within 24 h") };
   }
   return { id: event.id, result: "digest", note: soonest === Infinity ? "in the past" : "more than 24 h away" };
 }
@@ -236,6 +290,8 @@ export function decide(input, { settings, known = new Set(), recent = [] }) {
   for (const event of input.events ?? []) {
     try {
       if (event.kind === "mail.new") results.push(decideMail(event, { settings, known, recent }));
+      else if (event.kind === "mail.sync") results.push(decideMailSync(event));
+      else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));
     } catch (err) {
       results.push({ id: event.id, result: "digest", note: `rules error: ${String(err.message).slice(0, 150)}` });

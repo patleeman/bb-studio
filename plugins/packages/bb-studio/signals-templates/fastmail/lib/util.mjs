@@ -76,6 +76,20 @@ export function stateFile(name, dir = sourceDir()) {
   };
 }
 
+/**
+ * The source's cards still on Home, from cards.json (Signals writes it before each run, after each
+ * batch and once a minute): [{id, kind, key, state, unread, working, at, title, payload, data}].
+ * `id` is the event that made the card; `payload` is the card as it shows now. [] when there's none.
+ */
+export function readCards(dir = sourceDir()) {
+  try {
+    const file = JSON.parse(readFileSync(join(dir, "cards.json"), "utf8"));
+    return Array.isArray(file?.cards) ? file.cards.filter((c) => c && typeof c.id === "string" && c.data && typeof c.data === "object") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** One line on stdout (an event, a cursor or a status). */
 export const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
 export const status = (state, note) => emit(note ? { status: state, note: note.slice(0, 300) } : { status: state });

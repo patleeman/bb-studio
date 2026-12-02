@@ -118,6 +118,71 @@ Without `mailCards` (the default), mail that needs you wakes Comms, as before.
 | the same, later than 24 h or already over | digest |
 | an event you declined changed | digest |
 
+The Home wake's note says what Home should do with its own Now & next item:
+"moved in Fastmail: update your Now & next item to the new time", "cancelled in
+Fastmail: close your Now & next item", or "changed in Fastmail: update your Now
+& next item if it shows this meeting". Signals puts the note in each event of
+the wake's data block (`note`).
+
+## Changes made in Fastmail
+
+What you do to mail or an event in Fastmail (the web app, the phone app, any
+other client) reaches the cards these sources published. Signals writes the
+source's open cards to `cards.json` in the source folder (docs/signals.md,
+"cards.json"); each source checks them against what changed and prints a
+`mail.sync` or `cal.sync` event for each card that needs a change. The rules
+turn it into an `update` of that card. The event is logged on the Signals page
+as `drop` with a note such as "archived in Fastmail".
+
+Only this source's open cards are touched: never a card the user already
+closed, one with an action running (that action settles it), or another
+publisher's item. The sources only read: the mail source uses the read-only
+token, the calendar source reads CalDAV.
+
+**Email cards** (keyed by the message, `mail:<emailId>`; replies are matched on
+the thread). Email/changes' `created`, `updated` and `destroyed` lists decide
+which cards to look at:
+
+| In Fastmail | The card |
+|---|---|
+| read (`$seen`) while the card is unread | marked read; stays open |
+| moved out of the Inbox, or into Archive | closed as `archived`, note "in Fastmail" |
+| moved to Trash, or destroyed | closed as `deleted`, note "in Fastmail" |
+| a message from you in Sent (not a draft) on the card's thread, at or after the card's message | closed as `replied`, note "in Fastmail" |
+
+**Calendar cards** (the "starts soon" card and the invite card; matched by the
+event's href and uid, and an occurrence by its recurrence id). The objects that
+changed since the last sync token decide which cards to look at:
+
+| In Fastmail | The card |
+|---|---|
+| moved (a new start or end) | the card is published again in place: the new time, its anchor in Now & next (which follows the payload's start and end) and, for the soon card, its expiry and "in N min" |
+| moved more than 2 h away, or already over (soon card) | closed as `moved` |
+| retitled or a new place (edited) | published again in place |
+| cancelled (`STATUS:CANCELLED`, an EXDATE for the occurrence) or deleted | closed as `cancelled`, note "in Fastmail" |
+| an invite answered (your PARTSTAT is now accepted, declined or tentative) | the invite card closes as `accepted`, `declined` or `tentative` |
+| a meeting with a soon card declined | the soon card closes as `declined` |
+
+A moved meeting with an open soon card gets no second soon card at its new
+time: the open one is updated. Every close adds a Handled row, such as
+"Archived in Fastmail: Friend: Photos" or "Cancelled in Fastmail: Standup in 7 min".
+
+**Home's own meeting items** in Now & next belong to the Home runner, another
+publisher. Signals never edits them. The calendar source's `cal.changed` and
+`cal.cancelled` wake Home as before (within 24 h of the new or the old time),
+and the note tells Home what to do (above). Home updates or resolves its own
+item.
+
+**Resync.** When the server can't calculate Email changes from the saved state
+(`cannotCalculateChanges`), the mail source starts from now and checks every
+open email card against Fastmail: the message's mailboxes and keywords, and its
+thread for a reply. When a calendar's CalDAV sync token expired, the calendar
+source starts that calendar from now and checks every open card of it: a
+multiget of the cards' objects, then a GET for any the multiget didn't answer
+(only a 404 or 410 counts as deleted). The same rules apply, and the log says
+how many open cards it checked. New mail or events from the lost window are
+still skipped.
+
 ## "Starts in 10 minutes"
 
 The calendar poll source runs every 60 s. Each run asks every calendar for
@@ -308,9 +373,18 @@ Webex, Whereby, Jitsi, Around, Chime or FaceTime link), `organizer`,
 `previous` {summary, start, end}. `cal.cancelled` for a deleted event adds
 `removed: true`. `cal.soon` adds `minutes`.
 
+`mail.sync` data: `card` (the card's event id), `change` (`read`, `archived`,
+`deleted`, `replied`), `emailId`, `threadId`. Its summary is "<Change> in
+Fastmail: <subject>". `cal.sync` data: `card`, `cardKind` (`cal.soon` or
+`cal.invite`), `change` (`moved`, `edited`, `cancelled`, `answered`,
+`declined`), the event as it is now (the `cal.*` fields, plus `title` and, for a
+soon card, `minutes`), and `previous` {start, end} as the card showed them.
+
 Event ids are built from content: `mail:<emailId>`,
-`cal:<uid>:<fingerprint>`, `cal:<uid>:cancelled:<start>` and
-`soon:<uid>:<start>`. The fingerprint covers the title, times, status,
+`cal:<uid>:<fingerprint>`, `cal:<uid>:cancelled:<start>`,
+`soon:<uid>:<start>`, `mailsync:<card>:<change>` (a read adds the Email state,
+so a read after an unread counts again) and
+`calsync:<card hash>:<change>:<ETag hash>`. The fingerprint covers the title, times, status,
 location, call link, sequence and the attendee list. It does not cover anyone's
 answer, so your own Accept or a colleague's reply never shows up as a change.
 A replay after a restart prints the same ids, and Signals drops them.
@@ -338,7 +412,10 @@ touch. The folder is created 0700 and its files 0600. Personal data stays in the
 
 - `fastmail-mail/state/correspondents.json`: the addresses you've written to, your own From addresses, and `recent`: the last 200 people you sent to (name, address, when, and whether it was a forward), for Forward's suggestions.
 - `fastmail-mail/state/*.lock`: held while a reply or forward is being sent (no content; gone when it ends, stale after 2 minutes).
-- `fastmail-calendar/state/calendar-index.json`: the last-seen version of each changed event, so the source can tell new from changed and say what a deleted event was. Ended one-off events are dropped after 7 days.
+- `fastmail-calendar/state/calendar-index.json`: the last-seen version of each changed event, so the source can tell new from changed and say what a deleted event was (and how far a series moved, for an occurrence's card). Ended one-off events are dropped after 7 days.
+
+`cards.json` in each source folder is Signals', not the scripts': the open cards
+(written 0600), which the sources only read.
 
 The cursor (Signals' `cursor.json`) holds the JMAP Email state for mail, and
 the CalDAV sync token per calendar for the calendar source. A first run, or a
@@ -361,11 +438,11 @@ node --test test/*.test.mjs
 ```
 
 - `test/security.test.mjs`: the URL pinning (hostile hrefs and JMAP sessions never get a request with credentials), `setPartstat`'s scope (a VALARM's ATTENDEE, another attendee, a folded UID, a series with overrides and a new override), call-link validation, state file permissions and bad `dropSenders` patterns.
-- `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted).
+- `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links, EXDATE), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted). For changes made in Fastmail: reading `cards.json`, the sync events, what each card's change is (moved, edited, cancelled, gone, answered, declined; an occurrence through its override, an EXDATE or a moved series), and the `mail.sync` and `cal.sync` rules (read, close, publish again, a soon card moved past 2 h), and Home's notes.
 - `test/mail-actions.test.mjs`: the mail action script against the fake server, which takes writes the way Fastmail does (`Email/set` patches and creates, `EmailSubmission/set` with creation references and `onSuccessUpdateEmail`, `Identity/get`; `accountReadOnly` for the read-only token, `unknownMethod` without the submission capability). Archive and read act once; send and forward go out once across retries, a second run at the same time, a submission Fastmail took but answered too late, and a draft left behind; a refused submission leaves no draft and is never `ok`; a card whose sender doesn't match sends nothing; no, read-only or refused tokens write nothing; slow answers end in a note within the limit.
 - `test/contacts.test.mjs`: the contacts lookup against the fake server's `ContactCard/query` and `/get` (RFC 9610 filters, OR, back-references; contacts only for the writable token, and hooks for a token without them and a server that takes only the free-text filter). People by name and by address, at most 20, names and addresses only, nothing written; nothing typed asks nothing; no contacts capability answers `available: false` with a note; the read-only token and a missing token look up nothing; a slow server ends in a note within the limit.
-- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential or a failing `credentialsCommand`, credentials from a command, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series.
-- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits. With `mailCards` on, a friend's mail is an email card: Draft reply wakes Comms and its draft comes back on the open card; Forward's field finds a contact through `feed.recipients.search` and the same script's lookup; Send reply, Forward and Archive run `actions/mail` through the feed's script runner, act on the fake Fastmail once, and close the card as `sent`, `forwarded` and `archived`.
+- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential or a failing `credentialsCommand`, credentials from a command, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series. With a `cards.json`: mail read, archived, trashed, destroyed and replied to (a draft that is then sent) in Fastmail becomes `mail.sync`, and a card with an action running is left alone; a lost Email state checks every open card; a moved meeting and an answered invite become `cal.sync`, with no second soon card; a deleted event closes its card; an expired sync token checks every open card of that calendar; and `live-check sync` prints counts only and writes nothing. The fake server's `Email/changes` lists created, updated and destroyed ids as RFC 8621 says, and it can forget Email states and expire sync tokens.
+- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits. With `mailCards` on, a friend's mail is an email card: Draft reply wakes Comms and its draft comes back on the open card; Forward's field finds a contact through `feed.recipients.search` and the same script's lookup; Send reply, Forward and Archive run `actions/mail` through the feed's script runner, act on the fake Fastmail once, and close the card as `sent`, `forwarded` and `archived`. Changes made in the fake Fastmail reach the cards: read keeps the card open and read; archived, trashed and replied close it (`archived`, `deleted`, `replied`, note "in Fastmail") with a Handled row; a forgotten Email state checks every open card. A moved meeting updates its soon card in place (time, anchor, expiry, no second card) and wakes Home with the note; a moved invite follows; one accepted in Fastmail closes as `accepted`; a move past 2 h closes the soon card as `moved`; a deleted event closes it as `cancelled`; an expired sync token checks the calendar's open cards. Nothing is written to Fastmail.
 
 These tests run with `node --test`, not with the package's vitest suite, which covers `src/` only.
 
@@ -378,12 +455,20 @@ node test/live-check.mjs mail --dir <signals>/sources/fastmail-mail          # r
 node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail  # read-only: the actions token
 node test/live-check.mjs contacts --dir <signals>/sources/fastmail-mail      # read-only: the contacts lookup
 node test/live-check.mjs calendar --dir <signals>/sources/fastmail-calendar  # read-only
+node test/live-check.mjs sync --signals <signals>                            # read-only: the open cards against Fastmail
 node test/live-check.mjs invite-roundtrip --calendar <name or number> --dir …  # writes, then deletes
 ```
 
 `contacts` uses the actions token: it prints whether the session offers JMAP
 contacts and how many people a lookup finds (`--query <text>`, default `a`),
 never a name, address or the query. Exit 78 when the token has no contacts.
+
+`sync` reads the open cards Signals listed in each installed source's
+`cards.json` and checks each against Fastmail as a resync would, with the
+read-only token and CalDAV reads. It prints two lines, for example
+`mail: open cards checked: 3; would change: 1 (archived 1)`, and never a subject,
+title or address. It changes nothing: the next change in Fastmail, or a resync,
+applies what it found.
 
 `invite-roundtrip` creates a test event 30 days out. Its organizer is made up
 (`organizer@example.invalid`), and `SCHEDULE-AGENT=CLIENT` keeps the server

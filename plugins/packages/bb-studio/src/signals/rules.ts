@@ -41,6 +41,22 @@ export const cardSchema = z.object({
 });
 export type CardTemplate = z.infer<typeof cardSchema>;
 
+/**
+ * A change to a card an earlier event of the same source published: close it
+ * with an outcome (`note` says where, such as "in Fastmail"), mark it read, or
+ * replace it (`card`: the whole template, published again under its key).
+ */
+const updateSchema = z.object({
+  id: z.string().min(1).max(200),
+  close: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).optional(),
+  note: z.string().trim().min(1).max(200).optional(),
+  read: z.literal(true).optional(),
+  card: cardSchema.optional(),
+}).refine((update) => (update.close ? !update.read && !update.card : !!(update.read || update.card)) && (!update.note || !!update.close), {
+  message: "Give close (with an optional note), or read and/or card.",
+});
+export type CardUpdate = z.infer<typeof updateSchema>;
+
 const settled = z.enum(["drop", "digest", "card", "wake"]);
 const resultSchema = z.object({
   id: z.string().min(1).max(200),
@@ -54,6 +70,7 @@ const resultSchema = z.object({
   fallback: settled.optional(),
   note: z.string().max(200).optional(),
   resolves: z.array(z.string().min(1).max(200)).max(20).optional(),
+  updates: z.array(updateSchema).max(20).optional(),
 });
 type RawResult = z.infer<typeof resultSchema>;
 
@@ -67,6 +84,8 @@ export interface Ruling {
   note: string | null;
   /** Earlier events of the same source whose cards (or waiting wakes) this one clears, e.g. an outage's on recovery. */
   resolves: string[];
+  /** Changes to the open cards of earlier events of the same source (a mail archived elsewhere, a meeting moved). */
+  updates: CardUpdate[];
 }
 
 export interface RulesDeps {
@@ -81,12 +100,12 @@ export interface RulesDeps {
 /** No rule decided: wake the default owner at normal priority; with no owner, the digest. */
 export function defaultRuling(config: SourceConfig, note: string | null = null): Ruling {
   return config.owner
-    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [] }
-    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [] };
+    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [], updates: [] }
+    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [], updates: [] };
 }
 
 /** A settled result: low priority turns a wake or card into the digest; a wake needs an owner. */
-function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[] }, config: SourceConfig): Ruling {
+function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[]; updates?: CardUpdate[] }, config: SourceConfig): Ruling {
   const priority = raw.priority ?? "normal";
   let result = raw.result;
   let note = raw.note ?? null;
@@ -94,7 +113,7 @@ function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: st
   const owner = result === "wake" ? raw.owner ?? config.owner ?? null : null;
   if (result === "wake" && !owner) { result = "digest"; note = note ?? "No owner to wake"; }
   if (result === "card" && !raw.card) { result = "digest"; note = note ?? "Card result without a card"; }
-  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note, resolves: raw.resolves ?? [] };
+  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note, resolves: raw.resolves ?? [], updates: raw.updates ?? [] };
 }
 
 export async function rule(source: string, config: SourceConfig, events: SignalEvent[], deps: RulesDeps, now: number): Promise<Map<string, Ruling>> {

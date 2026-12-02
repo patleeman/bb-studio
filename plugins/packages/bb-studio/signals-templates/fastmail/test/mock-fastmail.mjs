@@ -75,7 +75,7 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
   const sent = [];
   const writes = [];
   const emails = new Map();
-  const emailLog = []; // [stateNumber, id]
+  const emailLog = []; // [stateNumber, id, "created" | "updated" | "destroyed"]
   let emailState = 100;
   const clients = new Set();
   const calendars = new Map([
@@ -89,7 +89,9 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
   // Mail hooks: refuse the next N submissions; hold API answers for delayMs (only requests with
   // delayMethod in them, when it's set). Contacts hooks: no contacts capability for any token
   // (noContacts); a ContactCard/query that takes only the free-text filter (textFilterOnly).
-  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null, noContacts: false, textFilterOnly: false };
+  // Sync hooks: Email/changes from a state below changesFloor is cannotCalculateChanges (the server
+  // forgot it); a calendar's sync token below its minToken is invalid (expireSync).
+  const hooks = { session: {}, syncHrefs: [], conflictPuts: 0, failSubmissions: 0, delayMs: 0, delayMethod: null, noContacts: false, textFilterOnly: false, changesFloor: 50 };
   const contacts = [];
   const contactsFor = (who) => who.write && !hooks.noContacts;
   let etagN = 1;
@@ -113,7 +115,11 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
   function addStored(email) {
     emails.set(email.id, email);
     emailState++;
-    emailLog.push([emailState, email.id]);
+    emailLog.push([emailState, email.id, "created"]);
+  }
+  function logChange(id, type) {
+    emailState++;
+    emailLog.push([emailState, id, type]);
   }
 
   /** Applies an Email/set patch ("mailboxIds/x": true|null, "keywords/$seen": true|null); a SetError or null. */
@@ -211,11 +217,25 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
       }
       case "Email/changes": {
         const since = Number(args.sinceState);
-        if (!Number.isFinite(since) || since < 50) return ["error", { type: "cannotCalculateChanges" }];
+        if (!Number.isFinite(since) || since < hooks.changesFloor) return ["error", { type: "cannotCalculateChanges" }];
         const all = emailLog.filter(([s]) => s > since);
         const page = all.slice(0, args.maxChanges ?? 500);
         const newState = page.length < all.length ? page[page.length - 1][0] : emailState;
-        return { accountId, oldState: String(since), newState: String(newState), hasMoreChanges: page.length < all.length, created: page.map(([, id]) => id), updated: [], destroyed: [] };
+        // As RFC 8621 says: one list per id. Created then changed is created; created then destroyed is neither.
+        const first = new Map();
+        const last = new Map();
+        for (const [, id, type] of page) {
+          if (!first.has(id)) first.set(id, type);
+          last.set(id, type);
+        }
+        const created = [];
+        const updated = [];
+        const destroyed = [];
+        for (const [id, type] of first) {
+          if (last.get(id) === "destroyed") { if (type !== "created") destroyed.push(id); } else if (type === "created") created.push(id);
+          else updated.push(id);
+        }
+        return { accountId, oldState: String(since), newState: String(newState), hasMoreChanges: page.length < all.length, created, updated, destroyed };
       }
       case "Email/query": {
         const unknown = Object.keys(args.filter ?? {}).filter((k) => k !== "inMailbox");
@@ -241,11 +261,11 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
           if (!email) { out.notUpdated[id] = { type: "notFound" }; continue; }
           const error = patchEmail(email, patch);
           if (error) out.notUpdated[id] = error;
-          else { out.updated[id] = null; writes.push({ method: name, update: id, patch }); }
+          else { out.updated[id] = null; writes.push({ method: name, update: id, patch }); logChange(id, "updated"); }
         }
         for (const id of args.destroy ?? []) {
           if (!emails.delete(id)) out.notDestroyed[id] = { type: "notFound" };
-          else { out.destroyed.push(id); writes.push({ method: name, destroy: id }); }
+          else { out.destroyed.push(id); writes.push({ method: name, destroy: id }); logChange(id, "destroyed"); }
         }
         emailState++;
         out.newState = String(emailState);
@@ -347,7 +367,7 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
       if (/sync-collection/.test(body)) {
         const m = body.match(/sync-token>([^<]*)</);
         const since = m && m[1] ? Number(m[1].split("-").pop()) : 0;
-        if (m && m[1] && !m[1].includes(`/${id}-`)) return send(res, 403, `<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>`, "application/xml");
+        if (m && m[1] && (!m[1].includes(`/${id}-`) || since < (cal.minToken ?? 0))) return send(res, 403, `<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>`, "application/xml");
         let inner = "";
         const latest = new Map();
         for (const entry of cal.log) if (entry.token > since) latest.set(entry.file, entry);
@@ -506,6 +526,35 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
       addStored(email);
       pushState();
       return email;
+    },
+    /**
+     * Changes an email as the user would in Fastmail (another client): a patch such as
+     * {"keywords/$seen": true} or {"mailboxIds/mb-inbox": null, "mailboxIds/mb-archive": true}.
+     * Logged for Email/changes as updated; pushes the state change.
+     */
+    updateEmail(id, patch) {
+      const email = emails.get(id);
+      if (!email) throw new Error(`no email ${id}`);
+      const error = patchEmail(email, patch);
+      if (error) throw new Error(JSON.stringify(error));
+      logChange(id, "updated");
+      pushState();
+      return email;
+    },
+    /** Destroys an email (emptied from Trash, or deleted for good); pushes the state change. */
+    destroyEmail(id) {
+      if (!emails.delete(id)) throw new Error(`no email ${id}`);
+      logChange(id, "destroyed");
+      pushState();
+    },
+    /** The server forgets every Email state up to now: Email/changes from any of them is cannotCalculateChanges. */
+    forgetEmailStates() {
+      hooks.changesFloor = emailState + 1;
+    },
+    /** A calendar's sync tokens up to now expire (valid-sync-token on the next sync-collection). */
+    expireSync(calId) {
+      const cal = calendars.get(calId);
+      cal.minToken = cal.token + 1;
     },
     /** Adds a contact card: {name?: {full?, components?}, emails?: {id: {address, pref?}}}; returns its id. */
     addContact(card) {

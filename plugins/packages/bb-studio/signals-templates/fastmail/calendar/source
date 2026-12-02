@@ -6,12 +6,16 @@
 //      cal.cancelled or cal.invite for each changed event;
 //   2. looks at the next few minutes and prints cal.soon for events starting within
 //      settings.soonMinutes (the "starts in 10 minutes" card);
-//   3. prints the cursor: {"v":1,"cals":{"<calendar href>":"<sync token>"}}.
+//   3. checks the open cards Signals listed in cards.json (the "starts soon" and invite cards)
+//      against the objects that changed, and prints cal.sync for each one whose event moved, was
+//      cancelled or deleted, or (an invite) was answered in Fastmail; the rules update or close
+//      the card. When a sync token expired, it checks every open card of that calendar instead;
+//   4. prints the cursor: {"v":1,"cals":{"<calendar href>":"<sync token>"}}.
 // Credentials: the Fastmail username and an app password with CalDAV access, from
 // settings.credentialsCommand or settings.credentialsFile (never printed). Exit 78 when they're missing or rejected.
 import { openCalendar, watchedCalendars } from "./lib/account.mjs";
-import { classify, pruneIndex, soonEvents } from "./lib/calendar.mjs";
-import { emit, fatalConfig, log, stateFile } from "./lib/util.mjs";
+import { calendarCards, calendarSyncEvent, cardChanges, checkCalendarCards, classify, hrefKey, pruneIndex, soonEvents } from "./lib/calendar.mjs";
+import { emit, fatalConfig, log, readCards, stateFile } from "./lib/util.mjs";
 
 const { settings, dav, me, error } = openCalendar();
 if (error) fatalConfig(error);
@@ -31,8 +35,15 @@ async function run() {
   const calendars = await watchedCalendars(dav, settings);
   const indexFile = stateFile("calendar-index.json");
   const index = indexFile.read({});
+  // As it was before this run: an occurrence of a series moves with the series' old start.
+  const prevIndex = JSON.parse(JSON.stringify(index));
+  const cards = calendarCards(readCards());
   const events = [];
   const next = { v: 1, cals: {} };
+  const looked = new Map();
+  const gone = new Set();
+  const calOf = new Map();
+  const synced = [];
 
   for (const cal of calendars) {
     const saved = cursor?.cals?.[cal.href];
@@ -51,8 +62,11 @@ async function run() {
       changes = await dav.sync(cal.href, saved);
     } catch (err) {
       if (!err.invalidToken) throw err;
-      log(`${cal.name}: the saved sync token expired; starting from now`);
+      // The token from before the check: anything that changes meanwhile comes in the next run.
       next.cals[cal.href] = cal.syncToken ?? (await dav.sync(cal.href, "")).token;
+      const mine = cards.filter((c) => (c.calendarHref ?? c.href.replace(/[^/]*$/, "")) === cal.href);
+      log(`${cal.name}: the saved sync token expired; starting from now (changes in between are skipped; ${mine.length} open card(s) checked)`);
+      for (const change of await checkCalendarCards({ dav, cards: mine, prevIndex, ctx })) synced.push(calendarSyncEvent(change, cal, ctx));
       continue;
     }
     if (changes.refused.length) log(`${cal.name}: skipped ${changes.refused.length} href(s) off the CalDAV origin`);
@@ -60,14 +74,25 @@ async function run() {
     const hrefs = changes.changed.map((c) => c.href);
     for (let i = 0; i < hrefs.length; i += 50) objects.push(...(await dav.multiget(cal.href, hrefs.slice(i, i + 50))));
     events.push(...classify({ cal, objects, removed: changes.removed, index, ctx }));
+    for (const obj of objects) { looked.set(hrefKey(obj.href), obj); calOf.set(hrefKey(obj.href), cal); }
+    for (const href of changes.removed) { gone.add(hrefKey(href)); calOf.set(hrefKey(href), cal); }
     next.cals[cal.href] = changes.token;
   }
   indexFile.write(pruneIndex(index, now));
+  // Open cards whose object changed or went this run.
+  for (const change of cardChanges({ cards, objects: looked, removed: gone, prevIndex, ctx })) {
+    synced.push(calendarSyncEvent(change, calOf.get(hrefKey(change.card.href)), ctx));
+  }
+
+  events.push(...synced);
 
   if (settings.soonCards !== false) {
+    // An open soon card already covers its meeting, at the time it will show after this run's updates.
+    const moved = new Map(synced.filter((e) => e.data.cardKind === "cal.soon" && (e.data.change === "moved" || e.data.change === "edited")).map((e) => [e.data.card, e.data.start]));
+    const covered = new Set(cards.filter((c) => c.kind === "cal.soon").map((c) => `${c.uid}\u0000${moved.get(c.id) ?? c.start}`));
     for (const cal of calendars) {
       const objects = await dav.range(cal.href, now, now + leadMs);
-      events.push(...soonEvents({ cal, objects, ctx, leadMs }));
+      events.push(...soonEvents({ cal, objects, ctx, leadMs }).filter((e) => !covered.has(`${e.data.uid}\u0000${e.data.start}`)));
     }
   }
 
