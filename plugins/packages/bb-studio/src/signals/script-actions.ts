@@ -8,9 +8,14 @@
 // source's actions/ folder; a link out of it is refused (config.ts,
 // scriptPath). What the user typed goes on stdin as JSON, never in arguments
 // or the environment.
-import { FEED_SCRIPT_NAME, type FeedScriptCall, type FeedScriptResult, type FeedScriptRunner } from "../feed/contract";
+import { FEED_SCRIPT_NAME, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult, type FeedScriptRunner } from "../feed/contract";
 
-export type { FeedScriptCall, FeedScriptResult, FeedScriptRunner };
+export type { FeedLookupCall, FeedLookupResult, FeedScriptCall, FeedScriptResult, FeedScriptRunner };
+
+/** A recipients lookup's limit: it runs as the user types. */
+export const LOOKUP_TIMEOUT_MS = 10_000;
+/** Lookups running at once on one card; a newer one stops the oldest, which answers busy. */
+export const LOOKUPS_PER_CARD = 2;
 
 /** The feed publisher id Signals uses: Studio's own, not an installed plugin's. */
 export const SIGNALS_PUBLISHER_ID = "studio-signals";
@@ -39,4 +44,23 @@ export function readAnswer(run: { code: number | null; signal: string | null; ti
   if (run.code === 0 && !run.timedOut && !run.overflow && said.ok !== false) return { ok: true, note, outcome };
   const why = run.timedOut ? "The action timed out." : run.overflow ? "The action printed too much." : run.error ? `The action couldn't start: ${run.error}` : null;
   return { ok: false, note: why ?? note ?? (lastLine(run.stderrTail) || `The action failed (exit ${run.code ?? run.signal}).`), outcome: null };
+}
+
+/**
+ * A lookup's answer read from its run: the first non-empty stdout line as
+ * {ok, available, people, note}. The people are passed on unchecked (the
+ * feed checks each); a failed run answers none, with the script's note or
+ * the reason.
+ */
+export function readLookup(run: { code: number | null; signal: string | null; timedOut: boolean; error: string | null; overflow?: boolean; stdout: string; stderrTail: string }, lastLine: (text: string) => string): FeedLookupResult {
+  let said: { ok?: unknown; available?: unknown; people?: unknown; note?: unknown } = {};
+  const line = run.stdout.split("\n").find((each) => each.trim());
+  try { if (line) said = JSON.parse(line) as typeof said; } catch { /* plain output: nothing found */ }
+  if (typeof said !== "object" || said === null) said = {};
+  const note = typeof said.note === "string" && said.note.trim() ? said.note.replace(/\s+/g, " ").trim().slice(0, 300) : null;
+  if (run.code === 0 && !run.timedOut && !run.overflow && said.ok !== false) {
+    return { people: Array.isArray(said.people) ? said.people : [], available: said.available !== false, note };
+  }
+  const why = run.timedOut ? "The lookup timed out." : run.overflow ? "The lookup printed too much." : run.error ? `The lookup couldn't start: ${run.error}` : null;
+  return { people: [], available: true, note: why ?? note ?? (lastLine(run.stderrTail) || `The lookup failed (exit ${run.code ?? run.signal}).`) };
 }

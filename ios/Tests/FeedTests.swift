@@ -264,6 +264,71 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(FeedRecipient.countProblem(21), "Forward to at most 20 people.")
     }
 
+    func testALookupKeepsFullAddressesOnceAndSaysWhenThereIsNone() {
+        let output = Studio.FeedRecipientsSearchOutput(people: [
+            .init(name: "Ines Varga", address: "ines@example.com"), .init(address: "INES@example.com"), .init(name: "", address: "theo@example.com"),
+            .init(name: "No dot", address: "nodot@localhost"), .init(name: "Nobody"),
+        ], available: true, note: nil)
+        let found = FeedRecipientLookup(output)
+        XCTAssertEqual(found.people, [FeedRecipient(name: "Ines Varga", address: "ines@example.com"), FeedRecipient(address: "theo@example.com")])
+        XCTAssertTrue(found.available)
+        let many = FeedRecipientLookup(.init(people: (0..<30).map { .init(address: "p\($0)@example.com") }, available: true))
+        XCTAssertEqual(many.people.count, 20)
+        let none = FeedRecipientLookup(.init(people: [], available: false, note: "No contacts for this token."))
+        XCTAssertFalse(none.available)
+        XCTAssertEqual(none.note, "No contacts for this token.")
+        // An older server's answer without `available` reads as none, so the sheet stops asking.
+        XCTAssertFalse(FeedRecipientLookup(.init()).available)
+    }
+
+    @MainActor
+    func testABusyLookupKeepsTheLastPeopleAndAsksOnceMore() async {
+        let ines = FeedRecipient(name: "Ines Varga", address: "ines@example.com")
+        var answers: [FeedRecipientLookup?] = []
+        var asked: [String] = []
+        let lookup: @MainActor (String) async -> FeedRecipientLookup? = { query in
+            asked.append(query)
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
+        // Busy, then found: the retry's people.
+        answers = [FeedRecipientLookup(busy: true), FeedRecipientLookup(people: [ines])]
+        var outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .found([ines]))
+        XCTAssertEqual(asked, ["ines", "ines"])
+        // Busy twice: keep the last people, and no third try.
+        asked = []
+        answers = [FeedRecipientLookup(busy: true), FeedRecipientLookup(busy: true), FeedRecipientLookup(people: [ines])]
+        outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .keep)
+        XCTAssertEqual(asked.count, 2)
+        // A failed call keeps them too; a publisher with none stops the asking.
+        answers = []
+        outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .keep)
+        answers = [FeedRecipientLookup(available: false, note: "No contacts for this token.")]
+        outcome = await FeedRecipientLookup.ask("ines", retryPause: .zero, lookup)
+        XCTAssertEqual(outcome, .off("No contacts for this token."))
+        // The server's busy flag reads through.
+        XCTAssertTrue(FeedRecipientLookup(.init(people: [], available: true, busy: true)).busy)
+        XCTAssertFalse(FeedRecipientLookup(.init(people: [], available: true)).busy)
+    }
+
+    func testForwardListsTheCardsSuggestionsThenContactsNotAlreadyThere() {
+        let theo = FeedRecipient(name: "Theo Lind", address: "theo@example.com")
+        let sam = FeedRecipient(name: "Sam Ortiz", address: "sam@example.com")
+        let theodora = FeedRecipient(name: "Theodora Park", address: "theodora@example.com")
+        let found = [FeedRecipient(name: "Theo Lind", address: "THEO@example.com"), theodora]
+        var listed = FeedRecipientLookup.listed(suggestions: [theo, sam], found: found, chosen: [], typed: "theo")
+        XCTAssertEqual(listed.suggested, [theo])
+        XCTAssertEqual(listed.contacts, [theodora], "Theo is suggested already, in any case")
+        listed = FeedRecipientLookup.listed(suggestions: [theo, sam], found: found, chosen: [theodora], typed: "theo")
+        XCTAssertEqual(listed.contacts, [], "a chosen contact isn't offered again")
+        let many = (0..<20).map { FeedRecipient(address: "p\($0)@example.com") }
+        listed = FeedRecipientLookup.listed(suggestions: Array(many.prefix(6)), found: many, chosen: [], typed: "")
+        XCTAssertEqual(listed.suggested.count, 5)
+        XCTAssertEqual(listed.suggested.count + listed.contacts.count, FeedRecipientLookup.shown)
+    }
+
     func testReplyGoesElsewhereOnlyWhenReplyToIsNotTheSender() {
         var payload = Studio.FeedEmailPayload(from: .init(name: "Ines", address: "ines@example.com"))
         XCTAssertEqual(payload.replyElsewhere, [])

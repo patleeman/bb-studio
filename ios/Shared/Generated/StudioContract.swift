@@ -171,6 +171,7 @@ public enum Studio {
     public static let feed_count = "feed.count"
     public static let feed_item_get = "feed.item.get"
     public static let feed_act = "feed.act"
+    public static let feed_recipients_search = "feed.recipients.search"
     public static let feed_edit = "feed.edit"
     public static let feed_snooze = "feed.snooze"
     public static let feed_done = "feed.done"
@@ -284,6 +285,8 @@ public enum Studio {
   public typealias FeedItemGet = FeedItemGetOutput
 
   public typealias FeedAct = FeedActOutput
+
+  public typealias FeedRecipientsSearch = FeedRecipientsSearchOutput
 
   public typealias FeedEdit = FeedEditOutput
 
@@ -5435,6 +5438,42 @@ public enum Studio {
 
     public init(item: FeedItem? = nil) {
       self.item = item
+    }
+  }
+
+  public struct FeedRecipientsSearchInput: Sendable, Hashable, Codable {
+    public var id: String?
+    public var actionId: String?
+    public var query: String?
+
+    public init(id: String? = nil, actionId: String? = nil, query: String? = nil) {
+      self.id = id
+      self.actionId = actionId
+      self.query = query
+    }
+  }
+
+  public struct FeedRecipientsSearchOutputPeopleItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedRecipientsSearchOutput: Sendable, Hashable, Codable {
+    public var people: [FeedRecipientsSearchOutputPeopleItem]?
+    public var available: Bool?
+    public var note: String?
+    public var busy: Bool?
+
+    public init(people: [FeedRecipientsSearchOutputPeopleItem]? = nil, available: Bool? = nil, note: String? = nil, busy: Bool? = nil) {
+      self.people = people
+      self.available = available
+      self.note = note
+      self.busy = busy
     }
   }
 

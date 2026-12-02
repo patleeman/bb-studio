@@ -227,6 +227,12 @@ final class FeedStore {
         }
     }
 
+    /// Forward's recipients for what's typed (`feed.recipients.search`); nil when the call failed (the typed address still works).
+    func searchRecipients(_ item: Studio.FeedItem, action: FeedCardAction, query: String) async -> FeedRecipientLookup? {
+        guard let id = item.id else { return nil }
+        return try? await client.feedRecipientsSearch(id, action: action.id, query: query)
+    }
+
     func snooze(_ item: Studio.FeedItem, until: Date, now: Date = Date()) {
         takeOff(item, message: FeedSnooze.toast(until, now: now)) { client, id in try await client.feedSnooze(id, until: until) }
     }

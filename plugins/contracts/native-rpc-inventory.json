@@ -604,6 +604,12 @@
     {
       "file": "ios/Shared/Feed.swift",
       "plugin": "studio",
+      "method": "feed.recipients.search",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Feed.swift",
+      "plugin": "studio",
       "method": "feed.feedback",
       "coverage": "generated method"
     },

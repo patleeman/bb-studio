@@ -175,6 +175,77 @@ public struct FeedRecipient: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+/// What a recipients lookup found (`feed.recipients.search`): people with a
+/// full address, once each; `available` false when the card's publisher has
+/// no lookup, so the sheet stops asking; `busy` when a newer lookup took its
+/// place on the server, so the sheet keeps its last people and asks once more.
+public struct FeedRecipientLookup: Equatable, Sendable {
+    public var people: [FeedRecipient]
+    public var available: Bool
+    public var note: String?
+    public var busy: Bool
+
+    /// The shortest text looked up, the pause after typing before it is, the longest query, and the most the list shows.
+    public static let minQuery = 2
+    public static let pause: Duration = .milliseconds(250)
+    /// After a busy answer, the one more try's wait.
+    public static let retryPause: Duration = .milliseconds(300)
+    public static let queryMax = 100
+    public static let shown = 8
+
+    public init(people: [FeedRecipient] = [], available: Bool = true, note: String? = nil, busy: Bool = false) {
+        self.people = people
+        self.available = available
+        self.note = note
+        self.busy = busy
+    }
+
+    public init(_ output: Studio.FeedRecipientsSearchOutput) {
+        var seen = Set<String>()
+        let people = (output.people ?? []).compactMap { entry -> FeedRecipient? in
+            guard let address = entry.address, FeedRecipient.valid(address), seen.insert(address.lowercased()).inserted else { return nil }
+            return FeedRecipient(name: entry.name.flatMap { $0.isEmpty ? nil : $0 }, address: address)
+        }
+        self.init(people: Array(people.prefix(FeedRecipient.max)), available: output.available ?? false, note: output.note.flatMap { $0.isEmpty ? nil : $0 }, busy: output.busy ?? false)
+    }
+
+    /// What a lookup means for the sheet: people to list, the publisher's
+    /// "none" (stop asking, with its note), or keep the last people (busy
+    /// twice, a failed call, or cancelled by more typing).
+    public enum Outcome: Equatable, Sendable {
+        case found([FeedRecipient])
+        case off(String?)
+        case keep
+    }
+
+    /// Looks `query` up; a busy answer is asked once more after `retryPause`.
+    @MainActor
+    public static func ask(_ query: String, retryPause: Duration = retryPause, _ lookup: @MainActor (String) async -> FeedRecipientLookup?) async -> Outcome {
+        guard var answer = await lookup(query) else { return .keep }
+        if answer.busy {
+            try? await Task.sleep(for: retryPause)
+            guard !Task.isCancelled, let again = await lookup(query) else { return .keep }
+            answer = again
+        }
+        if !answer.available { return .off(answer.note) }
+        return answer.busy || Task.isCancelled ? .keep : .found(answer.people)
+    }
+
+    /// The list under Forward's field: the card's suggestions that match
+    /// what's typed (at most five), then the lookup's people not already
+    /// suggested or chosen, at most `shown` in all.
+    public static func listed(suggestions: [FeedRecipient], found: [FeedRecipient], chosen: [FeedRecipient], typed: String) -> (suggested: [FeedRecipient], contacts: [FeedRecipient]) {
+        let text = typed.trimmingCharacters(in: .whitespaces)
+        let taken = Set(chosen.map(\.id))
+        let suggested = Array(suggestions.filter { suggestion in
+            !taken.contains(suggestion.id) && (text.isEmpty || "\(suggestion.name ?? "") \(suggestion.address)".localizedCaseInsensitiveContains(text))
+        }.prefix(5))
+        let listed = taken.union(suggested.map(\.id))
+        let contacts = found.filter { !listed.contains($0.id) }.prefix(max(0, shown - suggested.count))
+        return (suggested, Array(contacts))
+    }
+}
+
 extension Studio.FeedItem {
     /// The publisher's suggestions for Forward (`payload.forwardTo`).
     public var forwardSuggestions: [FeedRecipient] {

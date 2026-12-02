@@ -95,6 +95,14 @@ extension BBClient {
         return try await feedItemCall(Studio.Method.feed_act, .object(body))
     }
 
+    /// Forward's recipients as the user types: the people the card's publisher finds (Fastmail contacts, through Signals).
+    public func feedRecipientsSearch(_ id: String, action: String, query: String) async throws -> FeedRecipientLookup {
+        let output: Studio.FeedRecipientsSearchOutput = try await rpc("studio", Studio.Method.feed_recipients_search, [
+            "id": .string(id), "actionId": .string(action), "query": .string(String(query.prefix(FeedRecipientLookup.queryMax))),
+        ])
+        return FeedRecipientLookup(output)
+    }
+
     public func feedEdit(_ id: String, edits: [String: JSONValue]) async throws -> Studio.FeedItem? {
         try await feedItemCall(Studio.Method.feed_edit, ["id": .string(id), "edits": .object(edits)])
     }

@@ -209,6 +209,111 @@ describe("renderers", () => {
     expect(acted(onAct)).toEqual(["forward", {}, { forward: { to: [{ name: "Theo Lind", address: "theo@example.com" }], note: "For Friday" } }]);
   });
 
+  it("Forward looks up contacts as you type, after the publisher's suggestions, and stops when the publisher has none", async () => {
+    vi.useFakeTimers();
+    try {
+      const forward = { id: "forward", label: "Forward", type: "script" as const, script: "mail", outcome: "forwarded", key: "f", asks: "recipients" as const };
+      const item = withActions("email", { payload: { ...EXAMPLES.email.payload, forwardTo: [{ name: "Theo Lind", address: "theo@example.com" }] } });
+      const searches: unknown[] = [];
+      state.call.mockImplementation(async (method: string, input: unknown) => {
+        if (method !== "feed.recipients.search") return { probation: false };
+        searches.push(input);
+        return { people: [{ name: "Theo Lind", address: "theo@example.com" }, { name: "Theodora Park", address: "theodora@example.com" }], available: true, note: null };
+      });
+      const { onAct } = card({ ...item, actions: item.actions.map((action) => (action.id === "forward" ? forward : action)) });
+      click($("[data-testid=feed-action-forward]"));
+      const field = $<HTMLInputElement>("[aria-label='Recipient address']")!;
+      type(field, "t");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      // One letter isn't looked up.
+      expect(searches).toEqual([]);
+      type(field, "the");
+      type(field, "theo");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      // Only the last text, after the pause.
+      expect(searches).toEqual([{ id: item.id, actionId: "forward", query: "theo" }]);
+      expect([...container.querySelectorAll("[data-testid=feed-recipient-suggestion]")].map((each) => each.textContent)).toEqual(["Theo Lindtheo@example.com"]);
+      // The suggestion isn't listed twice; the contact comes after it.
+      expect([...container.querySelectorAll("[data-testid=feed-recipient-contact]")].map((each) => each.textContent)).toEqual(["Theodora Parktheodora@example.com"]);
+      click($("[data-testid=feed-recipient-contact]"));
+      expect($("[data-testid=feed-recipients]")?.textContent).toContain("Theodora Park");
+      click($("[data-testid=feed-recipients-next]"));
+      expect($("[data-testid=feed-confirm]")?.textContent).toContain("Forward to Theodora Park?");
+      click($("[data-testid=feed-confirm-yes]"));
+      expect(acted(onAct)).toEqual(["forward", {}, { forward: { to: [{ name: "Theodora Park", address: "theodora@example.com" }] } }]);
+
+      // A publisher with no contacts says so once, and isn't asked again for this panel.
+      state.call.mockImplementation(async (method: string, input: unknown) => {
+        if (method === "feed.recipients.search") searches.push(input);
+        return method === "feed.recipients.search" ? { people: [], available: false, note: "No contacts for this token." } : { probation: false };
+      });
+      click($("[data-testid=feed-action-forward]"));
+      type($<HTMLInputElement>("[aria-label='Recipient address']")!, "sam");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect($("[data-testid=feed-recipients-lookup-note]")?.textContent).toBe("No contacts for this token.");
+      const asked = searches.length;
+      type($<HTMLInputElement>("[aria-label='Recipient address']")!, "samu");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(searches).toHaveLength(asked);
+    } finally {
+      vi.useRealTimers();
+      state.call.mockImplementation(async () => ({ probation: false }));
+    }
+  });
+
+  it("Forward keeps the last contacts when the server says busy, and asks once more", async () => {
+    vi.useFakeTimers();
+    try {
+      const forward = { id: "forward", label: "Forward", type: "script" as const, script: "mail", outcome: "forwarded", key: "f", asks: "recipients" as const };
+      const item = withActions("email");
+      const queries: string[] = [];
+      let busy = 0;
+      state.call.mockImplementation(async (method: string, input: unknown) => {
+        if (method !== "feed.recipients.search") return { probation: false };
+        const { query } = input as { query: string };
+        queries.push(query);
+        if (busy-- > 0) return { people: [], available: true, note: null, busy: true };
+        return { people: [{ name: `For ${query}`, address: `${query}@example.com` }], available: true, note: null };
+      });
+      card({ ...item, actions: item.actions.map((action) => (action.id === "forward" ? forward : action)) });
+      click($("[data-testid=feed-action-forward]"));
+      const field = $<HTMLInputElement>("[aria-label='Recipient address']")!;
+      const contacts = () => [...container.querySelectorAll("[data-testid=feed-recipient-contact]")].map((each) => each.textContent);
+      type(field, "th");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      // Busy twice for "theo": the last people stay listed, it asks once more after 300 ms, then stops.
+      busy = 2;
+      type(field, "theo");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(queries).toEqual(["th", "theo", "theo"]);
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      // Busy once: the retry's answer replaces them.
+      busy = 1;
+      type(field, "theod");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(contacts()).toEqual(["For thth@example.com"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(queries.slice(3)).toEqual(["theod", "theod"]);
+      expect(contacts()).toEqual(["For theodtheod@example.com"]);
+    } finally {
+      vi.useRealTimers();
+      state.call.mockImplementation(async () => ({ probation: false }));
+    }
+  });
+
+  it("Forward stops adding at 20 people", () => {
+    const people = Array.from({ length: 21 }, (_, i) => ({ address: `p${i}@example.com` }));
+    card(withActions("email", { payload: { ...EXAMPLES.email.payload, forwardTo: people } }));
+    click($("[data-testid=feed-action-forward]"));
+    const field = $<HTMLInputElement>("[aria-label='Recipient address']")!;
+    for (const each of people) { type(field, each.address); key({ key: "," }, field); }
+    expect($("[data-testid=feed-recipients]")?.children).toHaveLength(20);
+    expect($("[data-testid=feed-recipients-full]")?.textContent).toBe("Forward to at most 20 people.");
+  });
+
   it("shows Working… and a failure note", () => {
     card(feedItem("email", { working: { actionId: "send", at: 1 } }));
     expect($<HTMLButtonElement>("[data-testid=feed-primary]")?.textContent).toBe("Working…");

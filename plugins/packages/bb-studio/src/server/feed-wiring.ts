@@ -229,6 +229,7 @@ export function setupFeed(deps: {
     "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
     "feed.item.get": ({ id }, context) => { userClient(context); return { item: store.get(id) }; },
     "feed.act": async ({ id, actionId, edits, input }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}, input ?? null) }; } catch (error) { return refuse(error); } },
+    "feed.recipients.search": async ({ id, actionId, query }, context) => { userClient(context); try { return await service.searchRecipients(id, actionId, query); } catch (error) { return refuse(error); } },
     "feed.edit": ({ id, edits }, context) => { userClient(context); return guard(() => ({ item: service.edit(id, edits) })); },
     "feed.snooze": ({ id, until }, context) => { userClient(context); return guard(() => ({ item: service.snooze(id, until) })); },
     "feed.done": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.done(id) })); },
