@@ -78,6 +78,8 @@ export const feedPayloadSchemas = {
     threadSize: z.number().int().min(1).optional(),
     /** The message in the mail service; `url` adds an "Open in mail" link action. */
     mail: z.object({ emailId: text(200), threadId: text(200).optional(), url: z.string().max(2000).regex(/^https:\/\//i, "Use an https URL.").optional() }).optional(),
+    /** Who Send reply goes to (the message's Reply-To, else its sender); the card says so when it isn't the sender. */
+    replyTo: z.array(person).max(50).optional(),
     /** People Forward suggests, recent first. */
     forwardTo: z.array(z.object({ name: text(200).optional(), address })).max(20).optional(),
     draft: draft.optional(),

@@ -75,13 +75,26 @@ The rules script reads the batch plus `settings.json` and `state/correspondents.
 | someone you've sent mail to (`state/correspondents.json`: the recipients of your last 2,000 sent messages, refreshed daily and on every message you send), or in `knownAddresses` / `knownDomains` | wake Comms, normal |
 | anyone else | ask Jev "Does this need <name>?" (wake, digest or drop); fallback digest |
 
-With `mailCards` on (the template's default for new installs; add `"mailCards": true` to an
-existing `settings.json`), the two "wake Comms" rows and Jev's "It needs a reply" answer
-publish an **email card** instead of waking Comms. The card acts on the message itself:
+With `mailCards` on, the two "wake Comms" rows and Jev's "It needs a reply" answer publish an
+**email card** instead of waking Comms. The card acts on the message itself. It is off by
+default: the card's actions need the actions token (Credentials, under Mail actions). To turn it
+on:
+
+1. Create the actions token and put it where `actionsCredentialsFile` or
+   `actionsCredentialsCommand` points.
+2. Run `node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail`. It sends
+   nothing. Go on only when its last line is `ready: …` (exit 0).
+3. Set `"mailCards": true` in `<signals>/sources/fastmail-mail/settings.json`. The rules read
+   it on the next event; no restart.
+
+The card:
 
 - payload: the sender, the recipients, the subject, the message's text (`data.text`: up to 3,000
   characters, newlines kept, an HTML-only message as rough text), and `mail: {emailId, threadId,
   url}`. The feed adds **Open in Fastmail** from `mail.url`.
+- `replyTo`: who Send reply writes to, as `actions/mail` picks it: the message's Reply-To, else
+  the sender. When Reply-To names someone else, the card says "Reply goes to …" (its reason, and
+  a line under the sender on the desktop) and Send reply asks first, naming them.
 - `forwardTo`: up to 20 suggestions for Forward's recipients: people you forwarded to recently, then
   the people you wrote to most recently (`state/correspondents.json`'s `recent`, from Sent), never
   the sender or you.
@@ -91,7 +104,7 @@ publish an **email card** instead of waking Comms. The card acts on the message 
   Comms (the source's owner) to write one, and Comms hands it back with `signals_card_draft`; the
   card then shows the draft and Send reply.
 
-Without `mailCards`, mail that needs you wakes Comms, as before.
+Without `mailCards` (the default), mail that needs you wakes Comms, as before.
 
 **Calendar**:
 

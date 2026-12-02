@@ -106,8 +106,9 @@ describe("mail push source", () => {
     assert.equal(events[2].data.repliesToMyThread, true);
     assert.ok(src.lines.findLastIndex((l) => "cursor" in l) > src.lines.findIndex((l) => l.id === "mail:E4"));
 
-    // The template's default (mailCards): mail that needs the user is an email card acting on the message.
+    // With mailCards on (off by default until the actions token checks out): mail that needs the user is an email card acting on the message.
     assert.equal(e1.data.text, "Hi there");
+    editJson(join(mailDir, "settings.json"), (s) => { s.mailCards = true; });
     const results = await runRules(mailDir, events);
     assert.deepEqual(results.map((r) => [r.id, r.result, r.owner, r.note]), [
       ["mail:E1", "card", undefined, "known correspondent"],
@@ -119,6 +120,7 @@ describe("mail push source", () => {
       from: { name: "Friend", address: "friend@example.test" }, to: [{ name: mock.user, address: mock.user }],
       subject: "Dinner?", received: e1.at, body: "Hi there",
       mail: { emailId: "E1", threadId: "TE1", url: "https://app.fastmail.com/mail/Inbox/TE1.E1" },
+      replyTo: [{ name: "friend@example.test", address: "friend@example.test" }],
       forwardTo: [{ address: "group@lists.example.test" }],
     });
     assert.deepEqual(results[0].card.actions, [{ id: "send", type: "script", script: "mail" }, { id: "archive", type: "script", script: "mail" }, { id: "forward", type: "script", script: "mail" }, "snooze", { id: "read", type: "script", script: "mail" }, "wont_do"]);
@@ -126,10 +128,9 @@ describe("mail push source", () => {
     assert.equal(results[3].question, "Does this need Alex?");
     assert.deepEqual(Object.keys(results[3].options), ["card", "digest", "drop"]);
     assert.equal(results[3].card.kind, "email");
-    // Without mailCards: wake Comms, as before.
+    // Without mailCards (the template's default): wake Comms, as before.
     editJson(join(mailDir, "settings.json"), (s) => { s.mailCards = false; });
     const woken = await runRules(mailDir, events);
-    editJson(join(mailDir, "settings.json"), (s) => { s.mailCards = true; });
     assert.deepEqual(woken.map((r) => [r.id, r.result, r.owner]), [
       ["mail:E1", "wake", "run_comms1"], ["mail:E2", "drop", undefined], ["mail:E3", "wake", "run_comms1"], ["mail:E4", "ask", "run_comms1"],
     ]);

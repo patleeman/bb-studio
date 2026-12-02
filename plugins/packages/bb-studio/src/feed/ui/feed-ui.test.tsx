@@ -98,6 +98,15 @@ describe("renderers", () => {
     expect(container.textContent).toContain("Recommended");
   });
 
+  it("says where an email's reply goes when it isn't the sender", () => {
+    const base = feedItem("email");
+    const payload = (replyTo: { name: string; address: string }[]) => ({ ...base.payload, replyTo });
+    card(feedItem("email", { payload: payload([{ name: "ines@example.com", address: "Ines@Example.com" }]) }));
+    expect($("[data-testid=feed-reply-to]")).toBeNull();
+    card(feedItem("email", { payload: payload([{ name: "renewals@example.com", address: "renewals@example.com" }]) }));
+    expect($("[data-testid=feed-reply-to]")?.textContent).toBe("Reply goes to renewals@example.com");
+  });
+
   it("falls back to the summary when the payload can't be drawn", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     card(feedItem("email", { payload: { nothing: true } }));

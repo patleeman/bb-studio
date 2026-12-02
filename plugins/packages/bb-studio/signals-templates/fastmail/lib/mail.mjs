@@ -68,6 +68,8 @@ export function toMailEvent(email, ctx) {
       text,
       to: (email.to ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       cc: (email.cc ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
+      // Where a reply goes when it isn't the sender (Send reply uses Reply-To, else From).
+      replyTo: (email.replyTo ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       mailboxRoles: roles.filter(Boolean),
       listId: clip(email["header:List-Id:asText"], 300) || null,
       listUnsubscribe: Boolean(email[LIST_UNSUBSCRIBE]?.trim()),

@@ -58,6 +58,7 @@ async function wire(root: string) {
         const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
+      item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
       resolve: (key, ok, note, botId, keepOpen) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
@@ -154,8 +155,8 @@ describe("Fastmail templates through Signals", () => {
     const mailDir = join(root, "sources", "fastmail-mail");
     writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
     writeFileSync(join(root, "actions.env"), `FASTMAIL_ACTIONS_TOKEN=${fake.writeToken}\n`, { mode: 0o600 });
-    // mailCards stays as the template ships it (on).
-    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), actionsCredentialsFile: join(root, "actions.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1 }));
+    // mailCards on, as once `live-check mail-actions` says the actions token is ready.
+    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), actionsCredentialsFile: join(root, "actions.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: true }));
     editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
     editJson(join(root, "sources", "fastmail-calendar", "source.json"), (s) => { s.enabled = false; });
     fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
@@ -178,7 +179,7 @@ describe("Fastmail templates through Signals", () => {
     // Draft reply wakes Comms with the card; its draft comes back on the card, which stays open.
     await feed.act(card.id, "draft");
     await until(() => sent.some((m) => m.threadId === "thr_run_comms"), 8000, "Comms asked for a draft");
-    expect(sent.find((m) => m.threadId === "thr_run_comms")!.text).toContain(`signals_card_draft with key "${card.key}"`);
+    expect(sent.find((m) => m.threadId === "thr_run_comms")!.text).toContain(`"key": "${card.key}"`);
     expect(await signals.attachDraft(card.key, { body: "Friday works." }, async (owner) => owner === "run_comms")).toMatchObject({ ok: true });
     const drafted = feedStore.get(card.id)!;
     expect(drafted).toMatchObject({ closedAs: null, working: null, payload: { draft: { body: "Friday works." } } });

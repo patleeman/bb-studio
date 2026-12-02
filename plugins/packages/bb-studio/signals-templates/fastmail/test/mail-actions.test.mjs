@@ -143,6 +143,15 @@ describe("mark read", () => {
 });
 
 describe("send", () => {
+  test("goes to the message's Reply-To when it has one, as the card shows (replyTarget)", async () => {
+    const { latest } = incoming({ replyTo: [{ name: "Venue list", email: "venue-list@example.test" }] });
+    const r = await act("send", card(latest), { "draft.body": "Count me in." });
+    assert.equal(r.code, 0, JSON.stringify(r.out) + r.stderr);
+    assert.deepEqual(mock.sent.at(-1).to, ["venue-list@example.test"]);
+    const { replyTarget } = await import("../lib/rules.mjs");
+    assert.deepEqual(replyTarget({ from: { address: "sam@example.test" }, data: { replyTo: ["venue-list@example.test"] } }).to, mock.sent.at(-1).to);
+  });
+
   test("sends the edited draft as a threaded reply from the addressed identity, files it in Sent, marks the message answered", async () => {
     const { latest } = incoming();
     const r = await act("send", card(latest), { "draft.body": "Thursday at 7 works." });

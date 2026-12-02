@@ -717,6 +717,16 @@ public enum Studio {
     }
   }
 
+  public struct FeedEmailPayloadReplyToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
   public struct FeedEmailPayloadForwardToItem: Sendable, Hashable, Codable {
     public var name: String?
     public var address: String?
@@ -769,10 +779,11 @@ public enum Studio {
     public var body: String?
     public var threadSize: Int?
     public var mail: FeedEmailPayloadMail?
+    public var replyTo: [FeedEmailPayloadReplyToItem]?
     public var forwardTo: [FeedEmailPayloadForwardToItem]?
     public var draft: FeedEmailPayloadDraft?
 
-    public init(from: FeedEmailPayloadFrom? = nil, to: [FeedEmailPayloadToItem]? = nil, subject: String? = nil, received: Int? = nil, body: String? = nil, threadSize: Int? = nil, mail: FeedEmailPayloadMail? = nil, forwardTo: [FeedEmailPayloadForwardToItem]? = nil, draft: FeedEmailPayloadDraft? = nil) {
+    public init(from: FeedEmailPayloadFrom? = nil, to: [FeedEmailPayloadToItem]? = nil, subject: String? = nil, received: Int? = nil, body: String? = nil, threadSize: Int? = nil, mail: FeedEmailPayloadMail? = nil, replyTo: [FeedEmailPayloadReplyToItem]? = nil, forwardTo: [FeedEmailPayloadForwardToItem]? = nil, draft: FeedEmailPayloadDraft? = nil) {
       self.from = from
       self.to = to
       self.subject = subject
@@ -780,6 +791,7 @@ public enum Studio {
       self.body = body
       self.threadSize = threadSize
       self.mail = mail
+      self.replyTo = replyTo
       self.forwardTo = forwardTo
       self.draft = draft
     }

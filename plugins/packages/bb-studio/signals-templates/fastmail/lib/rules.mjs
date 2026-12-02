@@ -59,7 +59,24 @@ export function forwardSuggestions(recent, sender) {
 }
 
 /** The actions that run actions/mail (the feed merges these onto the email kind's defaults). */
-const mailScript = (id) => ({ id, type: "script", script: "mail" });
+const mailScript = (id, extra = {}) => ({ id, type: "script", script: "mail", ...extra });
+
+const same = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+const listed = (addresses, max) => {
+  const text = addresses.join(", ");
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
+/**
+ * Who Send reply writes to, as actions/mail picks it: the message's Reply-To, else its sender.
+ * `elsewhere`: Reply-To names someone other than the sender, so the card says so and Send asks.
+ */
+export function replyTarget(event) {
+  const from = event.from?.address;
+  const replyTo = (event.data?.replyTo ?? []).filter((a) => typeof a === "string" && a);
+  const to = replyTo.length ? replyTo : from ? [from] : [];
+  return { to, elsewhere: replyTo.length > 0 && replyTo.some((a) => !same(a, from)) };
+}
 
 /**
  * The email card for a mail.new event: the message; Send reply, Archive, Forward and Mark read
@@ -71,10 +88,15 @@ export function emailCard(event, contacts = []) {
   const d = event.data ?? {};
   const from = event.from ?? { name: "Unknown sender" };
   const subject = d.subject || "(no subject)";
+  const target = replyTarget(event);
+  const send = target.elsewhere
+    ? mailScript("send", { confirm: `Send your reply to ${listed(target.to, 120)}? That's the message's Reply-To, not the sender${from.address ? ` (${listed([from.address], 100)})` : ""}.` })
+    : mailScript("send");
   return {
     kind: "email",
     title: `${from.name}: ${subject}`.slice(0, 300),
     summary: event.summary,
+    ...(target.elsewhere ? { reason: `Reply goes to ${listed(target.to, 200)}, not the sender` } : {}),
     payload: {
       from: { name: from.name, ...(from.address ? { address: from.address } : {}) },
       ...(d.to?.length ? { to: d.to.slice(0, 50).map((address) => ({ name: address, address })) } : {}),
@@ -82,9 +104,10 @@ export function emailCard(event, contacts = []) {
       received: event.at,
       body: d.text || d.preview || "",
       mail: { emailId: d.emailId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(event.link ? { url: event.link } : {}) },
+      ...(target.to.length ? { replyTo: target.to.slice(0, 50).map((address) => ({ name: address, address })) } : {}),
       ...(contacts.length ? { forwardTo: contacts } : {}),
     },
-    actions: [mailScript("send"), mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
+    actions: [send, mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
     finish: "archive",
   };
 }

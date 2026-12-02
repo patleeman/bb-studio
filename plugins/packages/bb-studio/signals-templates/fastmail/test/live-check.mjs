@@ -85,6 +85,8 @@ async function mailActions() {
   console.log("Fastmail-side snooze capability:", caps.some((c) => /snooze/i.test(c)));
   const { list } = await jmap.one("Identity/get", {}, USING_SUBMISSION);
   console.log("identities:", list.length);
+  if (!list.length) { console.log("not ready: the account has no sending identity."); process.exit(78); }
+  console.log('ready: email cards can act. Turn them on with "mailCards": true in the mail source\'s settings.json.');
 }
 
 async function calendar({ roundtrip }) {
