@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// Rules for the Fastmail calendar: changes within 24 h wake Home (urgent within 2 h), invites wake
+// Comms (or become invite cards), "starts in 10 minutes" becomes a template card.
+import { runRules } from "./lib/rules-main.mjs";
+
+await runRules();

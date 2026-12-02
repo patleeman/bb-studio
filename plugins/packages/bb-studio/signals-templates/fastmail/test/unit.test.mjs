@@ -1,0 +1,345 @@
+// Unit tests for the parsers and rules: node --test test/
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { classify, fingerprint, pruneIndex, soonEvents } from "../lib/calendar.mjs";
+import { responses, tag } from "../lib/caldav.mjs";
+import { conferenceLink, parseEvents, parseLine, setPartstat, unfold, zonedToUtc } from "../lib/ical.mjs";
+import { sseParser } from "../lib/jmap.mjs";
+import { sentAddresses, toMailEvent } from "../lib/mail.mjs";
+import { automatedReason, decide, decideCalendar, decideMail } from "../lib/rules.mjs";
+import { ics } from "./mock-fastmail.mjs";
+
+const ME = "user@example.test";
+const me = new Set([ME]);
+const NOW = Date.UTC(2026, 11, 2, 15, 0, 0);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+// ---- iCalendar
+
+test("parseLine handles quoted parameters with colons and semicolons", () => {
+  const p = parseLine('ATTENDEE;CN="Example, Robin: PM";PARTSTAT=ACCEPTED:mailto:robin@example.test');
+  assert.equal(p.name, "ATTENDEE");
+  assert.equal(p.params.CN, "Example, Robin: PM");
+  assert.equal(p.params.PARTSTAT, "ACCEPTED");
+  assert.equal(p.value, "mailto:robin@example.test");
+});
+
+test("unfold joins continuation lines", () => {
+  assert.equal(unfold("SUMMARY:Long\r\n  title\r\nUID:1"), "SUMMARY:Long title\r\nUID:1");
+});
+
+test("zonedToUtc converts wall time in a zone, across DST", () => {
+  assert.equal(zonedToUtc(2026, 12, 2, 10, 0, 0, "America/New_York"), Date.UTC(2026, 11, 2, 15, 0, 0));
+  assert.equal(zonedToUtc(2026, 7, 2, 10, 0, 0, "America/New_York"), Date.UTC(2026, 6, 2, 14, 0, 0));
+});
+
+test("parseEvents reads times, zones, attendees, the user's status and the call link", () => {
+  const text = [
+    "BEGIN:VCALENDAR", "BEGIN:VTIMEZONE", "TZID:America/New_York", "END:VTIMEZONE", "BEGIN:VEVENT",
+    "UID:abc-1", "SUMMARY:Design review\\, round 2", "DTSTART;TZID=America/New_York:20261202T100000",
+    "DURATION:PT45M", "ORGANIZER;CN=Ines Varga:mailto:ines@example.test",
+    `ATTENDEE;CN=User;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${ME.toUpperCase()}`,
+    "ATTENDEE;CN=Sam;PARTSTAT=ACCEPTED:mailto:sam@example.test",
+    "DESCRIPTION:Join: https://zoom.us/j/123456?pwd=abc\\nThanks",
+    "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
+  const [ev] = parseEvents(text, { me, fallbackTz: "UTC" });
+  assert.equal(ev.uid, "abc-1");
+  assert.equal(ev.summary, "Design review, round 2");
+  assert.equal(ev.start, Date.UTC(2026, 11, 2, 15, 0));
+  assert.equal(ev.end, ev.start + 45 * MIN);
+  assert.equal(ev.myStatus, "none");
+  assert.equal(ev.iAmOrganizer, false);
+  assert.equal(ev.conference, "https://zoom.us/j/123456?pwd=abc");
+  assert.equal(ev.attendees[1].status, "accepted");
+});
+
+test("parseEvents treats a DATE start as all day in the fallback zone", () => {
+  const [ev] = parseEvents("BEGIN:VEVENT\nUID:d\nDTSTART;VALUE=DATE:20261224\nSUMMARY:Holiday\nEND:VEVENT", { fallbackTz: "America/New_York" });
+  assert.equal(ev.allDay, true);
+  assert.equal(ev.start, Date.UTC(2026, 11, 24, 5));
+  assert.equal(ev.end - ev.start, 24 * HOUR);
+  assert.equal(ev.iAmOrganizer, true); // no organizer: the user's own event
+});
+
+test("conferenceLink prefers conference properties, then finds Meet and Teams links", () => {
+  assert.equal(conferenceLink([{ name: "X-GOOGLE-CONFERENCE", params: {}, value: "https://meet.google.com/abc-defg-hij" }]), "https://meet.google.com/abc-defg-hij");
+  assert.equal(conferenceLink([{ name: "LOCATION", params: {}, value: "Room 4 / https://teams.microsoft.com/l/meetup-join/19%3a.)" }]), "https://teams.microsoft.com/l/meetup-join/19%3a");
+  assert.equal(conferenceLink([{ name: "LOCATION", params: {}, value: "Café on 5th" }]), null);
+});
+
+test("setPartstat changes only the user's attendee line and drops RSVP", () => {
+  const text = ics({ uid: "u1", start: NOW, end: NOW + HOUR, organizer: { name: "Org", address: "org@example.test" },
+    attendees: [{ name: "User", address: ME }, { name: "Sam", address: "sam@example.test" }] });
+  const { ics: out, changed } = setPartstat(text, me, "accepted");
+  assert.equal(changed, true);
+  const [ev] = parseEvents(out, { me });
+  assert.equal(ev.myStatus, "accepted");
+  assert.equal(ev.attendees[1].status, "none");
+  assert.match(out, /RSVP=TRUE:mailto:sam/);
+  assert.doesNotMatch(out.split("\r\n").find((l) => l.includes(ME)), /RSVP/);
+  assert.equal(setPartstat(text, new Set(["nobody@example.test"]), "declined").changed, false);
+  assert.throws(() => setPartstat(text, me, "maybe"));
+});
+
+test("setPartstat folds long attendee lines", () => {
+  const long = "A".repeat(90);
+  const text = `BEGIN:VEVENT\r\nATTENDEE;CN=${long}:mailto:${ME}\r\nEND:VEVENT\r\n`;
+  const { ics: out } = setPartstat(text, me, "declined");
+  for (const line of out.split("\r\n")) assert.ok(Buffer.byteLength(line) <= 75, line);
+  assert.match(unfold(out), /PARTSTAT=DECLINED/);
+});
+
+// ---- CalDAV XML
+
+test("responses and tag read a multistatus with any namespace prefix", () => {
+  const xml = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a.ics</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag>
+    <cal:calendar-data xmlns:cal="urn:ietf:params:xml:ns:caldav">BEGIN:VCALENDAR&#13;
+SUMMARY:A &amp; B</cal:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    <d:response><d:href>/b.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response><d:sync-token>t2</d:sync-token></d:multistatus>`;
+  const rs = responses(xml);
+  assert.equal(rs.length, 2);
+  assert.equal(rs[0].status, null);
+  assert.equal(rs[1].status, 404);
+  assert.match(tag(rs[0].block, "calendar-data"), /SUMMARY:A & B/);
+  assert.equal(tag(rs[0].block, "getetag"), '"1"');
+});
+
+// ---- JMAP push and mail
+
+test("sseParser splits events across chunks and skips comments", () => {
+  const got = [];
+  const feed = sseParser((e) => got.push(e));
+  feed(": hello\n\nevent: state\ndata: {\"a\"");
+  feed(":1}\n\nevent: ping\r\ndata: {}\r\n\r\n");
+  assert.deepEqual(got.map((e) => [e.event, e.data]), [["state", '{"a":1}'], ["ping", "{}"]]);
+});
+
+const roles = new Map([["inbox", "inbox"], ["sent", "sent"], ["drafts", "drafts"], ["junk", "junk"]]);
+const baseEmail = {
+  id: "M1", threadId: "T1", mailboxIds: { inbox: true }, keywords: {}, from: [{ name: "Ines Varga", email: "Ines@Example.test" }],
+  to: [{ email: ME }], cc: [], subject: "Renewal questions", preview: "Pricing, seats, export API",
+  receivedAt: new Date(NOW).toISOString(), messageId: ["m1@example.test"], inReplyTo: ["m0@example.test"],
+  "header:List-Id:asText": null, "header:List-Unsubscribe:asText": null, "header:Auto-Submitted:asText": null, "header:Precedence:asText": null,
+};
+const mailCtx = { roles, me, repliesToMe: new Set(), link: "https://app.fastmail.com/mail/Inbox/{threadId}.{emailId}" };
+
+test("toMailEvent builds mail.new with from, summary, link and data", () => {
+  const ev = toMailEvent(baseEmail, mailCtx);
+  assert.equal(ev.kind, "mail.new");
+  assert.equal(ev.id, "mail:M1");
+  assert.equal(ev.at, NOW);
+  assert.deepEqual(ev.from, { name: "Ines Varga", address: "Ines@Example.test" });
+  assert.equal(ev.summary, "Ines Varga: Renewal questions — Pricing, seats, export API");
+  assert.equal(ev.link, "https://app.fastmail.com/mail/Inbox/T1.M1");
+  assert.equal(ev.data.messageId, "m1@example.test");
+  assert.equal(ev.data.inReplyTo, "m0@example.test");
+  assert.equal(ev.data.isFromMe, false);
+  assert.equal(ev.data.repliesToMyThread, false);
+});
+
+test("toMailEvent skips drafts, sent, junk; flags replies in the user's threads", () => {
+  assert.equal(toMailEvent({ ...baseEmail, keywords: { $draft: true } }, mailCtx), null);
+  assert.equal(toMailEvent({ ...baseEmail, mailboxIds: { sent: true } }, mailCtx), null);
+  assert.equal(toMailEvent({ ...baseEmail, mailboxIds: { junk: true } }, mailCtx), null);
+  assert.ok(toMailEvent({ ...baseEmail, mailboxIds: { inbox: true, sent: true } }, mailCtx));
+  assert.equal(toMailEvent(baseEmail, { ...mailCtx, repliesToMe: new Set(["T1"]) }).data.repliesToMyThread, true);
+  assert.equal(toMailEvent({ ...baseEmail, from: [{ email: ME }] }, mailCtx).data.isFromMe, true);
+});
+
+test("sentAddresses collects recipients and the user's own addresses", () => {
+  const { to, me: own } = sentAddresses([{ from: [{ email: "Me@x.test" }], to: [{ email: "A@x.test" }], cc: [{ email: "b@x.test" }], bcc: null }]);
+  assert.deepEqual([...to].sort(), ["a@x.test", "b@x.test"]);
+  assert.deepEqual([...own], ["me@x.test"]);
+});
+
+// ---- Mail rules
+
+const settings = { userName: "Alex", commsOwner: "run_comms", homeOwner: "run_home" };
+const mailEvent = (data = {}, from = { name: "Ines", address: "ines@example.test" }) =>
+  ({ kind: "mail.new", id: "mail:M1", summary: "x", from, data: { isFromMe: false, repliesToMyThread: false, ...data } });
+
+test("automatedReason spots lists, bulk, auto-submitted, no-reply and newsletters", () => {
+  assert.equal(automatedReason({}, { address: "ines@example.test" }), null);
+  assert.match(automatedReason({ autoSubmitted: "auto-generated" }, null), /Auto-Submitted/);
+  assert.equal(automatedReason({ autoSubmitted: "no" }, { address: "a@x.test" }), null);
+  assert.match(automatedReason({ precedence: "Bulk" }, null), /Precedence/);
+  assert.equal(automatedReason({}, { address: "no-reply@x.test" }), "no-reply sender");
+  assert.equal(automatedReason({}, { address: "noreply+abc@x.test" }), "no-reply sender");
+  assert.equal(automatedReason({}, { address: "notifications@github.test" }), "no-reply sender");
+  assert.equal(automatedReason({ listId: "<dev.lists.x>" }, { address: "a@x.test" }), "mailing list");
+  assert.match(automatedReason({ listUnsubscribe: true }, { address: "a@x.test" }), /newsletter/);
+  assert.match(automatedReason({}, { address: "deals@shop.test" }, { dropSenders: ["@shop\\.test$"] }), /sender matches/);
+});
+
+test("decideMail: own mail drops, automated drops, known people and thread replies wake Comms", () => {
+  const known = new Set(["ines@example.test"]);
+  assert.equal(decideMail(mailEvent({ isFromMe: true }), { settings, known }).result, "drop");
+  assert.equal(decideMail(mailEvent({ listId: "<l>" }), { settings, known }).result, "drop");
+  assert.deepEqual(decideMail(mailEvent(), { settings, known }), { id: "mail:M1", result: "wake", owner: "run_comms", priority: "normal", note: "known correspondent" });
+  const reply = decideMail(mailEvent({ repliesToMyThread: true, listId: "<l>" }, { name: "New", address: "new@example.test" }), { settings, known });
+  assert.equal(reply.result, "wake");
+  assert.equal(reply.note, "reply in your thread");
+  const botReply = decideMail(mailEvent({ repliesToMyThread: true }, { name: "Bot", address: "noreply@example.test" }), { settings, known });
+  assert.equal(botReply.result, "drop");
+  assert.equal(decideMail(mailEvent({}, { name: "A", address: "a@partner.test" }), { settings: { ...settings, knownDomains: ["partner.test"] }, known }).result, "wake");
+});
+
+test("decideMail asks Jev about unknown people, falling back to the digest", () => {
+  const r = decideMail(mailEvent({}, { name: "Stranger", address: "stranger@example.test" }), { settings, known: new Set() });
+  assert.equal(r.result, "ask");
+  assert.equal(r.question, "Does this need Alex?");
+  assert.equal(r.fallback, "digest");
+  assert.deepEqual(Object.keys(r.options).sort(), ["digest", "drop", "wake"]);
+  assert.equal(r.owner, "run_comms");
+});
+
+test("decideMail leaves the owner to the source config when commsOwner is empty", () => {
+  const r = decideMail(mailEvent(), { settings: {}, known: new Set(["ines@example.test"]) });
+  assert.equal(r.result, "wake");
+  assert.equal("owner" in r, false);
+});
+
+// ---- Calendar rules
+
+const calEvent = (kind, start, extra = {}) => ({
+  kind, id: `cal:x:${start}`, summary: `New: Sync — Wed`, data: { start, end: start + HOUR, myStatus: "accepted", attendees: [], ...extra },
+});
+
+test("decideCalendar: within 24 h wakes Home, urgent within 2 h; later goes to the digest", () => {
+  assert.deepEqual(decideCalendar(calEvent("cal.new", NOW + 90 * MIN), { settings, now: NOW }), { id: `cal:x:${NOW + 90 * MIN}`, result: "wake", owner: "run_home", priority: "urgent", note: "within 2 h" });
+  const later = decideCalendar(calEvent("cal.changed", NOW + 5 * HOUR), { settings, now: NOW });
+  assert.equal(later.result, "wake");
+  assert.equal(later.priority, "normal");
+  assert.equal(decideCalendar(calEvent("cal.new", NOW + 30 * HOUR), { settings, now: NOW }).result, "digest");
+  assert.equal(decideCalendar(calEvent("cal.new", NOW - 5 * HOUR), { settings, now: NOW }).result, "digest");
+  // Moved from tomorrow afternoon to next week: the old time was within 24 h.
+  const moved = decideCalendar(calEvent("cal.changed", NOW + 7 * 24 * HOUR, { previous: { start: NOW + 20 * HOUR, end: NOW + 21 * HOUR } }), { settings, now: NOW });
+  assert.equal(moved.result, "wake");
+  assert.equal(decideCalendar(calEvent("cal.cancelled", NOW + HOUR), { settings, now: NOW }).priority, "urgent");
+  assert.equal(decideCalendar(calEvent("cal.changed", NOW + HOUR, { myStatus: "declined" }), { settings, now: NOW }).result, "digest");
+});
+
+test("decideCalendar: invites wake Comms, or become invite cards", () => {
+  const inv = calEvent("cal.invite", NOW + 3 * 24 * HOUR, { uid: "u", href: "/h", organizer: { name: "Org", address: "org@example.test" }, myStatus: "none" });
+  assert.deepEqual(decideCalendar(inv, { settings, now: NOW }), { id: inv.id, result: "wake", owner: "run_comms", priority: "normal", note: "invite" });
+  const card = decideCalendar(inv, { settings: { ...settings, invites: "card" }, now: NOW });
+  assert.equal(card.result, "card");
+  assert.equal(card.card.kind, "invite");
+  assert.equal(card.card.action, "answer-invite");
+  assert.equal(card.card.primary.id, "accept");
+  assert.deepEqual(card.card.secondary.map((a) => a.id), ["tentative", "decline"]);
+  assert.equal(card.card.payload.organizer.name, "Org");
+  assert.equal(card.card.payload.response, "none");
+});
+
+test("decideCalendar: cal.soon becomes an urgent event card with Join and Snooze", () => {
+  const ev = { kind: "cal.soon", id: "soon:u:1", summary: "Standup starts in 10 minutes — Wed 2 Dec, 10:00–10:15",
+    data: { start: NOW + 10 * MIN, end: NOW + 25 * MIN, minutes: 10, conference: "https://meet.google.com/abc", attendees: [{ name: "Sam", status: "accepted" }] } };
+  const r = decideCalendar(ev, { settings, now: NOW });
+  assert.equal(r.result, "card");
+  assert.equal(r.priority, "urgent");
+  assert.equal(r.card.kind, "event");
+  assert.equal(r.card.title, "Standup in 10 min");
+  assert.equal(r.card.action, "event");
+  assert.equal(r.card.primary.id, "seen");
+  assert.deepEqual(r.card.secondary, [{ id: "join", label: "Join", href: "https://meet.google.com/abc" }, { id: "snooze", label: "Snooze 5 min" }]);
+  assert.equal(r.card.payload.title, "Standup");
+  assert.equal(r.card.payload.location, "https://meet.google.com/abc");
+  assert.equal(r.card.expiresAt, NOW + 25 * MIN);
+  const noCall = decideCalendar({ ...ev, data: { ...ev.data, conference: null } }, { settings, now: NOW });
+  assert.deepEqual(noCall.card.secondary.map((a) => a.id), ["snooze"]);
+  assert.equal(decideCalendar(ev, { settings: { soonCards: false }, now: NOW }).result, "drop");
+});
+
+test("decide gives every mail and calendar event a result, and survives a bad event", () => {
+  const out = decide({ now: NOW, events: [mailEvent(), calEvent("cal.new", NOW + HOUR), { kind: "cal.new", id: "bad", summary: "x", data: null }] }, { settings, known: new Set() });
+  assert.equal(out.results.length, 3);
+  assert.equal(out.results[0].result, "ask");
+  assert.equal(out.results[1].result, "wake");
+});
+
+// ---- Calendar change classification
+
+const cal = { href: "/dav/calendars/user/u/work/", name: "Work" };
+const ctx = { now: NOW, me, tz: "UTC", link: null };
+const obj = (href, opts) => ({ href, data: ics({ created: NOW - MIN, ...opts }) });
+
+test("classify: new, invite, changed, replay and cancelled", () => {
+  const index = {};
+  const own = obj("/a.ics", { uid: "a", summary: "Lunch", start: NOW + HOUR, end: NOW + 2 * HOUR });
+  const invite = obj("/b.ics", { uid: "b", summary: "Pitch", start: NOW + 3 * HOUR, end: NOW + 4 * HOUR,
+    organizer: { name: "Org", address: "org@example.test" }, attendees: [{ name: "User", address: ME }], location: "https://zoom.us/j/9" });
+  const first = classify({ cal, objects: [own, invite], removed: [], index, ctx });
+  assert.deepEqual(first.map((e) => e.kind), ["cal.new", "cal.invite"]);
+  assert.equal(first[1].data.needsAnswer, true);
+  assert.equal(first[1].data.conference, "https://zoom.us/j/9");
+  assert.equal(first[1].from.address, "org@example.test");
+  assert.match(first[1].summary, /^Invite: Pitch — Wed 2 Dec, 18:00–19:00 \(from Org\)$/);
+
+  // The same objects again (a replay after a restart): the same ids, so Signals drops them.
+  const again = classify({ cal, objects: [own, invite], removed: [], index, ctx });
+  assert.deepEqual(again.map((e) => e.id), first.map((e) => e.id));
+
+  // The user accepts (only their PARTSTAT changes): still the same id, so nothing new.
+  const accepted = { href: "/b.ics", data: setPartstat(invite.data, me, "accepted").ics };
+  assert.equal(classify({ cal, objects: [accepted], removed: [], index, ctx })[0].id, first[1].id);
+
+  // Moved by an hour: a new id, kind changed, with the previous time.
+  const moved = obj("/a.ics", { uid: "a", summary: "Lunch", start: NOW + 2 * HOUR, end: NOW + 3 * HOUR, sequence: 1 });
+  const [changed] = classify({ cal, objects: [moved], removed: [], index, ctx });
+  assert.equal(changed.kind, "cal.changed");
+  assert.notEqual(changed.id, first[0].id);
+  assert.equal(changed.data.previous.start, NOW + HOUR);
+
+  // Cancelled by the organizer, then deleted: one cancelled event.
+  const cancelled = obj("/b.ics", { uid: "b", summary: "Pitch", start: NOW + 3 * HOUR, end: NOW + 4 * HOUR, status: "CANCELLED",
+    organizer: { name: "Org", address: "org@example.test" }, attendees: [{ name: "User", address: ME }] });
+  const [c1] = classify({ cal, objects: [cancelled], removed: [], index, ctx });
+  assert.equal(c1.kind, "cal.cancelled");
+  assert.deepEqual(classify({ cal, objects: [], removed: ["/b.ics"], index, ctx }), []);
+
+  // Deleted outright: cancelled, with what was last seen.
+  const [gone] = classify({ cal, objects: [], removed: ["/a.ics"], index, ctx });
+  assert.equal(gone.kind, "cal.cancelled");
+  assert.equal(gone.data.removed, true);
+  assert.equal(gone.data.start, NOW + 2 * HOUR);
+  // Deleted again in a replay: the same id.
+  assert.equal(classify({ cal, objects: [], removed: ["/a.ics"], index, ctx })[0].id, gone.id);
+  // Unknown deletions say nothing.
+  assert.deepEqual(classify({ cal, objects: [], removed: ["/zzz.ics"], index, ctx }), []);
+});
+
+test("classify: an old event the source never saw counts as changed, not new", () => {
+  const old = { href: "/o.ics", data: ics({ uid: "o", start: NOW + HOUR, end: NOW + 2 * HOUR, created: NOW - 30 * 24 * HOUR }) };
+  assert.equal(classify({ cal, objects: [old], removed: [], index: {}, ctx })[0].kind, "cal.changed");
+});
+
+test("fingerprint ignores answers but not times", () => {
+  const [a] = parseEvents(ics({ uid: "f", start: NOW, end: NOW + HOUR, attendees: [{ name: "S", address: "s@x.test" }] }));
+  const [b] = parseEvents(ics({ uid: "f", start: NOW, end: NOW + HOUR, attendees: [{ name: "S", address: "s@x.test", partstat: "ACCEPTED" }] }));
+  const [c] = parseEvents(ics({ uid: "f", start: NOW + MIN, end: NOW + HOUR }));
+  assert.equal(fingerprint(a), fingerprint(b));
+  assert.notEqual(fingerprint(a), fingerprint(c));
+});
+
+test("pruneIndex drops ended one-off events and old removals, keeps recurring ones", () => {
+  const index = { a: { end: NOW - 8 * 24 * HOUR }, b: { end: NOW - 8 * 24 * HOUR, recurring: true }, c: { end: NOW + HOUR }, d: { end: NOW + HOUR, removedAt: NOW - 8 * 24 * HOUR } };
+  assert.deepEqual(Object.keys(pruneIndex(index, NOW)), ["b", "c"]);
+});
+
+test("soonEvents: only timed, not declined, starting within the lead", () => {
+  const objects = [
+    { href: "/1", data: ics({ uid: "s1", summary: "Standup", start: NOW + 9 * MIN, end: NOW + 24 * MIN, location: "https://meet.google.com/xyz" }) },
+    { href: "/2", data: ics({ uid: "s2", start: NOW + 30 * MIN, end: NOW + HOUR }) },
+    { href: "/3", data: ics({ uid: "s3", start: NOW + 5 * MIN, end: NOW + HOUR, status: "CANCELLED" }) },
+    { href: "/4", data: ics({ uid: "s4", start: NOW + 5 * MIN, end: NOW + HOUR, organizer: { name: "O", address: "o@x.test" }, attendees: [{ name: "U", address: ME, partstat: "DECLINED" }] }) },
+    { href: "/5", data: ics({ uid: "s5", start: NOW - MIN, end: NOW + HOUR }) },
+  ];
+  const out = soonEvents({ cal, objects, ctx, leadMs: 10 * MIN + 30_000 });
+  assert.deepEqual(out.map((e) => e.id), [`soon:s1:${NOW + 9 * MIN}`]);
+  assert.equal(out[0].data.minutes, 9);
+  assert.equal(out[0].link, "https://meet.google.com/xyz");
+  assert.match(out[0].summary, /^Standup starts in 9 minutes/);
+});

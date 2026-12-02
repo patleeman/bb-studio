@@ -1,0 +1,289 @@
+// A fake Fastmail for tests: a JMAP session, API and EventSource for mail, and a CalDAV server
+// for calendars. Only what the Fastmail Signals scripts use. No real data.
+import { createServer } from "node:http";
+import { parseEvents } from "../lib/ical.mjs";
+
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+export async function createMock({ token = "test-token", user = "user@example.test", password = "test-app-password" } = {}) {
+  const accountId = "A1";
+  const mailboxes = [
+    { id: "mb-inbox", role: "inbox", name: "Inbox" },
+    { id: "mb-sent", role: "sent", name: "Sent" },
+    { id: "mb-drafts", role: "drafts", name: "Drafts" },
+    { id: "mb-junk", role: "junk", name: "Junk" },
+  ];
+  const emails = new Map();
+  const emailLog = []; // [stateNumber, id]
+  let emailState = 100;
+  const clients = new Set();
+  const calendars = new Map([
+    ["personal", { name: "Personal", token: 1, objects: new Map(), log: [] }],
+    ["work", { name: "Work", token: 1, objects: new Map(), log: [] }],
+  ]);
+  const puts = [];
+  const stats = { sessions: 0, api: 0, eventSource: 0, propfind: 0, reports: 0 };
+  let failAuth = false;
+  let etagN = 1;
+
+  const home = `/dav/calendars/user/${user}/`;
+
+  function bearerOk(req) {
+    return !failAuth && req.headers.authorization === `Bearer ${token}`;
+  }
+  function basicOk(req) {
+    return !failAuth && req.headers.authorization === `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+  }
+  function pushState() {
+    const data = JSON.stringify({ "@type": "StateChange", changed: { [accountId]: { Email: String(emailState) } } });
+    for (const res of clients) res.write(`event: state\ndata: ${data}\n\n`);
+  }
+
+  function jmapMethod(name, args) {
+    switch (name) {
+      case "Mailbox/get":
+        return { accountId, state: "m1", list: mailboxes, notFound: [] };
+      case "Email/get": {
+        const list = (args.ids ?? []).map((id) => emails.get(id)).filter(Boolean);
+        return { accountId, state: String(emailState), list, notFound: (args.ids ?? []).filter((id) => !emails.has(id)) };
+      }
+      case "Email/changes": {
+        const since = Number(args.sinceState);
+        if (!Number.isFinite(since) || since < 50) return ["error", { type: "cannotCalculateChanges" }];
+        const all = emailLog.filter(([s]) => s > since);
+        const page = all.slice(0, args.maxChanges ?? 500);
+        const newState = page.length < all.length ? page[page.length - 1][0] : emailState;
+        return { accountId, oldState: String(since), newState: String(newState), hasMoreChanges: page.length < all.length, created: page.map(([, id]) => id), updated: [], destroyed: [] };
+      }
+      case "Email/query": {
+        const ids = [...emails.values()].filter((e) => !args.filter?.inMailbox || e.mailboxIds[args.filter.inMailbox]).map((e) => e.id);
+        return { accountId, queryState: "q", ids: ids.slice(0, args.limit ?? 256), position: 0 };
+      }
+      case "Thread/get": {
+        const list = (args.ids ?? []).map((tid) => ({ id: tid, emailIds: [...emails.values()].filter((e) => e.threadId === tid).map((e) => e.id) }));
+        return { accountId, state: "t", list, notFound: [] };
+      }
+      default:
+        return ["error", { type: "unknownMethod" }];
+    }
+  }
+
+  function calFromPath(path) {
+    const m = path.match(/^\/dav\/calendars\/user\/[^/]+\/([^/]+)\/(.*)$/);
+    return m ? { id: m[1], cal: calendars.get(m[1]), file: m[2] } : null;
+  }
+
+  function multistatus(inner) {
+    return `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${inner}</D:multistatus>`;
+  }
+  const objResponse = (href, obj, withData = true) =>
+    `<D:response><D:href>${esc(href)}</D:href><D:propstat><D:prop><D:getetag>"${obj.etag}"</D:getetag>` +
+    (withData ? `<C:calendar-data>${esc(obj.data)}</C:calendar-data>` : "") +
+    `</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
+
+  function caldav(req, res, body) {
+    const url = new URL(req.url, "http://x");
+    const path = decodeURIComponent(url.pathname);
+    if (!basicOk(req)) return send(res, 401, "unauthorized");
+    if (req.method === "PROPFIND" && path === home) {
+      stats.propfind++;
+      let inner = `<D:response><D:href>${esc(home)}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
+      for (const [id, cal] of calendars) {
+        inner += `<D:response><D:href>${esc(home + id + "/")}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype>` +
+          `<D:displayname>${esc(cal.name)}</D:displayname><C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set>` +
+          `<D:sync-token>https://example.test/sync/${id}-${cal.token}</D:sync-token></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
+      }
+      inner += `<D:response><D:href>${esc(home + "Inbox/")}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:schedule-inbox/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`;
+      return send(res, 207, multistatus(inner), "application/xml");
+    }
+    const target = calFromPath(path);
+    if (!target?.cal) return send(res, 404, "not found");
+    const { cal, id } = target;
+    if (req.method === "REPORT") {
+      stats.reports++;
+      if (/sync-collection/.test(body)) {
+        const m = body.match(/sync-token>([^<]*)</);
+        const since = m && m[1] ? Number(m[1].split("-").pop()) : 0;
+        if (m && m[1] && !m[1].includes(`/${id}-`)) return send(res, 403, `<D:error xmlns:D="DAV:"><D:valid-sync-token/></D:error>`, "application/xml");
+        let inner = "";
+        const latest = new Map();
+        for (const entry of cal.log) if (entry.token > since) latest.set(entry.file, entry);
+        if (!since) for (const file of cal.objects.keys()) latest.set(file, { file });
+        for (const { file } of latest.values()) {
+          const obj = cal.objects.get(file);
+          const href = home + id + "/" + file;
+          inner += obj ? objResponse(href, obj, false) : `<D:response><D:href>${esc(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`;
+        }
+        inner += `<D:sync-token>https://example.test/sync/${id}-${cal.token}</D:sync-token>`;
+        return send(res, 207, multistatus(inner), "application/xml");
+      }
+      if (/calendar-multiget/.test(body)) {
+        const hrefs = [...body.matchAll(/<d:href>([^<]*)<\/d:href>/gi)].map((x) => x[1].replace(/&amp;/g, "&"));
+        const inner = hrefs.map((href) => {
+          const obj = cal.objects.get(decodeURIComponent(href).split("/").pop());
+          return obj ? objResponse(href, obj) : `<D:response><D:href>${esc(href)}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`;
+        }).join("");
+        return send(res, 207, multistatus(inner), "application/xml");
+      }
+      if (/calendar-query/.test(body)) {
+        const uid = body.match(/<c:text-match[^>]*>([^<]*)</i)?.[1];
+        const range = body.match(/time-range start="(\w+)" end="(\w+)"/);
+        const toMs = (s) => Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13), +s.slice(13, 15));
+        let inner = "";
+        for (const [file, obj] of cal.objects) {
+          const evs = parseEvents(obj.data);
+          if (uid && !evs.some((e) => e.uid === uid)) continue;
+          if (range && !evs.some((e) => e.start < toMs(range[2]) && Math.max(e.end, e.start + 1) > toMs(range[1]))) continue;
+          inner += objResponse(home + id + "/" + file, obj);
+        }
+        return send(res, 207, multistatus(inner), "application/xml");
+      }
+      return send(res, 400, "unsupported report");
+    }
+    const obj = cal.objects.get(target.file);
+    if (req.method === "GET") {
+      if (!obj) return send(res, 404, "not found");
+      res.setHeader("ETag", `"${obj.etag}"`);
+      return send(res, 200, obj.data, "text/calendar");
+    }
+    if (req.method === "PUT") {
+      const ifMatch = req.headers["if-match"];
+      if (ifMatch && (!obj || ifMatch !== `"${obj.etag}"`)) return send(res, 412, "precondition failed");
+      puts.push({ path, data: body });
+      api.setEvent(id, target.file, body);
+      res.setHeader("ETag", `"${cal.objects.get(target.file).etag}"`);
+      return send(res, obj ? 204 : 201, "");
+    }
+    if (req.method === "DELETE") {
+      if (!obj) return send(res, 404, "not found");
+      api.deleteEvent(id, target.file);
+      return send(res, 204, "");
+    }
+    return send(res, 405, "method not allowed");
+  }
+
+  function send(res, status, body, type = "text/plain") {
+    res.writeHead(status, { "Content-Type": type });
+    res.end(body);
+  }
+
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const url = new URL(req.url, "http://x");
+      if (url.pathname.startsWith("/dav/")) return caldav(req, res, body);
+      if (!bearerOk(req)) return send(res, 401, "unauthorized");
+      if (url.pathname === "/jmap/session") {
+        stats.sessions++;
+        return send(res, 200, JSON.stringify({
+          username: user,
+          apiUrl: `${base}/jmap/api/`,
+          eventSourceUrl: `${base}/jmap/event/?types={types}&closeafter={closeafter}&ping={ping}`,
+          downloadUrl: `${base}/jmap/download/{accountId}/{blobId}/{name}?type={type}`,
+          uploadUrl: `${base}/jmap/upload/{accountId}/`,
+          primaryAccounts: { "urn:ietf:params:jmap:core": accountId, "urn:ietf:params:jmap:mail": accountId },
+          accounts: { [accountId]: { name: user, isPersonal: true, isReadOnly: true, accountCapabilities: {} } },
+          capabilities: { "urn:ietf:params:jmap:core": {}, "urn:ietf:params:jmap:mail": {} },
+          state: "s1",
+        }), "application/json");
+      }
+      if (url.pathname === "/jmap/api/" && req.method === "POST") {
+        stats.api++;
+        const { methodCalls } = JSON.parse(body);
+        const methodResponses = methodCalls.map(([name, args, tag]) => {
+          const result = jmapMethod(name, args);
+          return Array.isArray(result) ? [result[0], result[1], tag] : [name, result, tag];
+        });
+        return send(res, 200, JSON.stringify({ methodResponses, sessionState: "s1" }), "application/json");
+      }
+      if (url.pathname === "/jmap/event/") {
+        stats.eventSource++;
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write(": hello\n\n");
+        clients.add(res);
+        const ping = Number(url.searchParams.get("ping")) || 0;
+        const timer = ping ? setInterval(() => res.write(`event: ping\ndata: {"interval":${ping}}\n\n`), Math.min(ping, 1) * 1000) : null;
+        req.on("close", () => {
+          clearInterval(timer);
+          clients.delete(res);
+        });
+        return;
+      }
+      send(res, 404, "not found");
+    });
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const api = {
+    base,
+    sessionUrl: `${base}/jmap/session`,
+    user,
+    token,
+    password,
+    puts,
+    stats,
+    calendars,
+    /** Adds an email (filled with defaults) and pushes the state change. */
+    addEmail(partial) {
+      const id = partial.id ?? `M${emailState + 1}`;
+      const email = {
+        id, threadId: `T${id}`, mailboxIds: { "mb-inbox": true }, keywords: {}, from: [{ name: "Sam Example", email: "sam@example.test" }],
+        sender: null, to: [{ name: "User", email: user }], cc: [], replyTo: null, subject: "Hello", preview: "Hi there",
+        receivedAt: new Date().toISOString(), messageId: [`${id}@example.test`], inReplyTo: null, references: null, hasAttachment: false,
+        "header:List-Id:asText": null, "header:List-Unsubscribe:asText": null, "header:Auto-Submitted:asText": null,
+        "header:Precedence:asText": null, "header:X-Auto-Response-Suppress:asText": null, bcc: [],
+        ...partial,
+      };
+      emails.set(id, email);
+      emailState++;
+      emailLog.push([emailState, id]);
+      pushState();
+      return email;
+    },
+    setEvent(calId, file, data) {
+      const cal = calendars.get(calId);
+      cal.token++;
+      cal.objects.set(file, { data, etag: `e${etagN++}` });
+      cal.log.push({ token: cal.token, file });
+    },
+    deleteEvent(calId, file) {
+      const cal = calendars.get(calId);
+      cal.token++;
+      cal.objects.delete(file);
+      cal.log.push({ token: cal.token, file });
+    },
+    setFailAuth(v) {
+      failAuth = v;
+    },
+    clientCount: () => clients.size,
+    async close() {
+      for (const res of clients) res.end();
+      server.closeAllConnections?.();
+      await new Promise((done) => server.close(done));
+    },
+  };
+  return api;
+}
+
+/** A small VCALENDAR with one VEVENT (UTC times). */
+export function ics({ uid, summary = "Meeting", start, end, organizer, attendees = [], status, sequence = 0, created, location, description, tzid }) {
+  const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const local = (ms) => stamp(ms).replace("Z", "");
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Signals test//EN", "BEGIN:VEVENT",
+    `UID:${uid}`, `DTSTAMP:${stamp(Date.now())}`, `SUMMARY:${summary}`,
+    tzid ? `DTSTART;TZID=${tzid}:${local(start)}` : `DTSTART:${stamp(start)}`,
+    tzid ? `DTEND;TZID=${tzid}:${local(end)}` : `DTEND:${stamp(end)}`,
+    `SEQUENCE:${sequence}`,
+  ];
+  if (created) lines.push(`CREATED:${stamp(created)}`);
+  if (status) lines.push(`STATUS:${status}`);
+  if (location) lines.push(`LOCATION:${location}`);
+  if (description) lines.push(`DESCRIPTION:${description}`);
+  if (organizer) lines.push(`ORGANIZER;CN=${organizer.name}:mailto:${organizer.address}`);
+  for (const a of attendees) lines.push(`ATTENDEE;CN=${a.name};PARTSTAT=${a.partstat ?? "NEEDS-ACTION"};RSVP=TRUE:mailto:${a.address}`);
+  lines.push("END:VEVENT", "END:VCALENDAR");
+  return lines.join("\r\n") + "\r\n";
+}

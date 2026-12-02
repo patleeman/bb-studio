@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Fastmail calendar, a Signals POLL source over CalDAV (Fastmail's JMAP API has no calendars for
+// third-party tokens). Each run:
+//   1. asks each calendar for changes since its saved sync token (RFC 6578 sync-collection; a
+//      calendar whose token hasn't moved costs nothing more) and prints cal.new, cal.changed,
+//      cal.cancelled or cal.invite for each changed event;
+//   2. looks at the next few minutes and prints cal.soon for events starting within
+//      settings.soonMinutes (the "starts in 10 minutes" card), plus snoozed ones that are due;
+//   3. prints the cursor: {"v":1,"cals":{"<calendar href>":"<sync token>"}}.
+// Credentials: the Fastmail username and an app password with CalDAV access, from
+// settings.credentialsFile (never printed). Exit 78 when they're missing or rejected.
+import { openCalendar, watchedCalendars } from "./lib/account.mjs";
+import { classify, pruneIndex, soonEvents } from "./lib/calendar.mjs";
+import { emit, fatalConfig, log, stateFile } from "./lib/util.mjs";
+
+const { settings, dav, me, error } = openCalendar();
+if (error) fatalConfig(error);
+
+let cursor = null;
+try {
+  cursor = process.env.SIGNALS_CURSOR ? JSON.parse(process.env.SIGNALS_CURSOR) : null;
+} catch {
+  log("ignoring an unreadable cursor");
+}
+
+const now = Date.now();
+const ctx = { now, me, tz: settings.timezone, link: settings.calendarLink };
+const leadMs = settings.soonMinutes * 60_000 + 30_000;
+
+async function run() {
+  const calendars = await watchedCalendars(dav, settings);
+  const indexFile = stateFile("calendar-index.json");
+  const index = indexFile.read({});
+  const events = [];
+  const next = { v: 1, cals: {} };
+
+  for (const cal of calendars) {
+    const saved = cursor?.cals?.[cal.href];
+    if (saved === undefined) {
+      // A first run, or a calendar added since: start from now, no events for what exists.
+      next.cals[cal.href] = cal.syncToken ?? (await dav.sync(cal.href, "")).token;
+      log(`watching ${cal.name}`);
+      continue;
+    }
+    if (cal.syncToken && cal.syncToken === saved) {
+      next.cals[cal.href] = saved;
+      continue;
+    }
+    let changes;
+    try {
+      changes = await dav.sync(cal.href, saved);
+    } catch (err) {
+      if (!err.invalidToken) throw err;
+      log(`${cal.name}: the saved sync token expired; starting from now`);
+      next.cals[cal.href] = cal.syncToken ?? (await dav.sync(cal.href, "")).token;
+      continue;
+    }
+    const objects = [];
+    const hrefs = changes.changed.map((c) => c.href);
+    for (let i = 0; i < hrefs.length; i += 50) objects.push(...(await dav.multiget(cal.href, hrefs.slice(i, i + 50))));
+    events.push(...classify({ cal, objects, removed: changes.removed, index, ctx }));
+    next.cals[cal.href] = changes.token;
+  }
+  indexFile.write(pruneIndex(index, now));
+
+  if (settings.soonCards !== false) {
+    for (const cal of calendars) {
+      const objects = await dav.range(cal.href, now, now + leadMs);
+      events.push(...soonEvents({ cal, objects, ctx, leadMs }));
+    }
+    // Snoozed "starts soon" cards (written by actions/event) that are due again.
+    const snoozes = stateFile("snoozes.json");
+    const pending = snoozes.read([]);
+    const due = pending.filter((s) => s.until <= now);
+    if (due.length) {
+      for (const s of due) {
+        const minutes = Math.max(0, Math.round((s.event.data.start - now) / 60_000));
+        if (s.event.data.end <= now) continue;
+        events.push({
+          ...s.event,
+          id: `${s.event.id}:snooze:${s.until}`,
+          at: now,
+          summary: s.event.summary.replace(/starts in \d+ minutes?/, minutes > 0 ? `starts in ${minutes} minute${minutes === 1 ? "" : "s"}` : "has started"),
+          data: { ...s.event.data, minutes: Math.max(minutes, 1) },
+        });
+      }
+      snoozes.write(pending.filter((s) => s.until > now));
+    }
+  }
+
+  for (const event of events.sort((a, b) => a.at - b.at)) emit(event);
+  emit({ cursor: JSON.stringify(next) });
+}
+
+try {
+  await run();
+} catch (err) {
+  if (err.isAuth) fatalConfig(`Fastmail CalDAV refused the login (HTTP ${err.status}); check the username and that the app password has CalDAV access.`);
+  log("run failed:", err.message);
+  process.exit(1);
+}

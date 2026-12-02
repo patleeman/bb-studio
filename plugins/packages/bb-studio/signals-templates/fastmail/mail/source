@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+// Fastmail mail, a Signals PUSH source. Holds Fastmail's JMAP EventSource open; on each Email
+// change it runs Email/changes from the saved state and prints a mail.new event per new message,
+// then the new cursor. Credentials: a read-only JMAP API token with the Email scope, read from
+// settings.credentialsFile (never printed or logged). Exit 78 when it's missing or rejected.
+import { Jmap } from "./lib/jmap.mjs";
+import { MailSync } from "./lib/mail.mjs";
+import { emit, fatalConfig, loadSettings, log, readSecret, sleep, stateFile, status } from "./lib/util.mjs";
+
+const settings = loadSettings({
+  sessionUrl: "https://api.fastmail.com/jmap/session",
+  credentialsFile: "~/.config/staff/fastmail-api.env",
+  tokenKey: "FASTMAIL_API_TOKEN",
+  mailLink: "https://app.fastmail.com/mail/Inbox/{threadId}.{emailId}",
+  myAddresses: [],
+  heartbeatSeconds: 60,
+  correspondentsFromSent: 2000,
+});
+
+const token = readSecret(settings.credentialsFile, settings.tokenKey);
+if (!token) fatalConfig(`No ${settings.tokenKey} in ${settings.credentialsFile}: create a read-only Fastmail API token with the Email scope and save it there.`);
+
+/** The cursor: {"v":1,"mail":"<Email state>"}; a bare string from older versions is the Email state. */
+function parseCursor(raw) {
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw);
+    return typeof c === "string" ? c : c.mail ?? null;
+  } catch {
+    return raw;
+  }
+}
+
+let state = parseCursor(process.env.SIGNALS_CURSOR);
+let stopping = false;
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { stopping = true; process.exit(0); });
+
+const jmap = new Jmap({ sessionUrl: settings.sessionUrl, token });
+const cache = stateFile("correspondents.json");
+const mail = new MailSync({ jmap, cache, settings, log });
+
+// Syncs run one at a time; a push that lands during a sync asks for one more run after it.
+let running = null;
+let again = false;
+function requestSync() {
+  if (running) {
+    again = true;
+    return running;
+  }
+  running = (async () => {
+    do {
+      again = false;
+      const { events, state: next, reset } = await mail.changes(state);
+      if (reset) log("the saved Email state was too old; starting from now (changes in between are skipped)");
+      for (const event of events) emit(event);
+      state = next;
+      emit({ cursor: JSON.stringify({ v: 1, mail: state }) });
+    } while (again);
+  })().finally(() => { running = null; });
+  return running;
+}
+
+const authFail = (err) => fatalConfig(`Fastmail rejected the API token (HTTP ${err.status}); make a new read-only token with the Email scope.`);
+
+let backoff = 1000;
+while (!stopping) {
+  const started = Date.now();
+  let heartbeat;
+  let syncError = null;
+  const ctrl = new AbortController();
+  try {
+    status("connecting");
+    await jmap.connect();
+    if (!state) {
+      state = await mail.currentState();
+      emit({ cursor: JSON.stringify({ v: 1, mail: state }) });
+      log("first run: starting from the current mailbox state");
+    }
+    mail.refreshCorrespondents().catch((err) => log("correspondents refresh failed:", err.message));
+    let lastPush = Date.now();
+    heartbeat = setInterval(() => {
+      if (Date.now() - lastPush < settings.heartbeatSeconds * 2000) status("connected");
+      mail.refreshCorrespondents().catch((err) => log("correspondents refresh failed:", err.message));
+    }, settings.heartbeatSeconds * 1000);
+    const sync = () => requestSync().catch((err) => {
+      log("sync failed:", err.message);
+      if (err.isAuth) {
+        syncError = err;
+        ctrl.abort();
+      }
+    });
+    await jmap.listen({
+      types: "Email,Mailbox",
+      ping: 30,
+      signal: ctrl.signal,
+      onOpen: () => {
+        status("connected");
+        log("push connected");
+        sync();
+      },
+      onEvent: ({ event, data }) => {
+        lastPush = Date.now();
+        if (event === "ping") return;
+        if (event !== "state") return;
+        let change;
+        try {
+          change = JSON.parse(data);
+        } catch {
+          return;
+        }
+        const types = change.changed?.[jmap.accountId] ?? {};
+        if (types.Mailbox) mail.roles = null; // reload mailbox roles on the next sync
+        if (types.Email) sync();
+      },
+    });
+    if (syncError?.isAuth) throw syncError;
+    log("push stream ended; reconnecting");
+  } catch (err) {
+    if (err.isAuth || syncError) authFail(syncError ?? err);
+    log("connection error:", err.message);
+    status("connecting", `reconnecting: ${err.message}`);
+  } finally {
+    clearInterval(heartbeat);
+  }
+  if (Date.now() - started > 10 * 60_000) backoff = 1000;
+  await sleep(backoff);
+  backoff = Math.min(backoff * 2, 5 * 60_000);
+}

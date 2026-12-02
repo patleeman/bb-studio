@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// Installs (or upgrades) the Fastmail sources into a Signals data folder:
+//   <signals>/sources/fastmail-mail       push: mail over JMAP
+//   <signals>/sources/fastmail-calendar   poll: calendar over CalDAV, plus the invite helper
+// Each gets its own copy of lib/. On an upgrade the scripts and lib/ are replaced; source.json,
+// settings.json and state/ are kept (pass --reset-config to rewrite the two config files).
+//
+//   install --signals <dir> --comms <run_…|thr_…> --home <run_…|thr_…>
+//           [--user-name <name>] [--timezone <IANA zone>] [--reset-config]
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const opt = (name) => {
+  const i = args.indexOf(name);
+  return i < 0 ? undefined : args[i + 1];
+};
+const signals = opt("--signals");
+const comms = opt("--comms");
+const home = opt("--home");
+const userName = opt("--user-name");
+const timezone = opt("--timezone");
+const reset = args.includes("--reset-config");
+const OWNER = /^(run|thr)_[A-Za-z0-9_-]+$/;
+
+if (!signals || (comms && !OWNER.test(comms)) || (home && !OWNER.test(home))) {
+  console.error("usage: install --signals <signals data dir> --comms <run_…> --home <run_…> [--user-name N] [--timezone Z] [--reset-config]");
+  process.exit(2);
+}
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+
+function install(template, id, { owner, settings }) {
+  const dest = join(signals, "sources", id);
+  const fresh = !existsSync(join(dest, "source.json"));
+  mkdirSync(dest, { recursive: true });
+  for (const entry of ["source", "rules", "invite", "actions"]) {
+    if (existsSync(join(here, template, entry))) {
+      rmSync(join(dest, entry), { recursive: true, force: true });
+      cpSync(join(here, template, entry), join(dest, entry), { recursive: true });
+    }
+  }
+  rmSync(join(dest, "lib"), { recursive: true, force: true });
+  cpSync(join(here, "lib"), join(dest, "lib"), { recursive: true });
+  if (fresh || reset) {
+    const source = readJson(join(here, template, "source.json"));
+    if (owner) source.owner = owner;
+    if (timezone && source.quietHours) source.quietHours.timezone = timezone;
+    writeJson(join(dest, "source.json"), source);
+    const s = readJson(join(here, template, "settings.json"));
+    for (const [k, v] of Object.entries(settings)) if (v !== undefined && k in s) s[k] = v;
+    writeJson(join(dest, "settings.json"), s);
+  }
+  console.log(`${fresh ? "installed" : "upgraded"} ${id} at ${dest}${fresh || reset ? "" : " (config kept)"}`);
+}
+
+const shared = { userName, commsOwner: comms, homeOwner: home, timezone };
+install("mail", "fastmail-mail", { owner: comms, settings: shared });
+install("calendar", "fastmail-calendar", { owner: home, settings: shared });

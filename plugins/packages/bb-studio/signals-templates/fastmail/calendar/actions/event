@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// The action script for "starts in 10 minutes" cards. Got it (seen) resolves the card; Snooze
+// asks the next poll runs to show it again in 5 minutes (state/snoozes.json). Join is a link the
+// app opens itself, so it never reaches this script.
+import { readStdinJson, stateFile } from "../lib/util.mjs";
+
+const { action, event } = await readStdinJson();
+if (action === "snooze") {
+  const snoozes = stateFile("snoozes.json");
+  const until = Date.now() + 5 * 60_000;
+  if (event?.data?.end && event.data.end <= until) {
+    process.stdout.write(JSON.stringify({ ok: true, note: "It ends before then; not snoozed" }));
+    process.exit(0);
+  }
+  const base = { ...event, id: String(event.id).replace(/:snooze:\d+$/, "") };
+  snoozes.write([...snoozes.read([]).filter((s) => s.event.id !== base.id), { until, event: base }]);
+  process.stdout.write(JSON.stringify({ ok: true, note: "Snoozed for 5 minutes" }));
+} else {
+  process.stdout.write(JSON.stringify({ ok: true, note: action === "seen" ? "Seen" : `Done: ${action}` }));
+}

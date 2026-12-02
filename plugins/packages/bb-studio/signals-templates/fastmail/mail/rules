@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// Rules for Fastmail mail: drop automated mail; wake Comms for replies in the user's threads and
+// for people the user has written to; ask Jev about the rest (falling back to the digest).
+import { runRules } from "./lib/rules-main.mjs";
+
+await runRules();
