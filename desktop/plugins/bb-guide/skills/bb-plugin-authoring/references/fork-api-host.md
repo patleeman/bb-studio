@@ -128,37 +128,6 @@ string | null | Promise<string | null>)`. bb calls it each time a turn
 
 Names: `ExperimentalTurnContextProvider`.
 
-## Auto: pick the model when a thread is created
-
-- Backend: `bb.experimental_hooks.experimental_autoRouter({ resolve, label?,
-enabled?, isDefault? })`. While `enabled()` is true, the model pickers list an
-  Auto provider (id `auto`, one model `auto`). A thread created with it, one
-  naming no provider and no model while `isDefault()` is true (workers too;
-  never a fork), or a root thread in a project whose saved default is Auto,
-  is created on what `resolve({ projectId, text, parentThreadId,
-  originPluginId, permissionMode, signal })` returns: `{ providerId, model,
-  reasoningLevel?, serviceTier? }`. The project then remembers Auto. The
-  thread never runs as Auto. bb waits at most 8 seconds and then aborts
-  `signal`; null, a throw, a late answer or an Auto target leaves the thread
-  on bb's usual defaults. Return only enabled providers that support a
-  permission mode at or below `permissionMode`. One router per bb, and only
-  BB Studio's own plugin (id `studio`) may register it: the call throws for
-  any other plugin. Check `experimental_features?.autoRouter` first.
-
-Names: `ExperimentalAutoRouter`, `ExperimentalAutoRouteRequest`,
-`ExperimentalAutoRouteTarget`.
-
-## One-line model call
-
-- Backend: `await bb.experimental_hooks.experimental_completeText({ prompt,
-timeoutMs?, signal? })` answers with the AI service the user picked for
-  thread titles: one call, no tools, no thread. The reply is one cleaned
-  line. `{ ok: false, reason }` when the title task is off, no service is
-  ready, or it fails or times out (8 s at most). Check
-  `experimental_features?.textCompletion` first.
-
-Names: `ExperimentalTextCompletionRequest`, `ExperimentalTextCompletionResult`.
-
 ## Where a fork came from
 
 - A fork's `ThreadResponse` (in `thread.created`, `bb.sdk.threads.get` and
@@ -259,22 +228,14 @@ not remount, and they return to the bar when the host or the flag goes.
 ## Hide bb's own entries
 
 - `app.slots.experimental_hideHostEntries({ id, navigation?, pages?,
-settings?, settingsSections?, footer?, promptStack?, promptStackFor? })` → takes bb's own entries out of
+settings?, settingsSections?, footer? })` → takes bb's own entries out of
   the app: sidebar navigation keys (`__bb__/skills`, `__bb__/extensions`, …
   or `<pluginId>/<panelId>`), pages (`"skills"`: its address goes home),
   settings (`"cli-skills"`, also left out of settings search), Settings
   pages (`"mobile"`: left out of the list, the palette and search; its
   address goes to General) and sidebar footer items by key
   (`builtin:mobile`, `builtin:report-bug`, `plugin:<pluginId>/<itemId>`:
-  out of the footer, More and Customize) and parts of the stack above a
-  thread's composer, everywhere (`promptStack`) or per thread
-  (`promptStackFor: { get(threadId), subscribe }`): `"active-child-threads"`
-  (running children leave the Active child threads card; a child waiting on
-  the user stays) and `"thread-context"` (the parent/changed files/pull
-  request row; an archived or removed workspace row stays). UI only.
-- `experimental_ThreadContextSegments({ threadId, projectId, environment })`
-  → bb's thread context row for one thread, wherever the plugin draws it
-  (for example an `experimental_threadInfoSection`).
+  out of the footer, More and Customize). UI only.
 
 ## The skill registry
 

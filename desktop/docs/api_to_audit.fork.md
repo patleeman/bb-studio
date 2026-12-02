@@ -246,74 +246,6 @@ the sender, preview start and check icon to `ConversationMessageContent` and
    is synchronous because turn completion is; decide whether it should join
    the hook registry.
 
-
-## Timeline filter (`experimental_timelineFilter`)
-
-A plugin narrows a thread's timeline to some of its turns: Studio's strands
-("show only this strand"). `app.slots.experimental_timelineFilter({ id, get,
-subscribe })`; `get(threadId)` returns `{ turnIds, firstSeq }` or null. While
-a filter is on, the thread view keeps only the rows of those turns (rows with
-no turn, the pending "Stop requested" row included, go), opens everything
-collapsed in them (a quiet reply draws in full, the relayed and notice folds
-unfold, step and command groups open; a command's own output stays as it
-is), and loads older rows one page at a time until the loaded rows reach
-`firstSeq`, there are no older rows, or a load brings nothing older. bb's own
-"load older" sentinel stays away while it pages. Registrations are asked in
-plugin-id order; a `get` that throws or returns something else counts as
-none and is logged once.
-
-**Core callers.** `ThreadTimelineSurface.tsx` exports the surface wrapped in
-`withTimelineFilter` (`timelineFilter.fork.tsx`), which applies the filter to
-its props and provides `TimelineFilterExpandContext`
-(`lib/fork-timeline-filter.ts`). `ThreadTimelineRows.tsx` force-expands a
-group row while the context is on (`useTimelineFilterExpandsRow`);
-`useQuietReply` (`lib/fork-reply-classifiers.ts`) and `useRelayedFold`
-(`relayedFold.fork.tsx`) read the same context.
-
-**Folded runs.** A registration may also give `folds(threadId)`: runs to
-fold, each `{ id, turnIds, label }` (Studio's runs of status replies), and
-`expandFold(threadId, id)`, called when the user opens one. While no filter
-is on, `useRelayedFold` (`relayedFold.fork.tsx`) applies them after its own
-folds (`turnRunFold.fork.tsx`): the rows of a fold's turns, and rows of no
-turn between two of them, give way to one line (`TurnRunMarkerLine`) in place
-of the run's first message that isn't a quiet reply. It never hides another
-turn's rows, or what the relayed fold keeps (errors, alerts, warnings, rows
-still running); a message the user typed ends the run there. A fold holding
-the message a link or search points at (`#msg=`, search state) stays open,
-and `expandFold` is called for it, so a jump never lands on a hidden row (the
-target's rows come from the core's own `collectSearchedMessageAncestorRowIds`,
-only for a link into the list's own thread; a relayed group holding the target
-stays unfolded too). When bb folds fewer turns than a fold lists, the line is
-the fold's optional `labelFor(turnIds folded)`, else its `label`. The
-first registration that returns folds wins; folds that throw or are malformed
-count as none and are logged once (each returned array is checked once). No core file changed: the
-fold runs inside the relayed fold's existing hook and row wrapper.
-
-**Semantic zoom.** A registration may also give `zoom: { level(threadId),
-View }`. While `level` returns more than 0, `withTimelineFilter`
-(`timelineFilter.fork.tsx`) draws only the error rows of the turns since the
-user's last message (a turn failing while zoomed out still says so): `View`
-leads the timeline surface (mounted as the plugin's slot), and the surface's
-own status stays under it (host disconnected, load error, working or
-thinking, Stop requested, catch-up). `View` gets `{ threadId, level, anchorSeq, latestUserSeq }`:
-`anchorSeq` is the message that was at the middle of the scroll viewport when
-the thread left level 0 (read through a ref on the wrapper when the level
-changes, before the redraw); `latestUserSeq` is the newest message the user
-typed, so a plugin can go back to the messages when the user sends. A `View`
-that crashes gives the thread its timeline back until the next zoom-out;
-a `level` that throws counts as 0 and is logged once. Zooming back in is the
-plugin's: level 0 and the message's `#msg=` link, which scrolls there and
-opens any fold holding it. The first registration with `zoom` wins.
-`experimental_timelineFilter` answers `{ folds: true, zoom: true }`
-(`ExperimentalTimelineFilterHost`), so a plugin can tell this bb from one that
-takes the registration and drops `zoom` (that one answers nothing). No core
-file changed. Plugin commands that zoom should avoid Option with punctuation:
-on a Mac it turns "-" into "–", which bb's shortcut matcher can't map back
-(`fork-zoom-shortcuts.test.ts` pins ⌃⌘− / ⌃⌘=).
-
-**Why not upstream's own API.** No add-in point can hide timeline rows or
-open collapsed ones; the timeline windows only the rows it has and pages
-them in one run.
 ## Fixed workbench tabs (`experimental_global`, `experimental_useGlobalTabs`, `experimental_closeFixedTab`)
 
 Each side panel keeps its own tabs. A fixed tab is one more plugin action
@@ -765,8 +697,8 @@ returns a decoration wins. Renaming (double click, the ··· menu, the
 shortcut) edits and saves the thread's real title; the decoration only
 changes what is shown. Each hook runs in its own error boundary; one that
 throws is dropped and bb's title stays. Studio is the caller: "Main · with
-<Bot>" for a Bot's chat thread, a worker's status pill and repo tag in
-the row, and the semantic-zoom controls at the end.
+<Bot>" for a Bot's chat thread, and a worker's status pill and repo tag in
+the row.
 
 **Core callers.** `components/fork/ForkThreadHeader.tsx`
 (`useForkThreadHeader`), called from `ThreadDetailHeader.tsx`, which draws
@@ -919,70 +851,6 @@ a session is constructed.
    bulk move) and returns a result union, not typed errors. Decide whether
    it belongs on `bb.sdk.threads` instead, and whether plugins should be
    allowed an explicit `full`.
-
-## Auto router (`bb.experimental_hooks.experimental_autoRouter`)
-
-`bb.experimental_hooks.experimental_autoRouter({ resolve, label, enabled,
-isDefault })` registers the one router (`services/threads/auto-router.fork.ts`;
-a second registration replaces the first). Two seams use it:
-
-- `resolveSystemExecutionOptions` (the pickers' execution options, not the
-  validation path) goes through `withAutoExecutionOptions`: while `enabled()`
-  is true it adds an Auto `ProviderInfo` (id `auto`, the router plugin's id,
-  capabilities copied from the first available real provider, no service
-  tiers) after the real providers, or first when `isDefault()` is true. Asked
-  about provider `auto`, it answers bb's options for the default provider
-  with Auto's one model (`auto`, no reasoning levels) in place of the models.
-- `createThreadFromRequest` calls `resolveAutoForCreate` before the defaults
-  ladder. A create goes through Auto when it asks for provider `auto`; when it
-  names no provider and no model and `isDefault()` is true (a worker with a
-  parent included; a fork never); or when it is a root create naming no
-  provider and no model in a project whose saved default is Auto. bb asks
-  `resolve` with the visible text of the first message and the permission
-  mode asked for, waits 8 s, then aborts the signal. A valid target replaces
-  the provider, model, reasoning and service tier and marks them explicit;
-  the session options are dropped (they belonged to Auto). A permission mode
-  the target provider does not support becomes the most permissive one it
-  does support that is not above it; Auto never widens access. Otherwise
-  those fields are cleared and bb's usual defaults pick the provider.
-- The create is marked with a symbol (`AUTO_ROUTED`, never serialized), and
-  `autoRememberArgs` makes the project remember provider and model `auto`
-  instead of the routed ones.
-
-**Core callers.** None. Core's own default chain is
-`resolveCreateThreadExecutionDefaults` and the catalog fallback in
-`resolveCatalogDefaultModel`.
-
-**Audit before stabilizing.**
-
-1. Auto is a pseudo provider only in the pickers' execution options. Other
-   endpoints that take a provider id (provider states, commands) do not know
-   it; the app only asks them for the selected real provider in practice.
-2. The 8 s wait sits on the create request. Decide whether creation should
-   return first and resolve before dispatch instead.
-3. Decide whether the router's choice should be recorded on the thread
-   (plugin metadata) so a later failure can use the same rule.
-
-## Text completion (`bb.experimental_hooks.experimental_completeText`)
-
-`experimental_completeText({ prompt, timeoutMs?, signal? })` runs
-`runTextAiTask` with task `thread-title` (`services/ai/plugin-text-completion.fork.ts`,
-registered with the server's deps in `createApp`): the AI service the user
-picked for thread titles, a single call with no tools, thread or workspace.
-The prompt is trimmed and capped at 32,000 characters; the wait is clamped to
-500-8000 ms; the reply is cleaned to one line as titles are. It resolves
-`{ ok, text, service, ms }` or `{ ok: false, reason, message, ms }`, never
-throws.
-
-**Core callers.** None; core's own callers of `runTextAiTask` are titles,
-commit messages and the AI services test.
-
-**Audit before stabilizing.**
-
-1. It borrows the title task's service choice and on/off switch. Decide
-   whether plugins should get their own task in Settings → AI services.
-2. The one-line cleanup suits classifiers; a general API would want the raw
-   text.
 
 ## Fork point (`bb.experimental_hooks.experimental_threadForkPoint`)
 
@@ -1279,8 +1147,9 @@ Any other target (not marked, unknown tab id, unknown or empty plugin id, a
 fixed tab, a plugin page tab) resolves null and opens nothing. A plugin id
 equal to the caller's own is the same as leaving it out. The check reads the
 plugin slot snapshot at the time of the call. The target tab gets the
-opener's params, so it must validate them. Studio's caller opens
-Visual Chat's board tab, which needs it in Visual Chat's own repository.
+opener's params, so it must validate them. Studio's caller (`ui/tab-open.ts`)
+opens the Workflows plugin's run tab; it also opened Visual Chat's board tab
+until Visual Chat was removed (Dec 2).
 The Workflows plugin's "workflow-run" tab carried the flag until the fork
 stopped bundling Workflows (Nov 16).
 
@@ -1675,23 +1544,10 @@ page (`settingsSections`) leaves the Settings list, the command palette and
 settings search and its address goes to General, and a hidden footer item
 (`footer`, by its preference key: `builtin:<id>` or
 `plugin:<pluginId>/<itemId>`) leaves the footer, its More menu and
-Customize. `promptStack` hides parts of the stack above every thread's
-composer, `promptStackFor` (`{ get(threadId), subscribe(listener) }`) above
-some threads' composers: `"active-child-threads"` takes the running children
-out of the Active child threads card (a child waiting on the user still
-shows there with its question; with none waiting the card is not drawn), and
-`"thread-context"` takes away the thread context row (the parent thread,
-changed files, the pull request) while an archived thread's or removed
-workspace's row, with Unarchive or Restore, stays. The runtime component
-`experimental_ThreadContextSegments({ threadId, projectId, environment })`
-draws that row, with the same segments, actions and details, where the plugin
-puts it. Registrations add up across plugins. BB Studio hides the Skills
+Customize. Registrations add up across plugins. BB Studio hides the Skills
 row, the Skills page, General's "bb CLI skills", the Mobile page (bb's
 TestFlight and APK downloads; the server address stays in Machines), bb's
-Mobile apps and Report a bug footer items and Provider usage's footer item;
-in a Bot conversation where its strands box shows, the running children (the
-box shows the workers); and in a Bot conversation, the thread context row,
-which it draws in the conversation's Info tab instead.
+Mobile apps and Report a bug footer items and Provider usage's footer item.
 
 **Core callers.** `components/fork/ForkHiddenHostEntries.tsx` reads the
 registrations. `SidebarNavigationModel.tsx` filters its rows,
@@ -1699,11 +1555,7 @@ registrations. `SidebarNavigationModel.tsx` filters its rows,
 draws nothing, `useSettingsSearchConditions.ts` drops the `cliSkills`
 search entry, `settings-nav.tsx` filters the Settings pages and treats a
 hidden one's address as unknown, `sidebarFooterPreferences.ts` filters
-the footer items, and `ThreadPromptContextBanner.tsx`'s
-`ThreadDetailPromptArea.tsx` passes its child threads section through
-`useForkChildThreads` and `ThreadPromptContextBanner` reads
-`useForkThreadContextRowHidden` (`components/fork/ForkPromptStack.ts`);
-`components/fork/ForkThreadContextSegments.tsx` is the runtime component.
+the footer items.
 
 **Audit before stabilizing.**
 
