@@ -19,7 +19,9 @@ const RULES = `${READ_STDIN}
 const { events } = await readInput();
 const results = events.map((event) => {
   const [, what] = event.kind.split(".");
-  if (what === "card") return { id: event.id, result: "card", card: { kind: "text", title: event.summary, summary: event.summary, payload: { markdown: event.summary }, primary: { id: "join", label: "Join" }, action: "join" } };
+  const card = { kind: "text", title: event.summary, summary: event.summary, payload: { markdown: event.summary }, primary: { id: "join", label: "Join" }, action: "join" };
+  if (what === "card") return { id: event.id, result: "card", card };
+  if (what === "cardwake") return { id: event.id, result: "card", card, note: "known", wake: { note: "draft a reply" } };
   if (what === "urgent") return { id: event.id, result: "wake", priority: "urgent", owner: "run_home" };
   if (what === "wake") return { id: event.id, result: "wake" };
   return { id: event.id, result: what };
@@ -59,9 +61,9 @@ function harness(db: Database.Database, root: string, clock: { offset: number },
   signals = new SignalsService({
     db, root, now,
     feed: {
-      publish: async (spec, botId, capGroup) => {
+      publish: async (spec, botId, capGroup, owner, cap) => {
         if (failures > 0) { failures--; throw new Error("feed unavailable"); }
-        const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
+        const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup, { owner: owner ?? null, cap: cap ?? null });
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
@@ -103,7 +105,7 @@ setInterval(() => {}, 1000);`,
       line("x.wake", "w1"), "not json",
     ].join("\n"));
 
-    // A poll source in quiet hours (now ± 1 h, UTC): its normal wake waits, its urgent one doesn't.
+    // A poll source in quiet hours (now ± 1 h, UTC): its normal wake waits, its urgent one doesn't; its cards go out at once, and a card's wake waits.
     const pollDir = source(root, "poll", {
       name: "Poll", mode: "poll", command: ["run"], interval: 3600, rules: "rules", owner: "run_comms",
       quietHours: { start: `${pad(hour - 1)}:00`, end: `${pad(hour + 1)}:00`, timezone: "UTC" },
@@ -116,7 +118,7 @@ for (const line of lines.slice(from)) console.log(line);
 console.log(JSON.stringify({ cursor: String(lines.length) }));`,
       rules: RULES,
     });
-    writeFileSync(join(pollDir, "events.jsonl"), [line("x.wake", "q1"), line("x.urgent", "q2")].join("\n") + "\n");
+    writeFileSync(join(pollDir, "events.jsonl"), [line("x.wake", "q1"), line("x.urgent", "q2"), line("x.card", "qc"), line("x.cardwake", "qw")].join("\n") + "\n");
 
     // A source that stops for its config (exit 78).
     const brokenDir = source(root, "broken", { name: "Broken", mode: "push", command: ["run"] }, { run: "process.exit(78);" });
@@ -142,10 +144,14 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     expect(push).toMatchObject({ connected: true, status: "running", today: { drop: 1, digest: 2, card: 1, wake: 3 } });
     expect(readFileSync(join(root, "logs", "push.log"), "utf8")).toMatch(/not JSON/);
 
-    // Quiet hours: q1 waits until they end.
+    // Quiet hours: q1 waits until they end. The cards are out already; qw's wake waits with q1.
     const q1 = first.signals.store.get("poll", "q1")!;
     expect(q1).toMatchObject({ status: "held", result: "wake" });
     expect(q1.release_at).toBeGreaterThan(Date.now());
+    const pollCards = first.feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((item) => item.key.startsWith("signals:poll:")).map((item) => item.key).sort();
+    expect(pollCards).toEqual(["signals:poll:qc", "signals:poll:qw"]);
+    expect(first.signals.store.get("poll", "qc")).toMatchObject({ result: "card", status: "done" });
+    expect(first.signals.store.get("poll", "qw#wake")).toMatchObject({ result: "wake", status: "held", owner: "run_comms", note: "draft a reply", release_at: q1.release_at });
 
     // Drop: logged only.
     expect(first.signals.store.get("push", "d1")).toMatchObject({ result: "drop", status: "done" });
@@ -184,6 +190,11 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     clock.offset = 2 * 3_600_000;
     await first.signals.releaseDue();
     await until(() => first.sent.some((message) => batchOf(message.text).some((event) => event.id === "q1")), 5000, "q1 released");
+    // q1 and qw's wake go to Comms in one batch; qw's names its card.
+    const released = first.sent.find((message) => batchOf(message.text).some((event) => event.id === "q1"))!;
+    expect(batchOf(released.text)).toEqual([expect.objectContaining({ id: "q1" }), expect.objectContaining({ id: "qw", note: "draft a reply", card: "signals:poll:qw" })]);
+    expect(released.text).toMatch(/signals_card_draft/);
+    expect(first.signals.store.get("poll", "qw#wake")).toMatchObject({ status: "done" });
     clock.offset = 0;
 
     // Restart: the poll source gets its cursor and sends only what's new; nothing repeats.
@@ -194,8 +205,8 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     await second.signals.start();
     await until(() => second.signals.store.get("poll", "q3")?.status === "done", 8000, "q3 handled");
     await second.signals.idle();
-    expect(readFileSync(join(pollDir, "cursors.log"), "utf8").trim().split("\n")).toEqual(["-", "2"]);
-    expect(JSON.parse(readFileSync(join(pollDir, "cursor.json"), "utf8")).cursor).toBe("4");
+    expect(readFileSync(join(pollDir, "cursors.log"), "utf8").trim().split("\n")).toEqual(["-", "4"]);
+    expect(JSON.parse(readFileSync(join(pollDir, "cursor.json"), "utf8")).cursor).toBe("6");
     // The push source starts again from p1 and its events are all repeats: no new wakes.
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(second.sent).toHaveLength(0);
@@ -260,6 +271,21 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     await until(() => signals.state("c")?.status === "stopped", 5000, "c stopped");
     await signals.checkHealth();
     expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).some((item) => item.key.startsWith("signals:alert:c:down:"))).toBe(true);
+  });
+
+  it("a source's cardCap replaces the feed's 5 for its cards", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const run = `import { readFileSync } from "node:fs"; for (const line of readFileSync("events.jsonl", "utf8").split("\\n").filter(Boolean)) console.log(line);`;
+    const dir = source(root, "mail", { mode: "poll", command: ["run"], interval: 3600, rules: "rules", cardCap: 8 }, { run, rules: RULES });
+    writeFileSync(join(dir, "events.jsonl"), Array.from({ length: 10 }, (_, i) => line("x.card", `m${i}`)).join("\n") + "\n");
+    const { signals, feedStore } = harness(db, root, { offset: 0 });
+    await signals.start();
+    await until(() => signals.store.get("mail", "m9")?.status === "failed", 8000, "all ten handled");
+    await signals.idle();
+    expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((item) => item.key.startsWith("signals:mail:"))).toHaveLength(8);
+    // Overflow as before: the card isn't published and the log says why, with the source's own cap.
+    expect(signals.store.get("mail", "m8")).toMatchObject({ status: "failed", note: "The feed has 8 open cards from this source" });
   });
 
   it("an urgent wake takes the owner's waiting batch along, in either order", async () => {

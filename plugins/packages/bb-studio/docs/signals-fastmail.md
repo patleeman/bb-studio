@@ -55,9 +55,9 @@ The Signals data folder is `<Studio data dir>/signals`. On BB Studio that is
    - `userName`: used in Jev's question ("Does this need <name>?").
    - `commsOwner`, `homeOwner`: the wake targets. The installer sets them.
    - `myAddresses`: extra addresses of yours (aliases), lowercase. The CalDAV username always counts. The mail source also learns your From addresses from Sent.
-   - Mail: `knownAddresses`, `knownDomains` (always wake Comms), `dropSenders` (regexes for senders to drop), `mailLink` (the web link template).
+   - Mail: `knownAddresses`, `knownDomains` (always wake Comms), `dropSenders` (regexes for senders to drop), `mailLink` (the web link template), `mailCards`, `mailFilter` and `mailFilters` (below).
    - Calendar: `timezone` (for all-day and floating times and the summaries), `calendars` (names or hrefs to watch; empty means all event calendars), `soonMinutes` (10), `soonCards` (true), `invites` (`"wake"` wakes Comms; `"card"` publishes an invite card with Accept, Maybe and Decline).
-   - The quiet hours are in `source.json`.
+   - The quiet hours and `cardCap` (the mail source's 500 open cards) are in `source.json`. An upgrade keeps an installed `source.json`: add `"cardCap": 500` to it by hand.
 4. **Turn them on** from the Signals page.
 5. **Check** them with the live check below, then watch the Signals page's recent-events log for a day.
 
@@ -65,7 +65,45 @@ The Signals data folder is `<Studio data dir>/signals`. On BB Studio that is
 
 The rules script reads the batch plus `settings.json` and `state/correspondents.json`. It makes no network calls.
 
-**Mail** (`mail.new`), first match wins:
+**Mail** (`mail.new`). Two modes, chosen by `mailFilter` in `settings.json`.
+With `mailCards` on, the default is `"none"`; without `mailCards`, it is
+always `"rules"`.
+
+### `mailFilter: "none"`: every email is a card
+
+Every new email in the Inbox becomes an email card (below) with its normal
+actions. There is no digest and no Jev question for mail, and nothing is
+dropped but mail you sent yourself. The cards go out at once, in quiet hours
+too; a card never pushes to the phone (docs/signals.md, "The results").
+
+Comms is still woken where the rules would wake it: a reply in a thread where
+you've written (unless a machine sent it), someone you've sent mail to, or
+`knownAddresses` / `knownDomains` (automated mail from them doesn't count, as
+in `"rules"`). The card result carries `wake` (docs/signals.md, "The rules
+script"), so the card shows and Comms gets the event with the card's key. Comms
+may put one reply draft on that card with `signals_card_draft` without waiting
+for Draft reply; the card then shows Send reply. The wake waits for quiet hours
+to end, like any wake that isn't urgent.
+
+`mailFilters` turns named filters back on, one at a time, while `mailFilter`
+is `"none"` (a list, empty by default; names are case-blind, unknown names are
+ignored). A reply in your thread from a person passes every filter, as in
+`"rules"`.
+
+| Name | Drops (or, for `jev`, asks about) |
+|---|---|
+| `bulk` | mail with `Auto-Submitted` (anything but `no`), `Precedence: bulk`, `junk` or `list`, or `X-Auto-Response-Suppress` |
+| `no-reply` | mail from a no-reply sender: a local part such as `noreply`, `do-not-reply`, `notifications`, `news`, `newsletter`, `marketing`, `updates`, `alerts`, `digest`, `mailer-daemon` |
+| `drop-senders` | mail from a sender matching a `dropSenders` regex |
+| `newsletter` | mail with `List-Id` or `List-Unsubscribe` |
+| `jev` | not a drop: mail no wake is for goes to Jev, "Does this need <name>?", with card, digest and drop as the answers and the digest as the fallback, as `"rules"` asks about unknown senders |
+
+The first four together are `"rules"`' automated-mail drop. The drop's note
+names the reason ("mailing list", "no-reply sender"…).
+
+### `mailFilter: "rules"`: the filters as before
+
+First match wins:
 
 | When | Result |
 |---|---|
@@ -75,8 +113,8 @@ The rules script reads the batch plus `settings.json` and `state/correspondents.
 | someone you've sent mail to (`state/correspondents.json`: the recipients of your last 2,000 sent messages, refreshed daily and on every message you send), or in `knownAddresses` / `knownDomains` | wake Comms, normal |
 | anyone else | ask Jev "Does this need <name>?" (wake, digest or drop); fallback digest |
 
-With `mailCards` on, the two "wake Comms" rows and Jev's "It needs a reply" answer publish an
-**email card** instead of waking Comms. The card acts on the message itself. It is off by
+With `mailCards` on and `mailFilter: "rules"`, the two "wake Comms" rows and Jev's "It needs a
+reply" answer publish an **email card** instead of waking Comms. The card acts on the message itself. It is off by
 default: the card's actions need the actions token (Credentials, under Mail actions). To turn it
 on:
 
@@ -85,7 +123,8 @@ on:
 2. Run `node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail`. It sends
    nothing. Go on only when its last line is `ready: …` (exit 0).
 3. Set `"mailCards": true` in `<signals>/sources/fastmail-mail/settings.json`. The rules read
-   it on the next event; no restart.
+   it on the next event; no restart. With no `mailFilter` set, this also makes every email a card
+   (`"none"`, above); set `"mailFilter": "rules"` to keep the filters.
 
 The card:
 
@@ -105,9 +144,22 @@ The card:
   Comms (the source's owner) to write one, and Comms hands it back with `signals_card_draft`; the
   card then shows the draft and Send reply.
 
-Without `mailCards` (the default), mail that needs you wakes Comms, as before.
+Without `mailCards` (the default), mail that needs you wakes Comms, as before, whatever
+`mailFilter` says.
 
-**Calendar**:
+### Turning "none" on for an installed source
+
+Nothing is backfilled: only mail that arrives after the change becomes a card.
+
+1. First, in `source.json`: `"cardCap": 500`, so the cards aren't stopped at the feed's 5.
+   Signals reads `source.json` again when the Signals page reloads its sources
+   (`signals.reload`) or the source is turned off and on.
+2. Then, in `settings.json`: `"mailCards": true` (already on once the actions token checks out)
+   and `"mailFilter": "none"` (or no `mailFilter`). Leave `mailFilters` empty, or list the filters
+   to keep. The rules read it on the next event.
+
+### Calendar
+
 
 | Event | Result |
 |---|---|

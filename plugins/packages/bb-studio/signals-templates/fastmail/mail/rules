@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Rules for Fastmail mail: drop automated mail; wake Comms for replies in the user's threads and
-// for people the user has written to; ask Jev about the rest (falling back to the digest).
+// Rules for Fastmail mail (lib/rules.mjs, decideMail). With mailCards on, mailFilter "none" (the
+// default) makes every email a card, and also wakes Comms for replies in the user's threads and
+// people the user has written to; mailFilter "rules" drops automated mail, wakes (or cards) those,
+// and asks Jev about the rest (falling back to the digest).
 import { runRules } from "./lib/rules-main.mjs";
 
 await runRules();

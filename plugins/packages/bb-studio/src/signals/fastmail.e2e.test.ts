@@ -161,8 +161,8 @@ describe("Fastmail templates through Signals", () => {
     const mailDir = join(root, "sources", "fastmail-mail");
     writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
     writeFileSync(join(root, "actions.env"), `FASTMAIL_ACTIONS_TOKEN=${fake.writeToken}\n`, { mode: 0o600 });
-    // mailCards on, as once `live-check mail-actions` says the actions token is ready.
-    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), actionsCredentialsFile: join(root, "actions.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: true }));
+    // mailCards on, as once `live-check mail-actions` says the actions token is ready; mailFilter "rules", so a card wakes no one until Draft reply.
+    editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), actionsCredentialsFile: join(root, "actions.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: true, mailFilter: "rules" }));
     editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
     editJson(join(root, "sources", "fastmail-calendar", "source.json"), (s) => { s.enabled = false; });
     fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
@@ -216,6 +216,61 @@ describe("Fastmail templates through Signals", () => {
     await until(() => feedStore.get(old.id)?.closedAs != null, 15_000, "archived");
     expect(feedStore.get(old.id)).toMatchObject({ closedAs: "archived" });
     expect(fake.email("E3")).toMatchObject({ mailboxIds: { "mb-archive": true } });
+  }, 60_000);
+
+  it("mailFilter \"none\": every email is a card at once, and mail from a known correspondent also wakes Comms, who puts a draft on its card", async () => {
+    const fake = mock = await createMock();
+    const root = scratchRoot();
+    execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
+    const mailDir = join(root, "sources", "fastmail-mail");
+    writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${fake.token}\n`, { mode: 0o600 });
+    // mailCards on and no mailFilter set: "none". The template's quiet hours stay; the source's are put around now, so cards show and the wake waits.
+    editJson(join(mailDir, "settings.json"), (s) => { Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: true }); delete s.mailFilter; });
+    const source = JSON.parse(readFileSync(join(mailDir, "source.json"), "utf8")) as { cardCap?: number };
+    expect(source.cardCap).toBe(500);
+    const hour = new Date().getUTCHours();
+    const pad = (n: number) => String((n + 24) % 24).padStart(2, "0");
+    editJson(join(mailDir, "source.json"), (s) => { s.quietHours = { start: `${pad(hour - 1)}:00`, end: `${pad(hour + 1)}:00`, timezone: "UTC" }; });
+    editJson(join(root, "sources", "fastmail-calendar", "source.json"), (s) => { s.enabled = false; });
+    fake.addEmail({ id: "S1", mailboxIds: { "mb-sent": true }, from: [{ email: fake.user }], to: [{ name: "Friend", email: "friend@example.test" }] });
+
+    const { signals, feedStore, sent, asked } = await wire(root);
+    await until(() => fake.clientCount() > 0 && existsSync(join(mailDir, "state", "correspondents.json")), 10_000, "mail connected");
+    const open = () => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.kind === "email");
+
+    // A friend's mail and a newsletter: both are cards, in quiet hours too; no Jev, no digest, no push of the card.
+    fake.addEmail({ id: "E1", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Dinner?", body: "Are you free Friday?" });
+    fake.addEmail({ id: "E2", from: [{ name: "Shop", email: "news@shop.example.test" }], subject: "Sale", "header:List-Unsubscribe": " <mailto:u@shop>" });
+    await until(() => open().length === 2, 10_000, "two email cards");
+    expect(open().map((i) => (i.payload as { subject: string }).subject).sort()).toEqual(["Dinner?", "Sale"]);
+    expect(signals.store.get("fastmail-mail", "mail:E2")).toMatchObject({ result: "card", status: "done", note: "no filter" });
+    expect(asked).toEqual([]);
+    expect(feedStore.handledSince("bot_main", 0)).toEqual([]);
+    // E1's wake for Comms waits for the end of quiet hours; E2 wakes no one.
+    expect(signals.store.get("fastmail-mail", "mail:E1#wake")).toMatchObject({ result: "wake", status: "held", owner: "run_comms", note: "known correspondent" });
+    expect(signals.store.get("fastmail-mail", "mail:E2#wake")).toBeNull();
+    expect(sent).toEqual([]);
+
+    // Quiet hours over: Comms is woken about E1, with its card's key.
+    editJson(join(mailDir, "source.json"), (s) => { delete s.quietHours; });
+    const card = open().find((i) => (i.payload as { subject: string }).subject === "Dinner?")!;
+    await signals.reload();
+    signals.store.requeue("fastmail-mail", "mail:E1#wake", "held", Date.now() - 1, ["held"]);
+    await signals.releaseDue();
+    await until(() => sent.some((m) => m.threadId === "thr_run_comms"), 8000, "Comms woken");
+    const wake = sent.filter((m) => m.threadId === "thr_run_comms");
+    expect(wake).toHaveLength(1);
+    expect(batchOf(wake[0]!.text)).toEqual([expect.objectContaining({ id: "mail:E1", kind: "mail.new", note: "known correspondent", card: card.key })]);
+    expect(wake[0]!.text).toMatch(/signals_card_draft/);
+
+    // Comms puts its draft on the card unasked, once; the card shows Send reply.
+    expect(await signals.attachDraft(card.key, { body: "Friday works." }, async (owner) => owner === "run_comms")).toMatchObject({ ok: true });
+    expect(feedStore.get(card.id)).toMatchObject({ closedAs: null, working: null, payload: { draft: { body: "Friday works." } } });
+    expect(feedStore.get(card.id)!.actions[0]).toMatchObject({ id: "send", type: "script", script: "mail" });
+    expect(await signals.attachDraft(card.key, { body: "Again" }, async () => true)).toMatchObject({ ok: false });
+    // No wake, no unasked draft: the newsletter's card takes one only through Draft reply.
+    const sale = open().find((i) => (i.payload as { subject: string }).subject === "Sale")!;
+    expect(await signals.attachDraft(sale.key, { body: "No thanks" }, async () => true)).toMatchObject({ ok: false });
   }, 60_000);
 
   it("changes made in Fastmail reach the email cards: read keeps the card, archived, deleted and replied close it with a Handled row, and a lost Email state checks every open card", async () => {

@@ -60,6 +60,18 @@ export class SignalsStore {
     return fresh;
   }
 
+  /**
+   * The wake a card ruling asks for as well (Ruling.wake): its own row under `id` (wakeRowId),
+   * holding the card's event, so it batches, waits for quiet hours and retries like any wake.
+   * Answers false when it's already there (the event ruled again after a restart).
+   */
+  insertWake(event: SignalEvent, id: string, decision: Omit<Decision, "result" | "card">, now: number): boolean {
+    return this.db.prepare(`INSERT OR IGNORE INTO signals_events (source, event_id, kind, at, received_at, summary, body, result, priority, owner, bot_id, status, release_at, note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'wake', ?, ?, ?, ?, ?, ?)`)
+      .run(event.source, id, event.kind, event.at, now, event.summary, JSON.stringify(event), decision.priority, decision.owner ?? null, decision.botId ?? null,
+        decision.status, decision.releaseAt ?? null, decision.note ?? null).changes > 0;
+  }
+
   /** An event over the source's rate: logged as limited, never handled. */
   insertLimited(event: SignalEvent, now: number): boolean {
     return this.db.prepare(`INSERT OR IGNORE INTO signals_events (source, event_id, kind, at, received_at, summary, body, result, status, note, handled_at)

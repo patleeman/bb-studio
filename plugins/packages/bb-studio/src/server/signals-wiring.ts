@@ -67,9 +67,9 @@ export function setupSignals(deps: {
     db: deps.db,
     root: signalsDir(bb.server.experimental_dataDir, bb.pluginId),
     feed: {
-      publish: async (spec, botId, capGroup, owner) => {
+      publish: async (spec, botId, capGroup, owner, cap) => {
         // Ask about a card goes to its source's owner: a thread, or a runner (its live thread, read when asked).
-        const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup, { owner: owner ?? null });
+        const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup, { owner: owner ?? null, cap: cap ?? null });
         return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
       },
       handled: async (entries, botId) => { await deps.feed.handledFromPlugin(SIGNALS_PLUGIN_ID, entries, null, botId); },

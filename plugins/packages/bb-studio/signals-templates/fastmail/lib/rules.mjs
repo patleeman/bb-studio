@@ -11,14 +11,25 @@ const NO_REPLY = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|notificati
 const localPart = (address) => lower(address).split("@")[0];
 const domainOf = (address) => lower(address).split("@")[1] ?? "";
 
-/** Why a mail is automated (a short reason), or null for mail that looks like it's from a person. */
-export function automatedReason(data, from, settings = {}) {
+/**
+ * The named filters (settings.mailFilters) that can be turned back on one at a time while
+ * settings.mailFilter is "none". The first four match automatedReason's branches; "jev" asks Jev
+ * about the rest, as the "rules" mode does.
+ */
+export const MAIL_FILTERS = ["bulk", "no-reply", "drop-senders", "newsletter", "jev"];
+
+/**
+ * Why a mail is automated (a short reason), or null for mail that looks like it's from a person.
+ * `only`: check just these named filters (MAIL_FILTERS); omitted, every one.
+ */
+export function automatedReason(data, from, settings = {}, only = null) {
+  const on = (name) => !only || only.has(name);
   const auto = lower(data.autoSubmitted);
-  if (auto && auto !== "no") return `Auto-Submitted: ${auto}`;
+  if (on("bulk") && auto && auto !== "no") return `Auto-Submitted: ${auto}`;
   const precedence = lower(data.precedence);
-  if (["bulk", "junk", "list"].includes(precedence)) return `Precedence: ${precedence}`;
-  if (from?.address && NO_REPLY.test(localPart(from.address))) return "no-reply sender";
-  for (const pattern of settings.dropSenders ?? []) {
+  if (on("bulk") && ["bulk", "junk", "list"].includes(precedence)) return `Precedence: ${precedence}`;
+  if (on("no-reply") && from?.address && NO_REPLY.test(localPart(from.address))) return "no-reply sender";
+  for (const pattern of on("drop-senders") ? settings.dropSenders ?? [] : []) {
     let re;
     try {
       re = new RegExp(pattern, "i");
@@ -27,9 +38,9 @@ export function automatedReason(data, from, settings = {}) {
     }
     if (re.test(lower(from?.address))) return `sender matches ${pattern}`;
   }
-  if (data.listId) return "mailing list";
-  if (data.listUnsubscribe) return "newsletter (List-Unsubscribe)";
-  if (data.autoResponseSuppress) return "automated (X-Auto-Response-Suppress)";
+  if (on("newsletter") && data.listId) return "mailing list";
+  if (on("newsletter") && data.listUnsubscribe) return "newsletter (List-Unsubscribe)";
+  if (on("bulk") && data.autoResponseSuppress) return "automated (X-Auto-Response-Suppress)";
   return null;
 }
 
@@ -115,10 +126,38 @@ export function emailCard(event, contacts = []) {
 }
 
 /**
+ * The mail filter in use: "none" (every email a card) by default when mailCards is on, else
+ * "rules". "none" needs mailCards: without cards there is nothing to show every email as.
+ */
+export function mailFilterOf(settings) {
+  if (settings.mailCards !== true) return "rules";
+  return settings.mailFilter === "rules" ? "rules" : "none";
+}
+
+/** Why the rules would wake Comms for this mail (the note), or null: the "rules" mode's wake rows. */
+function wakeReason(data, from, { settings, known }) {
+  if (data.repliesToMyThread && !isMachine(data, from)) return "reply in your thread";
+  if (automatedReason(data, from, settings)) return null;
+  const address = lower(from?.address);
+  if (address && known.has(address)) return "known correspondent";
+  if (address && (settings.knownDomains ?? []).map(lower).includes(domainOf(address))) return "known domain";
+  return null;
+}
+
+/**
  * One mail.new event's result.
  * ctx: {settings, known: Set<address>, recent?: the cache's recent recipients} (known: people
- * the user has sent mail to). With settings.mailCards, mail that needs the user becomes an email
- * card that acts on the message; otherwise it wakes Comms.
+ * the user has sent mail to).
+ *
+ * settings.mailFilter "rules" (mailFilterOf): mail the rules pick wakes Comms, or with
+ * settings.mailCards becomes an email card that acts on the message; automated mail drops; Jev is
+ * asked about the rest.
+ *
+ * "none": every email is a card; only mail the user sent is dropped. When the rules would wake
+ * Comms (a reply in the user's thread, a known correspondent or domain), the card result carries
+ * `wake`, so Comms is woken too and can put a reply draft on the card. settings.mailFilters turns
+ * named filters (MAIL_FILTERS) back on: an automated one drops what it matches (never a reply in
+ * the user's thread from a person, as in "rules"); "jev" asks Jev about mail no wake is for.
  */
 export function decideMail(event, { settings, known, recent = [] }) {
   const data = event.data ?? {};
@@ -126,26 +165,50 @@ export function decideMail(event, { settings, known, recent = [] }) {
   const comms = settings.commsOwner || undefined;
   const cards = settings.mailCards === true && Boolean(data.emailId);
   const card = () => emailCard(event, forwardSuggestions(recent, from?.address));
+  if (data.isFromMe) return { id: event.id, result: "drop", note: "sent by you" };
+  if (cards && mailFilterOf(settings) === "none") return decideMailUnfiltered(event, { settings, known }, card);
   const wake = (note) => (cards
     ? { id: event.id, result: "card", priority: "normal", card: card(), note }
     : { id: event.id, result: "wake", ...(comms ? { owner: comms } : {}), priority: "normal", note });
-  if (data.isFromMe) return { id: event.id, result: "drop", note: "sent by you" };
   if (data.repliesToMyThread && !isMachine(data, from)) return wake("reply in your thread");
   const automated = automatedReason(data, from, settings);
   if (automated) return { id: event.id, result: "drop", note: automated };
   const address = lower(from?.address);
   if (address && known.has(address)) return wake("known correspondent");
   if (address && (settings.knownDomains ?? []).map(lower).includes(domainOf(address))) return wake("known domain");
+  return jevAsk(event, settings, cards ? card() : null);
+}
+
+/** The "rules" mode's question to Jev about an unknown sender; its fallback is the digest. */
+function jevAsk(event, settings, card) {
+  const comms = settings.commsOwner || undefined;
   return {
     id: event.id,
     result: "ask",
     ...(comms ? { owner: comms } : {}),
     question: `Does this need ${settings.userName || "the user"}?`,
-    options: { [cards ? "card" : "wake"]: "It needs a reply or a decision", digest: "FYI only", drop: "Spam, marketing or automated" },
-    ...(cards ? { card: card() } : {}),
+    options: { [card ? "card" : "wake"]: "It needs a reply or a decision", digest: "FYI only", drop: "Spam, marketing or automated" },
+    ...(card ? { card } : {}),
     fallback: "digest",
     note: "unknown sender",
   };
+}
+
+/** mailFilter "none": see decideMail. */
+function decideMailUnfiltered(event, ctx, card) {
+  const { settings } = ctx;
+  const data = event.data ?? {};
+  const from = event.from ?? null;
+  const comms = settings.commsOwner || undefined;
+  const filters = new Set((Array.isArray(settings.mailFilters) ? settings.mailFilters : []).map((name) => lower(name)).filter((name) => MAIL_FILTERS.includes(name)));
+  const reason = wakeReason(data, from, ctx);
+  if (reason !== "reply in your thread") {
+    const filtered = automatedReason(data, from, settings, filters);
+    if (filtered) return { id: event.id, result: "drop", note: filtered };
+  }
+  if (reason) return { id: event.id, result: "card", priority: "normal", card: card(), note: reason, wake: { ...(comms ? { owner: comms } : {}), note: reason } };
+  if (filters.has("jev")) return jevAsk(event, settings, card());
+  return { id: event.id, result: "card", priority: "normal", card: card(), note: "no filter" };
 }
 
 const ATTENDEE_RESPONSE = new Set(["accepted", "declined", "tentative", "none"]);

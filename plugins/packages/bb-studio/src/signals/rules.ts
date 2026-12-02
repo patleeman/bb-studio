@@ -67,11 +67,12 @@ const updateSchema = z.object({
 export type CardUpdate = z.infer<typeof updateSchema>;
 
 const settled = z.enum(["drop", "digest", "card", "wake"]);
+const ownerId = z.string().regex(/^(run|thr)_[A-Za-z0-9_-]{1,100}$/);
 const resultSchema = z.object({
   id: z.string().min(1).max(200),
   result: z.enum(["drop", "digest", "card", "wake", "ask"]),
   priority: z.enum(["urgent", "normal", "low"]).optional(),
-  owner: z.string().regex(/^(run|thr)_[A-Za-z0-9_-]{1,100}$/).optional(),
+  owner: ownerId.optional(),
   text: z.string().trim().min(1).max(300).optional(),
   card: cardSchema.optional(),
   question: z.string().trim().min(1).max(1000).optional(),
@@ -80,6 +81,8 @@ const resultSchema = z.object({
   note: z.string().max(200).optional(),
   resolves: z.array(z.string().min(1).max(200)).max(20).optional(),
   updates: z.array(updateSchema).max(20).optional(),
+  /** With a card: wake an owner about the event as well (the source's owner when none is named). Ignored on other results. */
+  wake: z.object({ owner: ownerId.optional(), note: z.string().max(200).optional() }).optional(),
 });
 type RawResult = z.infer<typeof resultSchema>;
 
@@ -95,6 +98,8 @@ export interface Ruling {
   resolves: string[];
   /** Changes to the open cards of earlier events of the same source (a mail archived elsewhere, a meeting moved). */
   updates: CardUpdate[];
+  /** A card result that also wakes an owner (the card shows either way): batched and held for quiet hours like any wake. */
+  wake: { owner: string; note: string | null } | null;
 }
 
 export interface RulesDeps {
@@ -109,12 +114,15 @@ export interface RulesDeps {
 /** No rule decided: wake the default owner at normal priority; with no owner, the digest. */
 export function defaultRuling(config: SourceConfig, note: string | null = null): Ruling {
   return config.owner
-    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [], updates: [] }
-    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [], updates: [] };
+    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [], updates: [], wake: null }
+    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [], updates: [], wake: null };
 }
 
-/** A settled result: low priority turns a wake or card into the digest; a wake needs an owner. */
-function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[]; updates?: CardUpdate[] }, config: SourceConfig): Ruling {
+/**
+ * A settled result: low priority turns a wake or card into the digest; a wake needs an owner. A
+ * card's `wake` stays only while the result is a card and there is an owner to wake.
+ */
+function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[]; updates?: CardUpdate[]; wake?: { owner?: string; note?: string } }, config: SourceConfig): Ruling {
   const priority = raw.priority ?? "normal";
   let result = raw.result;
   let note = raw.note ?? null;
@@ -122,7 +130,9 @@ function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: st
   const owner = result === "wake" ? raw.owner ?? config.owner ?? null : null;
   if (result === "wake" && !owner) { result = "digest"; note = note ?? "No owner to wake"; }
   if (result === "card" && !raw.card) { result = "digest"; note = note ?? "Card result without a card"; }
-  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note, resolves: raw.resolves ?? [], updates: raw.updates ?? [] };
+  const wakeOwner = result === "card" && raw.wake ? raw.wake.owner ?? config.owner ?? null : null;
+  const wake = wakeOwner ? { owner: wakeOwner, note: raw.wake?.note ?? null } : null;
+  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note, resolves: raw.resolves ?? [], updates: raw.updates ?? [], wake };
 }
 
 export async function rule(source: string, config: SourceConfig, events: SignalEvent[], deps: RulesDeps, now: number): Promise<Map<string, Ruling>> {

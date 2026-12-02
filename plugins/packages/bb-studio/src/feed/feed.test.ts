@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import { z } from "zod";
-import { FEED_PUBLISHER_CAP, FEED_WONT_DO_REASON_MAX, feedHandledSpec, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
+import { FEED_GROUP_CAP_MAX, FEED_PUBLISHER_CAP, FEED_WONT_DO_REASON_MAX, feedGroupCap, feedHandledSpec, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MARKER, FEED_FEEDBACK_MARKER, FEED_GONE_NOTE, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedPublisherGone, FeedService, type FeedDeps } from "./service";
 import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
@@ -1010,6 +1010,19 @@ describe("publishFromStudio (Studio's in-process publishers)", () => {
     expect((await feed.publishFromStudio("studio-signals", card("signals:digest:2026-12-01"), "cb", undefined, null)).status).toBe("created");
     // An update of an open item in a full group is not a new item.
     expect((await feed.publishFromStudio("studio-signals", { ...card("signals:a:0"), title: "Changed" }, "cb", undefined, "signals:a:")).status).toBe("updated");
+  });
+
+  it("takes a group's own cap, bounded by FEED_GROUP_CAP_MAX", async () => {
+    expect([feedGroupCap(), feedGroupCap(null), feedGroupCap(500), feedGroupCap(5000), feedGroupCap(0), feedGroupCap(7.9)]).toEqual([FEED_PUBLISHER_CAP, FEED_PUBLISHER_CAP, 500, FEED_GROUP_CAP_MAX, 1, 7]);
+    const { feed } = setup();
+    for (let i = 0; i < 7; i++) expect((await feed.publishFromStudio("studio-signals", card(`signals:a:${i}`), "cb", undefined, "signals:a:", { cap: 7 })).status).toBe("created");
+    expect(await feed.publishFromStudio("studio-signals", card("signals:a:extra"), "cb", undefined, "signals:a:", { cap: 7 })).toMatchObject({ status: "capped", open: 7 });
+    // A runaway cap stops at the ceiling.
+    for (let i = 0; i < FEED_GROUP_CAP_MAX; i++) expect((await feed.publishFromStudio("studio-signals", card(`signals:r:${i}`), "cb", undefined, "signals:r:", { cap: 1_000_000 })).status).toBe("created");
+    expect(await feed.publishFromStudio("studio-signals", card("signals:r:extra"), "cb", undefined, "signals:r:", { cap: 1_000_000 })).toMatchObject({ status: "capped", open: FEED_GROUP_CAP_MAX });
+    // No cap given: the feed's own.
+    for (let i = 0; i < FEED_PUBLISHER_CAP; i++) await feed.publishFromStudio("studio-signals", card(`signals:d:${i}`), "cb", undefined, "signals:d:");
+    expect((await feed.publishFromStudio("studio-signals", card("signals:d:extra"), "cb", undefined, "signals:d:")).status).toBe("capped");
   });
 
   it("refuses a key outside its cap group, and plugins keep the one cap", async () => {
