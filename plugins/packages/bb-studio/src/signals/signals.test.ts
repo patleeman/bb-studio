@@ -6,10 +6,10 @@ import { actionPath, readSource, readSources, scriptPath, setEnabled, sourceConf
 import { LineSplitter, MAX_LINE, jevView, parseLine } from "./events";
 import { BoundedLog, runToEnd, scriptEnv } from "./process";
 import { localDay, quietUntil } from "./quiet";
-import { defaultRuling, rule, type RulesDeps } from "./rules";
-import { cardKey, wakeMessage } from "./service";
+import { ASK_CONCURRENCY, defaultRuling, rule, type RulesDeps } from "./rules";
+import { cardKey, wakeChunks, wakeMessage, WAKE_MAX_EVENTS } from "./service";
 import { RETENTION_MS, SignalsStore } from "./store";
-import { SourceSupervisor } from "./supervisor";
+import { LIMITED_SAMPLES, SourceSupervisor } from "./supervisor";
 import { READ_STDIN, script, scratchRoot, source, until } from "./test/fixtures";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
@@ -137,10 +137,10 @@ describe("SignalsStore", () => {
 
   it("keeps one alert per key until cleared", () => {
     const store = new SignalsStore(migratedSqlDb());
-    expect(store.raise("k", "s", "down", null, T0)).toBe(true);
-    expect(store.raise("k", "s", "down", null, T0 + 1)).toBe(false);
+    expect(store.raise("k", "s", "down", null, "k:1", T0)).toBe(true);
+    expect(store.raise("k", "s", "down", null, "k:2", T0 + 1)).toBe(false);
     expect(store.clear("k")).toBe(true);
-    expect(store.raise("k", "s", "down", null, T0 + 2)).toBe(true);
+    expect(store.raise("k", "s", "down", null, "k:3", T0 + 2)).toBe(true);
   });
 });
 
@@ -344,5 +344,110 @@ describe("signalsDir", () => {
   it("is Studio's own folder in BB's data dir", async () => {
     const { signalsDir } = await import("./config");
     expect(signalsDir("/data", "studio")).toBe(join("/data", "plugins", "studio", "signals"));
+  });
+});
+
+describe("review fixes", () => {
+  const timing = { backoffBaseMs: 30, backoffMaxMs: 200, resetAfterMs: 60_000, batchMs: 10_000 };
+
+  it("writes a poll's cursor only after all its events are handled, and times the next run after both", async () => {
+    const root = scratchRoot();
+    const dir = source(root, "q", { mode: "poll", command: ["run"], interval: 3600 }, {
+      run: `for (const id of ["a", "b", "c"]) console.log(JSON.stringify({ kind: "k", id, summary: id })); console.log('{"cursor":"c1"}');`,
+    });
+    const order: string[] = [];
+    const supervisor = new SourceSupervisor("q", dir, readSource("q", dir).config!, {
+      root, now: Date.now, timing,
+      handle: async (events) => { await new Promise((resolve) => setTimeout(resolve, 150)); order.push(...events.map((e) => `handled:${e.id}`)); },
+      saveCursor: (cursor) => { order.push(`cursor:${cursor}`); writeCursor(dir, cursor, Date.now()); },
+      limited: () => {}, changed: () => { if (supervisor.state.status === "waiting" && !order.includes("waiting")) order.push("waiting"); },
+    });
+    supervisor.start();
+    await until(() => order.includes("waiting"), 5000, "run end");
+    expect(order).toEqual(["handled:a", "handled:b", "handled:c", "cursor:c1", "waiting"]);
+    expect(readCursor(dir)).toBe("c1");
+    await supervisor.stop();
+  });
+
+  it("stop() resolves only after the last flush", async () => {
+    const root = scratchRoot();
+    const dir = source(root, "p", { mode: "push", command: ["run"] }, {
+      run: `for (const id of ["a", "b", "c"]) console.log(JSON.stringify({ kind: "k", id, summary: id })); console.log('{"cursor":"c3"}'); setInterval(() => {}, 1000);`,
+    });
+    const handled: string[] = [];
+    const cursors: string[] = [];
+    const supervisor = new SourceSupervisor("p", dir, readSource("p", dir).config!, {
+      root, now: Date.now, timing, // a 10 s batch window: only stop() flushes
+      handle: async (events) => { await new Promise((resolve) => setTimeout(resolve, 100)); handled.push(...events.map((e) => e.id)); },
+      saveCursor: (cursor) => cursors.push(cursor), limited: () => {}, changed: () => {},
+    });
+    supervisor.start();
+    await until(() => supervisor.state.connected, 5000, "lines read");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(handled).toEqual([]);
+    await supervisor.stop();
+    expect(handled).toEqual(["a", "b", "c"]);
+    expect(cursors).toEqual(["c3"]);
+  });
+
+  it("logs only a few samples of a flood, and the limited count clears when the minute ends", async () => {
+    const root = scratchRoot();
+    const dir = source(root, "r", { mode: "poll", command: ["run"], interval: 3600, maxEventsPerMinute: 5 }, {
+      run: `for (let i = 0; i < 40; i++) console.log(JSON.stringify({ kind: "k", id: "e" + i, summary: "s" }));`,
+    });
+    const clock = { offset: 0 };
+    const limited: string[] = [];
+    const supervisor = new SourceSupervisor("r", dir, readSource("r", dir).config!, {
+      root, now: () => Date.now() + clock.offset, timing, handle: async () => {}, saveCursor: () => {}, limited: (e) => limited.push(e.id), changed: () => {},
+    });
+    supervisor.start();
+    await until(() => supervisor.state.status === "waiting", 5000, "run end");
+    expect(limited).toHaveLength(LIMITED_SAMPLES);
+    expect(supervisor.state.limited).toBe(35);
+    supervisor.expireWindow();
+    expect(supervisor.state.limited).toBe(35);
+    clock.offset = 61_000;
+    supervisor.expireWindow();
+    expect(supervisor.state.limited).toBe(0);
+    await supervisor.stop();
+  });
+
+  it("chunks a big wake batch by count and bytes", () => {
+    const rows = (n: number, size: number) => Array.from({ length: n }, (_, i) => ({ id: i, body: "x".repeat(size) }));
+    expect(wakeChunks(rows(60, 10)).map((chunk) => chunk.length)).toEqual([WAKE_MAX_EVENTS, WAKE_MAX_EVENTS, 10]);
+    expect(wakeChunks(rows(20, 16_000)).map((chunk) => chunk.length)).toEqual([8, 8, 4]);
+    expect(wakeChunks(rows(2, 200_000)).map((chunk) => chunk.length)).toEqual([1, 1]);
+  });
+
+  it("asks Jev at most a few at a time", async () => {
+    const config = sourceConfigSchema.parse({ mode: "poll", command: ["x"], owner: "run_comms" });
+    const ids = Array.from({ length: 12 }, (_, i) => String(i));
+    const out = JSON.stringify({ results: ids.map((id) => ({ id, result: "ask", question: "q", options: { wake: "a", drop: "b" } })) });
+    let inFlight = 0, most = 0;
+    const rulings = await rule("s", config, ids.map((id) => event(id)), {
+      runRules: async () => ({ ok: true, stdout: out }), log: () => {},
+      ask: async () => { inFlight++; most = Math.max(most, inFlight); await new Promise((resolve) => setTimeout(resolve, 20)); inFlight--; return { ok: true, answers: { route: { type: "choice", choice: "drop", confidence: 0.9 } } }; },
+    }, T0);
+    expect(most).toBe(ASK_CONCURRENCY);
+    expect([...rulings.values()].every((ruling) => ruling.result === "drop")).toBe(true);
+  });
+
+  it("lists a broken link or a folder outside sources/ without stopping the others", () => {
+    const root = scratchRoot();
+    source(root, "good", { mode: "poll", command: ["run"] }, { run: "" });
+    symlinkSync(join(root, "nowhere"), join(root, "sources", "broken"));
+    const outside = scratchRoot();
+    source(outside, "elsewhere", { mode: "poll", command: ["run"] }, { run: "" });
+    symlinkSync(join(outside, "sources", "elsewhere"), join(root, "sources", "linked"));
+    const entries = readSources(root);
+    expect(entries.map((entry) => [entry.id, entry.error])).toEqual([["broken", "A broken link."], ["good", null], ["linked", "Leaves the sources folder."]]);
+  });
+
+  it("ends quiet hours at the local time across a clock change", () => {
+    const quiet = { start: "22:00", end: "07:00", timezone: "America/New_York" };
+    // Fall back (1 Nov 2026): 23:00 EDT -> 07:00 EST is 9 h later.
+    expect(quietUntil(quiet, Date.UTC(2026, 10, 1, 3, 0))).toBe(Date.UTC(2026, 10, 1, 12, 0));
+    // Spring forward (8 Mar 2026): 23:00 EST -> 07:00 EDT is 7 h later.
+    expect(quietUntil(quiet, Date.UTC(2026, 2, 8, 4, 0))).toBe(Date.UTC(2026, 2, 8, 11, 0));
   });
 });

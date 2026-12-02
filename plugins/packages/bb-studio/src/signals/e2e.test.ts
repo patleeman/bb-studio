@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedService } from "../feed/service";
 import { FeedStore } from "../feed/store";
 import { ownerWaker } from "../server/signals-wiring";
@@ -35,7 +35,8 @@ const line = (kind: string, id: string, extra: Record<string, unknown> = {}) => 
 const services: SignalsService[] = [];
 afterEach(async () => { await Promise.all(services.splice(0).map((service) => service.dispose())); });
 
-function harness(db: Database.Database, root: string, clock: { offset: number }) {
+function harness(db: Database.Database, root: string, clock: { offset: number }, options: { failPublishes?: number; wakeMs?: number } = {}) {
+  let failures = options.failPublishes ?? 0;
   const now = () => Date.now() + clock.offset;
   const engine = new TriggerEngine(db, { now });
   const feedStore = new FeedStore(db, now);
@@ -59,12 +60,13 @@ function harness(db: Database.Database, root: string, clock: { offset: number })
     db, root, now,
     feed: {
       publish: async (spec, botId, capGroup) => {
+        if (failures > 0) { failures--; throw new Error("feed unavailable"); }
         const result = await feed.publishFromStudio(PLUGIN, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
     },
-    wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
+    wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { if (options.wakeMs) await new Promise((resolve) => setTimeout(resolve, options.wakeMs)); sent.push({ threadId, text }); } }),
     defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
     timing: { batchMs: 30, wakeBatchMs: 400, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200 },
   });
@@ -166,7 +168,7 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     await first.signals.checkHealth();
     await first.signals.checkHealth();
     const alerts = () => first.feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((item) => item.key.startsWith("signals:alert:"));
-    expect(alerts().map((item) => item.key)).toEqual(["signals:alert:broken:down"]);
+    expect(alerts().map((item) => item.key)).toEqual([expect.stringMatching(/^signals:alert:broken:down:\d+$/)]);
     // Fixed, then Restart on the card: it recovers and the alert goes.
     script(join(brokenDir, "run"), `console.log('{"status":"connected"}'); setInterval(() => {}, 1000);`);
     await first.feed.act(alerts()[0]!.id, "restart");
@@ -227,12 +229,78 @@ console.log(JSON.stringify({ cursor: String(lines.length) }));`,
     const open = feedStore.openOf({ type: "plugin", id: PLUGIN });
     expect(open.filter((item) => item.key.startsWith("signals:a:"))).toHaveLength(5);
     expect(open.filter((item) => item.key.startsWith("signals:b:"))).toHaveLength(5);
-    expect(open.filter((item) => item.kind === "digest")).toHaveLength(1);
+    // Both sources' digest lines reach the one card (serialized per Bot).
+    const digests = open.filter((item) => item.kind === "digest");
+    expect(digests).toHaveLength(1);
+    expect((digests[0]!.payload as { entries: unknown[] }).entries).toHaveLength(2);
     expect(signals.store.get("a", "a5")).toMatchObject({ status: "failed", note: expect.stringMatching(/5 open cards from this source/) });
     // The digest and alerts publish though every source is full; a reserved folder name can't run.
     expect(signals.overview().sources.find((entry) => entry.id === "digest")?.error).toMatch(/reserved/);
     await until(() => signals.state("c")?.status === "stopped", 5000, "c stopped");
     await signals.checkHealth();
-    expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).some((item) => item.key === "signals:alert:c:down")).toBe(true);
+    expect(feedStore.openOf({ type: "plugin", id: PLUGIN }).some((item) => item.key.startsWith("signals:alert:c:down:"))).toBe(true);
+  });
+
+  it("an urgent wake takes the owner's waiting batch along, in either order", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    source(root, "p", { mode: "push", command: ["run"], rules: "rules", owner: "run_comms" }, {
+      run: `console.log(${JSON.stringify(line("x.wake", "n1"))}); setTimeout(() => console.log(${JSON.stringify(line("x.urgent", "u1"))}), 150); setInterval(() => {}, 1000);`,
+      rules: RULES.replace('owner: "run_home"', 'owner: "run_comms"'),
+    });
+    const { signals, sent } = harness(db, root, { offset: 0 });
+    await signals.start();
+    await until(() => sent.length >= 1, 5000, "the urgent wake");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(sent).toHaveLength(1);
+    expect(batchOf(sent[0]!.text).map((event) => event.id)).toEqual(["n1", "u1"]);
+  });
+
+  it("raises an alert card again for each episode, and retries a failed publish", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    const dir = source(root, "s", { name: "S", mode: "push", command: ["run"] }, { run: "process.exit(78);" });
+    const { signals, feedStore } = harness(db, root, { offset: 0 }, { failPublishes: 1 });
+    const alerts = () => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((item) => item.key.startsWith("signals:alert:s:down:"));
+    await signals.start();
+    await until(() => signals.state("s")?.status === "stopped", 5000, "stopped");
+    await signals.checkHealth(); // the publish fails: nothing is recorded
+    expect(alerts()).toHaveLength(0);
+    expect(signals.store.alerts("s")).toHaveLength(0);
+    await signals.checkHealth(); // tried again
+    expect(alerts()).toHaveLength(1);
+    const first = alerts()[0]!.key;
+    await signals.checkHealth();
+    expect(alerts()).toHaveLength(1);
+    // Recovers: the card is resolved.
+    script(join(dir, "run"), `console.log('{"status":"connected"}'); setInterval(() => {}, 1000);`);
+    await signals.restart("s");
+    await until(() => signals.state("s")?.connected === true, 5000, "connected");
+    await signals.checkHealth();
+    expect(alerts()).toHaveLength(0);
+    expect(feedStore.byKey("bot_main", { type: "plugin", id: PLUGIN }, first)?.state).toBe("done");
+    // Down again: a new card for the new episode.
+    script(join(dir, "run"), "process.exit(78);");
+    await signals.restart("s");
+    await until(() => signals.state("s")?.status === "stopped", 5000, "stopped again");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await signals.checkHealth();
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]!.key).not.toBe(first);
+  });
+
+  it("doesn't spin while a wake is in flight; the next one goes when it ends", async () => {
+    const db = migratedSqlDb();
+    const root = scratchRoot();
+    source(root, "p", { mode: "push", command: ["run"], rules: "rules", owner: "run_comms" }, {
+      run: `console.log(${JSON.stringify(line("x.urgent", "u1"))}); setTimeout(() => console.log(${JSON.stringify(line("x.urgent", "u2"))}), 200); setInterval(() => {}, 1000);`,
+      rules: RULES.replace('owner: "run_home"', 'owner: "run_comms"'),
+    });
+    const { signals, sent } = harness(db, root, { offset: 0 }, { wakeMs: 1000 });
+    const releases = vi.spyOn(signals, "releaseDue");
+    await signals.start();
+    await until(() => sent.length >= 2, 8000, "both wakes");
+    expect(sent.map((message) => batchOf(message.text).map((event) => event.id))).toEqual([["u1"], ["u2"]]);
+    expect(releases.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });

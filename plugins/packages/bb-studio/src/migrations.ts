@@ -1387,7 +1387,8 @@ export const MIGRATIONS: string[] = [
   // event id) so a repeat is a duplicate; status pending (ruled next), queued (a wake in its batch window),
   // held (quiet hours, until release_at), done, failed; kept 14 days. signals_digests: each Bot's
   // "Handled for you" card for a day (n: the key's generation once the user closed one). signals_alerts:
-  // one row per open alert (key signals:alert:<source>:<kind>), deleted when the source recovers.
+  // one row per open alert episode (key signals:alert:<source>:<kind>; feed_key, that episode's feed item,
+  // signals:alert:<source>:<kind>:<raised at>), written once its card is published, deleted on recovery.
   `CREATE TABLE IF NOT EXISTS signals_events (
        source TEXT NOT NULL,
        event_id TEXT NOT NULL,
@@ -1423,6 +1424,7 @@ export const MIGRATIONS: string[] = [
        source TEXT NOT NULL,
        kind TEXT NOT NULL,
        bot_id TEXT,
+       feed_key TEXT NOT NULL,
        raised_at INTEGER NOT NULL
      );`,
 ];

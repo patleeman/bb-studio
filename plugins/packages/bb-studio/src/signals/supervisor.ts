@@ -11,6 +11,8 @@ export const POLL_MAX_STDOUT = 4 * 1024 * 1024;
 /** Poll failures in a row that count as down. */
 export const POLL_DOWN_AFTER = 3;
 const QUEUE_HIGH = 2000;
+/** Events over the rate limit logged per minute as samples; the rest are counted only. */
+export const LIMITED_SAMPLES = 10;
 
 export interface Timing {
   /** First push restart delay; doubles each failure. */
@@ -85,8 +87,10 @@ export class SourceSupervisor {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const handle = this.handle;
+    // The exit handler (spawn) queues the last flush and afterExit on the chain before this resumes.
     if (handle) await handle.kill();
     this.scheduleFlush(0);
+    // The real chain, as it is after the last flush was queued: it settles once every event read is handled.
     await this.chain;
     this.setState({ status, connected: false, nextRunAt: null });
   }
@@ -124,11 +128,13 @@ export class SourceSupervisor {
     this.handle = handle;
     this.setState({ status: "running", startedAt, nextRunAt: null, connected: push ? false : this.state.connected });
     let bytes = 0;
+    let overflowed = false;
     const splitter = new LineSplitter((line) => this.accept(line), () => this.log.note("skipped a line over 64 KB", this.deps.now()));
     handle.child.stdout?.setEncoding("utf8");
     handle.child.stdout?.on("data", (chunk: string) => {
+      if (overflowed) return;
       bytes += chunk.length;
-      if (!push && bytes > POLL_MAX_STDOUT) { this.log.note("stdout over 4 MB; killed", this.deps.now()); void handle.kill(); return; }
+      if (!push && bytes > POLL_MAX_STDOUT) { overflowed = true; this.log.note("stdout over 4 MB; killed", this.deps.now()); void handle.kill(); return; }
       splitter.push(chunk);
       if (this.queue.length >= QUEUE_HIGH) handle.child.stdout?.pause();
     });
@@ -137,9 +143,10 @@ export class SourceSupervisor {
     void handle.done.then((exit) => {
       splitter.end();
       if (this.handle === handle) this.handle = null;
+      // The last flush, then afterExit, on the chain in that order: a poll run is over once its
+      // events are handled and its cursor saved, and the next run is timed from then.
       this.scheduleFlush(0);
-      // A poll run is over once its events are handled: the next run is timed from then.
-      void this.chain.then(() => this.afterExit(exit, startedAt));
+      this.chain = this.chain.then(() => this.afterExit(exit, startedAt));
     });
   }
 
@@ -179,11 +186,12 @@ export class SourceSupervisor {
       case "status": this.setState({ connected: parsed.status === "connected", note: parsed.note }); return;
       case "cursor": this.queue.push(parsed); break;
       case "event": {
-        if (now - this.window.start >= 60_000) { this.window = { start: now, count: 0 }; if (this.state.limited) this.setState({ limited: 0 }); }
+        this.expireWindow(now);
         this.window.count++;
         if (this.window.count > this.config.maxEventsPerMinute) {
+          // The first few are logged as samples; the rest are only counted, so a flood can't flood the database too.
+          if (this.state.limited < LIMITED_SAMPLES) this.deps.limited(parsed.event);
           this.state.limited++;
-          this.deps.limited(parsed.event);
           return;
         }
         this.queue.push(parsed);
@@ -192,8 +200,22 @@ export class SourceSupervisor {
     if (this.config.mode === "push") this.scheduleFlush(this.queue.length >= 100 ? 0 : this.timing.batchMs);
   }
 
+  /** Ends the rate window once a minute has passed (also when no event comes to end it), clearing the limited count. */
+  expireWindow(now = this.deps.now()): void {
+    if (now - this.window.start < 60_000) return;
+    this.window = { start: now, count: 0 };
+    if (this.state.limited) { this.log.note(`${this.state.limited} events over the rate limit in the last minute`, now); this.setState({ limited: 0 }); }
+  }
+
+  /** Queues a flush on the chain: at once (synchronously) for 0, else after the batch window. */
   private scheduleFlush(ms: number): void {
-    if (this.flushTimer) { if (ms > 0) return; clearTimeout(this.flushTimer); }
+    if (ms <= 0) {
+      if (this.flushTimer) clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+      this.chain = this.chain.then(() => this.flush());
+      return;
+    }
+    if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => { this.flushTimer = null; this.chain = this.chain.then(() => this.flush()); }, ms);
   }
 

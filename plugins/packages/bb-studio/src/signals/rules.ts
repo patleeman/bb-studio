@@ -11,6 +11,7 @@ export const RULES_TIMEOUT_MS = 10_000;
 export const RULES_MAX_STDOUT = 1024 * 1024;
 export const ASK_TIMEOUT_MS = 20_000;
 export const ASK_MIN_CONFIDENCE = 0.6;
+export const ASK_CONCURRENCY = 4;
 
 const action = z.object({
   id: z.string().min(1).max(60),
@@ -118,7 +119,10 @@ export async function rule(source: string, config: SourceConfig, events: SignalE
     if (raw.result === "ask") { asks.push({ event, raw }); continue; }
     rulings.set(event.id, settle({ ...raw, result: raw.result }, config));
   }
-  await Promise.all(asks.map(async ({ event, raw }) => { rulings.set(event.id, await askJev(source, config, event, raw, deps)); }));
+  // At most ASK_CONCURRENCY questions to Jev at a time.
+  let next = 0;
+  const worker = async () => { while (next < asks.length) { const { event, raw } = asks[next++]!; rulings.set(event.id, await askJev(source, config, event, raw, deps)); } };
+  await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
   return rulings;
 }
 

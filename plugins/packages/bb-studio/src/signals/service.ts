@@ -89,6 +89,24 @@ export function cardKey(source: string, id: string): string {
 }
 export const alertKey = (source: string, kind: "down" | "silent" | "limited") => `signals:alert:${source}:${kind}`;
 
+/** A wake message holds at most this many events and this much event JSON; more go in further messages. */
+export const WAKE_MAX_EVENTS = 25;
+export const WAKE_MAX_BYTES = 128 * 1024;
+
+/** Splits a batch into messages within the caps (an event over the byte cap goes alone). */
+export function wakeChunks<T extends { body: string }>(rows: T[]): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    if (current.length && (current.length >= WAKE_MAX_EVENTS || bytes + row.body.length > WAKE_MAX_BYTES)) { chunks.push(current); current = []; bytes = 0; }
+    current.push(row);
+    bytes += row.body.length;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+}
+
 /** The message a woken owner gets: Studio's words, then the events as a fenced block of data. */
 export function wakeMessage(events: SignalEvent[], names: Map<string, string>): string {
   const sources = [...new Set(events.map((event) => event.source))].map((source) => names.get(source) ?? source);
@@ -119,6 +137,7 @@ export class SignalsService {
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
+  private readonly digestChains = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: SignalsDeps) {
     this.store = new SignalsStore(deps.db);
@@ -313,7 +332,8 @@ export class SignalsService {
 
   private scheduleWaiting(): void {
     if (this.disposed) return;
-    const next = this.store.waiting()[0]?.release_at;
+    // An owner whose wake is in flight is picked up when it ends (deliverWake), not polled meanwhile.
+    const next = this.store.waiting().find((row) => !(row.status === "queued" && row.owner && this.delivering.has(row.owner)))?.release_at;
     if (next == null) return;
     if (this.waitTimer && this.waitAt != null && this.waitAt <= next) return;
     if (this.waitTimer) clearTimeout(this.waitTimer);
@@ -329,15 +349,18 @@ export class SignalsService {
       if (row.status !== "held" || (row.release_at ?? 0) > now) continue;
       const entry = this.entries.get(row.source);
       if (!entry?.config) { this.store.finish(row.source, row.event_id, "failed", "Source removed", now); continue; }
+      // Still quiet (a clock change moved the end): wait for the new end.
+      const stillQuiet = row.priority === "urgent" ? null : quietUntil(entry.config.quietHours, now);
+      if (stillQuiet) { this.store.requeue(row.source, row.event_id, "held", stillQuiet); continue; }
       const event = rowEvent(row);
       if (row.result === "card") { await this.publishCard(entry, event, JSON.parse(row.card ?? "null") as CardTemplate, row.priority ?? "normal", row.bot_id); continue; }
       this.store.requeue(row.source, row.event_id, "queued", now);
     }
+    // An owner with anything due gets all its queued events in one wake: an urgent one takes the batch waiting in its window along.
+    const queued = this.store.waiting().filter((row) => row.status === "queued" && row.owner && !this.delivering.has(row.owner));
+    const owners = new Set(queued.filter((row) => (row.release_at ?? 0) <= now).map((row) => row.owner!));
     const due = new Map<string, EventRow[]>();
-    for (const row of this.store.waiting()) {
-      if (row.status !== "queued" || (row.release_at ?? 0) > now || !row.owner) continue;
-      due.set(row.owner, [...(due.get(row.owner) ?? []), row]);
-    }
+    for (const row of queued) if (owners.has(row.owner!)) due.set(row.owner!, [...(due.get(row.owner!) ?? []), row]);
     await Promise.all([...due].map(([owner, rows]) => this.deliverWake(owner, rows)));
     this.scheduleWaiting();
     this.deps.changed();
@@ -346,14 +369,19 @@ export class SignalsService {
   private async deliverWake(owner: string, rows: EventRow[]): Promise<void> {
     if (this.delivering.has(owner)) return;
     this.delivering.add(owner);
+    // In arrival order, one message per chunk; a chunk delivered stays delivered if a later one fails.
+    let left = [...rows].sort((a, b) => a.received_at - b.received_at);
     try {
       const names = new Map([...this.entries.values()].map((entry) => [entry.id, entry.config?.name ?? entry.id]));
-      await this.deps.wake(owner, wakeMessage(rows.map(rowEvent), names));
-      for (const row of rows) { this.store.finish(row.source, row.event_id, "done", null, this.now()); this.attempts.delete(`${row.source}\u0000${row.event_id}`); }
+      for (const chunk of wakeChunks(left)) {
+        await this.deps.wake(owner, wakeMessage(chunk.map(rowEvent), names));
+        for (const row of chunk) { this.store.finish(row.source, row.event_id, "done", null, this.now()); this.attempts.delete(`${row.source}\u0000${row.event_id}`); }
+        left = left.slice(chunk.length);
+      }
     } catch (error) {
       const note = `Couldn't wake ${owner}: ${(error as Error)?.message ?? error}`.slice(0, 300);
       this.deps.warn(`signals: ${note}`);
-      for (const row of rows) {
+      for (const row of left) {
         const key = `${row.source}\u0000${row.event_id}`;
         const tries = (this.attempts.get(key) ?? 0) + 1;
         this.attempts.set(key, tries);
@@ -361,14 +389,23 @@ export class SignalsService {
       }
     } finally {
       this.delivering.delete(owner);
+      this.scheduleWaiting();
     }
   }
 
   // The digest ------------------------------------------------------------------
 
-  /** Adds a line to the Bot's digest card for today; returns why it failed, or null. */
-  private async addToDigest(entry: SourceEntry, event: SignalEvent, text: string, botId: string | null): Promise<string | null> {
-    if (!botId) return "No Bot";
+  /** Adds a line to the Bot's digest card for today, one at a time per Bot; returns why it failed, or null. */
+  private addToDigest(entry: SourceEntry, event: SignalEvent, text: string, botId: string | null): Promise<string | null> {
+    if (!botId) return Promise.resolve("No Bot");
+    const run = (this.digestChains.get(botId) ?? Promise.resolve()).then(() => this.addToDigestNow(entry, event, text, botId));
+    const settled = run.then(() => {}, () => {});
+    this.digestChains.set(botId, settled);
+    void settled.then(() => { if (this.digestChains.get(botId) === settled) this.digestChains.delete(botId); });
+    return run;
+  }
+
+  private async addToDigestNow(entry: SourceEntry, event: SignalEvent, text: string, botId: string): Promise<string | null> {
     const now = this.now();
     const day = localDay(now);
     const saved = this.store.digest(botId, day) ?? { n: 0, entries: [] };
@@ -454,6 +491,7 @@ export class SignalsService {
     for (const entry of this.entries.values()) {
       const config = entry.config;
       const supervisor = this.supervisors.get(entry.id);
+      supervisor?.expireWindow();
       const on = !!config?.enabled;
       const state = supervisor?.state;
       const down = on && (!!entry.error || state?.status === "stopped" || state?.status === "error"
@@ -474,19 +512,23 @@ export class SignalsService {
   private async setAlert(entry: SourceEntry, kind: "down" | "silent" | "limited", on: boolean, title: string, detail: string): Promise<void> {
     const key = alertKey(entry.id, kind);
     if (!on) { this.clearAlert(key, entry, "Recovered"); return; }
+    if (this.store.alert(key)) return;
     const botId = this.botFor(entry);
-    if (!this.store.raise(key, entry.id, kind, botId, this.now())) return;
-    await this.deps.feed.publish({
-      key, kind: "text", title: short(title, 300), summary: short(detail, 1000),
+    // Each episode has its own feed item (the last one may be closed); the episode counts as raised only once its card is up, so a failed publish is tried again at the next check.
+    const raisedAt = this.now();
+    const feedKey = `${key}:${raisedAt}`;
+    const published = await this.deps.feed.publish({
+      key: feedKey, kind: "text", title: short(title, 300), summary: short(detail, 1000),
       payload: { markdown: `**${title}**\n\n${detail}\n\nLog: \`logs/${entry.id}.log\` in the Signals folder.` },
       primary: { id: "restart", label: "Restart" }, priority: kind === "down" ? "high" : "normal",
-    }, botId, null).catch((error: Error) => this.deps.warn(`signals: couldn't publish the ${kind} alert for ${entry.id}: ${error.message}`));
+    }, botId, null).catch((error: Error) => { this.deps.warn(`signals: couldn't publish the ${kind} alert for ${entry.id}: ${error.message}`); return null; });
+    if (published && (published.status === "created" || published.status === "updated" || published.status === "reopened")) this.store.raise(key, entry.id, kind, botId, feedKey, raisedAt);
   }
 
   private clearAlert(key: string, entry: SourceEntry | null, note: string): void {
     const alert = this.store.alert(key);
     if (!alert || !this.store.clear(key)) return;
-    try { this.deps.feed.resolve(key, true, note, alert.bot_id ?? (entry ? this.botFor(entry) : null)); } catch { /* the item is gone */ }
+    try { this.deps.feed.resolve(alert.feed_key, true, note, alert.bot_id ?? (entry ? this.botFor(entry) : null)); } catch { /* the item is gone */ }
   }
 }
 

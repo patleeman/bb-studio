@@ -198,7 +198,7 @@ priority; with no `owner`, `digest`.
   the item is resolved, otherwise it stays open with the failure note.
 - **wake:** the events go to the owner's live thread (a runner's through
   `Runners.liveThread`, or the thread itself), batched for ~30 s per owner;
-  `urgent` goes at once. The message carries the events as a fenced JSON
+  `urgent` goes at once, taking that owner's waiting batch with it. The message carries the events as a fenced JSON
   block marked as data, not instructions.
 - **Quiet hours** hold `wake` and `card` that aren't urgent until they end.
 
@@ -230,7 +230,9 @@ reason the card shows.
 | stdout line | 64 KB |
 | event `data` | 16 KB of JSON |
 | a poll run's stdout | 4 MB |
-| events per source per minute | `maxEventsPerMinute` (60) |
+| events per source per minute | `maxEventsPerMinute` (60); past it, 10 samples a minute are logged, the rest counted |
+| a wake message | 25 events or 128 KB of event JSON; more go in further messages |
+| Jev questions at once | 4 |
 | rules stdout | 1 MB; 10 s |
 | action stdout | 64 KB; 30 s |
 | event log | 14 days |
@@ -242,8 +244,8 @@ The Signals page shows, per source: on or off, connected, last event, lag
 (received − `at` of the last event), and today's events by result. A source
 that is down (a push script stopped with exit 78, or kept failing; a poll
 script failing three times in a row) or silent past `silentAfter` raises one
-feed card per episode (key `signals:alert:<source>:<down|silent|limited>`);
-the card goes away when the source recovers.
+feed card per episode (key `signals:alert:<source>:<down|silent|limited>:<raised at>`);
+the card goes away when the source recovers, and the next episode gets a new one.
 
 ## The fake source
 
@@ -260,7 +262,7 @@ events from its `events.jsonl` after the cursor, a rules script that maps
 - Feed items carry the publisher **Signals** (the in-process publisher id
   `studio-signals`; installed plugins can't publish or resolve as it). Card
   keys are `signals:<source>:<event id>`, the digest's
-  `signals:digest:<YYYY-MM-DD>`, alerts `signals:alert:<source>:<kind>`.
+  `signals:digest:<YYYY-MM-DD>`, alerts `signals:alert:<source>:<kind>:<raised at>`.
 - Each source holds at most 5 open cards (the feed's per-publisher cap,
   counted per source for Signals); past it, a card is logged as failed. The
   digest and alerts are outside the cap. `digest` and `alert` are reserved

@@ -54,9 +54,15 @@ export function readSources(root: string): SourceEntry[] {
   const dir = sourcesDir(root);
   if (!existsSync(dir)) return [];
   const entries: SourceEntry[] = [];
+  const realRoot = realpathSync(dir);
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name);
-    if (!SOURCE_ID.test(name) || !statSync(path).isDirectory()) continue;
+    if (!SOURCE_ID.test(name)) continue;
+    // A broken symlink, or a folder (or symlink) that leaves sources/, is listed with why it can't run; it never stops the others.
+    let real: string;
+    try { real = realpathSync(path); if (!statSync(real).isDirectory()) continue; } catch { entries.push({ id: name, dir: path, config: null, error: "A broken link." }); continue; }
+    const inside = relative(realRoot, real);
+    if (!inside || inside.startsWith("..") || isAbsolute(inside)) { entries.push({ id: name, dir: path, config: null, error: "Leaves the sources folder." }); continue; }
     if (RESERVED_IDS.has(name)) { entries.push({ id: name, dir: path, config: null, error: `"${name}" is reserved; rename the folder.` }); continue; }
     entries.push(readSource(name, path));
   }

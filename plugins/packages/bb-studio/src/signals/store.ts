@@ -136,22 +136,24 @@ export class SignalsStore {
 
   // Alerts --------------------------------------------------------------------
 
-  alert(key: string): { key: string; source: string; kind: string; bot_id: string | null; raised_at: number } | null {
+  alert(key: string): AlertRow | null {
     return (this.db.prepare("SELECT * FROM signals_alerts WHERE key = ?").get(key) as never) ?? null;
   }
 
-  alerts(source?: string): { key: string; source: string; kind: string; bot_id: string | null; raised_at: number }[] {
+  alerts(source?: string): AlertRow[] {
     return (source ? this.db.prepare("SELECT * FROM signals_alerts WHERE source = ?").all(source) : this.db.prepare("SELECT * FROM signals_alerts").all()) as never;
   }
 
-  /** True when the alert is new (it wasn't open). */
-  raise(key: string, source: string, kind: string, botId: string | null, now: number): boolean {
-    return this.db.prepare("INSERT OR IGNORE INTO signals_alerts (key, source, kind, bot_id, raised_at) VALUES (?, ?, ?, ?, ?)").run(key, source, kind, botId, now).changes > 0;
+  /** Records an alert episode once its card is published; true when it wasn't open. */
+  raise(key: string, source: string, kind: string, botId: string | null, feedKey: string, now: number): boolean {
+    return this.db.prepare("INSERT OR IGNORE INTO signals_alerts (key, source, kind, bot_id, feed_key, raised_at) VALUES (?, ?, ?, ?, ?, ?)").run(key, source, kind, botId, feedKey, now).changes > 0;
   }
 
   clear(key: string): boolean {
     return this.db.prepare("DELETE FROM signals_alerts WHERE key = ?").run(key).changes > 0;
   }
 }
+
+export interface AlertRow { key: string; source: string; kind: string; bot_id: string | null; feed_key: string; raised_at: number }
 
 export interface DigestEntry { id: string; text: string; at: number }

@@ -21,7 +21,14 @@ export function quietUntil(quiet: SourceConfig["quietHours"], now: number): numb
   const inside = start < end ? minute >= start && minute < end : minute >= start || minute < end;
   if (!inside) return null;
   const left = (end - minute + 1440) % 1440;
-  return now + left * 60_000 - second * 1000 - (now % 1000);
+  let at = now + left * 60_000 - second * 1000 - (now % 1000);
+  // A clock change (DST) inside the window moves the end by its size: correct by what the local clock reads then.
+  for (let step = 0; step < 3; step++) {
+    const off = ((end - localClock(at, quiet.timezone).minute + 1440 + 720) % 1440) - 720;
+    if (off === 0) break;
+    at += off * 60_000;
+  }
+  return at;
 }
 
 /** The local day (YYYY-MM-DD) of `now`, for the digest's key. */
