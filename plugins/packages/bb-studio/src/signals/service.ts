@@ -14,6 +14,7 @@ import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
 import { localDay, quietUntil } from "./quiet";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type RulesDeps, type Ruling } from "./rules";
 import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type Timing } from "./supervisor";
+import { idempotencyKey, readAnswer, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
 import { rowEvent, SignalsStore, type DigestEntry, type EventRow } from "./store";
 
 export const SIGNALS_PUBLISHER = { id: "signals", title: "Signals" } as const;
@@ -50,7 +51,7 @@ export interface SignalsDeps {
   changed(): void;
   warn(message: string): void;
   now?: () => number;
-  timing?: Partial<Timing> & { wakeBatchMs?: number; healthMs?: number };
+  timing?: Partial<Timing> & { wakeBatchMs?: number; healthMs?: number; actionMs?: number };
   /** The environment scripts take PATH, HOME and the rest from. */
   env?: NodeJS.ProcessEnv;
 }
@@ -126,6 +127,8 @@ export class SignalsService {
   private readonly now: () => number;
   private readonly timing: Timing;
   private readonly wakeBatchMs: number;
+  /** An action script's limit (ACTION_TIMEOUT_MS; shorter in tests). */
+  private readonly actionMs: number;
   private readonly supervisors = new Map<string, SourceSupervisor>();
   private entries = new Map<string, SourceEntry>();
   private readonly scripts = new Set<ScriptHandle>();
@@ -141,6 +144,8 @@ export class SignalsService {
    * their status meanwhile; a `resolves` that reaches one only flags it here, and the delivery finishes it.
    */
   private readonly inFlight = new Map<string, { cleared: boolean }>();
+  /** Cards with a script action running now: one at a time per card. */
+  private readonly acting = new Set<string>();
   private readonly attempts = new Map<string, number>();
   /** Per-source work goes one batch at a time, in order. */
   private readonly chains = new Map<string, Promise<void>>();
@@ -151,6 +156,7 @@ export class SignalsService {
     this.now = deps.now ?? Date.now;
     this.timing = { ...DEFAULT_TIMING, ...deps.timing };
     this.wakeBatchMs = deps.timing?.wakeBatchMs ?? WAKE_BATCH_MS;
+    this.actionMs = deps.timing?.actionMs ?? ACTION_TIMEOUT_MS;
   }
 
   // Lifecycle -----------------------------------------------------------------
@@ -535,17 +541,55 @@ export class SignalsService {
     const event = rowEvent(row);
     const log = this.supervisors.get(entry.id)?.log;
     const run = await runToEnd({
-      path, args: [input.actionId], cwd: entry.dir, env: this.env(entry), timeoutMs: ACTION_TIMEOUT_MS, maxStdout: ACTION_MAX_STDOUT,
+      path, args: [input.actionId], cwd: entry.dir, env: this.env(entry), timeoutMs: this.actionMs, maxStdout: ACTION_MAX_STDOUT,
       input: JSON.stringify({ source: entry.id, action: input.actionId, edits: input.edits, event, item: { key: input.key, kind: card.kind, title: card.title, payload: card.payload } }),
       onStderr: (text) => log?.write(text), register: (handle) => this.track(handle),
     });
-    let said: { ok?: unknown; note?: unknown } = {};
-    try { said = run.stdout.trim() ? JSON.parse(run.stdout) as typeof said : {}; } catch { /* plain output: no note */ }
-    const note = typeof said.note === "string" ? said.note.slice(0, 1000) : null;
-    if (run.code === 0 && !run.timedOut && said.ok !== false) { resolve(true, note); return; }
-    const why = note ?? (run.timedOut ? "The action timed out." : run.error ? `The action couldn't start: ${run.error}` : lastLine(run.stderrTail) || `The action failed (exit ${run.code ?? run.signal}).`);
-    log?.note(`action ${card.action} ${input.actionId} failed: ${why}`, this.now());
-    resolve(false, why);
+    const answer = readAnswer(run, lastLine);
+    if (answer.ok) { resolve(true, answer.note); return; }
+    log?.note(`action ${card.action} ${input.actionId} failed: ${answer.note}`, this.now());
+    resolve(false, answer.note);
+  }
+
+  /**
+   * A card's script action (script-actions.ts): `actions/<script>` of the
+   * source that published the card, found from the card's publisher and
+   * Signals' own key for it (signals:<source>:<event>), never from its
+   * payload. One at a time per card; 30 s. Never throws. The script gets the
+   * call on stdin, with the source's stored event for the card.
+   */
+  async runScriptAction(call: FeedScriptCall): Promise<FeedScriptResult> {
+    const refuse = (note: string): FeedScriptResult => ({ ok: false, note, outcome: null });
+    const { item } = call;
+    if (item.publisher.type !== "plugin" || item.publisher.id !== SIGNALS_PUBLISHER_ID) return refuse("Only a Signals source's cards run its scripts.");
+    if (!SCRIPT_NAME.test(call.script)) return refuse(`${String(call.script).slice(0, 64)}: not a script name.`);
+    const match = this.cardEvent(item.key);
+    if (!match || match.row.result !== "card") return refuse("Signals no longer has the source of this card.");
+    const { entry, row } = match;
+    if (entry.error) return refuse(`${entry.id}: ${entry.error}`);
+    const path = actionPath(entry.dir, call.script);
+    if (typeof path !== "string") return refuse(path.error);
+    if (this.acting.has(item.id)) return refuse("An action is already running on this card.");
+    this.acting.add(item.id);
+    const log = this.supervisors.get(entry.id)?.log;
+    try {
+      const run = await runToEnd({
+        path, args: [call.actionId], cwd: entry.dir, env: this.env(entry), timeoutMs: this.actionMs, maxStdout: ACTION_MAX_STDOUT,
+        input: JSON.stringify({
+          source: entry.id, action: call.actionId, key: idempotencyKey(call),
+          item: { key: item.key, kind: item.kind, title: item.title, payload: item.payload },
+          edits: call.edits, input: call.input, event: rowEvent(row),
+        }),
+        onStderr: (text) => log?.write(text), register: (handle) => this.track(handle),
+      });
+      const answer = readAnswer(run, lastLine);
+      if (!answer.ok) log?.note(`script action ${call.script} ${call.actionId} failed: ${answer.note}`, this.now());
+      return answer;
+    } catch (error) {
+      return refuse(`The action couldn't run: ${(error as Error)?.message ?? error}`.slice(0, 300));
+    } finally {
+      this.acting.delete(item.id);
+    }
   }
 
   private cardEvent(key: string): { entry: SourceEntry; row: EventRow } | null {

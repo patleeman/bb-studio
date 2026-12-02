@@ -337,30 +337,36 @@ export async function forwardMessage(jmap, { emailId, key, to, note, expectFrom 
 }
 
 /**
- * The action's input from stdin, in either shape: the plain one ({key, email: {emailId,
- * expectFrom?}, reply: {body, subject?, to?, cc?}, forward: {to, note?}}) or a feed card's
- * ({item: {key, payload: {from, draft, mail: {emailId}}}, edits: {"draft.body", "draft.subject"}}).
- * The plain fields win.
+ * The action's input from stdin, in any of its shapes, the first given winning:
+ * - plain: {key, email: {emailId, expectFrom?}, reply: {body, subject?, to?, cc?}, forward: {to, note?}};
+ * - Studio's script action: {key, item: {key, payload}, edits, input: {forward: {to, note?}}, event}, where
+ *   `event` is Signals' own stored mail.new event for the card (its emailId is trusted over the payload's);
+ * - a card's: item.payload.mail.emailId, payload.from, payload.draft, edits "draft.body", "draft.subject".
  */
 export function actionInput(input) {
   const item = input?.item ?? {};
   const payload = item.payload ?? {};
   const edits = input?.edits ?? {};
+  const asked = input?.input ?? {};
+  const event = input?.event ?? {};
   const draft = payload.draft ?? {};
   const str = (...values) => values.find((v) => typeof v === "string");
   // "a@x, b@y" as typed into a card, or a list of people.
   const toPeople = (v) => (typeof v === "string" ? v.split(/[,;\s]+/).filter(Boolean).map((address) => ({ address })) : v);
   return {
     key: str(input?.key, item.key),
-    emailId: str(input?.email?.emailId, payload.mail?.emailId),
-    expectFrom: str(input?.email?.expectFrom, payload.from?.address),
+    emailId: str(input?.email?.emailId, event.data?.emailId, payload.mail?.emailId),
+    expectFrom: str(input?.email?.expectFrom, event.from?.address, payload.from?.address),
     reply: {
       body: str(input?.reply?.body, edits["draft.body"], draft.body),
       subject: str(input?.reply?.subject, edits["draft.subject"], draft.subject),
       to: toPeople(input?.reply?.to ?? draft.to),
       cc: toPeople(input?.reply?.cc ?? draft.cc),
     },
-    forward: { to: toPeople(input?.forward?.to ?? edits["forward.to"]), note: str(input?.forward?.note, edits["forward.note"]) },
+    forward: {
+      to: toPeople(input?.forward?.to ?? asked.forward?.to ?? edits["forward.to"]),
+      note: str(input?.forward?.note, asked.forward?.note, edits["forward.note"]),
+    },
   };
 }
 

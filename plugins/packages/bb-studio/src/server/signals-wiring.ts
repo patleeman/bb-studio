@@ -10,10 +10,11 @@ import type { Runners } from "../runners";
 import { signalsDir } from "../signals/config";
 import { threadHolds } from "../thread-holds";
 import { SIGNALS_CHANGED_CHANNEL, signalsRpcContract } from "../signals/contract";
+import { SIGNALS_PUBLISHER_ID } from "../signals/script-actions";
 import { SIGNALS_CALLBACK, SignalsService, type SignalsDeps } from "../signals/service";
 
 /** The feed publisher id Signals uses: Studio's own, not an installed plugin's. */
-export const SIGNALS_PLUGIN_ID = "studio-signals";
+export const SIGNALS_PLUGIN_ID = SIGNALS_PUBLISHER_ID;
 const SIGNAL_MS = 250;
 
 /**

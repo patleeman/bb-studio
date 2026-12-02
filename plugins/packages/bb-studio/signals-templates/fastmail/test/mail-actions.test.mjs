@@ -266,6 +266,24 @@ describe("the plain input (no feed card)", () => {
   });
 });
 
+describe("Studio's script action shape", () => {
+  test("the emailId comes from Signals' stored event, not the payload; input.forward is the forward", async () => {
+    const { latest } = incoming();
+    const decoy = incoming().latest;
+    const call = {
+      source: "fastmail-mail", action: "forward", key: "signals:fastmail-mail:mail:x:forward",
+      item: { key: "signals:fastmail-mail:mail:x", kind: "email", title: "t", payload: { from: { name: "Sam", address: "sam@example.test" }, mail: { emailId: decoy.id } } },
+      edits: {}, input: { forward: { to: [{ name: "Kim", address: "kim@example.test" }], note: "See below" } },
+      event: { kind: "mail.new", id: `mail:${latest.id}`, from: { name: "Sam", address: "sam@example.test" }, data: { emailId: latest.id } },
+    };
+    const r = await runAction(mailDir, "mail", call, { id: "fastmail-mail" });
+    assert.equal(r.out.outcome, "forwarded", JSON.stringify(r.out));
+    assert.equal(mock.email(latest.id).keywords.$forwarded, true);
+    assert.equal(mock.email(decoy.id).keywords.$forwarded, undefined);
+    assert.match(mock.sent.at(-1).body, /^See below/);
+  });
+});
+
 describe("forward", () => {
   const fwd = (latest, forward, key = `mail:${latest.id}`) =>
     runAction(mailDir, "mail", { action: "forward", key, email: { emailId: latest.id }, forward }, { id: "fastmail-mail" });
