@@ -2,18 +2,24 @@
 import { HttpError, refuseRedirect, sameOrigin, trustedEndpoint } from "./util.mjs";
 
 export const USING_MAIL = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
+export const SUBMISSION = "urn:ietf:params:jmap:submission";
+export const USING_SUBMISSION = [...USING_MAIL, SUBMISSION];
 
 export class Jmap {
-  /** @param {{sessionUrl: string, token: string, fetch?: typeof fetch}} opts */
-  constructor({ sessionUrl, token, fetch: f = globalThis.fetch }) {
+  /**
+   * @param {{sessionUrl: string, token: string, fetch?: typeof fetch, timeoutMs?: number}} opts
+   * `timeoutMs`: each session and API request's limit (the push stream has its own idle limit).
+   */
+  constructor({ sessionUrl, token, fetch: f = globalThis.fetch, timeoutMs = 60_000 }) {
     this.sessionUrl = trustedEndpoint(sessionUrl, "the JMAP session URL").toString();
     this.auth = { Authorization: `Bearer ${token}` };
     this.fetch = f;
+    this.timeoutMs = timeoutMs;
     this.session = null;
   }
 
   async connect() {
-    const res = await this.fetch(this.sessionUrl, { headers: this.auth, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    const res = await this.fetch(this.sessionUrl, { headers: this.auth, redirect: "manual", signal: AbortSignal.timeout(Math.min(this.timeoutMs, 30_000)) });
     refuseRedirect(res, "the JMAP session");
     if (!res.ok) throw new HttpError(res.status, "JMAP session");
     const session = await res.json();
@@ -41,7 +47,7 @@ export class Jmap {
       redirect: "manual",
       headers: { ...this.auth, "Content-Type": "application/json" },
       body: JSON.stringify({ using, methodCalls }),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     refuseRedirect(res, "the JMAP API");
     if (!res.ok) throw new HttpError(res.status, "JMAP API");
@@ -63,12 +69,15 @@ export class Jmap {
     return Number.isInteger(n) && n > 0 ? n : 500;
   }
 
-  /** A <type>/get for any number of ids, in batches of at most `batch` and the server's maxObjectsInGet. */
-  async getAll(type, ids, properties, batch = 500) {
+  /**
+   * A <type>/get for any number of ids, in batches of at most `batch` and the server's
+   * maxObjectsInGet. `extra`: more arguments (Email/get's fetchTextBodyValues).
+   */
+  async getAll(type, ids, properties, batch = 500, extra = {}) {
     const size = Math.max(1, Math.min(batch, this.maxObjectsInGet));
     const list = [];
     for (let i = 0; i < ids.length; i += size) {
-      const res = await this.one(`${type}/get`, { ids: ids.slice(i, i + size), ...(properties ? { properties } : {}) });
+      const res = await this.one(`${type}/get`, { ids: ids.slice(i, i + size), ...(properties ? { properties } : {}), ...extra });
       list.push(...res.list);
     }
     return list;

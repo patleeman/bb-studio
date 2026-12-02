@@ -85,8 +85,11 @@ function DateBlock({ at }: { at: number }) {
 
 function Email({ payload, edits, setEdit, busy }: RendererProps<"email">) {
   const earlier = (payload.threadSize ?? 1) - 1;
+  const sender = payload.from.address?.toLowerCase();
+  const elsewhere = (payload.replyTo ?? []).filter((person) => person.address && person.address.toLowerCase() !== sender);
   return <>
     <Person name={payload.from.name} detail={payload.from.address} at={payload.received} />
+    {elsewhere.length ? <div className="mt-1 text-xs font-medium text-warning" data-testid="feed-reply-to">Reply goes to {elsewhere.map((person) => person.address).join(", ")}</div> : null}
     <div className="mt-3 text-base font-semibold">{payload.subject}</div>
     {earlier > 0 ? <div className={`mt-1 text-xs ${MUTED}`}>{earlier} earlier {earlier === 1 ? "message" : "messages"}</div> : null}
     <p className="mt-1.5 line-clamp-6 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/80">{payload.body}</p>
@@ -138,7 +141,7 @@ function Waiting({ payload, edits, setEdit, busy }: RendererProps<"waiting">) {
 }
 
 function Digest({ item, payload, act, busy }: RendererProps<"digest">) {
-  const canUndo = [item.primary, ...item.secondary].some((action) => action.id === "undo");
+  const canUndo = item.actions.some((action) => action.id === "undo");
   return <>
     {payload.period ? <div className={`text-xs ${MUTED}`}>{payload.period}</div> : null}
     <ul className="mt-1 flex flex-col divide-y divide-border">

@@ -49,6 +49,7 @@ function stage(config: Record<string, unknown> = {}, clock?: { now: number }) {
       return done.promise;
     },
     resolve: (key, _ok, note) => { resolved.push({ key, note }); },
+    item: () => null,
   };
   const signals = new SignalsService({
     db: migratedSqlDb(), root, feed,

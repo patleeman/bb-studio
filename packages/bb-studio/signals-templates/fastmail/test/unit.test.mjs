@@ -344,3 +344,59 @@ test("soonEvents: only timed, not declined, starting within the lead", () => {
   assert.equal(out[0].link, "https://meet.google.com/xyz");
   assert.match(out[0].summary, /^Standup starts in 9 minutes/);
 });
+
+test("forward suggestions: recent forwards first, then recent correspondents; never the sender or the user; at most 20", async () => {
+  const { recentRecipients } = await import("../lib/mail.mjs");
+  const { forwardSuggestions } = await import("../lib/rules.mjs");
+  const sent = [
+    { receivedAt: "2026-11-01T00:00:00Z", subject: "Lunch", to: [{ name: "Old", email: "old@example.test" }] },
+    { receivedAt: "2026-11-03T00:00:00Z", subject: "Fwd: Report", to: [{ name: "Kim", email: "KIM@example.test" }], cc: [{ email: "me@example.test" }] },
+    { receivedAt: "2026-11-02T00:00:00Z", subject: "Re: Plans", to: [{ name: "Sam", email: "sam@example.test" }, { name: "Lee", email: "lee@example.test" }] },
+  ];
+  const recent = recentRecipients(sent, new Set(["me@example.test"]), [{ address: "older@example.test", name: "", at: 1, forward: false }, { address: "kim@example.test", name: "Kim", at: 0, forward: false }]);
+  assert.deepEqual(recent.map((r) => [r.address, r.forward]), [["kim@example.test", true], ["sam@example.test", false], ["lee@example.test", false], ["old@example.test", false], ["older@example.test", false]]);
+  assert.deepEqual(forwardSuggestions(recent, "SAM@example.test".toLowerCase()), [
+    { name: "Kim", address: "kim@example.test" }, { name: "Lee", address: "lee@example.test" }, { name: "Old", address: "old@example.test" }, { address: "older@example.test" },
+  ]);
+  const many = Array.from({ length: 30 }, (_, i) => ({ address: `p${i}@example.test`, forward: i % 2 === 0 }));
+  const picked = forwardSuggestions(many, null);
+  assert.equal(picked.length, 20);
+  assert.ok(picked.slice(0, 15).every((p) => Number(p.address.slice(1, -13)) % 2 === 0));
+});
+
+test("an event carries the message's text, newlines kept, HTML as text, clipped", async () => {
+  const { plainText, TEXT_MAX } = await import("../lib/mail.mjs");
+  assert.equal(plainText({ textBody: [{ partId: "1", type: "text/plain" }], bodyValues: { 1: { value: "Hi,\r\n\r\n\r\nSee you  \nSam" } } }), "Hi,\n\nSee you\nSam");
+  assert.equal(plainText({ textBody: [{ partId: "1", type: "text/html" }], bodyValues: { 1: { value: "<style>x{}</style><p>One</p><p>Two &amp; three</p>" } } }), "One\nTwo & three");
+  const ev = toMailEvent({ ...baseEmail, textBody: [{ partId: "1", type: "text/plain" }], bodyValues: { 1: { value: "x".repeat(TEXT_MAX + 50) } } }, mailCtx);
+  assert.equal(ev.data.text.length, TEXT_MAX);
+  assert.ok(ev.data.text.endsWith("…"));
+});
+
+test("email card: Reply-To elsewhere is said on the card and Send asks first", async () => {
+  const { emailCard, replyTarget } = await import("../lib/rules.mjs");
+  const event = (replyTo) => ({ id: "mail:E1", at: 1, summary: "Sam: Venue", from: { name: "Sam", address: "Sam@Example.test" }, data: { emailId: "E1", subject: "Venue", text: "Hi", replyTo } });
+  // No Reply-To, or one naming the sender: the reply goes to the sender, nothing to warn about.
+  for (const replyTo of [[], ["sam@example.test"], undefined]) {
+    const card = emailCard(event(replyTo));
+    assert.equal(card.reason, undefined);
+    assert.deepEqual(card.actions[0], { id: "send", type: "script", script: "mail" });
+    assert.equal(card.payload.replyTo.length, 1);
+  }
+  assert.deepEqual(replyTarget(event([])), { to: ["Sam@Example.test"], elsewhere: false });
+  const card = emailCard(event(["list@example.test", "sam@example.test"]));
+  assert.deepEqual(card.payload.replyTo, [{ name: "list@example.test", address: "list@example.test" }, { name: "sam@example.test", address: "sam@example.test" }]);
+  assert.equal(card.reason, "Reply goes to list@example.test, sam@example.test, not the sender");
+  assert.deepEqual(card.actions[0], { id: "send", type: "script", script: "mail", confirm: "Send your reply to list@example.test, sam@example.test? That's the message's Reply-To, not the sender (Sam@Example.test)." });
+  // Many addresses stay within the feed's limits (reason 300, confirm 300, one line).
+  const many = emailCard(event(Array.from({ length: 20 }, (_, i) => `person${i}@lists.example.test`)));
+  assert.ok(many.reason.length <= 300 && many.actions[0].confirm.length <= 300);
+  assert.ok(!/[\r\n]/.test(many.actions[0].confirm));
+});
+
+test("mail event: Reply-To addresses go in data.replyTo", () => {
+  const ctx = { roles: new Map([["mb-inbox", "inbox"]]), me: new Set(), repliesToMe: new Set(), link: null };
+  const email = { id: "E9", threadId: "T9", mailboxIds: { "mb-inbox": true }, keywords: {}, from: [{ name: "Sam", email: "sam@example.test" }], replyTo: [{ name: "List", email: "list@example.test" }], subject: "Hi", preview: "", receivedAt: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(toMailEvent(email, ctx).data.replyTo, ["list@example.test"]);
+  assert.deepEqual(toMailEvent({ ...email, replyTo: null }, ctx).data.replyTo, []);
+});

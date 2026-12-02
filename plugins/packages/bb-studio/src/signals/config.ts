@@ -87,23 +87,25 @@ export function readSource(id: string, dir: string): SourceEntry {
  * relative path that stays inside the folder (after symlinks), an
  * executable regular file.
  */
-export function scriptPath(dir: string, path: string): string | { error: string } {
+export function scriptPath(dir: string, path: string, within: { dir: string; name: string } = { dir, name: "the source folder" }): string | { error: string } {
   if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) return { error: `${path}: use a path inside the source folder.` };
   let real: string;
   let root: string;
-  try { root = realpathSync(dir); real = realpathSync(join(dir, path)); } catch { return { error: `${path}: not found.` }; }
+  try { root = realpathSync(within.dir); real = realpathSync(join(dir, path)); } catch { return { error: `${path}: not found.` }; }
   const inside = relative(root, real);
-  if (!inside || inside.startsWith("..") || isAbsolute(inside) || inside.split(sep)[0] === "..") return { error: `${path}: leaves the source folder.` };
+  if (!inside || inside.startsWith("..") || isAbsolute(inside) || inside.split(sep)[0] === "..") return { error: `${path}: leaves ${within.name}.` };
   const stat = statSync(real);
   if (!stat.isFile()) return { error: `${path}: not a file.` };
   if ((stat.mode & 0o111) === 0) return { error: `${path}: not executable (chmod +x).` };
   return real;
 }
 
-/** An action script's path: `actions/<name>`, a plain name. */
+/** An action script's path: `actions/<name>`, a plain name; a link may point only within actions/. */
 export function actionPath(dir: string, name: string): string | { error: string } {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(name)) return { error: `${name}: not an action name.` };
-  return scriptPath(dir, join("actions", name));
+  // Inside the source's folder (actions/ itself may not be a link out of it), and inside actions/.
+  const inSource = scriptPath(dir, join("actions", name));
+  return typeof inSource === "string" ? scriptPath(dir, join("actions", name), { dir: join(dir, "actions"), name: "the actions folder" }) : inSource;
 }
 
 /** Turns a source on or off by rewriting `enabled` in its source.json, keeping every other field. */

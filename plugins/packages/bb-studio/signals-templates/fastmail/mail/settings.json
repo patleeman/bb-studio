@@ -1,6 +1,7 @@
 {
   "userName": "",
   "commsOwner": "",
+  "mailCards": false,
   "credentialsFile": "~/.config/staff/fastmail-api.env",
   "tokenKey": "FASTMAIL_API_TOKEN",
   "sessionUrl": "https://api.fastmail.com/jmap/session",
@@ -8,5 +9,8 @@
   "myAddresses": [],
   "knownAddresses": [],
   "knownDomains": [],
-  "dropSenders": []
+  "dropSenders": [],
+  "actionsCredentialsFile": "~/.config/staff/fastmail-actions.env",
+  "actionsCredentialsCommand": null,
+  "actionsTokenKey": "FASTMAIL_ACTIONS_TOKEN"
 }

@@ -378,9 +378,70 @@ describe("the items", () => {
     t.setAsks([flag(), area]);
     await t.check();
     for (const item of t.open()) await t.feed.act(item.id, "handled");
+    await t.settle();
     expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
     expect(t.told).toMatchObject([{ threadId: "thr_lead" }]);
     expect(t.told[0]!.text).toMatch(/^\[bb feed\] .*Sign the lease/);
+    expect(t.open()).toEqual([]);
+  });
+
+  it("each item has one finish: Handled, which an older client's Done runs too", async () => {
+    const t = setup();
+    t.setAsks([flag(), area]);
+    await t.check();
+    const [first, second] = t.open();
+    // Answer opens the thread; Handled is the finish (E, the swipe, an older client's Done).
+    expect(first!.actions.map((action) => [action.id, action.type])).toEqual([["answer", "link"], ["handled", "close"], ["snooze", "snooze"], ["wont_do", "close"]]);
+    expect(first).toMatchObject({ finish: "handled", swipe: ["handled"], primary: { id: "handled", label: "Handled" }, doneLabel: "Handled" });
+    for (const item of [first!, second!]) t.feed.done(item.id);
+    await t.settle();
+    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
+    expect(t.told).toHaveLength(1);
+    expect(t.told[0]!.text).toMatch(/^\[bb feed\] The user marked this open item of Home handled: "Sign the lease"/);
+    // Done stays Done (no resolve on a closed item), and the cleared ask doesn't come back.
+    expect([t.feed.store.get(first!.id)!.state, t.feed.store.get(second!.id)!.state]).toEqual(["done", "done"]);
+    t.setAsks([]);
+    await t.check();
+    expect(t.open()).toEqual([]);
+  });
+
+  it("an item saved before actions reads its agent Handled as the Handled close, so a tap closes it at once", async () => {
+    const t = setup();
+    t.setAsks([flag()]);
+    await t.check();
+    const [item] = t.open();
+    // As the older Needs you saved it: Handled for the publisher to do, then Done.
+    t.db.prepare("UPDATE feed_items SET action_list = NULL, primary_action = ?, secondary = '[]', done_label = NULL WHERE id = ?").run(JSON.stringify({ id: "handled", label: "Handled" }), item!.id);
+    const old = t.feed.store.get(item!.id)!;
+    expect(old.actions.map((action) => [action.id, action.type, action.outcome])).toEqual([["handled", "close", "handled"], ["snooze", "snooze", undefined], ["wont_do", "close", "wont_do"]]);
+    expect(old).toMatchObject({ finish: "handled", swipe: ["handled"] });
+    await t.feed.act(item!.id, "handled");
+    await t.settle();
+    expect(t.feed.store.get(item!.id)).toMatchObject({ state: "done", closedAs: "handled", working: null });
+    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
+  });
+
+  it("Won't do clears the mark, tells the agent that raised it and the area's thread, with the reason as data, and the key stays closed", async () => {
+    const t = setup();
+    t.setAsks([flag(), flag({ source: "user", at: 2_000 }), area]);
+    await t.check();
+    // In a fixed order: items published in the same millisecond list in any order.
+    const items = t.open().sort((a, b) => a.key.localeCompare(b.key));
+    expect(items.map((item) => item.key.split(":")[0])).toEqual(["area", "flag", "flag"]);
+    for (const item of items) t.feed.wontDo(item.id, "Booked it myself");
+    await t.settle();
+    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }, { threadId: "thr_conv", source: "user", at: 2_000 }]);
+    // The user's own mark is only cleared; the area and the agent's mark hear it.
+    expect(t.told.map((each) => each.threadId)).toEqual(["thr_lead", "thr_conv"]);
+    expect(t.told[0]!.text).toMatch(/won't do this open item of Home: "Sign the lease"/);
+    expect(t.told[1]!.text).toMatch(/won't do .*"Pick a hotel: A or B\?".*don't raise it again/);
+    for (const each of t.told) {
+      expect(each.text.split("\n")[0]).not.toContain("Booked it myself");
+      expect(each.text).toContain('```json feed-reason\n{\n  "reason": "Booked it myself"\n}\n```');
+    }
+    expect(items.map((item) => t.feed.store.get(item.id)!.state)).toEqual(["wont_do", "wont_do", "wont_do"]);
+    // Still raised (a stale read): publishing the same keys leaves them closed.
+    await t.check();
     expect(t.open()).toEqual([]);
   });
 

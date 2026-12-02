@@ -75,6 +75,11 @@ export class SignalsStore {
         decision.card === undefined ? null : JSON.stringify(decision.card), decision.note ?? null, decision.status, now, source, id);
   }
 
+  /** Replaces a published card's template (a draft added to it). */
+  setCard(source: string, id: string, card: unknown): void {
+    this.db.prepare("UPDATE signals_events SET card = ? WHERE source = ? AND event_id = ? AND result = 'card'").run(JSON.stringify(card), source, id);
+  }
+
   /** Ends an event. With `from`, only while it is in one of those statuses; answers whether it changed. */
   finish(source: string, id: string, status: "done" | "failed", note: string | null, now: number, from?: Status[]): boolean {
     const guard = from ? ` AND status IN (${from.map(() => "?").join(", ")})` : "";

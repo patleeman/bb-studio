@@ -3,6 +3,7 @@
 // through Runners.liveThread or a thread, Jev for "ask", and the page's RPCs.
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
+import { z } from "zod";
 import type { FeedService } from "../feed/service";
 import type { FeedCallbackInput } from "../feed/contract";
 import { rpcErrorStatus } from "../kit/server/index";
@@ -10,10 +11,11 @@ import type { Runners } from "../runners";
 import { signalsDir } from "../signals/config";
 import { threadHolds } from "../thread-holds";
 import { SIGNALS_CHANGED_CHANNEL, signalsRpcContract } from "../signals/contract";
+import { SIGNALS_PUBLISHER_ID } from "../signals/script-actions";
 import { SIGNALS_CALLBACK, SignalsService, type SignalsDeps } from "../signals/service";
 
 /** The feed publisher id Signals uses: Studio's own, not an installed plugin's. */
-export const SIGNALS_PLUGIN_ID = "studio-signals";
+export const SIGNALS_PLUGIN_ID = SIGNALS_PUBLISHER_ID;
 const SIGNAL_MS = 250;
 
 /**
@@ -45,7 +47,7 @@ export function setupSignals(deps: {
   db: Database.Database;
   feed: FeedService;
   registerLocalPublisher(pluginId: string, publisher: { title: string; callback(method: string, input: FeedCallbackInput): Promise<void> }): () => void;
-  runners: Pick<Runners, "byId" | "liveThread">;
+  runners: Pick<Runners, "byId" | "liveThread" | "forThread">;
   systemOne?: NonNullable<SignalsDeps["ask"]>;
   defaultBot(): string | null;
   isDisposed(): boolean;
@@ -69,7 +71,8 @@ export function setupSignals(deps: {
         const result = await deps.feed.publishFromStudio(SIGNALS_PLUGIN_ID, spec, SIGNALS_CALLBACK, botId ?? undefined, capGroup);
         return result.status === "capped" ? { status: result.status } : { status: result.status, item: result.item };
       },
-      resolve: (key, ok, note, botId) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined); },
+      item: (key, botId) => { const owner = botId ?? deps.defaultBot(); return owner ? deps.feed.store.byKey(owner, { type: "plugin", id: SIGNALS_PLUGIN_ID }, key) : null; },
+      resolve: (key, ok, note, botId, keepOpen) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined, keepOpen ?? false); },
     },
     wake: ownerWaker({
       runners: deps.runners, threadGone,
@@ -93,6 +96,24 @@ export function setupSignals(deps: {
     },
   });
 
+  // A script action on a Signals card runs the publishing source's actions/<script> (src/signals/script-actions.ts).
+  deps.feed.setScriptRunner(SIGNALS_PLUGIN_ID, (call) => service.runScriptAction(call));
+
+  // Draft reply on a Signals card wakes the source's owner (SignalsService.askForDraft); it hands the draft back here.
+  bb.agents.registerTool({
+    name: "signals_card_draft",
+    description: "Put your reply draft on a Signals feed card after it asked you for one (Draft reply): the card shows the draft for the user to edit and send. Only the owner of the card's source may. Never sends anything.",
+    parameters: z.object({
+      key: z.string().min(1).max(200).describe("The card's key from the request (signals:…)"),
+      body: z.string().trim().min(1).max(20_000).describe("The reply, as plain text"),
+      subject: z.string().trim().min(1).max(500).optional().describe("Only to change the subject"),
+    }),
+    execute: async ({ key, body, subject }, ctx) => {
+      const isOwner = async (owner: string) => owner.startsWith("run_") ? deps.runners.forThread(ctx.threadId)?.id === owner : owner === ctx.threadId;
+      try { return (await service.attachDraft(key, { body, ...(subject ? { subject } : {}) }, isOwner)).message; } catch (error) { return `The draft wasn't added: ${(error as Error)?.message ?? error}`; }
+    },
+  });
+
   // The page's verbs are for the user's own clients, not other plugins.
   const userClient = (context: { experimental_caller?: { kind: string } } | undefined) => {
     if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may read or change Signals." });
@@ -108,6 +129,7 @@ export function setupSignals(deps: {
   bb.onDispose(async () => {
     if (timer) clearTimeout(timer);
     unregister();
+    deps.feed.setScriptRunner(SIGNALS_PLUGIN_ID, null);
     await service.dispose();
   });
   return { signals: service };

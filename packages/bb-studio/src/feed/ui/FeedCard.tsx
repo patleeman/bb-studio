@@ -1,13 +1,14 @@
 // One feed item in Studio's frame: the source line (publisher · reason), the
-// kind's body, then the actions row: the primary action, up to 2
-// secondaries, Snooze, Done (or the kind's name for it) and 👍/👎. A 👎 asks
-// what was off in one step, then the card folds to a line with Undo.
+// kind's body, then the action bar (src/feed/ui/actions.tsx: the first
+// actions, then More with Snooze and Won't do), the item's link and 👍/👎.
+// An action that asks (Won't do's reason, Forward's recipients, a confirm)
+// opens its step below the bar. A 👎 asks what was off in one step, then
+// the card folds to a line with Undo.
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../kit/ui/icon";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
-import type { FeedAction, FeedItem } from "../contract";
+import type { FeedActionInput, FeedItem, FeedItemAction } from "../contract";
+import { actionForKey, FEED_BTN as BTN, FEED_PRIMARY as PRIMARY, FeedActionBar, FeedAskPanel, useFeedActions } from "./actions";
 import { FeedBody, type Edits } from "./renderers";
-import { snoozeChoices } from "./snooze";
 import { defaultEdits, primaryBlocked } from "../validate";
 
 export const KIND_ICONS: Record<FeedItem["kind"], string> = {
@@ -23,8 +24,6 @@ const DOWN_REASONS = [
 ] as const;
 export type DownReason = (typeof DOWN_REASONS)[number]["id"] | "other";
 
-const BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
-const PRIMARY = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60";
 const ICON_BTN = "inline-flex size-[30px] items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-pressed:bg-state-active aria-pressed:text-foreground";
 const EDIT_SAVE_MS = 800;
 
@@ -33,19 +32,25 @@ export interface FeedCardProps {
   /** The focused card answers the keyboard; `snoozeOpen` is its S key. */
   snoozeOpen?: boolean;
   onSnoozeOpenChange?(open: boolean): void;
-  onAct(actionId: string, edits: Edits): void;
+  /** Runs an action on the server, with the card's edits and what the action asked for. */
+  onAct(action: FeedItemAction, edits: Edits, input: FeedActionInput | null): void;
   onEdit(edits: Edits): void;
   onSnooze(until: number): void;
   onPickTime(): void;
-  onDone(): void;
   onFeedback(value: "up" | "down" | null, reason?: DownReason, note?: string): void;
   onOpen(href: string, title: string): void;
-  /** The page's ⌘↵: the primary action as its button runs it (confirm, the edits, no trailing save). */
-  controlRef?: { current: { primary(): void } | null };
+  /** The page's keys: ⌘↵ runs the primary as its button does; a letter runs its action (E the finish, W Won't do) with its steps. */
+  controlRef?: { current: FeedCardControl | null };
   now?: number;
 }
 
-export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onDone, onFeedback, onOpen, controlRef, now = Date.now() }: FeedCardProps) {
+export interface FeedCardControl {
+  primary(): void;
+  /** Runs the action a letter names on this card; false when none does. */
+  key(letter: string): boolean;
+}
+
+export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onFeedback, onOpen, controlRef, now = Date.now() }: FeedCardProps) {
   const [edits, setEdits] = useState<Edits>(item.edits);
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState<DownReason | null>(null);
@@ -71,27 +76,35 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flush, EDIT_SAVE_MS);
   };
-  const act = (actionId: string, extra: Edits = {}) => {
+  const primary = item.actions[0];
+  const send = (action: FeedItemAction, input: FeedActionInput | null, extra: Edits = {}) => {
     pending.current = {};
     if (timer.current) clearTimeout(timer.current);
     // The primary sends what the card shows chosen (a decision's recommended option), not only what was clicked.
-    onAct(actionId, { ...(actionId === item.primary.id ? defaultEdits(item) : {}), ...edits, ...extra });
+    onAct(action, { ...(action.id === primary?.id ? defaultEdits(item) : {}), ...edits, ...extra }, input);
   };
-  const runAction = (action: FeedAction) => {
-    if (action.href) {
-      onOpen(action.href, action.label);
-      // A link primary (an event's call link): opening it is the action, so the item is done.
-      if (action.id === item.primary.id) onDone();
-      return;
-    }
-    if (action.confirm && !window.confirm(action.confirm)) return;
-    act(action.id);
+  const steps = useFeedActions(item, { onAct: (action, input) => send(action, input), onOpen, onSnoozeMenu: () => onSnoozeOpenChange?.(true) });
+  // A renderer's own button (a digest's Undo on one entry) runs its action with the extra edits it carries.
+  const actFromBody = (actionId: string, extra: Edits) => {
+    const action = item.actions.find((each) => each.id === actionId);
+    if (action) send(action, null, extra);
   };
 
   const busy = !!item.working;
   const failed = item.outcome && !item.outcome.ok && item.outcome.at !== movedPast ? item.outcome.note ?? "It didn't work." : null;
   const blocked = primaryBlocked(item, { ...defaultEdits(item), ...edits });
-  if (controlRef) controlRef.current = { primary: () => { if (!busy && !blocked) runAction(item.primary); } };
+  const runnable = (action: FeedItemAction) => (action.type !== "agent" && action.type !== "script") || (!busy && (action !== primary || !blocked));
+  if (controlRef) {
+    controlRef.current = {
+      primary: () => { if (primary && runnable(primary)) steps.run(primary); },
+      key: (letter) => {
+        const action = actionForKey(item, letter);
+        if (!action) return false;
+        if (runnable(action)) steps.run(action);
+        return true;
+      },
+    };
+  }
 
   if (item.feedback === "down" && !asking) {
     return (
@@ -113,32 +126,18 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
         <h2 className="text-[15.5px] font-semibold leading-snug" data-testid="feed-title">{item.title}</h2>
       </div>
       <div className="px-[18px] pt-3 pb-0.5" onBlur={flush}>
-        <FeedBody item={item} edits={edits} setEdit={setEdit} act={(id, extra) => act(id, extra)} open={onOpen} busy={busy} />
+        <FeedBody item={item} edits={edits} setEdit={setEdit} act={actFromBody} open={onOpen} busy={busy} />
       </div>
       {failed ? <p role="alert" className="mx-[18px] mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive" data-testid="feed-failed">{failed}</p> : null}
       <footer className="flex flex-wrap items-center gap-0.5 px-3.5 py-3.5 pl-[18px]">
-        <button type="button" data-testid="feed-primary" className={`${PRIMARY} mr-1.5`} disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => runAction(item.primary)}>
-          {busy ? "Working…" : failed ? `Try again: ${item.primary.label}` : item.primary.label}
-        </button>
-        {item.secondary.map((action) => (
-          <button key={action.id} type="button" className={BTN} disabled={busy && !action.href} onClick={() => runAction(action)}>{action.label}</button>
-        ))}
+        <FeedActionBar item={item} run={steps.run} busy={busy} failed={!!failed} blocked={blocked} now={now}
+          snoozeOpen={snoozeOpen} onSnoozeOpenChange={onSnoozeOpenChange} onSnooze={onSnooze} onPickTime={onPickTime} />
         {item.link ? <button type="button" className={BTN} data-testid="feed-link" onClick={() => onOpen(item.link!.href, item.link!.label)}>{item.link.label}</button> : null}
-        <DropdownMenu open={snoozeOpen} onOpenChange={onSnoozeOpenChange}>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className={BTN} data-testid="feed-snooze">Snooze<Icon name="ChevronDown" className="size-3" /></button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {snoozeChoices(now).map((choice) => <DropdownMenuItem key={choice.id} data-testid={`feed-snooze-${choice.id}`} onSelect={() => onSnooze(choice.until)}>{choice.label}</DropdownMenuItem>)}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem data-testid="feed-snooze-pick" onSelect={onPickTime}>Pick a time…</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <button type="button" className={BTN} data-testid="feed-done" onClick={onDone}>{item.doneLabel ?? "Done"}</button>
         <span className="flex-1" />
         <button type="button" className={ICON_BTN} aria-label="Useful" aria-pressed={item.feedback === "up"} onClick={() => onFeedback(item.feedback === "up" ? null : "up")}><Icon name="studio/thumb" className="size-3.5" /></button>
         <button type="button" className={ICON_BTN} aria-label="Not useful" aria-pressed={asking || item.feedback === "down"} data-testid="feed-down" onClick={() => setAsking((open) => !open)}><Icon name="studio/thumb" className="size-3.5 rotate-180" /></button>
       </footer>
+      {steps.ask ? <FeedAskPanel item={item} ask={steps.ask} onReason={steps.reason} onRecipients={steps.recipients} onConfirm={steps.confirm} onCancel={steps.cancel} /> : null}
       {asking ? (
         <form className="mx-3.5 mb-3.5 rounded-md border border-border bg-muted/40 px-3.5 py-3" data-testid="feed-down-form"
           onSubmit={(event) => { event.preventDefault(); setAsking(false); onFeedback("down", reason ?? (note.trim() ? "other" : undefined), note.trim() || undefined); }}>

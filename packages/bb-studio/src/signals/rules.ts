@@ -26,12 +26,18 @@ export const cardSchema = z.object({
   summary: z.string().min(1).max(1000),
   reason: z.string().max(300).optional(),
   payload: z.record(z.string(), z.unknown()),
-  primary: action,
+  /** The feed's actions list (a default's id or an action, which the feed checks): with it, no primary. */
+  actions: z.array(z.union([z.string().min(1).max(60), z.record(z.string(), z.unknown())])).min(1).max(8).optional(),
+  /** The action E and the swipe run; null for none. */
+  finish: z.string().min(1).max(60).nullable().optional(),
+  primary: action.optional(),
   secondary: z.array(action).max(2).optional(),
   doneLabel: z.string().min(1).max(30).optional(),
   link: z.object({ label: z.string().min(1).max(60), href: z.string().max(2000) }).optional(),
   expiresAt: z.number().int().min(0).optional(),
   action: z.string().min(1).max(80).optional(),
+}).refine((card) => (card.actions ? !card.primary && !card.secondary && !card.doneLabel && !card.action : !!card.primary), {
+  message: "Give either actions (scripts in actions/ go in it) or primary, with action for its script.",
 });
 export type CardTemplate = z.infer<typeof cardSchema>;
 

@@ -37,7 +37,7 @@ struct FeedDraftEditor: View {
     private var header: some View {
         HStack(spacing: 6) {
             Text(label).font(.footnote.weight(.semibold))
-            Text(edited ? "Edited · goes out with \(context.item.primary?.label ?? "Send")" : editing.wrappedValue ? "" : "Tap to edit")
+            Text(edited ? "Edited · goes out with \(context.item.cardActions.first?.label ?? "Send")" : editing.wrappedValue ? "" : "Tap to edit")
                 .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 4)
             if edited {
@@ -62,6 +62,10 @@ struct FeedEmailBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             FeedPersonLine(name: payload.from?.name ?? "", detail: payload.from?.address, at: FeedTime.date(payload.received))
+            if !payload.replyElsewhere.isEmpty {
+                Text("Reply goes to \(payload.replyElsewhere.joined(separator: ", "))")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.orange).accessibilityIdentifier("feedReplyTo")
+            }
             Text(payload.subject ?? "").font(.headline)
             if context.full {
                 if let size = payload.threadSize, size > 1 {

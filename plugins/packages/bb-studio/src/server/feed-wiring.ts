@@ -14,6 +14,7 @@ import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
 import { registerFeedTools } from "../feed/tools";
 import { FeedValidationError } from "../feed/validate";
+import { HANDLED_ACTION, NEEDS_YOU_PUBLISHER } from "../needs-you/publisher";
 
 const SIGNAL_MS = 150;
 
@@ -33,7 +34,8 @@ export function setupFeed(deps: {
   claimThread?: (threadId: string, botId: string) => Promise<unknown>;
 }) {
   const { bb } = deps;
-  const store = new FeedStore(deps.db);
+  // Needs you items from before actions: their agent Handled is now the close it is on new items.
+  const store = new FeedStore(deps.db, undefined, { legacyCloses: { [`plugin:${NEEDS_YOU_PUBLISHER}`]: { action: HANDLED_ACTION, outcome: "handled" } } });
 
   // Coalesce bursts (a sweep, a publish and its trigger) into one signal per Bot.
   const pending = new Map<string, Set<string>>();
@@ -226,7 +228,7 @@ export function setupFeed(deps: {
     "feed.overview": ({ botId }, context) => { userClient(context); return service.overview(botId); },
     "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
     "feed.item.get": ({ id }, context) => { userClient(context); return { item: store.get(id) }; },
-    "feed.act": async ({ id, actionId, edits }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}) }; } catch (error) { return refuse(error); } },
+    "feed.act": async ({ id, actionId, edits, input }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}, input ?? null) }; } catch (error) { return refuse(error); } },
     "feed.edit": ({ id, edits }, context) => { userClient(context); return guard(() => ({ item: service.edit(id, edits) })); },
     "feed.snooze": ({ id, until }, context) => { userClient(context); return guard(() => ({ item: service.snooze(id, until) })); },
     "feed.done": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.done(id) })); },
@@ -238,10 +240,10 @@ export function setupFeed(deps: {
         const result = await service.publishFromPlugin(pluginCaller(context), item, callback, botId);
         if (result.status === "capped") throw new FeedError(`This plugin has ${result.open} open items in the feed; resolve one first.`, "capped");
         if (result.status === "closed") throw new FeedError(`The user closed ${result.item.id}; use a new key for a new occurrence.`, "closed");
-        return { item: result.item, created: result.status === "created" };
+        return { item: result.item, created: result.status === "created", ...(result.warnings.length ? { warnings: result.warnings } : {}) };
       } catch (error) { return refuse(error); }
     },
-    "feed.resolve": ({ key, botId, ok, note }, context) => guard(() => ({ item: service.resolveFromPlugin(pluginCaller(context), key, ok, note ?? null, botId) })),
+    "feed.resolve": ({ key, botId, ok, note, keepOpen }, context) => guard(() => ({ item: service.resolveFromPlugin(pluginCaller(context), key, ok, note ?? null, botId, keepOpen ?? false) })),
   });
 
   registerFeedTools(bb, () => service);

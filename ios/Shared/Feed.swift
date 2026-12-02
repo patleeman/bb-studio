@@ -87,10 +87,12 @@ extension BBClient {
         return output.item
     }
 
-    public func feedAct(_ id: String, action: String, edits: [String: JSONValue]) async throws -> Studio.FeedItem? {
-        var input: [String: JSONValue] = ["id": .string(id), "actionId": .string(action)]
-        if !edits.isEmpty { input["edits"] = .object(edits) }
-        return try await feedItemCall(Studio.Method.feed_act, .object(input))
+    /// Runs one of the item's actions, with the edits and what the action asked for (`input`).
+    public func feedAct(_ id: String, action: String, edits: [String: JSONValue], input: FeedActionInput? = nil) async throws -> Studio.FeedItem? {
+        var body: [String: JSONValue] = ["id": .string(id), "actionId": .string(action)]
+        if !edits.isEmpty { body["edits"] = .object(edits) }
+        if let input { body["input"] = input.json }
+        return try await feedItemCall(Studio.Method.feed_act, .object(body))
     }
 
     public func feedEdit(_ id: String, edits: [String: JSONValue]) async throws -> Studio.FeedItem? {

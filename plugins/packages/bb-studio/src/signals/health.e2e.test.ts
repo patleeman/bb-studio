@@ -52,6 +52,7 @@ function stage(root: string) {
         return result.status === "capped" ? { status: "capped" } : { status: result.status, item: result.item };
       },
       resolve: (key, ok, note, botId) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined); },
+      item: (key, botId) => feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key),
     },
     wake: ownerWaker({ runners: { byId: () => null, liveThread: async () => null }, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
     defaultBot: () => "bot_main", changed: () => {}, warn: () => {},

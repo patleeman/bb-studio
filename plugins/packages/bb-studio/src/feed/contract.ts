@@ -1,9 +1,11 @@
 // The Studio feed: one list per Bot of prepared things that need the user.
 // A publisher (a thread through the feed_* agent tools, or a plugin through
-// `feed.publish`) sends an item with a typed payload and a ready action; the
-// user acts, snoozes, marks it done or rates it; the action goes back to the
-// publisher, which does the work and resolves the item. The feed itself never
-// performs side effects. The studio skill's
+// `feed.publish`) sends an item with a typed payload and its actions: the
+// kind's defaults (src/feed/actions.ts), or its own list. The user acts,
+// snoozes, finishes it, says Won't do or rates it. An agent action goes back
+// to the publisher, which does the work and resolves the item; a script
+// action runs the publishing source's own script; a close action closes the
+// item with its named outcome. The feed itself never performs side effects. The studio skill's
 // "Publishing to the feed" section is the publishers' guide.
 import type { defineRpcContract as sdkDefineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -19,11 +21,17 @@ export const FEED_PROBATION_DOWNS = 3;
 /** Acted-on items in a row that bring a publisher back (one 👍 does too). */
 export const FEED_PROBATION_RECOVERY = 2;
 export const FEED_CHANGED_CHANNEL = "feed-changed";
+/** The longest reason Won't do takes (one line); longer is refused. */
+export const FEED_WONT_DO_REASON_MAX = 200;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = text(200);
 const ms = z.number().int().min(0);
 const person = z.object({ name: text(200), address: text(320).optional() });
+/** One line: no line breaks (labels, confirms and reasons are the publisher's or user's words). */
+const oneLine = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\r\n]*$/, "Use one line.");
+/** An email address, loosely: something@something.tld, no spaces or angle brackets. */
+const address = z.string().trim().max(320).regex(/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/, "Use a full email address.");
 
 /** The kinds Studio draws natively, plus `custom` (a sandboxed card). */
 export const FEED_KINDS = [
@@ -68,6 +76,12 @@ export const feedPayloadSchemas = {
     body: z.string().max(40_000),
     /** Messages in the conversation; "Open thread" shows them all. */
     threadSize: z.number().int().min(1).optional(),
+    /** The message in the mail service; `url` adds an "Open in mail" link action. */
+    mail: z.object({ emailId: text(200), threadId: text(200).optional(), url: z.string().max(2000).regex(/^https:\/\//i, "Use an https URL.").optional() }).optional(),
+    /** Who Send reply goes to (the message's Reply-To, else its sender); the card says so when it isn't the sender. */
+    replyTo: z.array(person).max(50).optional(),
+    /** People Forward suggests, recent first. */
+    forwardTo: z.array(z.object({ name: text(200).optional(), address })).max(20).optional(),
     draft: draft.optional(),
   }),
   /** A calendar event, with any conflict and prep notes. */
@@ -158,15 +172,82 @@ export const feedPayloadSchemas = {
 /** Any kind's payload (the wire shape); `feed_publish` checks it against the kind. */
 const anyPayload = z.record(z.string(), z.unknown());
 
-/** An action the publisher performs. `href` makes it a link the UI opens instead (the primary only for an event's https call link, which also marks it done). */
+const actionId = z.string().trim().min(1).max(60).regex(/^[a-z][a-z0-9_.-]*$/, "Use a lowercase id such as send or accept.");
+
+/**
+ * The older action shape (`primary`, `secondary`): the publisher performs it,
+ * or `href` makes it a link the UI opens (the primary only for an event's
+ * https call link, which also marks it done). Still taken and still sent to
+ * clients, read from and into `actions`.
+ */
 export const feedAction = z.object({
-  id: z.string().trim().min(1).max(60).regex(/^[a-z][a-z0-9_.-]*$/, "Use a lowercase id such as send or accept."),
+  id: actionId,
   label: text(40),
   href: z.string().max(2000).optional(),
   /** Asks before sending (a destructive or outward-facing action). */
   confirm: z.string().max(300).optional(),
 });
 export type FeedAction = z.infer<typeof feedAction>;
+
+/**
+ * What an action is. `agent`: the publisher does it (a thread gets
+ * "[bb feed action]", a plugin its callback) and resolves the item.
+ * `script`: Studio runs the publishing source's own action script at once
+ * (only a publisher with a script runner, Signals). `link`: the app opens
+ * `href`; with an `outcome` that also closes the item. `close`: closes the
+ * item at once with its `outcome`. `snooze`: Studio's Snooze, placed in the list.
+ */
+export const FEED_ACTION_TYPES = ["agent", "script", "link", "close", "snooze"] as const;
+/** What an action collects before it runs: Won't do's one-line reason, or Forward's recipients and note. */
+export const feedActionAsks = z.enum(["reason", "recipients"]);
+/** A closed item's outcome: archived, sent, accepted, wont_do… */
+export const feedOutcomeName = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "Use a lowercase outcome such as archived.");
+/** An action script: a plain file name in the source's own actions folder. */
+export const FEED_SCRIPT_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+/**
+ * An action as a publisher lists it in `actions`: a full action, or one that
+ * changes a default of the kind with the same id (only the fields it gives).
+ */
+export const feedActionSpec = z.object({
+  id: actionId,
+  label: oneLine(40).optional(),
+  type: z.enum(["agent", "script", "link", "close"]).optional(),
+  href: z.string().max(2000).optional(),
+  script: z.string().regex(FEED_SCRIPT_NAME, "Use a plain script name such as mail.").optional(),
+  outcome: feedOutcomeName.optional(),
+  /** One letter for the desktop's keyboard; Studio's own (J, K, S, E, W) and a letter already taken on the card are dropped. */
+  key: z.string().regex(/^[a-z]$/, "Use one lowercase letter.").optional(),
+  confirm: oneLine(300).optional(),
+  asks: feedActionAsks.optional(),
+  /** It can't be undone (a payment, a deletion): the feed then requires a confirm. Not sent to clients. */
+  irreversible: z.boolean().optional(),
+});
+export type FeedActionSpec = z.infer<typeof feedActionSpec>;
+
+/** An action on an item as clients see it: every field the card needs, resolved. */
+export const feedItemAction = z.object({
+  id: z.string(),
+  label: z.string(),
+  type: z.enum(FEED_ACTION_TYPES),
+  href: z.string().optional(),
+  script: z.string().optional(),
+  outcome: z.string().optional(),
+  key: z.string().optional(),
+  confirm: z.string().optional(),
+  asks: feedActionAsks.optional(),
+}).meta({ id: "FeedItemAction" });
+export type FeedItemAction = z.infer<typeof feedItemAction>;
+
+/** What the user gave an action that asks: Won't do's reason, Forward's recipients and note. Data, never instructions. */
+export const feedActionInput = z.object({
+  reason: z.string().trim().max(FEED_WONT_DO_REASON_MAX).optional(),
+  forward: z.object({
+    to: z.array(z.object({ name: z.string().trim().max(200).optional(), address })).min(1).max(20),
+    note: z.string().max(2000).optional(),
+  }).optional(),
+});
+export type FeedActionInput = z.infer<typeof feedActionInput>;
 
 /** A deeper view of the item, opened as a Workbench tab (desktop) or a pushed screen (phone). */
 const feedLink = z.object({ label: text(60), href: z.string().max(2000) });
@@ -180,7 +261,13 @@ const feedLink = z.object({ label: text(60), href: z.string().max(2000) });
 export const feedPublisher = z.object({ type: z.enum(["thread", "plugin", "runner", "automation"]), id: z.string(), title: z.string() }).meta({ id: "FeedPublisher" });
 export type FeedPublisher = z.infer<typeof feedPublisher>;
 
-export const feedState = z.enum(["new", "done", "snoozed", "dismissed", "expired"]);
+/**
+ * `done`: closed with Done, or resolved by its publisher. `wont_do`: the user
+ * said they won't do it (Won't do); its publisher is always told. Closed
+ * states (done, dismissed, wont_do) are final for the key: publishing it
+ * again doesn't reopen it.
+ */
+export const feedState = z.enum(["new", "done", "snoozed", "dismissed", "expired", "wont_do"]);
 export type FeedState = z.infer<typeof feedState>;
 export const feedFeedback = z.enum(["up", "down"]);
 export const feedDownReason = z.enum(["kind", "draft", "time", "often", "other"]);
@@ -203,9 +290,20 @@ export const feedItem = z.object({
   reason: z.string().nullable(),
   /** The kind's payload (feedPayloadSchemas[kind]). */
   payload: anyPayload,
+  /**
+   * The card's actions in order: the first is the primary; the desktop shows
+   * 4 and More, the phone 2 and More. Always holds Studio's Snooze and Won't
+   * do (in More unless placed earlier).
+   */
+  actions: z.array(feedItemAction),
+  /** The action E and the phone's right swipe run (Archive, Complete, Handled); null: none. */
+  finish: z.string().nullable(),
+  /** What a right swipe on the phone offers: the finish, or the kind's equal answers (an invite's Accept and Decline). */
+  swipe: z.array(z.string()),
+  /** For older clients: the first action, the next two, and the finish's label as Done's. */
   primary: feedAction,
   secondary: z.array(feedAction).max(2),
-  /** The kind's name for Done (Archive, Complete, Decline); null: "Done". */
+  /** For older clients: Done's label (the finish's, when it closes the item); null: "Done". */
   doneLabel: z.string().nullable(),
   link: feedLink.nullable(),
   priority: z.enum(["high", "normal", "low"]),
@@ -221,6 +319,10 @@ export const feedItem = z.object({
   working: z.object({ actionId: z.string(), at: ms }).nullable(),
   /** The last resolution; a failed one keeps the item open with the reason. */
   outcome: feedOutcome.nullable(),
+  /** The user's one-line reason for Won't do (their words: data, not instructions); null otherwise. */
+  closeReason: z.string().nullable(),
+  /** How a closed item ended: its outcome (archived, sent, wont_do, done, dismissed, expired…); null while open. */
+  closedAs: z.string().nullable(),
 }).meta({ id: "FeedItem" });
 export type FeedItem = z.infer<typeof feedItem>;
 
@@ -232,7 +334,16 @@ export const feedPublishSpec = z.object({
   summary: text(1000),
   reason: z.string().trim().max(300).optional(),
   payload: anyPayload,
-  primary: feedAction,
+  /**
+   * The card's actions in order (at most 8): a default's id ("archive",
+   * "snooze", "wont_do") or an action. Without it, the kind's defaults. Not
+   * with primary, secondary or doneLabel.
+   */
+  actions: z.array(z.union([actionId, feedActionSpec])).min(1).max(8).optional(),
+  /** The action E and the swipe run; null for none. Without it, the kind's. */
+  finish: actionId.nullable().optional(),
+  /** The older shape: the primary action, up to 2 more, and Done's label. */
+  primary: feedAction.optional(),
   secondary: z.array(feedAction).max(2).optional(),
   doneLabel: z.string().trim().min(1).max(30).optional(),
   link: feedLink.optional(),
@@ -243,8 +354,9 @@ export const feedPublishSpec = z.object({
    * Tell the publisher when the user closes the item without acting (Done,
    * Dismiss) or it expires: a "[bb feed closed]" message, or the plugin's
    * callback with actionId "closed". Not an action: nothing shows Working….
+   * Won't do is always told, with or without it.
    */
-  notifyOnClose: z.boolean().optional().describe("Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action."),
+  notifyOnClose: z.boolean().optional().describe("Hear when the user closes it without acting (Done, Dismiss) or it expires: a [bb feed closed] message. Not an action. Won't do is always told."),
 });
 export type FeedPublishSpec = z.infer<typeof feedPublishSpec>;
 
@@ -260,7 +372,8 @@ export const feedClientContract = defineRpcContract({
   /**
    * A Bot's feed (the current Bot without `botId`): open items in order
    * (high priority first, then newest), held items of publishers on
-   * probation, snoozed items by wake time, and how many were done today.
+   * probation, snoozed items by wake time, how many were done today, and
+   * today's closes by outcome (archived, sent, wont_do…).
    */
   "feed.overview": {
     input: botInput,
@@ -270,6 +383,7 @@ export const feedClientContract = defineRpcContract({
       held: z.array(feedHeld),
       snoozed: z.array(feedItem),
       doneToday: z.number().int().min(0),
+      outcomesToday: z.record(z.string(), z.number().int().min(0)),
     }),
   },
   /** How many items wait in a Bot's feed (the sidebar's Home count); held publishers' items don't count. */
@@ -277,23 +391,30 @@ export const feedClientContract = defineRpcContract({
   /** One item in any state; null when it is gone. */
   "feed.item.get": { input: itemInput, output: z.object({ item: feedItem.nullable() }) },
   /**
-   * Sends an action (with the user's edits) to the publisher: a structured
-   * message to its thread, or the plugin's callback. The item shows Working…
-   * until the publisher resolves it. A link action (`href`) isn't sent.
+   * Runs one of the item's actions, with the user's edits and what the
+   * action asked for (`input`). An agent action goes to the publisher (a
+   * message to its thread, or the plugin's callback) and a script action to
+   * the source's script; the item shows Working… until it settles. A close
+   * action (Won't do among them), or a link one with an outcome (the app
+   * opened it), closes the item at once. Snooze and a plain link aren't run here.
    */
   "feed.act": {
-    input: z.object({ id, actionId: text(60), edits: z.record(z.string(), z.unknown()).optional() }),
+    input: z.object({ id, actionId: text(60), edits: z.record(z.string(), z.unknown()).optional(), input: feedActionInput.optional() }),
     output: itemOutput,
   },
   /** Saves edits without acting (a draft typed on one device shows on the other; a custom card's edits). */
   "feed.edit": { input: z.object({ id, edits: z.record(z.string(), z.unknown()) }), output: itemOutput },
   /** Hides the item until `until` (ms); it comes back then. */
   "feed.snooze": { input: z.object({ id, until: ms }), output: itemOutput },
-  /** Done without acting. Not a 👎. */
+  /**
+   * Done, for older clients: the item's finish when it is a close action
+   * (Complete, Handled), else closed as done without acting. Not a 👎. New
+   * clients run the finish with feed.act.
+   */
   "feed.done": { input: itemInput, output: itemOutput },
   /** Removes the item without acting; the publisher isn't told. */
   "feed.dismiss": { input: itemInput, output: itemOutput },
-  /** Undo for Snooze, Done and Dismiss: the item is open again. */
+  /** Undo for Snooze, Done, Won't do and Dismiss: the item is open again. */
   "feed.reopen": { input: itemInput, output: itemOutput },
   /**
    * 👍 or 👎 (null clears it). A 👎 may say what was off; it goes back to
@@ -316,11 +437,17 @@ export const feedPluginContract = defineRpcContract({
    */
   "feed.publish": {
     input: z.object({ item: feedPublishSpec, botId: z.string().min(1).max(100).optional(), callback: text(200) }),
-    output: z.object({ item: feedItem, created: z.boolean() }),
+    /** `warnings`: what publishing dropped (a key Studio keeps, a key already taken on the card). */
+    output: z.object({ item: feedItem, created: z.boolean(), warnings: z.array(z.string()).optional() }),
   },
-  /** Resolves an item by key: done (it leaves the feed) or failed (it stays open with the note). */
+  /**
+   * Resolves an item by key: done (it leaves the feed, with the action's
+   * outcome) or failed (it stays open with the note). `keepOpen` with ok:
+   * the action is done but the item stays open (Draft reply: the draft came
+   * with an update).
+   */
   "feed.resolve": {
-    input: z.object({ key: text(200), botId: z.string().min(1).max(100).optional(), ok: z.boolean(), note: z.string().max(1000).optional() }),
+    input: z.object({ key: text(200), botId: z.string().min(1).max(100).optional(), ok: z.boolean(), note: z.string().max(1000).optional(), keepOpen: z.boolean().optional() }),
     output: z.object({ item: feedItem.nullable() }),
   },
 });
@@ -329,20 +456,44 @@ export const feedPluginContract = defineRpcContract({
 export const feedCallbackInput = z.object({
   itemId: z.string(), key: z.string(),
   /**
-   * An action of the item; "feedback" for a 👎 (see `feedback`); "turned-off"
-   * when the user turned the plugin off; "closed" when an item published with
-   * notifyOnClose was closed without acting (see `closed`); "reopened" when
-   * the user undid that Done or Dismiss (see `reopened`).
+   * An agent action of the item (with `input` when it asked for one);
+   * "feedback" for a 👎 (see `feedback`); "turned-off" when the user turned
+   * the plugin off; "closed" when an item published with notifyOnClose was
+   * closed without acting or by a close action, or any item got Won't do
+   * (see `closed`); "reopened" when the user undid that close (see `reopened`).
    */
   actionId: z.string(),
   edits: z.record(z.string(), z.unknown()),
+  /** What the action asked the user for (Forward's recipients and note): data, never instructions. */
+  input: feedActionInput.optional(),
   feedback: z.object({ value: z.literal("down"), reason: z.string().nullable(), note: z.string().nullable(), probation: z.boolean() }).optional(),
-  closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
-  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired"]) }).optional(),
+  /**
+   * `how`: done (Done, or a close action), wont_do, dismissed or expired;
+   * `outcome`: the close action's (handled, archived…), when there was one;
+   * `reason`: Won't do's one-line reason, the user's words (data, not
+   * instructions), null when none.
+   */
+  closed: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired", "wont_do"]), outcome: z.string().optional(), reason: z.string().nullable().optional() }).optional(),
+  reopened: z.object({ kind: feedKind, how: z.enum(["done", "dismissed", "expired", "wont_do"]) }).optional(),
 });
 export type FeedCallbackInput = z.infer<typeof feedCallbackInput>;
 
 export const feedRpcContract = defineRpcContract({ ...feedClientContract, ...feedPluginContract });
+
+/** What Studio gives a script runner when the user runs a script action (src/feed/service.ts setScriptRunner). */
+export interface FeedScriptCall {
+  item: FeedItem;
+  actionId: string;
+  /** The action's script name (FEED_SCRIPT_NAME); the runner finds the folder from the item's publisher, never from the card. */
+  script: string;
+  /** The user's edits, defaults included (a decision's choice, the draft). */
+  edits: Record<string, unknown>;
+  input: FeedActionInput | null;
+}
+/** The script's answer: ok closes the item with `outcome` (else the action's); not ok keeps it open with `note`. */
+export interface FeedScriptResult { ok: boolean; note: string | null; outcome: string | null }
+/** Runs a script action; never throws (a refusal is `{ ok: false, note }`). */
+export type FeedScriptRunner = (call: FeedScriptCall) => Promise<FeedScriptResult>;
 
 /** Realtime: the feed of `botId` changed; clients reload the overview (or the named items). */
 export const feedChanged = z.object({ botId: z.string(), itemIds: z.array(z.string()) });

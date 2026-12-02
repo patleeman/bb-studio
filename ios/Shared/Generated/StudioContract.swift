@@ -393,6 +393,87 @@ public enum Studio {
     }
   }
 
+  public enum FeedItemActionsItemType: Sendable, Hashable, Codable {
+    case agent
+    case script
+    case link
+    case close
+    case snooze
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "agent": self = .agent
+      case "script": self = .script
+      case "link": self = .link
+      case "close": self = .close
+      case "snooze": self = .snooze
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .agent: try container.encode("agent")
+      case .script: try container.encode("script")
+      case .link: try container.encode("link")
+      case .close: try container.encode("close")
+      case .snooze: try container.encode("snooze")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public enum FeedItemActionsItemAsks: Sendable, Hashable, Codable {
+    case reason
+    case recipients
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "reason": self = .reason
+      case "recipients": self = .recipients
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .reason: try container.encode("reason")
+      case .recipients: try container.encode("recipients")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedItemActionsItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var label: String?
+    public var type: FeedItemActionsItemType?
+    public var href: String?
+    public var script: String?
+    public var outcome: String?
+    public var key: String?
+    public var confirm: String?
+    public var asks: FeedItemActionsItemAsks?
+
+    public init(id: String? = nil, label: String? = nil, type: FeedItemActionsItemType? = nil, href: String? = nil, script: String? = nil, outcome: String? = nil, key: String? = nil, confirm: String? = nil, asks: FeedItemActionsItemAsks? = nil) {
+      self.id = id
+      self.label = label
+      self.type = type
+      self.href = href
+      self.script = script
+      self.outcome = outcome
+      self.key = key
+      self.confirm = confirm
+      self.asks = asks
+    }
+  }
+
   public struct FeedItemPrimary: Sendable, Hashable, Codable {
     public var id: String?
     public var label: String?
@@ -464,6 +545,7 @@ public enum Studio {
     case snoozed
     case dismissed
     case expired
+    case wont_do
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -474,6 +556,7 @@ public enum Studio {
       case "snoozed": self = .snoozed
       case "dismissed": self = .dismissed
       case "expired": self = .expired
+      case "wont_do": self = .wont_do
       default: self = .unknown(value)
       }
     }
@@ -486,6 +569,7 @@ public enum Studio {
       case .snoozed: try container.encode("snoozed")
       case .dismissed: try container.encode("dismissed")
       case .expired: try container.encode("expired")
+      case .wont_do: try container.encode("wont_do")
       case .unknown(let value): try container.encode(value)
       }
     }
@@ -549,6 +633,9 @@ public enum Studio {
     public var summary: String?
     public var reason: String?
     public var payload: [String: StudioJSONValue]?
+    public var actions: [FeedItemActionsItem]?
+    public var finish: String?
+    public var swipe: [String]?
     public var primary: FeedItemPrimary?
     public var secondary: [FeedItemSecondaryItem]?
     public var doneLabel: String?
@@ -563,8 +650,10 @@ public enum Studio {
     public var edits: [String: StudioJSONValue]?
     public var working: FeedItemWorking?
     public var outcome: FeedItemOutcome?
+    public var closeReason: String?
+    public var closedAs: String?
 
-    public init(id: String? = nil, botId: String? = nil, publisher: FeedPublisher? = nil, key: String? = nil, kind: FeedItemKind? = nil, title: String? = nil, summary: String? = nil, reason: String? = nil, payload: [String: StudioJSONValue]? = nil, primary: FeedItemPrimary? = nil, secondary: [FeedItemSecondaryItem]? = nil, doneLabel: String? = nil, link: FeedItemLink? = nil, priority: FeedItemPriority? = nil, state: FeedItemState? = nil, snoozeUntil: Int? = nil, expiresAt: Int? = nil, createdAt: Int? = nil, updatedAt: Int? = nil, feedback: FeedItemFeedback? = nil, edits: [String: StudioJSONValue]? = nil, working: FeedItemWorking? = nil, outcome: FeedItemOutcome? = nil) {
+    public init(id: String? = nil, botId: String? = nil, publisher: FeedPublisher? = nil, key: String? = nil, kind: FeedItemKind? = nil, title: String? = nil, summary: String? = nil, reason: String? = nil, payload: [String: StudioJSONValue]? = nil, actions: [FeedItemActionsItem]? = nil, finish: String? = nil, swipe: [String]? = nil, primary: FeedItemPrimary? = nil, secondary: [FeedItemSecondaryItem]? = nil, doneLabel: String? = nil, link: FeedItemLink? = nil, priority: FeedItemPriority? = nil, state: FeedItemState? = nil, snoozeUntil: Int? = nil, expiresAt: Int? = nil, createdAt: Int? = nil, updatedAt: Int? = nil, feedback: FeedItemFeedback? = nil, edits: [String: StudioJSONValue]? = nil, working: FeedItemWorking? = nil, outcome: FeedItemOutcome? = nil, closeReason: String? = nil, closedAs: String? = nil) {
       self.id = id
       self.botId = botId
       self.publisher = publisher
@@ -574,6 +663,9 @@ public enum Studio {
       self.summary = summary
       self.reason = reason
       self.payload = payload
+      self.actions = actions
+      self.finish = finish
+      self.swipe = swipe
       self.primary = primary
       self.secondary = secondary
       self.doneLabel = doneLabel
@@ -588,6 +680,8 @@ public enum Studio {
       self.edits = edits
       self.working = working
       self.outcome = outcome
+      self.closeReason = closeReason
+      self.closedAs = closedAs
     }
   }
 
@@ -602,6 +696,38 @@ public enum Studio {
   }
 
   public struct FeedEmailPayloadToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedEmailPayloadMail: Sendable, Hashable, Codable {
+    public var emailId: String?
+    public var threadId: String?
+    public var url: String?
+
+    public init(emailId: String? = nil, threadId: String? = nil, url: String? = nil) {
+      self.emailId = emailId
+      self.threadId = threadId
+      self.url = url
+    }
+  }
+
+  public struct FeedEmailPayloadReplyToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedEmailPayloadForwardToItem: Sendable, Hashable, Codable {
     public var name: String?
     public var address: String?
 
@@ -652,15 +778,21 @@ public enum Studio {
     public var received: Int?
     public var body: String?
     public var threadSize: Int?
+    public var mail: FeedEmailPayloadMail?
+    public var replyTo: [FeedEmailPayloadReplyToItem]?
+    public var forwardTo: [FeedEmailPayloadForwardToItem]?
     public var draft: FeedEmailPayloadDraft?
 
-    public init(from: FeedEmailPayloadFrom? = nil, to: [FeedEmailPayloadToItem]? = nil, subject: String? = nil, received: Int? = nil, body: String? = nil, threadSize: Int? = nil, draft: FeedEmailPayloadDraft? = nil) {
+    public init(from: FeedEmailPayloadFrom? = nil, to: [FeedEmailPayloadToItem]? = nil, subject: String? = nil, received: Int? = nil, body: String? = nil, threadSize: Int? = nil, mail: FeedEmailPayloadMail? = nil, replyTo: [FeedEmailPayloadReplyToItem]? = nil, forwardTo: [FeedEmailPayloadForwardToItem]? = nil, draft: FeedEmailPayloadDraft? = nil) {
       self.from = from
       self.to = to
       self.subject = subject
       self.received = received
       self.body = body
       self.threadSize = threadSize
+      self.mail = mail
+      self.replyTo = replyTo
+      self.forwardTo = forwardTo
       self.draft = draft
     }
   }
@@ -5208,13 +5340,15 @@ public enum Studio {
     public var held: [FeedOverviewOutputHeldItem]?
     public var snoozed: [FeedItem]?
     public var doneToday: Int?
+    public var outcomesToday: [String: Int]?
 
-    public init(botId: String? = nil, items: [FeedItem]? = nil, held: [FeedOverviewOutputHeldItem]? = nil, snoozed: [FeedItem]? = nil, doneToday: Int? = nil) {
+    public init(botId: String? = nil, items: [FeedItem]? = nil, held: [FeedOverviewOutputHeldItem]? = nil, snoozed: [FeedItem]? = nil, doneToday: Int? = nil, outcomesToday: [String: Int]? = nil) {
       self.botId = botId
       self.items = items
       self.held = held
       self.snoozed = snoozed
       self.doneToday = doneToday
+      self.outcomesToday = outcomesToday
     }
   }
 
@@ -5252,15 +5386,47 @@ public enum Studio {
     }
   }
 
+  public struct FeedActInputInputForwardToItem: Sendable, Hashable, Codable {
+    public var name: String?
+    public var address: String?
+
+    public init(name: String? = nil, address: String? = nil) {
+      self.name = name
+      self.address = address
+    }
+  }
+
+  public struct FeedActInputInputForward: Sendable, Hashable, Codable {
+    public var to: [FeedActInputInputForwardToItem]?
+    public var note: String?
+
+    public init(to: [FeedActInputInputForwardToItem]? = nil, note: String? = nil) {
+      self.to = to
+      self.note = note
+    }
+  }
+
+  public struct FeedActInputInput: Sendable, Hashable, Codable {
+    public var reason: String?
+    public var forward: FeedActInputInputForward?
+
+    public init(reason: String? = nil, forward: FeedActInputInputForward? = nil) {
+      self.reason = reason
+      self.forward = forward
+    }
+  }
+
   public struct FeedActInput: Sendable, Hashable, Codable {
     public var id: String?
     public var actionId: String?
     public var edits: [String: StudioJSONValue]?
+    public var input: FeedActInputInput?
 
-    public init(id: String? = nil, actionId: String? = nil, edits: [String: StudioJSONValue]? = nil) {
+    public init(id: String? = nil, actionId: String? = nil, edits: [String: StudioJSONValue]? = nil, input: FeedActInputInput? = nil) {
       self.id = id
       self.actionId = actionId
       self.edits = edits
+      self.input = input
     }
   }
 
