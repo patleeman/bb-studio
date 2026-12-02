@@ -26,7 +26,7 @@ export const workspaceTab = z.object({
 
 export const workspaceState = z.object({
   threadId: z.string(),
-  /** The open tabs, in strip order. Info and Strands are the phone's own and never listed. */
+  /** The open tabs, in strip order. Info is the phone's own and never listed. */
   tabs: z.array(workspaceTab),
   activeTabId: z.string().nullable(),
   /** Whether the desktop side panel was last open; null when not known. */

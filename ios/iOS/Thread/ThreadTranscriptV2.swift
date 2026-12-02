@@ -53,8 +53,6 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
         var sameTurn = false
         var relayed: RelayedMessage?
         var quiet = false
-        /// The strand its turn is in, on the turn's last reply: the footer's small tag.
-        var strand: String?
     }
 
     var id: String {
@@ -162,7 +160,7 @@ struct ThreadTranscriptRowView: View {
                             saveFiles: actions.saveFiles, thread: state.sideThread, replier: actions.replier,
                             replyInThread: actions.messageThread.flatMap { open in ConversationReplies.canThread(row) ? { open(row) } : nil },
                             fork: actions.forkConversation.flatMap { fork in ConversationReplies.canFork(row) ? { fork(row) } : nil },
-                            openSideThread: actions.openSideThread, strand: state.strand)
+                            openSideThread: actions.openSideThread)
                     case .activity(let rows):
                         ActivityGroup(rows: rows)
                     }
@@ -187,26 +185,5 @@ struct ThreadTranscriptRowView: View {
         case .notice(let notice):
             TranscriptNoticeRow(notice: notice, act: actions.notice)
         }
-    }
-}
-
-extension ThreadTranscriptRow {
-    /// The strand tag in a conversation's footers: on each turn's last reply,
-    /// the name of the strand the turn is in (`strands.tags`).
-    static func strandTags(_ rows: [Self], tags: StrandTags?) -> [Self] {
-        guard let tags, !tags.tags.isEmpty else { return rows }
-        var out = rows
-        var lastReply: [String: Int] = [:]
-        for (index, row) in rows.enumerated() {
-            guard case .item(.message(let message), _) = row, !message.isUser,
-                  let turn = tags.turn(atSeq: message.sourceSeqEnd), turn.strandId != nil else { continue }
-            lastReply[turn.turnId] = index
-        }
-        for index in lastReply.values {
-            guard case .item(let item, var state) = out[index], case .message(let message) = item else { continue }
-            state.strand = tags.strandTitle(atSeq: message.sourceSeqEnd)
-            out[index] = .item(item, state)
-        }
-        return out
     }
 }

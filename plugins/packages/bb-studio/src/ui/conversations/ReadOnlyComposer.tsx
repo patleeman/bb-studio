@@ -40,8 +40,6 @@ import { useCall, useLive } from "../live";
 import { isReadOnlyMirror, MirrorBox, useMirrorStatus } from "../mirror-banner";
 import { FinishedBox, isFinished } from "./finish";
 import { ConversationApprovals, ConversationApprovalsBanner } from "./ConversationApprovals";
-import { StrandsBoxFor } from "../../strands/ui/Strip";
-import { ZoomSwitch } from "../../strands/ui/Zoom";
 
 export type ReadOnlyKind = "worker" | "mirror" | "finished" | null;
 
@@ -216,16 +214,13 @@ export function useThreadHeaderParts({ threadId }: { threadId: string }): Thread
 export function useStudioThreadHeader({ threadId }: { threadId: string }): ThreadHeaderDecoration | null {
   const { title, detail, worker } = useThreadHeaderParts({ threadId });
   if (worker) return { after: <span className="studio-root">{detail}</span> };
-  // At the header's right end, in every conversation whose strands run (and in a Bot's, disabled with the
-  // reason, when they can't): the zoom levels, the strand filter and All strands.
-  const end = <ZoomSwitch threadId={threadId} botConversation={!!detail} />;
-  if (!detail) return { end };
+  if (!detail) return null;
   const after = (
     <span className="studio-root inline-flex min-w-0 items-center gap-2">
       {detail}
     </span>
   );
-  return title ? { title, after, end } : { after, end };
+  return title ? { title, after } : { after };
 }
 
 /** Over the Ask box of a waiting worker whose state is in the header: where to answer it. */
@@ -285,20 +280,14 @@ export function WorkerAskBox({ info, onSent }: { info: BotThreadInfo; onSent?(co
   );
 }
 
-/**
- * What replaces the composer for one thread: the worker's box, the mirror's,
- * or a finished conversation's. `replaced`: BB drew it in the composer's
- * place (its banners, the strands box among them, are gone), so the box is
- * drawn here; false for the banner fallback, where the box is a banner of its own.
- */
-export function ReadOnlyComposer({ threadId, replaced = true }: { threadId: string; replaced?: boolean }) {
+/** What replaces the composer for one thread: the worker's box, the mirror's, or a finished conversation's. */
+export function ReadOnlyComposer({ threadId }: { threadId: string }) {
   const info = useThreadInfo(threadId);
   const mirror = useMirrorStatus(threadId);
   const kind = readOnlyKind(info, isReadOnlyMirror(mirror));
   if (!kind) return null;
   return (
     <div data-studio-readonly={kind} data-testid="readonly-composer" className="studio-root w-full px-1 pb-2">
-      {kind !== "worker" && replaced ? <StrandsBoxFor threadId={threadId} /> : null}
       {kind === "mirror" && mirror ? <MirrorBox threadId={threadId} status={mirror} title={info ? (info.isMain ? "Main" : info.title) : "this thread"} /> : kind === "finished" && info ? <FinishedBox info={info} /> : info ? <WorkerAskBox info={info} /> : null}
     </div>
   );
@@ -317,7 +306,7 @@ export function ReadOnlyFallbackBanner() {
   return (
     <div data-studio-readonly-fallback="">
       <style>{READONLY_FALLBACK_CSS}</style>
-      <ReadOnlyComposer threadId={threadId} replaced={false} />
+      <ReadOnlyComposer threadId={threadId} />
     </div>
   );
 }

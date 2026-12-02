@@ -249,7 +249,7 @@ describe("the tokens", () => {
     expect(PROMPT_CARD_LINES).toContain(':is([class~="border-b"], [class~="border-t"], [class~="border"]:not(button, input, textarea, [role="radio"], [role="checkbox"]))');
     expect(THEME_CSS).toContain(`${GLASS_CHIPS} { border-color: transparent; background-color: color-mix(in oklab, var(--ink) 14%, transparent); }`);
     expect(GLASS_CHIPS).toContain("[data-promptbox-expanded-only] .rounded-full.border");
-    // No worker chips above the composer any more: the strands box shows the workers.
+    // No worker chips above the composer any more.
     expect(GLASS_CHIPS).not.toContain("conversation-workers");
     expect(THEME_CSS).toContain(`${GLASS_CHIPS}:hover { background-color: color-mix(in oklab, var(--ink) 20%, transparent); }`);
     expect(THEME_CSS).toContain(`${CLASSIC_FOOTER} { background: var(--canvas); }`);

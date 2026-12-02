@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scrubber } from "./scrub";
+import { scrubber } from "./secrets";
 
 const scrub = scrubber();
 

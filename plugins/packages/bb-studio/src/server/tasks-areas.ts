@@ -52,10 +52,8 @@ export function setupTasks({
   getRunners,
   onAreaRunEnd,
 }: TasksDeps) {
-  // When a strand's "needs you" push went out, by Bot: Main's own reply push stays quiet for a few minutes after it.
-  const taskPushedAt = new Map<string, number>();
   const loops = registerLoops(bb, db);
-  // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: a strand turning "needs you" does (src/strands/push.ts).
+  // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: what needs the user goes to the Feed (src/needs-you).
   registerWorkCards(bb, db);
   const taskThreads = new ThreadDirectory(db);
   const linkStore = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
@@ -100,7 +98,6 @@ export function setupTasks({
   });
 
   return {
-    taskPushedAt,
     loops,
     taskThreads,
     linkStore,
@@ -158,7 +155,7 @@ export function setupAreas({
     if (moved.backupError) bb.log.warn(`Automation tasks: the backup before mapping failed (${moved.backupError}); mapped anyway.`);
   });
   void threadFacts().then((facts) => { taskStep("links", () => linkAtStart(linkStore, facts, taskThreads, bb.log)); }, (error) => bb.log.warn(`Task links: threads could not be listed: ${errorText(error)}`));
-  // No task is made for a new worker any more (strands replaced tasks): a worker joins the strand of the turn that started it.
+  // No task is made for a new worker any more: a worker reports to the conversation that started it.
   const areaStore = new AreaStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
   const areaUserWords = ownNameWords();
   let areaLeads: AreaLead[] = [];

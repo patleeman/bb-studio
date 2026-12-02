@@ -36,9 +36,9 @@ const FEED = ["feed_publish", "feed_update", "feed_resolve"];
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {
   // Main: design 114 calls and code_show 34 in a week, so they load here.
-  main: [...PAGES, "strand_note", ...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", ...FEED],
-  conversation: [...PAGES, "strand_note", ...CONVERSATION, ...FEED],
-  lead: [...PAGES, "strand_note"],
+  main: [...PAGES, ...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", ...FEED],
+  conversation: [...PAGES, ...CONVERSATION, ...FEED],
+  lead: [...PAGES],
   worker: ["pages_read", "pages_create", "pages_edit", ...FEED],
   runner: ["runner_report", "pages_read", "pages_edit", ...FEED],
   classifier: [],
@@ -46,9 +46,9 @@ export const LOADED: Record<ScopeKind, readonly string[]> = {
 
 /** Lean mode: what stays loaded; everything else is on demand through the trio. */
 export const LEAN_LOADED: Record<ScopeKind, readonly string[]> = {
-  main: ["strand_note"],
-  conversation: ["strand_note"],
-  lead: ["strand_note"],
+  main: ["bot_needs_you"],
+  conversation: ["bot_needs_you"],
+  lead: [],
   worker: [],
   runner: ["runner_report"],
   classifier: [],
@@ -59,9 +59,9 @@ const NEVER: Record<ScopeKind, readonly string[] | "all"> = {
   main: [],
   conversation: [],
   lead: [...BOT_OWN, ...LOOKS],
-  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...LOOKS, "strand_note"],
+  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...LOOKS],
   // A runner's job is free text: it reaches pages, designs, apps, recordings and memory on demand, never the user's screen or the Bot's own tools.
-  runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...LOOKS, "strand_note"],
+  runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...LOOKS],
   classifier: "all",
 };
 

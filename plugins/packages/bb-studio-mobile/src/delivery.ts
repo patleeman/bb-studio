@@ -83,7 +83,7 @@ export async function createDeliveryPipeline(deps: {
     const apnsIndexes: number[] = [];
     const lookups: Lookups = new Map();
     const owners = new Map<string, Promise<boolean>>();
-    const lookup: TurnLookup = { turns: new Map(), tags: new Map() };
+    const lookup: TurnLookup = { turns: new Map() };
     const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup)));
     messages.forEach((message, index) => {
       if (studios[index]) {

@@ -42,7 +42,6 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   talk_read: ["Reading a recording", "Read a recording"],
   talk_search: ["Searching recordings", "Searched recordings"],
   talk_make_notes: ["Writing notes", "Wrote notes"],
-  strand_note: ["Noting a strand", "Noted a strand"],
   area_update: ["Updating an area", "Updated an area"],
   area_list: ["Listing areas", "Listed areas"],
   area_get: ["Reading an area", "Read an area"],

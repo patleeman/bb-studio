@@ -11,8 +11,8 @@ export function threadOwner(owner:string,thread:ThreadLike|null):z.infer<typeof 
  if(!thread||thread.deletedAt)return {owner,name:'A thread that was removed',threadId:null};
  const title=(thread.title||thread.titleFallback||'').trim()||'Untitled thread';return {owner,name:thread.archivedAt?`${title} (archived)`:title,threadId};}
 /**
- * loops.get, the one loops RPC left now that personal to-dos are gone
- * (strands replaced them): an old to-do's or a task's card still reads.
+ * loops.get, the one loops RPC left now that personal to-dos are gone: an
+ * old to-do's or a task's card still reads.
  */
 export function registerLoops(bb:BbPluginApi,db:Database.Database){
  const store=new LoopStore(db);

@@ -13,15 +13,6 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
   // The model a Bot's Main last ran on (src/bot.ts), saved whenever Studio reads it, so a new
   // Main can start on it after the old one is deleted and can't be read any more.
   bots: [["main_provider_id", "TEXT"], ["main_model", "TEXT"], ["main_reasoning", "TEXT"]],
-  // The strand an item was in before the user's (or a merge's) last move, so it can be undone (src/strands/store.ts).
-  // A reply's tag (src/strands/reply.ts): needs-you or status, its ask line, who tagged it, and when the user marked it done.
-  // The other strands a message is also about (a JSON array of strand ids; null: none), and a reply's quick replies (its ::next buttons, a JSON array).
-  strand_items: [["prev_strand_id", "TEXT"], ["reply_tag", "TEXT"], ["reply_ask", "TEXT"], ["reply_by", "TEXT"], ["reply_resolved_at", "INTEGER"], ["also_strands", "TEXT"], ["reply_quick", "TEXT"], ["quiet", "INTEGER"], ["merge_also", "TEXT"]],
-  // When an agent marked a strand done (strand_note): it folds into Earlier until its next activity (src/strands/store.ts).
-  // The strand it branched from (parent_id), and "trunk" for the conversation's whole-conversation strand (kind).
-  // What a merge changed, so unmerge can put it back: an item's also list (merge_also) and a strand's parent (merge_parent), each a JSON list of {from, value}.
-  // A report the reply passed over quietly (quiet = 1): filed, but not what the user was following.
-  strands: [["done_at", "INTEGER"], ["parent_id", "TEXT"], ["kind", "TEXT"], ["merge_parent", "TEXT"]],
 };
 
 /**

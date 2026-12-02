@@ -9,7 +9,6 @@ import { registerWorkCards } from "../work/register";
 import { checkTasks } from "./check";
 import type { Task } from "./contract";
 import { applyLinks, linkAtStart, planLinks, SPAWN_GRACE_MS, ThreadDirectory, type ThreadFact } from "./links";
-import { retireAgentTasks } from "./retire";
 import { registerTasks } from "./register";
 import { withTaskTools, withWorkTools } from "./test/tools";
 import { boardRows, dayStart, flightRows } from "./rows";
@@ -281,7 +280,7 @@ it("migration on a populated database: one backup, tonight's pair nested, no tas
   expect(store.get("wc_lead").parentId).toBeNull();
   expect(report.ambiguous.map((a) => [a.thread, a.tasks.sort()])).toEqual([["thr_w4", ["task_old_a", "task_old_b"]], ["thr_w5", ["task_x", "task_y", "task_z"].sort()]]);
   for (const id of ["task_old_a", "task_old_b", "task_x", "task_y", "task_z"]) expect(store.get(id).parentId).toBeNull();
-  // Strands replaced tasks: a running worker gets no task (one would be an open agent task the next start closes again).
+  // A running worker gets no task.
   expect(report.create).toEqual([]);
   expect(report.created).toEqual([]);
   expect(store.all().some((t) => t.workers.includes("thr_w6") || t.workers.includes("thr_w7"))).toBe(false);
@@ -311,20 +310,12 @@ it("migration on a populated database: one backup, tonight's pair nested, no tas
   expect(JSON.stringify(store.all())).toBe(snapshot);
 });
 
-it("after the move to strands, a start with workers still running makes no agent task, so the next start closes nothing and takes no backup", () => {
-  dir = mkdtempSync(join(tmpdir(), "task-links-"));
-  db.close();
-  db = migratedSqlFileDb(join(dir, "data.db"));
+it("a start with workers still running makes no agent task", () => {
   seedThreads(db, MIGRATION_THREADS);
   const store = new TaskStore(db);
   seedTonight(store);
-  expect(retireAgentTasks(db).backup).toBeTruthy();
   vi.setSystemTime(NOW + SPAWN_GRACE_MS);
-  for (let start = 0; start < 3; start++) {
-    linkAtStart(store, MIGRATION_THREADS, new ThreadDirectory(db));
-    expect(retireAgentTasks(db)).toEqual({ closed: [], backup: null, backupError: null, pruned: [] });
-  }
-  expect(readdirSync(dir).filter((n) => n.includes(".before-strands-"))).toHaveLength(1);
+  for (let start = 0; start < 3; start++) expect(linkAtStart(store, MIGRATION_THREADS, new ThreadDirectory(db)).created).toEqual([]);
 });
 
 it("migration plans without writing, and a failed backup still links", () => {

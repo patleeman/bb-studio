@@ -24,7 +24,7 @@ final class ProjectThreadsTests: XCTestCase {
                 .init(id: "proj_studio", name: "BB Studio", threads: [
                     thread("icons", "Redraw the app icons", project: "proj_studio", updated: 10),
                     thread("lead", "BB Studio", project: "proj_studio", updated: 90),
-                    thread("build", "Build: strands", project: "proj_studio", updated: 80, parent: "lead"),
+                    thread("build", "Build: feed", project: "proj_studio", updated: 80, parent: "lead"),
                     thread("review", "Review the build", project: "proj_studio", updated: 85, owner: "build"),
                 ]),
             ],

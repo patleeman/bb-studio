@@ -131,7 +131,7 @@ export function setupBotThreads({
   // A run's thread with no model falls back on its Bot's default model (src/thread-model.ts).
   scheduler.preferModel((threadId) => { const bot = bots.forThread(threadId); return bot ? bots.defaultModel(bot.id) : bots.defaultModel(); });
   const threadSeeds = new ThreadSeeds(db);
-  // Secret values scrubbed from what Studio sends or keeps (strands, the move handoff's transcript).
+  // Secret values scrubbed from what Studio sends or keeps (the move handoff's transcript).
   const knownSecrets = async () => {
     const values = await settings.get().catch(() => ({} as Record<string, unknown>));
     return Object.keys(STUDIO_KEY_SETTINGS).map((key) => values[key]).filter((value): value is string => typeof value === "string");
@@ -230,7 +230,6 @@ export function setupBotThreads({
     botThreadsChanged,
     restoreMainFailed,
     threadSeeds,
-    knownSecrets,
     moveHandoffs,
     mainMoves,
     attachSignals: (service: SignalsService) => { signalsService = service; },

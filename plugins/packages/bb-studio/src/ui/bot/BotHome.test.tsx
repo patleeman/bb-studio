@@ -1090,7 +1090,7 @@ test("the sidebar has Runners but no Schedule: jobs, BB schedules and done remin
 const loop = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, why: "", source: null, kind: "do", options: [], owner: "patrick", trigger: { type: "none" }, priority: "normal", push: false, status: "surfaced", due: null, area: null, createdAt: 1, updatedAt: 1, closedAt: null, closedBy: null, ...extra });
 const loopGroups = { needsYouNow: [loop("loop_a", "Pay the property tax")], comingUp: [loop("loop_b", "Call the plumber", { status: "queued", trigger: { type: "place", place: "home", direction: "arrive" } })], agentsOnIt: [], waitingOnOthers: [], done: [] };
 
-test("the Bot page lists no to-dos, and its old Tasks address opens no Strands page", async () => {
+test("the Bot page lists no to-dos, and its old Tasks address lists none either", async () => {
   state.settings = { loopsEnabled: true };
   state.data = { bot_get: { bot: dot, run: null }, bot_activity: empty, "tasks.list": { tasks: Object.values(loopGroups).flat().map((l) => taskFromLoop(l as never)), threads: [], held: [] } };
   await show(<BotPanel />);
@@ -1099,7 +1099,6 @@ test("the Bot page lists no to-dos, and its old Tasks address opens no Strands p
   expect(container.querySelector("[data-testid=bot-loops]")).toBeNull();
   state.pathname = "/plugins/studio/studio/bot/bot_main/loops";
   await show(<BotPanel />);
-  expect(container.querySelector("[data-testid=strands-page]")).toBeNull();
   expect(container.textContent).not.toContain("Pay the property tax");
 });
 

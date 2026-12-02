@@ -48,7 +48,7 @@ export function triggerOf(request: unknown): TurnTrigger {
 }
 
 /** A final reply that says something to the user: not empty, not [PASS], not only an approval card. */
-export function isUserFacingReply(text: string | null | undefined): boolean {
+function isUserFacingReply(text: string | null | undefined): boolean {
   return typeof text === "string" && !SILENT.test(text) && !APPROVAL_CARD.test(text);
 }
 

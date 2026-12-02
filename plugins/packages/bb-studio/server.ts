@@ -33,7 +33,7 @@ import { setupRunnersAndAutomations } from "./src/server/runners-automations";
 import { registerScheduleTools } from "./src/server/schedule-tools";
 import { registerBotSkillTools } from "./src/server/skill-tools";
 import { bootstrapStorage } from "./src/server/storage-bootstrap";
-import { setupStrandsAndPush } from "./src/server/strands-push";
+import { setupMainPush } from "./src/server/main-push-wiring";
 import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
@@ -131,7 +131,7 @@ export default async function plugin(bb: BbPluginApi) {
     getMoveHandoffs: () => botThreadsWiring.moveHandoffs,
   });
 
-  // 5. Bot threads, strands, push notifications, finish & trash ---------------
+  // 5. Bot threads, push notifications, finish & trash ------------------------
   const botThreadsWiring = setupBotThreads({
     bb, db, bots: botsCore.bots, botSignal: botsCore.botSignal, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
@@ -141,12 +141,11 @@ export default async function plugin(bb: BbPluginApi) {
     isDisposed, getActing: () => acting,
   });
 
-  const { strands } = setupStrandsAndPush({
-    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
-    studioSettings: builtins.studioSettings, decisions: builtins.decisions, triggers,
-    taskPushedAt: tasksWiring.taskPushedAt, areaAsks: areasWiring.areaAsks,
-    knownSecrets: botThreadsWiring.knownSecrets, pushRpc: botThreadsWiring.pushRpc,
-    restoreMainFailed: botThreadsWiring.restoreMainFailed,
+  // When the Feed last pushed for each Bot: Main's own reply push stays quiet for a few minutes after it.
+  const feedPushedAt = new Map<string, number>();
+  setupMainPush({
+    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, feedPushedAt,
+    pushRpc: botThreadsWiring.pushRpc, restoreMainFailed: botThreadsWiring.restoreMainFailed,
   });
 
   const botThreadExtras = setupBotThreadExtras({
@@ -256,7 +255,7 @@ export default async function plugin(bb: BbPluginApi) {
     studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts,
     artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
     minis: builtins.minis, recordings: builtins.recordings, presenceService: botsCore.presenceService,
-    themeService: botsCore.themeService, forestWeather, strands,
+    themeService: botsCore.themeService, forestWeather,
     explore: builtins.explore, pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
     listItems, formatList: formatList as never, overview: hubWiring.overview,
@@ -271,7 +270,7 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
     // After a feed push, Main's own reply push stays quiet a few minutes (src/main-push.ts).
-    pushed: (botId) => tasksWiring.taskPushedAt.set(botId, Date.now()),
+    pushed: (botId) => feedPushedAt.set(botId, Date.now()),
   });
 
   // Needs you (src/needs-you/): what waits on the user in a Bot's conversations, as feed items that push once.
