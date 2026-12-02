@@ -1,3 +1,7 @@
+import {
+  parseServerExportTimeout,
+  withServerExportTimeout,
+} from "./server-export-timeout.fork.js";
 import { outputJson, reportCommandResult } from "../command-result.js";
 import { createHash, randomBytes } from "node:crypto";
 import { registerForkImportCommands } from "./fork-import.js";
@@ -68,6 +72,7 @@ interface ServerMoveCancelCommandOptions extends JsonCommandOptions {
 
 interface ServerExportCommandOptions extends JsonCommandOptions {
   out: string;
+  timeout?: number;
 }
 
 interface LocalServerCommandOptions extends JsonCommandOptions {
@@ -390,12 +395,17 @@ export function registerServerCommands(
     .command("export")
     .description("Export the bb server's data to an archive")
     .requiredOption("--out <file>", "Write the archive to this file")
+    .option(
+      "--timeout <seconds>",
+      "How long to wait for the server to build the archive (default 1800)",
+      parseServerExportTimeout,
+    )
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: ServerExportCommandOptions) => {
         const outPath = resolve(opts.out);
         await assertWritableOutPath(outPath);
-        const exported = await withSigint(async (signal) => {
+        const exported = await withServerExportTimeout(opts.timeout, () => withSigint(async (signal) => {
           const response = await callServerMoveRoute(() =>
             createCliBbSdk(getUrl()).experimental_server.export({ signal }),
           );
@@ -405,7 +415,7 @@ export function registerServerCommands(
             expectedSha256: response.sha256,
           });
           return { sizeBytes, sha256: response.sha256 };
-        }, "Stopped the export.");
+        }, "Stopped the export."));
         const result = {
           path: outPath,
           sizeBytes: exported.sizeBytes,
