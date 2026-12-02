@@ -22,6 +22,7 @@ import { registerBotTools } from "./src/server/bot-tools";
 import { setupBotsCore } from "./src/server/bots-core";
 import { setupBuiltins } from "./src/server/builtins-wiring";
 import { setupFeed } from "./src/server/feed-wiring";
+import { setupSignals } from "./src/server/signals-wiring";
 import { registerStudioCli } from "./src/server/cli";
 import { registerCollectionTools } from "./src/server/collection-tools";
 import { setupHubWiring } from "./src/server/hub-wiring";
@@ -270,12 +271,19 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // The feed (src/feed/): its tools come after the others so the earlier order, and prompt caches, stay.
-  setupFeed({
+  const feedWiring = setupFeed({
     bb, db, triggers, getBots: () => botsCore.bots, getThreadStore: () => botThreadsWiring.botThreads.store,
     runnerBot: (threadId) => runnersWiring.runners.forThread(threadId)?.bot_id ?? null,
     sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
+  });
+
+  // Signals (src/signals/): outside events into the feed, as Studio's own publisher.
+  setupSignals({
+    bb, db, feed: feedWiring.feed, registerLocalPublisher: feedWiring.registerLocalPublisher,
+    runners: runnersWiring.runners, systemOne: (input, signal) => builtins.decisions.ask.systemOne(input as never, signal) as never,
+    defaultBot: () => botsCore.bots.stored()?.id ?? null, isDisposed,
   });
 
   agentConfig.registerMergedTools();

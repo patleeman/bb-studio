@@ -1,0 +1,12 @@
+{
+  "userName": "",
+  "commsOwner": "",
+  "credentialsFile": "~/.config/staff/fastmail-api.env",
+  "tokenKey": "FASTMAIL_API_TOKEN",
+  "sessionUrl": "https://api.fastmail.com/jmap/session",
+  "mailLink": "https://app.fastmail.com/mail/Inbox/{threadId}.{emailId}",
+  "myAddresses": [],
+  "knownAddresses": [],
+  "knownDomains": [],
+  "dropSenders": []
+}

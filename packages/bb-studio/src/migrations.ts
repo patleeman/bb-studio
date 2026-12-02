@@ -1383,4 +1383,48 @@ export const MIGRATIONS: string[] = [
   // Feed reopen notices (src/feed/service.ts): told_closed, the publisher was told this item closed
   // (notifyOnClose); Undo tells it the reopen only then, and clears it.
   `ALTER TABLE feed_items ADD COLUMN told_closed INTEGER NOT NULL DEFAULT 0;`,
+  // Signals (src/signals/store.ts, docs/signals.md): signals_events, the event log, one row per (source,
+  // event id) so a repeat is a duplicate; status pending (ruled next), queued (a wake in its batch window),
+  // held (quiet hours, until release_at), done, failed; kept 14 days. signals_digests: each Bot's
+  // "Handled for you" card for a day (n: the key's generation once the user closed one). signals_alerts:
+  // one row per open alert episode (key signals:alert:<source>:<kind>; feed_key, that episode's feed item,
+  // signals:alert:<source>:<kind>:<raised at>), written once its card is published, deleted on recovery.
+  `CREATE TABLE IF NOT EXISTS signals_events (
+       source TEXT NOT NULL,
+       event_id TEXT NOT NULL,
+       kind TEXT NOT NULL,
+       at INTEGER NOT NULL,
+       received_at INTEGER NOT NULL,
+       summary TEXT NOT NULL,
+       body TEXT NOT NULL,
+       result TEXT,
+       priority TEXT,
+       owner TEXT,
+       bot_id TEXT,
+       status TEXT NOT NULL,
+       release_at INTEGER,
+       card TEXT,
+       note TEXT,
+       handled_at INTEGER,
+       PRIMARY KEY (source, event_id)
+     );
+   CREATE INDEX IF NOT EXISTS signals_events_received ON signals_events (received_at);
+   CREATE INDEX IF NOT EXISTS signals_events_source ON signals_events (source, received_at);
+   CREATE INDEX IF NOT EXISTS signals_events_status ON signals_events (status, release_at);
+   CREATE TABLE IF NOT EXISTS signals_digests (
+       bot_id TEXT NOT NULL,
+       day TEXT NOT NULL,
+       n INTEGER NOT NULL DEFAULT 0,
+       entries TEXT NOT NULL,
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (bot_id, day)
+     );
+   CREATE TABLE IF NOT EXISTS signals_alerts (
+       key TEXT PRIMARY KEY,
+       source TEXT NOT NULL,
+       kind TEXT NOT NULL,
+       bot_id TEXT,
+       feed_key TEXT NOT NULL,
+       raised_at INTEGER NOT NULL
+     );`,
 ];

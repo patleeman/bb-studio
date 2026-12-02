@@ -84,6 +84,30 @@ describe("validatePublish", () => {
     expect(() => validatePublish(email({ secondary: [{ id: "snooze", label: "Later" }] }), T0)).toThrow(/frame action/);
   });
 
+  it("allows a link primary only for an event's https call link", () => {
+    const event = (primary: { id: string; label: string; href?: string }, kind: "event" | "text" = "event") => email({
+      kind, primary, secondary: [],
+      payload: kind === "event" ? { title: "Standup", start: T0 + 10 * 60_000, end: T0 + 25 * 60_000 } : { markdown: "Standup" },
+    });
+    const join = { id: "join", label: "Join", href: "https://meet.example.com/abc-defg" };
+    expect(validatePublish(event(join), T0).primary).toEqual(join);
+    expect(() => validatePublish(event({ ...join, href: "http://meet.example.com/abc" }), T0)).toThrow(/not a link/);
+    expect(() => validatePublish(event({ ...join, href: "/plugins/studio/studio" }), T0)).toThrow(/not a link/);
+    expect(() => validatePublish(event(join, "text"), T0)).toThrow(/not a link/);
+  });
+
+  it("never sends a link action to the publisher", async () => {
+    const { feed, calls } = setup();
+    const event = email({
+      kind: "event", primary: { id: "join", label: "Join", href: "https://meet.example.com/abc" }, secondary: [],
+      payload: { title: "Standup", start: T0 + 10 * 60_000, end: T0 + 25 * 60_000 },
+    });
+    const published = await feed.publishFromStudio("studio-signals", event, "signals.feed.callback", undefined, null);
+    if (published.status === "capped") throw new Error("capped");
+    await expect(feed.act(published.item.id, "join", {})).rejects.toThrow(/is a link; the app opens it/);
+    expect(calls).toHaveLength(0);
+  });
+
   it("checks a decision's recommendation and past expiry", () => {
     const decision = email({
       kind: "decision", primary: { id: "answer", label: "Answer" }, secondary: [],
@@ -958,5 +982,28 @@ describe("the reopened notice (notifyOnClose)", () => {
     env.feed.reopen(snoozed.id);
     await flush();
     expect(env.sent).toHaveLength(0);
+  });
+});
+
+describe("publishFromStudio (Studio's in-process publishers)", () => {
+  const card = (key: string): FeedPublishSpec => ({ key, kind: "text", title: key, summary: key, payload: { markdown: key }, primary: { id: "join", label: "Join" } });
+
+  it("caps each group on its own and leaves null-group items outside the cap", async () => {
+    const { feed } = setup();
+    for (let i = 0; i < FEED_PUBLISHER_CAP; i++) expect((await feed.publishFromStudio("studio-signals", card(`signals:a:${i}`), "cb", undefined, "signals:a:")).status).toBe("created");
+    expect(await feed.publishFromStudio("studio-signals", card("signals:a:extra"), "cb", undefined, "signals:a:")).toMatchObject({ status: "capped", open: FEED_PUBLISHER_CAP });
+    // Another group, and items outside any cap, still publish.
+    expect((await feed.publishFromStudio("studio-signals", card("signals:b:1"), "cb", undefined, "signals:b:")).status).toBe("created");
+    expect((await feed.publishFromStudio("studio-signals", card("signals:alert:a:down"), "cb", undefined, null)).status).toBe("created");
+    expect((await feed.publishFromStudio("studio-signals", card("signals:digest:2026-12-01"), "cb", undefined, null)).status).toBe("created");
+    // An update of an open item in a full group is not a new item.
+    expect((await feed.publishFromStudio("studio-signals", { ...card("signals:a:0"), title: "Changed" }, "cb", undefined, "signals:a:")).status).toBe("updated");
+  });
+
+  it("refuses a key outside its cap group, and plugins keep the one cap", async () => {
+    const { feed } = setup();
+    await expect(feed.publishFromStudio("studio-signals", card("signals:b:1"), "cb", undefined, "signals:a:")).rejects.toThrow(/cap group/);
+    for (let i = 0; i < FEED_PUBLISHER_CAP; i++) await feed.publishFromPlugin("deliveries", card(`d:${i}`), "cb");
+    expect((await feed.publishFromPlugin("deliveries", card("d:extra"), "cb")).status).toBe("capped");
   });
 });

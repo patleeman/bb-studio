@@ -226,6 +226,20 @@ export class FeedService {
   }
 
   /**
+   * One of Studio's own in-process publishers (Signals) publishes, never a
+   * plugin over RPC. Its cap is per group: `capGroup` is a key prefix the
+   * cap counts within (Signals: one source's cards), or null for an item
+   * outside any cap (Signals' digest and alerts).
+   */
+  async publishFromStudio(pluginId: string, input: unknown, callback: string, botId: string | undefined, capGroup: string | null): Promise<PublishResult & { botId: string }> {
+    const target = botId ?? this.deps.defaultBot();
+    if (!target || !this.deps.botExists(target)) throw new FeedError(botId ? `No Bot ${botId}.` : "There is no Bot to publish to.");
+    const publisher: PublisherRef = { type: "plugin", id: pluginId, title: await this.deps.pluginTitle(pluginId) };
+    if (capGroup !== null && !validatePublish(input, this.now()).key.startsWith(capGroup)) throw new FeedError("The key must start with its cap group.");
+    return { ...this.publish(target, publisher, input, callback, null, capGroup), botId: target };
+  }
+
+  /**
    * Who a thread publishes as: the runner or automation it runs for (a
    * thread Studio started for one counts too), else the thread itself.
    */
@@ -246,10 +260,10 @@ export class FeedService {
     return this.deps.store.openOf(await this.publisherOf(threadId));
   }
 
-  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null): PublishResult {
+  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null): PublishResult {
     if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
     const spec = validatePublish(input, this.now());
-    const result = this.deps.store.publish(botId, publisher, spec, { cap: FEED_PUBLISHER_CAP, callback, threadId });
+    const result = this.deps.store.publish(botId, publisher, spec, { cap: FEED_PUBLISHER_CAP, callback, threadId, ...(capGroup !== undefined ? { capGroup } : {}) });
     if (result.status !== "capped" && result.status !== "closed") {
       this.syncSnoozeTrigger(result.item);
       this.deps.changed(botId, [result.item.id]);

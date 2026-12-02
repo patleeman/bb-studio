@@ -6,7 +6,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { BotThreads } from "../bot/threads";
-import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedChanged } from "../feed/contract";
+import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedCallbackInput, type FeedChanged } from "../feed/contract";
 import { FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
@@ -48,9 +48,14 @@ export function setupFeed(deps: {
     }, SIGNAL_MS);
   };
 
+  // Studio's own in-process publishers (Signals): their titles, and their callbacks run here, not over RPC.
+  const localPublishers = new Map<string, { title: string; callback(method: string, input: FeedCallbackInput): Promise<void> }>();
+
   // Plugin names for the source line, read when a plugin first publishes.
   const pluginNames = new Map<string, string>();
   const pluginTitle = async (pluginId: string) => {
+    const local = localPublishers.get(pluginId);
+    if (local) return local.title;
     if (!pluginNames.has(pluginId)) {
       const { plugins } = await Promise.resolve().then(() => bb.sdk.plugins.list()).catch(() => ({ plugins: [] }));
       for (const plugin of plugins) pluginNames.set(plugin.id, plugin.name ?? plugin.id);
@@ -185,6 +190,8 @@ export function setupFeed(deps: {
       await bb.sdk.threads.send({ threadId, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
     callPlugin: async (pluginId, method, input) => {
+      const local = localPublishers.get(pluginId);
+      if (local) { await local.callback(method, input); return; }
       await bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema: z.unknown(), signal: AbortSignal.timeout(30_000) });
     },
     changed,
@@ -202,6 +209,7 @@ export function setupFeed(deps: {
   const pluginCaller = (context: { experimental_caller?: { kind: string; pluginId?: string } } | undefined) => {
     const caller = context?.experimental_caller;
     if (caller?.kind !== "plugin" || !caller.pluginId) throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "feed.publish and feed.resolve are for plugins (bb.sdk.plugins.callRpc)." });
+    if (localPublishers.has(caller.pluginId)) throw new experimental_PluginRpcRefusal({ code: "forbidden", message: `${caller.pluginId} is one of Studio's own publishers.` });
     return caller.pluginId;
   };
 
@@ -234,5 +242,12 @@ export function setupFeed(deps: {
 
   registerFeedTools(bb, () => service);
   bb.onDispose(() => { if (timer) clearTimeout(timer); timer = null; pending.clear(); });
-  return { feed: service };
+  return {
+    feed: service,
+    /** Registers one of Studio's own publishers under a plugin id no installed plugin uses; feed.publish refuses it from plugins. */
+    registerLocalPublisher: (pluginId: string, publisher: { title: string; callback(method: string, input: FeedCallbackInput): Promise<void> }) => {
+      localPublishers.set(pluginId, publisher);
+      return () => { if (localPublishers.get(pluginId) === publisher) localPublishers.delete(pluginId); };
+    },
+  };
 }
