@@ -406,15 +406,16 @@ describe("the items", () => {
     const t = setup();
     t.setAsks([flag(), flag({ source: "user", at: 2_000 }), area]);
     await t.check();
-    const items = t.open();
-    expect(items).toHaveLength(3);
+    // In a fixed order: items published in the same millisecond list in any order.
+    const items = t.open().sort((a, b) => a.key.localeCompare(b.key));
+    expect(items.map((item) => item.key.split(":")[0])).toEqual(["area", "flag", "flag"]);
     for (const item of items) t.feed.wontDo(item.id, "Booked it myself");
     await t.settle();
     expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }, { threadId: "thr_conv", source: "user", at: 2_000 }]);
-    // The user's own mark is only cleared; the agent's mark and the area hear it.
-    expect(t.told.map((each) => each.threadId)).toEqual(["thr_conv", "thr_lead"]);
-    expect(t.told[0]!.text).toMatch(/won't do .*"Pick a hotel: A or B\?".*don't raise it again/);
-    expect(t.told[1]!.text).toMatch(/won't do this open item of Home: "Sign the lease"/);
+    // The user's own mark is only cleared; the area and the agent's mark hear it.
+    expect(t.told.map((each) => each.threadId)).toEqual(["thr_lead", "thr_conv"]);
+    expect(t.told[0]!.text).toMatch(/won't do this open item of Home: "Sign the lease"/);
+    expect(t.told[1]!.text).toMatch(/won't do .*"Pick a hotel: A or B\?".*don't raise it again/);
     for (const each of t.told) {
       expect(each.text.split("\n")[0]).not.toContain("Booked it myself");
       expect(each.text).toContain('```json feed-reason\n{\n  "reason": "Booked it myself"\n}\n```');
