@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// A fake action script: reads the action and succeeds.
+let input = "";
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  const { action, item } = JSON.parse(input);
+  process.stdout.write(JSON.stringify({ ok: true, note: `${action} on ${item.key}` }));
+});

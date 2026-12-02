@@ -1,0 +1,253 @@
+# Signals: the source, rules and action script contract
+
+Signals turns things that happen outside Studio (new mail, a calendar change,
+a server alert) into feed items within seconds. Small scripts notice events;
+a rules script decides what each one becomes; an agent wakes only when a rule
+asks for one. This file is the contract a script author builds against. The
+code is `src/signals/`; a working fake source is `signals-templates/example/`.
+
+## Folder layout
+
+Signals only runs scripts from its data folder, as the user Studio runs as:
+
+```
+<Studio data dir>/signals/          on BB Studio: ~/.bb-studio/plugins/studio/signals
+  sources/<source-id>/              one folder per source; the id is [a-z0-9][a-z0-9-]{0,39}
+    source.json                     the config (below)
+    source                          the source script (any name; config "command")
+    rules                           the rules script (optional; config "rules")
+    actions/<name>                  action scripts for template cards (optional)
+    cursor.json                     the saved position; written by Signals only
+  logs/<source-id>.log              the scripts' stderr, capped at 256 KB (one older copy, .log.1)
+```
+
+- Every script is an executable file inside its source folder (`chmod +x`, a
+  `#!` line). A path that leaves the folder (`..`, an absolute path, a symlink
+  out) is refused.
+- Scripts run with the source folder as the working directory. Signals spawns
+  them directly with an argument array, never through a shell.
+- Secrets: each script loads its own credentials (for example from its own
+  env file under `~/.config`). Signals never reads, logs or stores them, and
+  passes no secrets in the environment. Keep env files out of the source
+  folder.
+- To install a template: copy `signals-templates/<name>/` to
+  `sources/<id>/`, edit `source.json`, then turn it on on the Signals page.
+
+## source.json
+
+```json
+{
+  "name": "Example",
+  "mode": "poll",
+  "command": ["source", "--flag"],
+  "interval": 60,
+  "timeout": 30,
+  "rules": "rules",
+  "owner": "run_abc123",
+  "bot": "bot_abc123",
+  "quietHours": { "start": "22:00", "end": "07:00", "timezone": "America/New_York" },
+  "silentAfter": 21600,
+  "maxEventsPerMinute": 60,
+  "enabled": true
+}
+```
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string ≤ 80 | the id | Shown on the Signals page and in cards. |
+| `mode` | `"push"` \| `"poll"` | required | Push: long-running, restarted with back-off. Poll: run every `interval` seconds. |
+| `command` | string[] (1–20) | required | `command[0]` is the script, relative to the source folder; the rest are its arguments, passed as-is. |
+| `interval` | seconds, 30–86400 | 300 | Poll only: time between the end of one run and the start of the next. |
+| `timeout` | seconds, 5–3600 | 60 | Poll only: a run still going after this is killed (SIGTERM, then SIGKILL after 5 s). |
+| `rules` | string | none | The rules script, relative to the folder. Without one, every event gets the default. |
+| `owner` | `run_…` \| `thr_…` | none | Who `wake` reaches by default: a runner (its live thread) or a thread. |
+| `bot` | string | the default Bot | Whose feed the source's cards, digest and alerts go to. |
+| `quietHours` | `{start, end, timezone}` | none | `HH:MM` in the IANA timezone. Inside it, wakes and cards that aren't urgent wait until it ends. |
+| `silentAfter` | seconds, ≥ 60 | push 21600, poll none | No event for this long raises a "silent" alert. |
+| `maxEventsPerMinute` | 1–10000 | 60 | Over this, further events in the minute are logged as `limited` and not handled; an alert is raised. |
+| `enabled` | boolean | true | Off: the script isn't run. The page's toggle rewrites this field. |
+
+An invalid `source.json` shows on the Signals page with its error; the source
+doesn't run.
+
+## The source script
+
+**Arguments:** `command[1..]` from the config. Nothing else.
+
+**Environment:** only these (no inherited secrets):
+
+| Variable | Value |
+|---|---|
+| `PATH`, `HOME`, `USER`, `LANG`, `TZ`, `TMPDIR` | from Studio's process |
+| `SIGNALS_SOURCE` | the source id |
+| `SIGNALS_MODE` | `push` or `poll` |
+| `SIGNALS_CURSOR` | the last saved cursor, or empty on the first run |
+| `SIGNALS_DIR` | the source folder (also the working directory) |
+
+**stdin:** closed (`/dev/null`).
+
+**stdout:** one JSON object per line. Each line is an event, a cursor or a
+status:
+
+```json
+{"kind": "mail.new", "id": "M18c2f", "at": 1796200000000,
+ "from": {"name": "Ines Varga", "address": "ines@example.com"},
+ "summary": "Renewal questions: pricing, seats, export API",
+ "link": "https://app.example.com/mail/M18c2f",
+ "data": {"threadId": "T77", "subject": "Renewal questions"}}
+{"cursor": "state-42"}
+{"status": "connected"}
+```
+
+Event fields:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `kind` | string ≤ 100, `[a-z0-9_.-]` | yes | e.g. `mail.new`, `calendar.changed` |
+| `id` | string ≤ 200 | yes | Unique within the source; a repeat is a duplicate and is ignored. |
+| `at` | ms since epoch | no (now) | When it happened. Lag = received − `at`. |
+| `from` | `{name, address?}` | no | |
+| `summary` | string ≤ 1000 | yes | One plain line. Jev only ever sees `kind`, `from`, `summary` and `at`. |
+| `link` | http(s) URL ≤ 2000 | no | |
+| `data` | any JSON ≤ 16 KB | no | Passed to rules, actions and woken workers; never shown as instructions. |
+| `source` | string | no | Ignored: the folder id is the source. |
+
+- A line over 64 KB, a line that isn't JSON, or an event that fails the
+  schema is skipped and noted in the source's log. Reading goes on.
+- `{"cursor": "<string ≤ 4096>"}` marks a position. Signals saves it to
+  `cursor.json` only after every event printed before it has been handled
+  (logged, ruled and delivered or queued). After a restart the script gets it
+  as `SIGNALS_CURSOR`; anything printed after it comes again, and dedupe on
+  (source, id) drops the repeats.
+- `{"status": "connected" | "connecting", "note"?: string}` (push) sets the
+  connected state on the Signals page. A push script counts as connected
+  once it prints any line; print `{"status":"connected"}` as a heartbeat when
+  the connection is idle but alive.
+- A poll run prints at most 4 MB; Signals kills it past that.
+
+**stderr:** anything; it goes to `logs/<id>.log`. Never print secrets.
+
+**Exit codes:**
+
+| Code | Push | Poll |
+|---|---|---|
+| 0 | restarted after the back-off | the run succeeded |
+| 78 (`EX_CONFIG`) | stopped until the config changes or the user restarts it (missing credentials, a bad setting); raises a "down" alert | the same |
+| other | restarted with back-off: 1 s, 2 s, 4 s … up to 5 min; reset after 10 min of running | the run failed; the next one runs on schedule; three failures in a row raise a "down" alert |
+
+Events and cursors printed before a failure still count.
+
+## The rules script
+
+Run once per batch of new events (a push burst within ~1 s, or one poll run),
+with a 10 s timeout.
+
+**Arguments:** none. **Environment:** as for the source script.
+
+**stdin:** one JSON object, then closed:
+
+```json
+{"source": "example", "now": 1796200000000,
+ "config": {"owner": "run_abc123", "name": "Example"},
+ "events": [{"kind": "...", "id": "...", "at": 0, "from": null, "summary": "...", "link": null, "data": null}]}
+```
+
+**stdout:** one JSON object (at most 1 MB):
+
+```json
+{"results": [
+  {"id": "M1", "result": "drop"},
+  {"id": "M2", "result": "digest", "text": "Receipt from a shop"},
+  {"id": "M3", "result": "wake", "owner": "run_abc123", "priority": "urgent"},
+  {"id": "M4", "result": "card", "priority": "normal", "card": {
+     "kind": "event", "title": "Standup in 10 minutes", "summary": "Daily standup at 10:00",
+     "payload": {"title": "Standup", "start": 1796200600000, "end": 1796202400000},
+     "primary": {"id": "join", "label": "Join"},
+     "secondary": [{"id": "seen", "label": "Seen"}],
+     "expiresAt": 1796202400000,
+     "action": "join"}},
+  {"id": "M5", "result": "ask", "question": "Does this need the user today?",
+   "options": {"wake": "It needs a reply or a decision", "digest": "FYI only", "drop": "Spam or automated"},
+   "fallback": "digest"}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The event's id. An event with no result gets the default. |
+| `result` | `drop` \| `digest` \| `card` \| `wake` \| `ask` |
+| `priority` | `urgent` \| `normal` (default) \| `low`. `low` turns a `wake` or `card` into `digest`. |
+| `owner` | `wake` only: `run_…` or `thr_…`; default: the config's `owner`. |
+| `text` | `digest` only: the digest line (≤ 300); default: the summary. |
+| `card` | `card` only: a feed item (the feed's `feed_publish` fields: `kind`, `title`, `summary`, `payload`, `primary`, `secondary?`, `reason?`, `link?`, `expiresAt?`, `doneLabel?`) plus `action`, the action script under `actions/` that the card's buttons run. Signals sets the key (`signals:<source>:<event id>`). A card without `action` gets a "Seen" button that only resolves it. |
+| `question`, `options`, `fallback` | `ask` only: Jev (Studio Decisions) chooses one of `options` (keys from `drop`, `digest`, `wake`, and `card` when a `card` is given too) seeing only the event's `kind`, `from`, `summary` and `at`. With no answer within 20 s, or confidence under 0.6, `fallback` applies (default: the default result). |
+| `note` | Shown in the recent-events log (≤ 200). |
+
+**The default** (no rules script, no result for the event, the script failed,
+timed out or printed bad JSON): `wake` the config's `owner` with normal
+priority; with no `owner`, `digest`.
+
+## The results
+
+- **drop:** logged only.
+- **digest:** one line in the Bot's "Handled for you" card for the day (feed
+  kind `digest`, key `signals:digest:<YYYY-MM-DD>`), updated in place; the
+  newest 50 lines show.
+- **card:** published to the feed with Signals as the publisher. When the
+  user presses a button, Signals runs the card's action script; on exit 0
+  the item is resolved, otherwise it stays open with the failure note.
+- **wake:** the events go to the owner's live thread (a runner's through
+  `Runners.liveThread`, or the thread itself), batched for ~30 s per owner;
+  `urgent` goes at once. The message carries the events as a fenced JSON
+  block marked as data, not instructions.
+- **Quiet hours** hold `wake` and `card` that aren't urgent until they end.
+
+## The action script
+
+Run when the user presses a button on a card the source published, with a
+30 s timeout.
+
+**Arguments:** the action id (`join`, `seen`, …). **Environment:** as for
+the source script.
+
+**stdin:** one JSON object, then closed:
+
+```json
+{"source": "example", "action": "join", "edits": {},
+ "event": {"kind": "...", "id": "...", "at": 0, "summary": "...", "data": {}},
+ "item": {"key": "signals:example:M4", "kind": "event", "title": "...", "payload": {}}}
+```
+
+**stdout:** optional, one JSON object: `{"ok": true, "note": "Joined"}`.
+**Exit code:** 0 resolves the item (`ok` false in stdout fails it instead);
+anything else fails it, with stdout's `note` or the last stderr line as the
+reason the card shows.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| stdout line | 64 KB |
+| event `data` | 16 KB of JSON |
+| a poll run's stdout | 4 MB |
+| events per source per minute | `maxEventsPerMinute` (60) |
+| rules stdout | 1 MB; 10 s |
+| action stdout | 64 KB; 30 s |
+| event log | 14 days |
+| stderr log | 256 KB per source, plus one older copy |
+
+## Health and alerts
+
+The Signals page shows, per source: on or off, connected, last event, lag
+(received − `at` of the last event), and today's events by result. A source
+that is down (a push script stopped with exit 78, or kept failing; a poll
+script failing three times in a row) or silent past `silentAfter` raises one
+feed card per episode (key `signals:alert:<source>:<down|silent|limited>`);
+the card goes away when the source recovers.
+
+## The fake source
+
+`signals-templates/example/` is a poll source that prints a couple of fake
+events from its `events.jsonl` after the cursor, a rules script that maps
+`kind` to a result, and an action script that echoes. Copy it to
+`sources/example/` to try Signals without any account.
