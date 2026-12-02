@@ -11,6 +11,7 @@ import { makeTempDir } from "@bb/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerServerCommands } from "../commands/server.js";
 import {
+  endServerExportTimeout,
   parseServerExportTimeout,
   withServerExportTimeout,
 } from "../commands/server-export-timeout.fork.js";
@@ -40,8 +41,12 @@ async function slowServer(delayMs: number): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+vi.mock("../cli-error-log.js", () => ({ appendCliErrorLogEntry: () => {} }));
+
 afterEach(async () => {
+  endServerExportTimeout();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   if (server !== null) {
     server.closeAllConnections();
     await new Promise((resolve) => server!.close(resolve));
@@ -53,7 +58,8 @@ describe("server export timeout", () => {
   it("parses seconds and refuses anything else", () => {
     expect(parseServerExportTimeout("1800")).toBe(1_800_000);
     expect(parseServerExportTimeout("0.5")).toBe(500);
-    for (const bad of ["0", "-1", "abc", ""]) {
+    expect(parseServerExportTimeout("0.001")).toBe(1);
+    for (const bad of ["0", "-1", "abc", "", "0.0001", "Infinity"]) {
       expect(() => parseServerExportTimeout(bad)).toThrow(/seconds/u);
     }
   });
@@ -63,7 +69,9 @@ describe("server export timeout", () => {
     const before = getGlobalDispatcher();
     await expect(
       withServerExportTimeout(300, () => fetch(url, { method: "POST" })),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      cause: { name: "HeadersTimeoutError", code: "UND_ERR_HEADERS_TIMEOUT" },
+    });
     expect(getGlobalDispatcher()).toBe(before);
     const response = await withServerExportTimeout(5000, () =>
       fetch(url, { method: "POST" }),
@@ -75,6 +83,7 @@ describe("server export timeout", () => {
 
   it("bb server export --timeout waits for a slow server and writes the archive", async () => {
     const url = await slowServer(1200);
+    const before = getGlobalDispatcher();
     const outPath = join(await makeTempDir(), "server.tar.gz");
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -91,5 +100,36 @@ describe("server export timeout", () => {
       "5",
     ]);
     expect(await readFile(outPath)).toEqual(ARCHIVE);
+    expect(getGlobalDispatcher()).toBe(before);
+  });
+
+  it("bb server export --timeout fails when the server takes longer", async () => {
+    const url = await slowServer(1200);
+    const outPath = join(await makeTempDir(), "server.tar.gz");
+    vi.stubEnv("BB_DATA_DIR", await makeTempDir());
+    const errors: string[] = [];
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+      errors.push(String(line));
+    });
+    vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`process.exit:${String(code)}`);
+    });
+    const program = new Command().exitOverride();
+    registerServerCommands(program.enablePositionalOptions(), () => url);
+    await expect(
+      program.parseAsync([
+        "node",
+        "bb",
+        "server",
+        "export",
+        "--out",
+        outPath,
+        "--timeout",
+        "0.3",
+      ]),
+    ).rejects.toThrow("process.exit:1");
+    expect(errors.join("\n")).toMatch(/^Error: .*(?:timeout|fetch failed)/imu);
+    await expect(readFile(outPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
