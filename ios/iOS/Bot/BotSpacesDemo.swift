@@ -75,7 +75,7 @@ enum BotSpacesDemo {
     /// Memory's, the Library's and Archive's calls; `-qaDemoPageFail
     /// memory,library` fails them until `qa-duo/pages?recover-<page>`; with
     /// `-qaDemoCachedBot`, `qa-duo/pages?cutover` swaps in the loaded Bot list.
-    /// By command, not on the first call: Home's Memory row asks first.
+    /// By command, not on the first call: Home's Bot header asks for Memory's usage first.
     final class PageQA: @unchecked Sendable {
         static let shared = PageQA()
         let latency: Int?

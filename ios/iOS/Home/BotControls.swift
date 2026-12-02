@@ -22,9 +22,9 @@ extension BBClient {
     }
 }
 
-/// The Bot's controls, as on the desktop's header and Bot settings: Pause or
-/// Resume, Stop… (it also stops the threads the Bot started and its
-/// schedules), the Main conversation picker, and New Main.
+/// The Bot's controls, as on the desktop's header and Bot settings: Memory
+/// (with its usage), Pause or Resume, Stop… (it also stops the threads the
+/// Bot started and its schedules), the Main conversation picker, and New Main.
 struct BotControlsMenu: View {
     let bot: BotSpace
     let view: BotThreadsView?
@@ -37,6 +37,8 @@ struct BotControlsMenu: View {
 
     var body: some View {
         Menu {
+            MemoryMenuItem(botId: bot.id, id: "botMemory")
+            Divider()
             if bot.paused {
                 Button { act(.resume) } label: { Label("Resume \(bot.name)", systemImage: "play") }
                     .accessibilityIdentifier("botResume")
