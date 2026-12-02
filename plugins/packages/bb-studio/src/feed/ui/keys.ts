@@ -54,3 +54,17 @@ export function focusAfterLeaving(ids: readonly string[], leaving: string): stri
   if (index < 0) return ids[0] ?? null;
   return ids[index + 1] ?? ids[index - 1] ?? null;
 }
+
+/**
+ * Where focus goes once `leaving` has left the list, whatever took it away:
+ * the first row after it in the list as it was (`before`) that is still
+ * there (`after`), else the nearest one before it; null when none is.
+ */
+export function neighbourStaying(before: readonly string[], leaving: string, after: readonly string[]): string | null {
+  const index = before.indexOf(leaving);
+  if (index < 0) return null;
+  const staying = new Set(after);
+  for (let at = index + 1; at < before.length; at += 1) if (staying.has(before[at]!)) return before[at]!;
+  for (let at = index - 1; at >= 0; at -= 1) if (staying.has(before[at]!)) return before[at]!;
+  return null;
+}

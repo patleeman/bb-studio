@@ -29,6 +29,8 @@ export const FEED_FILTERS_MAX = 3;
 export const FEED_TAGS_MAX = 8;
 /** Handled entries one call sends. */
 export const FEED_HANDLED_MAX = 50;
+/** The most rows one ⇧E's Undo brings back: a day's Handled rows, digest entries included. */
+export const FEED_HANDLED_RESTORE_MAX = 2_000;
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = text(200);
@@ -556,7 +558,9 @@ export const feedClientContract = defineRpcContract({
   /** Undo on a Handled for you row: the publisher hears it and undoes the work. */
   "feed.handled.undo": { input: z.object({ id: text(300) }), output: z.object({ row: feedHandledRow.nullable() }) },
   /** Clears today's Handled for you (⇧E): the rows go; nothing is undone. */
-  "feed.handled.clear": { input: botInput.extend({ timeZone: timeZone.optional() }), output: z.object({ cleared: z.number().int().min(0) }) },
+  /** ⇧E: hides today's Handled rows; `ids` brings them back through feed.handled.restore. */
+  "feed.handled.clear": { input: botInput.extend({ timeZone: timeZone.optional() }), output: z.object({ ids: z.array(z.string()) }) },
+  "feed.handled.restore": { input: botInput.extend({ ids: z.array(z.string().min(1).max(200)).max(FEED_HANDLED_RESTORE_MAX) }), output: z.object({ restored: z.number().int().min(0) }) },
   /** Where Ask about this goes for an item: your default for its publisher or filter, else its owner, else Main. */
   "feed.ask.target": { input: itemInput, output: z.object({ target: feedAskTarget }) },
   /** Sets (or with null clears) the thread Ask goes to for a publisher's items or a filter's. */

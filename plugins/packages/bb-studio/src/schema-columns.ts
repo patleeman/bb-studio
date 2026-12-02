@@ -19,9 +19,10 @@ export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string
     // Home (src/feed/home.ts): the anchor (JSON) and when a meeting ends (it leaves then), the tags and own filter ids (JSON), the unread mark
     // (1 unread; NULL, an item from before it, reads as read), when it last came to the Inbox, and the
     // owner Ask goes to by default (a Signals source's owner: a thread id, or a runner id read at Ask time), and an older
-    // digest's entries the user undid (JSON ids: each is undone once).
+    // digest's entries the user undid (JSON ids: each is undone once) and cleared from Handled for you (JSON ids; ⇧E's Undo
+    // takes them back).
     ["anchor", "TEXT"], ["ends_at", "INTEGER"], ["tags", "TEXT"], ["filter_ids", "TEXT"], ["unread", "INTEGER"], ["surfaced_at", "INTEGER"], ["owner_thread", "TEXT"],
-    ["digest_undone", "TEXT"]],
+    ["digest_undone", "TEXT"], ["digest_cleared", "TEXT"]],
 };
 
 /**

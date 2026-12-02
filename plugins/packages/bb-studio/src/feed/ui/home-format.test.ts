@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FeedHomeRow, FeedItem } from "../contract";
 import { EXAMPLES, feedItem } from "../test/items";
 import { actionHint } from "./actions";
-import { ago, changedSpan, homeSections, initials, marker, navOrder, nextNeedingYou, nowLineIndex, sender, soon } from "./home-format";
+import { ago, changedSpan, detail, homeSections, initials, marker, navOrder, nextNeedingYou, nowLineIndex, sender, soon } from "./home-format";
 import { homeKey } from "./keys";
 import { stripWindow } from "./MeetingBody";
 
@@ -27,6 +27,13 @@ describe("Home rows", () => {
     expect(ago(Date.UTC(2026, 11, 1, 9, 12), NOW, DAY_START, "UTC")).toBe("9:12");
     expect(ago(Date.UTC(2026, 10, 30, 9), NOW, DAY_START, "UTC")).toBe("Mon");
     expect(ago(Date.UTC(2026, 10, 2), NOW, DAY_START, "UTC")).toBe("Nov 2");
+  });
+
+  it("says when an overdue row was due in the user's zone, not the machine's", () => {
+    const tokyoStart = Date.UTC(2026, 10, 30, 15); // Dec 1, midnight in Tokyo
+    const due = row("a", { at: Date.UTC(2026, 11, 1, 0, 30), overdue: true }, { publisher: { type: "thread", id: "thr_x", title: "Bills" } });
+    expect(detail(due, { start: tokyoStart, timeZone: "Asia/Tokyo" })).toBe("Bills · was due at 9:30");
+    expect(detail(due, { start: DAY_START, timeZone: "UTC" })).toBe("Bills · was due at 12:30");
   });
 
   it("names an email by its sender, with initials, and marks a drafted reply", () => {

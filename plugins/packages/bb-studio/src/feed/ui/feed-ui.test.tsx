@@ -67,7 +67,8 @@ const type = (element: HTMLTextAreaElement | HTMLInputElement, value: string) =>
   setter.call(element, value);
   element.dispatchEvent(new Event("input", { bubbles: true }));
 });
-const key = (init: KeyboardEventInit, target: EventTarget = window) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+// A key goes where the browser sends it: to the focused element, else the body.
+const key = (init: KeyboardEventInit, target: EventTarget = document.activeElement ?? document.body) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
 
 function card(item: FeedItem, handlers: Partial<Parameters<typeof FeedCard>[0]> = {}) {
   const props = { onAct: vi.fn(), onEdit: vi.fn(), onSnooze: vi.fn(), onPickTime: vi.fn(), onFeedback: vi.fn(), onOpen: vi.fn(), ...handlers };
@@ -532,7 +533,7 @@ describe("FeedPage (Home)", () => {
     click($("[data-testid=home-chip-email]"));
     expect(rows()).toEqual(["fd_m1"]);
     const commands = homeCommands();
-    expect(commands.map((command) => command.title)).toEqual(expect.arrayContaining(["Filter: All", "Filter: Email", "Home: Next that needs you", "Home: Clear Handled for you", "Home: Keyboard shortcuts"]));
+    expect(commands.map((command) => command.title)).toEqual(expect.arrayContaining(["Filter: All", "Filter: Email", "Home: Next that needs you", "Home: Keyboard shortcuts"]));
     act(() => commands.find((command) => command.title === "Filter: All")!.run());
     expect(rows()).toEqual(["fd_a", "fd_m1"]);
   });
@@ -608,14 +609,18 @@ describe("FeedPage (Home)", () => {
     expect($("[data-open]")).not.toBeNull();
   });
 
-  it("Handled for you is folded at the bottom; open, its rows undo, and ⇧E clears them", async () => {
+  it("Handled for you is folded at the bottom; open, its rows undo, and ⇧E hides them only from the open list, with an Undo", async () => {
     const handled = [
       { id: "fh_1", text: "Archived 3 newsletters", who: "Inbox sweep", at: NOW - HOUR, undo: true, link: null, undone: false, publisher: { type: "thread", id: "thr_sweep", title: "Inbox sweep" } },
       { id: "fh_2", text: "Paid the water bill", who: "Bills", at: NOW - 2 * HOUR, undo: false, link: { label: "Open", href: "/pages/x" }, undone: false, publisher: { type: "thread", id: "thr_bills", title: "Bills" } },
     ];
     state.overview = home([feedItem("email")], { handled });
-    state.answers["feed.handled.clear"] = { cleared: 2 };
+    state.answers["feed.handled.clear"] = { ids: ["fh_1", "fh_2"] };
+    const titles = () => homeCommands().map((command) => command.title);
     render(<FeedPage />);
+    // Folded: ⇧E does nothing, and ⌘K offers no Clear.
+    key({ key: "E", shiftKey: true });
+    expect(titles()).not.toContain("Home: Clear Handled for you");
     expect($("[data-testid=home-handled]")?.textContent).toContain("Handled for you today · 2");
     expect($("[data-testid=home-handled-rows]")).toBeNull();
     click($("[data-testid=home-handled]"));
@@ -623,9 +628,22 @@ describe("FeedPage (Home)", () => {
     expect(state.call).toHaveBeenCalledWith("feed.handled.undo", { id: "fh_1" });
     click([...container.querySelectorAll("[data-testid=home-handled-rows] button")].find((button) => button.textContent === "Open")!);
     expect(state.open).toHaveBeenCalledWith("/pages/x", { source: "botPage", title: "Open" });
+    // Open, but the focus on an item: still nothing.
+    click($("[data-row=fd_email]"));
     key({ key: "E", shiftKey: true });
-    expect(state.call).toHaveBeenCalledWith("feed.handled.clear", { botId: "bot_main", timeZone: zone });
+    expect(titles()).not.toContain("Home: Clear Handled for you");
+    expect(state.call).not.toHaveBeenCalledWith("feed.handled.clear", expect.anything());
+    // On a Handled row: ⇧E hides the rows, and the toast's Undo brings the same ones back.
+    key({ key: "j" });
+    expect($("[data-testid=home-handled-pane]")).not.toBeNull();
+    expect(titles()).toContain("Home: Clear Handled for you");
+    key({ key: "E", shiftKey: true });
     await flush();
+    expect(state.call).toHaveBeenCalledWith("feed.handled.clear", { botId: "bot_main", timeZone: zone });
+    expect($("[data-testid=feed-toast]")?.textContent).toContain("Cleared 2 handled");
+    click([...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!);
+    await flush();
+    expect(state.call).toHaveBeenCalledWith("feed.handled.restore", { botId: "bot_main", ids: ["fh_1", "fh_2"] });
   });
 
   it("Ask: T focuses the field, ↵ asks the owner with the item, the answer streams in, and an agent's draft edit can be undone", async () => {
@@ -646,11 +664,14 @@ describe("FeedPage (Home)", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
     expect(state.call).toHaveBeenCalledWith("feed.ask.reply", { threadId: "thr_sweep", askId: "ask_1" });
     expect($("[data-testid=home-ask-answer]")?.textContent).toContain("Adding a line");
-    // The owner changed the draft: the pane marks the new words, and Undo puts the old text back.
+    // The owner's turn changed the draft: once the answer is done, the pane marks the new words, and Undo puts the old text back.
     const edited = { ...item, payload: { ...item.payload, draft: { body: "Hi Ines, yes to all three. 15% off year two." } } };
     state.overview = home([edited]);
     render(<FeedPage />);
     await flush();
+    expect($("[data-testid=home-ask-edit]")).toBeNull();
+    state.answers["feed.ask.reply"] = { text: "Added a line", done: true };
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
     expect($("[data-testid=feed-draft-edit]")?.textContent).toBe(" 15% off year two.");
     click($("[data-testid=home-ask-undo-edit]"));
     expect(state.call).toHaveBeenCalledWith("feed.edit", { id: "fd_email", edits: { "draft.body": "Hi Ines, yes to all three." } });
@@ -690,6 +711,139 @@ describe("FeedPage (Home)", () => {
     state.overview = home([]);
     render(<FeedPage />);
     expect($("[data-testid=feed-empty]")?.textContent).toContain("Nothing needs you.");
+  });
+
+  describe("review fixes", () => {
+    const ask = async (question: string) => {
+      const input = $<HTMLInputElement>("[data-testid=home-ask-input]")!;
+      act(() => input.focus());
+      type(input, question);
+      await act(async () => { input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    };
+    const finish = async () => {
+      state.answers["feed.ask.reply"] = { text: "Done", done: true };
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+    };
+
+    it("Ask offers no Keep/Undo for the user's own draft edits, during the answer or after it", async () => {
+      const item = feedItem("email");
+      state.overview = home([item]);
+      state.answers["feed.ask"] = { threadId: "thr_main", title: "Main", askId: "ask_1" };
+      state.answers["feed.ask.reply"] = { text: "Looking", done: false };
+      render(<FeedPage />);
+      await flush();
+      await ask("Shorter?");
+      // The user edits the draft while the answer comes in; the answer changes nothing.
+      state.overview = home([{ ...item, edits: { "draft.body": "My own words." } }]);
+      render(<FeedPage />);
+      await finish();
+      expect($("[data-testid=home-ask-edit]")).toBeNull();
+      expect($("[data-testid=feed-draft-edit]")).toBeNull();
+      // A later edit by the user isn't the agent's either.
+      state.overview = home([{ ...item, edits: { "draft.body": "Later words." } }]);
+      render(<FeedPage />);
+      await flush();
+      expect($("[data-testid=home-ask-edit]")).toBeNull();
+    });
+
+    it("Keep/Undo goes away once the user edits the agent's draft, so Undo can't write over it", async () => {
+      const item = feedItem("email");
+      state.overview = home([item]);
+      state.answers["feed.ask"] = { threadId: "thr_main", title: "Main", askId: "ask_1" };
+      state.answers["feed.ask.reply"] = { text: "Looking", done: false };
+      render(<FeedPage />);
+      await flush();
+      await ask("Shorter?");
+      const edited = { ...item, payload: { ...item.payload, draft: { body: "Short." } } };
+      state.overview = home([edited]);
+      render(<FeedPage />);
+      await finish();
+      expect($("[data-testid=home-ask-edit]")).not.toBeNull();
+      state.overview = home([{ ...edited, edits: { "draft.body": "Short, and mine." } }]);
+      render(<FeedPage />);
+      await flush();
+      expect($("[data-testid=home-ask-edit]")).toBeNull();
+    });
+
+    it("↵ opens only the focused row; on a button it does what the button does", () => {
+      state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      render(<FeedPage />);
+      const picker = $("[data-testid=home-ask-picker]")!;
+      act(() => picker.focus());
+      const onButton = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      act(() => { picker.dispatchEvent(onButton); });
+      expect(onButton.defaultPrevented).toBe(false);
+      expect(state.call).not.toHaveBeenCalledWith("feed.read", expect.anything());
+      act(() => $<HTMLElement>("[data-row=fd_m1]")!.focus());
+      key({ key: "Enter" });
+      expect(state.call).toHaveBeenCalledWith("feed.read", { id: "fd_m1" });
+    });
+
+    it("keys pressed outside Home do nothing in it", () => {
+      state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      render(<FeedPage />);
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      try {
+        act(() => outside.focus());
+        for (const init of [{ key: "j" }, { key: "/" }, { key: "?" }, { key: "Enter" }, { key: "E", shiftKey: true }, { key: "Enter", metaKey: true }]) key(init, outside);
+        expect(open()).toBe("fd_m1");
+        expect($("[data-testid=home-search]")).toBeNull();
+        expect($("[data-testid=home-keys]")).toBeNull();
+        expect(state.call.mock.calls.map(([method]) => method)).not.toContain("feed.act");
+        expect(state.call).not.toHaveBeenCalledWith("feed.read", expect.anything());
+      } finally {
+        outside.remove();
+      }
+    });
+
+    it("⌘↵ in Ask sends the question and in search opens the first match; neither runs the item's action", async () => {
+      state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      state.answers["feed.ask"] = { threadId: "thr_main", title: "Main", askId: "ask_1" };
+      state.answers["feed.ask.reply"] = { text: "", done: false };
+      render(<FeedPage />);
+      await flush();
+      const input = $<HTMLInputElement>("[data-testid=home-ask-input]")!;
+      act(() => input.focus());
+      type(input, "Why?");
+      await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true })); });
+      expect(state.call).toHaveBeenCalledWith("feed.ask", { id: "fd_m1", question: "Why?" });
+      act(() => $<HTMLElement>("[data-row=fd_m1]")!.focus());
+      key({ key: "/" });
+      const search = $<HTMLInputElement>("[data-testid=home-search]")!;
+      act(() => search.focus());
+      type(search, "Rui");
+      key({ key: "Enter", metaKey: true }, search);
+      expect(open()).toBe("fd_m2");
+      expect(state.call.mock.calls.map(([method]) => method)).not.toContain("feed.act");
+    });
+
+    it("draws a meeting on another day on that day's strip", () => {
+      const start = homeDay(NOW, zone).tomorrowEnd - 9 * HOUR;
+      const meeting = feedItem("event", { id: "fd_tmr", title: "Design sync", anchor: { type: "start", at: start, end: start + HOUR }, payload: { title: "Design sync", start, end: start + HOUR } });
+      state.overview = home([meeting]);
+      render(<FeedPage />);
+      click($("[data-testid=home-tomorrow]"));
+      click($("[data-row=fd_tmr]"));
+      const block = [...container.querySelectorAll<HTMLElement>("[data-testid=home-strip] span[title]")].find((span) => span.title === "Design sync")!;
+      expect(parseFloat(block.style.left)).toBeLessThan(100);
+      expect(parseFloat(block.style.width)).toBeGreaterThan(5);
+    });
+
+    it("when the open row leaves, by a refresh or a close elsewhere, its neighbour opens, not the top", () => {
+      const list = [mail("fd_a", "Ines Varga"), mail("fd_b", "Rui Costa"), mail("fd_c", "Mara Ito")];
+      state.overview = home(list);
+      render(<FeedPage />);
+      key({ key: "j" });
+      expect(open()).toBe("fd_b");
+      state.overview = home([list[0]!, list[2]!]);
+      render(<FeedPage />);
+      expect(open()).toBe("fd_c");
+      // The last one leaving: the one before it.
+      state.overview = home([list[0]!]);
+      render(<FeedPage />);
+      expect(open()).toBe("fd_a");
+    });
   });
 
   describe("the title-bar line outside Home", () => {

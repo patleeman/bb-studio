@@ -4,8 +4,10 @@
 // you folded at the bottom. Right: the open item drawn by its kind, its
 // action bar, and Ask underneath. Keys: J/K move, ↵ opens, ⌘↵ acts, E
 // finishes, S snoozes, W is Won't do, N goes to what needs you, T asks,
-// "." opens More, / searches, ⇧E clears Handled, G then N or I jumps to a
-// group, ? shows them all; ⌘K has the filters and Home's commands.
+// "." opens More, / searches, ⇧E hides Handled for you (open and focused,
+// with an Undo), G then N or I jumps to a group, ? shows them all; ⌘K has
+// the filters and Home's commands. Keys count only inside Home, and ↵ only
+// on a row.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../../kit/ui/icon";
@@ -14,6 +16,7 @@ import { errorMessage } from "../../kit/format";
 import { BotPageLayout } from "../../ui/bot-page";
 import { useCall, useLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
+import { keyInScope } from "../../ui/typing-target";
 import { SAFE_HREF } from "../validate";
 import { outcomeWords } from "../actions";
 import { FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
@@ -24,7 +27,7 @@ import { MeetingBody, type StripMeeting } from "./MeetingBody";
 import { setHomeCommands } from "./home-commands";
 import { attachHome, takeHomeFocus } from "./home-focus";
 import { homeSections, navOrder, nextNeedingYou } from "./home-format";
-import { focusAfterLeaving, homeKey, moveFocus } from "./keys";
+import { focusAfterLeaving, homeKey, moveFocus, neighbourStaying } from "./keys";
 import type { Edits } from "./renderers";
 import { backAt } from "./snooze";
 
@@ -74,6 +77,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const [editBefore, setEditBefore] = useState<string | null>(null);
   const controlRef = useRef<FeedCardControl | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const scopeRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const askRef = useRef<HTMLInputElement>(null);
 
@@ -84,7 +88,13 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const heldRows = useMemo<FeedHomeRow[]>(() => (heldOpen ? held.flatMap((group) => group.items) : []).map((item) => ({ item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [] })), [held, heldOpen]);
   const rows = useMemo(() => [...view.next, ...view.tomorrow, ...view.inbox, ...heldRows], [view, heldRows]);
   const ids = useMemo(() => [...navOrder(view), ...heldRows.map((row) => row.item.id), ...(handledOpen ? handled.map((row) => row.id) : [])], [view, heldRows, handled, handledOpen]);
-  const current = focus && ids.includes(focus) ? focus : ids[0] ?? null;
+  // When the open row leaves (closed here, elsewhere, or by a refresh), its neighbour opens, not the top.
+  const shownIds = useRef<readonly string[]>([]);
+  const current = focus && ids.includes(focus) ? focus : (focus ? neighbourStaying(shownIds.current, focus, ids) : null) ?? ids[0] ?? null;
+  useEffect(() => {
+    if (ids.length) shownIds.current = ids;
+    if (focus && current && focus !== current && !ids.includes(focus)) setFocus(current);
+  }, [ids, focus, current]);
   const focusedRow = rows.find((row) => row.item.id === current) ?? null;
   const focused = focusedRow?.item ?? null;
   const focusedHandled = focused ? null : handled.find((row) => row.id === current) ?? null;
@@ -107,9 +117,14 @@ export default function FeedPage({ botId }: { botId?: string }) {
   }, [refresh]);
 
   const select = useCallback((id: string | null) => setFocus(id), []);
-  // The open row stays in view, also when it arrives before its list has loaded.
+  // The open row stays in view, also when it arrives before its list has loaded, and
+  // takes the keyboard focus unless the user is somewhere else (Ask, search, the draft).
   useEffect(() => {
-    if (current) listRef.current?.querySelector<HTMLElement>(`[data-row="${current}"]`)?.scrollIntoView?.({ block: "nearest" });
+    const row = current ? listRef.current?.querySelector<HTMLElement>(`[data-row="${current}"]`) : null;
+    if (!row) return;
+    row.scrollIntoView?.({ block: "nearest" });
+    const active = document.activeElement;
+    if (!active || active === document.body || listRef.current?.contains(active)) row.focus({ preventScroll: true });
   }, [current]);
 
   // A row the title-bar line opened (HeadsUp.tsx): shown unfiltered, and with T the cursor in its Ask.
@@ -163,17 +178,23 @@ export default function FeedPage({ botId }: { botId?: string }) {
     await call("feed.handled.undo", { id: row.id });
     setToast({ text: `Undoing: ${row.text}`, undo: null });
   });
+  // ⇧E: only from the open Handled list, where the rows it hides are in view; Undo brings them back.
+  const canClear = handledOpen && focusedHandled != null;
   const clearHandled = () => run(async () => {
-    const { cleared } = await call("feed.handled.clear", { ...(target ? { botId: target } : {}), timeZone });
-    if (cleared) setToast({ text: cleared === 1 ? "Cleared 1 handled" : `Cleared ${cleared} handled`, undo: null });
+    const bot = target ? { botId: target } : {};
+    const { ids: hidden } = await call("feed.handled.clear", { ...bot, timeZone });
     setHandledOpen(false);
+    if (!hidden.length) return;
+    const restore = () => void run(async () => { await call("feed.handled.restore", { ...bot, ids: hidden }); setHandledOpen(true); });
+    setToast({ text: hidden.length === 1 ? "Cleared 1 handled" : `Cleared ${hidden.length} handled`, undo: restore });
   });
+  const submitSearch = () => { const first = navOrder(view)[0]; if (first) select(first); searchRef.current?.blur(); };
   const openSearch = () => { setQuery((current) => current ?? ""); setTimeout(() => searchRef.current?.focus(), 0); };
   const toNeedsYou = () => { const to = nextNeedingYou(rows, current); if (to) select(to); };
 
   // One listener for the page's life; it reads the latest render through a ref.
-  const latest = useRef({ focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows });
-  latest.current = { focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows };
+  const latest = useRef({ focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows, canClear });
+  latest.current = { focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows, canClear };
   const actions = useRef({ select, toNeedsYou, openSearch, clearHandled, markRead, openLink });
   actions.current = { select, toNeedsYou, openSearch, clearHandled, markRead, openLink };
   useEffect(() => {
@@ -182,7 +203,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
       const state = latest.current;
       const doing = actions.current;
       const key = homeKey(event);
-      if (!key) return;
+      if (!key || !keyInScope(event.target, scopeRef.current)) return;
       if (key === "escape") {
         if (state.help) { event.preventDefault(); setHelp(false); }
         else if (askRef.current && document.activeElement === askRef.current) askRef.current.blur();
@@ -204,7 +225,10 @@ export default function FeedPage({ botId }: { botId?: string }) {
       if (key === "needsYou") { event.preventDefault(); doing.toNeedsYou(); return; }
       if (key === "search") { event.preventDefault(); doing.openSearch(); return; }
       if (key === "help") { event.preventDefault(); setHelp(true); return; }
-      if (key === "clearHandled") { event.preventDefault(); void doing.clearHandled(); return; }
+      if (key === "clearHandled") { if (state.canClear) { event.preventDefault(); void doing.clearHandled(); } return; }
+      // ↵ opens the row that has the focus; on anything else (a button, a link) it does what that does.
+      const onRow = event.target instanceof Element && event.target.closest("[data-row]")?.getAttribute("data-row") === state.current;
+      if (key === "open" && !onRow) return;
       if (state.focusedHandled) {
         const row = state.focusedHandled;
         if (key === "open" && row.link) { event.preventDefault(); doing.openLink(row.link.href, row.link.label); }
@@ -231,9 +255,9 @@ export default function FeedPage({ botId }: { botId?: string }) {
     ...(chips ?? []).map((chip) => ({ key: `studio:home:filter:${chip.id}`, title: `Filter: ${chip.name}`, icon: "Filter", keywords: ["home", "filter"], run: () => setFilter(chip.id) })),
     { key: "studio:home:needs-you", title: "Home: Next that needs you", icon: "AlertCircle", keywords: ["home"], shortcut: "N", run: () => actions.current.toNeedsYou() },
     { key: "studio:home:search", title: "Home: Search", icon: "Search", keywords: ["home", "find"], shortcut: "/", run: () => actions.current.openSearch() },
-    { key: "studio:home:clear-handled", title: "Home: Clear Handled for you", icon: "CircleCheck", keywords: ["home", "handled"], shortcut: "⇧E", run: () => void actions.current.clearHandled() },
+    ...(canClear ? [{ key: "studio:home:clear-handled", title: "Home: Clear Handled for you", icon: "CircleCheck", keywords: ["home", "handled"], shortcut: "⇧E", run: () => void actions.current.clearHandled() }] : []),
     { key: "studio:home:keys", title: "Home: Keyboard shortcuts", icon: "CircleQuestion", keywords: ["home", "keys", "help"], shortcut: "?", run: () => setHelp(true) },
-  ]), [chips]);
+  ]), [chips, canClear]);
 
   const loaded = data != null;
   const day = data?.day ?? { start: now, end: now, tomorrowEnd: now, timeZone };
@@ -258,47 +282,49 @@ export default function FeedPage({ botId }: { botId?: string }) {
         </button>
       </>
     }>
-      <div className="flex min-h-0 flex-1 gap-2 @max-3xl/bot-page:flex-col">
-        <HomeList view={view} day={day} now={now} tomorrow={view.tomorrowCount} total={total} filters={data?.filters ?? []}
-          filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} searchRef={searchRef}
-          selected={current} onSelect={select}
-          nextOpen={nextOpen} onNextOpen={setNextOpen} tomorrowOpen={tomorrowOpen} onTomorrowOpen={setTomorrowOpen}
-          handled={handled} handledOpen={handledOpen} onHandledOpen={setHandledOpen}
-          onUndo={(row) => void undoHandled(row)} onOpenHandled={(row) => row.link && openLink(row.link.href, row.link.label)}
-          held={held} heldOpen={heldOpen} onHeldOpen={setHeldOpen} listRef={listRef} />
-        <section aria-label="Reading pane" data-testid="home-pane" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
-          {error ? <p role="alert" className="mx-5 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
-          {focused ? (
-            <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef} variant="pane"
-              body={meeting ? <MeetingBody item={focused} others={meetings} dayStart={day.start} timeZone={day.timeZone} /> : undefined}
-              highlight={editBefore != null ? { "draft.body": editBefore } : undefined}
-              snoozeOpen={snoozeOpen} onSnoozeOpenChange={setSnoozeOpen} moreOpen={moreOpen} onMoreOpenChange={setMoreOpen}
-              onAct={(action, edits, input) => void act(focused, action, edits, input)}
-              onEdit={(edits) => edit(focused, edits)}
-              onSnooze={(until) => void snooze(focused, until)}
-              onPickTime={() => setPicking(true)}
-              onFeedback={(value, reason, note) => void feedback(focused, value, reason, note)}
-              onOpen={openLink}
-              below={<>
-                {picking ? <PickTime now={now} onCancel={() => setPicking(false)} onPick={(until) => { setPicking(false); void snooze(focused, until); }} /> : null}
-                <AskChat item={focused} inputRef={askRef} onEditShown={setEditBefore} onOpenThread={(threadId, title) => openLink(`/threads/${encodeURIComponent(threadId)}`, title)} />
-              </>} />
-          ) : focusedHandled ? (
-            <HandledPane row={focusedHandled} timeZone={day.timeZone} onUndo={() => void undoHandled(focusedHandled)} onOpen={() => focusedHandled.link && openLink(focusedHandled.link.href, focusedHandled.link.label)} />
-          ) : loaded ? (
-            <div className="grid flex-1 place-items-center text-[13px] text-muted-foreground" data-testid="home-pane-empty">{ids.length ? "Pick something on the left." : "Nothing needs you."}</div>
-          ) : null}
-        </section>
-      </div>
-      {help ? <KeySheet onClose={() => setHelp(false)} /> : null}
-      {toast ? (
-        <div role="status" data-testid="feed-toast" className="fixed right-5 bottom-5 z-50 flex h-11 items-center gap-3 rounded-lg bg-popover pr-2 pl-3.5 text-[13px] text-popover-foreground shadow-lg ring-1 ring-border">
-          <Icon name="studio/moon" className="size-3.5 text-muted-foreground" />
-          <b className="font-medium">{toast.text}</b>
-          {toast.undo ? <button type="button" className="px-2 font-semibold text-primary" onClick={() => { toast.undo?.(); setToast(null); }}>Undo</button> : null}
-          <button type="button" aria-label="Dismiss" className="grid size-6 place-items-center text-muted-foreground" onClick={() => setToast(null)}><Icon name="X" className="size-3" /></button>
+      <div ref={scopeRef} className="contents">
+        <div className="flex min-h-0 flex-1 gap-2 @max-3xl/bot-page:flex-col">
+          <HomeList view={view} day={day} now={now} tomorrow={view.tomorrowCount} total={total} filters={data?.filters ?? []}
+            filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} searchRef={searchRef} onSearchSubmit={submitSearch}
+            selected={current} onSelect={select}
+            nextOpen={nextOpen} onNextOpen={setNextOpen} tomorrowOpen={tomorrowOpen} onTomorrowOpen={setTomorrowOpen}
+            handled={handled} handledOpen={handledOpen} onHandledOpen={setHandledOpen}
+            onUndo={(row) => void undoHandled(row)} onOpenHandled={(row) => row.link && openLink(row.link.href, row.link.label)}
+            held={held} heldOpen={heldOpen} onHeldOpen={setHeldOpen} listRef={listRef} />
+          <section aria-label="Reading pane" data-testid="home-pane" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
+            {error ? <p role="alert" className="mx-5 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
+            {focused ? (
+              <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef} variant="pane"
+                body={meeting ? <MeetingBody item={focused} others={meetings} timeZone={day.timeZone} /> : undefined}
+                highlight={editBefore != null ? { "draft.body": editBefore } : undefined}
+                snoozeOpen={snoozeOpen} onSnoozeOpenChange={setSnoozeOpen} moreOpen={moreOpen} onMoreOpenChange={setMoreOpen}
+                onAct={(action, edits, input) => void act(focused, action, edits, input)}
+                onEdit={(edits) => edit(focused, edits)}
+                onSnooze={(until) => void snooze(focused, until)}
+                onPickTime={() => setPicking(true)}
+                onFeedback={(value, reason, note) => void feedback(focused, value, reason, note)}
+                onOpen={openLink}
+                below={<>
+                  {picking ? <PickTime now={now} onCancel={() => setPicking(false)} onPick={(until) => { setPicking(false); void snooze(focused, until); }} /> : null}
+                  <AskChat item={focused} inputRef={askRef} onEditShown={setEditBefore} onOpenThread={(threadId, title) => openLink(`/threads/${encodeURIComponent(threadId)}`, title)} />
+                </>} />
+            ) : focusedHandled ? (
+              <HandledPane row={focusedHandled} timeZone={day.timeZone} onUndo={() => void undoHandled(focusedHandled)} onOpen={() => focusedHandled.link && openLink(focusedHandled.link.href, focusedHandled.link.label)} />
+            ) : loaded ? (
+              <div className="grid flex-1 place-items-center text-[13px] text-muted-foreground" data-testid="home-pane-empty">{ids.length ? "Pick something on the left." : "Nothing needs you."}</div>
+            ) : null}
+          </section>
         </div>
-      ) : null}
+        {help ? <KeySheet onClose={() => setHelp(false)} /> : null}
+        {toast ? (
+          <div role="status" data-testid="feed-toast" className="fixed right-5 bottom-5 z-50 flex h-11 items-center gap-3 rounded-lg bg-popover pr-2 pl-3.5 text-[13px] text-popover-foreground shadow-lg ring-1 ring-border">
+            <Icon name="studio/moon" className="size-3.5 text-muted-foreground" />
+            <b className="font-medium">{toast.text}</b>
+            {toast.undo ? <button type="button" className="px-2 font-semibold text-primary" onClick={() => { toast.undo?.(); setToast(null); }}>Undo</button> : null}
+            <button type="button" aria-label="Dismiss" className="grid size-6 place-items-center text-muted-foreground" onClick={() => setToast(null)}><Icon name="X" className="size-3" /></button>
+          </div>
+        ) : null}
+      </div>
     </BotPageLayout>
   );
 }
@@ -319,7 +345,7 @@ function HandledPane({ row, timeZone, onUndo, onOpen }: { row: FeedHandledRow; t
 export const HOME_KEYS: [string, string][] = [
   ["J / K", "Next or previous row"], ["↵", "Open the row"], ["⌘↵", "The item's main action"], ["E", "Finish (Done, Archive)"],
   ["S", "Snooze"], ["W", "Won't do"], ["N", "Next that needs you"], ["T", "Ask about it"], [".", "More actions"], ["/", "Search"],
-  ["⌘K", "Commands and filters"], ["⇧E", "Clear Handled for you"], ["G then N / I", "Go to Now & next or the Inbox"], ["Esc", "Leave the Ask field"], ["?", "These keys"],
+  ["⌘K", "Commands and filters"], ["⇧E", "Clear Handled for you (open it first)"], ["G then N / I", "Go to Now & next or the Inbox"], ["Esc", "Leave the Ask field"], ["?", "These keys"],
 ];
 
 function KeySheet({ onClose }: { onClose(): void }) {

@@ -245,7 +245,7 @@ describe("Handled for you", () => {
     expect(feed.store.get(item.id)?.state).toBe("new");
   });
 
-  it("maps an older digest item's entries, runs its Undo, and Clear closes it as kept", async () => {
+  it("maps an older digest item's entries and runs its Undo; Clear hides today's rows, closes nothing, and its Undo brings them back", async () => {
     const { feed, sent } = setup();
     const item = await itemOf(feed.publishFromThread("thr_sweep", { ...EXAMPLES.digest, primary: undefined, secondary: undefined, key: "digest:today", payload: { entries: [{ id: "e1", text: "Archived 12 newsletters", undoable: true, at: T0 - HOUR }] } }));
     const home = feed.home(undefined, ZONE);
@@ -255,8 +255,19 @@ describe("Handled for you", () => {
     expect(sent.at(-1)!.text).toMatch(/"actionId":"undo"/);
     await feed.resolveFromThread("thr_sweep", { id: item.id }, false, "Couldn't undo");
     await feed.handledFromThread("thr_sweep", [{ id: "news", text: "Archived 3 newsletters" }]);
-    expect(feed.clearHandled(undefined, ZONE)).toBe(2);
-    expect(feed.store.get(item.id)).toMatchObject({ state: "done", closedAs: "kept" });
+    const shown = feed.home(undefined, ZONE).handled.map((row) => row.id).sort();
+    expect(shown).toHaveLength(2);
+    const hidden = feed.clearHandled(undefined, ZONE);
+    expect([...hidden].sort()).toEqual(shown);
+    expect(feed.store.get(item.id)?.state).toBe("new");
+    expect(feed.home(undefined, ZONE).handled).toEqual([]);
+    // Clearing again hides nothing more; Undo brings both rows back.
+    expect(feed.clearHandled(undefined, ZONE)).toEqual([]);
+    expect(feed.restoreHandled(undefined, hidden)).toBe(2);
+    expect(feed.home(undefined, ZONE).handled.map((row) => row.id).sort()).toEqual(shown);
+    // Another Bot's ids bring nothing back.
+    feed.clearHandled(undefined, ZONE);
+    expect(feed.restoreHandled("bot_other", hidden)).toBe(0);
     expect(feed.home(undefined, ZONE).handled).toEqual([]);
   });
 });

@@ -1,9 +1,10 @@
 // Ask about this, under the reading pane: "Ask [thread ▾] about this…".
 // The question goes to the item's owner by default (else Main), with the
 // item as a fenced data block (feed.ask); the answer streams in place
-// (feed.ask.reply, polled until the turn ends). When the owner changes the
-// item's draft meanwhile, the pane highlights the change and this offers
-// Keep the edit or Undo the edit.
+// (feed.ask.reply, polled until the turn ends). When the answer's turn
+// changed the item's draft (a feed_update replaces the payload; the user's
+// own edits only ever touch item.edits), the pane highlights the change and
+// this offers Keep the edit or Undo the edit.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Icon } from "../../kit/ui/icon";
 import { errorMessage } from "../../kit/format";
@@ -21,10 +22,16 @@ const GIVE_UP_MS = 10 * 60_000;
 interface AskThread { threadId: string; title: string; role: "owner" | "main" | "recent" }
 interface Exchange { question: string; threadId: string; title: string; askId: string; text: string; done: boolean; error: string | null }
 
-/** The draft an agent may change: the text the pane shows for draft.body, or null. */
+/** The draft as the pane shows it for draft.body (with the user's edits), or null. */
 export function draftOf(item: FeedItem): string | null {
+  const body = publishedDraft(item);
+  return body == null ? null : editValue(item.edits, "draft.body", body);
+}
+
+/** The draft as its publisher last wrote it: only an update from the agent changes this. */
+function publishedDraft(item: FeedItem): string | null {
   const draft = (item.payload as { draft?: { body?: string } }).draft;
-  return draft ? editValue(item.edits, "draft.body", draft.body ?? "") : null;
+  return draft ? draft.body ?? "" : null;
 }
 
 const KIND_NOUN: Partial<Record<FeedItem["kind"], string>> = { email: "email", event: "meeting", invite: "invite", task: "task", github_pr: "pull request", decision: "decision" };
@@ -45,9 +52,12 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
   const [question, setQuestion] = useState("");
   const [exchange, setExchange] = useState<Exchange | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [edit, setEdit] = useState<{ before: string } | null>(null);
-  const draftBefore = useRef<string | null>(null);
+  // The agent's edit on show: the draft before the question, and as the answer left it.
+  const [edit, setEdit] = useState<{ before: string; after: string } | null>(null);
+  // The draft when the question went: as shown, and as published.
+  const asked = useRef<{ shown: string; published: string } | null>(null);
   const draft = draftOf(item);
+  const published = publishedDraft(item);
 
   const load = useCallback(() => {
     let live = true;
@@ -61,7 +71,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
   }, [call, item.id]);
   useEffect(() => {
     setPicked(null); setExchange(null); setEdit(null); setError(null); setQuestion("");
-    draftBefore.current = null;
+    asked.current = null;
     return load();
   }, [load]);
 
@@ -80,15 +90,19 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
     return () => { live = false; clearInterval(timer); };
   }, [call, exchange?.askId, exchange?.done, exchange?.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The owner changed the draft after the question: show it, to keep or undo.
+  // When the answer is done: the agent's edit to keep or undo, if its turn changed the draft.
   useEffect(() => {
-    const before = draftBefore.current;
-    if (before == null || draft == null || draft === before || edit) return;
-    setEdit({ before });
-    onEditShown(before);
-  }, [draft, edit, onEditShown]);
+    if (!exchange?.done || !asked.current) return;
+    const before = asked.current;
+    asked.current = null;
+    if (draft == null || published == null || published === before.published || draft === before.shown) return;
+    setEdit({ before: before.shown, after: draft });
+    onEditShown(before.shown);
+  }, [exchange?.done]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const settle = () => { draftBefore.current = null; setEdit(null); onEditShown(null); };
+  const settle = useCallback(() => { setEdit(null); onEditShown(null); }, [onEditShown]);
+  // Once the draft moves on from the agent's version (the user edits it), Undo no longer applies.
+  useEffect(() => { if (edit && draft !== edit.after) settle(); }, [draft, edit, settle]);
   const undoEdit = () => {
     if (!edit) return;
     const { before } = edit;
@@ -101,14 +115,14 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
     if (!text) return;
     setError(null);
     if (edit) settle();
-    draftBefore.current = draft;
+    asked.current = draft != null && published != null ? { shown: draft, published } : null;
     try {
       const sent = await call("feed.ask", { id: item.id, question: text, ...(picked && picked !== target?.threadId ? { threadId: picked } : {}) });
       setQuestion("");
       setExchange({ question: text, threadId: sent.threadId, title: sent.title, askId: sent.askId, text: "", done: false, error: null });
       if (picked === "new") { setPicked(sent.threadId); setThreads((list) => [...list, { threadId: sent.threadId, title: sent.title, role: "recent" }]); }
     } catch (caught) {
-      draftBefore.current = null;
+      asked.current = null;
       setError(errorMessage(caught));
     }
   };
@@ -181,7 +195,11 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
           </DropdownMenuContent>
         </DropdownMenu>
         <input ref={inputRef} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="about this…" aria-label="Ask about this" maxLength={4000}
-          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.currentTarget.blur(); } }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); event.currentTarget.blur(); }
+            // ⌘↵ sends the question, as ↵ does; it never reaches Home's ⌘↵ (the item's main action).
+            else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
+          }}
           data-testid="home-ask-input" className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
         <kbd className="rounded border border-border px-1 font-sans text-[10.5px]">↵</kbd>
         <button type="submit" aria-label="Ask" disabled={!question.trim()} className="grid size-[26px] place-items-center rounded-md bg-muted text-muted-foreground enabled:hover:text-foreground disabled:opacity-50">

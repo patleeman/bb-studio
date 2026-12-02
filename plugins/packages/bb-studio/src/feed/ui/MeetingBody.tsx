@@ -4,6 +4,7 @@
 // show only here, never as rows.
 import { Markdown } from "@get-bb/plugin-sdk/app";
 import type { FeedItem } from "../contract";
+import { homeDay } from "../home";
 import { timeOfDay } from "./home-format";
 
 const HOUR = 3_600_000;
@@ -27,8 +28,10 @@ export function stripWindow(meeting: { start: number; end: number }, clash: { st
   return { from: dayStart + from * HOUR, to: dayStart + to * HOUR };
 }
 
-export function MeetingBody({ item, others, dayStart, timeZone }: { item: FeedItem; others: StripMeeting[]; dayStart: number; timeZone: string }) {
+export function MeetingBody({ item, others, timeZone }: { item: FeedItem; others: StripMeeting[]; timeZone: string }) {
   const payload = item.payload as unknown as MeetingPayload;
+  // The strip is the meeting's own afternoon, in the user's zone: today's or another day's.
+  const dayStart = homeDay(payload.start, timeZone).start;
   const clash = payload.conflict ?? null;
   const when = payload.allDay ? "All day" : `${timeOfDay(payload.start, timeZone)} – ${timeOfDay(payload.end, timeZone)}`;
   const day = new Date(payload.start).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone });

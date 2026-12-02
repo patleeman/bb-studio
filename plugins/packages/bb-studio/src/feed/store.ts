@@ -25,7 +25,7 @@ interface Row {
   thread_id: string | null; notify_close: number; close_reason: string | null;
   action_list: string | null; closed_as: string | null;
   anchor: string | null; ends_at: number | null; tags: string | null; filter_ids: string | null;
-  unread: number | null; surfaced_at: number | null; owner_thread: string | null; digest_undone: string | null;
+  unread: number | null; surfaced_at: number | null; owner_thread: string | null; digest_undone: string | null; digest_cleared: string | null;
 }
 
 interface HandledDbRow {
@@ -567,6 +567,21 @@ export class FeedStore {
     return row?.digest_undone ? JSON.parse(row.digest_undone) as string[] : [];
   }
 
+  /** An older digest item's entries the user cleared from Handled for you. */
+  digestCleared(id: string): string[] {
+    const row = this.db.prepare("SELECT digest_cleared FROM feed_items WHERE id = ?").get(id) as { digest_cleared: string | null } | undefined;
+    return row?.digest_cleared ? JSON.parse(row.digest_cleared) as string[] : [];
+  }
+
+  /** Adds entries to a digest item's cleared ones (`clear`) or takes them back out. */
+  markDigestCleared(id: string, entries: readonly string[], clear: boolean): void {
+    this.db.transaction(() => {
+      const cleared = new Set(this.digestCleared(id));
+      for (const entry of entries) if (clear) cleared.add(entry); else cleared.delete(entry);
+      this.db.prepare("UPDATE feed_items SET digest_cleared = ? WHERE id = ?").run(cleared.size ? JSON.stringify([...cleared]) : null, id);
+    })();
+  }
+
   /** Marks one digest entry undone; false when it was already. */
   markDigestUndone(id: string, entry: string): boolean {
     return this.db.transaction(() => {
@@ -582,9 +597,20 @@ export class FeedStore {
     return this.db.prepare("UPDATE feed_handled SET undone_at = ? WHERE id = ? AND undone_at IS NULL AND undo = 1").run(this.now(), id).changes > 0;
   }
 
-  /** Clears a Bot's handled rows since `since` (⇧E); answers how many. */
-  clearHandled(botId: string, since: number): number {
-    return this.db.prepare("UPDATE feed_handled SET cleared_at = ? WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL").run(this.now(), botId, since).changes;
+  /** Clears a Bot's handled rows since `since` (⇧E); answers their ids. */
+  clearHandled(botId: string, since: number): string[] {
+    return this.db.transaction(() => {
+      const ids = (this.db.prepare("SELECT id FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL").all(botId, since) as { id: string }[]).map((row) => row.id);
+      const clear = this.db.prepare("UPDATE feed_handled SET cleared_at = ? WHERE id = ?");
+      for (const id of ids) clear.run(this.now(), id);
+      return ids;
+    })();
+  }
+
+  /** Brings a Bot's cleared handled rows back (⇧E's Undo); answers how many. */
+  restoreHandled(botId: string, ids: readonly string[]): number {
+    const restore = this.db.prepare("UPDATE feed_handled SET cleared_at = NULL WHERE id = ? AND bot_id = ? AND cleared_at IS NOT NULL");
+    return this.db.transaction(() => ids.reduce((count, id) => count + restore.run(id, botId).changes, 0))();
   }
 
   // Ask about this -----------------------------------------------------------

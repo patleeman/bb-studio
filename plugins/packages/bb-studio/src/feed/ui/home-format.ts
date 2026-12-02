@@ -62,7 +62,7 @@ export function avatarHue(name: string): number {
 }
 
 /** A timed row's second line: where and with whom for a meeting, the publisher's reason for the rest. */
-export function detail(row: FeedHomeRow, dayStart: number): string {
+export function detail(row: FeedHomeRow, day: { start: number; timeZone: string }): string {
   const { item } = row;
   const payload = item.payload as { location?: string; attendees?: { name: string }[]; conflict?: { title: string } };
   if (row.toAnswer) return [`To answer`, payload.conflict ? `clashes with ${payload.conflict.title}` : null].filter(Boolean).join(" · ");
@@ -73,8 +73,8 @@ export function detail(row: FeedHomeRow, dayStart: number): string {
     if (parts.length) return parts.join(" · ");
   }
   if (row.overdue && row.at != null) {
-    const days = Math.ceil((dayStart - row.at) / (24 * 60 * MIN));
-    const when = row.at >= dayStart ? `was due at ${clock(row.at)}` : days <= 1 ? "was due yesterday" : `was due ${days} days ago`;
+    const days = Math.ceil((day.start - row.at) / (24 * 60 * MIN));
+    const when = row.at >= day.start ? `was due at ${clock(row.at, day.timeZone)}` : days <= 1 ? "was due yesterday" : `was due ${days} days ago`;
     return `${item.publisher.title} · ${when}`;
   }
   return item.reason ?? item.summary;

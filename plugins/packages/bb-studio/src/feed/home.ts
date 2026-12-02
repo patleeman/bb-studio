@@ -197,6 +197,8 @@ export interface HomeInput {
   day: HomeDay;
   /** An older digest item's entries the user undid, by item id. */
   digestUndone?: (itemId: string) => readonly string[];
+  /** An older digest item's entries the user cleared from Handled, by item id. */
+  digestCleared?: (itemId: string) => readonly string[];
 }
 
 export interface HomeView {
@@ -230,6 +232,12 @@ export function digestRows(item: FeedItem, undone: readonly string[] = []): Hand
   });
 }
 
+/** A digest's entries Handled for you shows: today's, less those the user cleared. */
+export function todaysDigestRows(item: FeedItem, day: Pick<HomeDay, "start">, undone: readonly string[] = [], cleared: readonly string[] = []): HandledRow[] {
+  const prefix = `${item.id}#`;
+  return digestRows(item, undone).filter((entry) => entry.at >= day.start && !cleared.includes(entry.id.slice(prefix.length)));
+}
+
 export function homeView(input: HomeInput): HomeView {
   const { now, day } = input;
   const merged = mergeFilters(input.filters);
@@ -242,7 +250,7 @@ export function homeView(input: HomeInput): HomeView {
   });
 
   for (const item of input.items) {
-    if (item.kind === "digest") { handled.push(...digestRows(item, input.digestUndone?.(item.id)).filter((entry) => entry.at >= day.start)); continue; }
+    if (item.kind === "digest") { handled.push(...todaysDigestRows(item, day, input.digestUndone?.(item.id), input.digestCleared?.(item.id))); continue; }
     const anchor = item.anchor;
     if (unanswered(item) && anchor) { next.push(row(item, { at: anchor.at, end: anchorEnd(anchor), toAnswer: true })); continue; }
     if (!anchor) { inbox.push(row(item, {})); continue; }

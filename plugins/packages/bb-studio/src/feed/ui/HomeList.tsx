@@ -23,6 +23,8 @@ export interface HomeListProps {
   query: string | null;
   onQuery(query: string | null): void;
   searchRef: RefObject<HTMLInputElement | null>;
+  /** ↵ or ⌘↵ in the search field: open the first match. */
+  onSearchSubmit(): void;
   selected: string | null;
   onSelect(id: string): void;
   nextOpen: boolean;
@@ -72,7 +74,10 @@ export function HomeList(props: HomeListProps) {
         {props.query !== null ? (
           <input ref={props.searchRef} value={props.query} placeholder="Search Home" aria-label="Search Home" data-testid="home-search"
             onChange={(event) => props.onQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); props.onQuery(null); } }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") { event.preventDefault(); props.onQuery(null); }
+              else if (event.key === "Enter") { event.preventDefault(); props.onSearchSubmit(); }
+            }}
             className="mt-2 h-7 w-full rounded-md border border-border bg-transparent px-2.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring" />
         ) : null}
       </header>
@@ -122,7 +127,7 @@ export function HomeList(props: HomeListProps) {
         {props.handledOpen ? (
           <ul className="border-t border-border py-1" data-testid="home-handled-rows">
             {handled.map((row) => (
-              <li key={row.id} data-row={row.id} aria-current={selected === row.id ? "true" : undefined}
+              <li key={row.id} data-row={row.id} tabIndex={-1} aria-current={selected === row.id ? "true" : undefined} onClick={() => props.onSelect(row.id)}
                 className="flex items-center gap-2.5 px-3.5 py-1.5 text-[12.5px] text-muted-foreground aria-[current=true]:bg-state-active">
                 <Icon name={row.undone ? "RotateCcw" : "Check"} className="size-3 shrink-0" />
                 <span className={`min-w-0 flex-1 truncate ${row.undone ? "line-through" : ""}`}>{row.text} <span className="text-muted-foreground/70">· {row.who}</span></span>
@@ -209,7 +214,7 @@ function Row({ row, day, now, selected, onSelect }: { row: FeedHomeRow; day: { s
           {note ? <Pill>{note}</Pill> : null}
         </span>
         <span className="block truncate text-[12.5px] text-muted-foreground">
-          {timed ? detail(row, day.start) : <><em className={`not-italic ${read ? "" : "text-foreground/85"}`}>{item.title}</em>{item.summary && item.summary !== item.title ? ` — ${item.summary}` : ""}</>}
+          {timed ? detail(row, day) : <><em className={`not-italic ${read ? "" : "text-foreground/85"}`}>{item.title}</em>{item.summary && item.summary !== item.title ? ` — ${item.summary}` : ""}</>}
         </span>
       </span>
       <span className="flex items-center gap-1 self-start pt-px text-xs text-muted-foreground">

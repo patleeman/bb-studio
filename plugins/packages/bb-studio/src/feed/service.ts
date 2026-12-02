@@ -26,7 +26,7 @@ import {
   type FeedActionInput, type FeedAskScope, type FeedAskTarget, type FeedCallbackInput, type FeedFilterSpec, type FeedHandledSpec, type FeedItem, type FeedItemAction,
   type FeedLookupRunner, type FeedPublishSpec, type FeedRecipient, type FeedScriptRunner,
 } from "./contract";
-import { declarationMatches, digestRows, filterId, homeDay, homeView, zoneOrLocal, type FilterDeclaration, type HandledRow } from "./home";
+import { declarationMatches, digestRows, filterId, homeDay, homeView, todaysDigestRows, zoneOrLocal, type FilterDeclaration, type HandledRow } from "./home";
 import { z } from "zod";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
@@ -991,19 +991,44 @@ export class FeedService {
     return this.deps.store.handled(id)!.row;
   }
 
-  /** ⇧E: today's Handled rows go, and the older digest items close as kept. Nothing is undone. */
-  clearHandled(botId: string | undefined, timeZone?: string): number {
+  /**
+   * ⇧E: hides today's Handled rows, older digest items' entries included
+   * (the items stay open). Nothing is undone or closed; the ids it answers
+   * bring the rows back (restoreHandled).
+   */
+  clearHandled(botId: string | undefined, timeZone?: string): string[] {
+    const target = botId ?? this.deps.defaultBot();
+    if (!target) return [];
+    const day = homeDay(this.now(), zoneOrLocal(timeZone));
+    const ids = this.deps.store.clearHandled(target, day.start);
+    for (const item of this.deps.store.list(target, ["new"]).filter((each) => each.kind === "digest")) {
+      const rows = todaysDigestRows(item, day, [], this.deps.store.digestCleared(item.id));
+      if (!rows.length) continue;
+      this.deps.store.markDigestCleared(item.id, rows.map((row) => row.id.slice(item.id.length + 1)), true);
+      ids.push(...rows.map((row) => row.id));
+    }
+    if (ids.length) this.deps.changed(target, []);
+    return ids;
+  }
+
+  /** ⇧E's Undo: the rows clearHandled hid come back. */
+  restoreHandled(botId: string | undefined, ids: readonly string[]): number {
     const target = botId ?? this.deps.defaultBot();
     if (!target) return 0;
-    const day = homeDay(this.now(), zoneOrLocal(timeZone));
-    let cleared = this.deps.store.clearHandled(target, day.start);
-    for (const item of this.deps.store.list(target, ["new"]).filter((each) => each.kind === "digest")) {
-      const keep = item.actions.find((action) => action.id === item.finish && action.type === "close");
-      this.close(item.id, "done", { outcome: keep?.outcome ?? "done" });
-      cleared += 1;
+    let restored = this.deps.store.restoreHandled(target, ids.filter((id) => !id.includes("#")));
+    const entries = new Map<string, string[]>();
+    for (const id of ids) {
+      const at = id.indexOf("#");
+      if (at > 0) entries.set(id.slice(0, at), [...(entries.get(id.slice(0, at)) ?? []), id.slice(at + 1)]);
     }
-    this.deps.changed(target, []);
-    return cleared;
+    for (const [itemId, entryIds] of entries) {
+      if (this.deps.store.get(itemId)?.botId !== target) continue;
+      const cleared = this.deps.store.digestCleared(itemId);
+      this.deps.store.markDigestCleared(itemId, entryIds, false);
+      restored += entryIds.filter((entry) => cleared.includes(entry)).length;
+    }
+    if (restored) this.deps.changed(target, []);
+    return restored;
   }
 
   // Ask about this ------------------------------------------------------------
@@ -1071,7 +1096,7 @@ export class FeedService {
     const day = homeDay(now, zoneOrLocal(timeZone));
     const { botId: target, items, held, snoozed } = this.overview(botId);
     const handled = target ? this.deps.store.handledSince(target, day.start) : [];
-    const view = homeView({ items, snoozed, handled, filters: this.deps.store.filters(), now, day, digestUndone: (itemId) => this.deps.store.digestUndone(itemId) });
+    const view = homeView({ items, snoozed, handled, filters: this.deps.store.filters(), now, day, digestUndone: (itemId) => this.deps.store.digestUndone(itemId), digestCleared: (itemId) => this.deps.store.digestCleared(itemId) });
     return { botId: target, now, day, held, ...view };
   }
 

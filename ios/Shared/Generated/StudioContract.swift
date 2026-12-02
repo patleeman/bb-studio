@@ -172,6 +172,7 @@ public enum Studio {
     public static let feed_read = "feed.read"
     public static let feed_handled_undo = "feed.handled.undo"
     public static let feed_handled_clear = "feed.handled.clear"
+    public static let feed_handled_restore = "feed.handled.restore"
     public static let feed_ask_target = "feed.ask.target"
     public static let feed_ask_default = "feed.ask.default"
     public static let feed_ask_threads = "feed.ask.threads"
@@ -296,6 +297,8 @@ public enum Studio {
   public typealias FeedHandledUndo = FeedHandledUndoOutput
 
   public typealias FeedHandledClear = FeedHandledClearOutput
+
+  public typealias FeedHandledRestore = FeedHandledRestoreOutput
 
   public typealias FeedAskTarget = FeedAskTargetOutput
 
@@ -5606,10 +5609,28 @@ public enum Studio {
   }
 
   public struct FeedHandledClearOutput: Sendable, Hashable, Codable {
-    public var cleared: Int?
+    public var ids: [String]?
 
-    public init(cleared: Int? = nil) {
-      self.cleared = cleared
+    public init(ids: [String]? = nil) {
+      self.ids = ids
+    }
+  }
+
+  public struct FeedHandledRestoreInput: Sendable, Hashable, Codable {
+    public var botId: String?
+    public var ids: [String]?
+
+    public init(botId: String? = nil, ids: [String]? = nil) {
+      self.botId = botId
+      self.ids = ids
+    }
+  }
+
+  public struct FeedHandledRestoreOutput: Sendable, Hashable, Codable {
+    public var restored: Int?
+
+    public init(restored: Int? = nil) {
+      self.restored = restored
     }
   }
 
