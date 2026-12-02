@@ -220,6 +220,8 @@ export const feedActionSpec = z.object({
   key: z.string().regex(/^[a-z]$/, "Use one lowercase letter.").optional(),
   confirm: oneLine(300).optional(),
   asks: feedActionAsks.optional(),
+  /** It can't be undone (a payment, a deletion): the feed then requires a confirm. Not sent to clients. */
+  irreversible: z.boolean().optional(),
 });
 export type FeedActionSpec = z.infer<typeof feedActionSpec>;
 

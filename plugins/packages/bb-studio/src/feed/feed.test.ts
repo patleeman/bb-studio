@@ -1193,6 +1193,24 @@ describe("actions", () => {
     await expect(setup().feed.publishFromThread("thr_a", mail({ actions: [{ id: "send", type: "script", script: "mail" }] }))).rejects.toThrow(/script actions are for publishers with action scripts/);
   });
 
+  it("refuses an outward action without a confirm; a send whose draft the card shows, and Forward, ask by themselves", () => {
+    const problems = (spec: FeedPublishSpec) => { try { validatePublish(spec, T0); return []; } catch (error) { return (error as FeedValidationError).problems; } };
+    const pr = { ...EXAMPLES.github_pr, key: "p", primary: undefined };
+    expect(problems({ ...pr, actions: ["reply", { id: "merge_now", label: "Merge now", type: "agent" }] })).toEqual([expect.stringMatching(/merge_now: it reaches outside Studio, so it needs a confirm/)]);
+    expect(problems({ ...pr, actions: ["reply", { id: "merge_now", label: "Merge now", confirm: "Merge #482 into main?" }] })).toEqual([]);
+    // By outcome, by the publisher's mark, and the older primary alike.
+    expect(problems(mail({ actions: ["send", { id: "share", label: "Share", outcome: "posted" }] }))).toEqual([expect.stringMatching(/share: it reaches outside Studio/)]);
+    expect(problems(mail({ actions: ["send", { id: "unsubscribe", label: "Unsubscribe", irreversible: true }] }))).toEqual([expect.stringMatching(/unsubscribe: an irreversible action needs a confirm/)]);
+    expect(problems({ ...pr, primary: { id: "merge", label: "Merge" } })).toEqual([expect.stringMatching(/merge: it reaches outside Studio/)]);
+    expect(problems({ ...EXAMPLES.event, key: "e", primary: { id: "send-prep", label: "Send prep" } })).toEqual([expect.stringMatching(/send-prep: it reaches outside Studio/)]);
+    // The defaults pass: Send reply's draft is its confirmation, Forward confirms naming its recipients, Merge has its confirm.
+    expect(problems(mail())).toEqual([]);
+    expect(problems({ ...pr, actions: undefined })).toEqual([]);
+    expect(problems({ ...EXAMPLES.waiting, key: "w" })).toEqual([]);
+    // irreversible isn't kept on the item's action.
+    expect(validatePublish(mail({ actions: ["send", { id: "unsubscribe", label: "Unsubscribe", irreversible: true, confirm: "Unsubscribe from this list?" }] }), T0).resolved.actions[1]).toEqual({ id: "unsubscribe", label: "Unsubscribe", type: "agent", confirm: "Unsubscribe from this list?" });
+  });
+
   it("reads an item saved before actions from its older fields, and gives a new one the older fields", async () => {
     const env = setup();
     const result = await env.feed.publishFromThread("thr_a", email());

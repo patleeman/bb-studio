@@ -16,6 +16,13 @@ const FLAG_ONLY = /^(open|view|see|look|read|check|review|ok|okay|got it|acknowl
 const callLink = (kind: string, action: { href?: string | undefined }) => kind === "event" && /^https:\/\/\S+$/i.test(action.href ?? "");
 /** Actions that send a prepared reply need the draft they send. */
 const SENDS = new Set(["send", "reply", "nudge", "respond"]);
+/** Kinds whose card shows the draft a send action sends. */
+const DRAFT_KINDS = new Set(["email", "waiting", "github_pr"]);
+/** Outcomes that reach someone or something outside Studio, and can't be taken back. */
+const OUTWARD_OUTCOMES = new Set(["sent", "forwarded", "merged", "published", "posted", "paid", "deleted", "submitted", "deployed", "released"]);
+/** An action whose id starts with one of these verbs does the same. */
+const OUTWARD_VERBS = new Set([...SENDS, "forward", "merge", "publish", "post", "pay", "delete", "submit", "deploy", "release", "transfer"]);
+const firstWord = (id: string) => id.toLowerCase().split(/[^a-z0-9]+/)[0] ?? "";
 
 export class FeedValidationError extends Error {
   constructor(readonly problems: string[]) {
@@ -56,6 +63,7 @@ export function validatePublish(input: unknown, now: number): CheckedPublish {
   if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
 
   if (payload.success) problems.push(...kindProblems(spec, data, resolved.actions));
+  if (!resolved.problems.length) problems.push(...confirmProblems(spec, data, resolved.actions));
   if (problems.length) throw new FeedValidationError(problems);
   return { ...spec, payload: data, resolved: { actions: resolved.actions, finish: resolved.finish, warnings: resolved.warnings } };
 }
@@ -79,6 +87,28 @@ function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
   }
   if (FLAG_ONLY.test(primary.label) || FLAG_ONLY.test(primary.id)) {
     problems.push(`A primary action like "${primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
+  }
+  return problems;
+}
+
+/**
+ * An outward action (it sends, forwards, merges, or the publisher marks it
+ * irreversible) asks first: it needs a confirm. Forward confirms by itself,
+ * naming its recipients, and a send on a card that shows its draft (Send
+ * reply, Send nudge) has the draft as its confirmation.
+ */
+function confirmProblems(spec: FeedPublishSpec, payload: Record<string, unknown>, actions: FeedItemAction[]): string[] {
+  const irreversible = new Set((spec.actions ?? []).flatMap((entry) => (typeof entry === "object" && entry.irreversible ? [entry.id] : [])));
+  const draftShown = DRAFT_KINDS.has(spec.kind) && !!(payload.draft as { body?: string } | undefined)?.body?.trim();
+  const problems: string[] = [];
+  for (const action of actions) {
+    if (action.type === "snooze" || action.confirm || isStudioAction(action.id)) continue;
+    const verb = firstWord(action.id);
+    if (irreversible.has(action.id)) { problems.push(`${action.id}: an irreversible action needs a confirm.`); continue; }
+    if (!OUTWARD_OUTCOMES.has(action.outcome ?? "") && !OUTWARD_VERBS.has(verb)) continue;
+    if (action.asks === "recipients") continue;
+    if (draftShown && (SENDS.has(verb) || action.outcome === "sent")) continue;
+    problems.push(`${action.id}: it reaches outside Studio, so it needs a confirm (only a send whose draft the card shows goes without one).`);
   }
   return problems;
 }

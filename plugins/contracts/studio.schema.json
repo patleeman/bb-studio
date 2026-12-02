@@ -53269,6 +53269,9 @@
                             "reason",
                             "recipients"
                           ]
+                        },
+                        "irreversible": {
+                          "type": "boolean"
                         }
                       },
                       "required": [

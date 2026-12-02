@@ -286,7 +286,7 @@ kind's defaults (the Kinds table), or list them, at most 8:
 - a default's id: `"archive"`, `"snooze"`, `"wont_do"`;
 - a default changed: `{ "id": "archive", "label": "Archive thread" }` (only
   the fields you give change);
-- your own: `{ id, label, type?, outcome?, key?, confirm?, href? }`.
+- your own: `{ id, label, type?, outcome?, key?, confirm?, href?, irreversible? }`.
 
 `type` is `agent` (the default: it comes to you as `[bb feed action]`),
 `close` (Studio closes the item at once as its `outcome`; you hear it only
@@ -296,7 +296,12 @@ also closes the item). `script` actions are for Signals' sources only.
 `sent`, `accepted`; lowercase); Home counts the day's closes by outcome.
 `key` claims one letter on the desktop keyboard; J, K, S, E and W are
 Studio's, and a letter already taken on the card is dropped (feed_publish
-says so). `confirm` asks first, naming you.
+says so). `confirm` asks first, naming you. An action that sends, forwards,
+merges, posts or pays (by its id or its `outcome`), or one you mark
+`irreversible: true`, needs a `confirm`; feed_publish refuses it otherwise.
+A send on a card that shows its draft (email, waiting, github_pr) needs none:
+the draft is its confirmation. Forward confirms by itself, naming the
+recipients.
 
 Snooze and Won't do are on every card, in More unless you place them.
 `finish` names the action E and the phone's right swipe run (Archive,
@@ -378,7 +383,7 @@ Snooze and Won't do come on every card):
 | Kind | Payload | Default actions |
 | --- | --- | --- |
 | `email` | `{ from: { name, address? }, subject, received, body, threadSize?, to?, draft?: { body, subject?, to?, cc? }, mail?: { emailId, threadId?, url? }, forwardTo?: [{ name?, address }] }` | `send` Send reply (`draft` Draft reply without a draft), **`archive`**, `forward`, `read` Mark read, Won't reply; `open` with `mail.url` |
-| `event` | `{ title, start, end, allDay?, location?, attendees?, conflict?: { title, start, end }, notes? }` | none: give one (`send-prep` "Send prep", or an https call link `join`) |
+| `event` | `{ title, start, end, allDay?, location?, attendees?, conflict?: { title, start, end }, notes? }` | none: give one (`send-prep` "Send prep" with a `confirm`, or an https call link `join`) |
 | `invite` | the event's fields plus `organizer: { name }`, `response?` | `accept`, `decline`, `maybe` (the phone swipes Accept and Decline) |
 | `task` | `{ text, due?, notes?, checklist?: [{ text, done }] }` | **`complete`** (a close action) |
 | `waiting` | `{ who: { name }, what, since, lastContact?, draft?: { body } }` | `nudge` Send nudge, with a draft |

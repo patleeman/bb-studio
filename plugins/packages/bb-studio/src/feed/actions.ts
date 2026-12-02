@@ -132,7 +132,8 @@ function oneAction(entry: string | FeedActionSpec, known: Map<string, FeedItemAc
   }
   if (isStudioAction(entry.id)) { problems.push(`"${entry.id}" is Studio's: list it by its id only.`); return null; }
   const base = known.get(entry.id);
-  const given = Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined)) as FeedActionSpec;
+  const { irreversible: _irreversible, ...fields } = entry;
+  const given = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Omit<FeedActionSpec, "irreversible">;
   const merged = { ...base, ...given } as Partial<FeedItemAction> & { id: string };
   const type = merged.type ?? (merged.href ? "link" : "agent");
   const action = { ...merged, type } as FeedItemAction;
