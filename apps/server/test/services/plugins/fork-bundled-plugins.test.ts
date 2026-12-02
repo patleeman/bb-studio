@@ -30,7 +30,6 @@ const globals = globalThis as Record<string, unknown>;
 
 const PACKAGES: Record<string, string> = {
   "bb-studio": "@bb-studio/studio",
-  "bb-studio-visual-chat": "@bb-studio/studio-visual-chat",
 };
 
 async function writePlugin(dir: string, name: string, origin: string) {
