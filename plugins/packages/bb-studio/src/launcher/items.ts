@@ -1,7 +1,7 @@
 // What Studio offers to a launcher through BB's launcher slot
 // (`slots.experimental_launcherItem`), the same way any plugin does: its apps
 // (BB Studio's main window, VS Code) and actions (New conversation,
-// Ask the Bot, New page). Visual Chat registers its own app.
+// Ask the Bot, New page).
 //
 // BB calls a row's `run` in the launcher's window, outside React, so the
 // launcher (ui/Launcher.tsx) lends these what they need while it is mounted:

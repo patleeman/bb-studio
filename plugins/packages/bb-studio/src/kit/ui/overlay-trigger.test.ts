@@ -38,7 +38,7 @@ it("replaces same-owner listeners on reload so the first install stops firing, a
     expect(isLastInputKeyboard()).toBe(true);
 
     // Different owner does NOT replace the active owner ("first wins").
-    const disposeOther = installOverlayModality(document, { replace: true, owner: "visual-chat" });
+    const disposeOther = installOverlayModality(document, { replace: true, owner: "other-plugin" });
     expect(signals).toHaveLength(4);
     expect(signals[2]!.aborted).toBe(false);
     disposeOther();

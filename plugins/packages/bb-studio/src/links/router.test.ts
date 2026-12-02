@@ -225,7 +225,6 @@ describe("openLink", () => {
     await openLink(entity(SAMPLE.conversation, "bb://conversation/thr_1"), { source: "transcript" }, deps);
     expect(deps.toast).toHaveBeenLastCalledWith("That conversation is gone");
     expect(goneText("Memory record")).toBe("That memory record is gone");
-    expect(goneText("Visual Chat board")).toBe("That Visual Chat board is gone");
     expect(goneText("VS Code")).toBe("That VS Code is gone");
   });
 

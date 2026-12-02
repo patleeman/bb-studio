@@ -19,7 +19,6 @@ it("shows replies as Reply in <conversation> in Recent, and leaves other kinds' 
       { threadId: "thr_reply", kind: "conversation" as const, title: "Main · thread", updatedAt: 200 },
       { threadId: "thr_main", kind: "conversation" as const, title: "Main", updatedAt: 100 },
     ],
-    boards: async () => [],
     bots: () => [],
   }, { threadId: null, limit: 10 });
   expect(entries.map((entry) => [entry.title, entry.kind])).toEqual([

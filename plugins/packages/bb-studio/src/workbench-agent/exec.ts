@@ -65,21 +65,13 @@ export interface HostWorkbenchLike {
 
 /**
  * BB's workbench in the tools' terms: its layout as a pane count and widths
- * (adaptLayout). Another plugin's tab (a Visual Chat board, a workflow run)
- * opens through BB's `tab.pluginId`; where BB declines it (a BB from before
- * `experimental_openableByPlugins`), `openSibling` asks that plugin itself
- * (src/ui/tab-open.ts). BB drops options it doesn't know.
+ * (adaptLayout). Another plugin's tab (a workflow run) opens through BB's
+ * `tab.pluginId`. BB drops options it doesn't know.
  */
-export function adaptWorkbench(host: HostWorkbenchLike, openSibling?: (spec: Extract<OpenSpec, { kind: "tab" }>, options: OpenOptions) => Promise<string | null>): WorkbenchLike {
+export function adaptWorkbench(host: HostWorkbenchLike): WorkbenchLike {
   return {
     list: () => host.list(),
-    open: (spec, options) => {
-      if (spec.kind === "tab" && spec.tab.pluginId && spec.tab.pluginId !== STUDIO_PLUGIN_ID) {
-        const tab = spec;
-        return host.open(tab, options).then((key) => key ?? (openSibling ? openSibling(tab, options) : null));
-      }
-      return host.open(spec, options);
-    },
+    open: (spec, options) => host.open(spec, options),
     close: (key) => host.close(key),
     focus: (key) => host.focus(key),
     layout: () => adaptLayout(host.layout()),

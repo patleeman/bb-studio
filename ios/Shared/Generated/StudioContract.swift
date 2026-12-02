@@ -4756,7 +4756,6 @@ public enum Studio {
     case app
     case artifact
     case recording
-    case board
     case memory
     case skills
     case library
@@ -4785,7 +4784,6 @@ public enum Studio {
       case "app": self = .app
       case "artifact": self = .artifact
       case "recording": self = .recording
-      case "board": self = .board
       case "memory": self = .memory
       case "skills": self = .skills
       case "library": self = .library
@@ -4816,7 +4814,6 @@ public enum Studio {
       case .app: try container.encode("app")
       case .artifact: try container.encode("artifact")
       case .recording: try container.encode("recording")
-      case .board: try container.encode("board")
       case .memory: try container.encode("memory")
       case .skills: try container.encode("skills")
       case .library: try container.encode("library")
@@ -4959,7 +4956,6 @@ public enum Studio {
     case app
     case artifact
     case recording
-    case board
     case memory
     case skills
     case library
@@ -4988,7 +4984,6 @@ public enum Studio {
       case "app": self = .app
       case "artifact": self = .artifact
       case "recording": self = .recording
-      case "board": self = .board
       case "memory": self = .memory
       case "skills": self = .skills
       case "library": self = .library
@@ -5019,7 +5014,6 @@ public enum Studio {
       case .app: try container.encode("app")
       case .artifact: try container.encode("artifact")
       case .recording: try container.encode("recording")
-      case .board: try container.encode("board")
       case .memory: try container.encode("memory")
       case .skills: try container.encode("skills")
       case .library: try container.encode("library")

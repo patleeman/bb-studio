@@ -19,7 +19,6 @@ final class LinksTests: XCTestCase {
             XCTAssertEqual(entity("bb://\(kind.rawValue)")?.kind, kind)
         }
         XCTAssertEqual(entity("bb://record/mem_1"), LinkRef(kind: .memory, id: nil), "records are retired: an old record link opens Memory")
-        XCTAssertEqual(entity("bb://board/thr_v"), LinkRef(kind: .board, id: "thr_v"))
         XCTAssertEqual(entity("bb://browser/https%3A%2F%2Fexample.com%2Fa"), LinkRef(kind: .browser, id: "https://example.com/a"))
         XCTAssertEqual(entity("bb://file/docs%2Fplan.md"), LinkRef(kind: .file, id: "docs/plan.md"))
         XCTAssertEqual(entity("bb://workflow/wfr_12ab"), LinkRef(kind: .workflow, id: "wfr_12ab"))
@@ -32,7 +31,6 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(entity("bb://whiteboard/drw_0123456789abcdef")?.kind, .whiteboard)
         XCTAssertEqual(entity("bb://whiteboard/0f8fad5b-d9cb-469f-a165-70867728950e")?.kind, .whiteboard)
         XCTAssertEqual(entity("bb://app/mini_0123456789abcdef")?.kind, .app)
-        XCTAssertEqual(entity("bb://dashboard/dsh_0123456789abcdef")?.kind, .dashboard)
         XCTAssertEqual(entity("bb://artifact/art_0123456789abcdef")?.kind, .artifact)
         XCTAssertEqual(entity("bb://recording/rec_abcd1234")?.kind, .recording)
         XCTAssertNil(entity("bb://design/nope"), "an id no kind has")
@@ -48,15 +46,12 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(entity("page:pg_x"), LinkRef(kind: .page, id: "pg_x"))
         XCTAssertEqual(entity("thread:thr_x"), LinkRef(kind: .conversation, id: "thr_x"))
         XCTAssertEqual(entity("/projects/p/threads/thr_x/files"), LinkRef(kind: .conversation, id: "thr_x"))
-        XCTAssertEqual(entity("/plugins/studio/studio/apps/dsh_0123456789abcdef"), LinkRef(kind: .dashboard, id: "dsh_0123456789abcdef"))
         XCTAssertEqual(entity("/plugins/studio/studio/pages/pg_x/"), LinkRef(kind: .page, id: "pg_x"))
         XCTAssertEqual(entity("/plugins/studio/studio"), LinkRef(kind: .library, id: nil))
         XCTAssertEqual(entity("/plugins/studio/studio/conversations/bot_1"), LinkRef(kind: .archive, id: "bot_1"))
         XCTAssertEqual(entity("/plugins/studio/studio/bot/bot_1/loops"), LinkRef(kind: .todos, id: "bot_1"))
         XCTAssertEqual(entity("/plugins/studio/studio/bot/bot_1"), LinkRef(kind: .bot, id: "bot_1"))
         XCTAssertNil(entity("/plugins/studio/studio/bot/new"))
-        XCTAssertEqual(entity("/plugins/studio-visual-chat/canvas/thr_v"), LinkRef(kind: .board, id: "thr_v"))
-        XCTAssertNil(entity("/plugins/studio-visual-chat/canvas/new"))
         XCTAssertEqual(entity("bb://plugins/studio/studio/record/mem_1"), LinkRef(kind: .memory, id: nil), "a bb:// path falls back to the address")
     }
 
@@ -108,12 +103,26 @@ final class LinksTests: XCTestCase {
         XCTAssertEqual(to("bbstudio://nonsense"), .list)
     }
 
+    @MainActor func testRemovedKindsAreNotLinks() {
+        // Dashboards and Visual Chat are gone: their old links are plain text, and their app links open the conversation list.
+        XCTAssertNil(Links.parse("bb://dashboard/dsh_0123456789abcdef"))
+        XCTAssertNil(Links.parse(#"::dashboard{id="dsh_0123456789abcdef"}"#))
+        XCTAssertNil(Links.parse("/plugins/studio/studio/apps/dsh_0123456789abcdef"))
+        XCTAssertNil(Links.parse("bb://board/thr_v"))
+        XCTAssertNil(Links.parse(#"::board{threadId="thr_v"}"#))
+        XCTAssertNil(Links.parse("/plugins/studio-visual-chat/canvas/thr_v"))
+        func to(_ text: String) -> Destination? {
+            let url = URL(string: text)!
+            return AppModel.destination(url, id: url.pathComponents.dropFirst().first)
+        }
+        XCTAssertEqual(to("bbstudio://dashboard/dsh_0123456789abcdef"), .list)
+        XCTAssertEqual(to("bbstudio://visual-chat/thr_v"), .list)
+    }
+
     func testDestinations() {
         XCTAssertEqual(Links.destination(LinkRef(kind: .worker, id: "t")), .thread("t", worker: true))
         XCTAssertEqual(Links.destination(LinkRef(kind: .archive, id: "bot_1")), .botPage(.archive, botId: "bot_1"))
         XCTAssertEqual(Links.destination(LinkRef(kind: .app, id: "mini_1")), .route(.mini(id: "mini_1")))
-        XCTAssertEqual(Links.destination(LinkRef(kind: .dashboard, id: "dsh_0123456789abcdef")), .elsewhere("Dashboards open in BB on your Mac."))
-        XCTAssertEqual(Links.destination(LinkRef(kind: .board, id: "thr_v")), .route(.visualChat(threadId: "thr_v")))
         XCTAssertEqual(entity("bb://record/mem_1").map(Links.destination), .botPage(.memory, botId: nil))
         XCTAssertEqual(Links.destination(LinkRef(kind: .browser, id: "https://a.b")), .safari(URL(string: "https://a.b")!))
         XCTAssertEqual(Links.destination(LinkRef(kind: .diff, id: "a.swift")), .threadFiles)

@@ -9,7 +9,6 @@ import type { registerPages } from "../pages/server";
 import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
 import type { Runners } from "../runners";
 import { excerpt, tokens, type SearchHit } from "../search-index";
-import { CANVAS_PLUGIN_ID, canvasVoiceOutput, canvasVoiceRunOutput } from "../voice/live/canvas-plugin";
 import { gatherSeed, type SeedMessage } from "../voice/live/identity";
 import { VoiceLive } from "../voice/live/live";
 import { registerVoiceLive } from "../voice/live/register";
@@ -119,15 +118,6 @@ export function setupVoiceLive({
       });
     },
     publish: (signal) => bb.realtime.publish(VOICE_LIVE_CHANNEL, signal),
-    // Started from a Canvas plugin thread, the voice edits that canvas's board while it talks,
-    // through the plugin's RPCs (its own data; nothing of it lives in Studio).
-    canvas: {
-      tools: async (threadId) => {
-        const answer = await bb.sdk.plugins.callRpc({ pluginId: CANVAS_PLUGIN_ID, method: "canvas.voice", input: { threadId }, outputSchema: canvasVoiceOutput, signal: AbortSignal.timeout(5000) });
-        return { tools: answer.tools, note: answer.instructions };
-      },
-      run: async (threadId, name, args) => (await bb.sdk.plugins.callRpc({ pluginId: CANVAS_PLUGIN_ID, method: "canvas.voiceRun", input: { threadId, name, args: args as never }, outputSchema: canvasVoiceRunOutput, signal: AbortSignal.timeout(10_000) })).output,
-    },
     // Staged BBs only: a scripted mock server stands in for OpenAI (scripts/voice-mock).
     mockUrl: () => process.env.STUDIO_VOICE_MOCK_URL?.trim() || null,
     warn: (message) => bb.log.warn(message),

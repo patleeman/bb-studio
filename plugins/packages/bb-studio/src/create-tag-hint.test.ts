@@ -14,7 +14,7 @@ describe("create tools' tag hint", () => {
     const other = tool("pages_read", "text");
     expect(withTagHint(other, () => ["a"])).toBe(other);
     const failed = { content: [{ type: "text", text: "no" }], isError: true };
-    expect(await withTagHint(tool("dashboard_create", failed), () => ["a"]).execute(undefined as never, undefined as never)).toBe(failed);
+    expect(await withTagHint(tool("whiteboard_create", failed), () => ["a"]).execute(undefined as never, undefined as never)).toBe(failed);
     expect(await withTagHint(tool("design_create", "Created."), () => []).execute(undefined as never, undefined as never)).toBe("Created.");
   });
 

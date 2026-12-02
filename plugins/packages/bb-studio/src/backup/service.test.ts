@@ -271,3 +271,17 @@ it("reports skipped included sections as unresolved, but not sections absent fro
   expect(restoreFailed(result)).toBe(true);
   expect(restoreFailed({ ...result, sections: result.sections.filter((section) => section.pluginId !== "notes") })).toBe(false);
 });
+
+it("skips an old backup's Dashboards section as removed, not as something to install", async () => {
+  const dataDir = await temp();
+  const studioData = studioDataBackup(studioDb(), { threadExists: async () => false });
+  const source = new BackupService({ dataDir, sdk: bb({ dataDir, projects: [], addOns: { dashboards: notesAddOn(new Map()) }, installed: ["dashboards"] }), bbVersion: async () => null, studioData });
+  const file = join(dataDir, "backup.zip");
+  await source.backup(file);
+  const target = new BackupService({ dataDir, sdk: bb({ dataDir, projects: [], addOns: {}, installed: [] }), bbVersion: async () => null, studioData });
+  const result = await target.restore(file, { dryRun: false });
+  const section = result.sections.find((each) => each.pluginId === "dashboards");
+  expect(section).toMatchObject({ status: "skipped", reason: "Dashboards were removed from BB Studio, so this section isn't restored." });
+  expect(section?.unresolved).toBeUndefined();
+  expect(restoreFailed(result)).toBe(false);
+});

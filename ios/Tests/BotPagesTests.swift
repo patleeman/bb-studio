@@ -53,20 +53,14 @@ final class BotPagesTests: XCTestCase {
         let (client, _) = makeClient { _, _ in
             ["botId": "bot_a", "items": [
                 ["pluginId": "design", "id": "dsn_1", "title": "  ", "kind": "design", "type": "design", "href": "/plugins/studio/studio/pages/dsn_1", "updatedAt": 5, "createdAt": 1, "madeIn": NSNull()],
-                ["pluginId": "dashboards", "id": "dsh_1", "title": "Week", "kind": "app", "type": "dashboard", "href": "/plugins/studio/studio/apps/dsh_1", "updatedAt": 4, "createdAt": 1,
-                 "madeIn": ["threadId": "thr_w", "title": "Lead", "kind": "worker", "conversationId": NSNull(), "conversationTitle": NSNull()]],
             ]]
         }
         let items = try await client.botLibrary(botId: "bot_a")
         XCTAssertEqual(items.first?.title, "Untitled")
         XCTAssertEqual(items.first?.route, .design(id: "dsn_1"))
-        XCTAssertEqual(items.map(\.itemId), ["dsn_1"], "dashboards stay on the desktop")
-        XCTAssertNil(RelatedSection.route("dashboards", "dsh_1"), "a related dashboard isn't a design")
         XCTAssertNil(RelatedSection.route("unknown", "x_1"))
         XCTAssertEqual(RelatedSection.route("design", "dsn_1"), .design(id: "dsn_1"))
         XCTAssertEqual(RelatedSection.route("minis", "mini_1"), .mini(id: "mini_1"))
-        let studio = [StudioItem(pluginId: "dashboards", itemId: "dsh_1", kind: "dashboard", title: "W", createdAt: 0, updatedAt: 0), StudioItem(pluginId: "pages", itemId: "pg_1", kind: "page", title: "P", createdAt: 0, updatedAt: 0)]
-        XCTAssertEqual(StudioStore.shown(studio).map(\.itemId), ["pg_1"], "Studio leaves dashboards out, starred and cached too")
         XCTAssertEqual(BotLibraryItem(pluginId: "talk", itemId: "rec_1", title: "R", kind: .other, updatedAt: 0).route, .recording(id: "rec_1"))
         XCTAssertEqual(BotLibraryItem(pluginId: "excalidraw", itemId: "drw_1", title: "W", kind: .whiteboard, updatedAt: 0).studioKind, "drawing")
     }

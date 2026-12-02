@@ -104,18 +104,14 @@ final class StudioStore: ObservableObject {
         }
     }
 
-    nonisolated static func shown(_ items: [StudioItem]) -> [StudioItem] {
-        items.filter { $0.pluginId != "dashboards" }
-    }
-
     func restore() {
         guard !loaded else { return }
         if let snapshot = DiskCache.load(StudioSnapshot.self, key: StudioSnapshot.cacheKey, serverURL: serverURL) {
-            items = Self.shown(snapshot.items)
+            items = snapshot.items
             kindInfo = snapshot.kinds ?? []
             tags = snapshot.tags ?? []
             supportsTags = snapshot.tags != nil
-            starred = Self.shown(snapshot.starred ?? [])
+            starred = snapshot.starred ?? []
             supportsStars = snapshot.starred != nil
             loaded = true
         }
@@ -148,9 +144,9 @@ final class StudioStore: ObservableObject {
             kindInfo = listing.kinds
             tags = listing.tags ?? []
             supportsTags = listing.tags != nil
-            starred = Self.shown(listing.starred ?? [])
+            starred = listing.starred ?? []
             supportsStars = listing.starred != nil
-            self.items = Self.shown(listing.items).sorted { $0.updatedAt > $1.updatedAt }
+            self.items = listing.items.sorted { $0.updatedAt > $1.updatedAt }
             Spotlight.indexStudio(self.items, serverURL: serverURL)
             error = nil
             let snapshot = StudioSnapshot(

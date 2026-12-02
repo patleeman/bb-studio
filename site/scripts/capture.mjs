@@ -45,7 +45,7 @@ function setTheme(botName, themeId) {
 // content should read clearly, scenes elsewhere. Miami 1985 appears once.
 const LOOKS = {
   hero: "event-horizon", workbench: "nord", "item-page": "github-light", "item-page-embeds": "solarized-light", "item-design": "nord",
-  "item-dashboard": "catppuccin-mocha", "item-mini": "dracula", "item-code": "one-dark", "item-whiteboard": "bb-default",
+  "item-mini": "dracula", "item-code": "one-dark", "item-whiteboard": "bb-default",
   "item-recording": "kyoto-garden", "item-notes": "github-dark", "item-dictation": "aurora-fjord", "item-collection": "aurora-fjord", "item-artifact": "forest", cmdk: "data-city",
   sidebar: "tonights-sky", approval: "grid", replies: "tonights-sky", "page-memory": "github-dark", "page-todos": "nord",
   "page-automations": "solarized-light", "page-skills": "forest", composer: "deep-sea", accounts: "data-city", "edit-space": "miami-1985",
@@ -181,7 +181,6 @@ if (features) {
     "item-page": `/plugins/studio/studio/pages/${features.page}`,
     "item-design": `/plugins/studio/studio/designs/${features.design}`,
     "item-whiteboard": `/plugins/studio/studio/drawings/${features.whiteboard}`,
-    "item-dashboard": `/plugins/studio/studio/dashboards/${features.dashboard}`,
     "item-mini": `/plugins/studio/studio/minis/${features.mini}`,
     "item-artifact": `/plugins/studio/studio/artifacts/${features.artifacts["release-timeline.svg"]}`,
     "item-recording": `/plugins/studio/studio/recordings/${features.recording}`,

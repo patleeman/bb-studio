@@ -10,7 +10,6 @@ import { rpcContract as drawings } from "./draw/contract";
 import { rpcContract as designs } from "./design/contract";
 import { rpcContract as recordings } from "./talk/shared/contract";
 import { rpcContract as pages } from "./pages/contract";
-import { rpcContract as dashboards } from "./dashboards/contract";
 import { rpcContract as minis } from "./minis/contract";
 import { rpcContract as notes } from "./pages/notes-contract";
 import { voiceLiveContract as voiceLive } from "./voice/live/contract";
@@ -24,8 +23,8 @@ import { workspaceEvents } from "./workbench-agent/workspace-contract";
 import { workspaceRpcContract as workspace } from "./workbench-agent/contract";
 import { botThreadsEvents } from "./bot/threads-contract";
 import { feedClientContract, feedEvents, feedItem, feedPayloadSchemas, feedPublisher, feedRpcContract as feed, FEED_CHANGED_CHANNEL } from "./feed/contract";
-export const contractParts = { loops, scheduled, code, decisions, studio, chat, artifacts, drawings, designs, recordings, pages, notes, dashboards, minis, voiceLive, settings, memory, links, tasks, work, strands, workspace, feed };
-export const rpcContract = defineRpcContract({ ...loops, ...scheduled, ...code, ...decisions, ...studio, ...chat, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...dashboards, ...minis, ...voiceLive, ...settings, ...memory, ...links, ...tasks, ...work, ...strands, ...workspace, ...feed });
+export const contractParts = { loops, scheduled, code, decisions, studio, chat, artifacts, drawings, designs, recordings, pages, notes, minis, voiceLive, settings, memory, links, tasks, work, strands, workspace, feed };
+export const rpcContract = defineRpcContract({ ...loops, ...scheduled, ...code, ...decisions, ...studio, ...chat, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...minis, ...voiceLive, ...settings, ...memory, ...links, ...tasks, ...work, ...strands, ...workspace, ...feed });
 export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents, ...feedEvents };
 
 /**

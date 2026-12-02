@@ -1,5 +1,5 @@
 // Round 7: BB's rail holds only global things (Threads, Search, Skills,
-// Plugins, Settings). Studio's pages and Visual Chat stay off it with BB's
+// Plugins, Settings). Studio's pages stay off it with BB's
 // `experimental_hideFromNavigation: true` (app.tsx). What's left is
 // BB's own: once per install Studio hides BB's Automations (the Bot's
 // Automations page lists what runs, BB's own automations included, so there

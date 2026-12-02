@@ -18,9 +18,6 @@ enum Route: Hashable {
     case artifact(id: String)
     case design(id: String)
     case mini(id: String)
-    /// Visual Chat (the studio-visual-chat plugin): its chats, and one chat (nil: a new one).
-    case visualChats
-    case visualChat(threadId: String?)
     /// A Bot conversation, over Home (in Chat or its Workbench).
     case conversation(id: String)
     /// New conversation with the shown Bot, over Home, its message prefilled.
@@ -42,11 +39,6 @@ enum Route: Hashable {
 }
 
 extension Route {
-    var isVisualChatBoard: Bool {
-        if case .visualChat = self { return true }
-        return false
-    }
-
     /// A Studio add-on's BB web path: `/plugins/pages/pages/<id>` and the like.
     init?(href: String) {
         let parts = (URL(string: href)?.path() ?? href).split(separator: "/").map(String.init)
@@ -217,8 +209,7 @@ final class AppModel: ObservableObject {
     /// go through the shared link router; the rest: `reply/<id>`, `capture`,
     /// `dictate`, `record`, `write`, `handsfree`, `new`, `studio` (or `talk`),
     /// `usage`, `archived`, `drawing[s][/<id>]`, `pages`, `recordings`,
-    /// `artifacts`, `designs`, `mini[s][/<id>]`, `visual-chat[/<threadId>|/new]`,
-    /// `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `strands` (also
+    /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `strands` (also
     /// `loops`) and `settings`. Anything else opens the conversation list.
     func handle(_ url: URL) {
         guard AppLink.handles(url), AppLink.acceptsOrigin(url, serverURL: serverURL) else { return }
@@ -229,11 +220,6 @@ final class AppModel: ObservableObject {
         }
         switch url.host() {
         case "bot-talk", "chief-talk": toggleBotTalk(botId: id)
-        case "dashboard", "dashboards": flash("Dashboards open in BB on your Mac.")
-        case "visual-chat":
-            // The list under the chat, so Back goes to it.
-            open(.studio(kind: nil, .visualChats))
-            if let id { router.open(.route(.visualChat(threadId: id == "new" ? nil : id))) }
         default:
             if let destination = Self.destination(url, id: id) { open(destination) }
             if url.host() == "reply", let id { router.replyThreadId = id }
@@ -257,7 +243,6 @@ final class AppModel: ObservableObject {
         case "design", "designs": .studio(kind: "design", id.map { .design(id: $0) })
         case "bot": .bot(id)
         case "mini", "minis": .studio(kind: "mini", id.map { .mini(id: $0) })
-        case "visual-chat": .studio(kind: nil, .visualChats)
         case "dictate": .sheet(.dictation(threadId: id, autoStart: true))
         case "record": .sheet(.recording)
         case "write": .sheet(.write)

@@ -131,7 +131,7 @@ export function refComplete(ref: WorkspaceTabRef): boolean {
   }
 }
 
-/** A plugin tab as a ref: Studio's kinds (and Visual Chat's and Workflows') by kind, any other as "plugin". */
+/** A plugin tab as a ref: Studio's kinds (and Workflows') by kind, any other as "plugin". */
 export function refOfPluginTab(pluginId: string, tabId: string, params: JsonValue | null): WorkspaceTabRef {
   const ref = refOfTab({ pluginId, tabId, params });
   return ref ? { kind: ref.kind, id: ref.id } : { kind: "plugin", pluginId, tabId, params };

@@ -6,7 +6,6 @@ import { registerBackup } from "../backup/register";
 import { BackupService } from "../backup/service";
 import { studioDataBackup } from "../backup/studio-data";
 import type { ChangeLog } from "../changes";
-import type { registerDashboards } from "../dashboards/server";
 import type { registerDesign } from "../design/server";
 import type { registerDraw } from "../draw/server";
 import type { HealthMonitor } from "../health";
@@ -42,7 +41,6 @@ export interface PlatformRpcsDeps {
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
-  dashboards: ReturnType<typeof registerDashboards>;
   minis: ReturnType<typeof registerMinis>;
 }
 
@@ -62,7 +60,6 @@ export function registerPlatformRpcs({
   drawings,
   designs,
   recordings,
-  dashboards,
   minis,
 }: PlatformRpcsDeps): { forestWeather: ForestWeather; setup: SetupService; backups: BackupService } {
   const forestWeather = new ForestWeather({ kv: bb.storage.kv });
@@ -149,7 +146,6 @@ export function registerPlatformRpcs({
       excalidraw: { name: "Studio Draw", handlers: drawings.backup },
       design: { name: "Studio Design", handlers: designs.backup },
       talk: { name: "Studio Talk", handlers: recordings.backup },
-      dashboards: { name: "Studio Dashboards", handlers: dashboards.backup },
       minis: { name: "Studio Apps", handlers: minis.backup },
     },
   });

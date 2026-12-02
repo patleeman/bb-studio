@@ -276,7 +276,7 @@ else echo "  WOULD RUN: cli plugin config push-notifications set expoPushUrl htt
 say "11 Checks"
 STEP="11 (checks)"
 if [ $DRY = 0 ]; then
-  for p in studio studio-visual-chat mobile push-notifications; do
+  for p in studio mobile push-notifications; do
     cli plugin list --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=(j=>j.plugins??j)(JSON.parse(s));const p=a.find(x=>x.id==='$p');process.exit(p&&p.status==='running'?0:1)})" && ok "$p running" || fail "$p not running"
   done
   [ "$(curl -s "$API/fork/import" | json 'o.paused')" = true ] && ok "mirror paused" || fail "mirror not paused"
