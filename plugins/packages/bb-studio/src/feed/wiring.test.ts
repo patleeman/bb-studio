@@ -35,7 +35,7 @@ describe("feed RPCs", () => {
     const inputs: Record<string, unknown> = {
       "feed.overview": {}, "feed.count": {}, "feed.item.get": { id: "fd_x" }, "feed.act": { id: "fd_x", actionId: "send" }, "feed.edit": { id: "fd_x", edits: {} },
       "feed.snooze": { id: "fd_x", until: Date.now() + 60_000 }, "feed.done": { id: "fd_x" }, "feed.dismiss": { id: "fd_x" }, "feed.reopen": { id: "fd_x" },
-      "feed.feedback": { id: "fd_x", value: "down" }, "feed.wontDo": { id: "fd_x", reason: "Not mine" },
+      "feed.feedback": { id: "fd_x", value: "down" },
     };
     expect(Object.keys(inputs).sort()).toEqual(Object.keys(feedClientContract).sort());
     for (const [method, input] of Object.entries(inputs)) await expect(call(method, input, evil), method).rejects.toThrow(/Only the user's clients/);

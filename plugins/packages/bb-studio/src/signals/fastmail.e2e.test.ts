@@ -115,14 +115,14 @@ describe("Fastmail templates through Signals", () => {
     expect(sent.filter((m) => m.threadId === "thr_run_home").flatMap((m) => batchOf(m.text)).map((e) => e.kind)).toContain("cal.new");
 
     // "Starts in 10 minutes": the primary is the call link itself. The app opens it on the device
-    // showing the card and marks the item done (feed.done); nothing goes to Signals.
+    // showing the card and runs it, which closes the item as done; nothing goes to Signals.
     const soon = open().find((i) => i.kind === "event")!;
     expect(soon.title).toBe("Standup in 8 min");
     expect(soon.primary).toEqual({ id: "join", label: "Join", href: "https://meet.google.com/aaa-bbbb-ccc" });
     expect(soon.secondary).toEqual([]);
-    await expect(feed.act(soon.id, "join")).rejects.toThrow(/is a link/);
-    feed.done(soon.id);
-    expect(feedStore.get(soon.id)?.state).toBe("done");
+    expect(soon.actions[0]).toMatchObject({ id: "join", type: "link", outcome: "done" });
+    await feed.act(soon.id, "join");
+    expect(feedStore.get(soon.id)).toMatchObject({ state: "done", closedAs: "done", working: null });
 
     // The invite card: Accept answers through CalDAV.
     const invite = open().find((i) => i.kind === "invite")!;

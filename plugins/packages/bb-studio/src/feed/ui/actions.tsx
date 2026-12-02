@@ -1,0 +1,256 @@
+// A feed card's actions on the desktop, as parts any feed view can use: the
+// action bar (the first actions, then More), what an action asks before it
+// runs (Won't do's reason, Forward's recipients, a confirm that names who
+// asks), and the keyboard's letters. The view says what running means
+// (onAct, onOpen, the Snooze menu); these parts decide which step comes next.
+import { useState } from "react";
+import { Icon } from "../../kit/ui/icon";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from "../../kit/ui/dropdown-menu";
+import { FEED_WONT_DO_REASON_MAX, type FeedActionInput, type FeedItem, type FeedItemAction } from "../contract";
+import { isStudioAction, WONT_DO_ID } from "../actions";
+import { snoozeChoices } from "./snooze";
+
+export const FEED_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
+export const FEED_PRIMARY = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60";
+const PANEL = "mx-3.5 mb-3.5 rounded-md border border-border bg-muted/40 px-3.5 py-3";
+const FIELD = "h-8 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** How many actions the desktop bar shows before More. */
+export const DESKTOP_BAR = 4;
+
+/** What an action waits on before it runs. */
+export type FeedAsk =
+  | { step: "reason"; action: FeedItemAction }
+  | { step: "recipients"; action: FeedItemAction }
+  | { step: "confirm"; action: FeedItemAction; text: string; from: string | null; input: FeedActionInput | null };
+
+export interface FeedActionHandlers {
+  /** Runs the action on the server (feed.act), with what it asked for. */
+  onAct(action: FeedItemAction, input: FeedActionInput | null): void;
+  onOpen(href: string, label: string): void;
+  /** Snooze takes a time: the view opens its menu. */
+  onSnoozeMenu(): void;
+}
+
+/** The action a letter runs on this card: E the finish, else the action that claimed the letter. */
+export function actionForKey(item: FeedItem, letter: string): FeedItemAction | null {
+  const key = letter.toLowerCase();
+  if (key === "e") return item.actions.find((action) => action.id === item.finish) ?? null;
+  return item.actions.find((action) => action.key === key) ?? null;
+}
+
+/** Recipients in words for a confirm: "Ines Varga and ines@example.com". */
+export function recipientWords(to: { name?: string | undefined; address: string }[]): string {
+  const names = to.map((each) => each.name?.trim() || each.address);
+  return names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/**
+ * The steps an action takes: Snooze opens the menu, a link opens (and, with
+ * an outcome, closes the item), Won't do asks its reason, Forward its
+ * recipients then a confirm naming them, a publisher's confirm asks with the
+ * publisher's name. Everything else runs at once.
+ */
+export function useFeedActions(item: FeedItem, handlers: FeedActionHandlers) {
+  const [ask, setAsk] = useState<FeedAsk | null>(null);
+  const confirmOr = (action: FeedItemAction, input: FeedActionInput | null) => {
+    if (action.confirm) setAsk({ step: "confirm", action, text: action.confirm, from: item.publisher.title, input });
+    else { setAsk(null); handlers.onAct(action, input); }
+  };
+  const run = (action: FeedItemAction) => {
+    if (action.type === "snooze") { setAsk(null); handlers.onSnoozeMenu(); return; }
+    if (action.type === "link") {
+      setAsk(null);
+      if (action.href) handlers.onOpen(action.href, action.label);
+      if (action.outcome) handlers.onAct(action, null);
+      return;
+    }
+    if (action.asks === "reason") { setAsk({ step: "reason", action }); return; }
+    if (action.asks === "recipients") { setAsk({ step: "recipients", action }); return; }
+    confirmOr(action, null);
+  };
+  const reason = (action: FeedItemAction, text: string) => confirmOr(action, text.trim() ? { reason: text.trim() } : null);
+  const recipients = (action: FeedItemAction, input: NonNullable<FeedActionInput["forward"]>) => {
+    // Sending to someone always confirms, naming them.
+    setAsk({ step: "confirm", action, text: `${action.label} to ${recipientWords(input.to)}?`, from: null, input: { forward: input } });
+  };
+  const confirm = () => {
+    if (ask?.step !== "confirm") return;
+    setAsk(null);
+    handlers.onAct(ask.action, ask.input);
+  };
+  return { ask, run, reason, recipients, confirm, cancel: () => setAsk(null) };
+}
+
+export interface FeedActionBarProps {
+  item: FeedItem;
+  run(action: FeedItemAction): void;
+  /** An action is in flight: actions for the publisher wait (links, closes and Snooze don't). */
+  busy: boolean;
+  /** The last try failed: the primary says Try again. */
+  failed: boolean;
+  /** Why the primary can't go yet (a decision with no choice). */
+  blocked: string | null;
+  visible?: number;
+  snoozeOpen?: boolean;
+  onSnoozeOpenChange?(open: boolean): void;
+  onSnooze(until: number): void;
+  onPickTime(): void;
+  now: number;
+}
+
+/** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. */
+export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now }: FeedActionBarProps) {
+  const shown = item.actions.slice(0, visible);
+  const more = item.actions.slice(visible);
+  const publisherMore = more.filter((action) => !isStudioAction(action.id));
+  const studioMore = more.filter((action) => isStudioAction(action.id));
+  // While one action is in flight the others that need the publisher wait; links, closes and Snooze don't.
+  const waits = (action: FeedItemAction) => busy && (action.type === "agent" || action.type === "script");
+  const snoozeItems = (
+    <>
+      {snoozeChoices(now).map((choice) => <DropdownMenuItem key={choice.id} data-testid={`feed-snooze-${choice.id}`} onSelect={() => onSnooze(choice.until)}>{choice.label}</DropdownMenuItem>)}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem data-testid="feed-snooze-pick" onSelect={onPickTime}>Pick a time…</DropdownMenuItem>
+    </>
+  );
+  const menuItem = (action: FeedItemAction) => action.type === "snooze" ? (
+    <DropdownMenuSub key={action.id}>
+      <DropdownMenuSubTrigger data-testid="feed-more-snooze">{action.label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>{snoozeItems}</DropdownMenuSubContent>
+    </DropdownMenuSub>
+  ) : (
+    <DropdownMenuItem key={action.id} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onSelect={() => run(action)}>
+      <span className="flex-1">{action.label}</span>
+      {action.key ? <kbd className="ml-4 font-sans text-[11px] text-muted-foreground">{action.key.toUpperCase()}</kbd> : null}
+    </DropdownMenuItem>
+  );
+
+  return (
+    <div className="flex flex-wrap items-center gap-0.5" data-testid="feed-actions">
+      {shown.map((action, index) => {
+        if (action.type === "snooze") {
+          return (
+            <DropdownMenu key={action.id} open={snoozeOpen} onOpenChange={onSnoozeOpenChange}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={FEED_BTN} data-testid="feed-snooze">{action.label}<Icon name="ChevronDown" className="size-3" /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">{snoozeItems}</DropdownMenuContent>
+            </DropdownMenu>
+          );
+        }
+        if (index === 0) {
+          return (
+            <button key={action.id} type="button" data-testid="feed-primary" data-action={action.id} className={`${FEED_PRIMARY} mr-1.5`}
+              disabled={waits(action) || !!blocked} title={blocked ?? undefined} onClick={() => run(action)}>
+              {busy && waits(action) ? "Working…" : failed ? `Try again: ${action.label}` : action.label}
+            </button>
+          );
+        }
+        return <button key={action.id} type="button" className={FEED_BTN} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}</button>;
+      })}
+      {more.length ? (
+        // Snooze in More still answers S: the view's menu state opens it here.
+        <DropdownMenu open={snoozeOpen && !shown.some((action) => action.type === "snooze") ? true : undefined} onOpenChange={onSnoozeOpenChange}>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className={FEED_BTN} data-testid="feed-more" aria-label="More actions">More<Icon name="ChevronDown" className="size-3" /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {publisherMore.map(menuItem)}
+            {publisherMore.length && studioMore.length ? <DropdownMenuSeparator /> : null}
+            {studioMore.map(menuItem)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </div>
+  );
+}
+
+/** What the open ask shows: Won't do's reason, Forward's recipients, or a confirm. */
+export function FeedAskPanel({ item, ask, onReason, onRecipients, onConfirm, onCancel }: {
+  item: FeedItem; ask: FeedAsk;
+  onReason(action: FeedItemAction, reason: string): void;
+  onRecipients(action: FeedItemAction, input: NonNullable<FeedActionInput["forward"]>): void;
+  onConfirm(): void; onCancel(): void;
+}) {
+  if (ask.step === "reason") return <ReasonPanel action={ask.action} onSend={(reason) => onReason(ask.action, reason)} onCancel={onCancel} />;
+  if (ask.step === "recipients") return <RecipientsPanel item={item} action={ask.action} onNext={(input) => onRecipients(ask.action, input)} onCancel={onCancel} />;
+  return (
+    <div role="alertdialog" aria-label={ask.text} className={`${PANEL} flex items-center gap-2`} data-testid="feed-confirm"
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onCancel(); } }}>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-medium">{ask.text}</p>
+        {ask.from ? <p className="text-[12px] text-muted-foreground">Asked by {ask.from}</p> : null}
+      </div>
+      <button type="button" className={FEED_BTN} onClick={onCancel}>Cancel</button>
+      <button type="button" className={FEED_PRIMARY} data-testid="feed-confirm-yes" autoFocus onClick={onConfirm}>{ask.action.label}</button>
+    </div>
+  );
+}
+
+/** An optional one-line reason (Won't do), sent with Enter. Escape cancels. */
+function ReasonPanel({ action, onSend, onCancel }: { action: FeedItemAction; onSend(reason: string): void; onCancel(): void }) {
+  const [reason, setReason] = useState("");
+  return (
+    <form className={`${PANEL} flex gap-2`} data-testid={action.id === WONT_DO_ID ? "feed-wont-do-form" : "feed-reason-form"}
+      onSubmit={(event) => { event.preventDefault(); onSend(reason); }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onCancel(); } }}>
+      <input value={reason} onChange={(event) => setReason(event.target.value)} autoFocus maxLength={FEED_WONT_DO_REASON_MAX}
+        placeholder="Why not? (optional)" aria-label="Why you won't do it" className={FIELD} />
+      <button type="button" className={FEED_BTN} onClick={onCancel}>Cancel</button>
+      <button type="submit" className={FEED_PRIMARY} data-testid="feed-reason-send">{action.label}</button>
+    </form>
+  );
+}
+
+const ADDRESS = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+/** Forward's recipients: the publisher's suggestions (payload.forwardTo) or typed addresses, and an optional note. */
+function RecipientsPanel({ item, action, onNext, onCancel }: { item: FeedItem; action: FeedItemAction; onNext(input: NonNullable<FeedActionInput["forward"]>): void; onCancel(): void }) {
+  const suggested = Array.isArray(item.payload.forwardTo) ? (item.payload.forwardTo as { name?: string; address: string }[]).filter((each) => typeof each?.address === "string") : [];
+  const [to, setTo] = useState<{ name?: string; address: string }[]>([]);
+  const [typed, setTyped] = useState("");
+  const [note, setNote] = useState("");
+  const has = (address: string) => to.some((each) => each.address.toLowerCase() === address.toLowerCase());
+  const add = (entry: { name?: string; address: string }) => { if (!has(entry.address)) setTo((list) => [...list, entry]); };
+  const addTyped = () => { const address = typed.trim(); if (ADDRESS.test(address)) { add({ address }); setTyped(""); } };
+  const valid = to.length > 0 || ADDRESS.test(typed.trim());
+  return (
+    <form className={PANEL} data-testid="feed-recipients-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const address = typed.trim();
+        const all = ADDRESS.test(address) && !has(address) ? [...to, { address }] : to;
+        if (all.length) onNext({ to: all, ...(note.trim() ? { note: note.trim() } : {}) });
+      }}
+      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); onCancel(); } }}>
+      <p className="mb-2 text-[13px]">{action.label} to</p>
+      {to.length ? (
+        <ul className="mb-2 flex flex-wrap gap-1.5" data-testid="feed-recipients">
+          {to.map((each) => (
+            <li key={each.address} className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-[12.5px]">
+              {each.name ?? each.address}
+              <button type="button" aria-label={`Remove ${each.name ?? each.address}`} className="text-muted-foreground hover:text-foreground" onClick={() => setTo((list) => list.filter((entry) => entry.address !== each.address))}><Icon name="X" className="size-3" /></button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <input value={typed} onChange={(event) => setTyped(event.target.value)} autoFocus type="email" placeholder="Name or address" aria-label="Recipient address"
+        onKeyDown={(event) => { if (event.key === ",") { event.preventDefault(); addTyped(); } }}
+        className={`${FIELD} w-full`} />
+      {suggested.filter((each) => !has(each.address) && (!typed.trim() || `${each.name ?? ""} ${each.address}`.toLowerCase().includes(typed.trim().toLowerCase()))).slice(0, 5).map((each) => (
+        <button key={each.address} type="button" data-testid="feed-recipient-suggestion" onClick={() => { add(each); setTyped(""); }}
+          className="mt-1 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-state-hover">
+          <span className="font-medium">{each.name ?? each.address}</span>{each.name ? <span className="text-muted-foreground">{each.address}</span> : null}
+        </button>
+      ))}
+      <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={2000} placeholder="Add a note (optional)" aria-label="Note" className={`${FIELD} mt-2 w-full`} />
+      <div className="mt-2.5 flex justify-end gap-2">
+        <button type="button" className={FEED_BTN} onClick={onCancel}>Cancel</button>
+        <button type="submit" className={FEED_PRIMARY} data-testid="feed-recipients-next" disabled={!valid}>{action.label}…</button>
+      </div>
+    </form>
+  );
+}

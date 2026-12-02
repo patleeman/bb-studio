@@ -226,11 +226,10 @@ export function setupFeed(deps: {
     "feed.overview": ({ botId }, context) => { userClient(context); return service.overview(botId); },
     "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
     "feed.item.get": ({ id }, context) => { userClient(context); return { item: store.get(id) }; },
-    "feed.act": async ({ id, actionId, edits }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}) }; } catch (error) { return refuse(error); } },
+    "feed.act": async ({ id, actionId, edits, input }, context) => { userClient(context); try { return { item: await service.act(id, actionId, edits ?? {}, input ?? null) }; } catch (error) { return refuse(error); } },
     "feed.edit": ({ id, edits }, context) => { userClient(context); return guard(() => ({ item: service.edit(id, edits) })); },
     "feed.snooze": ({ id, until }, context) => { userClient(context); return guard(() => ({ item: service.snooze(id, until) })); },
     "feed.done": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.done(id) })); },
-    "feed.wontDo": ({ id, reason }, context) => { userClient(context); return guard(() => ({ item: service.wontDo(id, reason) })); },
     "feed.dismiss": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.dismiss(id) })); },
     "feed.reopen": ({ id }, context) => { userClient(context); return guard(() => ({ item: service.reopen(id) })); },
     "feed.feedback": async ({ id, value, reason, note }, context) => { userClient(context); try { return await service.feedback(id, value, reason, note); } catch (error) { return refuse(error); } },
@@ -239,10 +238,10 @@ export function setupFeed(deps: {
         const result = await service.publishFromPlugin(pluginCaller(context), item, callback, botId);
         if (result.status === "capped") throw new FeedError(`This plugin has ${result.open} open items in the feed; resolve one first.`, "capped");
         if (result.status === "closed") throw new FeedError(`The user closed ${result.item.id}; use a new key for a new occurrence.`, "closed");
-        return { item: result.item, created: result.status === "created" };
+        return { item: result.item, created: result.status === "created", ...(result.warnings.length ? { warnings: result.warnings } : {}) };
       } catch (error) { return refuse(error); }
     },
-    "feed.resolve": ({ key, botId, ok, note }, context) => guard(() => ({ item: service.resolveFromPlugin(pluginCaller(context), key, ok, note ?? null, botId) })),
+    "feed.resolve": ({ key, botId, ok, note, keepOpen }, context) => guard(() => ({ item: service.resolveFromPlugin(pluginCaller(context), key, ok, note ?? null, botId, keepOpen ?? false) })),
   });
 
   registerFeedTools(bb, () => service);

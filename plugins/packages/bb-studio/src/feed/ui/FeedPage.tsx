@@ -1,6 +1,7 @@
 // Home: the Bot's feed. The list on the left and one focused item on the
 // right, with the next one peeking below it. J/K move, ⌘↵ acts, S snoozes,
-// E is Done (the primary, when it is the item's finish), W is Won't do. Deep views (a link, an "Open thread") open as Workbench tabs.
+// E runs the item's finish (Archive, Complete), W is Won't do, and a letter
+// an action claimed runs it. Deep views (a link, an "Open thread") open as Workbench tabs.
 // Publishers on probation are held at the bottom, folded under their name;
 // snoozed items hide until their time behind a quiet "N snoozed".
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +13,8 @@ import { BotPageLayout } from "../../ui/bot-page";
 import { useCall, useLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
 import { SAFE_HREF } from "../validate";
-import { FEED_CHANGED_CHANNEL, type FeedChanged, type FeedItem } from "../contract";
+import { outcomeWords } from "../actions";
+import { FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedItem, type FeedItemAction } from "../contract";
 import { FeedCard, KIND_ICONS, type DownReason, type FeedCardControl } from "./FeedCard";
 import { feedKey, focusAfterLeaving, moveFocus } from "./keys";
 import type { Edits } from "./renderers";
@@ -77,22 +79,19 @@ export default function FeedPage({ botId }: { botId?: string }) {
     setFocus(item.id);
   });
 
-  const act = (item: FeedItem, actionId: string, edits: Edits) => run(() => call("feed.act", { id: item.id, actionId, edits }));
+  /** An action; one that closes the item at once (a close action, a link with an outcome) leaves the list with an Undo. */
+  const act = (item: FeedItem, action: FeedItemAction, edits: Edits, input: FeedActionInput | null) => {
+    if ((action.type === "close" || action.type === "link") && action.outcome) {
+      leave(item);
+      setToast({ text: outcomeWords(action.outcome), undo: () => void reopen(item) });
+    }
+    return run(() => call("feed.act", { id: item.id, actionId: action.id, edits, ...(input ? { input } : {}) }));
+  };
   const edit = (item: FeedItem, edits: Edits) => void call("feed.edit", { id: item.id, edits }).catch(() => {});
   const snooze = (item: FeedItem, until: number) => {
     leave(item);
     setToast({ text: `Back at ${backAt(until, Date.now())}`, undo: () => void reopen(item) });
     return run(() => call("feed.snooze", { id: item.id, until }));
-  };
-  const done = (item: FeedItem) => {
-    leave(item);
-    setToast({ text: item.doneLabel ? `${item.doneLabel}d` : "Done", undo: () => void reopen(item) });
-    return run(() => call("feed.done", { id: item.id }));
-  };
-  const wontDo = (item: FeedItem, reason?: string) => {
-    leave(item);
-    setToast({ text: "Won't do", undo: () => void reopen(item) });
-    return run(() => call("feed.wontDo", { id: item.id, ...(reason ? { reason } : {}) }));
   };
   const feedback = (item: FeedItem, value: "up" | "down" | null, reason?: DownReason, note?: string) => run(async () => {
     const result = await call("feed.feedback", { id: item.id, value, ...(reason ? { reason } : {}), ...(note ? { note } : {}) });
@@ -108,16 +107,20 @@ export default function FeedPage({ botId }: { botId?: string }) {
 
 
   // One listener for the page's life; it reads the latest render through a ref.
-  const keys = useRef({ focused, ids, picking, snoozeOpen, done });
-  keys.current = { focused, ids, picking, snoozeOpen, done };
+  const keys = useRef({ focused, ids, picking, snoozeOpen });
+  keys.current = { focused, ids, picking, snoozeOpen };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { focused: item, ids: list, picking: busy, snoozeOpen: menuOpen, done: finish } = keys.current;
+      const { focused: item, ids: list, picking: busy, snoozeOpen: menuOpen } = keys.current;
       const key = feedKey(event);
-      // R is an email card's Reply, which that card's own row handles.
-      if (!key || key === "reply" || !item || busy) return;
+      if (!key || !item || busy) return;
       // The open Snooze menu owns the arrows and letters.
       if (menuOpen) return;
+      if (typeof key === "object") {
+        // E, W and the letters actions claimed; a letter no action has does nothing.
+        if (controlRef.current?.key(key.letter)) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       if (key === "next" || key === "previous") {
         const to = moveFocus(list, item.id, key);
@@ -127,11 +130,6 @@ export default function FeedPage({ botId }: { botId?: string }) {
         // As the button does: its confirm, the card's edits, no trailing save; a link primary opens and is done.
         controlRef.current?.primary();
       } else if (key === "snooze") setSnoozeOpen(true);
-      else if (key === "done") {
-        // A primary that is the item's finish (Needs you's Handled) stands in Done's place.
-        if (item.primary.finishes) controlRef.current?.primary();
-        else void finish(item);
-      } else if (key === "wontdo") controlRef.current?.wontDo();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -191,18 +189,16 @@ export default function FeedPage({ botId }: { botId?: string }) {
               <Icon name="studio/moon" className="size-3.5" />{snoozed.length} snoozed
             </button> : null}
             {showSnoozed ? <SnoozedList items={snoozed} now={now} onWake={(item) => void reopen(item)} /> : null}
-            <p className="mt-4 px-2.5 text-xs text-muted-foreground" aria-hidden><Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>⌘↵</Kbd> act · <Kbd>S</Kbd> snooze · <Kbd>E</Kbd> done · <Kbd>W</Kbd> won't do</p>
+            <p className="mt-4 px-2.5 text-xs text-muted-foreground" aria-hidden><Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>⌘↵</Kbd> act · <Kbd>S</Kbd> snooze · <Kbd>E</Kbd> finish · <Kbd>W</Kbd> won't do</p>
           </section>
           <section className="flex min-w-0 max-w-[620px] flex-1 flex-col gap-3.5" aria-label="Focused item">
             {error ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
             {focused ? <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef}
               snoozeOpen={snoozeOpen} onSnoozeOpenChange={setSnoozeOpen}
-              onAct={(actionId, edits) => void act(focused, actionId, edits)}
+              onAct={(action, edits, input) => void act(focused, action, edits, input)}
               onEdit={(edits) => edit(focused, edits)}
               onSnooze={(until) => void snooze(focused, until)}
               onPickTime={() => setPicking(true)}
-              onDone={() => void done(focused)}
-              onWontDo={(reason) => void wontDo(focused, reason)}
               onFeedback={(value, reason, note) => void feedback(focused, value, reason, note)}
               onOpen={openLink} /> : null}
             {picking && focused ? <PickTime now={now} onCancel={() => setPicking(false)} onPick={(until) => { setPicking(false); void snooze(focused, until); }} /> : null}

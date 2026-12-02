@@ -1,10 +1,11 @@
 // The feed's keyboard: J/K (and the arrows) move, ⌘↵ (Ctrl+↵) is the
-// primary action, S snoozes, E is Done, W is Won't do, R is an email
-// card's Reply. Single keys never fire while the user types; ⌘↵ does,
-// since edits travel with the primary action.
+// primary action, S snoozes; any other letter goes to the card (E runs its
+// finish, W is Won't do, and a letter an action claimed runs that action:
+// src/feed/ui/actions.tsx). Single keys never fire while the user types;
+// ⌘↵ does, since edits travel with the primary action.
 import { isTypingTarget } from "../../ui/typing-target";
 
-export type FeedKey = "next" | "previous" | "primary" | "snooze" | "done" | "wontdo" | "reply";
+export type FeedKey = "next" | "previous" | "primary" | "snooze" | { letter: string };
 
 export function feedKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target" | "isComposing" | "defaultPrevented">): FeedKey | null {
   if (event.defaultPrevented || event.isComposing) return null;
@@ -15,10 +16,7 @@ export function feedKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey"
     case "j": case "J": case "ArrowDown": return "next";
     case "k": case "K": case "ArrowUp": return "previous";
     case "s": case "S": return "snooze";
-    case "e": case "E": return "done";
-    case "w": case "W": return "wontdo";
-    case "r": case "R": return "reply";
-    default: return null;
+    default: return /^[a-z]$/i.test(event.key) ? { letter: event.key.toLowerCase() } : null;
   }
 }
 

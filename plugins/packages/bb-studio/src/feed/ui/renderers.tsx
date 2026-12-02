@@ -138,7 +138,7 @@ function Waiting({ payload, edits, setEdit, busy }: RendererProps<"waiting">) {
 }
 
 function Digest({ item, payload, act, busy }: RendererProps<"digest">) {
-  const canUndo = [item.primary, ...item.secondary].some((action) => action.id === "undo");
+  const canUndo = item.actions.some((action) => action.id === "undo");
   return <>
     {payload.period ? <div className={`text-xs ${MUTED}`}>{payload.period}</div> : null}
     <ul className="mt-1 flex flex-col divide-y divide-border">

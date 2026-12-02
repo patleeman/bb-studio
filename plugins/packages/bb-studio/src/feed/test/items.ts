@@ -1,4 +1,5 @@
 // One ready item per kind, for tests and the staged demo. Made-up people and data only.
+import { legacyFields, resolveActions, swipeOf } from "../actions";
 import type { FeedItem, FeedKind, FeedPublishSpec } from "../contract";
 
 const T = Date.UTC(2026, 11, 1, 17, 0);
@@ -23,14 +24,15 @@ export const EXAMPLES: Record<FeedKind, Omit<FeedPublishSpec, "key">> = {
   custom: { kind: "custom", title: "Package arrives Thu", summary: "Signature needed, 10 AM – 2 PM", payload: { card: { type: "html", html: "<b>Arrives Thu</b>" }, data: { eta: "Thu" } }, primary: { id: "redirect", label: "Leave with a neighbor" } },
 };
 
-/** A FeedItem as the overview answers it. */
-export function feedItem(kind: FeedKind, overrides: Partial<FeedItem> = {}): FeedItem {
-  const spec = EXAMPLES[kind];
+/** A FeedItem as the overview answers it; `spec` replaces the example's fields (actions instead of primary, say). */
+export function feedItem(kind: FeedKind, overrides: Partial<FeedItem> = {}, spec: Omit<FeedPublishSpec, "key"> = EXAMPLES[kind]): FeedItem {
+  const { actions, finish } = resolveActions({ kind, payload: spec.payload, actions: spec.actions, finish: spec.finish, primary: spec.primary, secondary: spec.secondary, doneLabel: spec.doneLabel });
+  const legacy = spec.primary ? { primary: spec.primary, secondary: spec.secondary ?? [], doneLabel: spec.doneLabel ?? null } : legacyFields(actions, finish);
   return {
     id: `fd_${kind}`, botId: "bot_main", publisher: { type: "thread", id: "thr_sweep", title: "Inbox sweep" }, key: `${kind}:1`,
     kind, title: spec.title, summary: spec.summary, reason: spec.reason ?? null, payload: spec.payload,
-    primary: spec.primary, secondary: spec.secondary ?? [], doneLabel: spec.doneLabel ?? null, link: spec.link ?? null,
+    actions, finish, swipe: swipeOf(kind, spec.payload, actions, finish), ...legacy, link: spec.link ?? null,
     priority: "normal", state: "new", snoozeUntil: null, expiresAt: null, createdAt: T, updatedAt: T,
-    feedback: null, edits: {}, working: null, outcome: null, closeReason: null, ...overrides,
+    feedback: null, edits: {}, working: null, outcome: null, closeReason: null, closedAs: null, ...overrides,
   };
 }

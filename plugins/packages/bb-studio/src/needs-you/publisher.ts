@@ -17,10 +17,10 @@
 // thread was read and the interaction is gone. A closed key never comes back; a new
 // raise has a new key.
 //
-// An item's one finish is Handled: it clears the mark or tells the area's
-// thread, and stands in Done's place (Done, its key and swipe, run it; Done
-// from an older client does the same through the close callback). Won't do
-// does that too, saying the user won't do it, with their reason. An ask pushes once, when its item is new, and only
+// An item's actions: Answer (opens the thread), Handled (its finish: E, the
+// swipe, an older client's Done), Snooze and Won't do. Handled and Won't do
+// close the item at once; the close callback then clears the mark or tells
+// the area's thread, Won't do saying the user won't do it, with their reason. An ask pushes once, when its item is new, and only
 // when nothing else tells the phone: `pushTo` names the conversation the push
 // is about, or is null (BB pushes a visible thread's ask, Studio a worker's
 // approval, the user raised it themselves, or the thread is muted).
@@ -58,23 +58,28 @@ export function askKey(ask: NeedsYouAsk): string {
 
 export function askSpec(ask: NeedsYouAsk): FeedPublishSpec {
   const link = { label: ask.kind === "ask" ? "Open thread" : "Open conversation", href: `/threads/${encodeURIComponent(ask.threadId)}` };
-  const primary = { id: HANDLED_ACTION, label: "Handled", finishes: true };
+  const actions: FeedPublishSpec["actions"] = [
+    { id: "answer", label: ask.kind === "area" ? "Open conversation" : "Answer", type: "link", href: link.href, key: "a" },
+    { id: HANDLED_ACTION, label: "Handled", type: "close", outcome: "handled", key: "h" },
+    "snooze", "wont_do",
+  ];
+  const shared = { actions, finish: HANDLED_ACTION, link, notifyOnClose: true } as const;
   const priority = ask.pushTo ? "high" as const : "normal" as const;
   if (ask.kind === "flag") {
     return {
       key: askKey(ask), kind: "task", title: ask.conversation, summary: ask.reason, reason: "Waiting on you in this conversation",
-      payload: { text: ask.reason, notes: `In ${ask.conversation}` }, primary, link, priority, notifyOnClose: true,
+      payload: { text: ask.reason, notes: `In ${ask.conversation}` }, ...shared, priority,
     };
   }
   if (ask.kind === "ask") {
     return {
       key: askKey(ask), kind: "task", title: ask.title, summary: ask.label, reason: "A question or approval waits on you",
-      payload: { text: ask.label, notes: `In ${ask.title}` }, primary, link, priority, notifyOnClose: true,
+      payload: { text: ask.label, notes: `In ${ask.title}` }, ...shared, priority,
     };
   }
   return {
     key: askKey(ask), kind: "task", title: ask.area, summary: ask.item, reason: `An open item of ${ask.area} that needs you`,
-    payload: { text: ask.item, notes: `From ${ask.area}` }, primary, link, priority, notifyOnClose: true,
+    payload: { text: ask.item, notes: `From ${ask.area}` }, ...shared, priority,
   };
 }
 
@@ -165,21 +170,11 @@ export class NeedsYouFeed {
   }
 
   /**
-   * The user finished an item. Handled (an action): its work, then the item
-   * resolves. Done or Won't do in the feed (the close callback, the item
-   * already closed): the same work, nothing to resolve.
+   * The user finished an item: Handled, an older client's Done, or Won't do
+   * (the close callback; the item is already closed, so nothing resolves).
    */
   async act(input: FeedCallbackInput, item: FeedItem | null): Promise<void> {
     if (!item) return;
-    if (input.actionId === HANDLED_ACTION) {
-      try {
-        await this.finish(item, null);
-        this.deps.resolve(item, true, "Handled");
-      } catch (error) {
-        this.deps.resolve(item, false, error instanceof Error ? error.message.slice(0, 300) : "Couldn't mark it handled.");
-      }
-      return;
-    }
     const how = input.actionId === "closed" ? input.closed?.how : undefined;
     if (how !== "done" && how !== "wont_do") return;
     try {

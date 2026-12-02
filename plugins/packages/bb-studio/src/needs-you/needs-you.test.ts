@@ -378,18 +378,21 @@ describe("the items", () => {
     t.setAsks([flag(), area]);
     await t.check();
     for (const item of t.open()) await t.feed.act(item.id, "handled");
+    await t.settle();
     expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
     expect(t.told).toMatchObject([{ threadId: "thr_lead" }]);
     expect(t.told[0]!.text).toMatch(/^\[bb feed\] .*Sign the lease/);
     expect(t.open()).toEqual([]);
   });
 
-  it("each item has one finish: Handled stands in Done's place, and Done from an older client does the same", async () => {
+  it("each item has one finish: Handled, which an older client's Done runs too", async () => {
     const t = setup();
     t.setAsks([flag(), area]);
     await t.check();
     const [first, second] = t.open();
-    expect(first!.primary).toEqual({ id: "handled", label: "Handled", finishes: true });
+    // Answer opens the thread; Handled is the finish (E, the swipe, an older client's Done).
+    expect(first!.actions.map((action) => [action.id, action.type])).toEqual([["answer", "link"], ["handled", "close"], ["snooze", "snooze"], ["wont_do", "close"]]);
+    expect(first).toMatchObject({ finish: "handled", swipe: ["handled"], primary: { id: "handled", label: "Handled" }, doneLabel: "Handled" });
     for (const item of [first!, second!]) t.feed.done(item.id);
     await t.settle();
     expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);

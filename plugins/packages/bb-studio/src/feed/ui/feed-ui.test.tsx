@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FEED_KINDS, type FeedItem } from "../contract";
-import { feedItem } from "../test/items";
+import { EXAMPLES, feedItem } from "../test/items";
 
 const state = vi.hoisted(() => ({
   overview: null as unknown,
@@ -28,6 +28,9 @@ vi.mock("../../kit/ui/dropdown-menu", () => ({
   DropdownMenuContent: ({ children }: { children?: ReactNode }) => <div data-testid="menu">{children}</div>,
   DropdownMenuItem: ({ children, onSelect, ...rest }: { children?: ReactNode; onSelect?: () => void }) => <button type="button" {...rest} onClick={onSelect}>{children}</button>,
   DropdownMenuSeparator: () => <hr />,
+  DropdownMenuSub: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  DropdownMenuSubTrigger: ({ children, ...rest }: { children?: ReactNode }) => <button type="button" {...rest}>{children}</button>,
+  DropdownMenuSubContent: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 
 const { FeedCard } = await import("./FeedCard");
@@ -57,10 +60,19 @@ const type = (element: HTMLTextAreaElement | HTMLInputElement, value: string) =>
 const key = (init: KeyboardEventInit, target: EventTarget = window) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
 
 function card(item: FeedItem, handlers: Partial<Parameters<typeof FeedCard>[0]> = {}) {
-  const props = { onAct: vi.fn(), onEdit: vi.fn(), onSnooze: vi.fn(), onPickTime: vi.fn(), onDone: vi.fn(), onWontDo: vi.fn(), onFeedback: vi.fn(), onOpen: vi.fn(), ...handlers };
+  const props = { onAct: vi.fn(), onEdit: vi.fn(), onSnooze: vi.fn(), onPickTime: vi.fn(), onFeedback: vi.fn(), onOpen: vi.fn(), ...handlers };
   render(<FeedCard item={item} now={Date.UTC(2026, 11, 1, 15)} {...props} />);
   return props;
 }
+
+/** The last action a card ran: its id, the edits and the input it asked for. */
+const acted = (onAct: unknown) => {
+  const call = (onAct as { mock: { calls: [{ id: string }, unknown, unknown][] } }).mock.calls.at(-1);
+  return call ? [call[0].id, call[1], call[2]] : null;
+};
+/** An item published with actions (the kind's defaults unless given), not the older primary. */
+const withActions = (kind: FeedItem["kind"], spec: Record<string, unknown> = {}, overrides: Partial<FeedItem> = {}) =>
+  feedItem(kind, overrides, { ...EXAMPLES[kind], primary: undefined, secondary: undefined, doneLabel: undefined, ...spec });
 
 describe("renderers", () => {
   it.each(FEED_KINDS)("draws %s in the frame with its source line and actions", (kind) => {
@@ -69,8 +81,8 @@ describe("renderers", () => {
     expect($("[data-testid=feed-card]")?.getAttribute("data-kind")).toBe(kind);
     expect($("[data-testid=feed-source]")?.textContent).toContain("Inbox sweep");
     expect($("[data-testid=feed-title]")?.textContent).toBe(item.title);
-    expect($("[data-testid=feed-primary]")?.textContent).toBe(item.primary.label);
-    expect($("[data-testid=feed-done]")?.textContent).toBe(item.doneLabel ?? "Done");
+    expect($("[data-testid=feed-primary]")?.textContent).toBe(item.actions[0]!.label);
+    expect($("[data-testid=feed-action-done]")?.textContent).toBe(item.doneLabel ?? "Done");
     expect($("[data-testid=feed-fallback]")).toBeNull();
   });
 
@@ -97,7 +109,7 @@ describe("renderers", () => {
     click($("[data-testid=feed-draft] button"));
     type($<HTMLTextAreaElement>("[data-testid=feed-draft] textarea")!, "Yes to all three. Talk Friday.");
     click($("[data-testid=feed-primary]"));
-    expect(onAct).toHaveBeenCalledWith("send", { "draft.body": "Yes to all three. Talk Friday." });
+    expect(acted(onAct)).toEqual(["send", { "draft.body": "Yes to all three. Talk Friday." }, null]);
   });
 
   it("keeps the draft open after it loses focus, so the actions row doesn't move under the pointer", () => {
@@ -112,7 +124,7 @@ describe("renderers", () => {
     const { onAct } = card(feedItem("decision"));
     expect(container.querySelectorAll<HTMLInputElement>("input[type=radio]")[0]!.checked).toBe(true);
     click($("[data-testid=feed-primary]"));
-    expect(onAct).toHaveBeenCalledWith("answer", { choice: "bullets" });
+    expect(acted(onAct)).toEqual(["answer", { choice: "bullets" }, null]);
   });
 
   it("keeps Answer off until a decision has a choice, and Something else has words", () => {
@@ -126,7 +138,7 @@ describe("renderers", () => {
     click(radios[1]!);
     expect(answer.disabled).toBe(false);
     click(answer);
-    expect(onAct).toHaveBeenCalledWith("answer", { choice: "prose" });
+    expect(acted(onAct)).toEqual(["answer", { choice: "prose" }, null]);
   });
 
   it("drops a failed note once the user picks again", () => {
@@ -141,13 +153,13 @@ describe("renderers", () => {
     const { onAct } = card(feedItem("decision"));
     click(container.querySelectorAll("input[type=radio]")[1]!);
     click($("[data-testid=feed-primary]"));
-    expect(onAct).toHaveBeenCalledWith("answer", { choice: "prose" });
+    expect(acted(onAct)).toEqual(["answer", { choice: "prose" }, null]);
   });
 
   it("undoes one digest entry", () => {
     const { onAct } = card(feedItem("digest"));
     click([...container.querySelectorAll("button")].find((button) => button.textContent === "Undo")!);
-    expect(onAct).toHaveBeenCalledWith("undo", { entry: "e1" });
+    expect(acted(onAct)).toEqual(["undo", { entry: "e1" }, null]);
   });
 
   it("opens links and the deep view instead of sending them", () => {
@@ -157,16 +169,35 @@ describe("renderers", () => {
     expect(onAct).not.toHaveBeenCalled();
   });
 
-  it("a link primary (an event's call link) opens on this device and marks the item done, without the publisher", () => {
-    const { onAct, onOpen, onDone } = card(feedItem("event", { primary: { id: "join", label: "Join", href: "https://meet.example.com/abc" }, secondary: [{ id: "agenda", label: "Agenda", href: "https://docs.example.com/a" }] }));
+  it("a link primary (an event's call link) opens on this device and closes the item; a plain link only opens", () => {
+    const { onAct, onOpen } = card(feedItem("event", {}, { ...EXAMPLES.event, primary: { id: "join", label: "Join", href: "https://meet.example.com/abc" }, secondary: [{ id: "agenda", label: "Agenda", href: "https://docs.example.com/a" }] }));
     click($("[data-testid=feed-primary]"));
     expect(onOpen).toHaveBeenCalledWith("https://meet.example.com/abc", "Join");
-    expect(onDone).toHaveBeenCalledTimes(1);
-    // A link secondary only opens.
-    click([...document.querySelectorAll("button")].find((b) => b.textContent === "Agenda")!);
+    expect(acted(onAct)).toEqual(["join", {}, null]);
+    click($("[data-testid=feed-action-agenda]"));
     expect(onOpen).toHaveBeenLastCalledWith("https://docs.example.com/a", "Agenda");
-    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onAct).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the first 4 actions, the rest in More with Studio's own last", () => {
+    card(withActions("email"));
+    const bar = [...$("[data-testid=feed-actions]")!.children].map((child) => child.querySelector("button")?.textContent ?? child.textContent);
+    expect(bar.slice(0, 4)).toEqual(["Send reply", "Archive", "Forward", "Snooze"]);
+    const more = [...$("[data-testid=feed-more]")!.parentElement!.querySelectorAll("[data-testid=menu] > button")].map((button) => button.textContent);
+    expect(more).toEqual(["Mark readM", "Won't replyW"]);
+  });
+
+  it("Forward asks for recipients from the publisher's suggestions, then confirms naming them", () => {
+    const { onAct } = card(withActions("email", { payload: { ...EXAMPLES.email.payload, forwardTo: [{ name: "Theo Lind", address: "theo@example.com" }] } }));
+    click($("[data-testid=feed-action-forward]"));
+    expect($("[data-testid=feed-recipients-next]")?.hasAttribute("disabled")).toBe(true);
+    click($("[data-testid=feed-recipient-suggestion]"));
+    type($<HTMLInputElement>("[aria-label=Note]")!, "For Friday");
+    click($("[data-testid=feed-recipients-next]"));
     expect(onAct).not.toHaveBeenCalled();
+    expect($("[data-testid=feed-confirm]")?.textContent).toContain("Forward to Theo Lind?");
+    click($("[data-testid=feed-confirm-yes]"));
+    expect(acted(onAct)).toEqual(["forward", {}, { forward: { to: [{ name: "Theo Lind", address: "theo@example.com" }], note: "For Friday" } }]);
   });
 
   it("shows Working… and a failure note", () => {
@@ -174,7 +205,7 @@ describe("renderers", () => {
     expect($<HTMLButtonElement>("[data-testid=feed-primary]")?.textContent).toBe("Working…");
     expect($<HTMLButtonElement>("[data-testid=feed-primary]")?.disabled).toBe(true);
     // A stuck item can still be snoozed or closed.
-    expect($<HTMLButtonElement>("[data-testid=feed-done]")?.disabled).toBe(false);
+    expect($<HTMLButtonElement>("[data-testid=feed-action-done]")?.disabled).toBe(false);
     expect($<HTMLButtonElement>("[data-testid=feed-snooze]")?.disabled).toBe(false);
     card(feedItem("email", { outcome: { ok: false, note: "Mail refused the address", at: 1 } }));
     expect($("[data-testid=feed-failed]")?.textContent).toBe("Mail refused the address");
@@ -185,9 +216,9 @@ describe("renderers", () => {
     const { onAct } = card(feedItem("email", { outcome: { ok: false, note: "Publisher is gone.", at: 1, gone: true } }));
     expect($("[data-testid=feed-failed]")?.textContent).toBe("Publisher is gone.");
     expect($("[data-testid=feed-primary]")?.textContent).toBe("Try again: Send");
-    expect($<HTMLButtonElement>("[data-testid=feed-done]")?.disabled).toBe(false);
+    expect($<HTMLButtonElement>("[data-testid=feed-action-done]")?.disabled).toBe(false);
     click($("[data-testid=feed-primary]"));
-    expect(onAct).toHaveBeenCalledWith("send", {});
+    expect(acted(onAct)).toEqual(["send", {}, null]);
   });
 
   it("asks what was off on 👎, then folds with Undo", () => {
@@ -262,15 +293,14 @@ describe("mini app card", () => {
 
 describe("keyboard", () => {
   const event = (init: Partial<KeyboardEvent>) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: document.body, isComposing: false, defaultPrevented: false, ...init }) as KeyboardEvent;
-  it("maps J/K, ⌘↵, S, E, W and R, and leaves typing alone", () => {
+  it("maps J/K, ⌘↵ and S, passes other letters to the card, and leaves typing alone", () => {
     expect(feedKey(event({ key: "j" }))).toBe("next");
     expect(feedKey(event({ key: "k" }))).toBe("previous");
     expect(feedKey(event({ key: "Enter", metaKey: true }))).toBe("primary");
     expect(feedKey(event({ key: "s" }))).toBe("snooze");
-    expect(feedKey(event({ key: "e" }))).toBe("done");
-    expect(feedKey(event({ key: "w" }))).toBe("wontdo");
-    expect(feedKey(event({ key: "W", shiftKey: true }))).toBe("wontdo");
-    expect(feedKey(event({ key: "r" }))).toBe("reply");
+    expect(feedKey(event({ key: "e" }))).toEqual({ letter: "e" });
+    expect(feedKey(event({ key: "W", shiftKey: true }))).toEqual({ letter: "w" });
+    expect(feedKey(event({ key: "1" }))).toBeNull();
     // ⌘W stays the app's (close the tab).
     expect(feedKey(event({ key: "w", metaKey: true }))).toBeNull();
     const textarea = document.createElement("textarea");
@@ -305,7 +335,7 @@ describe("snooze choices", () => {
 });
 
 describe("FeedPage", () => {
-  const overview = (items: FeedItem[], extra: Record<string, unknown> = {}) => ({ botId: "bot_main", items, held: [], snoozed: [], doneToday: 0, ...extra });
+  const overview = (items: FeedItem[], extra: Record<string, unknown> = {}) => ({ botId: "bot_main", items, held: [], snoozed: [], doneToday: 0, outcomesToday: {}, ...extra });
 
   it("lists items, focuses the first, and moves with J/K", () => {
     state.overview = overview([feedItem("email"), feedItem("event"), feedItem("task")]);
@@ -320,13 +350,23 @@ describe("FeedPage", () => {
     expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_email");
   });
 
-  it("⌘↵ sends the primary action with the edits; E is Done with an Undo toast", async () => {
-    state.overview = overview([feedItem("email"), feedItem("event")]);
+  it("⌘↵ sends the primary action with the edits; E runs the finish with an Undo toast", async () => {
+    state.overview = overview([withActions("email"), feedItem("event")]);
     render(<FeedPage />);
     key({ key: "Enter", metaKey: true });
     expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_email", actionId: "send", edits: {} });
+    key({ key: "m" });
+    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_email", actionId: "read", edits: {} });
+    // Archive is the email's finish; it goes to the publisher, so the item stays until it resolves.
     key({ key: "e" });
-    expect(state.call).toHaveBeenCalledWith("feed.done", { id: "fd_email" });
+    expect(state.call).toHaveBeenLastCalledWith("feed.act", { id: "fd_email", actionId: "archive", edits: {} });
+  });
+
+  it("a close action leaves the list at once, with its outcome and an Undo", async () => {
+    state.overview = overview([feedItem("email"), feedItem("event")]);
+    render(<FeedPage />);
+    key({ key: "e" });
+    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_email", actionId: "done", edits: {} });
     expect($("[data-testid=feed-toast]")?.textContent).toContain("Done");
     expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_event");
     await act(async () => { [...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
@@ -343,9 +383,8 @@ describe("FeedPage", () => {
     // Typing a w in the reason doesn't start Won't do again, or anything else.
     key({ key: "w" }, input);
     type(input, "  Not mine to answer ");
-    click($("[data-testid=feed-wont-do-send]"));
-    expect(state.call).toHaveBeenCalledWith("feed.wontDo", { id: "fd_email", reason: "Not mine to answer" });
-    expect(state.call).not.toHaveBeenCalledWith("feed.done", expect.anything());
+    click($("[data-testid=feed-reason-send]"));
+    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_email", actionId: "wont_do", edits: {}, input: { reason: "Not mine to answer" } });
     expect($("[data-testid=feed-toast]")?.textContent).toContain("Won't do");
     expect($("[data-testid=feed-card]")?.getAttribute("data-item")).toBe("fd_event");
     await act(async () => { [...container.querySelectorAll("[data-testid=feed-toast] button")].find((button) => button.textContent === "Undo")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
@@ -355,35 +394,37 @@ describe("FeedPage", () => {
   it("Won't do sends no reason when none is typed, and Escape cancels it", () => {
     state.overview = overview([feedItem("task")]);
     render(<FeedPage />);
-    click($("[data-testid=feed-wont-do]"));
+    click($("[data-testid=feed-action-wont_do]"));
     key({ key: "Escape" }, $("[data-testid=feed-wont-do-form] input")!);
     expect($("[data-testid=feed-wont-do-form]")).toBeNull();
-    click($("[data-testid=feed-wont-do]"));
-    click($("[data-testid=feed-wont-do-send]"));
-    expect(state.call).toHaveBeenCalledWith("feed.wontDo", { id: "fd_task" });
+    click($("[data-testid=feed-action-wont_do]"));
+    click($("[data-testid=feed-reason-send]"));
+    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_task", actionId: "wont_do", edits: {} });
   });
 
-  it("a primary that is the item's finish stands in Done's place: no Done button, and E runs it", () => {
-    state.overview = overview([feedItem("task", { primary: { id: "handled", label: "Handled", finishes: true } })]);
+  it("E runs a finish that closes the item (Handled), and a letter an action claimed runs it", () => {
+    const handled = withActions("task", { actions: [{ id: "answer", label: "Answer", type: "link", href: "/threads/thr_x", key: "a" }, { id: "handled", label: "Handled", type: "close", outcome: "handled" }, "snooze", "wont_do"], finish: "handled" });
+    state.overview = overview([handled, { ...handled, id: "fd_task2" }]);
     render(<FeedPage />);
-    expect($("[data-testid=feed-done]")).toBeNull();
-    expect($("[data-testid=feed-primary]")?.textContent).toBe("Handled");
-    expect($("[data-testid=feed-wont-do]")).not.toBeNull();
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("Answer");
+    key({ key: "a" });
+    expect(state.open).toHaveBeenCalledWith("/threads/thr_x", { source: "botPage", title: "Answer" });
     key({ key: "e" });
     expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_task", actionId: "handled", edits: {} });
-    expect(state.call).not.toHaveBeenCalledWith("feed.done", expect.anything());
+    expect($("[data-testid=feed-toast]")?.textContent).toContain("Handled");
+    // A letter no action claimed does nothing.
+    key({ key: "x" });
+    expect(state.call).toHaveBeenCalledTimes(1);
   });
 
-  it("⌘↵ asks for an action's confirm, like its button", () => {
-    state.overview = overview([feedItem("text", { primary: { id: "approve", label: "Approve", confirm: "Refund $40?" } })]);
+  it("⌘↵ asks for an action's confirm, like its button, naming who asks", () => {
+    state.overview = overview([feedItem("text", {}, { ...EXAMPLES.text, primary: { id: "approve", label: "Approve", confirm: "Refund $40?" } })]);
     render(<FeedPage />);
-    const confirm = vi.fn(() => false);
-    window.confirm = confirm;
     key({ key: "Enter", metaKey: true });
-    expect(confirm).toHaveBeenCalledWith("Refund $40?");
+    expect($("[data-testid=feed-confirm]")?.textContent).toContain("Refund $40?");
+    expect($("[data-testid=feed-confirm]")?.textContent).toContain("Asked by Inbox sweep");
     expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
-    confirm.mockReturnValue(true);
-    key({ key: "Enter", metaKey: true });
+    click($("[data-testid=feed-confirm-yes]"));
     expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_text", actionId: "approve", edits: {} });
   });
 
@@ -410,7 +451,7 @@ describe("FeedPage", () => {
     click($("[data-testid=feed-draft] button"));
     const textarea = $<HTMLTextAreaElement>("[data-testid=feed-draft] textarea")!;
     key({ key: "e" }, textarea);
-    expect(state.call).not.toHaveBeenCalledWith("feed.done", expect.anything());
+    expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
   });
 
   it("opens deep views as Workbench tabs", () => {
