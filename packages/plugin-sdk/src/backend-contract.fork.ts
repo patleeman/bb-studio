@@ -241,7 +241,6 @@ export interface ForkPluginHooks {
    */
   readonly experimental_features: {
     readonly threadNotices: true;
-    readonly textCompletion: true;
     /**
      * configure() may mark a tool for deferred loading with the JSON Schema
      * vendor key `x-bb-defer-loading` (true, or a namespace name) at the top
@@ -327,35 +326,7 @@ export interface ForkPluginHooks {
     threadId: string,
     request: ExperimentalMoveThreadProviderRequest,
   ): Promise<ExperimentalMoveThreadProviderResult>;
-  /**
-   * Answer one short prompt with the AI service the user picked for thread
-   * titles (Settings → AI services): a single model call with no tools, no
-   * thread and no workspace, which is what bb itself uses for titles. The
-   * reply is cleaned to one line, as titles are. bb waits at most
-   * `timeoutMs` (500-8000, default 8000) and the prompt is capped at 32,000
-   * characters. Resolves `{ ok: false }` when the task is turned off, no
-   * service is ready, or it failed or timed out. Experimental: see
-   * docs/api_to_audit.fork.md.
-   */
-  experimental_completeText(
-    request: ExperimentalTextCompletionRequest,
-  ): Promise<ExperimentalTextCompletionResult>;
 }
-
-export interface ExperimentalTextCompletionRequest {
-  prompt: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-export type ExperimentalTextCompletionResult =
-  | { ok: true; text: string; service: string; ms: number }
-  | {
-      ok: false;
-      reason: "off" | "unavailable" | "timeout" | "failed" | "cancelled";
-      message: string;
-      ms: number;
-    };
 
 /**
  * Where a forked thread branched off its source: the source thread and the
