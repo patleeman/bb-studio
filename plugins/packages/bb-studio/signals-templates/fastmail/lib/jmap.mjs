@@ -52,11 +52,26 @@ export class Jmap {
   async one(name, args, using) {
     const [[resName, result]] = await this.call([[name, { accountId: this.accountId, ...args }, "0"]], using);
     if (resName === "error") {
-      const err = new Error(`${name}: ${result.type}${result.description ? ` (${result.description})` : ""}`);
-      err.type = result.type;
-      throw err;
+      throw jmapError(name, result);
     }
     return result;
+  }
+
+  /** The server's maxObjectsInGet (RFC 8620 §2), or `fallback` when the session doesn't say. */
+  get maxObjectsInGet() {
+    const n = this.session?.capabilities?.["urn:ietf:params:jmap:core"]?.maxObjectsInGet;
+    return Number.isInteger(n) && n > 0 ? n : 500;
+  }
+
+  /** A <type>/get for any number of ids, in batches of at most `batch` and the server's maxObjectsInGet. */
+  async getAll(type, ids, properties, batch = 500) {
+    const size = Math.max(1, Math.min(batch, this.maxObjectsInGet));
+    const list = [];
+    for (let i = 0; i < ids.length; i += size) {
+      const res = await this.one(`${type}/get`, { ids: ids.slice(i, i + size), ...(properties ? { properties } : {}) });
+      list.push(...res.list);
+    }
+    return list;
   }
 
   /** The push URL with its template variables filled in (RFC 8620 §7.3). */
@@ -105,6 +120,22 @@ export class Jmap {
       signal?.removeEventListener("abort", abort);
     }
   }
+}
+
+/**
+ * A JMAP method error as an Error with `.type`. The message holds the type, the description and
+ * the names of the bad arguments (Fastmail lists them in a non-standard `arguments` field); those
+ * are argument names, never mail content.
+ */
+export function jmapError(method, result) {
+  const short = (v) => String(v).replace(/[\u0000-\u001f]/g, " ").slice(0, 200);
+  const named = [result.arguments, result.properties].find(Array.isArray) ?? [];
+  const parts = [short(result.type ?? "unknown error")];
+  if (result.description) parts.push(`(${short(result.description)})`);
+  if (named.length) parts.push(`[${named.slice(0, 10).map(short).join(", ")}]`);
+  const err = new Error(`${method}: ${parts.join(" ")}`);
+  err.type = result.type;
+  return err;
 }
 
 /** A text/event-stream parser: feed it text chunks; it calls onEvent({event, data, id}) per event. */

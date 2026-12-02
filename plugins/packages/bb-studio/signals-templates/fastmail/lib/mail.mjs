@@ -1,10 +1,13 @@
 // Fastmail mail: turning JMAP Email objects into Signals events, and the Email/changes sync.
 import { clip, lower } from "./util.mjs";
 
+// Header forms follow RFC 8621 §4.1.2: List-Unsubscribe may only be fetched Raw or asURLs (asText is
+// rejected with invalidArguments), so it is fetched Raw; we only need to know it's there.
+export const LIST_UNSUBSCRIBE = "header:List-Unsubscribe";
 export const EMAIL_PROPERTIES = [
   "id", "threadId", "mailboxIds", "keywords", "from", "sender", "to", "cc", "replyTo", "subject",
   "preview", "receivedAt", "messageId", "inReplyTo", "references", "hasAttachment",
-  "header:List-Id:asText", "header:List-Unsubscribe:asText", "header:Auto-Submitted:asText",
+  "header:List-Id:asText", LIST_UNSUBSCRIBE, "header:Auto-Submitted:asText",
   "header:Precedence:asText", "header:X-Auto-Response-Suppress:asText",
 ];
 
@@ -49,7 +52,7 @@ export function toMailEvent(email, ctx) {
       cc: (email.cc ?? []).slice(0, 20).map((p) => clip(p.email, 320)).filter(Boolean),
       mailboxRoles: roles.filter(Boolean),
       listId: clip(email["header:List-Id:asText"], 300) || null,
-      listUnsubscribe: Boolean(email["header:List-Unsubscribe:asText"]),
+      listUnsubscribe: Boolean(email[LIST_UNSUBSCRIBE]?.trim()),
       autoSubmitted: clip(email["header:Auto-Submitted:asText"], 60) || null,
       precedence: clip(email["header:Precedence:asText"], 60) || null,
       autoResponseSuppress: Boolean(email["header:X-Auto-Response-Suppress:asText"]),
@@ -106,11 +109,7 @@ export class MailSync {
     const { ids } = await this.jmap.one("Email/query", {
       filter: { inMailbox: this.sentId }, sort: [{ property: "receivedAt", isAscending: false }], limit,
     });
-    const emails = [];
-    for (let i = 0; i < ids.length; i += 500) {
-      const { list } = await this.jmap.one("Email/get", { ids: ids.slice(i, i + 500), properties: ["from", "to", "cc", "bcc"] });
-      emails.push(...list);
-    }
+    const emails = await this.jmap.getAll("Email", ids, ["from", "to", "cc", "bcc"]);
     const { to, me } = sentAddresses(emails);
     for (const own of me) to.delete(own);
     this.cache.write({ refreshedAt: Date.now(), me: [...me], addresses: [...to].slice(0, 20_000) });
@@ -138,11 +137,11 @@ export class MailSync {
   /** Threads (of the given ids) holding an earlier message from the user. */
   async threadsWithMe(threadIds, newIds, me) {
     if (!threadIds.length) return new Set();
-    const { list: threads } = await this.jmap.one("Thread/get", { ids: threadIds });
+    const threads = await this.jmap.getAll("Thread", threadIds);
     const others = new Map();
     for (const t of threads) for (const id of t.emailIds.slice(-50)) if (!newIds.has(id)) others.set(id, t.id);
     if (!others.size) return new Set();
-    const { list } = await this.jmap.one("Email/get", { ids: [...others.keys()], properties: ["id", "from", "mailboxIds"] });
+    const list = await this.jmap.getAll("Email", [...others.keys()], ["id", "from", "mailboxIds"]);
     const out = new Set();
     for (const e of list) {
       const fromMe = (e.from ?? []).some((p) => me.has(lower(p.email)));
@@ -176,11 +175,7 @@ export class MailSync {
       if (!more) break;
     }
     if (!created.length) return { events: [], state: since, more };
-    const emails = [];
-    for (let i = 0; i < created.length; i += 100) {
-      const { list } = await this.jmap.one("Email/get", { ids: created.slice(i, i + 100), properties: EMAIL_PROPERTIES });
-      emails.push(...list);
-    }
+    const emails = await this.jmap.getAll("Email", created, EMAIL_PROPERTIES, 100);
     const sent = emails.filter((e) => this.sentId && e.mailboxIds?.[this.sentId]);
     this.rememberSent(sent);
     const me = this.me();
