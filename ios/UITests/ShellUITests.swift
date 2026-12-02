@@ -149,7 +149,6 @@ final class ShellUITests: ServerIsolatedUITestCase {
         for title in ["Home", "Library", "Search"] { XCTAssertTrue(app.tab(title).exists, "the \(title) tab") }
         XCTAssertFalse(app.tab("Memory").exists, "Memory is in Home, not a tab")
         XCTAssertTrue(element("homeConversation-thr_botdemo01").exists, "the conversations")
-        XCTAssertFalse(element("strands-toggle").exists, "no strands")
         capture("iphone-home")
 
         app.tab("Library").tap()

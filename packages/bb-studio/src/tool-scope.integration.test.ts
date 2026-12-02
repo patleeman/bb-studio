@@ -63,7 +63,7 @@ describe("configure() by provider", () => {
     expect(names(claude.tools)).not.toContain("studio_tool_search");
     expect(names(acp.tools)).toEqual(expect.arrayContaining(["studio_tool_search", "studio_tool_describe", "studio_tool_call", "pages_edit", "area", "schedule", "bot_info"]));
     expect(names(acp.tools).length).toBeLessThan(names(claude.tools).length);
-    expect(names(lean.tools)).toEqual(["strand_note", "studio_tool_search", "studio_tool_describe", "studio_tool_call"]);
+    expect(names(lean.tools)).toEqual(["bot_needs_you", "studio_tool_search", "studio_tool_describe", "studio_tool_call"]);
     expect(lean.skills).toEqual([]);
     expect(lean.instructions).toContain("studio_tool_search");
     expect(claude.instructions).not.toContain("studio_tool_search");
@@ -113,8 +113,8 @@ describe("a lean session finds and runs tools through search", () => {
 
   it("also reaches a loaded tool, flagged as loaded", async () => {
     configure(context("thr_worker_acp", "acp-opencode", "glm", { metadata: {} }));
-    const found = JSON.parse(await run("studio_tool_search", { query: "strand" }, thread)) as { tools: { id: string; loaded?: boolean }[] };
-    expect(found.tools.find((tool) => tool.id === "strand_note")).toMatchObject({ loaded: true });
+    const found = JSON.parse(await run("studio_tool_search", { query: "needs you" }, thread)) as { tools: { id: string; loaded?: boolean }[] };
+    expect(found.tools.find((tool) => tool.id === "bot_needs_you")).toMatchObject({ loaded: true });
   });
 
   it("refuses a tool the thread's kind doesn't have", async () => {
@@ -171,18 +171,17 @@ describe("every tool an instruction names is there", () => {
     if (provider === "acp-opencode" && !model.includes("local")) {
       // The thread really is that kind: its loaded tools say so.
       const signature: Record<string, [string[], string[]]> = {
-        main: [["schedule", "design_screen", "strand_note", "area", "bot_info"], ["automation_create", "design_write_screen", "memory"]],
-        conversation: [["strand_note", "bot_info"], ["schedule"]],
-        lead: [["strand_note", "pages_edit"], ["bot_info"]],
-        worker: [["pages_create"], ["strand_note", "bot_info", "memory"]],
-        runner: [["runner_report", "pages_read"], ["strand_note", "pages_create", "memory"]],
+        main: [["schedule", "design_screen", "bot_needs_you", "area", "bot_info"], ["automation_create", "design_write_screen", "memory"]],
+        conversation: [["bot_needs_you", "bot_info"], ["schedule"]],
+        lead: [["pages_edit"], ["bot_info", "bot_needs_you"]],
+        worker: [["pages_create"], ["bot_needs_you", "bot_info", "memory"]],
+        runner: [["runner_report", "pages_read"], ["bot_needs_you", "pages_create", "memory"]],
       };
       const [has, lacks] = signature[kind]!;
       for (const name of has) expect(loaded.has(name), `${kind} loads ${name}`).toBe(true);
       for (const name of lacks) expect(loaded.has(name), `${kind} doesn't load ${name}`).toBe(false);
     }
-    if (kind === "runner") expect(result.instructions).not.toContain("strand_note");
-    if (kind === "lead") expect(loaded.has("strand_note")).toBe(true);
+    if (kind === "runner" || kind === "lead") expect(result.instructions).not.toContain("bot_needs_you");
   }
 });
 

@@ -118,8 +118,6 @@ enum Links {
         let parts = clean.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
         let first = parts.first.map(String.init) ?? ""
         let tail = parts.count > 1 ? String(parts[1]) : ""
-        // `bb://strands`: the Strands screen (Studio's link kind is still `todos`).
-        if first == "strands" { return ref(.todos, tail.removingPercentEncoding) }
         // Memory records are retired: an old record link opens Memory.
         if first == "record" { return ref(.memory, nil) }
         if let kind = LinkKind(rawValue: first) {
@@ -182,8 +180,8 @@ enum Links {
             return LinkRef(kind: kind, id: id)
         case "bot":
             guard let id, id != "new" else { return nil }
-            // The Strands page (`bot/<id>/strands`), and the older Tasks address that opens it.
-            if parts.count == 3, parts[2] == "loops" || parts[2] == "strands" { return LinkRef(kind: .todos, id: id) }
+            // The old Tasks address (`bot/<id>/loops`).
+            if parts.count == 3, parts[2] == "loops" { return LinkRef(kind: .todos, id: id) }
             return extra ? nil : LinkRef(kind: .bot, id: id)
         default:
             let segments: Set<String> = ["pages", "apps", "drawings", "designs", "minis", "artifacts", "recordings"]

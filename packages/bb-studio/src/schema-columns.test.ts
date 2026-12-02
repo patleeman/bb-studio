@@ -23,7 +23,7 @@ it("FM (migration): a database where another branch already used the next migrat
   // Back on this build: the migrations load (no index of ours collides), and the columns are added by checking.
   expect(() => bb.storage.migrate(db, MIGRATIONS)).not.toThrow();
   expect(columns(db)).not.toContain("main_model");
-  expect(ensureColumns(db)).toEqual(["bots.main_provider_id", "bots.main_model", "bots.main_reasoning", "strand_items.prev_strand_id", "strand_items.reply_tag", "strand_items.reply_ask", "strand_items.reply_by", "strand_items.reply_resolved_at", "strand_items.also_strands", "strand_items.reply_quick", "strand_items.quiet", "strand_items.merge_also", "strands.done_at", "strands.parent_id", "strands.kind", "strands.merge_parent"]);
+  expect(ensureColumns(db)).toEqual(["bots.main_provider_id", "bots.main_model", "bots.main_reasoning"]);
   expect(columns(db)).toEqual(expect.arrayContaining(["main_provider_id", "main_model", "main_reasoning"]));
   // Every start: nothing more to add, nothing thrown.
   expect(ensureColumns(db)).toEqual([]);
@@ -34,7 +34,7 @@ it("FM (migration): a database that already has the columns (an earlier build's 
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   db.exec("ALTER TABLE bots ADD COLUMN main_provider_id TEXT; ALTER TABLE bots ADD COLUMN main_model TEXT;");
-  expect(ensureColumns(db)).toEqual(["bots.main_reasoning", "strand_items.prev_strand_id", "strand_items.reply_tag", "strand_items.reply_ask", "strand_items.reply_by", "strand_items.reply_resolved_at", "strand_items.also_strands", "strand_items.reply_quick", "strand_items.quiet", "strand_items.merge_also", "strands.done_at", "strands.parent_id", "strands.kind", "strands.merge_parent"]);
+  expect(ensureColumns(db)).toEqual(["bots.main_reasoning"]);
 });
 
 it("leaves a table that isn't there yet alone", async () => {
@@ -50,22 +50,10 @@ it("the reason it can't be a migration: BB refuses a database whose index holds 
   expect(() => bb.storage.migrate(db, MIGRATIONS.concat("ALTER TABLE bots ADD COLUMN main_model TEXT;"))).toThrow(/does not match the recorded statement/);
 });
 
-it("strands.done_at (strand_note's done) is added by checking, so it takes no migration slot; a database that has it already is left alone", async () => {
+it("adds nothing to the old strands tables: they stay as they are, unread", async () => {
   const bb = await host();
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
-  expect(MIGRATIONS.some((sql) => /done_at/.test(sql))).toBe(false);
-  db.exec("ALTER TABLE strands ADD COLUMN done_at INTEGER;");
-  expect(ensureColumns(db)).not.toContain("strands.done_at");
-  expect((db.prepare("PRAGMA table_info(strands)").all() as { name: string }[]).filter((c) => c.name === "done_at")).toHaveLength(1);
-});
-
-it("a reply's tag columns (src/strands/reply.ts) are added by checking, with no migration slot", () => {
-  expect(MIGRATIONS.some((sql) => /reply_tag|reply_resolved_at/.test(sql))).toBe(false);
-  expect(ENSURED_COLUMNS.strand_items!.map(([name]) => name)).toEqual(["prev_strand_id", "reply_tag", "reply_ask", "reply_by", "reply_resolved_at", "also_strands", "reply_quick", "quiet", "merge_also"]);
-});
-
-it("a strand's parent and kind, and the strands a message is also about, are added by checking, with no migration slot", () => {
-  expect(MIGRATIONS.some((sql) => /also_strands|ALTER TABLE strands/.test(sql ?? ""))).toBe(false);
-  expect(ENSURED_COLUMNS.strands!.map(([name]) => name)).toEqual(["done_at", "parent_id", "kind", "merge_parent"]);
+  expect(Object.keys(ENSURED_COLUMNS)).toEqual(["bots"]);
+  expect(ensureColumns(db).filter((column) => column.startsWith("strand"))).toEqual([]);
 });

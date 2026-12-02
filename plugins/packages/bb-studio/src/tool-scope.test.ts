@@ -9,7 +9,7 @@ const CONVERSATION_FULL = [
   "apps_list", "apps_read", "apps_create", "apps_live",
   "code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply",
   "workbench_list", "workbench_open", "workbench_tab", "workbench_arrange",
-  "bot_get", "bot_profile_update", "bot_state", "bot_activity", "strand_note", "area_update", "area_list", "area_get",
+  "bot_get", "bot_profile_update", "bot_state", "bot_activity", "area_update", "area_list", "area_get",
   "bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "runner_migrate",
   "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete",
   "bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "theme", "presence",
@@ -23,15 +23,15 @@ describe("tool scope by thread kind", () => {
   it("loads each kind's own tools and offers the rest on demand", () => {
     const conversation = scope("conversation", "acp-opencode");
     expect(conversation.loaded).toEqual(CONVERSATION_FULL.filter((name) => LOADED.conversation.includes(name)));
-    expect(conversation.loaded).toHaveLength(11);
+    expect(conversation.loaded).toHaveLength(10);
     expect(conversation.onDemand).toContain("design_write_screen");
     expect(conversation.onDemand).not.toContain("pages_edit");
   });
 
-  it("keeps a worker away from the Bot's, the user's screen and strands tools, even on demand", () => {
+  it("keeps a worker away from the Bot's and the user's screen tools, even on demand", () => {
     const worker = scope("worker", "acp-opencode");
     expect(worker.loaded).toEqual(["pages_read", "pages_create", "pages_edit"]);
-    for (const name of ["bot_get", "bot_conversations", "automation_create", "area_update", "code_show", "workbench_open", "theme", "strand_note"]) expect(worker.onDemand).not.toContain(name);
+    for (const name of ["bot_get", "bot_conversations", "automation_create", "area_update", "code_show", "workbench_open", "theme", "bot_needs_you"]) expect(worker.onDemand).not.toContain(name);
     expect(worker.onDemand).toEqual(expect.arrayContaining(["design_write_screen", "apps_create", "talk_read", "pages_comments"]));
   });
 
@@ -40,7 +40,7 @@ describe("tool scope by thread kind", () => {
     expect([...runner.loaded].sort()).toEqual(["pages_edit", "pages_read", "runner_report"]);
     expect(runner.delivery).toBe("trio");
     expect(runner.onDemand).toEqual(expect.arrayContaining(["pages_create", "design_write_screen", "apps_create", "talk_read", "area_update"]));
-    for (const name of ["strand_note", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
+    for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
   });
 
   it("gives a classifier nothing", () => {
@@ -63,7 +63,7 @@ describe("delivery by provider", () => {
   it("Codex marks the on-demand tools `defer` when BB supports it, else uses the trio", () => {
     const deferred = scopeEntries(scope("conversation", "codex", { defer: true }), NONE);
     const marked = deferred.filter((entry) => typeof entry === "object" && entry.parameters[DEFER_LOADING_KEY] === DEFER_NAMESPACE);
-    expect(marked).toHaveLength(CONVERSATION_FULL.length - 11);
+    expect(marked).toHaveLength(CONVERSATION_FULL.length - 10);
     expect(marked[0]).toEqual({ name: expect.any(String), parameters: { type: "object", [DEFER_LOADING_KEY]: "studio" } });
     expect(names(deferred)).not.toEqual(expect.arrayContaining([...TRIO_TOOLS]));
     expect(names(scopeEntries(scope("conversation", "codex"), NONE))).toEqual(expect.arrayContaining([...TRIO_TOOLS]));
@@ -78,7 +78,7 @@ describe("delivery by provider", () => {
 
   it("lean keeps only what a turn needs, on every provider", () => {
     for (const provider of ["claude-code", "codex", "acp-opencode"]) {
-      expect(names(scopeEntries(scope("conversation", provider, { lean: true, defer: true }), NONE))).toEqual(["strand_note", ...TRIO_TOOLS]);
+      expect(names(scopeEntries(scope("conversation", provider, { lean: true, defer: true }), NONE))).toEqual(["bot_needs_you", ...TRIO_TOOLS]);
       expect(names(scopeEntries(scope("worker", provider, { lean: true }), NONE))).toEqual([...TRIO_TOOLS]);
     }
     expect(LEAN_LOADED.runner).toEqual(["runner_report"]);
@@ -86,7 +86,7 @@ describe("delivery by provider", () => {
     const runner = scope("runner", "acp-opencode", { lean: true, full: [...CONVERSATION_FULL, "runner_report"] });
     expect(runner).toMatchObject({ loaded: ["runner_report"], delivery: "trio" });
     expect(runner.onDemand).toEqual(expect.arrayContaining(["pages_edit", "pages_read", "pages_create"]));
-    expect(runner.onDemand).not.toContain("strand_note");
+    expect(runner.onDemand).not.toContain("bot_needs_you");
   });
 
   it("shows a slimmed schema through `parameters`", () => {

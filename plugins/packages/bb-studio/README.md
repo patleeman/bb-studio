@@ -187,30 +187,45 @@ Studio search (Cmd/Ctrl+Shift+K) over the same staged project, searching
 "offline sync": an HTML artifact and two pages match on their title or
 content, each showing the matching text with the match in bold.
 
-### Strands
+### Needs you
 
-Strands are each conversation's lines of work: Studio sorts every turn into
-one by itself (`src/strands`). A conversation shows them in its strands box
-above the composer, its **Strands** tab, the tag in each message's footer
-(with **Move to…**) and the folds in its transcript. The desktop has no
-page of every conversation's strands any more, and the phone no longer has
-a Strands screen reading them all at once.
+What waits on you in a Bot's threads goes to the Bot's Feed (Home) as one
+item each, from Studio's own "Needs you" publisher (`src/needs-you`): a BB
+question or approval pending in a thread the Bot owns (Main, a conversation,
+a worker, a runner or a thread one started); a conversation marked with
+`bot_needs_you` (the agent's) or by you, each raiser's mark its own
+(`bot_needs_you_flags`); and an area's open item that needs you. An item
+closes itself when its ask is gone (answered, cleared, the area moved on); a
+BB ask only once its thread was read and the interaction is gone.
+**Handled** clears the mark, or tells the area's thread. While any of these
+can't be read (the areas at start, a Bot with no Main, BB offline), nothing
+is published or closed.
 
-A strand needs you when a BB question or approval waits in it, one of its
-workers needs you, an area's open item needs
-you (on the strand that holds the area's report), or the conversation is
-flagged with `bot_needs_you`, or a reply in it asks you something (see
-"Replies that need you" under Strands). When a strand turns "needs you", the phone gets
-one push (`src/strands/push.ts`), unless BB pushes that ask itself or the ask
-waits in a turn another thread started; a reply that asks you has its own
-push. Studio Mobile holds it while you are at the desk.
+Needs you is the only thing in Studio that pushes a Feed item: no other item
+pushes, whatever its priority. An ask pushes once, when its item is new, and
+only when nothing else tells the phone: a hidden thread's question or
+approval (Main, a hidden worker or runner; a worker's approval has Studio's
+own push), the agent's mark (raising it again while it's open doesn't push
+again), an area's item. A visible thread's ask (BB pushes it), your own mark
+and a muted thread list without a push. The push opens the item
+(`src/needs-you/push.ts`); it is never folded into a conversation's reply
+pushes, and Studio Mobile holds it while you are at the desk and sends it
+when you leave.
 
-Agents have one strands tool, `strand_note`: mark a strand waiting on someone
-or something, done, or renamed. There are no task tools, no work cards and
-no personal to-dos any more. Old `::loop` and `::work` cards in past messages
-show read-only; an old `::loops` line draws nothing. The task rows stay in
-Studio's database for what still uses them: automations' runs and findings,
-areas, and older phone builds reading an old card.
+Replies push only when you started the turn (you sent a message and are
+waiting): Main's through Studio, other conversations' through BB, checked by
+Studio Mobile. A turn an automation, a check-in, a runner, Signals, Studio,
+the Feed or another thread started never pushes its reply (a reply you typed
+into a Feed item counts as yours); what must reach you comes as a needs-you
+push. When the agent's own mark pushes, the reply of the turn that was
+running then stays quiet (it says the same); your answer starts a new turn,
+and its reply pushes.
+
+There are no task tools, no work cards and no personal to-dos any more. Old
+`::loop` and `::work` cards in past messages show read-only; an old `::loops`
+line draws nothing. The task rows stay in Studio's database for what still
+uses them: automations' runs and findings, areas, and older phone builds
+reading an old card.
 
 ## Settings
 
@@ -1066,9 +1081,7 @@ A conversation is BB's own thread view. Its header is one row: its title
 text (6a); renaming from the header still edits the real title (the fork's
 `slots.experimental_threadHeader`; BB's own title on a BB without it).
 Every header Studio draws or decorates is one row of muted text after the
-title, with no pills or chips that aren't actions. Above its composer is
-one box, the strands box (see Strands): the workers it started show there,
-on their strand's row.
+title, with no pills or chips that aren't actions.
 
 A **worker** opens read-only (6c). Its header is one row in BB's style:
 the title, then a small status dot and its state in muted text (Running,
@@ -1577,8 +1590,7 @@ Studio starts a conversation of the same Bot, in the source's project and
 environment, on the Bot's default model, as **+ New** does. Its first message
 is the Bot's short handoff, starting
 "Continued from @thread:<source>#msg=<your last message>". Nothing is forked
-and no transcript is copied, and no cards move: strands sort the new
-conversation's turns by themselves.
+and no transcript is copied, and no cards move.
 
 The Bot answers in the source with the tool's `post` text:
 `::continued{to="thr_…" title="…"}` and, on the next line,
@@ -3833,11 +3845,11 @@ chosen from a week of tool-call history). The rest stay reachable on demand:
 
 | Kind | Loaded | On demand |
 |---|---|---|
-| Main | pages, strand_note, conversation and Bot tools, schedules, skills, areas, design, code (op: show) | everything else |
-| A Bot conversation (any thread the user starts) | pages, strand_note, conversation tools | everything else |
-| Project lead | pages, strand_note | everything but the Bot's own schedules and skills, themes and presence |
+| Main | pages, conversation and Bot tools, schedules, skills, areas, design, code (op: show) | everything else |
+| A Bot conversation (any thread the user starts) | pages, conversation tools | everything else |
+| Project lead | pages | everything but the Bot's own schedules and skills, themes and presence |
 | Worker | pages_read, pages_create, pages_edit | designs, apps, recordings, whiteboards, pages_read (no page), pages_read (comments) |
-| Runner | runner_report, pages_read, pages_edit | pages, designs, apps, recordings, whiteboards, areas (never the user's screen, strands or the Bot's tools) |
+| Runner | runner_report, pages_read, pages_edit | pages, designs, apps, recordings, whiteboards, areas (never the user's screen or the Bot's tools) |
 | Studio Decisions classifier thread | nothing | nothing |
 
 How the on-demand tools reach the agent depends on the provider:
@@ -3860,8 +3872,8 @@ Shown schemas are slimmed (`src/slim-schema.ts`): a union told apart by one
 schema, so the agent gets the same error for bad input.
 
 **Lean context** (Settings › Agent context, `src/context-lean.ts`): per
-provider, Auto, Lean or Full. Lean loads only `strand_note` (Main,
-conversations, leads) or `runner_report` (runners) plus the three search
+provider, Auto, Lean or Full. Lean loads only `bot_needs_you` (Main,
+conversations) or `runner_report` (runners) plus the three search
 tools, lists none of Studio's skills, and its pointers don't send the agent to
 one. Auto is Lean for an ACP agent whose model id names a local endpoint
 (`local`, `localhost`, `ollama`, `lmstudio`, `llama.cpp`, `vllm`; `mlx/` or
@@ -4432,143 +4444,6 @@ The header no longer has a **Chat** button. Pages keeps its page-chat history.
 Old draft keys and quote storage are retained.
 
 ![Studio item chat: a staged image on the left, and in a split beside it a new-thread composer quoting a cropped area of it, with a note and an attached file](assets/chat-preview.png)
-
-## Strands
-
-Each of a Bot's conversations (Main included, not workers) is sorted into
-strands: its separate lines of work (`src/strands`). When a turn finishes,
-Jev puts it into an open strand, a new one, or none (thanks, ok); the chat
-never waits. A turn that asks you something, or runs past 30 seconds, is
-sorted early. New strands start with the message's first line as their name;
-BB's one-line model call (or Decisions' model) names them in batches: 1 to 4
-words, a concrete noun phrase, unique in the conversation, kept once given.
-At most 300 Jev calls and 40 model calls per conversation per day, and
-3,000 and 300 across every conversation. Secrets
-are taken out of everything sent to Jev or the model, and out of what is kept.
-
-A conversation is backfilled once, when you open it or a turn ends there, if
-it was active in the last 14 days: its newest 300 messages from you, and its
-open agent tasks as strands. One conversation at a time, the most recently
-active first. A failed backfill (the host not connected, say) waits 5
-minutes before the next try, twice as long each time up to an hour.
-
-States come only from real signals: needs you (a pending question or
-approval, a worker that needs you), running (its turn
-or a worker), finished (a worker ended since you opened the strand), waiting
-(a linked task waits on CI or someone outside), quiet after 24 hours, and
-Earlier after 3 more quiet days unless pinned.
-
-- **The box above the composer** (In flight's old place): one line by
-  default, the current strand, what it is about (its summary) and the counts
-  ("1 need you · 2 running"); amber only for need you. It expands in place
-  into a filter field: type to narrow the strands by name and summary,
-  grouped needs you, active and quiet, each with its summary and an ask's
-  whole command and buttons. Picking one applies it as a filter (a token with
-  ×; Esc clears it, and the conversation scrolls back exactly where it was).
-  A message still waiting for your answer in another strand stays in view,
-  its tag saying "from" that strand. On a BB with the timeline filter (desktop with
-  `slots.experimental_timelineFilter`), the timeline shows only that strand's
-  messages, with folded and grouped rows open, and loads back to its first
-  message; an older BB dims the other messages instead. It is the one box
-  above the composer: a strand's row counts its running workers and lists
-  each worker (running, needs you, failed in the last 7 days, finished in
-  the last 2). Workers no strand holds count in the line ("1 running",
-  "1 failed") and are listed under "In no strand"; a click opens one. There
-  is no row of worker chips. On BB Studio 1.0.12 and later, and only in a
-  conversation strands run in (`promptStackFor`,
-  `src/strands/ui/prompt-stack.ts`): while the box shows, BB's Active child
-  threads list of running children is hidden (a child waiting on you stays
-  in BB's card with its question); and BB's thread context row (the parent
-  thread, changed files, the pull request) moves from above the composer to
-  a Context section in the conversation's Info tab, the same row with its
-  links and actions. An archived conversation's or a removed workspace's row,
-  with Unarchive or Restore, stays above the composer. Plain BB threads and
-  workers keep both. Where Studio replaces the composer (a
-  Main mirrored from bb), the box is drawn inside the replacement. Nothing
-  open, no box.
-- **In each message's footer row**, after its time: the strand's name, muted
-  (click filters to the strand, again clears), and **Move to…**. Both show
-  with the time, on hover or keyboard focus of the message
-  (`slots.experimental_messageMetadata` with `placement: "actionRow"`);
-  nothing is drawn above the message. **Move to…** moves the message's
-  turn to another strand, or **New strand from here** starts one with it and
-  the later messages of its strand. Your moves are never re-sorted, and a
-  move can be undone for 10 seconds.
-- **The Strands tab** in the workbench: each strand as a card with its name,
-  summary, state, messages, first and last activity, workers (running,
-  needs you, finished or failed) and any ask's buttons. Clicking a card filters the conversation to it; its ⋯ renames,
-  pins or merges it; a merge asks first and can be undone for 10 seconds.
-- **The overview** (Settings → Strands overview, off by default): a Strands
-  page beside Tasks with every conversation's open strands, needs you first.
-
-### Replies that need you
-
-Each finished turn's reply is tagged **needs you** (it waits on you: a
-decision, a question, an approval, or something only you can do: run a
-command, sign in, click, test on a device) or **status** (progress, a result,
-an FYI) (`src/strands/reply.ts`). Jev decides every reply, and picks the
-sentence that asks; no keywords or rules do. The questions ride on the Jev
-call that already sorts the turn, so they cost no extra call; a turn sorted
-early (it ran long, or asked something) gets one reply-only call at its end,
-within the same daily caps. A `::next` row's quick replies go to Jev as
-context. With no Jev, or no calls left, the reply stays untagged and pushes
-as it always did. What Jev reads is scrubbed of secrets like the rest of
-strands. Quiet `[PASS]` replies and the backfill's history aren't tagged.
-
-- A needs-you reply has its asking sentence marked in place: a faint amber
-  highlight on that sentence in its newest message, nothing added around it
-  (the reply's last paragraph when Jev named no sentence). **Done** shows
-  beside the sentence on hover or keyboard focus. Status replies look as
-  they always did.
-- Runs of status replies fold: 3 or more consecutive replies Jev tagged
-  status, with no message you typed between them, become one line in the
-  timeline ("6 updates · last: <its newest reply's first sentence>") that
-  opens in place. A reply that needs you, or one with no tag, ends a run;
-  the conversation's newest reply never folds. With a strand picked, nothing
-  folds, and a jump to a folded reply opens its run first. This needs a BB
-  whose timeline folds runs (the fork's `folds` on
-  `slots.experimental_timelineFilter`); an older BB folds nothing. When BB
-  cuts a run short, the line counts only the replies it folds.
-- Semantic zoom: a conversation zooms out in place. **Messages** is the
-  chat; **Strands** shows one line per stretch of one strand: "|\" where a
-  strand starts, "|" where it goes on, a dot where it ends, then its name,
-  how many messages, its key moment (the open ask, in amber; an answered
-  ask; your message; else the newest status line) and the time. Pinch,
-  ⌃⌘− / ⌃⌘= (rebindable) or the header's Messages · Strands · Tree switch
-  move between them; the message in the middle stays in the middle, and a
-  click on a line zooms back in to its key moment. The header also shows
-  "N need you", which goes to the ask. Where BB zooms (the fork's `zoom` on
-  `slots.experimental_timelineFilter`) the strands box above the composer is
-  gone; an older BB keeps the box and has no zoom. **Tree**, one level
-  further out, draws the strands as branches on the same time axis: the
-  trunk on the left, each strand branching where it starts (from its
-  parent once sorting records one in strands.tags' parentId, else the trunk) and ending in a dot when done, with nodes only for your
-  messages (◆), asks (amber ring), results (□) and the open ask (filled
-  amber). Clicking a node zooms in to that message. **Esc Esc** opens
-  keyboard mode on the tree: a search field at its top (typing fades the
-  branches that don't match), ↑↓ through the nodes, ←→ to the nearest node
-  on the neighbouring strand, Enter to zoom in, Esc to leave.
-- It counts as an ask on its strand ("N need you" in the box, the overview,
-  the sidebar), with **Jump to reply** and **Done**; picking the strand opens
-  the reply. Jump to reply lands on the marked sentence and flashes it.
-- It stops counting when Jev says a message of yours answers it or acts on
-  it: the call that sorts your message also asks, for each open ask, whether
-  the message answers it ("ok, do it" after "Should I…?" does; "thanks!" or
-  something unrelated doesn't), in any strand. Done (Studio's app window
-  only), its strand marked done, or a week also clear it. Without Jev it
-  stays open.
-- Phone pushes follow the tag: a status reply doesn't push, and one that
-  needs you pushes with its ask as the body, even when a worker's notice
-  started the turn. Main's push waits for the tag, then checks that you
-  haven't read the reply and haven't muted Main; for other conversations
-  Studio Mobile checks BB's push against `strands.replyPush`, which matches
-  the reply to its own turn. Untagged, or not tagged within 20 seconds, a
-  reply pushes as before. Thread levels still apply: muted and input-only
-  threads push no replies at all.
-
-`bbs studio strands [<conversation>|main] [--items <n>] [--sort] [--json]`
-shows how a conversation was sorted. An agent sees only its own Bot's
-conversations.
 
 ## Decisions in Studio
 

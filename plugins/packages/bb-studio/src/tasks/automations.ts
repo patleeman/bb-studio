@@ -158,16 +158,16 @@ export function readSources(db: Database.Database, bots: readonly AutomationBotI
 
 // What a run's or a finding's wake tells the agent. No task tools. In a Bot
 // conversation (Main, a lead) the agent says so in the chat and flags it
-// (bot_needs_you), which its strand shows as "needs you" and pushes once. A
+// (bot_needs_you), which goes to the user's Feed and pushes once. A
 // runner's thread has no chat the user reads and no bot_needs_you: it reports
 // through runner_report, and the Bot brings it to the user.
-const CHAT_ACT = "tell the user in this chat what they must do or decide, and call bot_needs_you with a short reason; the strand shows it as needs you.";
+const CHAT_ACT = "tell the user in this chat what they must do or decide, and call bot_needs_you with a short reason; it goes to their Feed and phone.";
 const RUNNER_ACT = "report it with runner_report (level tell, or urgent only when they must act now); the Bot brings it to them. Don't write to the user yourself.";
 export const userActs = (runner: boolean) => (runner ? RUNNER_ACT : CHAT_ACT);
 const runNote = (_id: string, runner = false) => `If something in this run needs the user, ${userActs(runner)} Otherwise just finish.`;
 const findingNote = (_id: string, runner = false) => `This is a watcher finding. Look into it and say in a line what you did. If only the user can act, ${userActs(runner)} The watcher adds repeats quietly and closes the finding when the problem clears.`;
 const worseNote = (_id: string, severity: Severity, runner = false) => `This watcher finding is open already and is now ${severity}: it got worse. Look at it again and say what you did. If only the user can act, ${userActs(runner)}`;
-export const URGENT_RUN_NOTE = (_id: string) => `This run needs the user now: tell the user in this chat what they must do or decide, and call bot_needs_you with a short reason; the strand shows it as needs you. If you can handle it yourself, do, and say so.`;
+export const URGENT_RUN_NOTE = (_id: string) => `This run needs the user now: tell the user in this chat what they must do or decide, and call bot_needs_you with a short reason; it goes to their Feed and phone. If you can handle it yourself, do, and say so.`;
 
 const agentTouched = (data: string) => {
   try { const by = (JSON.parse(data || "{}") as { by?: unknown }).by; return typeof by === "string" && (by.startsWith("thread:") || by === USER_OWNER); } catch { return false; }

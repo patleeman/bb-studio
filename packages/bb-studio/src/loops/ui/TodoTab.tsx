@@ -20,8 +20,8 @@ export const entryId = (params: JsonValue | null): string | null => {
 
 // Every old task or to-do opens here, from a link or an old card: one
 // read-only detail, the task's card with its facts (TaskDetail). A legacy
-// to-do with no task record falls back to TodoDetail. Strands replaced
-// tasks; nothing here changes a row.
+// to-do with no task record falls back to TodoDetail. Nothing here changes
+// a row.
 export function TodoTab({ params }: { params: JsonValue | null }) {
   const id = entryId(params);
   const people = useLoopPeople();

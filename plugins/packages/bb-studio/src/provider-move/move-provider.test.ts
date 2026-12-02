@@ -701,7 +701,7 @@ describe("deferred threads that went away", () => {
 
 describe("Studio's own threads", () => {
   it("are never selected by --from (only by id); a deferral whose handoff says not found is dropped", async () => {
-    const w = world([thread("a"), thread("cls", { title: "Studio Decisions · strands backfill" })]);
+    const w = world([thread("a"), thread("cls", { title: "Studio Decisions · queue" })]);
     w.deps.internal = (each) => each.title.startsWith("Studio Decisions");
     expect((await w.service.select({ ids: [], from: "claude-code", includeArchived: false, runners: false })).threads.map((each) => each.id)).toEqual(["a"]);
     expect((await w.service.select({ ids: ["cls"], includeArchived: false, runners: false })).threads.map((each) => each.id)).toEqual(["cls"]);

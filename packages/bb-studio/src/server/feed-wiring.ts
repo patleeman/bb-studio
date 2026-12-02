@@ -187,8 +187,11 @@ export function setupFeed(deps: {
       return automationThread(publisher.id, botId, create, firstMessage);
     },
     threadGone: async (threadId) => gone(await readThread(threadId)),
-    sendToThread: async (threadId, text) => {
-      await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
+    sendToThread: async (threadId, text, typed) => {
+      const target = await threadHolds.redirect(threadId);
+      const sent = await bb.sdk.threads.send({ threadId: target, mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never) as { delivery?: string; messageSequence?: number | null } | undefined;
+      // The user's own words: Studio records the request BB made of them, and only Studio writes that record.
+      if (typed && sent?.delivery === "sent" && typeof sent.messageSequence === "number") store.recordReply(target, sent.messageSequence);
     },
     callPlugin: async (pluginId, method, input) => {
       const local = localPublishers.get(pluginId);

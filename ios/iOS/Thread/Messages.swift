@@ -19,8 +19,6 @@ struct MessageBubble: View {
     var fork: (() -> Void)? = nil
     /// Opens an existing side thread (a fork made at this message).
     var openSideThread: ((String) -> Void)? = nil
-    /// The strand its turn is in, on the turn's last reply: a small tag in its footer.
-    var strand: String? = nil
     @EnvironmentObject private var app: AppModel
     /// Its text selected in place (`MessageTextSelection`).
     @State private var selection: MessageTextSelection?
@@ -63,7 +61,6 @@ struct MessageBubble: View {
                 if let replyInThread, ConversationReplyRow.shows(thread, forks: openSideThread != nil) {
                     ConversationReplyRow(messageId: row.id, thread: thread, look: replier, open: replyInThread, openFork: openSideThread)
                 }
-                if let strand { MessageFooter(createdAt: row.createdAt, strand: strand) }
             }
         }
     }
@@ -759,31 +756,4 @@ struct ActivityStep: View {
 
 private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
-}
-
-/// A reply's footer (round 7): its time and the strand its turn is in, the
-/// only place strands show.
-struct MessageFooter: View {
-    let createdAt: Double?
-    let strand: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let createdAt {
-                Text(Date(timeIntervalSince1970: createdAt / 1000), format: .dateTime.hour().minute())
-            }
-            Text("#" + strand)
-                .font(.caption)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 1)
-                .background(.fill.tertiary, in: .rect(cornerRadius: 6))
-                .lineLimit(1)
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .frame(minHeight: 28)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Strand \(strand)")
-        .accessibilityIdentifier("strandTag")
-    }
 }

@@ -40,7 +40,7 @@ final class LaunchStackUITests: ServerIsolatedUITestCase {
 
     private func launchDemoConversation() throws {
         try XCTSkipIf(releaseBuild, "the Bot demo is Debug-only")
-        app.launchArguments = ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list", "-qaStrandsDemo",
+        app.launchArguments = ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list", "-qaNestedWorkersDemo",
                                "-qaConversation", "thr_botdemo01"]
         app.launchOffline()
     }

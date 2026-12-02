@@ -460,10 +460,6 @@ extension ThreadView {
             composerFocused = true
             Router.shared.replyThreadId = nil
         }
-        .task(id: conversation != nil ? model.threadId : "") {
-            guard conversation != nil else { return }
-            await StrandTagStore.shared.poll(model.threadId)
-        }
     }
 
     /// The composer's top: its status line (working, the queue), then the chips of a Bot conversation.

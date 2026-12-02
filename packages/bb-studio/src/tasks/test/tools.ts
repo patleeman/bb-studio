@@ -1,5 +1,5 @@
 // The old task_* agent tools as the task tests drive the task rows' logic.
-// Agents no longer have these tools (strand_note replaced them); the tests
+// Agents no longer have these tools; the tests
 // keep calling the same functions by their old names, with the old answers:
 // the result as JSON, or "Error: …".
 import type Database from "better-sqlite3";

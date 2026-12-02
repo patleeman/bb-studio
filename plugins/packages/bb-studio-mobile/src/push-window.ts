@@ -11,10 +11,14 @@ type Window = { openedAt: number; until: number; shown: number; held: ExpoMessag
 /** Sends the held push. `shown`: the replies it stands for since the first push; `held`: those since the last one went out at `since`. False when nothing went out. */
 export type WindowFlush = (input: { key: string; messages: ExpoMessage[]; shown: number; held: number; since: number }) => Promise<boolean>;
 
-/** The window key of a push that is a plain reply on a thread: its conversation, else its thread. Null for everything else. */
+/**
+ * The window key of a push that is a plain reply on a thread: its
+ * conversation, else its thread. Null for everything else, Studio's
+ * needs-you among them: it always goes out (keyed per item).
+ */
 export function windowKey(message: ExpoMessage): string | null {
   const data = message.data ?? {};
-  if (data.kind !== "turn-finished" && data.kind !== "needs-you") return null;
+  if (data.kind !== "turn-finished") return null;
   if (message.collapseId !== undefined || data.category !== undefined || data.loopId !== undefined || data.interactionId !== undefined) return null;
   const key = typeof data.conversationId === "string" ? data.conversationId : data.threadId;
   return typeof key === "string" && key !== "" ? key : null;

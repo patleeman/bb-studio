@@ -23,7 +23,7 @@
 import { FEED_PUBLISHER_CAP, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import type { FeedPublishSpec as Spec } from "./contract";
-import { defaultEdits, primaryBlocked, validateEdits, validatePublish } from "./validate";
+import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish } from "./validate";
 
 export const FEED_TRIGGER_OWNER = "feed";
 export const FEED_ACTION_MARKER = "[bb feed action]";
@@ -62,7 +62,13 @@ export interface FeedDeps {
   botExists(botId: string): boolean;
   threadTitle(threadId: string): Promise<string> | string;
   pluginTitle(pluginId: string): Promise<string> | string;
-  sendToThread(threadId: string, text: string): Promise<void>;
+  /**
+   * `typed`: an action carrying words the user typed into the item. Studio
+   * records that send (its thread and the sequence BB gave the request) as
+   * the user's reply (feed_replies), so its answer pushes like any reply to
+   * them.
+   */
+  sendToThread(threadId: string, text: string, typed?: boolean): Promise<void>;
   /** The runner or automation a thread runs for, or null for an ordinary thread. */
   scheduledPublisher?(threadId: string): Promise<Omit<PublisherRef, "title"> & { title: string } | null>;
   /**
@@ -374,7 +380,7 @@ export class FeedService {
         const text = (routed: boolean, started: boolean) => [actionMessage(working, actionId, merged, routed, started), ...pending].join("\n\n");
         try {
           const target = (await this.threadFor(item, true, (started) => text(true, started)))!;
-          if (!target.delivered) await this.deps.sendToThread(target.threadId, text(target.routed, false));
+          if (!target.delivered) await this.deps.sendToThread(target.threadId, text(target.routed, false), typedByUser(item, merged));
         } catch (error) {
           this.deps.store.restorePending(item.publisher, pending);
           throw error;

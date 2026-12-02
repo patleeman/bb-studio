@@ -479,10 +479,7 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="space-page-library"]')?.getAttribute("aria-current")).toBeNull();
   });
 
-  it("has no Strands row or count, for any Bot", async () => {
-    await mount();
-    expect($('[data-testid="space-page-strands"]')).toBeNull();
-    expect($('[data-testid="space-strands-count"]')).toBeNull();
+  it("lists Home, Memory and Library for any Bot", async () => {
     state.live.bot_spaces = { bots: [space("cos", "Chief of Staff", false, "main"), space("home", "Home", false, "home_main")], currentBotId: "home" };
     await mount();
     expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library"]);

@@ -4,7 +4,7 @@ import XCTest
 /// -qaShelfDemo`): a Bot conversation's lasting states are
 /// chips in the composer's top row (background work is a part of its status line), the model fallback is a quiet line at the
 /// end of the transcript, and nothing stacks above the composer (no shelf
-/// cards, no strands). `TEST_RUNNER_CHIPS_OUT` keeps PNGs.
+/// cards). `TEST_RUNNER_CHIPS_OUT` keeps PNGs.
 final class ComposerChipsUITests: ServerIsolatedUITestCase {
     private let app = XCUIApplication()
 
@@ -36,7 +36,6 @@ final class ComposerChipsUITests: ServerIsolatedUITestCase {
         let fallback = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'notice-fallback-' AND NOT (identifier ENDSWITH '-action')")).firstMatch
         XCTAssertTrue(fallback.waitForExistence(timeout: 10), "the model fallback is a transcript line")
 
-        XCTAssertFalse(app.buttons["strands-toggle"].exists, "no strands above the composer")
         XCTAssertFalse(app.buttons["queueSummary"].exists, "no shelf cards above the composer")
         shot("1-chips")
 

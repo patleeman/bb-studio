@@ -1,7 +1,7 @@
 // What Studio's agent configuration tells every session, in order (server.ts
 // `bb.agents.configure`): the Bot's own instructions, which conversation this
 // is, a runner's job, the memory slot (the core profile, src/memory), then a
-// short pointer each for Pages, apps, strands, the Next row (or Explore) and the
+// short pointer each for Pages, apps, needs-you, the Next row (or Explore) and the
 // kinds routing. The long guidance behind the pointers is in the studio skill
 // (skills/studio/SKILL.md, "Agent guide"), which the agent loads on demand.
 //
@@ -20,8 +20,8 @@ export const APP_POINTER = 'An app is a saved output or an interactive tool with
 
 export const CONTINUE_POINTER = 'New topic? Offer a new conversation; call conversation_continue_new only when they agree or ask.';
 
-/** Strands: what each conversation's lines of work are, and the one tool for them. No task tools or work cards. */
-export const STRAND_POINTER = 'Strands track each line of work by themselves; say in the chat what you are doing. When one waits on someone or something, or is finished, call strand_note.';
+/** Needs you: how an ask reaches the user's Feed and phone (src/needs-you). */
+export const NEEDS_YOU_POINTER = 'Only the user can answer or approve? Ask in the chat and call bot_needs_you with a short reason: it reaches their Feed and phone once.';
 
 /**
  * The end-of-reply line: the Next row (with which attributes are on and the
@@ -53,11 +53,10 @@ export interface InstructionParts {
   /** The kinds routing line (src/kinds.ts routingInstructions), or "". */
   routing: string;
   /**
-   * Whether the session has strand_note (src/tool-scope.ts): Main, a Bot
-   * conversation and a project lead. Default: a conversation or runner note
-   * is set, as before tool scope.
+   * Whether the session has bot_needs_you (src/tool-scope.ts): Main and a
+   * Bot conversation. Default: a conversation note is set.
    */
-  strands?: boolean;
+  needsYou?: boolean;
   /** False when the session lists none of Studio's skills (lean context): the pointers then don't send the agent to one. */
   skills?: boolean;
 }
@@ -76,8 +75,8 @@ export function withoutSkillPointers(text: string): string {
 
 /** The instructions with MEMORY_SLOT where the memory block goes (src/memory/service.ts withMemory fills it). */
 export function studioInstructions(parts: InstructionParts): string {
-  const strands = parts.strands ?? !!(parts.conversation || parts.runner);
-  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", strands ? STRAND_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
+  const needsYou = parts.needsYou ?? !!parts.conversation;
+  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
     .filter(Boolean).join("\n\n");
   return parts.skills === false ? withoutSkillPointers(text) : text;
 }

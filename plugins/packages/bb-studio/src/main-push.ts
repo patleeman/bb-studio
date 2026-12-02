@@ -1,25 +1,21 @@
 // Phone pushes for a Bot's Main. Main is hidden in BB, and BB's
 // push-notifications sends nothing for a hidden thread, so Studio pushes
-// Main's replies meant for the user itself: a real message, a work card or a
-// loop, the morning card. Not a quiet pass, an approval card alone (its own
-// push covers it), a cache keepalive, a reply the user already read, or a
-// Main whose own BB level is input-only or muted, nor Main answering another
-// thread (a runner's or worker's report, BB's notice that a child finished)
-// unless the answer carries a card that needs the user. Studio Mobile groups them:
-// one push per conversation per few minutes (push-window.ts there).
-//
-// Where strands tag replies (src/strands/reply.ts), Jev's tag decides first:
-// a status reply doesn't push, and one that needs the user pushes with its
-// ask as the body, even when another thread started the turn or a task push
-// just went out (an ask is never swallowed). The tag is read first (up to 20
-// seconds), then whether the user read the reply or muted Main, so a reply
-// read during the wait doesn't push. Each push is for its own turn's reply,
-// and one turn pushes once. When the tag isn't known, it pushes as before.
+// Main's reply itself, and only when the user started that turn: they sent a
+// message and are waiting for the answer. A turn an automation, a check-in, a
+// runner, Signals, another thread, Studio or the Feed started never pushes
+// its reply (what must reach the user goes through Needs you, bot_needs_you).
+// Not a quiet pass, an approval card alone, a reply the user already read, a
+// Main whose own BB level is input-only or muted, or the reply of a turn
+// that was already running when the agent's own Needs you mark pushed about
+// Main (src/needs-you/push.ts): the mark says it. A later turn the user
+// starts (their answer) pushes its reply as usual. Studio
+// Mobile groups them: one push per conversation per few minutes
+// (push-window.ts there).
 import { isPassOutput } from "./kit/silent";
 import { isPingRequest } from "./bot/cache";
 
 export const MAIN_PUSH_DELAY_MS = 2_000;
-export const TASK_PUSH_QUIET_MS = 3 * 60_000;
+export const FEED_PUSH_QUIET_MS = 3 * 60_000;
 const APPROVAL_CARD = /^(?:\s*::approval\{[^}\n]*\}\s*)+$/u;
 const DIRECTIVE_LINE = /^\s{0,3}::[A-Za-z][\w-]*(?:\[[^\]]*\])?(?:\{.*\})?\s*$/u;
 const PREVIEW_MAX = 300;
@@ -36,10 +32,6 @@ export function previewOf(text: string): string {
   if (/::loop\{/u.test(text)) return "New on your list";
   if (/::work\{/u.test(text)) return "A work card needs you";
   return "New message";
-}
-
-export function cardsIn(text: string): { kind: "work" | "loop"; id: string }[] {
-  return [...text.matchAll(/::(work|loop)\{[^}\n]*\bid="([^"]+)"[^}\n]*\}/gu)].map((m) => ({ kind: m[1] as "work" | "loop", id: m[2]! }));
 }
 
 function plainPreview(text: string): string {
@@ -60,16 +52,46 @@ function plainPreview(text: string): string {
   return joined.length > PREVIEW_MAX ? `${joined.slice(0, PREVIEW_MAX - 1).trimEnd()}…` : joined;
 }
 
-const THREAD_HEADER = /^\s*\[bb message from thread:[^\]\n]*\]/u;
+/** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio-mobile's notifications.ts has the same list). */
+const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 
-/** A turn another thread started: a message from it, or BB's notice that a child thread completed, failed or stopped. */
-export function fromAnotherThread(request: unknown): boolean {
-  if (!request || typeof request !== "object") return false;
-  const data = request as { senderThreadId?: string | null; systemMessageKind?: string; input?: { type?: string; text?: string }[] };
-  if (data.senderThreadId) return true;
-  if (typeof data.systemMessageKind === "string" && data.systemMessageKind.startsWith("child-")) return true;
-  const first = (Array.isArray(data.input) ? data.input : []).find((part) => part.type === "text" && typeof part.text === "string")?.text ?? "";
-  return THREAD_HEADER.test(first);
+type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; input?: { type?: string; text?: string; visibility?: string }[] };
+
+/**
+ * The request a turn answers, from the thread's newest client/turn/requested
+ * rows (newest first): the newest, or, when it is BB's provider retry (BB
+ * stamps a retry "system" whatever started it), the request it retries.
+ * `at`: when the newest was made (the turn running now); `seq`: the thread
+ * sequence of the request it answers (a Feed reply is recorded by it).
+ */
+export function turnRequest(rows: readonly { data?: unknown; createdAt?: number; seq?: number }[]): TurnRequest | null {
+  const [newest] = rows;
+  if (!newest) return null;
+  const retried = (newest.data as { retryOfRequestId?: unknown } | undefined)?.retryOfRequestId;
+  const original = (typeof retried === "string" ? rows.find((row) => (row.data as { requestId?: unknown } | undefined)?.requestId === retried) : undefined) ?? newest;
+  return { data: original.data ?? null, at: typeof newest.createdAt === "number" ? newest.createdAt : null, seq: typeof original.seq === "number" ? original.seq : null };
+}
+
+export type TurnRequest = { data: unknown; at: number | null; seq: number | null };
+
+/**
+ * Whether the user started the turn: a message they sent, not another
+ * thread's, BB's, or text Studio, Signals, the Feed or an automation put in
+ * the thread (a plugin's send counts as the user's to BB, so its header
+ * tells), and not an agent-only note. `feedReply`: Studio's own record says
+ * this request is a Feed action carrying words the user typed (FeedStore
+ * isReply): theirs, whatever its header.
+ */
+export function userStarted(request: unknown, feedReply = false): boolean {
+  if (isPingRequest(request) || !request || typeof request !== "object") return false;
+  const data = request as Request;
+  // BB stores every request with a systemMessageKind ("unlabeled" for a person's); the initiator tells.
+  if (data.senderThreadId || data.initiator !== "user") return false;
+  if (feedReply) return true;
+  const shown = (Array.isArray(data.input) ? data.input : []).filter((part) => part.visibility !== "agent-only");
+  const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text;
+  if (text === undefined) return shown.length > 0;
+  return !RELAYED_HEADER.test(text);
 }
 
 type Thread = { id: string; visibility?: string; projectId?: string | null; lastReadAt?: number | null; latestAttentionAt?: number };
@@ -79,17 +101,15 @@ export interface MainPushDeps {
   /** The Bot whose Main this thread is, or null. */
   mainOf(threadId: string): { botId: string; name: string } | null;
   thread(threadId: string): Promise<Thread | null>;
-  /** The thread's latest client/turn/requested data. */
-  lastRequest(threadId: string): Promise<unknown>;
+  /** The request the thread's newest turn answers (turnRequest): its data, when the turn was asked for, and its sequence. */
+  lastRequest(threadId: string): Promise<TurnRequest | null>;
+  /** Studio's record that the thread's request at `sequence` is a Feed action carrying words the user typed (FeedStore isReply). */
+  feedReply?(threadId: string, sequence: number): boolean;
   /** Whether BB's level for the thread lets a finished turn through (src/push-levels.ts). */
   allowed(threadId: string): Promise<boolean>;
   notify(input: MainPushInput): Promise<void>;
-  needsUser?(card: { kind: "work" | "loop"; id: string }): boolean;
-  pushedTaskSince?(botId: string, since: number): boolean;
-  /** The seq of the message that started the thread's newest turn (src/strands/service.ts newestRequest). */
-  lastRequestSeq?(threadId: string): Promise<number | null>;
-  /** The tag of the reply of the turn that `requestSeq` started (src/strands/service.ts replyPush): push with its ask, stay quiet, or unknown. */
-  replyTag?(threadId: string, requestSeq: number | null): Promise<{ decision: "push" | "quiet" | "unknown"; ask: string | null }>;
+  /** When the agent's own Needs you mark last pushed about this conversation, or null. */
+  needsYouPushedAt?(conversationId: string): number | null;
   defaultProjectId: string;
   delayMs?: number;
   log?(message: string): void;
@@ -116,38 +136,16 @@ export class MainPushes {
     this.timers.set(thread.id, timer);
   }
 
-  /** The turn (its request seq) each thread last pushed for: one turn pushes once. */
-  private readonly pushedTurn = new Map<string, number>();
-
   async send(threadId: string, bot: { botId: string; name: string }, reply: string): Promise<boolean> {
-    const [first, request, requestSeq] = await Promise.all([
-      this.deps.thread(threadId), this.deps.lastRequest(threadId).catch(() => null), this.deps.lastRequestSeq?.(threadId).catch(() => null) ?? Promise.resolve(null),
-    ]);
-    const unread = (thread: Thread | null) => !!thread && !((thread.lastReadAt ?? 0) >= (thread.latestAttentionAt ?? 0) && thread.latestAttentionAt !== undefined);
-    if (!first || isPingRequest(request) || !unread(first)) return false;
-    // Jev's tag first; then everything that can change while it was awaited.
-    const tag = await this.deps.replyTag?.(threadId, requestSeq).catch(() => null) ?? null;
-    if (tag?.decision === "quiet") return false;
-    const thread = tag ? await this.deps.thread(threadId).catch(() => null) : first;
-    if (!thread || !unread(thread) || !(await this.deps.allowed(threadId))) return false;
-    // A reply that needs the user always pushes; the rest by the old rules.
-    const asks = tag?.decision === "push";
-    if (!asks) {
-      if (fromAnotherThread(request)) {
-        // Main answering a runner or a worker: only a card that needs the user is worth the phone.
-        const cards = cardsIn(reply);
-        if (!cards.length || !this.deps.needsUser || !cards.some((card) => this.deps.needsUser!(card))) return false;
-      }
-      const cards = plainPreview(reply) ? [] : cardsIn(reply);
-      if (cards.length && this.deps.needsUser && !cards.some((card) => this.deps.needsUser!(card))) return false;
-      if (this.deps.pushedTaskSince?.(bot.botId, Date.now() - TASK_PUSH_QUIET_MS)) return false;
-    }
-    if (requestSeq !== null) {
-      if (this.pushedTurn.get(threadId) === requestSeq) return false;
-      this.pushedTurn.set(threadId, requestSeq);
-    }
+    const [thread, request] = await Promise.all([this.deps.thread(threadId), this.deps.lastRequest(threadId).catch(() => null)]);
+    const read = !thread || ((thread.lastReadAt ?? 0) >= (thread.latestAttentionAt ?? 0) && thread.latestAttentionAt !== undefined);
+    const feedReply = request?.seq != null && (this.deps.feedReply?.(threadId, request.seq) ?? false);
+    if (!thread || !userStarted(request?.data, feedReply) || read || !(await this.deps.allowed(threadId))) return false;
+    // Checked last, just before the push: a Needs you push that went out meanwhile, while this turn ran, keeps it quiet.
+    const pushedAt = this.deps.needsYouPushedAt?.(threadId) ?? null;
+    if (pushedAt !== null && Date.now() - pushedAt < FEED_PUSH_QUIET_MS && request?.at != null && request.at <= pushedAt) return false;
     await this.deps.notify({
-      title: bot.name, body: asks && tag?.ask ? tag.ask : previewOf(reply), kind: "turn-finished", threadId,
+      title: bot.name, body: previewOf(reply), kind: "turn-finished", threadId,
       projectId: thread.projectId || this.deps.defaultProjectId, botId: bot.botId, conversationId: threadId,
     });
     return true;

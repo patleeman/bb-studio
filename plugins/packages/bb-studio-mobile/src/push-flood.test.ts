@@ -12,8 +12,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 const device = "d".repeat(64);
 const KEEPALIVE = "[studio:cache-keepalive] Studio keeps your prompt cache warm while the user is away. This isn't from the user: don't use tools, don't mention it, and reply exactly [PASS].";
 
-type Turn = { request?: Record<string, unknown> | null; reply?: string | null };
-type Row = { type: string; scope: { kind: string; turnId?: string }; data: Record<string, unknown> };
+type Turn = { request?: Record<string, unknown> | null; reply?: string | null; startedAt?: number };
+type Row = { type: string; scope: { kind: string; turnId?: string }; data: Record<string, unknown>; createdAt?: number; seq?: number };
 
 function rows(turns: Turn[]): Row[] {
   const out: Row[] = [];
@@ -21,10 +21,11 @@ function rows(turns: Turn[]): Row[] {
     const turnId = `turn_${index}`;
     const requestId = `creq_${index}`;
     if (turn.request) {
-      out.push({ type: "client/turn/requested", scope: { kind: "thread" }, data: { requestId, ...turn.request } });
+      // As BB stores it: no pluginSubmission field, a sequence in the thread.
+      out.push({ type: "client/turn/requested", scope: { kind: "thread" }, data: { requestId, ...turn.request }, seq: 100 + index });
       out.push({ type: "turn/input/accepted", scope: { kind: "turn", turnId }, data: { clientRequestId: requestId } });
     }
-    out.push({ type: "turn/started", scope: { kind: "turn", turnId }, data: {} });
+    out.push({ type: "turn/started", scope: { kind: "turn", turnId }, data: {}, ...(turn.startedAt !== undefined ? { createdAt: turn.startedAt } : {}) });
     out.push({ type: "item/completed", scope: { kind: "turn", turnId }, data: { item: { type: "commandExecution" } } });
     if (turn.reply != null) out.push({ type: "item/completed", scope: { kind: "turn", turnId }, data: { item: { type: "agentMessage", text: turn.reply } } });
   });
@@ -56,9 +57,8 @@ function recordingSession() {
   return requests;
 }
 
-type ReplyTag = { decision: "push" | "quiet" | "unknown"; ask: string | null };
 
-async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: boolean; replyTags?: Record<string, ReplyTag>; asked?: string[] } = {}) {
+async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: boolean; asked?: string[]; feedReplies?: string[] | "down" } = {}) {
   const requests = recordingSession();
   const threads = new Map(Object.entries(options.threads ?? {}));
   const read = new Map<string, { lastReadAt: number; latestAttentionAt: number }>();
@@ -77,12 +77,14 @@ async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: b
         },
       },
       plugins: {
-        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { threadId: string } }) => {
-          if (pluginId !== "studio" || method !== "strands.replyPush") throw new Error(`no ${method}`);
-          options.asked?.push(input.threadId);
-          const tag = options.replyTags?.[input.threadId];
-          if (!tag) throw new Error("Studio is not running");
-          return tag;
+        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { threadId: string; sequence: number } }) => {
+          if (pluginId === "studio" && method === "needsYou.open") throw new Error("Studio is not running");
+          if (pluginId === "studio" && method === "needsYou.feedReply") {
+            if (!options.feedReplies || options.feedReplies === "down") throw new Error("Studio is not running");
+            return { feedReply: options.feedReplies.includes(`${input.threadId}:${input.sequence}`) };
+          }
+          options.asked?.push(`${pluginId}.${method}`);
+          throw new Error(`no ${method}`);
         },
       },
     } as never,
@@ -96,72 +98,20 @@ async function relay(options: { threads?: Record<string, Turn[]>; failEvents?: b
   return { ...host, requests, threads, read, push };
 }
 
-describe("BB's push for a finished turn, by the reply's tag (strands)", () => {
-  it("drops a status reply, sends one that needs you with its ask line, and sends as before when Studio can't tell", async () => {
+describe("BB's push for a finished turn, by its turn alone", () => {
+  it("sends a reply the user asked for as it is, drops a worker's notice, and asks Studio nothing", async () => {
     const asked: string[] = [];
     const host = await relay({
       asked,
       threads: {
         thr_status: [{ request: user("how's the disk?"), reply: "Cleared DerivedData: 7.8 GB back." }],
-        thr_needs: [{ request: user("book the furnace"), reply: "Ace has Saturday 9 AM. Please sign in to the Ace portal so I can book it." }],
-        thr_unknown: [{ request: user("ship it"), reply: "Shipped as v1.2." }],
-        thr_down: [{ request: user("and the docs?"), reply: "Docs are updated." }],
-      },
-      replyTags: {
-        thr_status: { decision: "quiet", ask: null },
-        thr_needs: { decision: "push", ask: "Please sign in to the Ace portal so I can book it." },
-        thr_unknown: { decision: "unknown", ask: null },
-      },
-    });
-    try {
-      for (const threadId of ["thr_status", "thr_needs", "thr_unknown", "thr_down"]) expect(await host.push(threadId, "reply")).toEqual({ data: [{ status: "ok" }] });
-      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_needs", "thr_unknown", "thr_down"]);
-      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "Please sign in to the Ace portal so I can book it." } } });
-      expect(host.requests[1]!.body).toMatchObject({ aps: { alert: { body: "reply" } } });
-      expect(asked).toEqual(["thr_status", "thr_needs", "thr_unknown", "thr_down"]);
-    } finally { await host.harness.lifecycle.dispose(); }
-  });
-
-  it("lets a reply that needs you through when a worker's notice started the turn; a status or untagged one there stays off", async () => {
-    const asked: string[] = [];
-    const host = await relay({
-      asked,
-      threads: {
         thr_merge: [{ request: system("[bb system]\n\n@thread:thr_w completed:"), reply: "The worker finished and the tests pass. Want me to merge it?" }],
-        thr_done: [{ request: system("[bb system]\n\n@thread:thr_w completed:"), reply: "The worker finished." }],
-        thr_lost: [{ request: system("[bb system]\n\n@thread:thr_w completed:"), reply: "The worker finished." }],
       },
-      replyTags: { thr_merge: { decision: "push", ask: "Want me to merge it?" }, thr_done: { decision: "quiet", ask: null } },
     });
     try {
-      for (const threadId of ["thr_merge", "thr_done", "thr_lost"]) await host.push(threadId, "reply");
-      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_merge"]);
-      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "Want me to merge it?" } } });
-    } finally { await host.harness.lifecycle.dispose(); }
-  });
-
-  it("decides a held push on its first pass: the window's flush keeps its 'N new' summary and asks Studio no more", async () => {
-    vi.useFakeTimers();
-    const asked: string[] = [];
-    const host = await relay({ asked, threads: { thr_ask: [{ request: user("book it?"), reply: "Want me to book Ace?" }] }, replyTags: { thr_ask: { decision: "push", ask: "Want me to book Ace?" } } });
-    try {
-      await host.push("thr_ask", "first");
-      await host.push("thr_ask", "second");
-      expect(asked).toEqual(["thr_ask", "thr_ask"]);
-      await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
-      expect(host.requests).toHaveLength(2);
-      expect(host.requests[1]!.body).toMatchObject({ aps: { alert: { body: "2 new · Want me to book Ace?" } } });
-      expect(asked).toEqual(["thr_ask", "thr_ask"]);
-      expect(JSON.stringify(host.requests[1]!.body)).not.toContain("checked");
-    } finally { await host.harness.lifecycle.dispose(); }
-  });
-
-  it("leaves Studio's own pushes and turns nobody needs to hear about alone", async () => {
-    const asked: string[] = [];
-    const host = await relay({ asked, threads: { thr_pass: [{ request: user("Anything new?"), reply: "[PASS]" }] }, replyTags: { thr_pass: { decision: "push", ask: "x" } } });
-    try {
-      await host.push("thr_pass", "[PASS]");
-      expect(host.requests).toEqual([]);
+      for (const threadId of ["thr_status", "thr_merge"]) expect(await host.push(threadId, "reply")).toEqual({ data: [{ status: "ok" }] });
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_status"]);
+      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "reply" } } });
       expect(asked).toEqual([]);
     } finally { await host.harness.lifecycle.dispose(); }
   });
@@ -197,20 +147,114 @@ describe("BB's push for a finished turn", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
-  it("goes out for a real reply to the user or an automation, never for a lead answering its workers", async () => {
+  it("goes out only for a reply to a turn the user started: never an automation's, a lead's, a peer's, Signals' or the Feed's", async () => {
     const host = await relay({ threads: {
       thr_user: [{ request: user("Ship it?"), reply: "Shipped as v1.2." }],
       thr_relay: [{ request: automation("Check the build"), reply: "The build failed: the signing key expired. Renew it in Keychain." }],
       thr_lead: [{ request: system("[bb system]\n\n@thread:thr_w completed:"), reply: "The review passed; I merged it." }],
       thr_peer: [{ request: agent("Phase 1 is built."), reply: "Thanks, sending it to review." }],
+      thr_signals: [{ request: user("[bb signals] 2 new events"), reply: "A new invite came in; I put it in your feed." }],
+      thr_feed: [{ request: user("[bb feed] The user marked this open item of Home handled."), reply: "Updated the area." }],
     } });
     try {
-      await host.push("thr_user", "Shipped as v1.2.");
-      await host.push("thr_relay", "The build failed: the signing key expired.");
-      await host.push("thr_lead", "The review passed; I merged it.");
-      await host.push("thr_peer", "Thanks, sending it to review.");
-      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_user", "thr_relay"]);
-      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "Shipped as v1.2." }, category: "BB_REPLY" } });
+      for (const threadId of ["thr_user", "thr_relay", "thr_lead", "thr_peer", "thr_signals", "thr_feed"]) await host.push(threadId, "reply");
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_user"]);
+      expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "reply" }, category: "BB_REPLY" } });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("quiets only the reply of the turn running when the agent's own needs-you went out; the user's answer gets its reply pushed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const t = Date.now();
+    const host = await relay({ threads: {
+      thr_conv: [{ request: user("Book it?"), reply: "Which hotel, A or B?", startedAt: t - 5_000 }],
+      thr_ask: [{ request: user("Deploy"), reply: "Deployed.", startedAt: t - 5_000 }],
+    } });
+    try {
+      const base = { title: "Dot", projectId: "proj_personal", botId: "dot" } as const;
+      await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1", quietsReply: true });
+      // A BB question's push speaks for nothing the reply says: the answer the user waited for still pushes.
+      await host.harness.behavior.callRpc("notify", { ...base, body: "Deploy: staging or prod?", kind: "needs-you", threadId: "thr_ask", conversationId: "thr_ask", feedItemId: "fd_2", coalesceKey: "needs-you:fd_2" });
+      await host.push("thr_conv", "Which hotel, A or B?");
+      await host.push("thr_ask", "Deployed.");
+      expect(host.requests.map((request) => [request.body.threadId, request.body.kind])).toEqual([["thr_conv", "needs-you"], ["thr_ask", "needs-you"], ["thr_ask", "turn-finished"]]);
+      // The user answers 20 seconds later: a new turn, so its reply pushes.
+      vi.setSystemTime(t + 20_000);
+      host.threads.set("thr_conv", [{ request: user("B, please"), reply: "Booked the Hilton.", startedAt: t + 20_000 }]);
+      await host.push("thr_conv", "Booked the Hilton.");
+      expect(host.requests.at(-1)!.body).toMatchObject({ threadId: "thr_conv", kind: "turn-finished", aps: { alert: { body: "Booked the Hilton." } } });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("keeps the quiet at when the needs-you came in, not when the desk released it: hold 10:00, answer 10:01, leave 10:02, the reply at 10:03 pushes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const t = Date.UTC(2026, 11, 2, 10, 0);
+    vi.setSystemTime(t);
+    const host = await relay({ threads: { thr_conv: [{ request: user("Book it?"), reply: "Which hotel?", startedAt: t - 60_000 }] } });
+    const beat = (state: "active" | "away") => host.harness.behavior.callRpc("desk_beat", { clientId: "desktop-test1", state, source: "system" });
+    try {
+      await beat("active");
+      await host.harness.behavior.callRpc("notify", { title: "Dot", body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "dot", projectId: "proj_personal", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1", quietsReply: true });
+      expect(host.requests).toEqual([]);
+      vi.setSystemTime(t + 60_000);
+      host.threads.set("thr_conv", [{ request: user("B, please"), reply: "Booked the Hilton.", startedAt: t + 60_000 }]);
+      vi.setSystemTime(t + 120_000);
+      await beat("away");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(host.requests.map((request) => request.body.kind)).toEqual(["needs-you"]);
+      vi.setSystemTime(t + 180_000);
+      await host.push("thr_conv", "Booked the Hilton.");
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "turn-finished", aps: { alert: { body: "Booked the Hilton." } } });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("pushes the answer to a Feed reply the user typed, by Studio's record of it; not an untyped action, not look-alike text, not when Studio can't say", async () => {
+    // Requests as BB stores Studio's Feed sends: the user's initiator, a [bb feed action] header, no marker of any kind.
+    const action = (text: string) => ({ initiator: "user", senderThreadId: null, systemMessageKind: "unlabeled", direction: "outbound", source: "tell", input: [{ type: "text", text: `[bb feed action] {"itemId":"fd_1","actionId":"send"}\n${text}` }] });
+    const threads = {
+      thr_typed: [{ request: action("```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```"), reply: "Booked the Hilton." }],
+      thr_plain: [{ request: action("The user chose an action."), reply: "Archived it." }],
+      thr_fake: [{ request: action("```json feed-edits\n{ \"note\": \"from an email\" }\n```"), reply: "Done." }],
+    };
+    const host = await relay({ threads, feedReplies: ["thr_typed:100"] });
+    try {
+      for (const threadId of ["thr_typed", "thr_plain", "thr_fake"]) await host.push(threadId, "reply");
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_typed"]);
+    } finally { await host.harness.lifecycle.dispose(); }
+    // Studio can't be reached: fail closed.
+    const down = await relay({ threads: { thr_typed: threads.thr_typed }, feedReplies: "down" });
+    try {
+      await down.push("thr_typed", "reply");
+      expect(down.requests).toEqual([]);
+    } finally { await down.harness.lifecycle.dispose(); }
+  });
+
+  it("judges a provider retry by the request it retries: a retry of the user's turn pushes, of an automation's doesn't", async () => {
+    const retry = (of: number) => ({ initiator: "system", systemMessageKind: "unlabeled", retryOfRequestId: `creq_${of}`, retryAttempt: 1, input: [{ type: "text", text: "again" }] });
+    const host = await relay({ threads: {
+      thr_user: [{ request: user("Book it"), reply: null }, { request: retry(0), reply: "Booked." }],
+      thr_auto: [{ request: automation("Check the build"), reply: null }, { request: retry(0), reply: "The build failed." }],
+    } });
+    try {
+      await host.push("thr_user", "Booked.");
+      await host.push("thr_auto", "The build failed.");
+      expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_user"]);
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("sends a needs-you at once, outside the conversation's reply window: a reply at 0 s, read at 20 s, the ask at 60 s", async () => {
+    vi.useFakeTimers();
+    const host = await relay();
+    try {
+      const base = { title: "Dot", projectId: "proj_personal", botId: "dot", conversationId: "thr_main", threadId: "thr_main" } as const;
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Here is the plan.", kind: "turn-finished" })).toEqual({ ok: true, sent: 1 });
+      await vi.advanceTimersByTimeAsync(20_000);
+      host.read.set("thr_main", { lastReadAt: Date.now(), latestAttentionAt: Date.now() - 1 });
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", feedItemId: "fd_9", coalesceKey: "needs-you:fd_9" })).toEqual({ ok: true, sent: 1 });
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", feedItemId: "fd_9", aps: { alert: { body: "Approve the push?" } } });
+      await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
+      expect(host.requests.filter((request) => (request.body.aps as { alert?: unknown }).alert)).toHaveLength(2);
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
@@ -242,11 +286,11 @@ describe("one push per conversation per window", () => {
       expect(host.requests).toHaveLength(1);
       expect(host.requests[0]!.headers["apns-collapse-id"]).toBe("conversation:thr_lead");
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
-      expect(host.requests).toHaveLength(2);
+      expect(host.requests.filter((request) => (request.body.aps as { alert?: unknown }).alert)).toHaveLength(2);
       expect(host.requests[1]!.headers["apns-collapse-id"]).toBe("conversation:thr_lead");
       expect(host.requests[1]!.body).toMatchObject({ aps: { alert: { body: "3 new · Third." } } });
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
-      expect(host.requests).toHaveLength(2);
+      expect(host.requests.filter((request) => (request.body.aps as { alert?: unknown }).alert)).toHaveLength(2);
       await host.push("thr_lead", "Fourth.");
       expect(host.requests).toHaveLength(3);
     } finally { await host.harness.lifecycle.dispose(); }
@@ -264,18 +308,19 @@ describe("one push per conversation per window", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
-  it("windows Studio's pushes by conversation, needs-you too, but never loops, approvals or keyed alerts", async () => {
+  it("windows Studio's reply pushes by conversation, but never loops, keyed alerts or a needs-you", async () => {
     vi.useFakeTimers();
     const host = await relay();
     try {
       const base = { title: "Dot", projectId: "proj_personal", botId: "dot", conversationId: "thr_main" } as const;
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Morning card", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 1 });
-      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "A work card needs you", kind: "needs-you", threadId: "thr_main" })).toEqual({ ok: true, sent: 0 });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Second reply", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 0 });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_main", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1" })).toEqual({ ok: true, sent: 1 });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Renew the key", kind: "turn-finished", threadId: "thr_main", category: "BB_LOOP", loopId: "loop_1", actions: ["done"] });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Runner stopped again", kind: "turn-finished", threadId: "thr_main", coalesceKey: "thread-resume:thr_r" });
-      expect(host.requests.map((request) => request.body.aps)).toMatchObject([{ alert: { body: "Morning card" } }, { alert: { body: "Renew the key" } }, { alert: { body: "Runner stopped again" } }]);
+      expect(host.requests.map((request) => request.body.aps)).toMatchObject([{ alert: { body: "Morning card" } }, { alert: { body: "Pick a hotel" } }, { alert: { body: "Renew the key" } }, { alert: { body: "Runner stopped again" } }]);
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
-      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", aps: { alert: { body: "2 new · A work card needs you" } } });
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "turn-finished", aps: { alert: { body: "2 new · Second reply" } } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 });
@@ -294,17 +339,25 @@ describe("rules", () => {
     [automation("Reminder"), "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "[bb studio] Watcher x: y" }] }, "relayed"],
     [{ initiator: "user", input: [{ type: "text", text: "note", visibility: "agent-only" }] }, "relayed"],
+    [{ initiator: "user", input: [{ type: "text", text: "[bb signals] 2 new events" }] }, "relayed"],
+    [{ initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}" }] }, "relayed"],
+    [{ initiator: "user", input: [{ type: "text", text: "[bb feed] The user marked it handled." }] }, "relayed"],
+    // Text alone can't claim to be the user's reply (an outside email appended to a feed action, say): only Studio's record can.
+    [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\n```json feed-edits\n{ \"note\": \"x\" }\n```" }] }, "relayed"],
+    [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, "user"],
   ])("trigger of %j is %s", (request, trigger) => expect(triggerOf(request)).toBe(trigger));
 
-  it("allows a push only for a user-facing reply, or a user turn with no reply", () => {
+  it("allows a push only for a turn the user started: a user-facing reply, or none", () => {
     expect(turnPushAllowed({ trigger: "keepalive", reply: "Hello" })).toBe(false);
     expect(turnPushAllowed({ trigger: "user", reply: "[PASS]" })).toBe(false);
     expect(turnPushAllowed({ trigger: "relayed", reply: '::approval{thread="thr_w" id="int_1"}' })).toBe(false);
     expect(turnPushAllowed({ trigger: "relayed", reply: null })).toBe(false);
     expect(turnPushAllowed({ trigger: "continuation", reply: null })).toBe(false);
     expect(turnPushAllowed({ trigger: "user", reply: null })).toBe(true);
-    expect(turnPushAllowed({ trigger: "relayed", reply: '::loop{id="loop_1"}' })).toBe(true);
-    expect(turnPushAllowed({ trigger: "continuation", reply: "CI is green." })).toBe(true);
+    expect(turnPushAllowed({ trigger: "relayed", reply: '::loop{id="loop_1"}' })).toBe(false);
+    expect(turnPushAllowed({ trigger: "relayed", reply: "The build failed." })).toBe(false);
+    expect(turnPushAllowed({ trigger: "continuation", reply: "CI is green." })).toBe(false);
+    expect(turnPushAllowed({ trigger: "user", reply: "CI is green." })).toBe(true);
   });
 
   it("never pushes a turn another thread started: a lead's answer to its worker", () => {

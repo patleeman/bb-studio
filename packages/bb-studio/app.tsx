@@ -5,7 +5,7 @@ import { registerSettingsApp } from "./src/settings/ui/sections";
 import { registerBringOverLink } from "./src/bring-over/ui/FirstChatLink";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ComponentType } from "react";
 import { StudioWorkspace, WorkspaceBridge } from "./src/ui/Workspace";
-import { forkOnly, hasGlobalWorkbench, member, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems, registerPaletteSearch, registerSidebarSection } from "./src/kit/app/host-sdk";
+import { forkOnly, hasGlobalWorkbench, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems, registerPaletteSearch, registerSidebarSection } from "./src/kit/app/host-sdk";
 import { WelcomeLanding } from "./src/ui/bot/WelcomeMessage";
 import { ConnectModel } from "./src/ui/onboarding/ConnectModel";
 import { SignInGate } from "./src/ui/onboarding/SignInGate";
@@ -45,7 +45,6 @@ import { post } from "./src/code/file-opener";
 import { registerItemDrops } from "./src/ui/item-drop";
 import { withPageTabs } from "./src/ui/page-tab-requests";
 import { RetireFixedBotTabs } from "./src/ui/bot/retire-fixed-tabs";
-import { RetireStrandsTabs } from "./src/ui/bot/retire-strands-tabs";
 import { ITEM_TAB_ICON } from "./src/ui/item-icons";
 import { registerItemWindows } from "./src/ui/item-window";
 import { registerHostWindow } from "./src/kit/app/windows";
@@ -121,12 +120,6 @@ import { onMainWindowPath } from "./src/launcher/main-actions";
 import { VSCODE_MAIN_PATH } from "./src/launcher/shared";
 import { readKindsSnapshot, whenOn } from "./src/ui/kinds-snapshot";
 import { TaskDirective } from "./src/tasks/ui/TaskCard";
-import { STRANDS_TAB, StrandsBoxBanner } from "./src/strands/ui/Strip";
-import { ContextInfoSection } from "./src/strands/ui/ContextInfoSection";
-import { registerTimelineFilter } from "./src/strands/ui/selection";
-import { canZoom, ZoomView, zoomThreadBy } from "./src/strands/ui/Zoom";
-import { StrandMarks, StrandTag } from "./src/strands/ui/Tag";
-import { StrandsTab } from "./src/strands/ui/Tab";
 import { OFF_NEW_TAB, onThreadTabOpen, registerThreadTab, ThreadTabReceiver } from "./src/kit/app/thread-panel";
 import { forgetView } from "./src/ui/studio-tab/view-state";
 import { registerThreadHeader } from "./src/ui/thread-header";
@@ -376,8 +369,6 @@ export default definePluginApp((app) => {
   registerItemDrops(app.slots);
   // Main tabs kept each Bot as a fixed workbench tab; those close once.
   app.slots.experimental_appOverlay({ id: "retire-fixed-tabs", component: RetireFixedBotTabs });
-  // The old Strands page's workbench tabs (tab id "loops") close too.
-  app.slots.experimental_appOverlay({ id: "retire-strands-tabs", component: RetireStrandsTabs });
   // `studio/automations`: the Bot's Scheduled page (src/ui/automations/AutomationsPanel.tsx).
   // Its title row is the page's own, in BB's title bar (headerContent), as the Library's is: one row, not two.
   app.slots.navPanel({ id: AUTOMATIONS_PANEL, title: "Scheduled", icon: "ListTodo", path: AUTOMATIONS_PANEL, component: withPageTabs(AutomationsPanel, AUTOMATIONS_PANEL), headerContent: StudioBarSlot, ...OFF_RAIL });
@@ -397,21 +388,6 @@ export default definePluginApp((app) => {
   app.slots.messageDirective({ id: "loop", component: TaskDirective });
   app.slots.messageDirective({ id: "loops", component: NoDirective });
   app.slots.messageDirective({ id: "work", component: TaskDirective });
-  // The strands box above a Bot conversation's composer (src/strands/ui), in In flight's old place; and the timeline filter it applies.
-  app.composer.customize({ id: "strands", scopes: ["thread"], banners: [{ id: "strands", component: StrandsBoxBanner }] });
-  // Semantic zoom (the fork's zoom seam): a zoomed-out conversation shows its strands in the timeline's place.
-  registerTimelineFilter(app.slots, ZoomView);
-  // ⌃⌘− / ⌃⌘=: Control keeps the key "-" and "="; Option would make them "–" and "≠", which BB's matcher can't map back.
-  // macOS-only by design: elsewhere mod+control is plain Ctrl+− / Ctrl+=, which BB's View menu uses for page zoom.
-  app.commands.register({ id: "zoom-out", title: "Studio: Zoom out (Messages → Strands)", defaultShortcut: { key: "-", mod: true, control: true }, isAvailable: (context) => canZoom(context.threadId), run: (context) => { zoomThreadBy(context.threadId, 1); } });
-  app.commands.register({ id: "zoom-in", title: "Studio: Zoom in (Strands → Messages)", defaultShortcut: { key: "=", mod: true, control: true }, isAvailable: (context) => canZoom(context.threadId), run: (context) => { zoomThreadBy(context.threadId, -1); } });
-  // BB's thread context row (parent, changed files, pull request) in a strands conversation's Info tab; hidden above its composer (prompt-stack.ts).
-  const infoSection = member(app.slots, "experimental_threadInfoSection");
-  if (typeof infoSection === "function") infoSection.call(app.slots, { id: "thread-context", group: "0_context", order: 10, component: ContextInfoSection });
-  // A message's strand: its name and "Move to…" in the footer row after the time; the dim and the asking mark from above, with nothing drawn there.
-  app.slots.experimental_messageMetadata({ id: "strand-tag", placement: "actionRow", component: StrandTag });
-  app.slots.experimental_messageMetadata({ id: "strand-marks", placement: "above", component: StrandMarks });
-  registerThreadTab(app, { id: STRANDS_TAB, title: "Strands", icon: "ListView", layout: "flush", component: StrandsTab, ...OFF_NEW_TAB });
   // The Bot's other pages as tabs (Memory, Library, Automations, the Archive) and the New Tab page's "New …" actions (src/tab-kinds.ts).
   registerTabKindTabs(app);
   // Hands-free voice (src/voice/live/ui): a session is its own thread. Its

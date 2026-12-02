@@ -13,7 +13,7 @@ export type SpawnDeps = {
 const automated = (t: Task) => t.automation !== null || t.schedule !== null;
 
 // Links between worker threads and the task rows that list them. Studio no
-// longer makes a task for a new worker (strands replaced tasks); ensure()
+// longer makes a task for a new worker; ensure()
 // remains for a worker row the tests and the link checks still build.
 export class SpawnLinks {
   constructor(readonly deps: SpawnDeps) {}

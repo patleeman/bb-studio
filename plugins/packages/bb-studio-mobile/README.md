@@ -24,24 +24,29 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   the push. Actions target only that exact request.
 - **Quiet completions.** A finished turn with no text, or only `[PASS]`, is not
   sent to APNs or Expo. The relay still reports success.
-- **Status replies.** For BB's own push of a finished turn, the relay asks
-  Studio how Jev tagged the reply (`strands.replyPush`, waiting up to 20
-  seconds): a status reply is dropped, and a reply that needs you goes out
-  with its ask as the body, even when another thread started the turn. When
-  Studio can't tell, the turn's own rules below decide as before.
-- **Turns nobody needs to hear about.** For BB's own push of a finished turn,
-  the relay reads the turn: what started it and its final reply. It drops the
-  push for Studio's cache keepalive (whatever it replied), for a final reply
-  of `[PASS]` or only an approval card, and for a turn with no reply at all
-  unless the user started it. A turn another thread started (a message from
-  it, or BB's notice that a child thread completed, failed or stopped)
-  pushes only when Studio tags its reply as needing you: a lead answering its
-  workers is not news for the phone; a worker's
-  own asks and errors push by themselves. Another relayed message (Studio, an
-  automation) or a turn the provider went on with by itself pushes only when
-  it ends in a real reply. When the turn can't be read, the push goes out.
+- **Only turns the user started.** For BB's own push of a finished turn,
+  the relay reads the turn: what started it and its final reply. It pushes
+  only when the user started the turn (a message they sent) and it ended with
+  a reply that says something (not `[PASS]` or only an approval card), or
+  with none (a provider retry is judged by the request it retries; a Studio
+  Feed action carrying words the user typed counts as theirs: Studio records
+  those sends, and the relay asks it, `needsYou.feedReply`, pushing nothing
+  when Studio can't answer). A turn
+  Studio's keepalive, an automation, a check-in, a runner,
+  Signals, Studio, the Feed or another thread started never pushes its
+  reply: what must reach the user comes as Studio's `needs-you` push. When
+  the turn can't be read, the push goes out.
+- **No double alert, no lost reply.** A `needs-you` push with `quietsReply`
+  (the agent's own mark) drops BB's push of the reply of the turn that was
+  running when it came in (for 3 minutes at most). A turn that starts after
+  it (the user's answer) pushes its reply (`needs-you-quiet.ts`).
+- **Needs-you always goes out.** It carries its own collapse key (one per
+  Feed item), so it is never folded into a conversation's reply window. At
+  the desk it is held like the rest and sent as itself when the user leaves,
+  unless its ask is over by then (the thread was read after it was held, or
+  Studio says its Feed item is closed, `needsYou.open`); it never expires.
 - **One push per conversation per 3 minutes.** A plain reply push
-  (`turn-finished` or `needs-you`, no `coalesceKey`, no loop, no interaction)
+  (`turn-finished`, no `coalesceKey`, no loop, no interaction)
   goes out at once and opens a window for its conversation (else its thread).
   Later ones wait; when the window ends, the latest goes out as one push,
   "N new · …", with the collapse id `conversation:<id>`, so it replaces the
@@ -98,9 +103,10 @@ hands-free voice).
 
 - **Grouping.** A push with a `conversationId` is grouped by it
   (`aps.thread-id`), so a conversation and its workers stack together.
-- **`needs-you`.** A new kind for a conversation that needs the user. It needs
-  `botId` and `conversationId`, and `threadId` must be the conversation. It
-  has no category, so no lock-screen actions.
+- **`needs-you`.** A conversation that needs the user: Studio's Needs you
+  sends it once for a new ask in the Feed. It needs `botId` and `conversationId`, and
+  `threadId` must be the conversation; `feedItemId` names the Feed item, which
+  the app opens on a tap. It has no category, so no lock-screen actions.
 - **Worker approvals.** Studio sends one push per approval a Bot's worker
   waits on: kind `pending-interaction`, `threadId` and `conversationId` the
   conversation that shows its card, `workerId` the worker, `interactionId` the
@@ -119,8 +125,7 @@ hands-free voice).
 - **Older apps.** The app before this change reads only `threadId` and
   `serverId` and ignores `kind`, so a `needs-you` push shows as a plain alert
   and a tap opens the conversation as a thread. The new keys are extra data it
-  ignores. Nothing needs updating on the phone first; Studio sends no
-  `needs-you` push yet.
+  ignores. Nothing needs updating on the phone first.
 
 ## Live Activities
 

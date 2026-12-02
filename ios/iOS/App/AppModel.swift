@@ -209,8 +209,8 @@ final class AppModel: ObservableObject {
     /// go through the shared link router; the rest: `reply/<id>`, `capture`,
     /// `dictate`, `record`, `write`, `handsfree`, `new`, `studio` (or `talk`),
     /// `usage`, `archived`, `drawing[s][/<id>]`, `pages`, `recordings`,
-    /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `strands` (also
-    /// `loops`) and `settings`. Anything else opens the conversation list.
+    /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `loops`
+    /// and `settings`. Anything else opens the conversation list.
     func handle(_ url: URL) {
         guard AppLink.handles(url), AppLink.acceptsOrigin(url, serverURL: serverURL) else { return }
         let id = url.pathComponents.dropFirst().first

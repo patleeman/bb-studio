@@ -226,9 +226,8 @@ export function planLinks(all: readonly Task[], facts: readonly ThreadFact[], di
     }
   }
   plan.pairs = plan.pairs.filter((p) => p.parent);
-  // No task is made for a running worker any more (strands replaced tasks): a
-  // made task would be an open agent task, which the next start closes again
-  // as "Moved to strands", after another full backup.
+  // No task is made for a running worker any more: a worker reports to the
+  // conversation that started it.
   return plan;
 }
 

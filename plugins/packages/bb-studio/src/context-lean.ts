@@ -1,5 +1,5 @@
 // Lean context, per provider (Settings › Agent context). Lean: a session loads
-// only what a turn needs (strand_note, runner_report) and reaches the rest through studio_tool_*, and lists
+// only what a turn needs (bot_needs_you, runner_report) and reaches the rest through studio_tool_*, and lists
 // none of Studio's skills. Auto is lean for an ACP agent whose model runs
 // locally, judged by the model id (inkling-local/…, ollama/…, qwen3:8b, mlx-community/…)
 // or the agent's provider slug (acp-ollama). An ACP agent is an acp-* agent or

@@ -26,7 +26,8 @@ const RETIRED = [
   "whiteboard_list", "whiteboard_get", "whiteboard_create",
   "excalidraw_create_drawing", "excalidraw_get_drawing", "excalidraw_list_drawings", "excalidraw_update_drawing",
   "work_card_create", "work_card_update", "work_card_get",
-  // Strands replaced tasks (phase 5): strand_note is the agents' one strands tool.
+  // Strands are gone: what needs the user goes to the Feed (bot_needs_you).
+  "strand_note",
   "task_create", "task_update", "task_get", "task_list", "task_handoff", "task_check", "task_act", "task_fire", "task_morning",
   "todos_add", "todos_list", "todos_get", "todos_update", "todos_act", "todos_fire", "todos_morning",
   "loops_add", "loops_list", "loops_get", "loops_update", "loops_act", "loops_fire", "loops_morning",

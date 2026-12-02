@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "./migrations";
 import { BotThreads, type Signals, type ThreadFacts } from "./bot/threads";
 import { PING_TEXT } from "./bot/cache";
-import { MainPushes, previewOf, type MainPushInput } from "./main-push";
+import { MainPushes, previewOf, turnRequest, userStarted, type MainPushInput } from "./main-push";
 import { quietByDefault, repliesAllowed, type PushLevel } from "./push-levels";
 
 const dispose: (() => Promise<void>)[] = [];
@@ -92,25 +92,17 @@ describe("push levels", () => {
 });
 
 describe("Main's pushes", () => {
-  type Tag = { decision: "push" | "quiet" | "unknown"; ask: string | null };
-  type Setup = { request?: unknown; read?: boolean; allowed?: boolean; needs?: Record<string, boolean>; taskPushAt?: number; tags?: Tag[]; requestSeq?: number; readDuringWait?: boolean };
+  type Setup = { request?: unknown; requestAt?: number | null; read?: boolean; allowed?: boolean; pushedAt?: Record<string, number> };
   function main(options: Setup = {}) {
     vi.useFakeTimers();
     const sent: MainPushInput[] = [];
-    const asked: (number | null)[] = [];
-    let waited = false;
     const pushes = new MainPushes({
       mainOf: (id) => (id === "thr_main" ? { botId: "bot_dot", name: "Dot" } : null),
-      thread: async (id) => ({ id, visibility: "hidden", projectId: "proj_personal", lastReadAt: options.read || (options.readDuringWait && waited) ? 10 : 1, latestAttentionAt: 5 }),
-      lastRequest: async () => options.request ?? { initiator: "user", input: [{ type: "text", text: "Is CI green?" }] },
+      thread: async (id) => ({ id, visibility: "hidden", projectId: "proj_personal", lastReadAt: options.read ? 10 : 1, latestAttentionAt: 5 }),
+      lastRequest: async () => ({ data: "request" in options ? options.request : { initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, at: options.requestAt === undefined ? Date.now() - 1_000 : options.requestAt, seq: null }),
       allowed: async () => options.allowed ?? true,
       notify: async (input) => { sent.push(input); },
-      ...(options.needs ? { needsUser: (card: { id: string }) => options.needs![card.id] ?? true } : {}),
-      ...(options.taskPushAt !== undefined ? { pushedTaskSince: (_botId: string, since: number) => options.taskPushAt! >= since } : {}),
-      ...(options.tags ? {
-        lastRequestSeq: async () => options.requestSeq ?? null,
-        replyTag: async (_threadId: string, requestSeq: number | null) => { asked.push(requestSeq); waited = true; return options.tags!.shift() ?? { decision: "unknown" as const, ask: null }; },
-      } : {}),
+      ...(options.pushedAt ? { needsYouPushedAt: (conversationId: string) => options.pushedAt![conversationId] ?? null } : {}),
       defaultProjectId: "proj_personal",
     });
     dispose.push(async () => pushes.dispose());
@@ -118,7 +110,7 @@ describe("Main's pushes", () => {
       pushes.idle({ thread: { id: extra.threadId ?? "thr_main", visibility: extra.visibility ?? "hidden" }, lastAssistantText: text, ...(extra.quiet ? { experimental_quiet: true } : {}) });
       await vi.advanceTimersByTimeAsync(2_000);
     };
-    return { sent, idle, asked, pushes };
+    return { sent, idle, pushes };
   }
 
   it("pushes a real message as the Bot, on Main's conversation", async () => {
@@ -127,96 +119,73 @@ describe("Main's pushes", () => {
     expect(sent).toEqual([{ title: "Dot", body: "The new iOS build is on TestFlight: 20261114.0604.", kind: "turn-finished", threadId: "thr_main", projectId: "proj_personal", botId: "bot_dot", conversationId: "thr_main" }]);
   });
 
-  it("pushes only a reply that needs the user, with its ask line; a status reply stays off the phone; untagged pushes as before", async () => {
-    const { sent, idle } = main({ tags: [
-      { decision: "quiet", ask: null },
-      { decision: "push", ask: "Please sign in to the Ace portal so I can book Saturday." },
-      { decision: "unknown", ask: null },
-    ] });
-    await idle("Cleared DerivedData: 7.8 GB back.");
-    await idle("Ace has Saturday 9 AM open; their page needs your account. Please sign in to the Ace portal so I can book Saturday.");
-    await idle("Shipped as v1.2.");
-    expect(sent.map((input) => input.body)).toEqual(["Please sign in to the Ace portal so I can book Saturday.", "Shipped as v1.2."]);
+  it("quiets only the reply of the turn running when the agent's own Needs you mark pushed about Main; the user's answer pushes", async () => {
+    // The turn started before the mark pushed: its reply says the same thing.
+    const running = main({ requestAt: Date.now() - 10_000, pushedAt: { thr_main: Date.now() - 2_000 } });
+    await running.idle("Which hotel, A or B?");
+    expect(running.sent).toEqual([]);
+    // The user answered after the push: a new turn, so "Booked the Hilton" pushes.
+    const answer = main({ requestAt: Date.now(), pushedAt: { thr_main: Date.now() - 2_000 } });
+    await answer.idle("Booked the Hilton.");
+    expect(answer.sent.map((input) => input.body)).toEqual(["Booked the Hilton."]);
+    // Another conversation's push, an old one, or an unknown request time: the reply pushes.
+    const cases: { requestAt?: number | null; pushedAt: Record<string, number> }[] = [
+      { pushedAt: { thr_conv: Date.now() } },
+      { requestAt: Date.now() - 10 * 60_000, pushedAt: { thr_main: Date.now() - 4 * 60_000 } },
+      { requestAt: null, pushedAt: { thr_main: Date.now() } },
+    ];
+    for (const options of cases) {
+      const other = main(options);
+      await other.idle("Which hotel, A or B?");
+      expect(other.sent, JSON.stringify(options)).toHaveLength(1);
+    }
   });
 
-  it("pushes a reply that needs the user even when a worker's notice started the turn or a task push just went out; a status or untagged one there doesn't", async () => {
-    const worker = { initiator: "system", systemMessageKind: "child-completed", input: [{ type: "text", text: "[bb system] @thread:thr_w completed" }] };
-    const asks = main({ request: worker, taskPushAt: Date.now(), tags: [{ decision: "push", ask: "Want me to merge it?" }, { decision: "quiet", ask: null }, { decision: "unknown", ask: null }] });
-    await asks.idle("The worker finished and the tests pass. Want me to merge it?");
-    await asks.idle("The worker finished.");
-    await asks.idle("The worker finished.");
-    expect(asks.sent.map((input) => input.body)).toEqual(["Want me to merge it?"]);
-  });
-
-  it("checks whether the user read the reply after waiting for its tag, and asks about its own turn", async () => {
-    const read = main({ requestSeq: 41, readDuringWait: true, tags: [{ decision: "push", ask: "Want me to merge it?" }] });
-    await read.idle("Tests pass. Want me to merge it?");
-    expect(read.sent).toEqual([]);
-    expect(read.asked).toEqual([41]);
-  });
-
-  it("pushes one turn once, however many idles it gets", async () => {
-    const twice = main({ requestSeq: 41, tags: [{ decision: "push", ask: "Want me to merge it?" }, { decision: "push", ask: "Want me to merge it?" }] });
-    await twice.pushes.send("thr_main", { botId: "bot_dot", name: "Dot" }, "Want me to merge it?");
-    await twice.pushes.send("thr_main", { botId: "bot_dot", name: "Dot" }, "Want me to merge it?");
-    expect(twice.sent).toHaveLength(1);
-  });
-
-  it("pushes the morning card, and a reply that is only a loop or a work card", async () => {
-    const { sent, idle } = main();
-    await idle("## Saturday, Nov 14\n\n**Calendar**\n- 10:00 AM · Swim class\n\n::loops{more=\"2\"}");
-    await idle('::loop{id="loop_1" row="1"}');
-    await idle('::work{id="wc_1"}');
-    expect(sent.map((input) => input.body)).toEqual(["Saturday, Nov 14 · Calendar · 10:00 AM · Swim class", "New on your list", "A work card needs you"]);
-  });
-
-  it("pushes a reply that is only cards only when one of them needs the user: not a worker's running card", async () => {
-    const { sent, idle } = main({ needs: { task_running: false, task_needs: true, loop_mine: true } });
-    await idle('::work{id="task_running"}');
-    expect(sent).toEqual([]);
-    await idle('::work{id="task_needs"}');
-    await idle('::loop{id="loop_mine"}');
-    await idle('Started the build.\n::work{id="task_running"}');
-    expect(sent.map((input) => input.body)).toEqual(["A work card needs you", "New on your list", "Started the build."]);
-  });
-
-  it("pushes no Bot reply within a few minutes of a task push to the phone, so one event is one push", async () => {
-    const { sent, idle } = main({ taskPushAt: Date.now() });
-    await idle("Disk /var is 99% full; I put it in your Today.");
-    expect(sent).toEqual([]);
-    const later = main({ taskPushAt: Date.now() - 4 * 60_000 });
-    await later.idle("Disk /var is 99% full; I put it in your Today.");
-    expect(later.sent).toHaveLength(1);
-  });
-
-  it("pushes nothing for a quiet pass, a relayed message folded with [PASS], or an approval card alone", async () => {
-    const { sent, idle } = main();
-    await idle("[PASS]");
-    await idle("`[pass]`", { quiet: true });
-    await idle(null);
-    await idle('::approval{thread="thr_w" id="int_1"}');
+  it("checks for a Needs you push last, after the reads: one that went out meanwhile keeps the running turn's reply quiet", async () => {
+    vi.useFakeTimers();
+    const sent: MainPushInput[] = [];
+    const pushedAt = new Map<string, number>();
+    const startedAt = Date.now() - 5_000;
+    const pushes = new MainPushes({
+      mainOf: () => ({ botId: "bot_dot", name: "Dot" }),
+      thread: async (id) => ({ id, visibility: "hidden", lastReadAt: 1, latestAttentionAt: 5 }),
+      // While Main's push reads the turn, Needs you records its push (before its own notify).
+      lastRequest: async () => { pushedAt.set("thr_main", Date.now()); return { data: { initiator: "user", input: [{ type: "text", text: "Book it" }] }, at: startedAt, seq: 7 }; },
+      allowed: async () => true,
+      notify: async (input) => { sent.push(input); },
+      needsYouPushedAt: (conversationId) => pushedAt.get(conversationId) ?? null,
+      defaultProjectId: "proj_personal",
+    });
+    dispose.push(async () => pushes.dispose());
+    expect(await pushes.send("thr_main", { botId: "bot_dot", name: "Dot" }, "Which hotel?")).toBe(false);
     expect(sent).toEqual([]);
   });
 
-  it("pushes nothing when Main answers a runner, a worker or BB's child notice, unless a card in it needs the user", async () => {
+  it("pushes a reply only when the user started the turn: never one an automation, runner, worker, Signals, Studio or the Feed started", async () => {
     for (const request of [
       { initiator: "agent", senderThreadId: "thr_runner", input: [{ type: "text", text: "[bb message from thread:thr_runner] Disk is fine." }] },
       { initiator: "system", systemMessageKind: "child-completed", input: [{ type: "text", text: "[bb system] @thread:thr_w completed" }] },
       { initiator: "user", input: [{ type: "text", text: "[bb message from thread:thr_w] CI is green." }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb automation due:2026-11-20T13:00:00Z] Morning card" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb studio] From runner Disk: 99% full" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb signals] 2 new events" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}" }] },
+      { initiator: "user", input: [{ type: "text", text: "[bb feed] The user marked this open item of Home handled." }] },
+      { initiator: "user", input: [{ type: "text", text: "Your thread is waiting on an answer.", visibility: "agent-only" }] },
+      null,
     ]) {
-      const { sent, idle } = main({ request, needs: { loop_mine: true, task_running: false } });
-      await idle("I stopped the bb-agent container on red4.");
-      await idle('Noted.\n::work{id="task_running"}');
-      expect(sent).toEqual([]);
-      await idle('Your key expires tomorrow.\n::loop{id="loop_mine"}');
-      expect(sent.map((input) => input.body)).toEqual(["Your key expires tomorrow."]);
+      const { sent, idle } = main({ request });
+      await idle("Your key expires tomorrow; renew it in Keychain.");
+      expect(sent, JSON.stringify(request)).toEqual([]);
     }
-  });
-
-  it("still pushes Main's answer to an automation (the morning card)", async () => {
-    const { sent, idle } = main({ request: { initiator: "user", input: [{ type: "text", text: "[bb automation due:2026-11-20T13:00:00Z] Morning card" }] } });
-    await idle("## Friday, Nov 20");
-    expect(sent).toHaveLength(1);
+    expect(userStarted({ initiator: "user", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
+    // BB stores every request with a systemMessageKind: a person's is "unlabeled".
+    expect(userStarted({ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] })).toBe(true);
+    // A reply the user typed into a Feed item is theirs only by Studio's own record of it; its text alone can't claim it.
+    const typed = { initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\n```json feed-edits\n{ \"draft.body\": \"Book B\" }\n```" }] };
+    expect(userStarted(typed, true)).toBe(true);
+    expect(userStarted(typed)).toBe(false);
+    expect(userStarted({ ...typed, initiator: "agent", senderThreadId: "thr_x" }, true)).toBe(false);
   });
 
   it("pushes nothing for a cache keepalive, even when the reply isn't [PASS]", async () => {
@@ -243,5 +212,19 @@ describe("Main's pushes", () => {
   it("previews plain text from markdown", () => {
     expect(previewOf("> **Heads up:** the [deploy](https://example.com) failed.\n\n```\nlog\n```")).toBe("Heads up: the deploy failed.");
     expect(previewOf("| a | b |\n|---|---|")).toBe("New message");
+  });
+});
+
+describe("a provider retry", () => {
+  it("is judged by the request it retries: BB stamps the retry \"system\"", () => {
+    const original = { requestId: "creq_1", initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Book the hotel" }] };
+    const retry = { requestId: "creq_2", initiator: "system", retryOfRequestId: "creq_1", retryAttempt: 1, input: [{ type: "text", text: "Book the hotel" }] };
+    const request = turnRequest([{ data: retry, createdAt: 2_000 }, { data: original, createdAt: 1_000 }]);
+    expect(request).toEqual({ data: original, at: 2_000, seq: null });
+    expect(userStarted(request!.data)).toBe(true);
+    // A retry of an automation's turn stays the automation's; a retry whose original is out of reach is BB's.
+    expect(userStarted(turnRequest([{ data: { ...retry, retryOfRequestId: "creq_0" }, createdAt: 2_000 }, { data: { requestId: "creq_0", initiator: "user", input: [{ type: "text", text: "[bb automation due:x] Check" }] } }])!.data)).toBe(false);
+    expect(userStarted(turnRequest([{ data: retry, createdAt: 2_000 }])!.data)).toBe(false);
+    expect(turnRequest([])).toBeNull();
   });
 });

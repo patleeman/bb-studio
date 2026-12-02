@@ -31,7 +31,6 @@ import { isAcpAgent, noteCatalog } from "../provider-family";
 import type { Runners } from "../runners";
 import { REVIEW_TOOLS, type SkillLearning } from "../skill-learning";
 import { slim, slimmedIfSmaller } from "../slim-schema";
-import { STRAND_NOTE_TOOL } from "../strands/contract";
 import { TagStore } from "../tags";
 import { TALK_TOOLS } from "../talk/server";
 import { THEME_TOOLS } from "../theme/agent-tools";
@@ -260,15 +259,15 @@ export async function setupAgentConfig({
     const which = bot ? conversationNote(context.thread.id) : "";
     // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
     const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
-    const full = [...tools, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).
-    // strand_note is Main's, a conversation's and a lead's; a lean session lists no Studio skill, so no pointer sends it to one.
+    // bot_needs_you is Main's and a conversation's; a lean session lists no Studio skill, so no pointer sends it to one.
     const instructions = studioInstructions({
       bot: bot ? bots.instructions(bot, { skillsSlot: true }) : "", conversation: which, runner: runner ? runners.instructions(runner) : "",
       pages: !off.has("page"), minis: !off.has("mini"), appCards: getAppCards(), endOfReply: explore.endOfReply(), routing: routingInstructions(getKindRoutes(), kindSettings.current),
-      strands: kind === "main" || kind === "conversation" || kind === "lead", skills: !lean,
+      needsYou: kind === "main" || kind === "conversation", skills: !lean,
     });
     // `extra`: tools a wrapper adds to this session's scope (none today; src/memory/service.ts adds instructions only).
     const build = (extra: readonly string[]) => {
@@ -291,7 +290,7 @@ export async function setupAgentConfig({
     const off = new Set(kindSettings.current.off);
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, STRAND_NOTE_TOOL, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const leanRows = async () => {
     let catalog: { id: string; displayName?: string; enabled?: boolean; info?: { family?: string | null } | null }[] = [];

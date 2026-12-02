@@ -40,8 +40,6 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuItem: ({ children, onSelect, ...rest }: { children: React.ReactNode; onSelect?: () => void }) => <div role="menuitem" {...rest} onClick={() => onSelect?.()}>{children}</div>,
 }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
-vi.mock("../../strands/ui/Zoom", () => ({ ZoomSwitch: () => null }));
-vi.mock("../../strands/ui/Strip", () => ({ StrandsBoxFor: ({ threadId }: { threadId: string }) => <div data-testid="strands-box" data-thread={threadId} /> }));
 
 import { ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
 
@@ -137,18 +135,12 @@ it("on a BB that can't replace the composer, draws the box as a banner that hide
   expect(host.innerHTML).toBe("");
 });
 
-it("draws the strands box, not worker chips, in a conversation's replaced composer; a worker's has neither", async () => {
+it("draws no worker chips in a conversation's replaced composer", async () => {
   state.threadId = "conv";
   state.mirror = { mirrored: true, readOnly: true };
   await act(async () => { root.render(<ReadOnlyComposer threadId="conv" />); });
-  expect($('[data-studio-readonly="mirror"] [data-testid="strands-box"]')?.dataset.thread).toBe("conv");
+  expect($('[data-studio-readonly="mirror"]')).not.toBeNull();
   expect($('[data-testid="conversation-workers"]')).toBeNull();
-  // The banner fallback is under BB's own composer, where the box is a banner of its own.
-  await act(async () => { root.render(<ReadOnlyComposer threadId="conv" replaced={false} />); });
-  expect($('[data-testid="strands-box"]')).toBeNull();
-  state.mirror = null;
-  await act(async () => { root.render(<ReadOnlyComposer threadId="w1" />); });
-  expect($('[data-testid="strands-box"]')).toBeNull();
 });
 
 it("lets the user answer a waiting worker's own question themselves: its composer comes back in this window", async () => {
@@ -168,7 +160,7 @@ it("registers the replacement with BB's experimental_replace, the banner fallbac
   registerReadOnlyComposer({ composer: { customize }, slots: {} } as never);
   expect(customize.mock.calls[0]![0]).toMatchObject({ id: "readonly", scopes: ["thread"], banners: [{ id: "readonly-fallback", chrome: "bare" }], experimental_replace: { component: ReadOnlyComposer } });
   expect(typeof customize.mock.calls[0]![0].experimental_replace.useActive).toBe("function");
-  // No row of worker chips above the composer: the strands box shows the workers.
+  // No row of worker chips above the composer.
   expect(customize.mock.calls.map((call) => call[0].id)).not.toContain("conversation-workers");
   // Without thread banners, the live approval cards sit above the composer.
   expect(customize.mock.calls[1]![0]).toMatchObject({ id: "conversation-approvals", banners: [{ id: "approvals", chrome: "bare" }] });
@@ -239,10 +231,9 @@ it("decorates BB's thread header in one row: a worker's state as a dot and muted
   expect($('[data-testid="worker-state"]')?.className).not.toContain("rounded-full");
   await act(async () => { root.render(<Header threadId="w9" />); });
   expect($('[data-testid="worker-state"]')?.textContent).toBe("Waiting for you");
-  // A thread no Bot has keeps BB's title; only the zoom controls go at the end (drawn where its strands run).
+  // A thread no Bot has keeps BB's own header: Studio adds nothing to it.
   await act(async () => { root.render(<Header threadId="other" />); });
-  expect($("h1")?.textContent).toBe("BB title");
-  expect($('[data-testid="conversation-bot"]')).toBeNull();
+  expect($("header")).toBeNull();
 });
 
 it("with the state in the header, draws no row under it; a waiting worker's box says where to answer", async () => {

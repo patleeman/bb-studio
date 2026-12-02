@@ -24,8 +24,7 @@ type Send = (threadId: string, text: string) => Promise<void>;
 export type TaskToolOptions = { links?: SpawnLinks; check?: () => Promise<TaskProblem[]> };
 
 // The task rows' own logic: make, change, read, list and hand off a task.
-// Agents no longer have task tools (strands replaced them; their one tool is
-// strand_note, src/strands): these functions stay for what still keeps task
+// Agents no longer have task tools: these functions stay for what still keeps task
 // rows (areas, automations' runs and findings, and older phone builds acting
 // on an old card).
 export function registerTasks(bb: BbPluginApi, db: Database.Database, post: Post, send: Send = async (threadId, text) => { await bb.sdk.threads.send({ threadId, mode: "auto", input: [{ type: "text", text, mentions: [], visibility: "agent-only" }] } as never); }, moved: (task: Task) => void = () => {}, options: TaskToolOptions = {}) {

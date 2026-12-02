@@ -57,7 +57,7 @@ const NAMED_PAIR = SECRETS[4]!;
 
 /**
  * Removes token-shaped secrets. `pairs: false` leaves named pairs to the
- * caller (strands' scrubber judges pair names and values itself, so
+ * caller (the scrubber in ./secrets.ts judges pair names and values itself, so
  * "password: string" in TypeScript stays).
  */
 export function redact(text: string, options: { pairs?: boolean } = {}): string {

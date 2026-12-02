@@ -121,6 +121,19 @@ export function editableFields(item: Pick<FeedItem, "kind" | "payload">): Record
   }
 }
 
+/** The editable fields the user types words into (a picked option, a ticked box or an undone entry isn't typing). */
+const TYPED_FIELDS = ["draft.body", "draft.subject", "schedule", "prompt", "note"] as const;
+
+/**
+ * Whether the user typed words of their own into the item for this action:
+ * a typed field that isn't empty and isn't what the publisher prepared.
+ * Studio marks that action as the user's reply (src/feed/service.ts).
+ */
+export function typedByUser(item: Pick<FeedItem, "payload">, edits: Record<string, unknown>): boolean {
+  const prepared = (path: string) => path.split(".").reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined), item.payload);
+  return TYPED_FIELDS.some((key) => typeof edits[key] === "string" && (edits[key] as string).trim() !== "" && (edits[key] as string).trim() !== String(prepared(key) ?? "").trim());
+}
+
 /** Checks edits against the item's editable fields; throws FeedValidationError naming what isn't allowed. */
 export function validateEdits(item: Pick<FeedItem, "kind" | "payload">, edits: Record<string, unknown>): Record<string, unknown> {
   const fields = editableFields(item);

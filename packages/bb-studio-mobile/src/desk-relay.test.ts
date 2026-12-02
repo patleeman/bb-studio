@@ -30,6 +30,7 @@ async function relay() {
     },
   });
   const read = new Map<string, number>();
+  const closedItems = new Set<string>();
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   const host = createFakePluginHost({
     pluginId: "mobile", settings: { apnsKey: key, apnsKeyId: "test" },
@@ -39,18 +40,27 @@ async function relay() {
         interactions: { list: async () => [] },
         events: { list: async () => [] },
       },
+      plugins: {
+        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { itemIds: string[] } }) => {
+          if (pluginId !== "studio" || method !== "needsYou.open") throw new Error(`no ${method}`);
+          return { open: input.itemIds.filter((id) => !closedItems.has(id)) };
+        },
+      },
     } as never,
   });
   await plugin(host.bb);
   await host.bb.storage.kv.set("devices", { [PHONE]: Date.now() });
   const push = async (threadId: string, title: string) => (await host.harness.behavior.fetchHttp("POST", "/push", {
-    body: JSON.stringify([{ to: PHONE, title, body: "Done", sound: "default", data: { kind: "needs-you", threadId, projectId: "proj_demo", botId: "bot_1", conversationId: threadId } }] satisfies ExpoMessage[]),
+    body: JSON.stringify([{ to: PHONE, title, body: "Done", sound: "default", data: { kind: "turn-finished", threadId, projectId: "proj_demo", botId: "bot_1", conversationId: threadId } }] satisfies ExpoMessage[]),
     headers: { "content-type": "application/json" },
   })).json();
+  const needsYou = (threadId: string, title: string, feedItemId: string) => host.harness.behavior.callRpc("notify", {
+    title, body: "Pick a hotel", kind: "needs-you", threadId, conversationId: threadId, botId: "bot_1", projectId: "proj_demo", feedItemId, coalesceKey: `needs-you:${feedItemId}`,
+  });
   const beat = (state: "active" | "away", clientId = "desktop-test1") => host.harness.behavior.callRpc("desk_beat", { clientId, state, source: "system" });
   const status = async () => (await host.harness.behavior.callRpc("push_status", null) as { deskHold: unknown }).deskHold;
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-  return { ...host, sent, read, push, beat, status, settle };
+  return { ...host, sent, read, closedItems, push, needsYou, beat, status, settle };
 }
 
 describe("hold phone notifications while at the desk", () => {
@@ -87,6 +97,37 @@ describe("hold phone notifications while at the desk", () => {
       await host.beat("away");
       await host.settle();
       expect(host.sent).toEqual([]);
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("holds a needs-you at the desk, then always sends it as itself: not dropped as read or merged into the summary", async () => {
+    const host = await relay();
+    try {
+      await host.beat("active");
+      await host.needsYou("thr_a", "Trip", "fd_1");
+      await host.push("thr_b", "Beta");
+      await host.push("thr_c", "Gamma");
+      host.read.set("thr_a", 5);
+      expect(host.sent).toEqual([]);
+      await host.beat("away");
+      await host.settle();
+      expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Trip", "2 updates while you were away"]);
+      expect(host.sent[0]).toMatchObject({ kind: "needs-you", feedItemId: "fd_1" });
+    } finally { await host.harness.lifecycle.dispose(); }
+  });
+
+  it("drops a held needs-you on release once its ask is over: the thread read after it was held, or its Feed item closed", async () => {
+    const host = await relay();
+    try {
+      await host.beat("active");
+      await host.needsYou("thr_read", "Read", "fd_read");
+      await host.needsYou("thr_closed", "Closed", "fd_closed");
+      await host.needsYou("thr_open", "Open", "fd_open");
+      host.read.set("thr_read", Date.now() + 1_000);
+      host.closedItems.add("fd_closed");
+      await host.beat("away");
+      await host.settle();
+      expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Open"]);
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
@@ -168,9 +209,9 @@ describe("the delivery journal", () => {
       expect(JSON.stringify(out)).not.toMatch(/Alpha|Beta|Done|eeee/);
       expect(out.summary).toHaveLength(1);
       expect(out.summary[0].outcomes).toEqual({ desk: 1, sent: 2 });
-      expect(out.summary[0].sent).toEqual({ "needs-you (desk)": 1, "needs-you": 1 });
+      expect(out.summary[0].sent).toEqual({ "turn-finished (desk)": 1, "turn-finished": 1 });
       const text = (await host.harness.behavior.runCli(["deliveries"])).stdout ?? "";
-      expect(text).toContain("sent: needs-you (desk) 1, needs-you 1");
+      expect(text).toContain("sent: turn-finished (desk) 1, turn-finished 1");
     } finally { await host.harness.lifecycle.dispose(); }
   });
 });

@@ -1,33 +1,30 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { APNS_TOKEN_PREFIX, normalizeDeviceKey, type ExpoMessage } from "./apns.js";
-import { isUserFacingReply, triggerOf, turnPushAllowed, type TurnTrigger } from "./notifications.js";
+import { triggerOf, turnPushAllowed, type TurnTrigger } from "./notifications.js";
+import type { NeedsYouQuiet } from "./needs-you-quiet.js";
 import type { StudioApprovals } from "./studio-approvals.js";
 
 /** Option buttons on a question notification; iOS shows about this many before it gets cramped. */
 const MAX_CHOICES = 6;
 const STUDIO_PLUGIN_ID = "studio";
-/** A BB reply push already checked against its turn and Studio's tag. Copies ({ ...message }) keep it; JSON (the APNs payload) never carries it. */
+/** A BB reply push already checked against its turn. Copies ({ ...message }) keep it; JSON (the APNs payload) never carries it. */
 const CHECKED = Symbol("reply-push-checked");
 type CheckedMessage = ExpoMessage & { [CHECKED]?: true };
-/** How long BB's reply push waits for Studio to tag the reply (Jev answers within 15 seconds). */
-const REPLY_TAG_WAIT_MS = 20_000;
 
 const pushIdsOutput = z.object({ botId: z.string().optional(), conversationId: z.string().optional(), workerId: z.string().optional() }).passthrough();
-const replyTag = z.object({ decision: z.enum(["push", "quiet", "unknown"]), ask: z.string().nullable() }).passthrough();
-type ReplyTag = z.infer<typeof replyTag>;
-type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown> };
+type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown>; createdAt?: number; seq?: number };
+const feedReplyOutput = z.object({ feedReply: z.boolean() });
 
 export type Lookups = Map<string, Promise<Record<string, unknown> | null>>;
 export type TurnLookup = {
-  turns: Map<string, Promise<{ trigger: TurnTrigger; reply: string | null } | null>>;
-  tags: Map<string, Promise<ReplyTag | null>>;
+  turns: Map<string, Promise<{ trigger: TurnTrigger; reply: string | null; startedAt: number | null } | null>>;
 };
 
 export type RelayFilters = {
   enrichInteractions: (messages: ExpoMessage[], lookups: Lookups) => Promise<void>;
   sentByStudio: (message: ExpoMessage, lookups: Lookups, owners: Map<string, Promise<boolean>>) => Promise<boolean>;
-  quietTurn: (message: ExpoMessage, lookup: TurnLookup) => Promise<boolean>;
+  quietTurn: (message: ExpoMessage, lookup: TurnLookup, needsYou: NeedsYouQuiet) => Promise<boolean>;
 };
 
 const turnOf = (event: EventRow) => event.scope?.turnId ?? event.turnId ?? null;
@@ -102,8 +99,24 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
     return studioApprovals.reached(interactionId, device);
   }
 
+  /**
+   * Text a plugin put in the thread reads as relayed; Studio's Feed action
+   * carrying words the user typed into an item is theirs. Only Studio knows
+   * (it records the requests it sent that way), so ask it; when it can't
+   * answer, the turn stays relayed (no push).
+   */
+  async function feedReplyTrigger(threadId: string, request: EventRow | undefined, trigger: TurnTrigger): Promise<TurnTrigger> {
+    if (trigger !== "relayed" || request?.data?.initiator !== "user" || typeof request.seq !== "number") return trigger;
+    const sequence = request.seq;
+    const answer = await bb.sdk.plugins.callRpc({
+      pluginId: STUDIO_PLUGIN_ID, method: "needsYou.feedReply", input: { threadId, sequence } as never,
+      outputSchema: feedReplyOutput, signal: AbortSignal.timeout(5_000),
+    }).catch(() => null);
+    return answer?.feedReply === true ? "user" : trigger;
+  }
+
   /** The thread's latest turn: what started it and its final reply. Null when BB's events can't tell. */
-  async function latestTurn(threadId: string): Promise<{ trigger: TurnTrigger; reply: string | null } | null> {
+  async function latestTurn(threadId: string): Promise<{ trigger: TurnTrigger; reply: string | null; startedAt: number | null } | null> {
     try {
       const list = (types: string[], limit: number) => bb.sdk.threads.events.list({ threadId, types, order: "desc", limit: String(limit) } as never) as Promise<EventRow[]>;
       const [started] = await list(["turn/started"], 1);
@@ -111,38 +124,29 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
       if (!turnId) return null;
       const [accepted, requested, completed] = await Promise.all([list(["turn/input/accepted"], 5), list(["client/turn/requested"], 20), list(["item/completed"], 100)]);
       const requestId = accepted.find((event) => turnOf(event) === turnId)?.data?.clientRequestId;
-      const request = typeof requestId === "string" ? requested.find((event) => event.data?.requestId === requestId) : undefined;
-      if (typeof requestId === "string" && !request) return null;
+      const asked = typeof requestId === "string" ? requested.find((event) => event.data?.requestId === requestId) : undefined;
+      if (typeof requestId === "string" && !asked) return null;
+      // A provider retry is BB's ("system"), whatever started the turn: judge the request it retries.
+      const retried = asked?.data?.retryOfRequestId;
+      const request = typeof retried === "string" ? requested.find((event) => event.data?.requestId === retried) ?? asked : asked;
       const items = completed.filter((event) => turnOf(event) === turnId);
       const message = items.map((event) => event.data?.item as { type?: string; text?: string } | undefined).find((item) => item?.type === "agentMessage");
       if (!message && completed.length >= 100 && items.length === completed.length) return null;
       const reply = typeof message?.text === "string" && message.text.trim() !== "" ? message.text : null;
-      return { trigger: triggerOf(request?.data ?? null), reply };
+      return { trigger: await feedReplyTrigger(threadId, request, triggerOf(request?.data ?? null)), reply, startedAt: typeof started.createdAt === "number" ? started.createdAt : null };
     } catch {
       return null;
     }
   }
 
-  /** Studio's tag for the thread's newest reply (strands.replyPush); null when Studio doesn't answer. */
-  function studioTag(threadId: string, lookup: TurnLookup): Promise<ReplyTag | null> {
-    if (!lookup.tags.has(threadId)) {
-      lookup.tags.set(threadId, bb.sdk.plugins.callRpc({
-        pluginId: STUDIO_PLUGIN_ID, method: "strands.replyPush", input: { threadId, waitMs: REPLY_TAG_WAIT_MS } as never, outputSchema: replyTag,
-        signal: AbortSignal.timeout(REPLY_TAG_WAIT_MS + 5_000),
-      }).then((tag) => tag as ReplyTag, () => null));
-    }
-    return lookup.tags.get(threadId)!;
-  }
-
   /**
    * BB's own push for a finished turn (push-notifications: it has a
-   * subscription), checked against the turn it is about, then against
-   * Studio's tag for its reply: a status reply is dropped, and one that needs
-   * the user goes out with its ask as the body, even when another thread
-   * started the turn (a worker's notice). When Studio can't tell, the turn's
-   * own rules decide as before. True: drop it.
+   * subscription), checked against the turn it is about: a keepalive, a
+   * quiet reply, a turn with nothing to say, or a turn another thread started
+   * never pushes, nor the reply of a turn a needs-you push already spoke for
+   * (needs-you-quiet.ts). True: drop it.
    */
-  async function quietTurn(message: ExpoMessage, lookup: TurnLookup): Promise<boolean> {
+  async function quietTurn(message: ExpoMessage, lookup: TurnLookup, needsYou: NeedsYouQuiet): Promise<boolean> {
     const data = message.data;
     if (data?.kind !== "turn-finished" || typeof data.subscriptionId !== "string" || typeof data.threadId !== "string" || data.botId !== undefined) return false;
     // Held and sent later (the conversation's window, the desk): decided on its first pass, about its own turn; its "N new" summary stays.
@@ -150,16 +154,9 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
     const threadId = data.threadId;
     if (!lookup.turns.has(threadId)) lookup.turns.set(threadId, latestTurn(threadId));
     const turn = await lookup.turns.get(threadId)!;
-    const allowed = turn === null || turnPushAllowed(turn);
-    // A keepalive, a quiet reply or a turn with nothing to say never pushes; a turn another thread started pushes only for an ask.
-    if (!allowed && !(turn!.trigger === "thread" && isUserFacingReply(turn!.reply))) return true;
-    const tag = await studioTag(threadId, lookup);
-    const drop = tag?.decision === "push" ? false : !allowed || tag?.decision === "quiet";
-    if (!drop) {
-      if (tag?.decision === "push" && tag.ask) message.body = tag.ask;
-      (message as CheckedMessage)[CHECKED] = true;
-    }
-    return drop;
+    if (turn !== null && (!turnPushAllowed(turn) || needsYou.quiets(message, turn.startedAt))) return true;
+    (message as CheckedMessage)[CHECKED] = true;
+    return false;
   }
 
   return { enrichInteractions, sentByStudio, quietTurn };

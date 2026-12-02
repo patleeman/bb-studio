@@ -136,7 +136,7 @@ export function TaskCardView({ view, people, bare = false, detail = false, extra
   const found = task.automation?.role === "finding" && task.automation.count > 1 ? `Found ${task.automation.count} times` : null;
   const step = recurring ? task.schedule?.text ?? null : found ? null : open ? task.progress.step : null;
   const lines = historyLines(history, names);
-  // Read-only (strands replaced tasks): an old ::work or ::loop card shows where it stands, with its thread to open.
+  // Read-only: an old ::work or ::loop card shows where it stands, with its thread to open.
   const openButton = openThread && !detail ? <button type="button" data-testid="task-open-thread" className={CARD_GHOST} onClick={openThread}><Icon name="MessageSquare" />{task.owner === "cos" && !task.workers.length ? "Open chat" : "Open thread"}</button> : null;
   const linked = detail ? linkedThread(task, threads, people.botThreadId, people.botName) : null;
   const actions: ReactNode = openButton;

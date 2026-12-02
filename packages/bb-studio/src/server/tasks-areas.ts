@@ -52,10 +52,8 @@ export function setupTasks({
   getRunners,
   onAreaRunEnd,
 }: TasksDeps) {
-  // When a strand's "needs you" push went out, by Bot: Main's own reply push stays quiet for a few minutes after it.
-  const taskPushedAt = new Map<string, number>();
   const loops = registerLoops(bb, db);
-  // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: a strand turning "needs you" does (src/strands/push.ts).
+  // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: what needs the user goes to the Feed (src/needs-you).
   registerWorkCards(bb, db);
   const taskThreads = new ThreadDirectory(db);
   const linkStore = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
@@ -100,7 +98,6 @@ export function setupTasks({
   });
 
   return {
-    taskPushedAt,
     loops,
     taskThreads,
     linkStore,
@@ -158,11 +155,13 @@ export function setupAreas({
     if (moved.backupError) bb.log.warn(`Automation tasks: the backup before mapping failed (${moved.backupError}); mapped anyway.`);
   });
   void threadFacts().then((facts) => { taskStep("links", () => linkAtStart(linkStore, facts, taskThreads, bb.log)); }, (error) => bb.log.warn(`Task links: threads could not be listed: ${errorText(error)}`));
-  // No task is made for a new worker any more (strands replaced tasks): a worker joins the strand of the turn that started it.
+  // No task is made for a new worker any more: a worker reports to the conversation that started it.
   const areaStore = new AreaStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
   const areaUserWords = ownNameWords();
   let areaLeads: AreaLead[] = [];
   let areaLeadsRead = false;
+  // Told once, when the areas are first read at start (Needs you checks then instead of minutes later).
+  const areasReadListeners = new Set<() => void>();
   const areas = new Areas(areaStore, new TaskStore(db), {
     bot: () => { const bot = bots.stored(); return bot ? { id: bot.id, name: bot.name } : null; },
     runners: () => runnersFrom(db),
@@ -190,8 +189,10 @@ export function setupAreas({
       }));
       areaLeads = found.filter((lead): lead is AreaLead => !!lead);
     } catch (error) { bb.log.warn(`Areas: leads could not be read; kept the last list: ${errorText(error)}`); }
+    const first = !areaLeadsRead;
     areaLeadsRead = true;
     syncAreas("sync");
+    if (first) for (const listener of areasReadListeners) listener();
   };
   void readAreaLeads();
   triggers.every("area-leads", 30 * 60_000, () => { void readAreaLeads(); });
@@ -214,29 +215,31 @@ export function setupAreas({
       }),
     }),
   });
-  // Areas' items that need the user, by the conversation their area reports into: a lead's own
-  // conversation; a runner's, or the Bot's, the Main. Read at most every 15 seconds.
-  let areaAskCache: { at: number; byThread: Map<string, { id: string; kind: "area"; label: string; at: number }[]> } | null = null;
-  const areaAsks = (threadId: string) => {
-    if (!areaAskCache || Date.now() - areaAskCache.at > 15_000) {
-      const byThread = new Map<string, { id: string; kind: "area"; label: string; at: number }[]>();
-      const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
-      const list = areaLeadsRead ? taskStep("areas for strands", () => areas.list()) ?? [] : [];
-      for (const area of list) {
-        const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
-        if (!home) continue;
-        const at = Math.max(area.lastRun ?? 0, area.updatedAt);
-        const asks = area.open.filter((item) => item.needsUser).map((item) => ({ id: `area:${areaItemRef(area.id, item.title)}`, kind: "area" as const, label: `${area.name}: ${item.title}`, at }));
-        if (asks.length) byThread.set(home, [...(byThread.get(home) ?? []), ...asks]);
-      }
-      areaAskCache = { at: Date.now(), byThread };
+  // Areas' items that need the user, each with the thread its area reports into: a lead's own
+  // conversation; a runner's, or the Bot's, the Main (the Needs you feed publisher, src/needs-you).
+  // Null while they can't be read (the leads not read yet at start, the task tables unavailable):
+  // unknown, not "none", so nothing that is open closes.
+  const areaAsks = (): { threadId: string; ref: string; area: string; item: string; at: number }[] | null => {
+    if (!areaLeadsRead) return null;
+    const list = taskStep("areas that need the user", () => areas.list());
+    if (!list) return null;
+    const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
+    const asks: { threadId: string; ref: string; area: string; item: string; at: number }[] = [];
+    for (const area of list) {
+      const open = area.open.filter((item) => item.needsUser);
+      if (!open.length) continue;
+      const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
+      // No Main to report into (none yet, or mid-handoff): unknown, so the area's open items don't close.
+      if (!home) return null;
+      for (const item of open) asks.push({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0 });
     }
-    return areaAskCache.byThread.get(threadId) ?? [];
+    return asks;
   };
 
   return {
     areas,
     areaStep,
     areaAsks,
+    onAreasRead: (listener: () => void) => { if (areaLeadsRead) listener(); else areasReadListeners.add(listener); },
   };
 }

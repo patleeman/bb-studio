@@ -800,12 +800,6 @@
       "coverage": "external host plugin; contract maintained outside this repository"
     },
     {
-      "file": "ios/Shared/StrandTags.swift",
-      "plugin": "studio",
-      "method": "strands.tags",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/Studio.swift",
       "plugin": "studio",
       "method": "overview",

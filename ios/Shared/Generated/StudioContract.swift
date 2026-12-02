@@ -164,7 +164,6 @@ public enum Studio {
     public static let voiceLive_end = "voiceLive.end"
     public static let settings_get = "settings.get"
     public static let links_resolve = "links.resolve"
-    public static let strands_tags = "strands.tags"
     public static let threadWorkbenchGet = "threadWorkbenchGet"
     public static let threadWorkbenchMutate = "threadWorkbenchMutate"
     public static let threadWorkbenchShown = "threadWorkbenchShown"

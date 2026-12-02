@@ -27,8 +27,6 @@ import type { PresenceService } from "../presence/service";
 import type { SearchIndex } from "../search-index";
 import { settingsCli, SETTINGS_USAGE } from "../settings/cli";
 import { formatSetup, type SetupService } from "../setup";
-import { STRANDS_USAGE } from "../strands/cli";
-import type { registerStrands } from "../strands/register";
 import type { registerTalk } from "../talk/server";
 import { runThemeCli } from "../theme/cli";
 import type { ForestWeather } from "../theme/forest/weather";
@@ -70,7 +68,6 @@ export interface StudioCliDeps {
   presenceService: PresenceService;
   themeService: ThemeService;
   forestWeather: ForestWeather;
-  strands: ReturnType<typeof registerStrands>;
   explore: ReturnType<typeof registerExploreBuiltin>;
   pages: ReturnType<typeof registerPages>;
   health: HealthMonitor;
@@ -105,7 +102,6 @@ export function registerStudioCli({
   presenceService,
   themeService,
   forestWeather,
-  strands,
   explore,
   pages,
   health,
@@ -153,7 +149,6 @@ export function registerStudioCli({
       { name: "runner", summary: "Move runners' threads to another provider", usage: RUNNER_USAGE },
       { name: "main-migrate", summary: "Move a Bot's Main (and conversations) to another machine; status and rollback", usage: MAIN_MIGRATE_USAGE },
       { name: "tool-delivery", summary: "How each provider's sessions get Studio's on-demand tools", usage: TOOL_DELIVERY_USAGE },
-      { name: "strands", summary: "A conversation's strands (its lines of work), their live states, and how its newest messages were sorted", usage: STRANDS_USAGE },
     ],
     async run(argv, ctx) {
       // Built-in kinds' commands (`bb artifacts …` before the merge).
@@ -169,7 +164,6 @@ export function registerStudioCli({
       if (argv[0] === "recordings") return recordings.cli(argv.slice(1));
       if (argv[0] === "presence") return runPresenceCli(argv.slice(1), { service: presenceService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)) });
       if (argv[0] === "theme") return runThemeCli(argv.slice(1), { service: themeService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)), weather: { sky: () => forestWeather.sky(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), setCity: (city) => forestWeather.setCity(city) }, sky: { place: () => forestWeather.place(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), preview: () => readPreview(bb.storage.kv), setPreview: (at) => writePreview(bb.storage.kv, at), view: () => readView(bb.storage.kv), setView: (view) => writeView(bb.storage.kv, view), now: () => Date.now(), zoneOffsetMinutes: () => -new Date().getTimezoneOffset() } });
-      if (argv[0] === "strands") return strands.cli(argv.slice(1), ctx);
       if (argv[0] === "main-migrate") return mainMoves ? mainMigrateCli(argv.slice(1), mainMoves, ctx.threadId ?? null) : { exitCode: 1, stderr: "Main moves aren't loaded.\n" };
       if (argv[0] === "move-provider" || argv[0] === "bot" || argv[0] === "runner" || argv[0] === "tool-delivery") {
         const moveDeps = { service: moveProvider, toolDelivery, callerThreadId: ctx.threadId ?? null };

@@ -137,8 +137,8 @@ extension ThreadView {
             editableId: worker == nil ? lastUserRowId : nil, pending: pending, interactions: shownInteractions,
             working: showsWorking, thinking: model.shelf.thinking, sideThreads: conversation != nil ? sideThreads : [:])
         guard conversation != nil else { return rows }
-        // A Bot conversation: its strand tags in the footers, its workers' approvals and its notices at the end.
-        return ThreadTranscriptRow.strandTags(ConversationText.rows(rows), tags: StrandTagStore.shared.tags[model.threadId])
+        // A Bot conversation: its workers' approvals and its notices at the end.
+        return ConversationText.rows(rows)
             + approvals.cards.map(ThreadTranscriptRow.approval)
             + transcriptNotices.map(ThreadTranscriptRow.notice)
     }

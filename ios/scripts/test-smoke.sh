@@ -35,8 +35,6 @@ BotControlsUITests
 LinksUITests
 CaptureUITests
 DesignZoomUITests
-StrandsOverviewUITests
-StrandFilterUITests
 ReplyAskUITests
 ComposerUITests
 "

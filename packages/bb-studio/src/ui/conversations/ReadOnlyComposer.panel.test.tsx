@@ -26,7 +26,6 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenu: () => null, DropdownMenuTrigger: () => null, DropdownMenuContent: () => null, DropdownMenuItem: () => null,
 }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
-vi.mock("../../strands/ui/Strip", () => ({ StrandsBoxFor: () => <div data-testid="strands-box" /> }));
 
 import { ReadOnlyFallbackBanner } from "./ReadOnlyComposer";
 
@@ -63,6 +62,4 @@ it("draws no read-only box over a writable panel thread beside a mirrored Main, 
   root = createRoot(host);
   await render("main");
   expect($('[data-studio-readonly="mirror"] [data-testid="mirror-banner"]')?.textContent).toContain("Read-only");
-  // Under BB's own composer the strands box is a banner of its own: the fallback draws no second one.
-  expect($('[data-testid="strands-box"]')).toBeNull();
 });

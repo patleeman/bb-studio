@@ -284,10 +284,10 @@ describe("ACP agent tools (fork)", () => {
     ).length;
     // The agent holds the bridge token, so it could ask for any tool by name.
     await expect(
-      callBridge(server!, "tool_gateway_call", { opaqueId: "x" }),
+      callBridge(server!, "unoffered_tool_call", { opaqueId: "x" }),
     ).resolves.toEqual({
       ok: false,
-      error: 'Tool "tool_gateway_call" is not available in this session.',
+      error: 'Tool "unoffered_tool_call" is not available in this session.',
     });
     expect(
       output.messages.filter((m) => m.method === "item/tool/call"),

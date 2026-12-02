@@ -17,12 +17,8 @@ it("includes the task and work card reads for the phone", () => {
 });
 
 it("no longer publishes the removed loops, tasks and strands RPCs", () => {
-  const gone = ["strands.overview", "loops.list", "loops.add", "loops.update", "loops.act", "loops.fire", "loops.place", "loops.places", "loops.setPlaces", "loops.morning", "tasks.act", "tasks.board", "tasks.flight", "tasks.inFlight"];
+  const gone = ["strands.overview", "strands.list", "strands.items", "strands.tags", "strands.opened", "strands.replyPush", "strands.resolveReply", "loops.list", "loops.add", "loops.update", "loops.act", "loops.fire", "loops.place", "loops.places", "loops.setPlaces", "loops.morning", "tasks.act", "tasks.board", "tasks.flight", "tasks.inFlight"];
   for (const method of gone) expect(Object.keys(rpcContract)).not.toContain(method);
-});
-
-it("includes the strands the phone reads", () => {
-  expect(Object.keys(rpcContract)).toEqual(expect.arrayContaining(["strands.list", "strands.tags", "strands.opened"]));
 });
 
 it("has no model router or Tool Gateway methods", () => {
