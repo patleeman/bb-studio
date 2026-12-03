@@ -1,10 +1,13 @@
 // The brief kind's words, shared by the server and the clients: Home's row
 // line ("8 items across 3 sections"), the inline Markdown a summary may use
 // (bold, italic, code, https links; nothing else), and the brief as page
-// Markdown, which an action on it carries so Save as page makes a real page.
+// Markdown that Save as page writes.
 // Pure: no React, no server state.
 import type { z } from "zod";
 import { feedPayloadSchemas } from "./contract";
+
+/** A brief's Save as page: Studio runs it itself (src/feed/service.ts saveBriefPage). */
+export const BRIEF_SAVE_PAGE = "save_page";
 
 export type FeedBriefPayload = z.output<(typeof feedPayloadSchemas)["brief"]>;
 
@@ -121,16 +124,34 @@ export function inlinePlain(source: string): string {
   return walk(parseInline(source));
 }
 
-/** Plain words made safe for Markdown: its marks escaped, one line. */
-const escape = (words: string) => words.replace(/\s+/g, " ").trim().replace(/([\\`*_[\]<>#|])/g, "\\$1");
+/** Text made safe for Markdown: its whitespace one space, its marks (and `<`, so no raw HTML) escaped. */
+const escapeText = (words: string) => words.replace(/\s+/g, " ").replace(/([\\`*_[\]<>#|!~])/g, "\\$1");
+/** Plain words made safe for Markdown, on one line. */
+const escape = (words: string) => escapeText(words.trim());
+/** An https URL as a link target: its parentheses encoded so none ends it early. */
+const target = (url: string) => url.replaceAll("(", "%28").replaceAll(")", "%29");
 
-/** A summary for a page: kept inline (one paragraph), a leading block mark escaped so it stays text. */
-const inlineParagraph = (summary: string) => summary.replace(/\s*\n\s*/g, " ").trim().replace(/^([#>+\-|=]|\d+[.)]\s|`{3}|~{3})/, "\\$1");
+/** Parsed inline Markdown written back: only these nodes, so only https links and escaped text. */
+function writeInline(nodes: BriefInline[]): string {
+  return nodes.map((node) => {
+    switch (node.type) {
+      case "text": return escapeText(node.text);
+      case "code": return `\`${node.text.replace(/\s+/g, " ")}\``;
+      case "strong": return `**${writeInline(node.children)}**`;
+      case "em": return `*${writeInline(node.children)}*`;
+      case "link": return `[${writeInline(node.children)}](${target(node.href)})`;
+    }
+  }).join("");
+}
+
+/** A summary for a page: parsed, then written back as one paragraph, a leading block mark escaped so it stays text. */
+const inlineParagraph = (summary: string) => writeInline(parseInline(summary)).trim()
+  .replace(/^([+\-=])/, "\\$1").replace(/^(\d+)([.)])(?=\s|$)/, "$1\\$2");
 
 /**
  * The brief as page Markdown: the lead, then a `##` heading per section and
  * a `###` heading per item, its summary, and a line with the source and the
- * links. What Save as page (an agent or script action) writes to the page.
+ * links. What Save as page writes: Studio's own action (src/feed/service.ts).
  */
 export function briefMarkdown(payload: FeedBriefPayload): string {
   const blocks: string[] = [];
@@ -141,7 +162,7 @@ export function briefMarkdown(payload: FeedBriefPayload): string {
       blocks.push(`### ${escape(item.title)}`, inlineParagraph(item.summary));
       const foot = [
         ...(item.source?.trim() ? [`*${escape(item.source)}*`] : []),
-        ...(item.links ?? []).filter((link) => HTTPS.test(link.url)).map((link) => `[${escape(link.label)}](${link.url.replaceAll("(", "%28").replaceAll(")", "%29")})`),
+        ...(item.links ?? []).filter((link) => HTTPS.test(link.url)).map((link) => `[${escape(link.label)}](${target(link.url)})`),
       ];
       if (foot.length) blocks.push(foot.join(" · "));
     }
@@ -149,7 +170,7 @@ export function briefMarkdown(payload: FeedBriefPayload): string {
   return `${blocks.join("\n\n")}\n`;
 }
 
-/** A brief item's page Markdown for whoever runs its action; undefined for other kinds or a payload that doesn't parse. */
+/** A brief item's page Markdown, for Save as page; undefined for other kinds or a payload that doesn't parse. */
 export function briefPageOf(item: { kind: string; payload: unknown }): string | undefined {
   if (item.kind !== "brief") return undefined;
   const parsed = feedPayloadSchemas.brief.safeParse(item.payload);

@@ -63,12 +63,25 @@ describe("a brief as page Markdown", () => {
       ] }],
     });
     expect(page).toBe([
-      "**Big day**", "## AI labs", "### Model \\*ships\\*", "It **wins**. # not a heading",
+      "**Big day**", "## AI labs", "### Model \\*ships\\*", "It **wins**. \\# not a heading",
       "*Blog* · [Post \\[1\\]](https://x.example/a%28b%29)", "### Second", "\\- stays text",
     ].join("\n\n") + "\n");
   });
 
-  it("is what an action on a brief carries, and nothing for other kinds", () => {
+  it("keeps only escaped text and https links from a summary: no other link, no raw HTML", () => {
+    const page = briefMarkdown({ sections: [{ label: "S", items: [{
+      title: "<b>T</b>",
+      summary: "See [x](javascript:alert(1)) and [y](data:text/html,hi) <script>alert(1)</script> <https://auto.example> ![img](https://x.example/i.png) [ok](https://x.example/a)",
+    }] }] });
+    const summary = page.split("\n\n")[2]!.trimEnd();
+    expect(summary).toBe("See x and y \\<script\\>alert(1)\\</script\\> \\<https://auto.example\\> \\![img](https://x.example/i.png) [ok](https://x.example/a)");
+    expect(page).toContain("### \\<b\\>T\\</b\\>");
+    expect(page).not.toMatch(/javascript:|data:text/);
+    // A summary starting with a list or a numbered line stays a paragraph.
+    expect(briefMarkdown({ sections: [{ label: "S", items: [{ title: "T", summary: "1. one" }] }] }).split("\n\n")[2]!.trimEnd()).toBe("1\\. one");
+  });
+
+  it("is what Save as page writes, and nothing for other kinds", () => {
     expect(briefPageOf({ kind: "brief", payload: long })).toBe(briefMarkdown(long));
     expect(briefPageOf({ kind: "text", payload: { markdown: "x" } })).toBeUndefined();
     expect(briefPageOf({ kind: "brief", payload: { sections: "no" } })).toBeUndefined();

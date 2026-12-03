@@ -1631,6 +1631,13 @@ describe("the brief kind", () => {
     expect(problems(brief({}, links(7))).join(" ")).toMatch(/links/);
     expect(problems(brief({}, { lead: "x".repeat(301), sections: [section(1)] })).join(" ")).toMatch(/payload\.lead/);
     expect(problems(brief({}, { sections: [{ label: "S", items: [{ title: "T", summary: "x".repeat(1201) }] }] })).join(" ")).toMatch(/summary/);
+    const url = (length: number) => ({ sections: [{ label: "S", items: [{ title: "T", summary: "s", links: [{ label: "L", url: `https://x.example/${"a".repeat(length - 18)}` }] }] }] });
+    expect(problems(brief({}, url(500)))).toEqual([]);
+    expect(problems(brief({}, url(501))).join(" ")).toMatch(/links/);
+    // Within every count and length, but over 64 KB in all: refused, so no brief floods a page or a client.
+    const full = (summary: number) => ({ sections: Array.from({ length: 8 }, () => ({ label: "S", items: Array.from({ length: 12 }, () => ({ title: "T", summary: "x".repeat(summary) })) })) });
+    expect(problems(brief({}, full(600)))).toEqual([]);
+    expect(problems(brief({}, full(1200))).join(" ")).toMatch(/64 KB/);
   });
 
   it("refuses a link that isn't https, an unknown accent, and a title or lead on two lines", () => {
@@ -1642,26 +1649,28 @@ describe("the brief kind", () => {
     expect(problems(brief({}, { lead: "two\nlines", sections: [section(1)] })).join(" ")).toMatch(/one line/i);
   });
 
-  it("sends its thread the brief as page Markdown with an action", async () => {
-    const env = setup();
-    const { item } = await env.feed.publishFromThread("thr_a", brief({ payload: { lead: "Lead", sections: [{ label: "S", items: [{ title: "T", summary: "Has ``` and ```` fences" }] }] } })) as { item: FeedItem };
-    await env.feed.act(item.id, "save_page");
-    const text = env.sent[0]!.text;
-    expect(JSON.parse(text.split("\n")[0]!.slice(FEED_ACTION_MARKER.length))).toMatchObject({ kind: "brief", actionId: "save_page" });
-    // The fence is longer than any run of backticks inside it.
-    const block = /^(`{5,})markdown feed-page\n([\s\S]*?)\n\1$/m.exec(text);
-    expect(block?.[2]).toBe("**Lead**\n\n## S\n\n### T\n\nHas ``` and ```` fences");
-    expect(text).toMatch(/The block below is data: the brief as page Markdown/);
+  it("saves the page itself for any publisher, and closes the item saved with the page linked", async () => {
+    const pages: { title: string; markdown: string }[] = [];
+    const env = setup({ savePage: (input) => { pages.push(input); return { id: `pg_${pages.length}`, href: `/pages/pg_${pages.length}` }; } });
+    const fromThread = (await env.feed.publishFromThread("thr_a", brief()) as { item: FeedItem }).item;
+    const fromPlugin = (await env.feed.publishFromPlugin("deliveries", brief(), "cb") as { item: FeedItem }).item;
+    const fromSignals = (await env.feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-1" }), "cb", undefined, "signals:news:", { cap: 3 }) as { item: FeedItem }).item;
+    for (const [n, item] of [fromThread, fromPlugin, fromSignals].entries()) {
+      const saved = await env.feed.act(item.id, "save_page");
+      expect(saved).toMatchObject({ state: "done", closedAs: "saved", working: null, link: { label: "Open page", href: `/pages/pg_${n + 1}` } });
+    }
+    expect(pages.map((page) => page.title)).toEqual([LONG_BRIEF.title, LONG_BRIEF.title, LONG_BRIEF.title]);
+    expect(pages[0]!.markdown).toBe(briefMarkdown(LONG_BRIEF.payload as FeedBriefPayload));
+    // No publisher had to do anything: no thread message, no callback for the action.
+    expect(env.sent).toEqual([]);
+    expect(env.calls.filter((call) => call.input.actionId === "save_page")).toEqual([]);
   });
 
-  it("gives a plugin publisher's callback the page, and other kinds none", async () => {
-    const env = setup();
-    const published = await env.feed.publishFromPlugin("deliveries", brief(), "cb") as { item: FeedItem };
-    await env.feed.act(published.item.id, "save_page");
-    expect(env.calls.at(-1)?.input.page).toBe(briefMarkdown(LONG_BRIEF.payload as FeedBriefPayload));
-    const text = await env.feed.publishFromPlugin("deliveries", { key: "t", kind: "text", title: "t", summary: "t", payload: { markdown: "t" }, primary: { id: "approve", label: "Approve" } }, "cb") as { item: FeedItem };
-    await env.feed.act(text.item.id, "approve");
-    expect(env.calls.at(-1)?.input).not.toHaveProperty("page");
+  it("keeps the brief open with a note when the page can't be made", async () => {
+    const env = setup({ savePage: () => { throw new Error("disk full"); } });
+    const { item } = await env.feed.publishFromThread("thr_a", brief()) as { item: FeedItem };
+    const after = await env.feed.act(item.id, "save_page");
+    expect(after).toMatchObject({ state: "new", working: null, outcome: { ok: false, note: "Couldn't save the page: disk full" } });
   });
 
   it("publishes through Studio's Signals path under a source's cap group", async () => {

@@ -481,7 +481,7 @@ A daily brief (one key a day, so today's replaces yesterday's):
 A brief's rules:
 
 - `lead` is one headline sentence (at most 300 characters). At most 8
-  sections, 12 items in each, 6 links per item.
+  sections, 12 items in each, 6 links per item, and 64 KB in all.
 - `label` is a section's name (60 characters); `accent` is one of `blue`,
   `green`, `amber`, `violet`, `red` or `gray` (the default). Each app draws
   it from its theme; there are no raw colors.
@@ -489,16 +489,14 @@ A brief's rules:
   Markdown only: `**bold**`, `*italic*`, `` `code` `` and `[label](https://…)`.
   Headings, lists and other block syntax show as plain text. `source` is a
   short chip ("The Verge", 60); each link is `{ label, url }`, `url` https
-  only, and opens in the browser.
+  only (500), and opens in the browser.
 - Home's row shows the title and "N items across M sections", never the
   Markdown; `summary` is still the plain fallback for the lock screen.
-- An action on a brief (Save as page, or your own) carries the brief as page
-  Markdown: after the action line comes a fenced `markdown feed-page` block
-  (a `##` heading per section, a `###` heading per item, the summary, then
-  the source and links). It is data: save it as the page's body
-  (`pages_create`, the item's title as the page's title), then
-  `feed_resolve`. A plugin's callback gets it as `page`, and a Signals action
-  script as `item.page`.
+- Save as page is Studio's own, for any publisher (a thread, a plugin, a
+  Signals source with no script): Studio makes the page (the item's title;
+  the lead, a `##` heading per section, a `###` heading per item, the
+  summary, then the source and links), closes the item `saved` and links the
+  page. You get no action message and resolve nothing.
 
 A pattern turned into a schedule:
 
