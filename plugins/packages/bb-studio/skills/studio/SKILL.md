@@ -382,9 +382,12 @@ may have been restored).
 ### Quality rules
 
 - **Only ready items.** Every item needs a typed payload and a first action
-  you will perform. "Open", "View", "Got it" or a lone link as the first
-  action only flags the item, and the feed refuses it (a link may lead only
-  when an action after it does the work, or as an event's https call link).
+  you will perform, or, for information (a brief, a text note, a digest),
+  the kind's OK, which closes it read. "Open", "View", "Got it" or a lone
+  link as the first action only flags the item, and the feed refuses it (a
+  link may lead only when an action after it does the work, or as an
+  event's https call link). An OK primary shows alone, with the rest in
+  More; leave out actions to get it.
   A `send`, `reply`, `nudge` or `respond` action needs `payload.draft.body`;
   an email's default `send` shows as Draft reply until there is one.
 - **One item per thing.** Use a stable `key`; update instead of publishing
@@ -424,12 +427,12 @@ Snooze and Won't do come on every card):
 | `invite` | the event's fields plus `organizer: { name }`, `response?` | `accept`, `decline`, `maybe` (the phone swipes Accept and Decline) |
 | `task` | `{ text, due?, notes?, checklist?: [{ text, done }] }` | **`complete`** (a close action) |
 | `waiting` | `{ who: { name }, what, since, lastContact?, draft?: { body } }` | `nudge` Send nudge, with a draft |
-| `digest` | The older way to report what was handled; use `feed_handled`. Its entries show as Handled rows: `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | **`keep`** Keep all, `undo` Undo all |
+| `digest` | The older way to report what was handled; use `feed_handled`. Its entries show as Handled rows: `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | **`keep`** OK (keeps all), `undo` Undo all |
 | `github_pr` | `{ repo, number, title, author?, url?, state?, comment?: { author, body, path?, line? }, checks?, draft?: { body } }` | `reply` with a draft, `open` with `url` |
 | `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply`; Won't do reads Reject |
 | `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` Schedule it; Won't do reads Not now |
-| `text` | `{ markdown }`, for a ready action with no richer shape | none: give one (`approve` "Approve") |
-| `brief` | A daily brief or news, read in the feed: `{ lead?, sections: [{ label, accent?, items: [{ title, summary, source?, links?: [{ label, url }] }] }] }`. Limits below | `save_page` Save as page (outcome `saved`), **`read`** Done (outcome `read`) |
+| `text` | `{ markdown }`, for a note or anything with no richer shape | **`read`** OK (outcome `read`); give your own for work (`approve` "Approve") |
+| `brief` | A daily brief or news, read in the feed: `{ lead?, sections: [{ label, accent?, items: [{ title, summary, source?, links?: [{ label, url }] }] }] }`. Limits below | **`read`** OK (outcome `read`), `save_page` Save as page (outcome `saved`, in More) |
 | `custom` | `{ card: { type: "html", html } or { type: "mini", miniId }, data?, height? }` | none: give your own |
 
 An email reply, ready to send:
@@ -492,7 +495,8 @@ A brief's rules:
   only (500), and opens in the browser.
 - Home's row shows the title and "N items across M sections", never the
   Markdown; `summary` is still the plain fallback for the lock screen.
-- Save as page is Studio's own, for any publisher (a thread, a plugin, a
+- OK is the primary: it closes the brief read. Save as page is in More,
+  Studio's own, for any publisher (a thread, a plugin, a
   Signals source with no script): Studio makes the page (the item's title;
   the lead, a `##` heading per section, a `###` heading per item, the
   summary, then the source and links), closes the item `saved` and links the

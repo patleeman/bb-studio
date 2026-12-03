@@ -9,6 +9,7 @@ import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } fr
 import { EXAMPLES } from "./test/items";
 import { LONG_BRIEF } from "./test/brief";
 import { briefMarkdown, type FeedBriefPayload } from "./brief";
+import { isOkPrimary } from "./actions";
 import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, decisionAsker, decisionPlugin, type FeedQuestions } from "./questions";
 import type { ApprovalAskAnswer, ApprovalAskSpec } from "../needs-you/contract";
 import { PluginAsks } from "../needs-you/plugin-asks";
@@ -123,6 +124,9 @@ describe("validatePublish", () => {
   it("refuses a flag-only item", () => {
     const flag = email({ kind: "text", payload: { markdown: "Dana wrote." }, primary: { id: "open", label: "Open" }, secondary: [] });
     expect(() => validatePublish(flag, T0)).toThrow(/only flags the item/);
+    // An "OK" the publisher performs is still flag-only; an OK that closes the card read is an information card's own.
+    expect(() => validatePublish({ ...flag, primary: { id: "ok", label: "OK" } }, T0)).toThrow(/only flags the item/);
+    expect(() => validatePublish({ ...flag, primary: undefined, secondary: undefined, doneLabel: undefined, actions: [{ id: "ok", label: "OK", type: "close", outcome: "read" }] }, T0)).not.toThrow();
   });
 
   it("refuses a payload that doesn't match the kind", () => {
@@ -1351,6 +1355,25 @@ describe("actions", () => {
     expect(task).toMatchObject({ finish: "complete", actions: [{ id: "complete", type: "close", outcome: "done" }, { id: "snooze" }, { id: "wont_do" }] });
   });
 
+  it("gives information kinds OK as the primary: it closes the card read (a digest's keeps all); a publisher's own primary stays", () => {
+    const text = validatePublish({ ...EXAMPLES.text, key: "x", primary: undefined }, T0).resolved;
+    expect(text).toMatchObject({ finish: "read", actions: [{ id: "read", label: "OK", type: "close", outcome: "read" }, { id: "snooze" }, { id: "wont_do" }] });
+    expect(isOkPrimary(text.actions[0])).toBe(true);
+    const digest = validatePublish({ ...EXAMPLES.digest, key: "d", primary: undefined, secondary: undefined }, T0).resolved;
+    expect(digest).toMatchObject({ finish: "keep", actions: [{ id: "keep", label: "OK", type: "close", outcome: "kept" }, { id: "undo", label: "Undo all" }, { id: "snooze" }, { id: "wont_do" }] });
+    expect(isOkPrimary(digest.actions[0])).toBe(true);
+    // A publisher's own list or older primary keeps its primary.
+    const listed = validatePublish({ ...EXAMPLES.text, key: "y", primary: undefined, actions: [{ id: "approve", label: "Approve", outcome: "approved" }, "read"] }, T0).resolved;
+    expect(listed.actions.map((action) => action.id)).toEqual(["approve", "read", "snooze", "wont_do"]);
+    expect(isOkPrimary(listed.actions[0])).toBe(false);
+    const older = validatePublish({ ...EXAMPLES.text, key: "z" }, T0).resolved;
+    expect(older.actions.map((action) => [action.id, action.label])).toEqual([["approve", "Approve"], ["done", "Done"], ["snooze", "Snooze"], ["wont_do", "Won't do"]]);
+    expect(isOkPrimary(older.actions[0])).toBe(false);
+    // A task's Complete and an email's Mark read aren't OK.
+    expect(isOkPrimary(validatePublish({ ...EXAMPLES.task, key: "t", primary: undefined, doneLabel: undefined }, T0).resolved.actions[0])).toBe(false);
+    expect(isOkPrimary(validatePublish(mail(), T0).resolved.actions.find((action) => action.id === "read"))).toBe(false);
+  });
+
   it("offers the phone's right swipe: the finish, or an invite's Accept and Decline (only answers that run at once)", async () => {
     const env = setup();
     const invite = made(await env.feed.publishFromThread("thr_a", { ...EXAMPLES.invite, key: "i", primary: undefined, doneLabel: undefined }));
@@ -1606,12 +1629,13 @@ describe("the brief kind", () => {
   const section = (items: number, extra: Record<string, unknown> = {}) => ({ label: "S", items: Array.from({ length: items }, (_, n) => ({ title: `T${n}`, summary: "s" })), ...extra });
   const problems = (spec: FeedPublishSpec) => { try { validatePublish(spec, T0); return []; } catch (error) { return (error as FeedValidationError).problems; } };
 
-  it("takes a long brief with the kind's defaults: Save as page, Done (the finish), Snooze, Won't do", () => {
+  it("takes a long brief with the kind's defaults: OK (the finish, closing it read), Save as page, Snooze, Won't do", () => {
     const checked = validatePublish(brief(), T0);
-    expect(checked.resolved.actions.map((action) => [action.id, action.label, action.type])).toEqual([
-      ["save_page", "Save as page", "agent"], ["read", "Done", "close"], ["snooze", "Snooze", "snooze"], ["wont_do", "Won't do", "close"],
+    expect(checked.resolved.actions.map((action) => [action.id, action.label, action.type, action.outcome])).toEqual([
+      ["read", "OK", "close", "read"], ["save_page", "Save as page", "agent", "saved"], ["snooze", "Snooze", "snooze", undefined], ["wont_do", "Won't do", "close", "wont_do"],
     ]);
     expect(checked.resolved.finish).toBe("read");
+    expect(isOkPrimary(checked.resolved.actions[0])).toBe(true);
   });
 
   it("takes a publisher's own Save as page, Done and Snooze (a news publisher's shape)", () => {

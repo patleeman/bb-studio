@@ -245,6 +245,27 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertNil(join.wontDoAction)
     }
 
+    func testAnOkPrimaryShowsAloneAndAWorkPrimaryKeepsItsSecond() throws {
+        let brief = try item("brief", #"{"sections":[{"label":"AI","items":[{"title":"A","summary":"B"}]}]}"#, extra: #"""
+        ,"actions":[{"id":"read","label":"OK","type":"close","outcome":"read"},{"id":"save_page","label":"Save as page","type":"agent","outcome":"saved","key":"p"},
+         {"id":"snooze","label":"Snooze","type":"snooze","key":"s"},{"id":"wont_do","label":"Won't do","type":"close","outcome":"wont_do","key":"w","asks":"reason"}],
+         "finish":"read","swipe":["read"],"closedAs":null
+        """#)
+        // OK closes it read, so the row is OK and ⋯ (Save as page, Snooze, Won't do in it).
+        XCTAssertTrue(try XCTUnwrap(brief.cardActions.first).isOk)
+        XCTAssertEqual(brief.rowButtons, 1)
+        XCTAssertEqual(brief.cardActions.dropFirst(brief.rowButtons).map(\.id), ["save_page", "snooze", "wont_do"])
+        // A publisher's own primary keeps its second button (an older server's Done too).
+        let task = try item("task", #"{"text":"Renew"}"#, extra: #"""
+        ,"actions":[{"id":"complete","label":"Complete","type":"close","outcome":"done"},{"id":"snooze","label":"Snooze","type":"snooze","key":"s"}],
+         "finish":"complete","swipe":["complete"],"closedAs":null
+        """#)
+        XCTAssertFalse(try XCTUnwrap(task.cardActions.first).isOk)
+        XCTAssertEqual(task.rowButtons, 2)
+        let older = try item("event", #"{"title":"Standup","start":1796200000000,"end":1796200900000}"#)
+        XCTAssertEqual(older.rowButtons, 2)
+    }
+
     func testTheServersActionsComeInOrderWithTheirSteps() throws {
         let actions = #"""
         ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived","key":"a"},

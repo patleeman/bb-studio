@@ -395,10 +395,10 @@ extension FeedDemo {
             action("wont_do", "Won't reply", "close", outcome: "wont_do", key: "w", asks: "reason"),
         ]
 
-        /// A brief's defaults: Save as page, Done (the finish), Snooze, Won't do.
+        /// A brief's defaults: OK (the finish), Save as page, Snooze, Won't do.
         static let briefActions: [JSONValue] = [
+            action("read", "OK", "close", outcome: "read"),
             action("save_page", "Save as page", outcome: "saved", key: "p"),
-            action("read", "Done", "close", outcome: "read"),
             action("snooze", "Snooze", "snooze", key: "s"),
             action("wont_do", "Won't do", "close", outcome: "wont_do", key: "w", asks: "reason"),
         ]
@@ -550,7 +550,7 @@ extension FeedDemo {
                      primary: ("publish", "Publish"), age: 12 * hour),
                 item("fd_brief", kind: "brief", publisher: "Morning desk", reason: "Your daily brief",
                      title: "Morning brief · Thu Dec 3", summary: "Open-weight models, a chip export update and two security fixes.",
-                     payload: brief, primary: ("save_page", "Save as page"), age: 12.5 * hour,
+                     payload: brief, primary: ("read", "OK"), age: 12.5 * hour,
                      actions: briefActions, finish: "read", swipe: ["read"]),
                 item("fd_custom", kind: "custom", publisher: "Deliveries", reason: "Someone needs to be home to sign",
                      title: "Halden Outfitters package arrives Thu", summary: "Signature needed, 10 AM – 2 PM",

@@ -10,7 +10,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../kit/ui/dropdown-menu";
 import { FEED_RECIPIENTS_MAX, FEED_WONT_DO_REASON_MAX, type FeedActionInput, type FeedItem, type FeedItemAction, type FeedRecipient } from "../contract";
-import { isStudioAction, WONT_DO_ID } from "../actions";
+import { isOkPrimary, isStudioAction, WONT_DO_ID } from "../actions";
 import { snoozeChoices } from "./snooze";
 
 export const FEED_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
@@ -118,10 +118,14 @@ export function actionHint(item: FeedItem, action: FeedItemAction, index: number
 
 const HINT = "rounded border border-current/30 px-1 font-sans text-[10.5px] font-medium leading-[15px] opacity-70";
 
-/** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. */
+/** How many actions show as buttons: just OK when the primary only acknowledges (isOkPrimary), else `visible`. */
+const barButtons = (item: FeedItem, visible = DESKTOP_BAR) => (isOkPrimary(item.actions[0]) ? 1 : visible);
+
+/** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. An OK primary shows alone. */
 export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now, hints = false, moreOpen, onMoreOpenChange }: FeedActionBarProps) {
-  const shown = item.actions.slice(0, visible);
-  const more = item.actions.slice(visible);
+  const count = barButtons(item, visible);
+  const shown = item.actions.slice(0, count);
+  const more = item.actions.slice(count);
   const publisherMore = more.filter((action) => !isStudioAction(action.id));
   const studioMore = more.filter((action) => isStudioAction(action.id));
   // While one action is in flight the others that need the publisher wait; links, closes and Snooze don't.

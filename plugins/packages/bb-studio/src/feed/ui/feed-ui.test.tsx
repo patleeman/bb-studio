@@ -209,6 +209,29 @@ describe("renderers", () => {
     expect(more).toEqual(["Mark readM", "Won't replyW"]);
   });
 
+  it("shows an OK primary alone, with Save as page, Snooze and Won't do in More", () => {
+    const { onAct } = card(feedItem("brief", { id: "fd_brief" }, { ...LONG_BRIEF, primary: undefined }));
+    expect([...$("[data-testid=feed-actions]")!.children].map((child) => child.querySelector("button")?.textContent ?? child.textContent)).toEqual(["OK", "More"]);
+    expect($("[data-testid=feed-action-read]")).toBeNull();
+    const more = [...$("[data-testid=feed-more]")!.parentElement!.querySelectorAll("[data-testid=menu] > button")].map((button) => button.textContent);
+    expect(more).toEqual(["Save as pageP", "Won't doW"]);
+    expect($("[data-testid=feed-more-snooze]")).not.toBeNull();
+    click($("[data-testid=feed-primary]"));
+    expect(acted(onAct)).toEqual(["read", {}, null]);
+  });
+
+  const barOf = () => [...$("[data-testid=feed-actions]")!.children].map((child) => child.querySelector("button")?.textContent ?? child.textContent);
+
+  it("keeps a publisher's own primary with OK and the rest beside it", () => {
+    card(withActions("text", { actions: [{ id: "approve", label: "Approve", outcome: "approved" }, "read"] }));
+    expect(barOf()).toEqual(["Approve", "OK", "Snooze", "Won't do"]);
+  });
+
+  it("keeps a task's Complete with Snooze and Won't do beside it", () => {
+    card(withActions("task"));
+    expect(barOf()).toEqual(["Complete", "Snooze", "Won't do"]);
+  });
+
   it("Forward asks for recipients from the publisher's suggestions, then confirms naming them", () => {
     const { onAct } = card(withActions("email", { payload: { ...EXAMPLES.email.payload, forwardTo: [{ name: "Theo Lind", address: "theo@example.com" }] } }));
     click($("[data-testid=feed-action-forward]"));
@@ -1017,7 +1040,7 @@ describe("brief card", () => {
     expect(onOpen).toHaveBeenLastCalledWith("https://example.com/northwind/weights", "Weights");
     click($("[data-testid=feed-brief-item] p a"));
     expect(onOpen).toHaveBeenLastCalledWith("https://example.com/northwind/report", "https://example.com/northwind/report");
-    expect($("[data-testid=feed-primary]")?.textContent).toBe("Save as page");
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("OK");
   });
 
   it("shows the title and N items across M sections on Home's row, never the Markdown", () => {
