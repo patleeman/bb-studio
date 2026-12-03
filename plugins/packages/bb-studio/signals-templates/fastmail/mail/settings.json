@@ -4,6 +4,7 @@
   "mailCards": false,
   "mailFilter": "none",
   "mailFilters": [],
+  "primaryRanking": "history+jev",
   "credentialsFile": "~/.config/staff/fastmail-api.env",
   "tokenKey": "FASTMAIL_API_TOKEN",
   "sessionUrl": "https://api.fastmail.com/jmap/session",

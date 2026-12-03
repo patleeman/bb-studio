@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { SourceConfig } from "./config";
 import { jevView, type SignalEvent } from "./events";
+import { RANK_MODES, rankCard, type RankMode } from "./rank";
 import type { Priority } from "./store";
 
 export const RULES_TIMEOUT_MS = 10_000;
@@ -85,6 +86,11 @@ const resultSchema = z.object({
   updates: z.array(updateSchema).max(20).optional(),
   /** With a card: wake an owner about the event as well (the source's owner when none is named). Ignored on other results. */
   wake: z.object({ owner: ownerId.optional(), note: z.string().max(200).optional() }).optional(),
+  /**
+   * With an email card: how Signals picks its primary (rank.ts): from how the user closed this
+   * sender's cards ("history"), then asking Jev ("history+jev"); "off" or omitted, as published.
+   */
+  rank: z.enum(RANK_MODES).optional(),
 });
 type RawResult = z.infer<typeof resultSchema>;
 
@@ -102,6 +108,8 @@ export interface Ruling {
   updates: CardUpdate[];
   /** A card result that also wakes an owner (the card shows either way): batched and held for quiet hours like any wake. */
   wake: { owner: string; note: string | null } | null;
+  /** An email card's primary ranking (rank.ts); "off" when it is published as it is. */
+  rank: RankMode;
 }
 
 export interface RulesDeps {
@@ -109,22 +117,25 @@ export interface RulesDeps {
   runRules(input: string): Promise<{ ok: true; stdout: string } | { ok: false; reason: string } | null>;
   /** Studio Decisions' Jev: one choice question. */
   ask?(input: { caller: string; state: unknown; questions: Record<string, { type: "choice"; instructions: string; criteria: Record<string, string> }> }, signal: AbortSignal): Promise<{ ok: true; answers: Record<string, unknown> } | { ok: false; error: string }>;
+  /** How the user closed this source's bot's email cards from a sender or domain: their outcomes, newest first (rank.ts). */
+  senderOutcomes?(key: { address: string } | { domain: string }): string[];
   log(text: string): void;
   askTimeoutMs?: number;
+  rankTimeoutMs?: number;
 }
 
 /** No rule decided: wake the default owner at normal priority; with no owner, the digest. */
 export function defaultRuling(config: SourceConfig, note: string | null = null): Ruling {
   return config.owner
-    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [], updates: [], wake: null }
-    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [], updates: [], wake: null };
+    ? { result: "wake", priority: "normal", owner: config.owner, text: null, card: null, note, resolves: [], updates: [], wake: null, rank: "off" }
+    : { result: "digest", priority: "normal", owner: null, text: null, card: null, note, resolves: [], updates: [], wake: null, rank: "off" };
 }
 
 /**
  * A settled result: low priority turns a wake or card into the digest; a wake needs an owner. A
  * card's `wake` stays only while the result is a card and there is an owner to wake.
  */
-function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[]; updates?: CardUpdate[]; wake?: { owner?: string; note?: string } }, config: SourceConfig): Ruling {
+function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: string; text?: string; card?: CardTemplate; note?: string; resolves?: string[]; updates?: CardUpdate[]; wake?: { owner?: string; note?: string }; rank?: RankMode }, config: SourceConfig): Ruling {
   const priority = raw.priority ?? "normal";
   let result = raw.result;
   let note = raw.note ?? null;
@@ -134,7 +145,8 @@ function settle(raw: { result: Ruling["result"]; priority?: Priority; owner?: st
   if (result === "card" && !raw.card) { result = "digest"; note = note ?? "Card result without a card"; }
   const wakeOwner = result === "card" && raw.wake ? raw.wake.owner ?? config.owner ?? null : null;
   const wake = wakeOwner ? { owner: wakeOwner, note: raw.wake?.note ?? null } : null;
-  return { result, priority, owner, text: raw.text ?? null, card: result === "card" ? raw.card ?? null : null, note, resolves: raw.resolves ?? [], updates: raw.updates ?? [], wake };
+  const card = result === "card" ? raw.card ?? null : null;
+  return { result, priority, owner, text: raw.text ?? null, card, note, resolves: raw.resolves ?? [], updates: raw.updates ?? [], wake, rank: card?.kind === "email" && card.actions ? raw.rank ?? "off" : "off" };
 }
 
 export async function rule(source: string, config: SourceConfig, events: SignalEvent[], deps: RulesDeps, now: number): Promise<Map<string, Ruling>> {
@@ -168,11 +180,21 @@ export async function rule(source: string, config: SourceConfig, events: SignalE
     if (raw.result === "ask") { asks.push({ event, raw }); continue; }
     rulings.set(event.id, settle({ ...raw, result: raw.result }, config));
   }
-  // At most ASK_CONCURRENCY questions to Jev at a time.
-  let next = 0;
-  const worker = async () => { while (next < asks.length) { const { event, raw } = asks[next++]!; rulings.set(event.id, await askJev(source, config, event, raw, deps)); } };
-  await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, asks.length) }, worker));
+  // At most ASK_CONCURRENCY questions to Jev at a time: the routing ones, then the ranking ones.
+  await pool(asks, async ({ event, raw }) => { rulings.set(event.id, await askJev(source, config, event, raw, deps)); });
+  const ranks = events.flatMap((event) => { const ruling = rulings.get(event.id)!; return ruling.card && ruling.rank !== "off" ? [{ event, ruling }] : []; });
+  await pool(ranks, async ({ event, ruling }) => {
+    const ranked = await rankCard(source, event, ruling.card!, ruling.rank as Exclude<RankMode, "off">, deps);
+    rulings.set(event.id, { ...ruling, card: ranked.card, note: [ruling.note, ranked.note].filter(Boolean).join("; ").slice(0, 200) });
+  });
   return rulings;
+}
+
+/** Runs `work` over `items`, at most ASK_CONCURRENCY at a time. */
+async function pool<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => { while (next < items.length) await work(items[next++]!); };
+  await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, items.length) }, worker));
 }
 
 /** One `ask`: Jev chooses among the options, seeing only the event's summary fields. */

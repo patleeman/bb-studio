@@ -5,7 +5,7 @@ import { loadSettings, lower, readStdinJson, stateFile } from "./util.mjs";
 
 export async function runRules() {
   const input = await readStdinJson();
-  const settings = loadSettings({ userName: "", commsOwner: "", homeOwner: "", invites: "card", soonCards: true, meetingCards: true, meetingWindowDays: 2, skipCalendars: [], timezone: "UTC", calendarLink: "https://app.fastmail.com/calendar/", soonMinutes: 10, mailCards: false, mailFilter: "", mailFilters: [], knownDomains: [], dropSenders: [] });
+  const settings = loadSettings({ userName: "", commsOwner: "", homeOwner: "", invites: "card", soonCards: true, meetingCards: true, meetingWindowDays: 2, skipCalendars: [], timezone: "UTC", calendarLink: "https://app.fastmail.com/calendar/", soonMinutes: 10, mailCards: false, mailFilter: "", mailFilters: [], primaryRanking: "history+jev", knownDomains: [], dropSenders: [] });
   const cache = stateFile("correspondents.json").read({});
   const known = new Set([...(cache.addresses ?? []), ...(settings.knownAddresses ?? [])].map(lower));
   process.stdout.write(JSON.stringify(decide(input, { settings, known, recent: cache.recent ?? [] })));

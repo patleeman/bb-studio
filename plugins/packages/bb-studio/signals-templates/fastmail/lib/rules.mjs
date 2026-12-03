@@ -92,10 +92,11 @@ export function replyTarget(event) {
 }
 
 /**
- * The email card for a mail.new event: the message; Send reply, Archive, Forward and Mark read
- * through actions/mail (with no draft yet, the feed shows Send reply as Draft reply, which wakes
- * Comms through Signals to write one); Snooze and Won't reply from the feed; Open in Fastmail from
- * payload.mail.url. `contacts`: Forward's suggestions.
+ * The email card for a mail.new event: the message; Archive (the primary), Send reply, Forward and
+ * Mark read through actions/mail (with no draft yet, the feed shows Send reply as Draft reply,
+ * which wakes Comms through Signals to write one); Snooze and Won't reply from the feed; Open in
+ * Fastmail from payload.mail.url. `contacts`: Forward's suggestions. Signals may move another of
+ * these to the front (rank, settings.primaryRanking: docs/signals.md, "Ranking an email's primary").
  */
 export function emailCard(event, contacts = []) {
   const d = event.data ?? {};
@@ -120,7 +121,7 @@ export function emailCard(event, contacts = []) {
       ...(target.to.length ? { replyTo: target.to.slice(0, 50).map((address) => ({ name: address, address })) } : {}),
       ...(contacts.length ? { forwardTo: contacts } : {}),
     },
-    actions: [send, mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
+    actions: [mailScript("archive"), send, mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
     finish: "archive",
     // What the source needs to find the message again (cards.json): ids and the subject, no body or addresses.
     ref: { emailId: d.emailId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(d.mailboxIds?.length ? { mailboxIds: d.mailboxIds.slice(0, 20) } : {}), subject: clip(subject, 300) },
@@ -439,12 +440,21 @@ export function decideCalendar(event, { settings, now }) {
 }
 
 /** All results for a rules batch. `known` and `recent` come from the correspondents cache. */
+/** How Signals picks an email card's primary (settings.primaryRanking): "off", "history" or "history+jev" (the default). */
+export const PRIMARY_RANKINGS = ["off", "history", "history+jev"];
+export const primaryRankingOf = (settings) => (PRIMARY_RANKINGS.includes(settings.primaryRanking) ? settings.primaryRanking : "history+jev");
+
+/** An email card result (or an ask that may become one) with settings.primaryRanking for Signals. */
+function withRank(result, settings) {
+  return result.card?.kind === "email" ? { ...result, rank: primaryRankingOf(settings) } : result;
+}
+
 export function decide(input, { settings, known = new Set(), recent = [] }) {
   const now = input.now ?? Date.now();
   const results = [];
   for (const event of input.events ?? []) {
     try {
-      if (event.kind === "mail.new") results.push(decideMail(event, { settings, known, recent }));
+      if (event.kind === "mail.new") results.push(withRank(decideMail(event, { settings, known, recent }), settings));
       else if (event.kind === "mail.sync") results.push(decideMailSync(event, { now }));
       else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now, settings }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));

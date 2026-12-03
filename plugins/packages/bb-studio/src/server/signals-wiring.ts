@@ -76,6 +76,10 @@ export function setupSignals(deps: {
       filters: (parts) => deps.feed.filtersFromStudio(SIGNALS_PLUGIN_ID, parts),
       item: (key, botId) => { const owner = botId ?? deps.defaultBot(); return owner ? deps.feed.store.byKey(owner, { type: "plugin", id: SIGNALS_PLUGIN_ID }, key) : null; },
       resolve: (key, ok, note, botId, keepOpen, outcome) => { deps.feed.resolveFromPlugin(SIGNALS_PLUGIN_ID, key, ok, note, botId ?? undefined, keepOpen ?? false, outcome); },
+      senderOutcomes: (botId, kind, key, since, limit) => {
+        const owner = botId ?? deps.defaultBot();
+        return owner ? deps.feed.store.senderOutcomes(owner, { type: "plugin", id: SIGNALS_PLUGIN_ID }, kind, key, since, limit) : [];
+      },
       openItems: (prefix, botId, limit) => {
         const owner = botId ?? deps.defaultBot();
         return deps.feed.store.openOf({ type: "plugin", id: SIGNALS_PLUGIN_ID }).filter((item) => item.botId === owner && item.key.startsWith(prefix)).slice(0, limit);

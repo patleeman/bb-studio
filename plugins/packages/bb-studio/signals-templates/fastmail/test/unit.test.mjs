@@ -230,7 +230,21 @@ test("mailFilter \"none\": every email is a card, automated or not; only your ow
   assert.deepEqual(decideMail(cardMail({ isFromMe: true }), { settings: cardSettings, known }), { id: "mail:M1", result: "drop", note: "sent by you" });
   // The card is the same one the rules make, with its normal actions.
   const card = decideMail(cardMail(), { settings: cardSettings, known }).card;
-  assert.deepEqual(card.actions.map((a) => a.id ?? a), ["send", "archive", "forward", "snooze", "read", "wont_do"]);
+  assert.deepEqual(card.actions.map((a) => a.id ?? a), ["archive", "send", "forward", "snooze", "read", "wont_do"]);
+});
+
+test("primaryRanking: each email card result asks Signals to rank its primary (history+jev by default); off, as published", () => {
+  const known = new Set();
+  const run = (settings, data = {}) => decide({ now: NOW, events: [cardMail(data)] }, { settings: { ...cardSettings, ...settings }, known }).results[0];
+  assert.equal(run({}).rank, "history+jev");
+  assert.equal(run({ primaryRanking: "history" }).rank, "history");
+  assert.equal(run({ primaryRanking: "off" }).rank, "off");
+  assert.equal(run({ primaryRanking: "nonsense" }).rank, "history+jev");
+  // An ask with a card (the "jev" filter) carries it too; a drop doesn't.
+  const asked = run({ mailFilters: ["jev"] });
+  assert.equal(asked.result, "ask");
+  assert.equal(asked.rank, "history+jev");
+  assert.equal(run({}, { isFromMe: true }).rank, undefined);
 });
 
 test("mailFilter \"none\": Comms is woken as well where the rules would wake it", () => {
@@ -472,18 +486,18 @@ test("email card: Reply-To elsewhere is said on the card and Send asks first", a
   for (const replyTo of [[], ["sam@example.test"], undefined]) {
     const card = emailCard(event(replyTo));
     assert.equal(card.reason, undefined);
-    assert.deepEqual(card.actions[0], { id: "send", type: "script", script: "mail" });
+    assert.deepEqual(card.actions[1], { id: "send", type: "script", script: "mail" });
     assert.equal(card.payload.replyTo.length, 1);
   }
   assert.deepEqual(replyTarget(event([])), { to: ["Sam@Example.test"], elsewhere: false });
   const card = emailCard(event(["list@example.test", "sam@example.test"]));
   assert.deepEqual(card.payload.replyTo, [{ name: "list@example.test", address: "list@example.test" }, { name: "sam@example.test", address: "sam@example.test" }]);
   assert.equal(card.reason, "Reply goes to list@example.test, sam@example.test, not the sender");
-  assert.deepEqual(card.actions[0], { id: "send", type: "script", script: "mail", confirm: "Send your reply to list@example.test, sam@example.test? That's the message's Reply-To, not the sender (Sam@Example.test)." });
+  assert.deepEqual(card.actions[1], { id: "send", type: "script", script: "mail", confirm: "Send your reply to list@example.test, sam@example.test? That's the message's Reply-To, not the sender (Sam@Example.test)." });
   // Many addresses stay within the feed's limits (reason 300, confirm 300, one line).
   const many = emailCard(event(Array.from({ length: 20 }, (_, i) => `person${i}@lists.example.test`)));
-  assert.ok(many.reason.length <= 300 && many.actions[0].confirm.length <= 300);
-  assert.ok(!/[\r\n]/.test(many.actions[0].confirm));
+  assert.ok(many.reason.length <= 300 && many.actions[1].confirm.length <= 300);
+  assert.ok(!/[\r\n]/.test(many.actions[1].confirm));
 });
 
 test("mail event: Reply-To addresses go in data.replyTo", () => {

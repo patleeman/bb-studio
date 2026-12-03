@@ -55,7 +55,7 @@ The Signals data folder is `<Studio data dir>/signals`. On BB Studio that is
    - `userName`: used in Jev's question ("Does this need <name>?").
    - `commsOwner`, `homeOwner`: the wake targets. The installer sets them.
    - `myAddresses`: extra addresses of yours (aliases), lowercase. The CalDAV username always counts. The mail source also learns your From addresses from Sent.
-   - Mail: `knownAddresses`, `knownDomains` (always wake Comms), `dropSenders` (regexes for senders to drop), `mailLink` (the web link template), `mailCards`, `mailFilter` and `mailFilters` (below).
+   - Mail: `knownAddresses`, `knownDomains` (always wake Comms), `dropSenders` (regexes for senders to drop), `mailLink` (the web link template), `mailCards`, `mailFilter` and `mailFilters` (below), `primaryRanking` (`"history+jev"`, the default when it is missing: Signals picks each email card's primary from how you closed that sender's cards, else asks Jev, else Archive; `"history"` without Jev; `"off"` keeps Archive first; docs/signals.md, "Ranking an email's primary"). The rules read it on the next event; no restart.
    - Calendar: `timezone` (the user's clock: the meeting window's days, all-day and floating times, the summaries), `calendars` (names or hrefs to watch; empty means all event calendars), `soonMinutes` (10), `soonCards` (true), `invites` (`"card"`, the default, publishes an invite card with Accept, Maybe and Decline; `"wake"` wakes Comms instead), `meetingCards` (true: every meeting in the window is a card; below), `meetingWindowDays` (2: today and tomorrow; 1 to 14) and `skipCalendars` (names, case aside, or hrefs of watched calendars whose meetings get no meeting cards, such as a shared family calendar).
    - The quiet hours, `cardCap` and `maxEventsPerMinute` are in `source.json`. The mail source's `cardCap` is 500 (every email a card). The calendar source's is 200 and its `maxEventsPerMinute` 120: two days of meetings (recurring ones count once per instance), open invite cards, and a run that publishes the window at once all fit, with room to spare; the source itself prints at most 25 new meeting cards and 25 card changes a run, so it stays under the rate limit, and the rest come a minute later. An upgrade keeps an installed `source.json`: add these to it by hand.
 4. **Turn them on** from the Signals page.
@@ -141,11 +141,12 @@ The card:
   the people you wrote to most recently (`state/correspondents.json`'s `recent`, from Sent), never
   the sender or you. As you type a name or address (two letters or more), Forward also lists your
   Fastmail contacts after these (the `lookup` below, through `feed.recipients.search`).
-- actions: **Send reply**, **Archive**, **Forward** and **Mark read** (script actions:
+- actions: **Archive** (the primary), **Send reply**, **Forward** and **Mark read** (script actions:
   `actions/mail`, below), **Snooze** and **Won't reply** (the feed's own). Archive is the finish
-  (E, the phone's swipe). With no draft yet, Send reply shows as **Draft reply**: Signals wakes
-  Comms (the source's owner) to write one, and Comms hands it back with `signals_card_draft`; the
-  card then shows the draft and Send reply.
+  (E, the phone's swipe). Signals may move Send reply, Forward or Mark read to the front for a
+  sender you usually answer that way, or one Jev picks (`primaryRanking`, above). With no draft
+  yet, Send reply shows as **Draft reply**: Signals wakes Comms (the source's owner) to write one,
+  and Comms hands it back with `signals_card_draft`; the card then shows the draft and Send reply.
 
 Without `mailCards` (the default), mail that needs you wakes Comms, as before, whatever
 `mailFilter` says.

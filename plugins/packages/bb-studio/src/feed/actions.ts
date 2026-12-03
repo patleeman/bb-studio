@@ -69,7 +69,7 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
         wontDo("Won't reply"),
         ...(url ? [link("open", "Open in mail", url, { key: "o" })] : []),
       ];
-      return { known, list: [draftBody(payload) ? "send" : "draft", "archive", "forward", SNOOZE_ID, "read", WONT_DO_ID, ...(url ? ["open"] : [])], finish: "archive" };
+      return { known, list: ["archive", draftBody(payload) ? "send" : "draft", "forward", SNOOZE_ID, "read", WONT_DO_ID, ...(url ? ["open"] : [])], finish: "archive" };
     }
     case "event":
       return { known: [wontDo("Won't go")], list: [SNOOZE_ID, WONT_DO_ID], finish: null };

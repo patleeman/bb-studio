@@ -64,11 +64,15 @@ async function wire(root: string) {
       resolve: (key, ok, note, botId, keepOpen, outcome) => { feed.resolveFromPlugin(PLUGIN, key, ok, note, botId ?? undefined, keepOpen ?? false, outcome); },
       read: (key, botId) => { const item = feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key); if (item) feed.read(item.id, false); },
       snooze: (key, botId, until) => { const item = feedStore.byKey(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, key); if (item) feed.snooze(item.id, until); },
+      senderOutcomes: (botId, kind, key, since, limit) => feedStore.senderOutcomes(botId ?? "bot_main", { type: "plugin", id: PLUGIN }, kind, key, since, limit),
       openItems: (prefix, botId, limit) => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.botId === (botId ?? "bot_main") && i.key.startsWith(prefix)).slice(0, limit),
     },
     wake: ownerWaker({ runners, threadGone: async () => false, send: async (threadId, text) => { sent.push({ threadId, text }); } }),
-    // Jev, staged: a confident "FYI only".
-    ask: async (input) => { asked.push(input); return { ok: true, answers: { route: { type: "choice", choice: "digest", confidence: 0.9 } } }; },
+    // Jev, staged: a confident "FYI only"; for an email card's primary, an unsure Reply.
+    ask: async (input) => {
+      asked.push(input);
+      return { ok: true, answers: input.questions.primary ? { primary: { type: "choice", choice: "send", confidence: 0.3 } } : { route: { type: "choice", choice: "digest", confidence: 0.9 } } };
+    },
     defaultBot: () => "bot_main", changed: () => {}, warn: () => {},
     timing: { batchMs: 30, wakeBatchMs: 300, healthMs: 3_600_000, backoffBaseMs: 50, backoffMaxMs: 200, pollMs: 300 },
   });
@@ -175,10 +179,10 @@ describe("Fastmail templates through Signals", () => {
       return open().find((i) => (i.payload as { mail?: { emailId?: string } }).mail?.emailId === emailId)!;
     };
 
-    // A friend's mail is a card, not a wake: Draft reply first (no draft yet), Archive is the finish.
+    // A friend's mail is a card, not a wake: Archive first and the finish (Jev unsure, no history), then Draft reply (no draft yet).
     fake.addEmail({ id: "E1", from: [{ name: "Friend", email: "friend@example.test" }], subject: "Dinner?", preview: "Are you free Friday", body: "Are you free Friday?" });
     const card = await cardFor("E1");
-    expect(card.actions.map((a) => [a.id, a.type])).toEqual([["draft", "agent"], ["archive", "script"], ["forward", "script"], ["snooze", "snooze"], ["read", "script"], ["wont_do", "close"]]);
+    expect(card.actions.map((a) => [a.id, a.type])).toEqual([["archive", "script"], ["draft", "agent"], ["forward", "script"], ["snooze", "snooze"], ["read", "script"], ["wont_do", "close"]]);
     expect(card.finish).toBe("archive");
     expect(sent.filter((m) => m.threadId === "thr_run_comms")).toEqual([]);
 
@@ -189,7 +193,9 @@ describe("Fastmail templates through Signals", () => {
     expect(await signals.attachDraft(card.key, { body: "Friday works." }, async (owner) => owner === "run_comms")).toMatchObject({ ok: true });
     const drafted = feedStore.get(card.id)!;
     expect(drafted).toMatchObject({ closedAs: null, working: null, payload: { draft: { body: "Friday works." } } });
+    // The user asked for the reply: Send reply leads now.
     expect(drafted.actions[0]).toMatchObject({ id: "send", type: "script", script: "mail" });
+    expect(drafted.actions[1]).toMatchObject({ id: "archive" });
 
     // Send reply runs actions/mail with the user's edit: one reply goes out and the card closes as sent.
     await feed.act(card.id, "send", { "draft.body": "Friday works, 7pm?" });
@@ -216,6 +222,8 @@ describe("Fastmail templates through Signals", () => {
     await until(() => feedStore.get(old.id)?.closedAs != null, 15_000, "archived");
     expect(feedStore.get(old.id)).toMatchObject({ closedAs: "archived" });
     expect(fake.email("E3")).toMatchObject({ mailboxIds: { "mb-archive": true } });
+    // How the user closed the friend's cards is the sender's history for ranking (no winner yet: one each).
+    expect(feedStore.senderOutcomes("bot_main", { type: "plugin", id: PLUGIN }, "email", { address: "friend@example.test" }, 0, 20)).toEqual(["archived", "forwarded", "sent"]);
   }, 60_000);
 
   it("mailFilter \"none\": every email is a card at once, and mail from a known correspondent also wakes Comms, who puts a draft on its card", async () => {
@@ -243,8 +251,9 @@ describe("Fastmail templates through Signals", () => {
     fake.addEmail({ id: "E2", from: [{ name: "Shop", email: "news@shop.example.test" }], subject: "Sale", "header:List-Unsubscribe": " <mailto:u@shop>" });
     await until(() => open().length === 2, 10_000, "two email cards");
     expect(open().map((i) => (i.payload as { subject: string }).subject).sort()).toEqual(["Dinner?", "Sale"]);
-    expect(signals.store.get("fastmail-mail", "mail:E2")).toMatchObject({ result: "card", status: "done", note: "no filter" });
-    expect(asked).toEqual([]);
+    expect(signals.store.get("fastmail-mail", "mail:E2")).toMatchObject({ result: "card", status: "done", note: "no filter; primary: archive (Jev unsure)" });
+    // Jev routes nothing; it is asked only for each card's primary.
+    expect(asked.map((input) => Object.keys((input as { questions: object }).questions))).toEqual([["primary"], ["primary"]]);
     expect(feedStore.handledSince("bot_main", 0)).toEqual([]);
     // E1's wake for Comms waits for the end of quiet hours; E2 wakes no one.
     expect(signals.store.get("fastmail-mail", "signals-wake:mail:E1")).toMatchObject({ result: "wake", status: "held", owner: "run_comms", note: "known correspondent" });
@@ -263,10 +272,10 @@ describe("Fastmail templates through Signals", () => {
     expect(batchOf(wake[0]!.text)).toEqual([expect.objectContaining({ id: "mail:E1", kind: "mail.new", note: "known correspondent", card: card.key })]);
     expect(wake[0]!.text).toMatch(/signals_card_draft/);
 
-    // Comms puts its draft on the card unasked, once; the card shows Send reply.
+    // Comms puts its draft on the card unasked, once; the card shows Send reply where Draft reply was (the ranked order stays).
     expect(await signals.attachDraft(card.key, { body: "Friday works." }, async (owner) => owner === "run_comms")).toMatchObject({ ok: true });
     expect(feedStore.get(card.id)).toMatchObject({ closedAs: null, working: null, payload: { draft: { body: "Friday works." } } });
-    expect(feedStore.get(card.id)!.actions[0]).toMatchObject({ id: "send", type: "script", script: "mail" });
+    expect(feedStore.get(card.id)!.actions.slice(0, 2)).toMatchObject([{ id: "archive" }, { id: "send", type: "script", script: "mail" }]);
     expect(await signals.attachDraft(card.key, { body: "Again" }, async () => true)).toMatchObject({ ok: false });
     // No wake, no unasked draft: the newsletter's card takes one only through Draft reply.
     const sale = open().find((i) => (i.payload as { subject: string }).subject === "Sale")!;

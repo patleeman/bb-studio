@@ -502,6 +502,20 @@ export class FeedStore {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND state = 'done' AND closed_at >= ?").get(botId, since) as { n: number }).n;
   }
 
+  /**
+   * How a publisher's items of `kind` from one sender (payload.from.address, any case) or one domain
+   * were done: their outcomes (closed_as), newest first, closed since `since`, at most `limit`. Reads
+   * the sender and the outcome only (Signals ranks an email card's primary with it).
+   */
+  senderOutcomes(botId: string, publisher: Omit<PublisherRef, "title">, kind: string, key: { address: string } | { domain: string }, since: number, limit: number): string[] {
+    const from = "lower(json_extract(payload, '$.from.address'))";
+    const match = "address" in key ? `${from} = ?` : `substr(${from}, instr(${from}, '@') + 1) = ?`;
+    const value = ("address" in key ? key.address : key.domain).toLowerCase();
+    return (this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome FROM feed_items
+      WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND kind = ? AND state = 'done' AND closed_at >= ? AND ${match}
+      ORDER BY closed_at DESC LIMIT ?`).all(botId, publisher.type, publisher.id, kind, since, value, limit) as { outcome: string }[]).map((row) => row.outcome);
+  }
+
   /** Items closed since `since`, counted by how they ended (archived, sent, wont_do, dismissed…). */
   outcomesSince(botId: string, since: number): Record<string, number> {
     const rows = this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
