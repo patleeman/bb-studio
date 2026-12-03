@@ -1,6 +1,6 @@
 import type { PluginProviderOptionsContext } from "@get-bb/plugin-sdk";
 import type { JsonValue } from "./generated/codex-app-server/schema/serde_json/JsonValue.js";
-import { CODEX_COMPUTER_USE_SERVER_NAME } from "./mcp-elicitation.js";
+import { CODEX_COMPUTER_USE_SERVER_NAME } from "./mcp-elicitation-permission.js";
 
 export const COMPUTER_USE_METADATA_KEY = "experimental_computerUse";
 

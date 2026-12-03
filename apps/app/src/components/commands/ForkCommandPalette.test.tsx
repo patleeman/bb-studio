@@ -66,6 +66,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
       keybindingOverrides: [],
       keybindings: BINDINGS,
       defaultKeybindings: BINDINGS,
+      experiments: { serverRoutes: false },
     },
   }),
 }));

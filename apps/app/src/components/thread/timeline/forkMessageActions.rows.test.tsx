@@ -199,7 +199,10 @@ describe("plugin items in the message ··· menu of the thread view", () => {
       screen.getByRole("menuitem", { name: "Fork conversation from here" }),
     );
     await waitFor(() => expect(ran).toHaveLength(1));
-    expect(message).toHaveBeenCalledWith({ threadId: THREAD_ID, seq: 8 });
+    expect(message).toHaveBeenCalledWith({
+      threadId: THREAD_ID,
+      seq: ASSISTANT_ROW.messageSeq,
+    });
     expect(ran[0]).toEqual({
       threadId: THREAD_ID,
       messageId: "assistant_row",
