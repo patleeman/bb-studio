@@ -31,8 +31,8 @@ const edits = [
     "packages/config/src/env-vars.ts",
     [
       [
-        /export const DEFAULT_BB_POSTHOG_API_KEY =\s*"phc_[A-Za-z0-9]+";/,
-        'export const DEFAULT_BB_POSTHOG_API_KEY = "";',
+        'export const DEFAULT_BB_TELEMETRY_URL =\n  "https://getbb.app/api/telemetry/v1/batch";',
+        'export const DEFAULT_BB_TELEMETRY_URL = "";',
       ],
       [
         "export const DEFAULT_BB_TELEMETRY = true;",
