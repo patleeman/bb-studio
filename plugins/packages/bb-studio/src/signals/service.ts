@@ -14,7 +14,7 @@ import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, sil
 import { RESERVED_ID_PREFIX, type SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
 import { quietUntil } from "./quiet";
-import { RANK_HISTORY_LIMIT, RANK_HISTORY_MS, withPrimary } from "./rank";
+import { COUNTED_OUTCOMES, RANK_HISTORY_LIMIT, RANK_HISTORY_MS, SEND_ID, withPrimary } from "./rank";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type CardUpdate, type RulesDeps, type Ruling } from "./rules";
 import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type Timing } from "./supervisor";
 import { idempotencyKey, LOOKUP_TIMEOUT_MS, LOOKUPS_PER_CARD, readAnswer, readLookup, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
@@ -67,10 +67,13 @@ export interface SignalsFeed {
   /** Signals' item with this key in the feed, as it is now (its working action, the user's edits); null when there is none. */
   item(key: string, botId: string | null): FeedItem | null;
   /**
-   * How the user closed Signals' cards of `kind` from a sender (payload.from.address) or a domain:
-   * the outcomes (closedAs), newest first, closed since `since`, at most `limit`. Ranking an email's primary.
+   * How the user closed Signals' email cards (FeedStore.emailSenderHistory): the `outcomes` that count,
+   * from the sender and from the rest of its domain (none with a null domain), each newest first,
+   * closed since `since`, at most `limit` each. Ranking an email's primary.
    */
-  senderOutcomes?(botId: string | null, kind: string, key: { address: string } | { domain: string }, since: number, limit: number): string[];
+  senderHistory?(botId: string | null, key: { address: string; domain: string | null }, outcomes: readonly string[], since: number, limit: number): { address: string[]; domain: string[] };
+  /** How many of Signals' items with keys starting with `prefix` are open (the feed's cap counts these). */
+  openCount?(prefix: string, botId: string | null): number;
 }
 
 export interface SignalsDeps {
@@ -86,7 +89,7 @@ export interface SignalsDeps {
   changed(): void;
   warn(message: string): void;
   now?: () => number;
-  timing?: Partial<Timing> & { wakeBatchMs?: number; healthMs?: number; actionMs?: number; rankMs?: number };
+  timing?: Partial<Timing> & { wakeBatchMs?: number; healthMs?: number; actionMs?: number; rankMs?: number; rankBudgetMs?: number };
   /** The environment scripts take PATH, HOME and the rest from. */
   env?: NodeJS.ProcessEnv;
 }
@@ -369,13 +372,17 @@ export class SignalsService {
   private async ruleAndApply(entry: SourceEntry, events: SignalEvent[]): Promise<void> {
     const config = entry.config!;
     const log = this.supervisors.get(entry.id)?.log;
-    const { senderOutcomes } = this.deps.feed;
+    const { senderHistory, openCount } = this.deps.feed;
     const botId = this.botFor(entry);
+    // The new cards the source's cap still takes: ranking the rest would be wasted (publishCard refuses them).
+    const room = openCount ? Math.max(0, sourceCardCap(entry) - openCount(cardGroup(entry.id), botId)) : undefined;
     const rulings = await rule(entry.id, config, events, {
       runRules: (input) => this.runRules(entry, input),
       ...(this.deps.ask ? { ask: this.deps.ask } : {}),
-      ...(senderOutcomes ? { senderOutcomes: (key) => senderOutcomes(botId, "email", key, this.now() - RANK_HISTORY_MS, RANK_HISTORY_LIMIT) } : {}),
+      ...(senderHistory ? { senderHistory: (key) => senderHistory(botId, key, COUNTED_OUTCOMES, this.now() - RANK_HISTORY_MS, RANK_HISTORY_LIMIT) } : {}),
+      ...(room !== undefined ? { rankRoom: room } : {}),
       ...(this.deps.timing?.rankMs ? { rankTimeoutMs: this.deps.timing.rankMs } : {}),
+      ...(this.deps.timing?.rankBudgetMs ? { rankBudgetMs: this.deps.timing.rankBudgetMs } : {}),
       log: (text) => log?.note(text, this.now()),
     }, this.now());
     for (const event of events) await this.apply(entry, event, rulings.get(event.id)!);
@@ -808,7 +815,7 @@ export class SignalsService {
    * delivered naming this card (not while it waits, nor when it was cleared
    * or sent without the card), while the card is open, no action runs and it
    * has no draft yet. The user's own text wins: with edits of the reply, the
-   * draft isn't put in. A draft the user asked for puts Send reply first.
+   * draft isn't put in. With the draft, Send reply leads.
    * Answers what happened, for the tool.
    */
   async attachDraft(key: string, draft: { body: string; subject?: string }, isOwner: (owner: string) => Promise<boolean>): Promise<{ ok: boolean; message: string }> {
@@ -837,8 +844,8 @@ export class SignalsService {
     }
     const before = (card.payload.draft ?? {}) as Record<string, unknown>;
     const drafted: CardTemplate = { ...card, payload: { ...card.payload, draft: { ...before, body: draft.body, ...(draft.subject ? { subject: draft.subject } : {}) } } };
-    // The user asked for this reply: Send reply leads now. An unasked draft keeps the card's order (rank.ts).
-    const next = asked ? withPrimary(drafted, "send") : drafted;
+    // A card that shows a draft leads with Send reply: the editing bar's ⌘↵ and the phone's "goes out with" run the first action.
+    const next = withPrimary(drafted, SEND_ID);
     const result = await this.deps.feed.publish(this.cardSpec(entry, key, next, row.priority), row.bot_id, cardGroup(entry.id), undefined, sourceCardCap(entry));
     if (result.status === "closed") return { ok: false, message: "The user already closed this card; the draft wasn't added." };
     if (result.status === "capped") return { ok: false, message: "The feed refused the card (too many open cards from this source)." };

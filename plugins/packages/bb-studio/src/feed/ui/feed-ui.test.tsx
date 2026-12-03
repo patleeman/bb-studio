@@ -206,7 +206,7 @@ describe("renderers", () => {
   it("shows the first 4 actions, the rest in More with Studio's own last", () => {
     card(withActions("email"));
     const bar = [...$("[data-testid=feed-actions]")!.children].map((child) => child.querySelector("button")?.textContent ?? child.textContent);
-    expect(bar.slice(0, 4)).toEqual(["Archive", "Send reply", "Forward", "Snooze"]);
+    expect(bar.slice(0, 4)).toEqual(["Send reply", "Archive", "Forward", "Snooze"]);
     const more = [...$("[data-testid=feed-more]")!.parentElement!.querySelectorAll("[data-testid=menu] > button")].map((button) => button.textContent);
     expect(more).toEqual(["Mark readM", "Won't replyW"]);
   });
@@ -595,8 +595,7 @@ describe("FeedPage (Home)", () => {
   });
 
   it("⌘↵ sends the primary action with the edits; E runs the finish; the buttons show their keys", () => {
-    // Send reply first, as Signals ranks it for a sender the user answers.
-    state.overview = home([withActions("email", { actions: ["send", "archive", "forward", "snooze", "read", "wont_do"] }, { id: "fd_email" }), feedItem("task")]);
+    state.overview = home([withActions("email", {}, { id: "fd_email" }), feedItem("task")]);
     render(<FeedPage />);
     expect($("[data-testid=feed-primary]")?.textContent).toContain("⌘↵");
     key({ key: "Enter", metaKey: true });

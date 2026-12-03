@@ -245,6 +245,19 @@ test("primaryRanking: each email card result asks Signals to rank its primary (h
   assert.equal(asked.result, "ask");
   assert.equal(asked.rank, "history+jev");
   assert.equal(run({}, { isFromMe: true }).rank, undefined);
+  // Mail the automated checks flag never asks Jev, even with those filters off: history, else Archive.
+  for (const data of [{ listUnsubscribe: true }, { precedence: "bulk" }, { autoSubmitted: "auto-generated" }]) assert.equal(run({}, data).rank, "history", JSON.stringify(data));
+  assert.equal(decide({ now: NOW, events: [cardMail({}, { name: "N", address: "noreply@shop.test" })] }, { settings: cardSettings, known }).results[0].rank, "history");
+  assert.equal(run({ primaryRanking: "off" }, { listUnsubscribe: true }).rank, "off");
+});
+
+test("primaryRanking: the user's own domains never stand in for a sender", async () => {
+  const { ownDomainsOf } = await import("../lib/rules.mjs");
+  const own = ownDomainsOf(["me@home.test", "Alias@Work.Test", "bad"]);
+  assert.deepEqual([...own].sort(), ["home.test", "work.test"]);
+  const result = (address) => decide({ now: NOW, events: [cardMail({}, { name: "N", address })] }, { settings: cardSettings, known: new Set(), ownDomains: own }).results[0];
+  assert.equal(result("colleague@work.test").rankDomain, false);
+  assert.equal(result("ines@example.test").rankDomain, undefined);
 });
 
 test("mailFilter \"none\": Comms is woken as well where the rules would wake it", () => {

@@ -1344,9 +1344,9 @@ describe("actions", () => {
   /** The item a publish made (a capped publish fails the test). */
   const made = (result: { status: string; item?: FeedItem }) => { if (!result.item) throw new Error(result.status); return result.item; };
 
-  it("gives each kind its defaults: an email's Archive first and as the finish, then Send reply (Draft reply until there is a draft), Snooze and Won't do in More", () => {
+  it("gives each kind its defaults: an email's Archive first and as the finish (Send reply first once it shows a draft; Draft reply until then), Snooze and Won't do in More", () => {
     const ready = validatePublish(mail(), T0).resolved;
-    expect(ready.actions.map((action) => action.id)).toEqual(["archive", "send", "forward", "snooze", "read", "wont_do"]);
+    expect(ready.actions.map((action) => action.id)).toEqual(["send", "archive", "forward", "snooze", "read", "wont_do"]);
     expect(ready.finish).toBe("archive");
     expect(ready.actions.find((action) => action.id === "forward")).toMatchObject({ asks: "recipients", outcome: "forwarded" });
     const noDraft = validatePublish(mail({ payload: { ...mail().payload, draft: undefined, mail: { emailId: "M1", url: "https://mail.example.com/M1" } } }), T0).resolved;
@@ -1422,7 +1422,7 @@ describe("actions", () => {
     expect(problems(mail({ actions: [{ id: "wont_do", label: "Nope" }] }))).toEqual([expect.stringMatching(/Studio's: list it by its id/)]);
     expect(problems(mail({ actions: [{ id: "skip", label: "Skip", type: "close", outcome: "wont_do" }] }))).toEqual([expect.stringMatching(/Studio's Won't do/)]);
     expect(problems(mail({ actions: ["accept"] }))).toEqual([expect.stringMatching(/isn't a default action/)]);
-    expect(problems(mail({ actions: ["snooze", "send"] }))).toEqual([expect.stringMatching(/action you perform for the user first/)]);
+    expect(problems(mail({ actions: ["snooze", "archive"] }))).toEqual([expect.stringMatching(/action you perform for the user first/)]);
     expect(problems(mail({ actions: ["send"], primary: { id: "send", label: "Send" } }))).toEqual([expect.stringMatching(/not both/)]);
     expect(problems(mail({ actions: ["send", "forward"], finish: "forward" }))).toEqual([expect.stringMatching(/must run at once/)]);
     expect(problems(mail({ actions: ["send", { id: "done", label: "Finish", type: "close", outcome: "finished" }] }))).toEqual([expect.stringMatching(/frame action/)]);
@@ -1620,8 +1620,9 @@ describe("actions", () => {
     if (first.status === "capped") throw new Error("capped");
     expect(ids(first.item).slice(0, 2)).toEqual(["archive", "draft"]);
     const updated = await env.feed.updateFromThread("thr_a", { id: first.item.id }, { payload: mail().payload });
-    expect(ids(updated).slice(0, 2)).toEqual(["archive", "send"]);
-    const listed = await env.feed.updateFromThread("thr_a", { id: first.item.id }, { actions: ["send", "archive"], finish: null });
+    expect(ids(updated).slice(0, 2)).toEqual(["send", "archive"]);
+    // With the draft, Send leads whatever order the publisher lists.
+    const listed = await env.feed.updateFromThread("thr_a", { id: first.item.id }, { actions: ["archive", "send"], finish: null });
     expect(ids(listed)).toEqual(["send", "archive", "snooze", "wont_do"]);
     expect(ids(await env.feed.updateFromThread("thr_a", { id: first.item.id }, { title: "New title" }))).toEqual(["send", "archive", "snooze", "wont_do"]);
   });

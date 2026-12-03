@@ -69,7 +69,9 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
         wontDo("Won't reply"),
         ...(url ? [link("open", "Open in mail", url, { key: "o" })] : []),
       ];
-      return { known, list: ["archive", draftBody(payload) ? "send" : "draft", "forward", SNOOZE_ID, "read", WONT_DO_ID, ...(url ? ["open"] : [])], finish: "archive" };
+      // Archive leads; with a draft on the card, Send reply does (the editing bar's ⌘↵ and the phone's "goes out with" run the first action).
+      const reply = draftBody(payload) ? ["send", "archive"] : ["archive", "draft"];
+      return { known, list: [...reply, "forward", SNOOZE_ID, "read", WONT_DO_ID, ...(url ? ["open"] : [])], finish: "archive" };
     }
     case "event":
       return { known: [wontDo("Won't go")], list: [SNOOZE_ID, WONT_DO_ID], finish: null };
@@ -216,9 +218,12 @@ export function resolveActions(source: ActionSource): ResolvedActions {
   if (!known.has(WONT_DO_ID)) known.set(WONT_DO_ID, wontDo());
   // An email's Send reply needs the draft it sends: until the publisher adds payload.draft, it is Draft reply (to the publisher, item kept open).
   const draftFirst = source.kind === "email" && !draftBody(source.payload);
-  const listed = (source.actions ?? defaults.list)
+  const given = (source.actions ?? defaults.list)
     .map((entry) => (draftFirst && (typeof entry === "string" ? entry : entry.id) === "send" ? "draft" : entry))
     .map((entry) => oneAction(entry, known, problems)).filter((action): action is FeedItemAction => !!action);
+  // An email that shows its draft leads with Send reply, whatever order the publisher listed.
+  const send = source.kind === "email" && !draftFirst ? given.find((action) => action.id === "send") : undefined;
+  const listed = send ? [send, ...given.filter((action) => action !== send)] : given;
   const ids = listed.map((action) => action.id);
   if (new Set(ids).size !== ids.length) problems.push("Each action needs its own id.");
   const all = [...listed, ...(ids.includes(SNOOZE_ID) ? [] : [SNOOZE]), ...(ids.includes(WONT_DO_ID) ? [] : [known.get(WONT_DO_ID)!])];

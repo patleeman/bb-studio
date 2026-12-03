@@ -283,32 +283,45 @@ repeats.
 
 ### Ranking an email's primary
 
-A card's first action is its primary on every client. A `card` result (or
-an `ask` whose card may win) of kind `email` with actions may carry `rank`:
-`"history"` or `"history+jev"` (`"off"` or none: the card goes out as
-published). Signals then moves one of the card's own Archive, Send reply,
+A card's first action is its primary on every client (the desktop's ⌘↵,
+the phone's editing bar). Email cards lead with Archive; an email card
+that shows a reply draft always leads with Send reply, whoever published
+it and in whatever order (the feed puts it first; Signals puts it first
+when a draft is added). A `card` result (or an `ask` whose card may win)
+of kind `email` with actions may carry `rank`: `"history"` or
+`"history+jev"` (`"off"` or none: the card goes out as published), and
+`rankDomain: false` to keep the sender's domain from standing in for the
+sender. Signals then moves one of the card's own Archive, Send reply,
 Forward or Mark read to the front (src/signals/rank.ts). Nothing runs:
 only the buttons' order changes, and Snooze and Won't do stay where they
 are.
 
-1. **The sender's history:** how the user closed this Bot's Signals email
-   cards from the same address in the last 180 days (the newest 20; the
-   feed's own closed items, read for their sender and outcome only).
-   Archived, filed or deleted count as Archive; sent or replied as Send
-   reply; forwarded as Forward; read as Mark read (done in Fastmail
-   counts too). With 3 or more such closes and one action at 60 % or more
-   of them, that action goes first.
-2. **The domain's history**, the same way, when the address has no winner.
-   Shared mail services (gmail.com, outlook.com, icloud.com…) are skipped.
-3. **Jev** (`"history+jev"` only): one choice question per card among its
+1. **A draft on the card:** Send reply, nothing else asked.
+2. **The sender's history:** how the user closed this Bot's Signals email
+   cards from the same address in the last 180 days (the newest 20 that
+   count; the feed's own closed items, read for their sender and outcome
+   only, through one indexed query). Archived, filed, deleted or junk
+   count as Archive; sent or replied as Send reply; forwarded as Forward;
+   read as Mark read (done in Fastmail counts too). With 3 or more such
+   closes and one action at 60 % or more of them, that action goes first.
+3. **The domain's history**, the same way, only for a sender with no
+   counted closes of their own. Shared mail services (gmail.com,
+   outlook.com, icloud.com…) and, with `rankDomain: false`, the user's own
+   domains are skipped.
+4. **Jev** (`"history+jev"` only): one choice question per card among its
    rankable actions, seeing the event as Jev always does (`jevView`: the
    sender and the summary, which for mail is the subject and a snippet,
-   never the body). At most 4 questions at a time (with the routing asks),
-   5 s each; below 60 % confidence, a failure or a timeout falls back.
-4. **Archive**, otherwise.
+   never the body). For an `ask`, the question rides on the routing
+   question (one call per email); asked there, it is never asked again.
+   Otherwise at most 4 questions at a time, 5 s each, and 8 s for the whole
+   batch: once that is spent, the rest go out with Archive. Below 60 %
+   confidence, a failure or a timeout falls back.
+5. **Archive**, otherwise.
 
-The event's `note` on the Signals page says which, such as
-`primary: send (sender history 4/5)` or `primary: archive (Jev unsure)`.
+Only the cards the source's `cardCap` still takes are ranked (the rest
+aren't published). The event's `note` on the Signals page starts with
+which, such as `primary: send (sender history 4/5)` or
+`primary: archive (Jev unsure)`.
 
 ## The action script
 

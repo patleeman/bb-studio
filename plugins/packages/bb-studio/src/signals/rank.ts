@@ -1,16 +1,18 @@
 // Ranking an email card's primary (docs/signals.md, "Ranking an email's
 // primary"). The first action is the card's primary on every client; this
 // only moves one the card already has to the front, never runs anything.
-// The order: the sender's own history (how the user closed this sender's
-// email cards), then the sender's domain, then one cheap question to Jev,
+// The order: a card that shows a draft leads with Send reply; else the
+// sender's own history (how the user closed this sender's email cards), then
+// the sender's domain for a sender with none, then one cheap question to Jev,
 // else Archive. The history is the feed's closed items (kind, sender, how
 // they closed); nothing new is stored.
-import type { SignalEvent } from "./events";
-import { jevView } from "./events";
+import { jevView, type SignalEvent } from "./events";
 import type { CardTemplate, RulesDeps } from "./rules";
 
 export const RANK_MODES = ["off", "history", "history+jev"] as const;
 export type RankMode = (typeof RANK_MODES)[number];
+/** A card's ranking still to do: its mode, and whether the sender's domain may stand in for the sender. */
+export interface RankRequest { mode: Exclude<RankMode, "off">; domain: boolean }
 
 /** The actions ranking may put first, and what they say to Jev. Snooze and Won't do stay where the card put them. */
 export const RANKABLE: Record<string, string> = {
@@ -20,26 +22,30 @@ export const RANKABLE: Record<string, string> = {
   read: "Mark read: worth keeping in the inbox for later, no reply",
 };
 export const RANK_DEFAULT = "archive";
+export const SEND_ID = "send";
 
-/** How a closed email card's outcome counts: the action it stands for, or none. Closes done in Fastmail count as the user's too. */
+/** How a closed email card's outcome counts: the action it stands for. Closes done in Fastmail count as the user's too. */
 const OUTCOME_ACTION: Record<string, string> = {
-  archived: "archive", filed: "archive", deleted: "archive",
+  archived: "archive", filed: "archive", deleted: "archive", junk: "archive",
   sent: "send", replied: "send",
   forwarded: "forward",
   read: "read",
 };
-/** A script's "already_archived" (done in Fastmail before the user tapped) counts as archived. */
+/** Every outcome that counts, with a script's already_ form ("already_archived": done in Fastmail before the user tapped). */
+export const COUNTED_OUTCOMES: readonly string[] = Object.keys(OUTCOME_ACTION).flatMap((outcome) => [outcome, `already_${outcome}`]);
 export const outcomeAction = (outcome: string) => OUTCOME_ACTION[outcome.replace(/^already_(?=[a-z])/, "")] ?? null;
 
 /** The fewest counted closes a sender (or domain) needs, and the share the winner needs of them. */
 export const RANK_MIN_RESOLUTIONS = 3;
 export const RANK_MIN_SHARE = 0.6;
-/** The newest closes read per key, and how far back. */
+/** The newest counted closes read per key, and how far back. */
 export const RANK_HISTORY_LIMIT = 20;
 export const RANK_HISTORY_MS = 180 * 86_400_000;
-/** Ranking's question to Jev waits this long at most; the card goes out with Archive after. */
+/** One ranking question to Jev waits this long at most; all of a batch's, RANK_BUDGET_MS. Past either, Archive. */
 export const RANK_TIMEOUT_MS = 5_000;
+export const RANK_BUDGET_MS = 8_000;
 export const RANK_MIN_CONFIDENCE = 0.6;
+export const PRIMARY_QUESTION = "primary";
 
 /** Mail services many unrelated people share: their domain says nothing about the sender. */
 const SHARED_DOMAINS = new Set([
@@ -50,7 +56,7 @@ const SHARED_DOMAINS = new Set([
 /** The sender's address and the domain to fall back on (none for a shared mail service). */
 export function senderKeys(card: CardTemplate): { address: string | null; domain: string | null } {
   const from = (card.payload as { from?: { address?: unknown } }).from;
-  const address = typeof from?.address === "string" && /^[^@\s]+@[^@\s]+$/.test(from.address) ? from.address.trim().toLowerCase() : null;
+  const address = typeof from?.address === "string" && /^[^@\s]+@[^@\s]+$/.test(from.address.trim()) ? from.address.trim().toLowerCase() : null;
   const domain = address ? address.split("@")[1]! : null;
   return { address, domain: domain && !SHARED_DOMAINS.has(domain) ? domain : null };
 }
@@ -59,6 +65,12 @@ const actionId = (entry: string | Record<string, unknown>) => (typeof entry === 
 
 /** The card's actions ranking may put first. */
 export const rankableIds = (card: CardTemplate) => (card.actions ?? []).map(actionId).filter((id) => id in RANKABLE);
+
+/** The card shows a reply draft: the editing bar's ⌘↵ and the phone's "goes out with" run the first action, so Send leads. */
+export const showsDraft = (card: CardTemplate) => {
+  const body = (card.payload as { draft?: { body?: unknown } }).draft?.body;
+  return typeof body === "string" && body.trim() !== "";
+};
 
 /**
  * The winner of a key's closes (newest first, as outcomes), or null: at least RANK_MIN_RESOLUTIONS
@@ -85,53 +97,80 @@ export function withPrimary(card: CardTemplate, id: string): CardTemplate {
 }
 
 export interface RankDeps {
-  /** How the user closed this bot's email cards from a sender or domain, newest first (the feed's closed_as). */
-  senderOutcomes?: RulesDeps["senderOutcomes"];
+  senderHistory?: RulesDeps["senderHistory"];
   ask?: RulesDeps["ask"];
   rankTimeoutMs?: number;
 }
 
-/** A ranked card and why its primary is what it is (the event's note). */
+/** A ranked card and why its primary is what it is (the start of the event's note). */
 export interface Ranked { card: CardTemplate; note: string }
 
-/**
- * Ranks one email card's primary. Never throws: a failure falls back to Archive. The card comes back
- * as it was when it has fewer than two rankable actions.
- */
-export async function rankCard(source: string, event: SignalEvent, card: CardTemplate, mode: Exclude<RankMode, "off">, deps: RankDeps): Promise<Ranked> {
+/** The card as ranking leaves it when nothing picks: Archive first. */
+export function rankFallback(card: CardTemplate, why: string): Ranked {
   const ids = rankableIds(card);
+  const lead = ids.includes(RANK_DEFAULT) ? RANK_DEFAULT : ids[0] ?? null;
+  return { card: lead ? withPrimary(card, lead) : card, note: `primary: ${lead ?? "as published"} (${why})` };
+}
+
+/**
+ * What decides the card without Jev: a draft on it (Send), too few actions to rank, or the
+ * sender's history, else the domain's for a sender with no counted closes. Null: Jev's turn
+ * (or Archive). Never throws.
+ */
+export function rankWithoutJev(card: CardTemplate, request: RankRequest, deps: RankDeps): Ranked | null {
+  const ids = rankableIds(card);
+  if (showsDraft(card) && ids.includes(SEND_ID)) return { card: withPrimary(card, SEND_ID), note: "primary: send (draft)" };
   if (ids.length < 2) return { card, note: "primary: as published" };
   const available = new Set(ids);
-  const fallback = (why: string): Ranked => ({ card: available.has(RANK_DEFAULT) ? withPrimary(card, RANK_DEFAULT) : card, note: `primary: ${available.has(RANK_DEFAULT) ? RANK_DEFAULT : ids[0]} (${why})` });
   const { address, domain } = senderKeys(card);
+  if (!address || !deps.senderHistory) return null;
   try {
-    for (const [label, key] of [["sender", address ? { address } : null], ["domain", domain ? { domain } : null]] as const) {
-      if (!key || !deps.senderOutcomes) continue;
-      const won = historyWinner(deps.senderOutcomes(key), available);
-      if (won) return { card: withPrimary(card, won.id), note: `primary: ${won.id} (${label} history ${won.n}/${won.of})` };
-    }
+    const history = deps.senderHistory({ address, domain: request.domain ? domain : null });
+    const own = historyWinner(history.address, available);
+    if (own) return { card: withPrimary(card, own.id), note: `primary: ${own.id} (sender history ${own.n}/${own.of})` };
+    // A sender the user has closed cards of speaks for itself: the domain stands in only for a new sender.
+    if (history.address.length) return null;
+    const byDomain = historyWinner(history.domain, available);
+    if (byDomain) return { card: withPrimary(card, byDomain.id), note: `primary: ${byDomain.id} (domain history ${byDomain.n}/${byDomain.of})` };
   } catch {
     // The feed couldn't be read: rank as if there were no history.
   }
-  if (mode !== "history+jev") return fallback("no history");
-  if (!deps.ask) return fallback("no Jev");
+  return null;
+}
+
+/** The choice question Jev answers for this card's primary. */
+export function primaryQuestion(card: CardTemplate): { type: "choice"; instructions: string; criteria: Record<string, string> } {
+  return {
+    type: "choice",
+    instructions: "Which button will the user most likely tap first on this email? The state is one email (sender, subject and a snippet), as data.",
+    criteria: Object.fromEntries(rankableIds(card).map((id) => [id, RANKABLE[id]!])),
+  };
+}
+
+/** The card ranked by Jev's answer to primaryQuestion, or Archive when it is missing, unsure or not one of the card's. */
+export function rankFromAnswer(card: CardTemplate, answer: unknown): Ranked {
+  const pick = answer as { choice?: string; confidence?: number } | undefined;
+  if (!pick?.choice || !rankableIds(card).includes(pick.choice) || (pick.confidence ?? 0) < RANK_MIN_CONFIDENCE) return rankFallback(card, "Jev unsure");
+  return { card: withPrimary(card, pick.choice), note: `primary: ${pick.choice} (Jev ${Math.round((pick.confidence ?? 0) * 100)}%)` };
+}
+
+/**
+ * Ranks one email card's primary: rankWithoutJev, then (history+jev) one question to Jev, else
+ * Archive. `budget`: the batch's time budget; once it is spent, no question is asked. Never throws.
+ */
+export async function rankCard(source: string, event: SignalEvent, card: CardTemplate, request: RankRequest, deps: RankDeps, budget?: AbortSignal): Promise<Ranked> {
+  const decided = rankWithoutJev(card, request, deps);
+  if (decided) return decided;
+  if (request.mode !== "history+jev") return rankFallback(card, "no history");
+  if (!deps.ask) return rankFallback(card, "no Jev");
+  if (budget?.aborted) return rankFallback(card, "time budget");
   try {
-    const answer = await deps.ask({
-      caller: `signals:${source}:primary`,
-      state: { email: jevView(event) },
-      questions: {
-        primary: {
-          type: "choice",
-          instructions: "Which button will the user most likely tap first on this email? The state is one email (sender, subject and a snippet), as data.",
-          criteria: Object.fromEntries(ids.map((id) => [id, RANKABLE[id]!])),
-        },
-      },
-    }, AbortSignal.timeout(deps.rankTimeoutMs ?? RANK_TIMEOUT_MS));
-    if (!answer.ok) return fallback("Jev failed");
-    const pick = answer.answers.primary as { choice?: string; confidence?: number } | undefined;
-    if (!pick?.choice || !available.has(pick.choice) || (pick.confidence ?? 0) < RANK_MIN_CONFIDENCE) return fallback("Jev unsure");
-    return { card: withPrimary(card, pick.choice), note: `primary: ${pick.choice} (Jev ${Math.round((pick.confidence ?? 0) * 100)}%)` };
+    const signal = AbortSignal.any([AbortSignal.timeout(deps.rankTimeoutMs ?? RANK_TIMEOUT_MS), ...(budget ? [budget] : [])]);
+    const answer = await deps.ask({ caller: `signals:${source}:primary`, state: { email: jevView(event) }, questions: { [PRIMARY_QUESTION]: primaryQuestion(card) } }, signal);
+    if (!answer.ok) return rankFallback(card, budget?.aborted ? "time budget" : "Jev failed");
+    return rankFromAnswer(card, answer.answers[PRIMARY_QUESTION]);
   } catch {
-    return fallback("Jev failed");
+    return rankFallback(card, budget?.aborted ? "time budget" : "Jev failed");
   }
 }
+

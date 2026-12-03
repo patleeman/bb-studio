@@ -55,6 +55,9 @@ interface SavedActions {
 }
 
 /** States that close an item for good: publishing its key again leaves it closed. */
+/** An email item's sender and its domain, as feed_items_email_sender indexes them (migrations.ts); a payload that isn't JSON has none. */
+export const EMAIL_SENDER = "lower(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.from.address'))";
+export const EMAIL_DOMAIN = `substr(${EMAIL_SENDER}, instr(${EMAIL_SENDER}, '@') + 1)`;
 const FINAL_STATES: readonly FeedState[] = ["done", "dismissed", "wont_do"];
 const CLOSED_STATES: readonly FeedState[] = ["done", "dismissed", "expired", "wont_do"];
 
@@ -503,17 +506,26 @@ export class FeedStore {
   }
 
   /**
-   * How a publisher's items of `kind` from one sender (payload.from.address, any case) or one domain
-   * were done: their outcomes (closed_as), newest first, closed since `since`, at most `limit`. Reads
-   * the sender and the outcome only (Signals ranks an email card's primary with it).
+   * How a publisher's done email items were closed, for one sender (payload.from.address, any case):
+   * the outcomes in `outcomes` only, from the sender and (with `domain`, the sender's own) from the
+   * rest of its domain, each newest first, closed since `since`, at most `limit` each. One query on
+   * feed_items_email_sender (migrations.ts); reads the sender and the outcome only (Signals ranks an
+   * email card's primary with it).
    */
-  senderOutcomes(botId: string, publisher: Omit<PublisherRef, "title">, kind: string, key: { address: string } | { domain: string }, since: number, limit: number): string[] {
-    const from = "lower(json_extract(payload, '$.from.address'))";
-    const match = "address" in key ? `${from} = ?` : `substr(${from}, instr(${from}, '@') + 1) = ?`;
-    const value = ("address" in key ? key.address : key.domain).toLowerCase();
-    return (this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome FROM feed_items
-      WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? AND kind = ? AND state = 'done' AND closed_at >= ? AND ${match}
-      ORDER BY closed_at DESC LIMIT ?`).all(botId, publisher.type, publisher.id, kind, since, value, limit) as { outcome: string }[]).map((row) => row.outcome);
+  emailSenderHistory(botId: string, publisher: Omit<PublisherRef, "title">, key: { address: string; domain: string | null }, outcomes: readonly string[], since: number, limit: number): { address: string[]; domain: string[] } {
+    const address = key.address.trim().toLowerCase();
+    const domain = address.slice(address.indexOf("@") + 1);
+    const withDomain = key.domain !== null && key.domain.toLowerCase() === domain;
+    // EMAIL_SENDER and EMAIL_DOMAIN are the index's expressions, as written there: SQLite uses the index only for the same expression.
+    const rows = this.db.prepare(`SELECT own, outcome FROM (
+        SELECT ${EMAIL_SENDER} = @address AS own, closed_as AS outcome,
+          ROW_NUMBER() OVER (PARTITION BY ${EMAIL_SENDER} = @address ORDER BY closed_at DESC, rowid DESC) AS n
+        FROM feed_items
+        WHERE kind = 'email' AND state = 'done' AND bot_id = @bot AND ${EMAIL_DOMAIN} = @domain AND closed_at >= @since
+          AND publisher_type = @type AND publisher_id = @id AND closed_as IN (SELECT value FROM json_each(@outcomes))${withDomain ? "" : ` AND ${EMAIL_SENDER} = @address`}
+      ) WHERE n <= @limit ORDER BY own DESC, n`)
+      .all({ address, domain, bot: botId, since, type: publisher.type, id: publisher.id, outcomes: JSON.stringify(outcomes), limit }) as { own: number; outcome: string }[];
+    return { address: rows.filter((row) => row.own).map((row) => row.outcome), domain: rows.filter((row) => !row.own).map((row) => row.outcome) };
   }
 
   /** Items closed since `since`, counted by how they ended (archived, sent, wont_do, dismissed…). */

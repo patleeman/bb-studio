@@ -96,7 +96,8 @@ export function replyTarget(event) {
  * Mark read through actions/mail (with no draft yet, the feed shows Send reply as Draft reply,
  * which wakes Comms through Signals to write one); Snooze and Won't reply from the feed; Open in
  * Fastmail from payload.mail.url. `contacts`: Forward's suggestions. Signals may move another of
- * these to the front (rank, settings.primaryRanking: docs/signals.md, "Ranking an email's primary").
+ * these to the front (rank, settings.primaryRanking: docs/signals.md, "Ranking an email's primary");
+ * once a draft is on the card, Send reply leads.
  */
 export function emailCard(event, contacts = []) {
   const d = event.data ?? {};
@@ -444,17 +445,31 @@ export function decideCalendar(event, { settings, now }) {
 export const PRIMARY_RANKINGS = ["off", "history", "history+jev"];
 export const primaryRankingOf = (settings) => (PRIMARY_RANKINGS.includes(settings.primaryRanking) ? settings.primaryRanking : "history+jev");
 
-/** An email card result (or an ask that may become one) with settings.primaryRanking for Signals. */
-function withRank(result, settings) {
-  return result.card?.kind === "email" ? { ...result, rank: primaryRankingOf(settings) } : result;
+/**
+ * An email card result (or an ask that may become one) with settings.primaryRanking for Signals.
+ * Mail the automated checks flag (bulk, no-reply, a newsletter, dropSenders), whether or not those
+ * filters drop it now, never asks Jev: "history" at most, so Archive without history. The user's
+ * own domains (`ownDomains`) never stand in for a sender (rankDomain false).
+ */
+function withRank(result, event, settings, ownDomains) {
+  if (result.card?.kind !== "email") return result;
+  let rank = primaryRankingOf(settings);
+  if (rank === "history+jev" && automatedReason(event.data ?? {}, event.from ?? null, settings)) rank = "history";
+  const domain = domainOf(event.from?.address ?? "");
+  return { ...result, rank, ...(domain && ownDomains.has(domain) ? { rankDomain: false } : {}) };
 }
 
-export function decide(input, { settings, known = new Set(), recent = [] }) {
+/** The domains of the user's own addresses (settings.myAddresses and the From addresses learned from Sent). */
+export function ownDomainsOf(addresses) {
+  return new Set([...addresses].map((address) => domainOf(address)).filter(Boolean));
+}
+
+export function decide(input, { settings, known = new Set(), recent = [], ownDomains = new Set() }) {
   const now = input.now ?? Date.now();
   const results = [];
   for (const event of input.events ?? []) {
     try {
-      if (event.kind === "mail.new") results.push(withRank(decideMail(event, { settings, known, recent }), settings));
+      if (event.kind === "mail.new") results.push(withRank(decideMail(event, { settings, known, recent }), event, settings, ownDomains));
       else if (event.kind === "mail.sync") results.push(decideMailSync(event, { now }));
       else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now, settings }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));
