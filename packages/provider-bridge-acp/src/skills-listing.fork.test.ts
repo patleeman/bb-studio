@@ -11,7 +11,6 @@ function instructionsFor(options: Partial<AcpSessionExecutionOptions>): string |
     additionalWorkspaceWriteRoots: [],
     cwd: "/workspace",
     options: { permissionMode: "full", ...options },
-    parameterizedModelPicker: false,
     launchSpec: acpLaunchSpecSchema.parse({ displayName: "Custom ACP", command: "custom-agent", args: ["serve"], env: {} }),
     providerLabel: "acp-custom",
     threadId: "thread-1",
