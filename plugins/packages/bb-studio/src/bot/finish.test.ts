@@ -1,16 +1,16 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
-import { archiveQuietly, fallbackSummary, FINISH_TIMEOUT_MS, finishInstruction, finishSummaryPrompt, mainCard, NO_REPLIES_SUMMARY, registerBotFinish } from "./finish";
+import { archiveQuietly, fallbackSummary, FINISH_TIMEOUT_MS, finishInstruction, finishSummaryPrompt, mainCard, NO_REPLIES_SUMMARY, registerBotFinish, REVIEW_START_WAIT_MS } from "./finish";
 import { BotThreads, type Signals, type ThreadFacts } from "./threads";
 import { MIGRATIONS } from "../migrations";
 
 const dispose: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
+afterEach(async () => { vi.useRealTimers(); for (const fn of dispose.splice(0)) await fn(); });
 
 const SUMMARY = "**Decisions**\n- One 45-minute mock a day.\n\n**Left open**\n- Book a paid mock before Nov 20?";
 
 /** Dot (Main thr_main) with the conversation "prep" (Launch prep) and its worker "review". */
-async function setup(options: { isBotThread?: (threadId: string) => boolean; providerReady?: (providerId: string) => Promise<boolean>; summarize?: (input: { threadId: string; title: string; prompt: string }) => Promise<string | null> } = {}) {
+async function setup(options: { isBotThread?: (threadId: string) => boolean; providerReady?: (providerId: string) => Promise<boolean>; summarize?: (input: { threadId: string; title: string; prompt: string }) => Promise<string | null>; review?: (botId: string, threadId: string) => Promise<string | null> } = {}) {
   const threads = new Map<string, ThreadFacts>([
     ["thr_main", { id: "thr_main", title: "Chief of Staff", createdAt: 1, status: "idle" }],
     ["prep", { id: "prep", title: "Launch prep", createdAt: 2, status: "idle" }],
@@ -35,13 +35,25 @@ async function setup(options: { isBotThread?: (threadId: string) => boolean; pro
   const signals: Signals = { bots: [{ id: "dot", threadId: "thr_main", chain: ["thr_main"] }], focusedBotId: null, sideThread: () => null, runnerBot: () => null, leadThreads: new Set(), internal: new Set(), managedBot: () => null };
   const store = new BotThreads({ db, sdk: bb.sdk, signals: () => signals, changed: () => {}, now: () => now });
   await store.backfill();
+  // The order of the skill review's fork, the archive and the review's keep, and what the review saw of the conversation.
+  const order: string[] = [];
   const reviewed: [string, string][] = [];
+  const log = vi.fn((_message: string) => {});
+  const reviewBeforeArchive = vi.fn(async (botId: string, threadId: string) => {
+    order.push(`review ${threadId} (${x().threads.get(threadId)?.archivedAt ? "archived" : "unarchived"}, ${x().threads.get(threadId)?.status})`);
+    reviewed.push([botId, threadId]);
+    return options.review ? options.review(botId, threadId) : "fork1";
+  });
+  const keepThroughArchive = vi.fn(async (forkId: string, run: () => Promise<void>) => { order.push(`keep ${forkId}`); await run(); });
+  archive.mockImplementation(async ({ threadId }: { threadId: string }) => { order.push(`archive ${threadId}`); threads.set(threadId, { ...threads.get(threadId)!, archivedAt: 9 }); return {}; });
   const finish = registerBotFinish(bb, {
     db, threads: store, mainOf: (botId) => (botId === "dot" ? "thr_main" : null), isBotThread: options.isBotThread,
-    changed: () => {}, log: () => {}, now: () => now, providerReady: options.providerReady, summarize: options.summarize,
-    reviewArchived: (botId, threadId) => { reviewed.push([botId, threadId]); },
+    changed: () => {}, log, now: () => now, providerReady: options.providerReady, summarize: options.summarize,
+    reviewBeforeArchive, keepThroughArchive,
   });
-  return { bb, harness, db, store, finish, threads, send, archive, unarchive, events, reviewed, tick: (ms: number) => { now += ms; } };
+  const result = { bb, harness, db, store, finish, threads, send, archive, unarchive, events, reviewed, order, log, reviewBeforeArchive, keepThroughArchive, tick: (ms: number) => { now += ms; } };
+  const x = () => result;
+  return result;
 }
 
 it("sends the finishing turn into the conversation as agent-only steps, with no user bubble", async () => {
@@ -89,13 +101,18 @@ it("bot_finish_done archives the conversation with its summary, posts the card t
   expect(post.input[0]!.text).toContain('::finished{thread="prep"}');
   expect(post.input[0]!.text).not.toContain("summary saved");
   expect(x.store.get("thr_main")!.latest?.text).toBe("Archived “Launch prep”");
-  // Its one skill review pass is queued.
-  expect(x.reviewed).toEqual([["dot", "prep"]]);
-  // BB's archive waits for the turn to end.
+  // BB's archive, and the skill review's fork before it, wait for the turn to end.
+  expect(x.reviewed).toEqual([]);
   expect(x.archive).not.toHaveBeenCalled();
   x.threads.set("prep", { ...x.threads.get("prep")!, status: "idle" });
   await x.harness.emitThreadEvent("thread.idle", { thread: x.threads.get("prep") as never, lastAssistantText: "Done, it's in Memory." } as never);
   await vi.waitFor(() => expect(x.archive).toHaveBeenCalledWith({ threadId: "prep" }));
+  // Its one skill review pass forked the idle, unarchived conversation first; the archive kept the review.
+  expect(x.order).toEqual(["review prep (unarchived, idle)", "keep fork1", "archive prep"]);
+  // Once: a later idle or sweep neither archives nor reviews it again.
+  await x.finish.finish.sweep();
+  await x.harness.emitThreadEvent("thread.idle", { thread: x.threads.get("prep") as never, lastAssistantText: "" } as never);
+  expect(x.reviewBeforeArchive).toHaveBeenCalledTimes(1);
   expect(await x.finish.rpc.bot_finished({ threadId: "prep" })).toMatchObject({ finished: { threadId: "prep", title: "Launch prep", summary: SUMMARY, records: 0, archived: true, memoryHref: "/plugins/studio/studio/memory/dot" } });
   // Not in Main or a worker.
   expect(String(await x.harness.callAgentTool("bot_finish_done", { summary: "x" }, { threadId: "thr_main" }))).toBe("Main can't be finished.");
@@ -201,6 +218,30 @@ it("an archived conversation that can't take the turn gets Studio's summary, kep
   await x.harness.emitThreadEvent("thread.archived", { thread: x.threads.get("prep") as never });
   await vi.waitFor(() => expect(x.store.get("prep")!.finishedSummary).toMatch(/^\*\*Last replies\*\*/));
   expect((x.send.mock.calls.at(-1)![0] as { threadId: string }).threadId).toBe("thr_main");
+});
+
+it("archives in BB even when the skill review can't start, fails or hangs", async () => {
+  // Can't start (another review running, the cap): archived without a keep.
+  const none = await setup({ review: async () => null });
+  await none.finish.rpc.bot_finish({ threadId: "prep" });
+  await none.harness.callAgentTool("bot_finish_done", { summary: SUMMARY }, { threadId: "prep" });
+  expect(none.order).toEqual(["review prep (unarchived, idle)", "archive prep"]);
+  expect(none.keepThroughArchive).not.toHaveBeenCalled();
+  // BB refuses the fork: logged, archived anyway.
+  const refused = await setup({ review: async () => { throw new Error("HTTP 400: Cannot fork an archived source thread"); } });
+  await refused.finish.rpc.bot_finish({ threadId: "prep" });
+  await refused.harness.callAgentTool("bot_finish_done", { summary: SUMMARY }, { threadId: "prep" });
+  expect(refused.archive).toHaveBeenCalledWith({ threadId: "prep" });
+  expect(refused.log).toHaveBeenCalledWith(expect.stringMatching(/skill review of prep didn't start \(HTTP 400: Cannot fork an archived source thread\); archiving without it/));
+  // The fork never answers: the archive waits REVIEW_START_WAIT_MS at most.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const hung = await setup({ review: () => new Promise<string | null>(() => {}) });
+  await hung.finish.rpc.bot_finish({ threadId: "prep" });
+  const done = hung.harness.callAgentTool("bot_finish_done", { summary: SUMMARY }, { threadId: "prep" });
+  await vi.advanceTimersByTimeAsync(REVIEW_START_WAIT_MS);
+  await done;
+  expect(hung.archive).toHaveBeenCalledWith({ threadId: "prep" });
+  expect(hung.log).toHaveBeenCalledWith(expect.stringMatching(/slow to start; archiving without waiting/));
 });
 
 it("asks for the summary in the second person", () => {

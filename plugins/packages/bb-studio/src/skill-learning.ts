@@ -6,13 +6,18 @@
 // on their own provider, so none of this runs for them.
 //
 // When. A review runs at two boundaries, never by turn count:
-// - when a conversation is archived (BotFinish calls `archived`): one pass
-//   over the finished conversation;
+// - when a conversation is finished (the archive pass): one pass over all of
+//   it. BB can't fork an archived thread, so the pass forks it just before
+//   BB archives it: Finish (src/bot/finish.ts) calls `reviewBeforeArchive`
+//   once the conversation's turn is over, then archives it through
+//   `keepThroughArchive`. It's never queued: when it can't start then
+//   (another review running, the day's cap), it's skipped with a log line,
+//   and the daily reviews it already had are what it gets.
 // - once a day: a sweep over the Bot's Main and its unarchived conversations,
 //   queuing each that has new events since its last review.
-// Reviews wait in bot_skill_review_queue (so a restart keeps them) and run one
-// at a time per Bot, from the minute tick, when the Bot is active and the
-// thread idle.
+// Queued reviews wait in bot_skill_review_queue (so a restart keeps them) and
+// run one at a time per Bot, from the minute tick, when the Bot is active and
+// the thread idle. A queued thread that has been archived since is dropped.
 //
 // Review. Studio forks the thread under review (threads.fork with
 // sourceThreadId; hidden, so it posts no notice), switches the fork to a
@@ -256,6 +261,11 @@ export type LearningView = {
   lastCurator: { at: number; result: string } | null;
 };
 
+/** BB's refusal to fork an archived thread (threads.fork: HTTP 400 "Cannot fork an archived source thread"). */
+export function archivedRefusal(error: unknown): boolean {
+  return /cannot fork an archived/i.test(error instanceof Error ? error.message : String(error));
+}
+
 /** When the local day `at` falls on began. */
 const dayStart = (at: number) => { const date = new Date(at); date.setHours(0, 0, 0, 0); return date.getTime(); };
 
@@ -354,13 +364,13 @@ export class SkillLearning {
   // ---- When reviews run ----
 
   private queued(botId: string): QueueRow[] {
+    // Archive passes queued before they forked ahead of the archive come first, to be dropped (next).
     return this.deps.db.prepare("SELECT * FROM bot_skill_review_queue WHERE bot_id = ? ORDER BY reason = 'archive' DESC, queued_at, thread_id").all(botId) as QueueRow[];
   }
 
   private enqueue(botId: string, threadId: string, reason: ReviewReason, now = Date.now()): void {
-    // An archive pass outranks a daily one for the same thread; otherwise the first queued stays.
-    this.deps.db.prepare(`INSERT INTO bot_skill_review_queue (thread_id, bot_id, reason, queued_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (thread_id) DO UPDATE SET reason = CASE WHEN excluded.reason = 'archive' THEN 'archive' ELSE bot_skill_review_queue.reason END`).run(threadId, botId, reason, now);
+    // The first queued stays.
+    this.deps.db.prepare("INSERT INTO bot_skill_review_queue (thread_id, bot_id, reason, queued_at) VALUES (?, ?, ?, ?) ON CONFLICT (thread_id) DO NOTHING").run(threadId, botId, reason, now);
   }
 
   /** The last event a thread has, or null when it can't be read. */
@@ -369,13 +379,41 @@ export class SkillLearning {
     return events ? events[0]?.seq ?? 0 : null;
   }
 
-  /** A conversation was archived (src/bot-finish.ts): one review pass over it, when learning is on. */
-  archived(botId: string, threadId: string, now = Date.now()): boolean {
+  /**
+   * The archive pass (src/bot/finish.ts): a conversation is about to be
+   * archived in BB, and its turn is over. Forks it now, while BB still can,
+   * and returns the fork's id; the review's prompt follows in the background.
+   * Null when learning is off, the Bot paused or external, another review is
+   * running or the day's cap is reached (those two say so in the log).
+   * Finish then archives through `keepThroughArchive`.
+   */
+  async reviewBeforeArchive(botId: string, threadId: string, now = Date.now()): Promise<string | null> {
     const bot = this.studioBot(botId);
-    if (!bot || !this.row(botId).enabled) return false;
-    this.enqueue(botId, threadId, "archive", now);
-    this.deps.changed();
-    return true;
+    if (!bot || bot.state !== "active" || !this.row(botId).enabled) return null;
+    const skip = (why: string) => { this.deps.log?.(`Skill review of ${threadId} at archive: skipped, ${why}.`); return null; };
+    if (this.running(botId) || this.starting.has(botId)) return skip("another review is running");
+    if (this.startedToday(botId, now) >= DAILY_REVIEW_CAP) return skip(`the day's ${DAILY_REVIEW_CAP} reviews are done`);
+    const opened = await this.open(botId, "review", "archive", threadId);
+    if (!opened) return skip("the conversation is busy or already archived");
+    void opened.launch().catch((error: unknown) => this.deps.log?.(`Skill review of ${threadId}: ${error instanceof Error ? error.message : String(error)}`));
+    // A daily pass queued for it would only be dropped once it's archived.
+    this.dequeue(threadId);
+    return opened.forkId;
+  }
+
+  /**
+   * Archives a reviewed conversation without its review. BB's archive takes
+   * a thread's hidden forks with it (and stops them), so the review fork is
+   * visible for the moment of the archive, then hidden again. `archive`
+   * always runs.
+   */
+  async keepThroughArchive(forkId: string, archive: () => Promise<void>): Promise<void> {
+    const visibility = (value: "visible" | "hidden") => this.deps.sdk.threads.update({ threadId: forkId, visibility: value } as never).then(() => true, (error: unknown) => {
+      this.deps.log?.(`Skill review ${forkId}: couldn't make it ${value} (${error instanceof Error ? error.message : String(error)}).`);
+      return false;
+    });
+    const shown = await visibility("visible");
+    try { await archive(); } finally { if (shown) await visibility("hidden"); }
   }
 
   /**
@@ -435,9 +473,10 @@ export class SkillLearning {
 
   /**
    * Starts the Bot's next queued review, when none is running. An entry
-   * leaves the queue only once its review started, or when its thread is
-   * gone; a thread that's busy, or a start that can't happen yet, waits for
-   * a later tick. Daily and archive passes stop at DAILY_REVIEW_CAP a day.
+   * leaves the queue once its review started, or when its thread is gone or
+   * archived (BB can't fork an archived thread); a thread that's busy, or a
+   * start that can't happen yet, waits for a later tick. Daily passes stop at
+   * DAILY_REVIEW_CAP a day.
    */
   async next(botId: string, now = Date.now()): Promise<boolean> {
     if (this.running(botId) || this.starting.has(botId)) return false;
@@ -446,20 +485,19 @@ export class SkillLearning {
     for (const entry of this.queued(botId)) {
       if (entry.reason !== "manual" && this.startedToday(botId, now) >= DAILY_REVIEW_CAP) continue;
       const thread = await this.deps.sdk.threads.get({ threadId: entry.thread_id }).catch(() => null) as ThreadLike | null;
-      // Gone: nothing to review. Archived since a daily or manual pass was queued: its archive pass covers it
-      // (start() refuses an archived thread for any other pass, which would jam the queue). Busy: a later tick.
+      // Gone: nothing to review. Archived: BB refuses to fork it (an archive pass forks before the archive). Busy: a later tick.
       if (!thread) { this.dequeue(entry.thread_id); continue; }
-      if (thread.archivedAt && entry.reason !== "archive") { this.dequeue(entry.thread_id); continue; }
-      if (thread.status && thread.status !== "idle" && !thread.archivedAt) continue;
+      if (thread.archivedAt) { this.drop(entry.thread_id); continue; }
+      if (thread.status && thread.status !== "idle") continue;
       let started = false;
       try {
         started = await this.start(botId, "review", entry.reason, entry.thread_id);
       } catch (error) {
         this.deps.log?.(`Skill review of ${entry.thread_id}: ${error instanceof Error ? error.message : String(error)}`);
-        // After its fork existed (the fork is closed as "Couldn't start"): dropped, so a broken thread doesn't retry
-        // every minute. Before the fork (reading or forking the thread failed): tried again on later ticks, a few times.
+        // After its fork existed (the fork is closed as "Couldn't start"), or BB refused an archived thread: dropped,
+        // so it doesn't retry. Before the fork (reading or forking the thread failed): tried again on later ticks, a few times.
         const attempts = entry.attempts + 1;
-        if ((error as { forked?: boolean }).forked || attempts >= START_ATTEMPTS) this.dequeue(entry.thread_id);
+        if ((error as { forked?: boolean }).forked || archivedRefusal(error) || attempts >= START_ATTEMPTS) this.dequeue(entry.thread_id);
         else this.deps.db.prepare("UPDATE bot_skill_review_queue SET attempts = ? WHERE thread_id = ?").run(attempts, entry.thread_id);
         return false;
       }
@@ -468,6 +506,12 @@ export class SkillLearning {
       return true;
     }
     return false;
+  }
+
+  /** A queued thread that was archived: out of the queue, with one log line. */
+  private drop(threadId: string): void {
+    this.deps.log?.(`Skill review of ${threadId}: dropped, the thread is archived.`);
+    this.dequeue(threadId);
   }
 
   private dequeue(threadId: string): void {
@@ -487,19 +531,31 @@ export class SkillLearning {
 
   /**
    * Forks a thread for a review (the queued thread, else the Bot's Main) or
-   * the Bot's Main for a consolidation. False when one is running or the Bot
-   * or thread isn't ready. An archived conversation can be forked: its
-   * archive pass runs after it is archived.
+   * the Bot's Main for a consolidation, and sends it its prompt. False when
+   * one is running or the Bot or thread isn't ready (busy or archived).
    */
   async start(botId: string, kind: "review" | "consolidate", reason: ReviewReason = "manual", threadId?: string): Promise<boolean> {
+    const opened = await this.open(botId, kind, reason, threadId);
+    if (!opened) return false;
+    await opened.launch();
+    return true;
+  }
+
+  /**
+   * The fork and its row, and `launch`, which readies the fork and sends the
+   * prompt (closing the review as "Couldn't start" if that fails). Null when
+   * one is running or the Bot or thread isn't ready.
+   */
+  private async open(botId: string, kind: "review" | "consolidate", reason: ReviewReason, threadId?: string): Promise<{ forkId: string; launch: () => Promise<void> } | null> {
     const bot = this.studioBot(botId);
     const sourceId = threadId ?? bot?.threadId;
-    if (!bot || !sourceId || bot.state !== "active" || this.starting.has(botId) || this.running(botId)) return false;
+    if (!bot || !sourceId || bot.state !== "active" || this.starting.has(botId) || this.running(botId)) return null;
     this.starting.add(botId);
+    let launching = false;
     try {
       const source = await this.deps.sdk.threads.get({ threadId: sourceId }) as ThreadLike;
-      if (source.status && source.status !== "idle" && !source.archivedAt) return false;
-      if (source.archivedAt && reason !== "archive") return false;
+      // Idle only: a fork of a thread mid-turn misses that turn. Never archived: BB refuses to fork it.
+      if ((source.status && source.status !== "idle") || source.archivedAt) return null;
       const row = this.row(botId);
       const models = await this.providerModels(sourceId).catch(() => null);
       const model = row.review_model ?? (models ? cheapestModel(models) : null);
@@ -512,26 +568,35 @@ export class SkillLearning {
       const now = Date.now();
       // The tip it reviews up to; the thread's mark moves there only when the review finishes (finish).
       this.deps.db.prepare("INSERT INTO bot_skill_reviews (thread_id, bot_id, kind, status, started_at, source_thread_id, source_seq, reason) VALUES (?, ?, ?, 'running', ?, ?, ?, ?)").run(fork.id, botId, kind, now, sourceId, tip, reason);
-      try {
-        // A message sent while the fork's workspace is still provisioning waits in its queue and
-        // isn't sent on its own: wait until it's ready.
-        await this.provisioned(fork.id);
-        if (model) {
-          const picked = models?.find((each) => each.model === model);
-          const efforts = picked?.supportedReasoningEfforts?.map((each) => each.reasoningEffort) ?? [];
-          const low = ["none", "low", "medium"].find((each) => efforts.includes(each));
-          await this.deps.sdk.threads.update({ threadId: fork.id, model, ...(low ? { reasoningLevel: low } : {}) } as never);
-        }
-        const prompt = kind === "review" ? reviewPrompt({ name: bot.name, reason, since: reason === "archive" ? null : mark?.at ?? null }) : consolidatePrompt(bot.name);
-        await this.deps.sdk.threads.send({ threadId: fork.id, mode: "auto", input: [{ type: "text", text: prompt, mentions: [] }] } as never);
-      } catch (error) {
-        await this.close(this.review(fork.id)!, `Couldn't start: ${error instanceof Error ? error.message : String(error)}`, true);
-        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { forked: true });
-      }
       this.deps.changed();
-      return true;
+      launching = true;
+      const launch = async () => {
+        try {
+          // A message sent while the fork's workspace is still provisioning waits in its queue and
+          // isn't sent on its own: wait until it's ready.
+          await this.provisioned(fork.id);
+          // Archived with its source (keepThroughArchive couldn't keep it out): it can't run.
+          if ((await this.deps.sdk.threads.get({ threadId: fork.id }) as ThreadLike).archivedAt) throw new Error("It was archived with its conversation.");
+          if (model) {
+            const picked = models?.find((each) => each.model === model);
+            const efforts = picked?.supportedReasoningEfforts?.map((each) => each.reasoningEffort) ?? [];
+            const low = ["none", "low", "medium"].find((each) => efforts.includes(each));
+            await this.deps.sdk.threads.update({ threadId: fork.id, model, ...(low ? { reasoningLevel: low } : {}) } as never);
+          }
+          const prompt = kind === "review" ? reviewPrompt({ name: bot.name, reason, since: reason === "archive" ? null : mark?.at ?? null }) : consolidatePrompt(bot.name);
+          await this.deps.sdk.threads.send({ threadId: fork.id, mode: "auto", input: [{ type: "text", text: prompt, mentions: [] }] } as never);
+        } catch (error) {
+          await this.close(this.review(fork.id)!, `Couldn't start: ${error instanceof Error ? error.message : String(error)}`, true);
+          throw Object.assign(error instanceof Error ? error : new Error(String(error)), { forked: true });
+        } finally {
+          this.starting.delete(botId);
+        }
+        this.deps.changed();
+      };
+      return { forkId: fork.id, launch };
     } finally {
-      this.starting.delete(botId);
+      // Until launch ends, the Bot counts as starting a review (its row is running anyway).
+      if (!launching) this.starting.delete(botId);
     }
   }
 
