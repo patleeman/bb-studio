@@ -300,7 +300,7 @@ are.
 2. **The sender's history:** how the user closed this Bot's Signals email
    cards from the same address in the last 180 days (the newest 20 that
    count; the feed's own closed items, read for their sender and outcome
-   only, through one indexed query). Archived, filed, deleted or junk
+   only, through one query on an index by sender domain, or by sender). Archived, filed, deleted or junk
    count as Archive; sent or replied as Send reply; forwarded as Forward;
    read as Mark read (done in Fastmail counts too). With 3 or more such
    closes and one action at 60 % or more of them, that action goes first.
@@ -313,6 +313,9 @@ are.
    sender and the summary, which for mail is the subject and a snippet,
    never the body). For an `ask`, the question rides on the routing
    question (one call per email); asked there, it is never asked again.
+   Routing never depends on it: Jev answers every question or none, so
+   when that call fails (other than by running out of time), the routing
+   question is asked again alone and the card gets Archive.
    Otherwise at most 4 questions at a time, 5 s each, and 8 s for the whole
    batch: once that is spent, the rest go out with Archive. Below 60 %
    confidence, a failure or a timeout falls back.

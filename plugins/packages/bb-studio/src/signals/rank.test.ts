@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { askSystemOne } from "../decisions/server/system-one";
 import { resolveActions } from "../feed/actions";
 import { FeedStore } from "../feed/store";
 import { validatePublish } from "../feed/validate";
@@ -44,6 +45,8 @@ function deps(results: unknown[], extra: Partial<RulesDeps> & { history?: Record
 const cardResult = (id: string, rank?: string, address?: string, extra: Record<string, unknown> = {}) => ({ id, result: "card", card: card(address), ...(rank ? { rank } : {}), ...extra });
 
 describe("ranking an email card's primary", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("publishes Archive first by default, and Send first on a card that shows a draft", () => {
     const payload = { from: { name: "Ines" }, subject: "s", received: T0, body: "b" };
     const plain = resolveActions({ kind: "email", payload });
@@ -159,7 +162,7 @@ describe("ranking an email card's primary", () => {
     expect(rulings.get("4")?.note).toMatch(/Jev unsure/);
   });
 
-  it("folds the primary into the routing ask: one call to Jev per email, never a second", async () => {
+  it("folds the primary into the routing ask: one call to Jev per email that answers, and never a second primary question", async () => {
     const ask = (rank: string) => ({ id: "x", result: "ask", question: "Needs the user?", options: { card: "Yes", drop: "No" }, card: card(), fallback: "card", rank });
     const answered = deps([{ ...ask("history+jev"), id: "1" }, { ...ask("history+jev"), id: "2" }], {
       ask: async (input) => {
@@ -169,8 +172,9 @@ describe("ranking an email card's primary", () => {
       },
     });
     const rulings = await rule("mail", config, [event("1"), event("2")], answered.deps, T0);
-    expect(answered.asked).toHaveLength(2);
-    expect(answered.asked.map((input) => Object.keys(input.questions))).toEqual([["route", "primary"], ["route", "primary"]]);
+    // Email 2's folded call failed: the route alone was asked once more (it failed too).
+    expect(answered.asked).toHaveLength(3);
+    expect(answered.asked.map((input) => Object.keys(input.questions))).toEqual([["route", "primary"], ["route", "primary"], ["route"]]);
     expect(ids(rulings.get("1")?.card?.actions)[0]).toBe("forward");
     expect(rulings.get("1")?.note).toMatch(/^primary: forward \(Jev 80%\); Jev: card/);
     // The ask failed and fell back to the card: Archive, without asking again.
@@ -185,6 +189,40 @@ describe("ranking an email card's primary", () => {
     const byHistory = (await rule("mail", config, [event("1")], known.deps, T0)).get("1")!;
     expect(known.asked.map((input) => Object.keys(input.questions))).toEqual([["route"]]);
     expect(ids(byHistory.card?.actions)[0]).toBe("read");
+  });
+
+  it("routes with Jev even when its answer to the folded primary is bad: the real checks refuse it, the route is asked alone", async () => {
+    // Jev through the real System One client (its checkedAnswers), one provider, fetch staged.
+    const bodies: { state: string; questions: Record<string, unknown> }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init!.body)) as { state: string; questions: Record<string, unknown> };
+      bodies.push(body);
+      const route = { type: "choice", choice: "card", confidence: 0.9, probabilities: { card: 0.9, drop: 0.1 } };
+      if (!body.questions.primary) return Response.json({ answers: { route } });
+      // Event 1: the primary left out; event 2: an option the question doesn't have.
+      return Response.json({ answers: body.state.includes("Renewal 1") ? { route } : { route, primary: { type: "choice", choice: "explode", confidence: 0.9, probabilities: { explode: 0.9 } } } });
+    });
+    const realJev: RulesDeps["ask"] = async (input, signal) => {
+      try { return { ok: true, answers: (await askSystemOne({ zenApiKey: "k" }, { state: input.state, questions: input.questions }, signal, {})).answers }; } catch (error) { return { ok: false, error: (error as Error).message }; }
+    };
+    const ask = (id: string) => ({ id, result: "ask", question: "Needs the user?", options: { card: "Yes", drop: "No" }, card: card(), fallback: "drop", rank: "history+jev" });
+    const run = deps([ask("1"), ask("2")], { ask: realJev });
+    const rulings = await rule("mail", config, [event("1"), event("2")], run.deps, T0);
+    for (const id of ["1", "2"]) {
+      // Routed by Jev (not the "drop" fallback); the primary is Archive.
+      expect(rulings.get(id)).toMatchObject({ result: "card", rank: null, note: expect.stringMatching(/^primary: archive \(Jev failed\); Jev: card \(90%\)$/) });
+      expect(ids(rulings.get(id)?.card?.actions)[0]).toBe("archive");
+    }
+    // Each email: the folded call, then the route alone.
+    expect(bodies.map((body) => Object.keys(body.questions).join("+")).sort()).toEqual(["route", "route", "route+primary", "route+primary"]);
+  });
+
+  it("doesn't ask the route again when the folded call ran out of time", async () => {
+    const ask = { id: "1", result: "ask", question: "Needs the user?", options: { card: "Yes", drop: "No" }, card: card(), fallback: "drop", rank: "history+jev" };
+    const run = deps([ask], { askTimeoutMs: 20, ask: (input, signal) => { run.asked.push(input); return hang(signal); } });
+    const ruling = (await rule("mail", config, [event("1")], run.deps, T0)).get("1")!;
+    expect(run.asked).toHaveLength(1);
+    expect(ruling.result).toBe("drop");
   });
 
   it("ranks only email cards with actions, and only as many as the source's cap still takes", async () => {
@@ -268,19 +306,28 @@ describe("FeedStore.emailSenderHistory", () => {
     expect(store.emailSenderHistory("bot_other", ref, key, COUNTED_OUTCOMES, 0, 20)).toEqual({ address: [], domain: [] });
   });
 
-  it("reads through feed_items_email_sender, and a payload that isn't JSON breaks neither the index nor the query", () => {
+  it("seeks feed_items_email_domain with the domain and feed_items_email_sender without, and a payload that isn't JSON breaks neither the indexes nor the query", () => {
     const { db, store, publish } = setup();
     publish("a", "ines@northwind.example", "archived");
+    publish("b", "friend@gmail.com", "sent");
     // The store's own statement, as it runs.
-    const explained: string[] = [];
-    const prepare = db.prepare.bind(db);
-    (db as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
-      if (sql.includes("ROW_NUMBER()")) explained.push(...(prepare(`EXPLAIN QUERY PLAN ${sql}`).all({ address: "a@b", domain: "b", bot: "bot_main", since: 0, type: "plugin", id: "signals", outcomes: "[]", limit: 1 }) as { detail: string }[]).map((row) => row.detail));
-      return prepare(sql);
-    }) as typeof db.prepare;
-    store.emailSenderHistory("bot_main", ref, { address: "ines@northwind.example", domain: "northwind.example" }, COUNTED_OUTCOMES, 0, 20);
-    expect(explained.join("\n")).toMatch(/USING INDEX feed_items_email_sender/);
-    (db as { prepare: typeof db.prepare }).prepare = prepare;
+    const plan = (key: { address: string; domain: string | null }) => {
+      const explained: string[] = [];
+      const prepare = db.prepare.bind(db);
+      (db as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
+        if (sql.includes("ROW_NUMBER()")) {
+          const params = { address: "a@b", ...(key.domain ? { domain: "b" } : {}), bot: "bot_main", since: 0, type: "plugin", id: "signals", outcomes: "[]", limit: 1 };
+          explained.push(...(prepare(`EXPLAIN QUERY PLAN ${sql}`).all(params) as { detail: string }[]).map((row) => row.detail));
+        }
+        return prepare(sql);
+      }) as typeof db.prepare;
+      try { store.emailSenderHistory("bot_main", ref, key, COUNTED_OUTCOMES, 0, 20); } finally { (db as { prepare: typeof db.prepare }).prepare = prepare; }
+      return explained.join("\n");
+    };
+    expect(plan({ address: "ines@northwind.example", domain: "northwind.example" })).toMatch(/SEARCH feed_items USING INDEX feed_items_email_domain \(bot_id=\? AND <expr>=\? AND closed_at>\?\)/);
+    // A gmail.com sender: a seek on the sender, never a walk of gmail.com.
+    expect(plan({ address: "friend@gmail.com", domain: null })).toMatch(/SEARCH feed_items USING INDEX feed_items_email_sender \(bot_id=\? AND <expr>=\? AND closed_at>\?\)/);
+    expect(store.emailSenderHistory("bot_main", ref, { address: "friend@gmail.com", domain: null }, COUNTED_OUTCOMES, 0, 20)).toEqual({ address: ["sent"], domain: [] });
     db.prepare("UPDATE feed_items SET payload = 'not json' WHERE key = 'a'").run();
     expect(store.emailSenderHistory("bot_main", ref, { address: "ines@northwind.example", domain: "northwind.example" }, COUNTED_OUTCOMES, 0, 20)).toEqual({ address: [], domain: [] });
   });

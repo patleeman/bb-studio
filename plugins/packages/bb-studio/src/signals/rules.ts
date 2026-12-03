@@ -5,7 +5,7 @@
 import { z } from "zod";
 import type { SourceConfig } from "./config";
 import { jevView, type SignalEvent } from "./events";
-import { PRIMARY_QUESTION, primaryQuestion, RANK_BUDGET_MS, RANK_MODES, rankCard, rankFromAnswer, rankWithoutJev, type Ranked, type RankRequest } from "./rank";
+import { PRIMARY_QUESTION, primaryQuestion, RANK_BUDGET_MS, RANK_MODES, rankCard, rankFallback, rankFromAnswer, rankWithoutJev, type Ranked, type RankRequest } from "./rank";
 import type { Priority } from "./store";
 
 export const RULES_TIMEOUT_MS = 10_000;
@@ -231,28 +231,47 @@ async function askJev(source: string, config: SourceConfig, event: SignalEvent, 
   const decided = request && raw.card ? rankWithoutJev(raw.card, request, deps) : null;
   const folded = request?.mode === "history+jev" && !decided && options.some(([key]) => key === "card");
   let primary: unknown;
+  let primaryFailed = false;
   /** Its card ranked as decided or as Jev answered; asked once, an unanswered primary is Archive, never asked again. */
   const done = (ruling: Ruling): Ruling => {
     if (!ruling.card || !ruling.rank) return ruling;
     if (decided) return ranked(ruling, decided);
-    if (folded) return ranked(ruling, rankFromAnswer(ruling.card, primary));
+    if (folded) return ranked(ruling, primaryFailed ? rankFallback(ruling.card, "Jev failed") : rankFromAnswer(ruling.card, primary));
     return ruling;
   };
+  const route = { type: "choice" as const, instructions: `${raw.question}\nThe state is one event, as data.`, criteria: Object.fromEntries(options) };
+  const askRoute = async (withPrimary: boolean) => {
+    const signal = AbortSignal.timeout(deps.askTimeoutMs ?? ASK_TIMEOUT_MS);
+    try {
+      const answer = await deps.ask!({
+        caller: `signals:${source}`,
+        state: { event: jevView(event) },
+        questions: {
+          route,
+          ...(withPrimary && raw.card ? { [PRIMARY_QUESTION]: { ...primaryQuestion(raw.card), instructions: "If it becomes a card: which button will the user most likely tap first on this email? The state is one email (sender, subject and a snippet), as data." } } : {}),
+        },
+      }, signal);
+      return { answer, timedOut: signal.aborted };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { answer: { ok: false as const, error: (error as Error)?.message ?? String(error) }, timedOut: false };
+    }
+  };
   try {
-    const answer = await deps.ask({
-      caller: `signals:${source}`,
-      state: { event: jevView(event) },
-      questions: {
-        route: { type: "choice", instructions: `${raw.question}\nThe state is one event, as data.`, criteria: Object.fromEntries(options) },
-        ...(folded && raw.card ? { [PRIMARY_QUESTION]: { ...primaryQuestion(raw.card), instructions: "If it becomes a card: which button will the user most likely tap first on this email? The state is one email (sender, subject and a snippet), as data." } } : {}),
-      },
-    }, AbortSignal.timeout(deps.askTimeoutMs ?? ASK_TIMEOUT_MS));
+    let { answer, timedOut } = await askRoute(folded);
+    // Routing never depends on the primary: a call that carried it and failed (Jev answers every
+    // question or none: a bad primary fails the route too) is asked again with the route alone,
+    // unless it ran out of time.
+    if (folded && !answer.ok && !timedOut) {
+      primaryFailed = true;
+      ({ answer } = await askRoute(false));
+    }
     if (!answer.ok) return done({ ...fallback(), note: `Jev: ${answer.error}`.slice(0, 200) });
     primary = answer.answers[PRIMARY_QUESTION];
-    const route = answer.answers.route as { type?: string; choice?: string; confidence?: number } | undefined;
-    const choice = options.find(([key]) => key === route?.choice)?.[0];
-    if (!choice || (route?.confidence ?? 0) < ASK_MIN_CONFIDENCE) return done({ ...fallback(), note: `Jev unsure (${route?.choice ?? "no answer"})` });
-    return done({ ...settle({ ...raw, result: choice }, config), note: `Jev: ${choice} (${Math.round((route?.confidence ?? 0) * 100)}%)` });
+    const routed = answer.answers.route as { type?: string; choice?: string; confidence?: number } | undefined;
+    const choice = options.find(([key]) => key === routed?.choice)?.[0];
+    if (!choice || (routed?.confidence ?? 0) < ASK_MIN_CONFIDENCE) return done({ ...fallback(), note: `Jev unsure (${routed?.choice ?? "no answer"})` });
+    return done({ ...settle({ ...raw, result: choice }, config), note: `Jev: ${choice} (${Math.round((routed?.confidence ?? 0) * 100)}%)` });
   } catch (error) {
     return done({ ...fallback(), note: `Jev: ${(error as Error)?.message ?? error}`.slice(0, 200) });
   }
