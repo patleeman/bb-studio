@@ -16,7 +16,7 @@ final class FeedStagedUITests: StagedServerUITestCase {
         try XCTSkipUnless(seeded.contains("fd_staged_email"), "scripts/test-staged.sh seeds the feed (TEST_RUNNER_BBGO_QA_FEED)")
         app.launchArguments += ["-skipPushPrompt", "YES"]
         app.launchStaged(server: qaServer)
-        app.goHome()
+        app.goToConversations()
 
         let row = any("feedRow-fd_staged_email")
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the published email on Home")

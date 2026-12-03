@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Home (8a): the Home tab's root, the desktop's sidebar on one screen. The
-/// Bot, then its conversations with their workers nested under them, BB's
-/// other threads by project, and Archive. Memory is in the Bot's menus, with
-/// its usage. Everything opens pushed over it; Library is a tab of its own,
-/// and Search is the Search tab.
-struct HomeView: View {
+/// Conversations (8a): the Conversations tab's root, the desktop's sidebar
+/// on one screen. The Bot, then its conversations with their workers nested
+/// under them (one that needs the user marked), BB's other threads by
+/// project, and Archive. Memory is in the Bot's menus, with its usage.
+/// Everything opens pushed over it; Home (the feed), Library and Search are
+/// tabs of their own.
+struct ConversationsView: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
-    /// Narrow (the flat Duo's Home column, 9e): a plain list, the Bot on one small row.
+    /// Narrow (the open Duo's list column, 9e): a plain list, the Bot on one small row.
     var column = false
     @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
@@ -17,36 +18,30 @@ struct HomeView: View {
     @State private var projectsOpen = false
 
     private var view: BotThreadsView? { store.view(for: bot.id) }
-    private var feed: FeedStore { FeedStore.shared(botId: bot.id, client: app.client) }
 
     var body: some View {
         List {
             Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
                 .listRowBackground(Color.clear)
-            HomeFeedSection(store: feed)
             conversations
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
             Section {
                 HomePlaceRow(title: "Archive", symbol: "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
             }
         }
-        .modifier(HomeListStyle(column: column))
+        .modifier(ShellListStyle(column: column))
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 44)
         .refreshable {
             MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)
-            async let feedLoad: Void = feed.load()
             await store.refresh()
-            await feedLoad
             if projects.loaded { await loadProjects() }
         }
         .task(id: projectsOpen) {
             if projectsOpen && !projects.loaded { await loadProjects() }
         }
         .onChange(of: view?.conversations.map(\.threadId)) { _, ids in removed.formIntersection(ids ?? []) }
-        .modifier(FeedLoader(store: feed))
-        .overlay(alignment: .bottom) { FeedToastView(store: feed) }
-        .accessibilityIdentifier("home")
+        .accessibilityIdentifier("conversationsList")
     }
 
     @ViewBuilder private var conversations: some View {
@@ -101,7 +96,7 @@ struct HomeView: View {
     }
 }
 
-/// A place of the Bot's on Home (Archive): its glyph, its name and a
+/// A place of the Bot's in Conversations (Archive): its glyph, its name and a
 /// chevron: it pushes.
 struct HomePlaceRow: View {
     let title: String
@@ -131,7 +126,7 @@ struct HomePlaceRow: View {
 
 /// Memory in the Bot's menus: its usage under the name ("1,971 / 2,000 ·
 /// 11 skills"), and a warning in place of the glyph once Core is nearly
-/// full, so it isn't lost behind a tap. It pushes the Memory page on Home.
+/// full, so it isn't lost behind a tap. It pushes the Memory page over Conversations.
 struct MemoryMenuItem: View {
     let botId: String
     let id: String
@@ -150,14 +145,17 @@ struct MemoryMenuItem: View {
     }
 }
 
-/// Home is an inset list on its own page and a plain one as the open Duo's
-/// column. There a plain list's rows get no trailing margin (its stack is
-/// handed the window's trailing inset, a screen away, and the column
-/// ignores it): times and chevrons would touch the divider.
-private struct HomeListStyle: ViewModifier {
-    let column: Bool
+/// A tab's list (Home's feed, Conversations) is an inset list on its own
+/// page and a plain one as the open Duo's column. There a plain list's rows
+/// get no trailing margin (its stack is handed the window's trailing inset,
+/// a screen away, and the column ignores it): times and chevrons would touch
+/// the divider. Without `column`, the shell's column environment decides.
+struct ShellListStyle: ViewModifier {
+    var column: Bool? = nil
+    @Environment(\.shellColumn) private var shellColumn
 
     func body(content: Content) -> some View {
+        let column = column ?? shellColumn
         if column {
             content.listStyle(.plain).safeAreaPadding(.trailing, 12)
         } else {
@@ -240,7 +238,9 @@ struct HomeBotHeader: View {
 }
 
 /// A conversation (8a): its title and time, one line of preview. Running
-/// adds a glyph before the time. Its workers follow as HomeWorkerLines.
+/// adds a glyph before the time. One that needs the user is marked: an amber
+/// dot before its title and its reason in place of the preview, the
+/// desktop sidebar's marker. Its workers follow as HomeWorkerLines.
 struct HomeConversationRow: View {
     let line: BotConversationLine
     let current: Bool
@@ -250,13 +250,12 @@ struct HomeConversationRow: View {
         Button { open(.conversation(line.threadId)) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if line.needsYou != nil { NeedsYouDot() }
                     Text(line.title).font(.body.weight(.semibold)).lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 4)
                     HomeRowStatus(running: line.running, age: BotShell.shortAge(line.updatedAt))
                 }
-                if !line.text.isEmpty {
-                    Text(line.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
+                ConversationRowPreview(line: line)
             }
             .padding(.vertical, 2)
             .contentShape(.rect)
@@ -264,7 +263,32 @@ struct HomeConversationRow: View {
         .tint(.primary)
         .listRowBackground(current ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityValue(line.needsYou.map { "Needs you: \($0)" } ?? "")
         .accessibilityIdentifier("homeConversation-\(line.threadId)")
+    }
+}
+
+/// A conversation row's second line: why it needs the user, in amber, else its latest reply.
+private struct ConversationRowPreview: View {
+    let line: BotConversationLine
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let reason = line.needsYou {
+            Text("Needs you: \(reason)").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
+                .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
+        } else if !line.text.isEmpty {
+            Text(line.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
+/// The needs-you marker: an amber dot.
+struct NeedsYouDot: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Circle().fill(look.needsYou).frame(width: 7, height: 7).accessibilityHidden(true)
     }
 }
 

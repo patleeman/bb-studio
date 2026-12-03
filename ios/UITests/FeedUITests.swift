@@ -6,9 +6,10 @@ import XCTest
 /// Undo; an item opened from its row with Snooze and its toast's Undo,
 /// Forward, Won't do and 👎 in two steps, Ask with the agent's edit kept or
 /// undone, its draft edited above the keyboard; swipes on the rows; the
-/// snoozed list and the empty state. On the iPhone and the folded Duo (the
+/// snoozed list and "Inbox clear". On the iPhone and the folded Duo (the
 /// item's actions at the foot, away from the top left); the open Duo lists
-/// the items on the left and opens one on the right. `FEED_OUT` keeps PNGs.
+/// the items on the left and opens one on the right. Needs you isn't here:
+/// it is the Conversations tab's badge and its rows' marks. `FEED_OUT` keeps PNGs.
 final class FeedUITests: ServerIsolatedUITestCase {
     private let app = XCUIApplication()
     private var isDuo: Bool { UIDevice.current.name.lowercased().contains("duo") }
@@ -51,7 +52,8 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(any("feedRow-fd_meeting").exists, "the meeting in 12 minutes")
         XCTAssertTrue(app.staticTexts["in 12m"].exists || app.staticTexts["in 11m"].exists, "how soon")
         XCTAssertTrue(any("feedNowLine").exists, "the now-line")
-        XCTAssertTrue(any("feedNeedsYou").label.contains("need"), "N need you")
+        XCTAssertFalse(any("feedNeedsYou").exists, "Needs you lives in Conversations now")
+        XCTAssertTrue(app.tab("Conversations").exists, "beside Home")
         XCTAssertLessThan(any("feedRow-fd_overdue").frame.minY, any("feedRow-fd_meeting").frame.minY)
         XCTAssertLessThan(any("feedRow-fd_meeting").frame.minY, any("feedRow-fd_email").frame.minY, "Now & next above the Inbox")
         shot("home-list")
@@ -75,7 +77,10 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Undone'")).firstMatch.waitForExistence(timeout: 10),
                       "undone, and said so")
         shot("home-handled")
-        any("feedHandledClear").tap()
+        // The list is lazy: Clear, at Handled's foot, exists once scrolled to.
+        let clear = any("feedHandledClear")
+        for _ in 0..<4 where !clear.exists { app.swipeUp() }
+        clear.tap()
         XCTAssertTrue(app.staticTexts["Cleared 3 handled"].waitForExistence(timeout: 5), "the toast")
         XCTAssertTrue(handled.waitForNonExistence(timeout: 5), "cleared")
         any("feedToastUndo").tap()
@@ -201,8 +206,8 @@ final class FeedUITests: ServerIsolatedUITestCase {
 
     func testSnoozedListAndEmptyState() throws {
         launch(variant: "empty")
-        XCTAssertTrue(any("feedEmpty").waitForExistence(timeout: 30), "Nothing needs you")
-        XCTAssertTrue(app.staticTexts["Nothing needs you"].exists)
+        XCTAssertTrue(any("feedEmpty").waitForExistence(timeout: 30), "the empty Inbox")
+        XCTAssertTrue(app.staticTexts["Inbox clear"].exists)
         shot("home-empty")
         any("feedSnoozedLink").tap()
         XCTAssertTrue(any("feedSnoozed-fd_snoozed1").waitForExistence(timeout: 10), "the snoozed list")
@@ -210,7 +215,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
         shot("snoozed-list")
         any("feedSnoozed-fd_snoozed1").swipeLeft()
         app.buttons["Bring back"].firstMatch.tap()
-        app.goHome()
+        app.goBack()
         XCTAssertTrue(any("feedRow-fd_snoozed1").waitForExistence(timeout: 10), "brought back")
     }
 
@@ -376,14 +381,16 @@ final class FeedUITests: ServerIsolatedUITestCase {
         shot("duo-open-start")
         let row = any("feedRow-fd_email")
         XCTAssertTrue(row.waitForExistence(timeout: 15), "the list in Home's column")
+        XCTAssertTrue(any("listColumn").exists && any("detailEmpty").exists, "two panes: the list, and nothing open yet")
         app.press(row, id: "feedRow-fd_email")
         XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 10), "the item on the right page")
-        XCTAssertTrue(any("conversationColumn").exists)
+        XCTAssertTrue(any("detailColumn").exists)
+        XCTAssertTrue(row.exists, "the list stays beside it")
         XCTAssertTrue(row.isSelected, "the row shows as chosen")
-        shot("duo-open-left")
-        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/split-right")!)
-        sleep(2)
-        shot("duo-open-right")
+        shot("duo-open-item")
+        let other = any("feedRow-fd_pr")
+        app.press(other, id: "feedRow-fd_pr")
+        XCTAssertTrue(other.waitForExistence(timeout: 5) && row.exists, "another row replaces the item, the list stays")
     }
 
     private func shot(_ name: String) {

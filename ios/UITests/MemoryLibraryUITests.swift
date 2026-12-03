@@ -14,7 +14,7 @@ final class MemoryLibraryUITests: ServerIsolatedUITestCase {
     private func launch(_ extra: [String] = []) {
         app.launchArguments += ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list"] + extra
         app.launchOffline()
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
+        XCTAssertTrue(app.openConversations(timeout: 30), "the app opens on Home")
     }
 
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }

@@ -1,9 +1,10 @@
 import Foundation
 import UserNotifications
 
-/// The app icon's badge: how many items need the user across all their Bots
-/// (`feed.badge`). A needs-you push sets it too; the app counts again when the
-/// Feed changes, on reconnect and after a lock-screen Handled or Snooze.
+/// The app icon's badge: how many conversations need the user across all
+/// their Bots (`needsYou.count`). A needs-you push sets it too; the app
+/// counts again when the conversations change, on reconnect and after a
+/// lock-screen Handled or Snooze.
 @MainActor
 enum AppBadge {
     private static var pending: Task<Void, Never>?
@@ -18,9 +19,9 @@ enum AppBadge {
         }
     }
 
-    /// Counts again now. A server before `feed.badge`, or one that can't be reached, leaves the badge as it is.
+    /// Counts again now. A server that can't count, or can't be reached, leaves the badge as it is.
     static func update(_ client: BBClient) async {
-        guard let count = try? await client.feedBadge() else { return }
+        guard let count = try? await client.needsYouCount() else { return }
         try? await UNUserNotificationCenter.current().setBadgeCount(max(0, count))
     }
 }

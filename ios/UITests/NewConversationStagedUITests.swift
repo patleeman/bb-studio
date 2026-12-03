@@ -12,8 +12,8 @@ final class NewConversationStagedUITests: StagedServerUITestCase {
     func testTheConversationStartsOnThePickedProviderModelReasoningAndPermissions() throws {
         app.launchArguments += ["-skipPushPrompt", "YES"]
         app.launchStaged(server: qaServer)
-        app.goHome()
-        let new = app.homeNew
+        app.goToConversations()
+        let new = app.conversationsNew
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New conversation")
         new.tap()
         let agent = app.buttons["newThreadAgent"]

@@ -48,10 +48,10 @@ final class ShellControlStripUITests: ServerIsolatedUITestCase {
     }
 
     private func strip(_ state: String, file: StaticString = #filePath, line: UInt = #line) -> Strip {
-        for id in ["homePane", "homeNew", "workbenchButton", "conversationMore"] {
+        for id in ["listPane", "conversationsNew", "workbenchButton", "conversationMore"] {
             XCTAssertTrue(element(id).waitForExistence(timeout: 10), "\(state): \(id)", file: file, line: line)
         }
-        let strip = Strip(home: element("homePane").frame, new: element("homeNew").frame,
+        let strip = Strip(home: element("listPane").frame, new: element("conversationsNew").frame,
                           workbench: element("workbenchButton").frame, more: element("conversationMore").frame)
         // One group: the same column, one above another.
         for frame in [strip.new, strip.workbench, strip.more] {
@@ -157,26 +157,26 @@ final class ShellControlStripUITests: ServerIsolatedUITestCase {
             launch(posture: posture)
             window("landscape", landscape)
             XCTAssertTrue(element("workbenchPage").waitForExistence(timeout: 10))
-            XCTAssertFalse(element("homeColumn").exists, "\(posture): Home doesn't fit beside both")
+            XCTAssertFalse(element("conversationsColumn").exists, "\(posture): Home doesn't fit beside both")
             let first = strip("\(posture): Workbench shown, Home hidden")
             assertTheStackReachesTheEdge("\(posture): Workbench shown, Home hidden")
             assertTitlesOverTheirPanes("\(posture): at the root")
 
             // Home over the conversation: modal, so only a tap where its button is reaches it.
-            app.press(element("homePane"), id: "homePane")
-            XCTAssertTrue(element("homeOverlayScrim").waitForExistence(timeout: 10), "\(posture): Home over the conversation")
+            app.press(element("listPane"), id: "listPane")
+            XCTAssertTrue(element("listOverlayScrim").waitForExistence(timeout: 10), "\(posture): Home over the conversation")
             tap(first.home)
-            XCTAssertTrue(element("homeOverlayScrim").waitForNonExistence(timeout: 10),
+            XCTAssertTrue(element("listOverlayScrim").waitForNonExistence(timeout: 10),
                           "\(posture): Home's button, in the same place over Home, closes it")
             XCTAssertEqual(strip("\(posture): after Home over"), first)
 
             app.press(element("workbenchButton"), id: "workbenchButton")
-            XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "\(posture): Workbench hidden, Home fits beside")
+            XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "\(posture): Workbench hidden, Home fits beside")
             XCTAssertEqual(strip("\(posture): Workbench hidden, Home shown"), first)
             assertTheStackReachesTheEdge("\(posture): Workbench hidden, Home shown")
 
-            app.press(element("homePane"), id: "homePane")
-            XCTAssertTrue(element("homeColumn").waitForNonExistence(timeout: 10), "\(posture): Home hidden by hand")
+            app.press(element("listPane"), id: "listPane")
+            XCTAssertTrue(element("conversationsColumn").waitForNonExistence(timeout: 10), "\(posture): Home hidden by hand")
             XCTAssertEqual(strip("\(posture): Workbench hidden, Home hidden"), first)
             assertTheStackReachesTheEdge("\(posture): Workbench hidden, Home hidden")
 
@@ -185,17 +185,17 @@ final class ShellControlStripUITests: ServerIsolatedUITestCase {
             XCTAssertEqual(strip("\(posture): Workbench shown again"), first)
 
             // A worker pushed over the conversation: Back leads, the shell's buttons stay.
-            app.press(element("homePane"), id: "homePane")
-            XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "\(posture): Home over, for a worker")
+            app.press(element("listPane"), id: "listPane")
+            XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "\(posture): Home over, for a worker")
             command("activate?homeWorker-thr_demo_w2")
             XCTAssertTrue(element("conversation-thr_demo_w2").waitForExistence(timeout: 10), "\(posture): a worker, pushed")
-            XCTAssertTrue(element("homePane").waitForExistence(timeout: 10))
+            XCTAssertTrue(element("listPane").waitForExistence(timeout: 10))
             // The system's Back takes the strip's first slot; the shell's buttons follow it, in the same column.
             let back = element("BackButton")
             XCTAssertTrue(back.exists, "\(posture): Back over a pushed worker")
             XCTAssertEqual(back.frame.midX, first.home.midX, accuracy: 1, "\(posture): Back in the strip")
             XCTAssertEqual(back.frame.midY, first.home.midY, accuracy: 1, "\(posture): Back where Home's button was")
-            let home = element("homePane").frame
+            let home = element("listPane").frame
             XCTAssertEqual(home.midX, first.home.midX, accuracy: 1, "\(posture): Home's button in the strip")
             XCTAssertGreaterThan(home.minY, back.frame.maxY, "\(posture): under Back")
             XCTAssertLessThan(home.minY - back.frame.maxY, 30, "\(posture): right under it, the next slot")
@@ -231,7 +231,7 @@ final class ShellControlStripUITests: ServerIsolatedUITestCase {
         let workbench = element("workbenchButton")
         let more = element("conversationMore")
         XCTAssertTrue(workbench.waitForExistence(timeout: 10))
-        XCTAssertFalse(element("homePane").exists, "folded: Home is Back, no sidebar")
+        XCTAssertFalse(element("listPane").exists, "folded: Home is Back, no sidebar")
         let frames = (workbench.frame, more.frame)
         XCTAssertGreaterThan(frames.0.minX, outer.width - 84, "in the strip, at the trailing edge")
         app.press(workbench, id: "workbenchButton")

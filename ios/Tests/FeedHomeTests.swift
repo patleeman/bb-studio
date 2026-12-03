@@ -29,9 +29,9 @@ final class FeedHomeTests: XCTestCase {
         return Studio.FeedItem.decode(Studio.FeedItem.self, from: .object(fields))!
     }
 
-    private func row(_ id: String, at: Int? = nil, overdue: Bool = false, needsYou: Bool = false, filters: [String] = [],
+    private func row(_ id: String, at: Int? = nil, overdue: Bool = false, filters: [String] = [],
                      kind: String = "text", payload: [String: StudioJSONValue] = [:]) -> FeedHomeRow {
-        FeedHomeRow(item: item(id, kind: kind, payload: payload), id: id, at: at, overdue: overdue, needsYou: needsYou, filters: filters)
+        FeedHomeRow(item: item(id, kind: kind, payload: payload), id: id, at: at, overdue: overdue, filters: filters)
     }
 
     // MARK: Rows
@@ -39,16 +39,15 @@ final class FeedHomeTests: XCTestCase {
     func testHomeDecodesIntoRows() throws {
         let json = #"""
         {"botId":"bot_a","now":1,"day":{"start":0,"end":10,"tomorrowEnd":20,"timeZone":"UTC"},
-         "next":[{"item":{"id":"fd_1","kind":"event","title":"Design sync"},"at":5,"end":8,"overdue":false,"snoozed":false,"toAnswer":false,"needsYou":true,"filters":["calendar"]},
+         "next":[{"item":{"id":"fd_1","kind":"event","title":"Design sync"},"at":5,"end":8,"overdue":false,"snoozed":false,"toAnswer":false,"filters":["calendar"]},
                  {"item":{"kind":"event"},"at":6}],
          "later":[],"tomorrow":0,"inbox":[],"handled":[{"id":"h1","text":"Archived 3","who":"Comms","at":2,"undo":true}],
-         "held":[],"filters":[{"id":"calendar","name":"Calendar","icon":"Calendar","count":1}],"needsYou":1}
+         "held":[],"filters":[{"id":"calendar","name":"Calendar","icon":"Calendar","count":1}]}
         """#
         let home = try JSONDecoder().decode(Studio.FeedHomeOutput.self, from: Data(json.utf8))
         let rows = (home.next ?? []).compactMap(FeedHomeRow.init)
         XCTAssertEqual(rows.map(\.id), ["fd_1"], "a row without an item id is dropped")
         XCTAssertEqual(rows.first?.at, 5)
-        XCTAssertEqual(rows.first?.needsYou, true)
         XCTAssertEqual(rows.first?.filters, ["calendar"])
         XCTAssertEqual(home.handled?.first?.undo, true)
         XCTAssertEqual(home.day?.zone, utc)
@@ -61,7 +60,6 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertEqual(home.inbox?.compactMap { $0.item?.id }, ["fd_1", "fd_2"])
         XCTAssertEqual(home.held?.first?.items?.first?.id, "fd_3")
         XCTAssertEqual(home.next?.isEmpty, true)
-        XCTAssertEqual(home.needsYou, 0)
     }
 
     // MARK: What rows say
@@ -140,8 +138,7 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertEqual(FeedHomeFormat.plain("Plain, as it was"), "Plain, as it was")
         XCTAssertEqual(FeedHomeFormat.plain("#hashtag stays and 3.5 million stays"), "#hashtag stays and 3.5 million stays")
         XCTAssertEqual(FeedHomeFormat.plain("*Emphasis* at the start"), "Emphasis at the start")
-        let row = FeedHomeRow(item: item("b", extra: ["summary": .string("## Today\n- **Three** posts")]), id: "b", at: 1, overdue: false,
-                              needsYou: false, filters: [])
+        let row = FeedHomeRow(item: item("b", extra: ["summary": .string("## Today\n- **Three** posts")]), id: "b", at: 1, overdue: false, filters: [])
         XCTAssertEqual(FeedHomeFormat.detail(row, dayStart: 0, timeZone: utc), "Today Three posts")
     }
 
@@ -168,8 +165,6 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertEqual(FeedHomeFormat.nowLineIndex(rows, now: ms(2, 15)), 3, "after everything")
         XCTAssertEqual(FeedHomeFormat.headsUp(rows, now: now)?.id, "a", "within the hour beats overdue")
         XCTAssertEqual(FeedHomeFormat.headsUp(rows, now: ms(2, 11))?.id, "o", "nothing within the hour: the overdue one")
-        XCTAssertEqual(FeedHomeFormat.needsYouText(1), "1 needs you")
-        XCTAssertEqual(FeedHomeFormat.needsYouText(2), "2 need you")
     }
 
     // MARK: Sections
@@ -262,52 +257,59 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertTrue(category.actions.allSatisfy { $0.options.contains(.authenticationRequired) })
     }
 
-    func testFeedActionsWithoutAnItemOpenTheApp() async {
-        let handled = await NotificationActions.handleFeed(NotificationActions.handled, ["threadId": "thr_1"])
-        XCTAssertFalse(handled, "no feedItemId: the tap opens the app instead")
+    func testNeedsYouActionsWithoutAConversationOpenTheApp() async {
+        let handled = await NotificationActions.handleNeedsYou(NotificationActions.handled, ["serverId": "srv_1"])
+        XCTAssertFalse(handled, "no threadId: the tap opens the app instead")
     }
 
-    func testLockScreenActionsDropQuietlyOnAClosedItemAndCountTheBadgeAgain() async {
-        XCTAssertTrue(NotificationActions.acts(on: Studio.FeedItem(id: "fd_1", state: .snoozed)))
-        XCTAssertFalse(NotificationActions.acts(on: Studio.FeedItem(id: "fd_1", state: .done)))
-        XCTAssertFalse(NotificationActions.acts(on: nil), "gone")
+    func testHandledClearsTheConversationsMarkAndSnoozeComesBackInAnHour() async throws {
+        // A push from before the feed let needs-you go still names its conversation: the action is about that.
         let info: [AnyHashable: Any] = ["feedItemId": "fd_1", "serverId": "srv_1", "threadId": "thr_1"]
+        let now = Date(timeIntervalSince1970: 1_000)
 
-        let closed = LockScreenServer(state: "done")
-        let droppedQuietly = await NotificationActions.handleFeed(NotificationActions.handled, info, client: closed.client)
-        XCTAssertTrue(droppedQuietly)
-        XCTAssertEqual(closed.calls, ["feed.item.get", "feed.badge"], "already closed: nothing runs, no failure note")
+        let handled = LockScreenServer()
+        let cleared = await NotificationActions.handleNeedsYou(NotificationActions.handled, info, now: now, client: handled.client)
+        XCTAssertTrue(cleared)
+        XCTAssertEqual(handled.calls, ["needsYou.handled", "needsYou.count"])
+        XCTAssertEqual(handled.inputs.first?["threadId"], "thr_1")
 
-        let open = LockScreenServer(state: "new")
-        let snoozed = await NotificationActions.handleFeed(NotificationActions.snooze, info, client: open.client)
+        let snoozing = LockScreenServer()
+        let snoozed = await NotificationActions.handleNeedsYou(NotificationActions.snooze, info, now: now, client: snoozing.client)
         XCTAssertTrue(snoozed)
-        XCTAssertEqual(open.calls, ["feed.item.get", "feed.snooze", "feed.badge"])
+        XCTAssertEqual(snoozing.calls, ["needsYou.snooze", "needsYou.count"])
+        XCTAssertEqual(snoozing.inputs.first?["until"], .number(1_000_000 + 3_600_000))
     }
 
-    func testNowNextListsWhatsStillAheadThenWhatNeedsYou() {
+    func testTheBadgeFallsBackToFeedBadgeOnAnOlderServer() async throws {
+        let older = LockScreenServer(missing: ["needsYou.count"])
+        let count = try await older.client.needsYouCount()
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(older.calls, ["needsYou.count", "feed.badge"])
+    }
+
+    func testNowNextListsWhatsStillAhead() {
         let now = ms(2, 13, 48)
         let facts = NowNextFacts(timed: [
             NowNextRow(id: "o", title: "Overdue", at: ms(1, 17), overdue: true),
             NowNextRow(id: "past", title: "Standup", at: ms(2, 9), end: ms(2, 9, 15)),
             NowNextRow(id: "on", title: "Running", at: ms(2, 13, 30), end: ms(2, 14)),
             NowNextRow(id: "next", title: "Design sync", at: ms(2, 14)),
-        ], needing: [NowNextRow(id: "pick", title: "Pick a hotel", needsYou: true)], needsYou: 2, timeZone: "UTC")
+        ], timeZone: "UTC")
         let date = Date(timeIntervalSince1970: Double(now) / 1000)
-        XCTAssertEqual(facts.rows(at: date, limit: 8).map(\.id), ["o", "on", "next", "pick"])
+        XCTAssertEqual(facts.rows(at: date, limit: 8).map(\.id), ["o", "on", "next"])
         XCTAssertEqual(facts.rows(at: date, limit: 2).map(\.id), ["o", "on"])
         XCTAssertEqual(facts.zone, utc)
     }
 
-    func testTheLockedLockScreenWidgetSaysOnlyTheCountAndTheTime() {
+    func testTheLockedLockScreenWidgetSaysOnlyTheTime() {
         let date = Date(timeIntervalSince1970: Double(ms(2, 13, 48)) / 1000)
         let timed = [
             NowNextRow(id: "o", title: "Overdue", at: ms(1, 17), overdue: true),
             NowNextRow(id: "on", title: "Running", at: ms(2, 13, 30), end: ms(2, 14)),
             NowNextRow(id: "next", title: "Design sync", at: ms(2, 14)),
         ]
-        XCTAssertEqual(NowNextFacts(timed: timed, needing: [], needsYou: 2, timeZone: "UTC").lockedSummary(at: date), "2 need you · next 2:00")
-        XCTAssertEqual(NowNextFacts(timed: timed, needing: [], needsYou: 0, timeZone: "UTC").lockedSummary(at: date), "Next 2:00")
-        XCTAssertEqual(NowNextFacts(timed: Array(timed.prefix(2)), needing: [], needsYou: 1, timeZone: "UTC").lockedSummary(at: date), "1 needs you")
+        XCTAssertEqual(NowNextFacts(timed: timed, timeZone: "UTC").lockedSummary(at: date), "Next 2:00")
+        XCTAssertNil(NowNextFacts(timed: Array(timed.prefix(2)), timeZone: "UTC").lockedSummary(at: date), "nothing still to start")
         XCTAssertNil(NowNextFacts.empty.lockedSummary(at: date))
     }
 
@@ -318,20 +320,29 @@ final class FeedHomeTests: XCTestCase {
     }
 }
 
-/// A server for the lock-screen actions: the item in `state`, and which Studio RPCs ran.
+/// A server for the lock-screen actions: which Studio RPCs ran, with what,
+/// and the badge's count. `missing`: methods it answers as unknown (an older server).
 private final class LockScreenServer: @unchecked Sendable {
     let client = BBClient(baseURL: URL(string: "http://lock-screen.test")!)
     private let lock = NSLock()
     private var called: [String] = []
+    private var received: [JSONValue] = []
     var calls: [String] { lock.withLock { called } }
+    var inputs: [JSONValue] { lock.withLock { received } }
 
-    init(state: String) {
-        client.transport = { [self] _, path, _ in
+    init(missing: Set<String> = []) {
+        client.transport = { [self] _, path, body in
             if path.hasSuffix("/mobile/http/identity") { return (200, Data(#"{"serverId":"srv_1"}"#.utf8)) }
             let method = String(path.split(separator: "/").last ?? "")
-            lock.withLock { called.append(method) }
-            let item: JSONValue = ["id": "fd_1", "state": .string(state)]
-            let result: JSONValue = method == "feed.badge" ? ["count": 1] : ["item": item]
+            let input = body.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+            lock.withLock {
+                called.append(method)
+                if let input { received.append(input) }
+            }
+            if missing.contains(method) {
+                return (404, Data(#"{"ok":false,"error":{"code":"unknown_method","message":"Unknown method"}}"#.utf8))
+            }
+            let result: JSONValue = method.hasSuffix(".count") || method == "feed.badge" ? ["count": 1] : ["ok": true]
             return (200, try JSONEncoder().encode(["ok": true, "result": result] as JSONValue))
         }
     }
