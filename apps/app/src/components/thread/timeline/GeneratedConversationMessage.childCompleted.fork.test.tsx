@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import type { PromptTextMention } from "@bb/domain";
@@ -27,39 +28,45 @@ function renderChildCompleted(text: string) {
           },
         ];
   return render(
-    <MemoryRouter>
-      <RouteNavigationProvider>
-        <ThreadTimelineNavigationProvider
-          environmentId={null}
-          hostId={null}
-          onOpenLocalFileLink={() => false}
-          resolveMentionLink={() => null}
-          threadId="thr_parent"
-          workspaceRootPath="/workspace"
-        >
-          <ConversationMessageContent
-            role="user"
-            initiator="system"
-            senderThreadId={null}
-            senderThreadTitle={null}
-            senderIsPluginSideChat={false}
-            systemMessageKind="child-completed"
-            systemMessageSubject={{
-              kind: "thread",
-              threadId: "thr_child",
-              threadName: "Rebuild comments",
-            }}
-            attachments={null}
-            mentions={mentions}
-            text={text}
-            timestamp={0}
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <RouteNavigationProvider>
+          <ThreadTimelineNavigationProvider
+            environmentId={null}
+            hostId={null}
+            onOpenLocalFileLink={() => false}
+            resolveMentionLink={() => null}
             threadId="thr_parent"
-            turnRequest={{ isGrouped: false, kind: "message", status: "accepted" }}
-            projectId="proj_demo"
-          />
-        </ThreadTimelineNavigationProvider>
-      </RouteNavigationProvider>
-    </MemoryRouter>,
+            workspaceRootPath="/workspace"
+          >
+            <ConversationMessageContent
+              role="user"
+              initiator="system"
+              senderThreadId={null}
+              senderThreadTitle={null}
+              senderIsPluginSideChat={false}
+              systemMessageKind="child-completed"
+              systemMessageSubject={{
+                kind: "thread",
+                threadId: "thr_child",
+                threadName: "Rebuild comments",
+              }}
+              attachments={null}
+              mentions={mentions}
+              text={text}
+              timestamp={0}
+              threadId="thr_parent"
+              turnRequest={{
+                isGrouped: false,
+                kind: "message",
+                status: "accepted",
+              }}
+              projectId="proj_demo"
+            />
+          </ThreadTimelineNavigationProvider>
+        </RouteNavigationProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -78,7 +85,7 @@ const WORKER_RESULT = [
 ].join("\n");
 
 describe("a finished worker's line", () => {
-  it("shows the first line of the worker's result, not a cut-off \"completed:\"", () => {
+  it('shows the first line of the worker\'s result, not a cut-off "completed:"', () => {
     const { container } = renderChildCompleted(WORKER_RESULT);
     expect(
       screen.getByText("Saved page: Bullet Journal, PARA, Zettelkasten", {
@@ -111,7 +118,9 @@ describe("a finished worker's line", () => {
         "PARA fits you best.",
       ].join("\n"),
     );
-    expect(screen.getByText("PARA fits you best.", { exact: false })).not.toBeNull();
+    expect(
+      screen.getByText("PARA fits you best.", { exact: false }),
+    ).not.toBeNull();
     expect(container.textContent).not.toContain("| Zettelkasten |");
     expect(container.textContent).not.toContain("Comparison");
   });
