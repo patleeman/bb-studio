@@ -417,6 +417,38 @@ describe("the desktop's Mark handled and Snooze", () => {
     expect(t.notified).toHaveLength(2);
   });
 
+  it("a snoozed question in a visible thread (no push when new) pushes when its snooze ends", async () => {
+    const t = setup();
+    t.setAsks([ask({ threadId: "thr_conv", conversation: "thr_conv", label: "Which hotel?", pushTo: null })]);
+    await t.check();
+    expect(t.notified).toEqual([]);
+    expect(await t.needsYou.snooze("thr_conv", t.clock.now + 60 * 60_000)).toBe(true);
+    t.clock.now += 60 * 60_000;
+    await t.check();
+    expect(t.notified.map((push) => [push.conversationId, push.body])).toEqual([["thr_conv", "Which hotel?"]]);
+    await t.check();
+    expect(t.notified).toHaveLength(1);
+  });
+
+  it("checks when the soonest snooze ends, not on the next periodic check, and follows a snooze moved later", async () => {
+    const t = setup();
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    t.setAsks([ask(), ask({ threadId: "thr_main", conversation: "thr_main", interactionId: "int_m", pushTo: "thr_main" })]);
+    await t.check();
+    expect(t.notified).toHaveLength(2);
+    await t.needsYou.snooze("thr_conv", t.clock.now + 40);
+    await t.needsYou.snooze("thr_main", t.clock.now + 40);
+    // thr_main is snoozed again, for longer: only thr_conv's end is due.
+    await t.needsYou.snooze("thr_main", t.clock.now + 60 * 60_000);
+    expect(t.needsYou.count()).toBe(0);
+    t.clock.now += 40;
+    await wait(150);
+    await t.settle();
+    expect([t.needsYou.count(), t.threads.get("thr_conv")!.needsYouHold, t.threads.get("thr_main")!.needsYouHold?.kind]).toEqual([1, undefined, "snoozed"]);
+    expect(t.notified.slice(2).map((push) => push.conversationId)).toEqual(["thr_conv"]);
+    t.needsYou.dispose();
+  });
+
   it("Handled ends a snooze; neither works on a conversation that doesn't need the user", async () => {
     const t = setup();
     t.setAsks([ask()]);

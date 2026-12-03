@@ -45,6 +45,9 @@ export const NEEDS_YOU_EVERY_MS = 3 * 60_000;
 /** How long the pushed and set-aside keys of asks that are gone are kept: a late read can't push them again. */
 export const NEEDS_YOU_FORGET_MS = 7 * 24 * 60 * 60_000;
 const REASON_MAX = 200;
+/** How long after a snooze's time its check runs, and the longest setTimeout wait. */
+const SNOOZE_END_SLACK_MS = 25;
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export type NeedsYouAsk =
   /** One raiser's mark on a conversation ("bot" or "user"); `at` is when it was first raised (it stays while the mark is set). */
@@ -137,6 +140,8 @@ export class NeedsYouMarks {
   private lastAsks: NeedsYouAsk[] = [];
   /** The conversations set aside or snoozed (syncHolds). */
   private holds = new Map<string, NeedsYouHold>();
+  /** Runs a check when the soonest snooze ends (armSnoozeEnd). */
+  private snoozeEnd: { timer: ReturnType<typeof setTimeout>; at: number } | null = null;
 
   constructor(private readonly deps: NeedsYouDeps) {}
 
@@ -194,6 +199,26 @@ export class NeedsYouMarks {
     const same = next.size === this.holds.size && [...next].every(([id, hold]) => JSON.stringify(this.holds.get(id)) === JSON.stringify(hold));
     this.holds = next;
     if (!same) this.deps.hold?.(next);
+    this.armSnoozeEnd(state);
+  }
+
+  /**
+   * A check runs when the soonest snooze ends, so the conversation shows
+   * and pushes again then, not on the next periodic check. Armed again
+   * whenever the snoozes change (every syncHolds).
+   */
+  private armSnoozeEnd(state: MarksState): void {
+    const now = this.now();
+    const soonest = Math.min(...Object.values(state.snoozed).filter((until) => until > now));
+    const at = Number.isFinite(soonest) ? soonest : null;
+    if (this.snoozeEnd?.at === at) return;
+    if (this.snoozeEnd) clearTimeout(this.snoozeEnd.timer);
+    this.snoozeEnd = null;
+    if (at === null || this.disposed) return;
+    // A little after the time, so the check finds it over; setTimeout's longest wait caps it (it re-arms then).
+    const timer = setTimeout(() => { this.snoozeEnd = null; void this.check(); }, Math.min(at - now + SNOOZE_END_SLACK_MS, MAX_TIMER_MS));
+    (timer as { unref?: () => void }).unref?.();
+    this.snoozeEnd = { timer, at };
   }
 
   private async state(): Promise<MarksState> {
@@ -243,7 +268,10 @@ export class NeedsYouMarks {
     for (const [conversation, until] of Object.entries(state.snoozed)) {
       if (until > now) continue;
       delete state.snoozed[conversation];
-      const ask = read.asks.find((each) => each.pushTo === conversation && !(askKey(each) in state.aside));
+      const open = read.asks.filter((each) => !(askKey(each) in state.aside));
+      // Its pushed ask, else its own (a visible thread's question pushes nothing when it is new, but its snooze ends with one).
+      const ask = open.find((each) => each.pushTo === conversation)
+        ?? open.find((each) => (each.kind === "flag" ? each.threadId : each.conversation) === conversation);
       if (!ask || !this.needs(conversation)) continue;
       await this.deps.push({ key: `${askKey(ask)}:snoozed:${until}`, ...askPush(ask), botId: ask.botId }, conversation, false)
         .catch((error: unknown) => this.deps.log?.(`Needs you: the snoozed push for ${conversation} failed: ${error instanceof Error ? error.message : String(error)}`));
@@ -308,5 +336,7 @@ export class NeedsYouMarks {
     this.disposed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.snoozeEnd) clearTimeout(this.snoozeEnd.timer);
+    this.snoozeEnd = null;
   }
 }
