@@ -30,7 +30,7 @@ async function relay() {
     },
   });
   const read = new Map<string, number>();
-  const closedItems = new Set<string>();
+  const answered = new Set<string>();
   // Studio's Needs-you count across the Bots; null: Studio doesn't answer.
   const studio = { count: 2 as number | null };
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
@@ -43,10 +43,10 @@ async function relay() {
         events: { list: async () => [] },
       },
       plugins: {
-        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { itemIds: string[] } }) => {
+        callRpc: async ({ pluginId, method, input }: { pluginId: string; method: string; input: { threadIds: string[] } }) => {
           if (pluginId === "studio" && method === "needsYou.count" && studio.count !== null) return { count: studio.count };
           if (pluginId !== "studio" || method !== "needsYou.open") throw new Error(`no ${method}`);
-          return { open: input.itemIds.filter((id) => !closedItems.has(id)) };
+          return { open: input.threadIds.filter((id) => !answered.has(id)) };
         },
       },
     } as never,
@@ -57,13 +57,13 @@ async function relay() {
     body: JSON.stringify([{ to: PHONE, title, body: "Done", sound: "default", data: { kind: "turn-finished", threadId, projectId: "proj_demo", botId: "bot_1", conversationId: threadId } }] satisfies ExpoMessage[]),
     headers: { "content-type": "application/json" },
   })).json();
-  const needsYou = (threadId: string, title: string, feedItemId: string) => host.harness.behavior.callRpc("notify", {
-    title, body: "Pick a hotel", kind: "needs-you", threadId, conversationId: threadId, botId: "bot_1", projectId: "proj_demo", feedItemId, coalesceKey: `needs-you:${feedItemId}`, badge: 2,
+  const needsYou = (threadId: string, title: string, ask: string) => host.harness.behavior.callRpc("notify", {
+    title, body: "Pick a hotel", kind: "needs-you", threadId, conversationId: threadId, botId: "bot_1", projectId: "proj_demo", coalesceKey: `needs-you:${ask}`, badge: 2,
   });
   const beat = (state: "active" | "away", clientId = "desktop-test1") => host.harness.behavior.callRpc("desk_beat", { clientId, state, source: "system" });
   const status = async () => (await host.harness.behavior.callRpc("push_status", null) as { deskHold: unknown }).deskHold;
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-  return { ...host, sent, read, closedItems, studio, push, needsYou, beat, status, settle };
+  return { ...host, sent, read, answered, studio, push, needsYou, beat, status, settle };
 }
 
 describe("hold phone notifications while at the desk", () => {
@@ -115,7 +115,7 @@ describe("hold phone notifications while at the desk", () => {
       await host.beat("away");
       await host.settle();
       expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Trip", "2 updates while you were away"]);
-      expect(host.sent[0]).toMatchObject({ kind: "needs-you", feedItemId: "fd_1", aps: { category: "BB_NEEDS_YOU", badge: 2 } });
+      expect(host.sent[0]).toMatchObject({ kind: "needs-you", conversationId: "thr_a", aps: { category: "BB_NEEDS_YOU", badge: 2 } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
@@ -127,17 +127,17 @@ describe("hold phone notifications while at the desk", () => {
       host.studio.count = 5;
       await host.beat("away");
       await host.settle();
-      expect(host.sent[0]).toMatchObject({ feedItemId: "fd_1", aps: { badge: 5 } });
+      expect(host.sent[0]).toMatchObject({ conversationId: "thr_a", aps: { badge: 5 } });
       host.studio.count = null;
       await host.beat("active");
       await host.needsYou("thr_b", "Hotel", "fd_2");
       await host.beat("away");
       await host.settle();
-      expect(host.sent[1]).toMatchObject({ feedItemId: "fd_2", aps: { badge: 2 } });
+      expect(host.sent[1]).toMatchObject({ conversationId: "thr_b", aps: { badge: 2 } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
-  it("drops a held needs-you on release once its ask is over: the thread read after it was held, or its Feed item closed", async () => {
+  it("drops a held needs-you on release once its ask is over: the thread read after it was held, or the conversation no longer needs the user", async () => {
     const host = await relay();
     try {
       await host.beat("active");
@@ -145,7 +145,7 @@ describe("hold phone notifications while at the desk", () => {
       await host.needsYou("thr_closed", "Closed", "fd_closed");
       await host.needsYou("thr_open", "Open", "fd_open");
       host.read.set("thr_read", Date.now() + 1_000);
-      host.closedItems.add("fd_closed");
+      host.answered.add("thr_closed");
       await host.beat("away");
       await host.settle();
       expect(host.sent.map((payload) => payload.aps.alert.title)).toEqual(["Open"]);

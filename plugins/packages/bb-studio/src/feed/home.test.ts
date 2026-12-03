@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { NEEDS_YOU_PUBLISHER } from "../needs-you/publisher";
 import type { FeedItem } from "./contract";
-import { anchorOf, filterId, filtersOf, headsUp, homeDay, homeView, mergeFilters, NEEDS_YOU_PUBLISHER_ID, type FilterDeclaration, type HomeDay } from "./home";
+import { anchorOf, filterId, filtersOf, headsUp, homeDay, homeView, mergeFilters, type FilterDeclaration, type HomeDay } from "./home";
 import { feedItem } from "./test/items";
 
 const ZONE = "America/New_York";
@@ -104,16 +103,15 @@ describe("homeView", () => {
     expect(home.tomorrow).toBe(0);
   });
 
-  it("orders the Inbox: Needs you first, then priority, then newest", () => {
-    const needs = { ...feedItem("task"), id: "fd_needs", anchor: null, publisher: { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER_ID, title: "Needs you" }, surfacedAt: NOW - 5 * HOUR };
+  it("orders the Inbox by priority, then newest; nothing in it is marked as needing the user", () => {
+    const task = { ...feedItem("task"), id: "fd_task", anchor: null, surfacedAt: NOW - 5 * HOUR };
     const high = email({ id: "fd_high", key: "h", priority: "high", surfacedAt: NOW - 4 * HOUR });
     const old = email({ id: "fd_old", key: "o", surfacedAt: NOW - 3 * HOUR });
     const woken = email({ id: "fd_woken", key: "w", surfacedAt: NOW - MIN });
-    const home = view([old, woken, high, needs]);
-    expect(home.inbox.map((row) => row.item.id)).toEqual(["fd_needs", "fd_high", "fd_woken", "fd_old"]);
-    expect(home.inbox[0]!.needsYou).toBe(true);
-    expect(home.needsYou).toBe(1);
-    expect(NEEDS_YOU_PUBLISHER_ID).toBe(NEEDS_YOU_PUBLISHER);
+    const home = view([old, woken, high, task]);
+    expect(home.inbox.map((row) => row.item.id)).toEqual(["fd_high", "fd_woken", "fd_old", "fd_task"]);
+    expect(home.inbox[0]).not.toHaveProperty("needsYou");
+    expect(home).not.toHaveProperty("needsYou");
   });
 
   it("turns an older digest item into Handled rows (today's), never an Inbox row", () => {
@@ -160,12 +158,11 @@ describe("filters", () => {
 });
 
 describe("headsUp", () => {
-  it("names what is due within the hour, else what is overdue, and counts what needs you; null hides the line", () => {
+  it("names what is due within the hour, else what is overdue; null hides the line", () => {
     const soon = view([meeting(NOW + 12 * MIN, NOW + HOUR)]);
     expect(headsUp(soon, NOW)?.next?.item.title).toBe("Design sync");
     expect(headsUp(view([meeting(NOW + 3 * HOUR, NOW + 4 * HOUR)]), NOW)).toBeNull();
-    const needs = { ...feedItem("task"), anchor: null, publisher: { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER_ID, title: "Needs you" } };
-    expect(headsUp(view([needs]), NOW)).toEqual({ next: null, needsYou: 1 });
+    expect(headsUp(view([{ ...feedItem("task"), anchor: null }]), NOW)).toBeNull();
     expect(headsUp(view([task(NOW - HOUR)]), NOW)?.next?.overdue).toBe(true);
     // Something coming up within the hour comes before what's overdue.
     expect(headsUp(view([task(NOW - 26 * HOUR), meeting(NOW + 12 * MIN, NOW + HOUR)]), NOW)?.next?.item.title).toBe("Design sync");

@@ -9,16 +9,20 @@ import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 import { readAsks, type AreaAsk, type AskRead, type AskSources, type NeedsYouMark } from "./asks";
-import { askKey, NEEDS_YOU_CALLBACK, NEEDS_YOU_PUBLISHER, NeedsYouFeed, type NeedsYouAsk } from "./publisher";
+import { askKey, emptyState, NeedsYouMarks, type MarksState, type NeedsYouAsk } from "./marks";
 import { linkedThread, NeedsYouPushes } from "./push";
 import { MainPushes, turnRequest } from "../main-push";
 
 const hosts: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
 afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); });
 
-type Notify = { kind: string; threadId: string; conversationId: string; botId: string; feedItemId: string; title: string; body: string; projectId: string; coalesceKey: string; quietsReply: boolean };
+type Notify = { kind: string; threadId: string; conversationId: string; botId: string; title: string; body: string; projectId: string; coalesceKey: string; quietsReply: boolean; badge?: number; feedItemId?: string };
 
-/** The real feed (store and service) on a fake host, the Needs you publisher on it, and the phone as the mobile plugin's notify. */
+/**
+ * Needs you on a real BotThreads store (the marks) and the real feed (to show
+ * nothing reaches it), with the phone as the mobile plugin's notify. `setAsks`
+ * is what the read finds; null: a source couldn't be read.
+ */
 function setup() {
   const notified: Notify[] = [];
   const order: string[] = [];
@@ -37,6 +41,7 @@ function setup() {
       },
       threads: {
         get: async ({ threadId }: { threadId: string }) => ({ id: threadId, title: "A thread", projectId: "proj_1" }),
+        timeline: async () => ({ rows: [] }),
         // BB answers a send with the sequence of the request it made of it.
         send: async (input: Record<string, unknown>) => { sends.push(input); return { ok: true, delivery: "sent", messageSequence: 100 + sends.length }; },
       },
@@ -44,64 +49,68 @@ function setup() {
   } as never);
   hosts.push(host);
   const db = migratedSqlDb();
+  const threads = new BotThreads({ db, sdk: host.bb.sdk, signals: () => ({}) as never, changed: () => {}, now: () => 1_000 });
+  for (const id of ["thr_main", "thr_conv", "thr_b", "thr_old"]) {
+    db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES (?, 'bot_a', 'conversation', ?, 'created', 1, 1, ?)").run(id, id === "thr_main" ? 1 : 0, id === "thr_old" ? 5 : null);
+  }
   const bots = { list: () => [{ id: "bot_a", threadId: "thr_main" }], forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: (id?: string) => (!id || id === "bot_a" ? { id: "bot_a", threadId: "thr_main" } : null) } as unknown as Bots;
-  const store = { get: (id: string) => (id.startsWith("thr_") ? { botId: "bot_a", kind: "conversation" } : null) } as unknown as BotThreads;
-  const { feed, registerLocalPublisher } = setupFeed({ bb: host.bb, db, triggers: new TriggerEngine(db), getBots: () => bots, getThreadStore: () => store, runnerBot: () => null, sideThreadBot: () => null });
+  const { feed } = setupFeed({ bb: host.bb, db, triggers: new TriggerEngine(db), getBots: () => bots, getThreadStore: () => threads, runnerBot: () => null, sideThreadBot: () => null });
+  const live = (id: string) => { const rec = threads.get(id); return rec?.kind === "conversation" && rec.archivedAt === null; };
+  let marks: NeedsYouMarks | null = null;
   const pushes = new NeedsYouPushes({
     projectOf: async () => "proj_1",
     notify: async (input) => { await host.bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", input } as never); },
     pushing: (conversationId) => order.push(`pushing:${conversationId}`),
-    needsYouCount: () => feed.needsYouTotal(),
+    needsYouCount: () => marks!.count(),
+    botOf: (id) => threads.get(id)?.botId ?? null,
     defaultProjectId: "proj_personal",
   });
-  const ref = { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER };
 
   let asks: NeedsYouAsk[] | null = [];
-  // Which threads the read could check (null: every thread asked about), and keys kept as still pending.
+  // Which threads the read could check (null: every thread an ask or a mark names).
   let checkedOnly: string[] | null = null;
-  let keep: string[] = [];
   let seeded = true;
-  const cleared: { threadId: string; source: string; at: number }[] = [];
-  const openThreads: string[][] = [];
-  const needsYou = new NeedsYouFeed({
-    asks: async (open) => {
-      openThreads.push(open.map((each) => each.threadId));
+  let state: MarksState | null = null;
+  const clock = { now: 10_000 };
+  marks = new NeedsYouMarks({
+    asks: async () => {
       if (!asks) return null;
-      const checked = new Set(checkedOnly ?? [...open.map((each) => each.threadId), ...asks.map((ask) => ask.threadId)]);
-      return { asks, checked, keep: new Set(keep) };
+      const checked = new Set(checkedOnly ?? [...asks.map((each) => each.threadId), ...threads.needsYouFlags().map((mark) => mark.source)]);
+      return { asks, checked };
     },
-    publish: async (spec, botId) => {
-      const target = botId ?? "bot_a";
-      if (feed.store.isOff(target, ref)) return { status: "off" };
-      return await feed.publishFromStudio(NEEDS_YOU_PUBLISHER, spec, NEEDS_YOU_CALLBACK, target, null);
-    },
-    push: (item, conversationId, quietsReply) => pushes.push(item, conversationId, quietsReply),
-    open: () => feed.store.openOf(ref),
-    resolve: (item, ok, note) => { feed.resolveFromPlugin(NEEDS_YOU_PUBLISHER, item.key, ok, note, item.botId); },
-    clearFlag: (threadId, source, at) => { cleared.push({ threadId, source, at }); },
+    marks: () => threads.needsYouFlags(),
+    setMark: (conversationId, reason, source) => { threads.setNeedsYou(conversationId, reason, source); },
+    live,
+    push: (each, conversationId, quietsReply) => pushes.push(each, conversationId, quietsReply),
     tell: async (threadId, text) => { told.push({ threadId, text }); },
+    load: async () => (state ? structuredClone(state) : null),
+    save: async (next) => { state = structuredClone(next); },
     seeded: async () => seeded,
     markSeeded: async () => { seeded = true; },
     log: (message) => logs.push(message),
+    now: () => clock.now,
   });
-  registerLocalPublisher(NEEDS_YOU_PUBLISHER, { title: "Needs you", callback: async (method, input) => { if (method === NEEDS_YOU_CALLBACK) await needsYou.act(input, feed.store.get(input.itemId)); } });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const check = async () => { await needsYou.check(); await settle(); };
+  const check = async () => { await marks!.check(); await settle(); };
+  /** Each mark: [conversation, source, reason]. */
+  const marked = () => threads.needsYouFlags().map((mark) => [mark.threadId, mark.source, mark.reason]);
   return {
-    feed, needsYou, notified, order, told, cleared, logs, check, settle, db, openThreads, sends,
-    setChecked: (threads: string[] | null) => { checkedOnly = threads; },
-    setKeep: (keys: string[]) => { keep = keys; },
-    open: () => feed.store.openOf(ref),
+    feed, threads, needsYou: marks, notified, order, told, logs, check, settle, db, sends, clock, marked,
+    setChecked: (ids: string[] | null) => { checkedOnly = ids; },
     setAsks: (next: NeedsYouAsk[] | null) => { asks = next; },
     unseeded: () => { seeded = false; },
     isSeeded: () => seeded,
+    state: () => state ?? emptyState(),
   };
 }
 
 const flag = (over: Partial<Extract<NeedsYouAsk, { kind: "flag" }>> = {}): NeedsYouAsk => ({
   kind: "flag", botId: "bot_a", threadId: "thr_conv", source: "bot", conversation: "Trip planning", reason: "Pick a hotel: A or B?", at: 1_000, pushTo: "thr_conv", ...over,
 });
-const area: NeedsYouAsk = { kind: "area", botId: "bot_a", threadId: "thr_lead", area: "Home", item: "Sign the lease", ref: "area_1:sign the lease", at: 3_000, pushTo: "thr_main" };
+const area: NeedsYouAsk = { kind: "area", botId: "bot_a", threadId: "thr_lead", conversation: "thr_main", area: "Home", item: "Sign the lease", ref: "area_1:sign the lease", at: 3_000, pushTo: "thr_main" };
+const ask = (over: Partial<Extract<NeedsYouAsk, { kind: "ask" }>> = {}): NeedsYouAsk => ({
+  kind: "ask", botId: "bot_a", threadId: "thr_w", conversation: "thr_conv", interactionId: "int_1", title: "Deploy", label: "Deploy: Staging or prod?", pushTo: "thr_conv", ...over,
+});
 
 // What readAsks sees: Bot bot_a, Main thr_main (hidden), a visible conversation thr_conv, workers of it,
 // and threads the Bot owns that aren't listed (a runner), known to BB only.
@@ -140,7 +149,9 @@ describe("BB's questions and approvals are asks of their own", () => {
       { rec: { threadId: "thr_shown_w", kind: "worker", title: "Docs", ownerConversationId: "thr_conv" }, fact: { visibility: "visible", hasPendingInteraction: true }, pending: [question("int_v", "Keep the old page?")] },
     ]));
     expect(pushTargets(read)).toEqual({ int_main: "thr_main", int_main_ok: "thr_main", int_conv: null, int_w: "thr_conv", int_w_ok: null, int_v: null });
-    expect(read!.asks.find((ask) => ask.kind === "ask" && ask.interactionId === "int_w")).toMatchObject({ title: "Deploy", threadId: "thr_hidden_w", label: "Deploy: Staging or prod?" });
+    expect(read!.asks.find((each) => each.kind === "ask" && each.interactionId === "int_w")).toMatchObject({ title: "Deploy", threadId: "thr_hidden_w", conversation: "thr_conv", label: "Deploy: Staging or prod?" });
+    // A conversation's own question marks that conversation.
+    expect(read!.asks.find((each) => each.kind === "ask" && each.interactionId === "int_conv")).toMatchObject({ conversation: "thr_conv", pushTo: null });
   });
 
   it("pushes a hidden runner's approval (a thread the Bot owns that isn't listed), raised on Main, once", async () => {
@@ -148,14 +159,16 @@ describe("BB's questions and approvals are asks of their own", () => {
       markRows: [{ threadId: "thr_main", source: "thr_runner", reason: "Approve: git push origin main", at: 5 }],
       unlisted: [{ threadId: "thr_runner", fact: { visibility: "hidden", hasPendingInteraction: true, title: "Backup · Runner" }, pending: [approval("int_r")] }],
     }));
-    expect(read!.asks).toMatchObject([{ kind: "ask", threadId: "thr_runner", interactionId: "int_r", title: "Backup · Runner", pushTo: "thr_main" }]);
+    expect(read!.asks).toMatchObject([{ kind: "ask", threadId: "thr_runner", conversation: "thr_main", interactionId: "int_r", title: "Backup · Runner", pushTo: "thr_main" }]);
     const t = setup();
     t.setAsks(read!.asks);
     await t.check();
     await t.check();
-    expect([t.open().length, t.notified.length]).toEqual([1, 1]);
-    // The badge is the Needs-you count across the Bots, the new item counted.
-    expect(t.notified[0]).toMatchObject({ conversationId: "thr_main", coalesceKey: `needs-you:${t.open()[0]!.id}`, quietsReply: false, badge: 1 });
+    expect(t.marked().map(([conversation, source]) => [conversation, source])).toEqual([["thr_main", "thr_runner"]]);
+    expect(t.notified).toHaveLength(1);
+    // The badge counts conversations that need the user, this one included.
+    expect(t.notified[0]).toMatchObject({ conversationId: "thr_main", coalesceKey: expect.stringMatching(/^needs-you:[0-9a-f]{24}$/), quietsReply: false, badge: 1 });
+    expect(t.notified[0]).not.toHaveProperty("feedItemId");
   });
 
   it("pushes a hidden worker's question about Main when its conversation is gone, and nothing when the thread is muted", async () => {
@@ -177,7 +190,7 @@ describe("BB's questions and approvals are asks of their own", () => {
   });
 });
 
-describe("blocker 4: a failed read is unknown", () => {
+describe("a failed read is unknown", () => {
   const MAIN = { rec: { threadId: "thr_main", isMain: true }, fact: { visibility: "hidden", hasPendingInteraction: true }, pending: [question("int_1", "Go?")] };
 
   it("is null when BB's facts or a thread's interactions can't be read", async () => {
@@ -185,39 +198,191 @@ describe("blocker 4: a failed read is unknown", () => {
     expect(await readAsks(sources([MAIN], { pending: async () => { throw new Error("offline"); } }))).toBeNull();
   });
 
-  it("reads the thread of an open ask item too: still pending keeps it, gone from BB or answered checks it", async () => {
-    const pending = await readAsks(sources([], { unlisted: [{ threadId: "thr_r", fact: { hasPendingInteraction: true }, pending: [question("int_9", "Go?")] }] }), [{ threadId: "thr_r", botId: "bot_a" }]);
-    expect([...pending!.keep, ...pending!.checked]).toEqual(["ask:thr_r:int_9", "thr_r"]);
-    expect(pending!.asks).toEqual([]);
-    const gone = await readAsks(sources([]), [{ threadId: "thr_r", botId: "bot_a" }]);
-    expect([[...gone!.keep], [...gone!.checked]]).toEqual([[], ["thr_r"]]);
+  it("reads the thread behind a mark it raised: answered or gone, it is checked; an area's mark is no thread", async () => {
+    const read = await readAsks(sources([{ rec: { threadId: "thr_conv" } }], {
+      markRows: [{ threadId: "thr_conv", source: "thr_r", reason: "Go?", at: 5 }, { threadId: "thr_conv", source: "area:abc", reason: "Home: Sign", at: 6 }],
+    }));
+    expect([...read!.checked]).toEqual(["thr_conv", "thr_r"]);
+    expect(read!.asks).toEqual([]);
   });
 
-  it("closes an ask item only once its thread was read and the interaction is gone", async () => {
+  it("clears a waiting thread's mark only once its thread was read and the interaction is gone", async () => {
     const t = setup();
-    const ask: NeedsYouAsk = { kind: "ask", botId: "bot_a", threadId: "thr_r", interactionId: "int_9", title: "Runner", label: "Go?", pushTo: "thr_main" };
-    t.setAsks([ask]);
+    t.setAsks([ask()]);
     await t.check();
-    // Not read this time (nothing names it, its read didn't happen): it stays.
+    expect(t.marked()).toEqual([["thr_conv", "thr_w", "Deploy: Staging or prod?"]]);
+    // Not read this time: it stays.
     t.setAsks([]);
     t.setChecked([]);
     await t.check();
-    expect(t.open()).toHaveLength(1);
-    // Read, still pending: kept as it is.
+    expect(t.marked()).toHaveLength(1);
+    // Read, and gone: it clears.
     t.setChecked(null);
-    t.setKeep([askKey(ask)]);
     await t.check();
-    expect(t.open()).toHaveLength(1);
-    expect(t.openThreads.at(-1)).toEqual(["thr_r"]);
-    // Read, and gone: it closes.
-    t.setKeep([]);
-    await t.check();
-    expect(t.open()).toEqual([]);
+    expect(t.marked()).toEqual([]);
     expect(t.notified).toHaveLength(1);
+  });
+
+  it("while the areas can't be read (a restart), nothing is marked, cleared or pushed; then the same asks stay", async () => {
+    expect(await readAsks(sources([], { areas: null }))).toBeNull();
+    const t = setup();
+    t.threads.setNeedsYou("thr_conv", "Pick a hotel: A or B?", "bot");
+    t.setAsks([flag(), area]);
+    await t.check();
+    expect(t.notified).toHaveLength(2);
+    t.setAsks(null);
+    await t.check();
+    expect(t.marked()).toHaveLength(2);
+    t.setAsks([flag(), area]);
+    await t.check();
+    expect([t.marked().length, t.notified.length]).toEqual([2, 2]);
   });
 });
 
-describe("blocker 5: each raiser keeps its own mark", () => {
+describe("a conversation that needs the user", () => {
+  it("is marked, never put in the feed; one push per ask, and the mark clears by itself when it is answered", async () => {
+    const t = setup();
+    t.setAsks([ask(), area]);
+    await t.check();
+    await t.check();
+    expect(t.marked()).toEqual([["thr_conv", "thr_w", "Deploy: Staging or prod?"], ["thr_main", `area:${askKey(area).split(":")[1]}`, "Home: Sign the lease"]]);
+    expect(t.feed.overview("bot_a").items).toEqual([]);
+    expect(t.notified.map((push) => [push.kind, push.conversationId, push.title, push.body])).toEqual([
+      ["needs-you", "thr_conv", "Deploy", "Deploy: Staging or prod?"], ["needs-you", "thr_main", "Home", "Sign the lease"],
+    ]);
+    expect(t.needsYou.count()).toBe(2);
+    t.setAsks([]);
+    await t.check();
+    expect([t.marked(), t.needsYou.count()]).toEqual([[], 0]);
+    // Asked again later: a new interaction is a new ask, and pushes.
+    t.setAsks([ask({ interactionId: "int_2" })]);
+    await t.check();
+    expect(t.notified).toHaveLength(3);
+  });
+
+  it("a plugin's ask is keyed on its own id: its form opened again (a restart, a stopped thread) never pushes again", async () => {
+    const t = setup();
+    const background = (interactionId: string) => ask({ threadId: "thr_main", conversation: "thr_main", interactionId, ref: "ask_memex_1", title: "Save a link", label: "Save this link?", pushTo: "thr_main" });
+    t.setAsks([background("int_1")]);
+    await t.check();
+    // BB cancelled the form (a restart, the thread stopped): it is gone for a while, then opens again with a new interaction id.
+    t.setAsks([]);
+    await t.check();
+    t.setAsks([background("int_2")]);
+    await t.check();
+    expect(t.notified.map((push) => push.title)).toEqual(["Save a link"]);
+    expect(t.marked()).toEqual([["thr_main", "thr_main", "Save this link?"]]);
+    // readAsks reads the ask's id from the form's payload.
+    const read = await readAsks(sources([{ rec: { threadId: "thr_main", isMain: true }, fact: { visibility: "hidden", hasPendingInteraction: true }, pending: [
+      { id: "int_3", status: "pending", payload: { kind: "plugin", title: "Save a link", data: { ref: "ask_memex_1", questions: [] } } } as unknown as Interaction,
+    ] }]));
+    expect(read!.asks.map((each) => askKey(each))).toEqual(["plugin-ask:ask_memex_1"]);
+  });
+
+  it("raising the agent's mark again updates its reason and doesn't push again", async () => {
+    const t = setup();
+    t.threads.setNeedsYou("thr_conv", "Pick a hotel", "bot");
+    t.setAsks([flag({ reason: "Pick a hotel" })]);
+    await t.check();
+    t.threads.setNeedsYou("thr_conv", "Pick a hotel by noon", "bot");
+    t.setAsks([flag({ reason: "Pick a hotel by noon" })]);
+    await t.check();
+    expect(t.marked()).toEqual([["thr_conv", "bot", "Pick a hotel by noon"]]);
+    expect(t.notified).toHaveLength(1);
+    expect(t.notified[0]).toMatchObject({ title: "Trip planning", body: "Pick a hotel", quietsReply: true });
+  });
+
+  it("an ask the phone hears of otherwise (BB's own push, the user's own mark) marks without a push", async () => {
+    const t = setup();
+    t.setAsks([ask({ threadId: "thr_conv", pushTo: null, label: "Book it?" })]);
+    await t.check();
+    expect(t.marked()).toEqual([["thr_conv", "thr_conv", "Book it?"]]);
+    expect(t.notified).toEqual([]);
+  });
+
+  it("the first check after the move from the feed marks what is open without pushing it, then pushes what comes after", async () => {
+    const t = setup();
+    t.unseeded();
+    t.setAsks([ask()]);
+    await t.check();
+    expect([t.marked().length, t.notified.length, t.isSeeded()]).toEqual([1, 0, true]);
+    t.setAsks([ask(), area]);
+    await t.check();
+    expect(t.notified.map((push) => push.conversationId)).toEqual(["thr_main"]);
+  });
+
+  it("counts conversations, not asks, and only live ones", async () => {
+    const t = setup();
+    t.setAsks([ask(), ask({ threadId: "thr_w2", interactionId: "int_9", label: "Docs: Keep the page?" }), ask({ conversation: "thr_old", threadId: "thr_w3", pushTo: null })]);
+    await t.check();
+    expect(t.needsYou.count()).toBe(1);
+    expect([t.needsYou.needs("thr_conv"), t.needsYou.needs("thr_main"), t.needsYou.needs("thr_old")]).toEqual([true, false, false]);
+  });
+});
+
+describe("the lock screen", () => {
+  it("Handled clears the agent's mark, sets a waiting question's aside while it stays open, and tells an area's thread", async () => {
+    const t = setup();
+    t.threads.setNeedsYou("thr_main", "Pick a vault", "bot");
+    t.setAsks([flag({ threadId: "thr_main", conversation: "Main", reason: "Pick a vault", pushTo: "thr_main" }), ask({ conversation: "thr_main", pushTo: "thr_main" }), area]);
+    await t.check();
+    expect(t.needsYou.count()).toBe(1);
+    expect(await t.needsYou.handled("thr_main")).toBe(true);
+    expect(t.marked()).toEqual([]);
+    expect(t.told).toEqual([{ threadId: "thr_lead", text: expect.stringContaining("marked this open item of Home handled") }]);
+    // Still open (the read finds the question and the area item again): they stay aside, unmarked and unpushed.
+    t.setAsks([ask({ conversation: "thr_main", pushTo: "thr_main" }), area]);
+    await t.check();
+    expect(t.marked()).toEqual([]);
+    expect(t.notified).toHaveLength(3);
+    // A new question in that thread marks it again.
+    t.setAsks([ask({ conversation: "thr_main", pushTo: "thr_main", interactionId: "int_new" })]);
+    await t.check();
+    expect(t.marked()).toHaveLength(1);
+    expect(t.notified).toHaveLength(4);
+    expect(await t.needsYou.handled("thr_gone")).toBe(false);
+  });
+
+  it("Snooze pushes again when its time comes if the conversation still needs the user, once", async () => {
+    const t = setup();
+    t.setAsks([ask()]);
+    await t.check();
+    expect(await t.needsYou.snooze("thr_conv", t.clock.now + 60 * 60_000)).toBe(true);
+    expect(await t.needsYou.snooze("thr_main", t.clock.now + 60 * 60_000)).toBe(false);
+    await t.check();
+    expect(t.notified).toHaveLength(1);
+    t.clock.now += 60 * 60_000;
+    await t.check();
+    await t.check();
+    expect(t.notified.map((push) => push.conversationId)).toEqual(["thr_conv", "thr_conv"]);
+    expect(t.notified[1]!.coalesceKey).not.toBe(t.notified[0]!.coalesceKey);
+    // Snoozed, then answered: nothing comes.
+    await t.needsYou.snooze("thr_conv", t.clock.now + 1);
+    t.setAsks([]);
+    t.clock.now += 2;
+    await t.check();
+    expect(t.notified).toHaveLength(2);
+  });
+});
+
+describe("no double alert, no lost reply", () => {
+  it("the agent's mark records its push before it goes out and quiets only the running turn's reply; a BB ask's push quiets nothing", async () => {
+    const t = setup();
+    t.setAsks([flag(), ask({ threadId: "thr_main", conversation: "thr_main", pushTo: "thr_main", label: "Which vault?" })]);
+    await t.check();
+    expect(t.order).toEqual(["pushing:thr_conv", "notify:thr_conv", "notify:thr_main"]);
+    expect(t.notified.map((push) => [push.conversationId, push.quietsReply])).toEqual([["thr_conv", true], ["thr_main", false]]);
+    // Each ask has its own collapse key: the relay keeps it out of the conversation's reply window.
+    expect(new Set(t.notified.map((push) => push.coalesceKey)).size).toBe(2);
+  });
+
+  it("read the thread an app link names", () => {
+    expect(linkedThread("/threads/thr_a%20b?x=1")).toBe("thr_a b");
+    expect(linkedThread("/pages/pg_1")).toBeNull();
+  });
+});
+
+describe("each raiser keeps its own mark", () => {
   function store(userRepliesAt: number[] = []) {
     const { bb, harness } = createFakePluginHost({ pluginId: "studio", sdk: { threads: { timeline: async () => ({ rows: userRepliesAt.map((createdAt) => ({ kind: "conversation", role: "user", createdAt })) }) } } as never });
     hosts.push({ harness });
@@ -278,186 +443,12 @@ describe("blocker 5: each raiser keeps its own mark", () => {
     clock.now = 3_000;
     threads.setNeedsYou("thr_conv", "Pick a hotel", "bot");
     const read = await readAsks(sources([{ rec: { threadId: "thr_conv" } }], { markRows: threads.needsYouFlags() }));
+    expect(read!.asks.map((each) => [askKey(each), each.pushTo])).toEqual([["flag:thr_conv:user:1000", null], ["flag:thr_conv:bot:3000", "thr_conv"]]);
     const t = setup();
     t.setAsks(read!.asks);
     await t.check();
-    expect(t.open().map((item) => [item.key, item.priority])).toEqual(expect.arrayContaining([["flag:thr_conv:user:1000", "normal"], ["flag:thr_conv:bot:3000", "high"]]));
     expect(t.notified).toHaveLength(1);
     expect(t.notified[0]).toMatchObject({ quietsReply: true, body: "Pick a hotel" });
-  });
-});
-
-describe("blocker 2: raising a mark again is the same ask", () => {
-  it("updates the same item with the new reason and doesn't push again", async () => {
-    const t = setup();
-    t.setAsks([flag()]);
-    await t.check();
-    t.setAsks([flag({ reason: "Pick a hotel by noon" })]);
-    await t.check();
-    expect(t.open()).toMatchObject([{ summary: "Pick a hotel by noon" }]);
-    expect(t.notified).toHaveLength(1);
-  });
-});
-
-describe("blocker 3: an unknown read changes nothing", () => {
-  it("reads null while the areas can't be read", async () => {
-    expect(await readAsks(sources([], { areas: null }))).toBeNull();
-  });
-
-  it("after a restart with the areas loading slowly: no item closes, nothing pushes again; then the same items stay", async () => {
-    const t = setup();
-    t.setAsks([flag(), area]);
-    await t.check();
-    expect(t.notified).toHaveLength(2);
-    t.setAsks(null);
-    await t.check();
-    expect(t.open()).toHaveLength(2);
-    t.setAsks([flag(), area]);
-    await t.check();
-    expect([t.open().length, t.notified.length]).toEqual([2, 2]);
-  });
-
-  it("publishes what is open at the switch without pushing it, then pushes what comes after", async () => {
-    const t = setup();
-    t.unseeded();
-    t.setAsks([flag()]);
-    await t.check();
-    expect([t.open().length, t.notified.length, t.isSeeded()]).toEqual([1, 0, true]);
-    t.setAsks([flag(), flag({ threadId: "thr_main", conversation: "Main", at: 2_000, pushTo: "thr_main" })]);
-    await t.check();
-    expect(t.notified.map((push) => push.conversationId)).toEqual(["thr_main"]);
-  });
-});
-
-describe("only Needs you pushes", () => {
-  it("never pushes another feed item, whatever its priority: an agent's or Signals'", async () => {
-    const t = setup();
-    await t.feed.publishFromThread("thr_conv", { key: "ask:1", ...EXAMPLES.decision, priority: "high" });
-    await t.feed.publishFromStudio("signals", { key: "cal.soon:1", ...EXAMPLES.event, priority: "high" }, "signals.act", "bot_a", null);
-    await t.settle();
-    expect(t.notified).toEqual([]);
-  });
-
-  it("lists an ask the phone hears of otherwise without a push", async () => {
-    const t = setup();
-    t.setAsks([flag({ pushTo: null })]);
-    await t.check();
-    expect(t.open()).toMatchObject([{ priority: "normal" }]);
-    expect(t.notified).toEqual([]);
-  });
-});
-
-describe("no double alert, no lost reply", () => {
-  it("the agent's mark records its push before it goes out and quiets only the running turn's reply; a BB ask's push quiets nothing", async () => {
-    const t = setup();
-    t.setAsks([flag(), { kind: "ask", botId: "bot_a", threadId: "thr_main", interactionId: "int_1", title: "Main", label: "Which vault?", pushTo: "thr_main" }]);
-    await t.check();
-    expect(t.order).toEqual(["pushing:thr_conv", "notify:thr_conv", "notify:thr_main"]);
-    expect(t.notified.map((push) => [push.conversationId, push.quietsReply])).toEqual([["thr_conv", true], ["thr_main", false]]);
-    // Its own collapse key: the relay keeps it out of the conversation's reply window.
-    expect(t.notified.every((push) => push.coalesceKey === `needs-you:${push.feedItemId}`)).toBe(true);
-  });
-});
-
-describe("the items", () => {
-  it("make exactly one item and one push for a thread that needs the user, and close by themselves when it's answered; a new raise is a new item", async () => {
-    const t = setup();
-    t.setAsks([flag()]);
-    await t.check();
-    const [item] = t.open();
-    expect(item).toMatchObject({ key: "flag:thr_conv:bot:1000", kind: "task", priority: "high", title: "Trip planning", summary: "Pick a hotel: A or B?", link: { href: "/threads/thr_conv" }, primary: { id: "handled" } });
-    expect(t.notified).toMatchObject([{ kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "bot_a", projectId: "proj_1", feedItemId: item!.id, title: "Trip planning", body: "Pick a hotel: A or B?" }]);
-    t.setAsks([]);
-    await t.check();
-    expect(t.feed.store.get(item!.id)).toMatchObject({ state: "done", outcome: { ok: true, note: "Answered" } });
-    t.setAsks([flag({ at: 5_000, reason: "Still need the hotel" })]);
-    await t.check();
-    expect(t.notified.map((push) => push.body)).toEqual(["Pick a hotel: A or B?", "Still need the hotel"]);
-  });
-
-  it("Handled clears the mark it was raised for, or tells the area's thread, and closes the item", async () => {
-    const t = setup();
-    t.setAsks([flag(), area]);
-    await t.check();
-    for (const item of t.open()) await t.feed.act(item.id, "handled");
-    await t.settle();
-    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
-    expect(t.told).toMatchObject([{ threadId: "thr_lead" }]);
-    expect(t.told[0]!.text).toMatch(/^\[bb feed\] .*Sign the lease/);
-    expect(t.open()).toEqual([]);
-  });
-
-  it("each item has one finish: Handled, which an older client's Done runs too", async () => {
-    const t = setup();
-    t.setAsks([flag(), area]);
-    await t.check();
-    const [first, second] = t.open();
-    // Answer opens the thread; Handled is the finish (E, the swipe, an older client's Done).
-    expect(first!.actions.map((action) => [action.id, action.type])).toEqual([["answer", "link"], ["handled", "close"], ["snooze", "snooze"], ["wont_do", "close"]]);
-    expect(first).toMatchObject({ finish: "handled", swipe: ["handled"], primary: { id: "handled", label: "Handled" }, doneLabel: "Handled" });
-    for (const item of [first!, second!]) t.feed.done(item.id);
-    await t.settle();
-    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
-    expect(t.told).toHaveLength(1);
-    expect(t.told[0]!.text).toMatch(/^\[bb feed\] The user marked this open item of Home handled: "Sign the lease"/);
-    // Done stays Done (no resolve on a closed item), and the cleared ask doesn't come back.
-    expect([t.feed.store.get(first!.id)!.state, t.feed.store.get(second!.id)!.state]).toEqual(["done", "done"]);
-    t.setAsks([]);
-    await t.check();
-    expect(t.open()).toEqual([]);
-  });
-
-  it("an item saved before actions reads its agent Handled as the Handled close, so a tap closes it at once", async () => {
-    const t = setup();
-    t.setAsks([flag()]);
-    await t.check();
-    const [item] = t.open();
-    // As the older Needs you saved it: Handled for the publisher to do, then Done.
-    t.db.prepare("UPDATE feed_items SET action_list = NULL, primary_action = ?, secondary = '[]', done_label = NULL WHERE id = ?").run(JSON.stringify({ id: "handled", label: "Handled" }), item!.id);
-    const old = t.feed.store.get(item!.id)!;
-    expect(old.actions.map((action) => [action.id, action.type, action.outcome])).toEqual([["handled", "close", "handled"], ["snooze", "snooze", undefined], ["wont_do", "close", "wont_do"]]);
-    expect(old).toMatchObject({ finish: "handled", swipe: ["handled"] });
-    await t.feed.act(item!.id, "handled");
-    await t.settle();
-    expect(t.feed.store.get(item!.id)).toMatchObject({ state: "done", closedAs: "handled", working: null });
-    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }]);
-  });
-
-  it("Won't do clears the mark, tells the agent that raised it and the area's thread, with the reason as data, and the key stays closed", async () => {
-    const t = setup();
-    t.setAsks([flag(), flag({ source: "user", at: 2_000 }), area]);
-    await t.check();
-    // In a fixed order: items published in the same millisecond list in any order.
-    const items = t.open().sort((a, b) => a.key.localeCompare(b.key));
-    expect(items.map((item) => item.key.split(":")[0])).toEqual(["area", "flag", "flag"]);
-    for (const item of items) t.feed.wontDo(item.id, "Booked it myself");
-    await t.settle();
-    expect(t.cleared).toEqual([{ threadId: "thr_conv", source: "bot", at: 1_000 }, { threadId: "thr_conv", source: "user", at: 2_000 }]);
-    // The user's own mark is only cleared; the area and the agent's mark hear it.
-    expect(t.told.map((each) => each.threadId)).toEqual(["thr_lead", "thr_conv"]);
-    expect(t.told[0]!.text).toMatch(/won't do this open item of Home: "Sign the lease"/);
-    expect(t.told[1]!.text).toMatch(/won't do .*"Pick a hotel: A or B\?".*don't raise it again/);
-    for (const each of t.told) {
-      expect(each.text.split("\n")[0]).not.toContain("Booked it myself");
-      expect(each.text).toContain('```json feed-reason\n{\n  "reason": "Booked it myself"\n}\n```');
-    }
-    expect(items.map((item) => t.feed.store.get(item.id)!.state)).toEqual(["wont_do", "wont_do", "wont_do"]);
-    // Still raised (a stale read): publishing the same keys leaves them closed.
-    await t.check();
-    expect(t.open()).toEqual([]);
-  });
-
-  it("skips quietly when the user turned Needs you off", async () => {
-    const t = setup();
-    t.db.prepare("INSERT INTO feed_publishers (bot_id, publisher_type, publisher_id, off_at) VALUES ('bot_a', 'plugin', ?, 1)").run(NEEDS_YOU_PUBLISHER);
-    t.setAsks([flag()]);
-    await t.check();
-    expect([t.open().length, t.notified.length, t.logs]).toEqual([0, 0, []]);
-  });
-
-  it("read the thread an app link names", () => {
-    expect(linkedThread("/threads/thr_a%20b?x=1")).toBe("thr_a b");
-    expect(linkedThread("/pages/pg_1")).toBeNull();
   });
 });
 
@@ -471,9 +462,9 @@ describe("a reply typed into a Feed item", () => {
   it("is recorded by Studio when the user typed words of their own, and its answer pushes; an untyped action and look-alike text don't", async () => {
     const t = setup();
     const item = async (spec: unknown) => { const result = await t.feed.publishFromThread("thr_main", spec); if (!("item" in result)) throw new Error("capped"); return result.item; };
-    const decision = await item({ ...EXAMPLES.decision, key: "d:1" });
+    const decision = await item({ ...EXAMPLES.text, key: "t:1" });
     const email = await item({ ...EXAMPLES.email, key: "e:1" });
-    await t.feed.act(decision.id, "answer");
+    await t.feed.act(decision.id, "approve");
     await t.feed.act(email.id, "send", { "draft.body": "Hi Ines, yes to all three, and see you Friday." });
     // Sequences BB gave the two requests: 101 (the plain Answer) and 102 (the typed reply).
     expect([t.feed.store.isReply("thr_main", 101), t.feed.store.isReply("thr_main", 102)]).toEqual([false, true]);

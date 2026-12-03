@@ -15,6 +15,32 @@ final class ConversationsUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 30), "Main stands up")
     }
 
+    /// Needs you is the conversation's mark: on its row in Conversations and
+    /// counted on the tab's badge. Home (the feed) doesn't carry it.
+    func testNeedsYouMarksTheRowAndBadgesTheTab() {
+        app.launchArguments += ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "needs", "-qaNoDemoApprovals"]
+        app.launchOffline()
+        XCTAssertTrue(app.openConversations(), "Conversations")
+        let mark = app.descendants(matching: .any)["conversationNeedsYou-thr_botdemo01"].firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 15), "Main's row says it needs you")
+        XCTAssertTrue(mark.label.contains("Push bb-studio-native to origin?"), mark.label)
+        XCTAssertFalse(app.descendants(matching: .any)["conversationNeedsYou-thr_demo_interview"].exists, "only the marked one")
+        let tab = app.tab("Conversations")
+        XCTAssertTrue("\(tab.value ?? "") \(tab.label)".contains("1"), "the tab's badge counts it: \(tab.value ?? "") \(tab.label)")
+        shot("conversations-needs-you")
+        app.tab("Home").tap()
+        XCTAssertFalse(app.descendants(matching: .any)["feedNeedsYou"].exists, "not on Home")
+        guard UIDevice.current.name.lowercased().contains("duo") else { return }
+        // The open Duo: Conversations' list beside the conversation.
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/landscape")!)
+        sleep(3)
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?conversations")!)
+        sleep(2)
+        XCTAssertTrue(app.descendants(matching: .any)["conversationsColumn"].waitForExistence(timeout: 10), "the list's column")
+        XCTAssertTrue(mark.exists, "the mark in the column too")
+        shot("duo-open-conversations")
+    }
+
     func testReplyInThreadOpensASheetAndLeavesAReplyRow() {
         launch()
         XCTAssertFalse(app.buttons["conversationWorkers"].exists, "workers are on Home and in the transcript, not a line of their own")
@@ -85,7 +111,7 @@ final class ConversationsUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.staticTexts["Main · fork"].waitForExistence(timeout: 15), "the line reopens the fork")
         app.closeReplyThread()
         app.openRoomPlace("conversations")
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["homeConversation-thr_demo_fork1"].exists, "a fork has no row of its own")
     }
 
@@ -100,7 +126,7 @@ final class ConversationsUITests: ServerIsolatedUITestCase {
     func testNewConversation() {
         launch("list")
         app.openRoomPlace("conversations")
-        let plus = app.homeNew
+        let plus = app.conversationsNew
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
         plus.tap()
         let field = app.textViews["Message Juniper"]

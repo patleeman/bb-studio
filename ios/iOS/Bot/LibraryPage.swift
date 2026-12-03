@@ -11,11 +11,13 @@ struct LibraryPageView: View {
     @State private var filter: LibraryPage.Filter = .all
     @State private var refreshed = 0
     @State private var making = false
+    @Environment(\.shellColumn) private var column
 
     private var scope: String { "\(app.client.baseURL.absoluteString)|\(botId ?? "")" }
 
     var body: some View {
         List {
+            if column { LibraryColumnTop(query: $query, making: making) { Task { await makePage() } } }
             BotPageChips(choices: LibraryPage.Filter.allCases.map { ($0, $0.title) }, selection: $filter)
             if load.value != nil, let error = load.error {
                 PageLoadErrorRow(message: error, id: "libraryRowRetry") { load.retry() }
@@ -26,10 +28,7 @@ struct LibraryPageView: View {
         }
         .listStyle(.plain)
         .overlay { LibraryLoadState(load: load) }
-        .navigationTitle("Library")
-        .navigationBarTitleDisplayMode(.large)
-        .shellSearchable(text: $query, prompt: "Search library")
-        .toolbar { LibraryNewPageButton(making: making) { Task { await makePage() } } }
+        .modifier(LibraryChrome(query: $query, making: making) { Task { await makePage() } })
         .refreshable {
             await load.reload()
             refreshed += 1
@@ -59,7 +58,7 @@ struct LibraryPageView: View {
         defer { making = false }
         do {
             let page = try await app.client.createPage(title: "Untitled", markdown: "")
-            Router.shared.push(.page(id: page.id))
+            Router.shared.select(.page(id: page.id))
         } catch {
             app.flash("The page wasn't made: " + BBClient.describe(error, server: app.client.baseURL))
         }
@@ -86,11 +85,22 @@ private struct LibrarySections: View {
 
 private struct LibraryRow: View {
     let item: BotLibraryItem
+    @ObservedObject private var router = Router.shared
+    @Environment(\.shellColumn) private var column
 
     var body: some View {
         if let route = item.route {
-            NavigationLink(value: route) { LibraryRowLabel(item: item) }
-                .accessibilityIdentifier("library-row-\(item.itemId)")
+            Button { router.tab == .library ? router.select(route) : router.push(route) } label: {
+                HStack {
+                    LibraryRowLabel(item: item)
+                    Spacer(minLength: 0)
+                    if !column { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                }
+                .contentShape(.rect)
+            }
+            .tint(.primary)
+            .listRowBackground(column && router.libraryPath.first == route ? Rectangle().fill(.fill.secondary) : nil)
+            .accessibilityIdentifier("library-row-\(item.itemId)")
         } else {
             LibraryRowLabel(item: item).opacity(0.6)
                 .accessibilityHint("Opens in BB on your Mac")
@@ -119,6 +129,46 @@ private struct LibraryRowLabel: View {
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Library's title, its search in the bar's drawer and + New page in the bar,
+/// on its own page. As the open Duo's column it has no bar: those sit at the
+/// top of the list instead (`LibraryColumnTop`).
+private struct LibraryChrome: ViewModifier {
+    @Binding var query: String
+    let making: Bool
+    let make: () -> Void
+    @Environment(\.shellColumn) private var column
+
+    func body(content: Content) -> some View {
+        if column {
+            content
+        } else {
+            content
+                .navigationTitle("Library")
+                .navigationBarTitleDisplayMode(.large)
+                .shellSearchable(text: $query, prompt: "Search library")
+                .toolbar { LibraryNewPageButton(making: making, make: make) }
+        }
+    }
+}
+
+/// The column's search field and + New page.
+private struct LibraryColumnTop: View {
+    @Binding var query: String
+    let making: Bool
+    let make: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ShellSearchField(text: $query, prompt: "Search library", id: "librarySearchField")
+            Button(action: make) { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
+                .disabled(making)
+                .accessibilityLabel("New page")
+                .accessibilityIdentifier("libraryNewPage")
+        }
+        .listRowSeparator(.hidden)
     }
 }
 

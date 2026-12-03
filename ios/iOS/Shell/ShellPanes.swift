@@ -7,29 +7,29 @@ import UIKit
 /// that scales with Dynamic Type:
 ///
 /// - the conversation: about 60 characters a line;
-/// - Home: a conversation's name and its time on one line;
+/// - the list (Conversations, or Home's feed): a row's name and its time on one line;
 /// - the side pane (the Workbench of the thread on top of the column).
 ///
 /// The conversation always shows. The side pane shows only when the thread
 /// has a tab the phone can show and its Workbench isn't hidden by hand
 /// (`WorkbenchPaneChoice`), and gets the smaller share (the conversation
-/// keeps about 58%). Home shows beside them only when all of them meet their
-/// minimums; else Home's button brings it over the conversation. Where the
+/// keeps about 58%). The list shows beside them only when all of them meet their
+/// minimums; else the list's button brings it over the conversation. Where the
 /// conversation and a side pane can't both be readable, the posture lays out
 /// as one column (`ShellPosture.laidOut`).
 ///
 /// The conversation and the side pane are one stack (`stack`), right of
-/// Home to the window's trailing edge in every state: the system puts the
+/// the list to the window's trailing edge in every state: the system puts the
 /// bar buttons of the stack that reaches that edge in the Duo's control
 /// strip, and those of any other stack inline in its bar.
 struct ShellPanes: Equatable {
-    var home: CGFloat = 0
+    var list: CGFloat = 0
     var conversation: CGFloat
     var side: CGFloat = 0
-    /// Home fits beside the others (shown unless hidden by hand).
-    var homeFits: Bool
+    /// The list fits beside the others (shown unless hidden by hand).
+    var listFits: Bool
 
-    /// The stack's width: the conversation and its side pane, from Home's edge to the window's.
+    /// The stack's width: the conversation and its side pane, from the list's edge to the window's.
     var stack: CGFloat { conversation + side }
 
     /// The conversation's share of the room it splits with the side pane.
@@ -40,7 +40,7 @@ struct ShellPanes: Equatable {
     /// About 60 characters of body text, and the transcript's margins.
     static func conversationMinimum(body: CGFloat) -> CGFloat { (body * characterWidth * 60 + 32).rounded() }
     /// A row's name (about 18 characters, semibold) and its glyph and time, and the list's insets.
-    static func homeMinimum(body: CGFloat) -> CGFloat { (body * 13 + 48).rounded() }
+    static func listMinimum(body: CGFloat) -> CGFloat { (body * 13 + 48).rounded() }
     /// A page, a design or a file at a readable size: an iPhone's width at body 17.
     static func sideMinimum(body: CGFloat) -> CGFloat { (body * 16 + 32).rounded() }
 
@@ -50,20 +50,20 @@ struct ShellPanes: Equatable {
     }
 
     /// The panes for `width` (the room between the safe areas). `side`: the side
-    /// pane has something to show. `home`: Home is wanted beside them (not hidden by hand).
-    static func make(width: CGFloat, body: CGFloat, side: Bool, home: Bool) -> ShellPanes {
+    /// pane has something to show. `list`: the list is wanted beside them (not hidden by hand).
+    static func make(width: CGFloat, body: CGFloat, side: Bool, list: Bool) -> ShellPanes {
         let showsSide = side && splits(width: width, body: body)
-        let homeMin = homeMinimum(body: body)
-        let homeFits = conversationMinimum(body: body) + homeMin + (showsSide ? sideMinimum(body: body) : 0) <= width
-        let homeWidth: CGFloat
-        if home, homeFits {
-            // With a side pane Home keeps its minimum; alone beside the conversation, up to a third.
-            homeWidth = showsSide ? homeMin : min(max((width * 0.3).rounded(), homeMin), width - conversationMinimum(body: body))
+        let listMin = listMinimum(body: body)
+        let listFits = conversationMinimum(body: body) + listMin + (showsSide ? sideMinimum(body: body) : 0) <= width
+        let listWidth: CGFloat
+        if list, listFits {
+            // With a side pane the list keeps its minimum; alone beside the conversation, up to a third.
+            listWidth = showsSide ? listMin : min(max((width * 0.3).rounded(), listMin), width - conversationMinimum(body: body))
         } else {
-            homeWidth = 0
+            listWidth = 0
         }
-        let split = split(stack: width - homeWidth, body: body, side: showsSide)
-        return ShellPanes(home: homeWidth, conversation: split.conversation, side: split.side, homeFits: homeFits)
+        let split = split(stack: width - listWidth, body: body, side: showsSide)
+        return ShellPanes(list: listWidth, conversation: split.conversation, side: split.side, listFits: listFits)
     }
 
     /// The stack's room split between a screen and its side pane: each screen
@@ -77,10 +77,10 @@ struct ShellPanes: Equatable {
         return (conversation, stack - conversation)
     }
 
-    /// Home brought over the conversation (when it doesn't fit beside it): a
+    /// The list brought over the conversation (when it doesn't fit beside it): a
     /// little wider than its minimum, never the whole width.
     static func overlayWidth(width: CGFloat, body: CGFloat) -> CGFloat {
-        min(max((width * 0.4).rounded(), homeMinimum(body: body)), width)
+        min(max((width * 0.4).rounded(), listMinimum(body: body)), width)
     }
 
     /// Body text's size at a Dynamic Type size.
@@ -90,10 +90,10 @@ struct ShellPanes: Equatable {
     }
 }
 
-/// Home beside the conversation, or over it, by hand (Home's button in the
-/// control strip and the edge swipe). Where Home fits it shows unless you hid it; where it
-/// doesn't, Home comes over the conversation until something is picked.
-struct ShellHomePane: Equatable {
+/// The list beside the conversation, or over it, by hand (its button in the
+/// control strip and the edge swipe). Where the list fits it shows unless you hid it; where it
+/// doesn't, it comes over the conversation until something is picked.
+struct ShellListPane: Equatable {
     /// Hidden by hand where it fits: stays hidden.
     var hidden = false
     /// Brought over the conversation by hand where it doesn't fit.
@@ -101,19 +101,19 @@ struct ShellHomePane: Equatable {
 
     func shown(fits: Bool) -> Bool { fits ? !hidden : overlaid }
 
-    /// Home's button: shows or hides it.
+    /// The list's button: shows or hides it.
     mutating func toggle(fits: Bool) {
         if fits { hidden.toggle() } else { overlaid.toggle() }
     }
 
     /// Anything pushed (a conversation, Memory, a worker, a page…) closes
-    /// Home over the conversation. `Router.path` calls this on every push.
+    /// the list over the conversation. `Router.path` calls this on every push.
     mutating func pushed() {
         overlaid = false
     }
 
-    /// The panes laid out anew (side by side again, or Home now fits beside
-    /// the others, or no longer does): Home isn't over the conversation, so
+    /// The panes laid out anew (side by side again, or the list now fits beside
+    /// the others, or no longer does): the list isn't over the conversation, so
     /// it never comes back over it unasked. Opening the hinge from book to
     /// flat is no new layout.
     mutating func layoutChanged() {

@@ -107,7 +107,7 @@ export function HomeList(props: HomeListProps) {
 
         <div className={LABEL}>Inbox<span className="ml-auto text-[11.5px] font-medium normal-case">{view.inbox.length}</span></div>
         {view.inbox.map((row) => <Row key={row.item.id} row={row} day={day} now={now} selected={selected === row.item.id} onSelect={props.onSelect} />)}
-        {empty ? <p className="px-3.5 py-8 text-center text-[13px] text-muted-foreground" data-testid="feed-empty">{props.query || filter ? "Nothing matches." : "Nothing needs you."}</p> : null}
+        {empty ? <p className="px-3.5 py-8 text-center text-[13px] text-muted-foreground" data-testid="feed-empty">{props.query || filter ? "Nothing matches." : "Inbox clear."}</p> : null}
 
         {props.held.map((group) => (
           <div key={`${group.publisher.type}:${group.publisher.id}`} className="border-t border-border" data-testid="feed-held">
@@ -118,7 +118,7 @@ export function HomeList(props: HomeListProps) {
             </div>
             {props.heldOpen ? group.items.map((item) => (
               <div key={item.id} className="opacity-60">
-                <Row row={{ item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [] }} day={day} now={now} selected={selected === item.id} onSelect={props.onSelect} />
+                <Row row={{ item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, filters: [] }} day={day} now={now} selected={selected === item.id} onSelect={props.onSelect} />
               </div>
             )) : null}
           </div>
@@ -209,7 +209,6 @@ function Row({ row, day, now, selected, onSelect }: { row: FeedHomeRow; day: { s
       <span className="min-w-0">
         <span className="flex min-w-0 items-center gap-1.5">
           <b className={`truncate ${read || row.snoozed ? "font-medium text-muted-foreground" : "font-semibold text-foreground"}`}>{timed ? item.title : who}</b>
-          {row.needsYou ? <Pill tone="need">Needs you</Pill> : null}
           {item.priority === "high" ? <Pill tone="high">High</Pill> : null}
           {note ? <Pill>{note}</Pill> : null}
         </span>
@@ -224,8 +223,8 @@ function Row({ row, day, now, selected, onSelect }: { row: FeedHomeRow; day: { s
   );
 }
 
-function Pill({ tone, children }: { tone?: "need" | "high"; children: ReactNode }) {
-  const color = tone === "need" ? "bg-primary text-primary-foreground" : tone === "high" ? "bg-warning text-black/85" : "bg-muted text-muted-foreground";
+function Pill({ tone, children }: { tone?: "high"; children: ReactNode }) {
+  const color = tone === "high" ? "bg-warning text-black/85" : "bg-muted text-muted-foreground";
   return <span className={`inline-flex h-[17px] shrink-0 items-center whitespace-nowrap rounded px-1.5 text-[11px] font-medium ${color}`}>{children}</span>;
 }
 

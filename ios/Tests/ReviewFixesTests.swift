@@ -27,11 +27,11 @@ final class ReviewFixesTests: XCTestCase {
         let store = try seeded()
         shell.land(store) { _, main in main }
         XCTAssertTrue(shell.consume(store))
-        XCTAssertEqual(shell.path, [.place(.memory)], "the link opens Memory on Home")
+        XCTAssertEqual(shell.path, [.place(.memory)], "the link opens Memory on Conversations")
         XCTAssertNil(shell.pending, "followed once")
 
         shell.openConversation("thr_main")
-        XCTAssertEqual(shell.tab, .home)
+        XCTAssertEqual(shell.tab, .conversations)
         shell.open(.place(.memory, botId: nil))
         XCTAssertTrue(shell.consume(store), "the same link works a second time")
         XCTAssertEqual(shell.path, [.place(.memory)])

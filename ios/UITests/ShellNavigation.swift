@@ -1,20 +1,22 @@
 import XCTest
 
-/// Round 8: the native tab bar (Home, Library, Search) and one
-/// stack per tab with native bars, in every posture. Helpers to reach Home,
-/// its places and a conversation.
+/// The native tab bar (Home, Conversations, Library, Search) and one
+/// stack per tab with native bars, in every posture. Helpers to reach
+/// Conversations, its places and a conversation.
 extension XCUIApplication {
-    /// A conversation shows (its composer). The app opens on Home: a test that
-    /// starts in a conversation opens its Main from there (`-qaConversation`
-    /// opens another one directly).
+    /// A conversation shows (its composer). The app opens on Home (the feed):
+    /// a test that starts in a conversation opens Conversations' Main from
+    /// there (`-qaConversation` opens another one directly).
     func waitForRoom(timeout: TimeInterval = 30) -> Bool {
         let composer = textViews["Message"]
         let main = buttons["homeConversation-thr_botdemo01"]
-        let either = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in composer.exists || main.exists }, object: nil)
-        guard XCTWaiter.wait(for: [either], timeout: timeout) == .completed else { return false }
-        // Home may still be settling: tap Main until its conversation shows.
+        let conversations = tab("Conversations")
+        let any = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in composer.exists || main.exists || conversations.exists }, object: nil)
+        guard XCTWaiter.wait(for: [any], timeout: timeout) == .completed else { return false }
+        // The app may still be settling: open Conversations, then tap Main until its conversation shows.
         let end = Date().addingTimeInterval(timeout)
         while !composer.exists, Date() < end {
+            if !main.exists, conversations.exists { conversations.tap(); _ = main.waitForExistence(timeout: 3) }
             // Not `isHittable`: XCUITest can call the selected row unhittable and still tap it.
             if main.exists { main.tap() }
             _ = composer.waitForExistence(timeout: 3)
@@ -22,9 +24,17 @@ extension XCUIApplication {
         return composer.exists
     }
 
-    /// Home's list, by its identifier alone: the system labels the Home tab's image "home" too.
-    var homeList: XCUIElement { descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "home")).firstMatch }
-    private var home: XCUIElement { homeList }
+    /// The app opens on Home (the feed): Conversations' tab, opened, and its list shows.
+    func openConversations(timeout: TimeInterval = 30) -> Bool {
+        let conversations = tab("Conversations")
+        guard conversations.waitForExistence(timeout: timeout) else { return false }
+        if !conversationsList.exists { conversations.tap() }
+        return conversationsList.waitForExistence(timeout: 10)
+    }
+
+    /// Conversations' list, by its identifier.
+    var conversationsList: XCUIElement { descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "conversationsList")).firstMatch }
+    private var home: XCUIElement { conversationsList }
 
     /// A tap, or where the inner screen's stretched window runs past the
     /// simulator's (outer) screen, the control's action as VoiceOver runs it.
@@ -37,11 +47,11 @@ extension XCUIApplication {
         sleep(1)
     }
 
-    /// Home is the screen on top: its New conversation shows in its bar.
+    /// Conversations is the screen on top: its New conversation shows in its bar.
     /// A list never counts as hittable, so not that.
-    var homeOnTop: Bool { home.exists && homeNew.exists }
+    var conversationsOnTop: Bool { home.exists && conversationsNew.exists }
 
-    /// A tab, by its title (Home, Library, Search): in the tab bar, or
+    /// A tab, by its title (Home, Conversations, Library, Search): in the tab bar, or
     /// on the folded Duo, in the system's right column (a toolbar to XCUITest).
     func tab(_ title: String) -> XCUIElement {
         tabBars.buttons[title].exists ? tabBars.buttons[title].firstMatch : toolbars.buttons[title].firstMatch
@@ -50,14 +60,17 @@ extension XCUIApplication {
     /// The system's Back: in the bar, or on the folded Duo in its right column.
     var backButton: XCUIElement { buttons["BackButton"].firstMatch }
 
-    /// Home, from wherever: Back while there is one (always in reach, unlike
-    /// the tab bar under a keyboard or hidden in a conversation), else Home's tab.
-    func goHome(file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<6 where !homeOnTop {
-            if backButton.exists { backButton.tap() } else if tab("Home").exists { tab("Home").tap() }
-            _ = homeNew.waitForExistence(timeout: 3)
+    /// Conversations, from wherever: its tab when another tab shows, then Back
+    /// while there is one (always in reach, unlike the tab bar under a keyboard
+    /// or hidden in a conversation).
+    func goToConversations(file: StaticString = #filePath, line: UInt = #line) {
+        let conversations = tab("Conversations")
+        if conversations.exists, !conversations.isSelected { conversations.tap() }
+        for _ in 0..<6 where !conversationsOnTop {
+            if backButton.exists { backButton.tap() } else if conversations.exists { conversations.tap() }
+            _ = conversationsNew.waitForExistence(timeout: 3)
         }
-        XCTAssertTrue(homeOnTop, "Home", file: file, line: line)
+        XCTAssertTrue(conversationsOnTop, "Conversations", file: file, line: line)
     }
 
     /// One of the Bot's places: Library is a tab, Memory is Home's row under
@@ -70,7 +83,7 @@ extension XCUIApplication {
             tab.tap()
             return
         }
-        goHome(file: file, line: line)
+        goToConversations(file: file, line: line)
         guard place != "conversations" else { return }
         let row = botMenuItem(place)
         // Archive is Home's last row: scroll to it.
@@ -98,7 +111,7 @@ extension XCUIApplication {
     }
 
     /// Home's list is lazy: on a short window a row further down exists once scrolled to.
-    func scrollHome(to row: XCUIElement) {
+    func scrollConversations(to row: XCUIElement) {
         _ = row.waitForExistence(timeout: 5)
         for _ in 0..<4 where !row.exists {
             home.exists ? home.swipeUp() : swipeUp()
@@ -108,9 +121,9 @@ extension XCUIApplication {
 
     /// A conversation from Home, pushed over it.
     func pickConversation(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
-        goHome(file: file, line: line)
+        goToConversations(file: file, line: line)
         let row = buttons["homeConversation-\(id)"]
-        scrollHome(to: row)
+        scrollConversations(to: row)
         XCTAssertTrue(row.exists, "\(id) on Home", file: file, line: line)
         press(row, id: "homeConversation-\(id)")
         XCTAssertTrue(waitForRoom(timeout: 15), "the conversation opens", file: file, line: line)
@@ -138,11 +151,11 @@ extension XCUIApplication {
         let counts = (try? JSONDecoder().decode([String: Int].self, from: Data((windows.firstMatch.value as? String ?? "").utf8))) ?? [:]
         XCTAssertNotNil(counts["pages.conversation"], "the panes reported", file: file, line: line)
         func value(_ key: String) -> CGFloat { CGFloat(counts["pages." + key] ?? 0) }
-        return Pages(minX: value("minX"), home: value("home"), conversation: value("conversation"), side: value("side"))
+        return Pages(minX: value("minX"), home: value("list"), conversation: value("conversation"), side: value("side"))
     }
 
-    /// Home's New conversation, in its bar.
-    var homeNew: XCUIElement { buttons["homeNew"].firstMatch }
+    /// Conversations' New conversation, in its bar.
+    var conversationsNew: XCUIElement { buttons["conversationsNew"].firstMatch }
 
     /// The conversation's ⋯ menu, in its bar.
     var conversationMore: XCUIElement { buttons["conversationMore"].firstMatch }

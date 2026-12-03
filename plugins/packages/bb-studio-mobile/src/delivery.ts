@@ -57,17 +57,17 @@ export async function createDeliveryPipeline(deps: {
 
   let deskHoldEnabled = (await bb.storage.kv.get<{ enabled: boolean }>(DESK_HOLD_KEY))?.enabled !== false;
   const desk = new DeskHold({
-    // A held needs-you goes out on release unless its ask is over: the thread read after it was held, or its Feed item closed.
+    // A held needs-you goes out on release unless its ask is over: the thread read after it was held, or the conversation no longer needs the user.
     stillNeeded: async (message, heldAt) => {
       const data = message.data ?? {};
       const state = typeof data.threadId === "string" ? await clearRunner.readState(data.threadId, []).catch(() => undefined) : undefined;
       if (state === null || (state && (state.lastReadAt ?? 0) > heldAt)) return false;
-      if (typeof data.feedItemId !== "string") return true;
-      const itemId = data.feedItemId;
+      const conversationId = typeof data.conversationId === "string" ? data.conversationId : null;
+      if (!conversationId) return true;
       return bb.sdk.plugins.callRpc({
-        pluginId: "studio", method: "needsYou.open", input: { itemIds: [itemId] } as never,
+        pluginId: "studio", method: "needsYou.open", input: { threadIds: [conversationId] } as never,
         outputSchema: z.object({ open: z.array(z.string()) }), signal: AbortSignal.timeout(5_000),
-      }).then((answer) => answer.open.includes(itemId), () => true);
+      }).then((answer) => answer.open.includes(conversationId), () => true);
     },
     seen: async ({ threadId, workerId }) => {
       const state = await clearRunner.readState(threadId, workerId ? [workerId] : []);

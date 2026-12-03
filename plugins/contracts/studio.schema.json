@@ -49566,11 +49566,6 @@
             "items": {
               "$ref": "#/$defs/FeedHomeFilter"
             }
-          },
-          "needsYou": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -49583,8 +49578,7 @@
           "inbox",
           "handled",
           "held",
-          "filters",
-          "needsYou"
+          "filters"
         ],
         "additionalProperties": false,
         "$defs": {
@@ -49627,9 +49621,6 @@
               "toAnswer": {
                 "type": "boolean"
               },
-              "needsYou": {
-                "type": "boolean"
-              },
               "filters": {
                 "type": "array",
                 "items": {
@@ -49644,7 +49635,6 @@
               "overdue",
               "snoozed",
               "toAnswer",
-              "needsYou",
               "filters"
             ],
             "additionalProperties": false
@@ -57354,6 +57344,92 @@
             "additionalProperties": false
           }
         }
+      }
+    },
+    "needsYou.count": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {}
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "needsYou.handled": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "needsYou.snooze": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "threadId",
+          "until"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
       }
     }
   },

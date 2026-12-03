@@ -1,12 +1,34 @@
 import SwiftUI
 
-/// Home's list (13d), one scroll above the conversations: the day and
-/// "N need you", the filter chips, Now & next (today's timed rows with the
-/// now-line, four before "N more today", then "Tomorrow N"), the Inbox
-/// (who it's from, newest first after what needs you) and Handled for you
-/// today, folded. Rows swipe (right for the finish, left to snooze or say
-/// Won't do) and open the item. As the open Duo's Home column the row that's
-/// open on the right page shows selected. A server without the feed shows none of it.
+/// Home: the feed alone. The day, the filter chips, Now & next (today's
+/// timed rows with the now-line, four before "N more today", then "Tomorrow
+/// N"), the Inbox (who it's from, by priority, then newest) and Handled for
+/// you today, folded. Rows swipe (right for the finish, left to snooze or
+/// say Won't do) and open the item. As the open Duo's list column the row
+/// that's open on the right page shows selected. Information only: what
+/// waits on the user is marked on its conversation (Conversations).
+struct FeedHomeView: View {
+    let botId: String
+    @EnvironmentObject private var app: AppModel
+
+    private var feed: FeedStore { FeedStore.shared(botId: botId, client: app.client) }
+
+    var body: some View {
+        List {
+            HomeFeedSection(store: feed)
+        }
+        .modifier(ShellListStyle())
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 44)
+        .refreshable { await feed.load() }
+        .modifier(FeedLoader(store: feed))
+        .overlay(alignment: .bottom) { FeedToastView(store: feed) }
+        .shellTitle("Home")
+        .accessibilityIdentifier("feedHome")
+    }
+}
+
+/// The feed's sections, in Home's list. A server without the feed shows none of it.
 struct HomeFeedSection: View {
     let store: FeedStore
     @State private var filter: String?
@@ -45,7 +67,7 @@ struct FeedLoader: ViewModifier {
     }
 }
 
-/// "Wednesday, Dec 2", "2 need you" (taps to the first that does), and the chips.
+/// "Wednesday, Dec 2", and the chips.
 struct FeedHomeHeader: View {
     let store: FeedStore
     @Binding var filter: String?
@@ -54,13 +76,9 @@ struct FeedHomeHeader: View {
     var body: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(FeedHomeFormat.dayTitle(Int(now.timeIntervalSince1970 * 1000), timeZone: store.day?.zone ?? .current))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("feedDay")
-                    Spacer(minLength: 8)
-                    if store.needsYou > 0 { FeedNeedsYouPill(store: store) }
-                }
+                Text(FeedHomeFormat.dayTitle(Int(now.timeIntervalSince1970 * 1000), timeZone: store.day?.zone ?? .current))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("feedDay")
                 FeedChips(store: store, filter: $filter)
             }
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
@@ -73,28 +91,6 @@ struct FeedHomeHeader: View {
                 }
             }
         }
-    }
-}
-
-/// "2 need you": opens the first item that needs you.
-struct FeedNeedsYouPill: View {
-    let store: FeedStore
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Button {
-            if let first = (store.next + store.inbox).first(where: \.needsYou) { FeedNav.open(first.id) }
-        } label: {
-            HStack(spacing: 5) {
-                Circle().fill(look.accent).frame(width: 6, height: 6)
-                Text(FeedHomeFormat.needsYouText(store.needsYou))
-            }
-            .font(.footnote.weight(.semibold))
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(look.accent.opacity(0.18), in: .capsule)
-        }
-        .tint(.primary)
-        .accessibilityIdentifier("feedNeedsYou")
     }
 }
 
@@ -201,7 +197,7 @@ struct FeedFoldRow: View {
 /// Where the now-line sits on a row: above it, or below the last when everything's past.
 enum FeedNowLine { case above, below }
 
-/// A timed row: the time (or Overdue) with "in 12m", the title with Needs you, and where or why.
+/// A timed row: the time (or Overdue) with "in 12m", the title with its state, and where or why.
 struct FeedTimedRow: View {
     let store: FeedStore
     let row: FeedHomeRow
@@ -217,7 +213,7 @@ struct FeedTimedRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     FeedTimedWhen(row: row, now: now, zone: zone)
                     VStack(alignment: .leading, spacing: 2) {
-                        FeedRowTitle(text: row.item.title ?? "", needsYou: row.needsYou, progress: FeedHomeFormat.progress(row.item), strong: true)
+                        FeedRowTitle(text: row.item.title ?? "", progress: FeedHomeFormat.progress(row.item), strong: true)
                         Text(FeedHomeFormat.detail(row, dayStart: store.day?.start ?? 0, timeZone: zone))
                             .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -235,7 +231,7 @@ struct FeedTimedRow: View {
         .modifier(FeedSwipes(item: row.item, store: store))
     }
 
-    private var selected: Bool { router.path.last == .feedItem(id: row.id) }
+    private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
 }
 
 struct FeedTimedWhen: View {
@@ -273,24 +269,18 @@ struct FeedNowLineView: View {
 }
 
 /// A row's first line: its words, then one tag: an action's progress
-/// (Working…, Didn't go through), else Needs you, else what's ready ("Reply drafted").
+/// A row's first line: its text, then where its action is (Working…, Didn't go through), else what's ready ("Reply drafted").
 struct FeedRowTitle: View {
     let text: String
-    let needsYou: Bool
     var progress: String? = nil
     var marker: String? = nil
     let strong: Bool
-    @Environment(\.look) private var look
 
     var body: some View {
         HStack(spacing: 6) {
             Text(text).font(.subheadline.weight(strong ? .semibold : .regular)).lineLimit(1)
             if let progress {
                 FeedRowTag(text: progress)
-            } else if needsYou {
-                Text("Needs you").font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(look.accent.opacity(0.22), in: .rect(cornerRadius: 4))
             } else if let marker {
                 FeedRowTag(text: marker)
             }
@@ -337,7 +327,7 @@ struct FeedInboxSection: View {
     }
 }
 
-/// An Inbox row: who it's from, Needs you or its state, when; the title under it. Bold until read.
+/// An Inbox row: who it's from, its state, when; the title under it. Bold until read.
 struct FeedInboxRow: View {
     let store: FeedStore
     let row: FeedHomeRow
@@ -352,7 +342,7 @@ struct FeedInboxRow: View {
                 FeedAvatar(name: FeedHomeFormat.sender(item), size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
-                        FeedRowTitle(text: FeedHomeFormat.sender(item), needsYou: row.needsYou, progress: FeedHomeFormat.progress(item),
+                        FeedRowTitle(text: FeedHomeFormat.sender(item), progress: FeedHomeFormat.progress(item),
                                      marker: FeedHomeFormat.marker(item), strong: unread)
                         Spacer(minLength: 6)
                         Text(age).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -370,7 +360,7 @@ struct FeedInboxRow: View {
         .modifier(FeedSwipes(item: item, store: store))
     }
 
-    private var selected: Bool { router.path.last == .feedItem(id: row.id) }
+    private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
 
     private var age: String {
         let at = row.item.surfacedAt ?? row.item.createdAt ?? 0
@@ -565,12 +555,12 @@ struct FeedSnoozedLink: View {
     }
 }
 
-/// Nothing open (5a): "Nothing needs you".
+/// Nothing open (5a): "Inbox clear".
 struct FeedEmptyState: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "checkmark.circle").font(.title2).foregroundStyle(.secondary)
-            Text("Nothing needs you").font(.headline)
+            Text("Inbox clear").font(.headline)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)

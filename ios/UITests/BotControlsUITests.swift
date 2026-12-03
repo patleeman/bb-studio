@@ -20,7 +20,7 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
 
     func testPauseFromTheListAndResumeFromTheConversation() {
         launch()
-        app.goHome()
+        app.goToConversations()
         let controls = app.buttons["botControls"]
         XCTAssertTrue(controls.waitForExistence(timeout: 10), "the Bot's controls in the list's header")
         controls.tap()
@@ -34,7 +34,7 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
         while !(status.exists && status.label.contains("Paused")), Date() < until { sleep(1) }
         XCTAssertTrue(status.label.contains("Paused"), "the header says Paused: \(status.exists ? status.label : "no status line")")
         shot("2-paused-list")
-        app.goHome()
+        app.goToConversations()
         XCTAssertTrue(app.waitForRoom(timeout: 10), "the conversation opens")
         // Round 5: a lasting state is a chip in the composer's top row, not a banner.
         let chip = app.buttons["chip-paused"]
@@ -48,7 +48,7 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
 
     func testMakeThisTheMainFromAConversation() {
         launch()
-        app.goHome()
+        app.goToConversations()
         let launchPrep = app.buttons["homeConversation-thr_demo_interview"]
         XCTAssertTrue(launchPrep.waitForExistence(timeout: 10))
         launchPrep.tap()

@@ -40,7 +40,7 @@ final class WorkersUITests: ServerIsolatedUITestCase {
         // The failed worker sits under the conversation that started it, maybe behind its fold.
         let fold = app.buttons["homeFold-thr_demo_interview"]
         let failed = app.buttons["homeWorker-thr_demo_w3"]
-        app.scrollHome(to: failed)
+        app.scrollConversations(to: failed)
         XCTAssertTrue(failed.waitForExistence(timeout: 10) || fold.exists, "Launch prep's workers")
         if !failed.exists { fold.tap() }
         XCTAssertTrue(failed.waitForExistence(timeout: 15))
@@ -104,7 +104,7 @@ final class WorkersUITests: ServerIsolatedUITestCase {
         launch()
         app.openRoomPlace("conversations")
         let runner = app.buttons["homeWorker-thr_demo_r3"]
-        app.scrollHome(to: runner)
+        app.scrollConversations(to: runner)
         XCTAssertTrue(runner.waitForExistence(timeout: 15), "the runner is in Main's list without opening a fold")
         XCTAssertTrue(runner.label.contains("every 2h"), "its badge: \(runner.label)")
         XCTAssertTrue(runner.label.contains("Next run"), "its next run is spoken: \(runner.label)")

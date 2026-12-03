@@ -54,7 +54,7 @@ final class LaunchStackUITests: ServerIsolatedUITestCase {
     func testOpensAWorkerThreadOnTheDeviceStack() throws {
         try launchDemoConversation()
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 30))
-        app.goHome()
+        app.goToConversations()
         let worker = app.buttons["homeWorker-thr_demo_w2"]
         XCTAssertTrue(worker.waitForExistence(timeout: 10))
         worker.tap()

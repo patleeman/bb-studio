@@ -19,7 +19,7 @@ final class LinksUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(any("archive-page").waitForExistence(timeout: 30), "the Archive page")
         XCTAssertTrue(app.buttons["archive-finished-thr_demo_lisbon"].waitForExistence(timeout: 15))
         shot("archive-link")
-        app.goHome()
+        app.goToConversations()
     }
 
     func testAWorkerLinkOpensTheWorkerReadOnly() {

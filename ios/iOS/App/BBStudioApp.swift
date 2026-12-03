@@ -150,10 +150,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     completionHandler()
                     return
                 }
-                // A Feed push opens its item; any other push its conversation.
-                if let feedItemId = userInfo["feedItemId"] as? String {
-                    await MainActor.run { AppModel.shared.open(.route(.feedItem(id: feedItemId))) }
-                } else if let threadId = userInfo["threadId"] as? String {
+                // Every push opens its conversation, in Conversations: a
+                // needs-you push from before the feed let it go still names its
+                // conversation as `threadId` (its `feedItemId` is closed).
+                if let threadId = userInfo["threadId"] as? String {
                     await MainActor.run { AppModel.shared.open(.conversation(threadId)) }
                 }
             }

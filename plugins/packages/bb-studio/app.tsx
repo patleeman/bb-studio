@@ -85,6 +85,8 @@ import { isMiniId } from "./src/minis/shared";
 import { MiniCard } from "./src/minis/ui/mini-card";
 import { registerAppCards } from "./src/ui/app-card";
 import { QuestionFormView } from "./src/design/ui/question-form";
+import { APPROVAL_ASK_RENDERER } from "./src/needs-you/renderer";
+import { ApprovalAskForm } from "./src/needs-you/ui/ApprovalAskForm";
 import { isRecordingId, UNSENT_PATH } from "./src/talk/shared/format";
 import { registerTalkApp } from "./src/talk/ui/register";
 import { isPageId, PageCard } from "./src/pages/ui/PageCard";
@@ -471,6 +473,8 @@ export default definePluginApp((app) => {
   // card, and the question form design_ask opens in the composer.
   app.slots.messageDirective({ id: "design", component: whenOn(kinds, "design", DesignCard) });
   app.slots.pendingInteraction({ id: QUESTIONS_RENDERER, component: QuestionFormView });
+  // Needs you: a background approval or question another plugin asked in a conversation (needsYou.ask).
+  app.slots.pendingInteraction({ id: APPROVAL_ASK_RENDERER, component: ApprovalAskForm });
   // Recordings (built in): the recorder overlay and pill, the composer's
   // microphone, hold-to-talk, dictation into other plugins' fields, the
   // `::recording{id="rec_…"}` card, Talk's commands and its Models settings.

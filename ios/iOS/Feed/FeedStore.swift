@@ -7,8 +7,7 @@ import UserNotifications
 /// every action on an item. Snooze, a close action (Done, Complete, Won't do)
 /// and 👎 take the item off at once and say so in a toast with Undo
 /// (`feed.reopen`). Edits typed here are kept per item, saved with
-/// `feed.edit` once typing pauses, and travel with the primary action. Each
-/// load sets the app's badge to the Needs-you count.
+/// `feed.edit` once typing pauses, and travel with the primary action.
 @MainActor @Observable
 final class FeedStore {
     let botId: String
@@ -61,11 +60,10 @@ final class FeedStore {
     var next: [FeedHomeRow] { shown(home?.next) }
     /// Timed rows after today ("Tomorrow N").
     var later: [FeedHomeRow] { shown(home?.later) }
-    /// Everything without a time: Needs you first, then priority, then newest.
+    /// Everything without a time: by priority, then newest.
     var inbox: [FeedHomeRow] { shown(home?.inbox) }
     var handled: [Studio.FeedHomeOutputHandledItem] { home?.handled ?? [] }
     var filters: [Studio.FeedHomeOutputFiltersItem] { home?.filters ?? [] }
-    var needsYou: Int { home?.needsYou ?? 0 }
     /// The user's day as the server drew it (its start, for "due yesterday").
     var day: Studio.FeedHomeOutputDay? { home?.day }
 

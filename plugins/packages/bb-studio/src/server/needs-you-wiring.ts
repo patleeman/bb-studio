@@ -1,51 +1,39 @@
-// Wires the Needs you feed publisher (src/needs-you/publisher.ts): its asks
-// (src/needs-you/asks.ts) from BB's pending interactions, the conversations'
-// flags and the areas; its place among Studio's own feed publishers; its
-// phone push (src/needs-you/push.ts); and when it checks.
-import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
+// Wires Needs you (src/needs-you/marks.ts): its asks (src/needs-you/asks.ts)
+// from BB's pending interactions, the conversations' marks and the areas;
+// its phone push (src/needs-you/push.ts); the RPCs for the badge, the lock
+// screen and Studio Mobile; other plugins' background asks
+// (src/needs-you/plugin-asks.ts); and when it checks. It publishes nothing
+// to the feed: the move from the feed closes the old Needs you items once,
+// quietly (FeedService.retirePublisher).
+import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
+import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
-import type { FeedCallbackInput } from "../feed/contract";
 import type { FeedService } from "../feed/service";
 import { errorText } from "../hub";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { pushLevels } from "../push-levels";
 import { readAsks, type AreaAsk } from "../needs-you/asks";
-import { NEEDS_YOU_CALLBACK, NEEDS_YOU_EVERY_MS, NEEDS_YOU_PUBLISHER, NEEDS_YOU_SEEDED_KEY, NEEDS_YOU_TITLE, NeedsYouFeed } from "../needs-you/publisher";
+import { needsYouClientContract, needsYouMobileContract, needsYouPluginContract, APPROVAL_ASK_RENDERER } from "../needs-you/contract";
+import { NEEDS_YOU_EVERY_MS, NEEDS_YOU_STATE_KEY, NeedsYouMarks, type MarksState } from "../needs-you/marks";
+import { PluginAsks } from "../needs-you/plugin-asks";
 import { NeedsYouPushes } from "../needs-you/push";
 import { threadHolds } from "../thread-holds";
 import type { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 
-/**
- * What Studio Mobile asks Studio: before it sends a needs-you push it held
- * at the desk, whether its item is still open and how many items need the
- * user now (the badge); and whether a turn was the user's typed Feed reply.
- */
-export const needsYouRpcContract = defineRpcContract({
-  "needsYou.open": {
-    input: z.object({ itemIds: z.array(z.string().min(1).max(200)).max(50) }),
-    output: z.object({ open: z.array(z.string()) }),
-  },
-  /** How many items need the user across all their Bots: the badge a held push carries when it goes out. */
-  "needsYou.count": {
-    input: z.object({}),
-    output: z.object({ count: z.number().int().min(0) }),
-  },
-  /** Studio Mobile asks whether a turn's request is a Feed action carrying words the user typed (only Studio records those): its reply then pushes. */
-  "needsYou.feedReply": {
-    input: z.object({ threadId: z.string().min(1).max(200), sequence: z.number().int().min(0) }),
-    output: z.object({ feedReply: z.boolean() }),
-  },
-});
+/** The feed publisher Needs you was before it left the feed: its open items close once, quietly. */
+export const OLD_NEEDS_YOU_PUBLISHER = "studio-needs-you";
+/** Set once the old feed items are closed and the first (quiet) check ran; until then the check pushes nothing. */
+export const NEEDS_YOU_MOVED_KEY = "needs-you.moved-from-feed";
 
 export interface NeedsYouWiringDeps {
   bb: BbPluginApi;
+  db: Database.Database;
   bots: Bots;
   botThreads: ReturnType<typeof registerBotThreads>;
   feed: FeedService;
-  registerLocalPublisher(pluginId: string, publisher: { title: string; callback(method: string, input: FeedCallbackInput): Promise<void> }): () => void;
   onNeedsYouChanged(listener: () => void): () => void;
   areaAsks(): AreaAsk[] | null;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
@@ -56,19 +44,26 @@ export interface NeedsYouWiringDeps {
   onAreasRead(listener: () => void): void;
 }
 
-export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublisher, onNeedsYouChanged, areaAsks, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
+type Caller = { experimental_caller?: { kind: string; pluginId?: string } } | undefined;
+
+export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChanged, areaAsks, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
   const store = botThreads.store;
-  const publisherRef = { type: "plugin" as const, id: NEEDS_YOU_PUBLISHER };
+  const live = (threadId: string) => {
+    const rec = store.get(threadId);
+    return rec?.kind === "conversation" && rec.archivedAt === null;
+  };
+  let count = () => 0;
   const pushes = new NeedsYouPushes({
     projectOf: async (threadId) => ((await bb.sdk.threads.get({ threadId }).catch(() => null)) as { projectId?: string | null } | null)?.projectId ?? null,
     notify: async (input) => { await bb.sdk.plugins.callRpc({ pluginId: "mobile", method: "notify", outputSchema: z.unknown(), input: input as never }); },
     pushing,
-    needsYouCount: () => feed.needsYouTotal(),
+    needsYouCount: () => count(),
+    botOf: (threadId) => store.get(threadId)?.botId ?? null,
     defaultProjectId: PERSONAL_PROJECT_ID,
   });
 
-  const publisher = new NeedsYouFeed({
-    asks: (open) => readAsks({
+  const needsYou = new NeedsYouMarks({
+    asks: () => readAsks({
       bots: () => bots.list().map((bot) => ({ id: bot.id, mainThreadId: bot.threadId ?? null })),
       threadsOf: (botId) => store.listed(botId),
       record: (threadId) => store.get(threadId),
@@ -81,48 +76,92 @@ export function setupNeedsYou({ bb, bots, botThreads, feed, registerLocalPublish
       },
       areaAsks,
       botOf: (threadId) => bots.forThread(threadId)?.id ?? store.get(threadId)?.botId ?? null,
-    }, open).catch((error: unknown) => { bb.log.warn(`Needs you: reading what waits on the user failed: ${errorText(error)}`); return null; }),
-    publish: async (spec, botId) => {
-      const target = botId ?? bots.stored()?.id ?? null;
-      // The user turned Needs you off in the feed: nothing to publish, nothing to log.
-      if (target && feed.store.isOff(target, publisherRef)) return { status: "off" };
-      return await feed.publishFromStudio(NEEDS_YOU_PUBLISHER, spec, NEEDS_YOU_CALLBACK, target ?? undefined, null);
-    },
-    push: (item, conversationId, quietsReply) => pushes.push(item, conversationId, quietsReply),
-    open: () => feed.store.openOf(publisherRef),
-    resolve: (item, ok, note) => { feed.resolveFromPlugin(NEEDS_YOU_PUBLISHER, item.key, ok, note, item.botId); },
-    clearFlag: (threadId, source, at) => {
-      if (store.needsYouFlags().some((mark) => mark.threadId === threadId && mark.source === source && mark.at === at)) store.setNeedsYou(threadId, null, source);
-    },
+    }).catch((error: unknown) => { bb.log.warn(`Needs you: reading what waits on the user failed: ${errorText(error)}`); return null; }),
+    marks: () => store.needsYouFlags(),
+    setMark: (conversationId, reason, source) => { store.setNeedsYou(conversationId, reason, source); },
+    live,
+    push: (ask, conversationId, quietsReply) => pushes.push(ask, conversationId, quietsReply),
     tell: async (threadId, text) => {
       await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
-    seeded: async () => !!(await bb.storage.kv.get(NEEDS_YOU_SEEDED_KEY)),
-    markSeeded: async () => { await bb.storage.kv.set(NEEDS_YOU_SEEDED_KEY, { at: Date.now() }); },
+    load: async () => ((await bb.storage.kv.get(NEEDS_YOU_STATE_KEY)) as MarksState | undefined) ?? null,
+    save: async (state) => { await bb.storage.kv.set(NEEDS_YOU_STATE_KEY, state); },
+    seeded: async () => !!(await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)),
+    markSeeded: async () => { await bb.storage.kv.set(NEEDS_YOU_MOVED_KEY, { at: Date.now() }); },
     log: (message) => bb.log.warn(message),
   });
-  const unregister = registerLocalPublisher(NEEDS_YOU_PUBLISHER, {
-    title: NEEDS_YOU_TITLE,
-    callback: async (method, input) => {
-      if (method === NEEDS_YOU_CALLBACK) await publisher.act(input, feed.store.get(input.itemId));
+  count = () => needsYou.count();
+
+  // Other plugins' background asks, and Studio's own (a decision a plugin still publishes, the probation question).
+  const asks = new PluginAsks({
+    db,
+    conversationFor: (threadId, botId) => {
+      const rec = threadId ? store.get(threadId) : null;
+      if (rec?.kind === "conversation" && rec.archivedAt === null) return rec.threadId;
+      const owner = rec?.kind === "worker" && rec.ownerConversationId ? rec.ownerConversationId : null;
+      if (owner && live(owner)) return owner;
+      const bot = (threadId ? bots.forThread(threadId) : null) ?? bots.stored(botId ?? rec?.botId ?? null);
+      return bot?.threadId ?? null;
     },
+    threadOpen: async (threadId) => {
+      const rec = store.get(threadId);
+      if (rec && rec.archivedAt !== null) return false;
+      const thread = (await bb.sdk.threads.get({ threadId }).catch(() => null)) as { archivedAt?: unknown } | null;
+      return !!thread && !thread.archivedAt;
+    },
+    requestInput: ({ threadId, title, payload, timeoutMs, describe }, signal) => bb.ui.requestInput({
+      threadId, rendererId: APPROVAL_ASK_RENDERER, title, payload: payload as never, timeoutMs,
+      presentation: { label: { pending: `Waiting for your answer: ${title}`, completed: title } },
+      describeSubmission: (value) => describe(value),
+    }, { signal }) as never,
+    callback: async (pluginId, method, answer) => { await bb.sdk.plugins.callRpc({ pluginId, method, outputSchema: z.unknown(), input: answer as never }); },
+    changed: () => needsYou.poke(),
+    log: (message) => bb.log.warn(message),
   });
-  bb.rpc.register(needsYouRpcContract, {
+  feed.routeQuestions(asks);
+
+  const pluginCaller = (context: Caller) => {
+    const caller = context?.experimental_caller;
+    if (caller?.kind !== "plugin" || !caller.pluginId) throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "needsYou.ask is for plugins (bb.sdk.plugins.callRpc)." });
+    return caller.pluginId;
+  };
+  const userClient = (context: Caller) => {
+    if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may clear or snooze what needs the user." });
+  };
+  bb.rpc.register(needsYouClientContract, {
+    "needsYou.count": () => ({ count: needsYou.count() }),
+    "needsYou.handled": async ({ threadId }, context) => { userClient(context); return { ok: await needsYou.handled(threadId) }; },
+    "needsYou.snooze": async ({ threadId, until }, context) => { userClient(context); return { ok: await needsYou.snooze(threadId, until) }; },
+  });
+  bb.rpc.register(needsYouPluginContract, {
+    "needsYou.ask": (spec, context) => {
+      const pluginId = pluginCaller(context);
+      try { return asks.ask(pluginId, spec); } catch (error) { throw new experimental_PluginRpcRefusal({ code: "invalid", message: errorText(error) }); }
+    },
+    "needsYou.ask.status": ({ key }, context) => asks.status(pluginCaller(context), key),
+    "needsYou.ask.cancel": async ({ key }, context) => ({ ok: await asks.cancel(pluginCaller(context), key) }),
+  });
+  bb.rpc.register(needsYouMobileContract, {
     "needsYou.feedReply": ({ threadId, sequence }) => ({ feedReply: feed.store.isReply(threadId, sequence) }),
-    "needsYou.count": () => ({ count: feed.needsYouTotal() }),
-    "needsYou.open": ({ itemIds }) => ({
-      open: itemIds.filter((id) => {
-        const item = feed.store.get(id);
-        return item?.publisher.type === "plugin" && item.publisher.id === NEEDS_YOU_PUBLISHER && (item.state === "new" || item.state === "snoozed");
-      }),
-    }),
+    "needsYou.open": ({ threadIds }) => ({ open: threadIds.filter((threadId) => needsYou.needs(threadId)) }),
   });
-  const stop = onNeedsYouChanged(() => publisher.poke());
-  onAreasRead(() => publisher.poke());
+
+  // The move from the feed: Needs you's open items close quietly (no Handled rows, nothing told); the first
+  // check then marks their conversations without pushing again (it is quiet until NEEDS_YOU_MOVED_KEY is set).
+  const moved = (async () => {
+    if (await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)) return;
+    const closed = feed.retirePublisher({ type: "plugin", id: OLD_NEEDS_YOU_PUBLISHER });
+    if (closed) bb.log.warn(`Needs you: closed ${closed} old Needs you feed item(s); their conversations are marked instead.`);
+  })().catch((error: unknown) => bb.log.warn(`Needs you: closing the old feed items failed: ${errorText(error)}`));
+
+  const stop = onNeedsYouChanged(() => needsYou.poke());
+  onAreasRead(() => needsYou.poke());
   // A question or approval starts waiting; a thread's turn ends (the wait may be over, an area run ended); and every few minutes.
-  for (const event of ["interaction.pending", "thread.active", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => publisher.poke());
-  triggers.every("needs-you", NEEDS_YOU_EVERY_MS, () => publisher.poke());
-  publisher.poke();
-  bb.onDispose(() => { stop(); unregister(); publisher.dispose(); });
-  return { needsYou: publisher };
+  for (const event of ["interaction.pending", "thread.active", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => needsYou.poke());
+  // A plugin ask whose thread stopped under it is asked again once the thread is idle.
+  bb.events.on("thread.idle", ({ thread }) => asks.threadIdle(thread.id));
+  triggers.every("needs-you", NEEDS_YOU_EVERY_MS, () => needsYou.poke());
+  void moved.then(() => { needsYou.poke(); return asks.resume(); }).catch((error: unknown) => bb.log.warn(`Needs you: asking the open plugin asks again failed: ${errorText(error)}`));
+  bb.onDispose(() => { stop(); needsYou.dispose(); asks.dispose(); });
+  return { needsYou, asks };
 }

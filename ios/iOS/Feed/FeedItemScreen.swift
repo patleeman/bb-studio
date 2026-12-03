@@ -5,24 +5,18 @@ import SwiftUI
 enum FeedNav {
     /// Opens an item; one item replaces another on top, so J/K-style moves don't pile up a stack.
     static func open(_ id: String) {
-        let router = Router.shared
-        router.tab = .home
-        if case .feedItem? = router.path.last {
-            router.path[router.path.count - 1] = .feedItem(id: id)
-        } else {
-            router.push(.feedItem(id: id))
-        }
+        Router.shared.feed(id)
     }
 
     /// The item was acted on, snoozed or done: back to Home, or beside
     /// two pages, on to the next one.
     static func leave(_ id: String, next: String?, splits: Bool) {
         let router = Router.shared
-        guard case .feedItem(let shown)? = router.path.last, shown == id else { return }
+        guard case .feedItem(let shown)? = router.feedPath.last, shown == id else { return }
         if splits, let next {
-            router.path[router.path.count - 1] = .feedItem(id: next)
+            router.feedPath[router.feedPath.count - 1] = .feedItem(id: next)
         } else {
-            router.path.removeLast()
+            router.feedPath.removeLast()
         }
     }
 

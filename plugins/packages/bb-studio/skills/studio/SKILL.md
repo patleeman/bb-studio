@@ -128,10 +128,12 @@ stuff".
 
 - Say what you are doing in the chat in plain words. Don't post status cards.
 - When only the user can answer or approve, ask in the chat and call
-  `bot_needs_you` with a short reason. It goes to the user's Feed (Home) and
-  their phone gets one push; raising it again while it's open updates the
-  reason and doesn't push again. It clears when they reply, and the Feed item
-  closes by itself. BB's own questions and approvals count too.
+  `bot_needs_you` with a short reason. It marks this conversation as needing
+  them (in their sidebar and the phone's Conversations tab, counted on the
+  app badge) and their phone gets one push; raising it again while it's open
+  updates the reason and doesn't push again. It clears when they reply, or
+  when you call it with `reason: null`. Nothing goes to the feed. BB's own
+  questions and approvals mark their conversation too.
 - Your replies reach the phone only when the user started the turn. A reply
   to a check-in, a runner, a worker's report or a feed action doesn't push:
   if the user must act on it, call `bot_needs_you`.
@@ -205,6 +207,12 @@ or design with its `::page{id="…"}` line on its own line.
 
 ## Publishing to the feed
 
+The feed is for information. Approvals, decisions and questions never go in
+it: they stay in the conversation that needs them (ask there, and call
+`bot_needs_you` if the user isn't watching). `feed_publish` refuses kind
+`decision`. A plugin that needs the user's answer from the background calls
+`needsYou.ask` (docs/needs-you.md), which asks in a conversation.
+
 Home shows the Bot's **feed** as one list: **Now & next** (what happens
 today: meetings, due tasks, reminders, invites to answer), then the
 **Inbox** (everything without a time), then **Handled for you**, folded.
@@ -217,15 +225,18 @@ item.
 
 ### What goes in the feed
 
-The feed holds what the user would want to see, sorted by when it matters.
-Every publisher follows these rules:
+The feed holds information the user would want to see, sorted by when it
+matters: briefs, news, email, meetings, outages, reminders, and what was
+handled for them. Every publisher follows these rules:
+
+- **No approvals, decisions or questions.** They stay in your
+  conversation; `bot_needs_you` marks it and pushes once.
 
 - **Now & next is timed:** meetings, due tasks and reminders, and snoozed
   items. Meetings come from the calendar's Signals source; don't publish
   them yourself.
 - **The Inbox is untimed,** for things the user handles themselves: every
-  email, your questions and decisions that need them, daily briefs and
-  outages. A daily brief is one item a day: publish it under one key, so
+  email, daily briefs, news and outages. A daily brief is one item a day: publish it under one key, so
   today's replaces yesterday's. An outage is one item per outage: update it
   while it lasts and resolve it when it ends.
 - **What you did goes only to Handled for you.** Report "I did X" with
@@ -233,8 +244,8 @@ Every publisher follows these rules:
 - **No progress and no repeats.** "Still working on it" never goes in the
   feed, and neither does a second item for something already there: update
   that item.
-- **Only Needs you pushes to the phone** (`bot_needs_you`). Feed items never
-  push.
+- **Feed items never push.** Only a conversation that needs the user does
+  (`bot_needs_you`).
 
 ### The flow
 
@@ -395,7 +406,7 @@ may have been restored).
   workers, its runners and side threads. Other threads get no feed tools.
 - The user edits only each kind's editable fields: `draft.body` and
   `draft.subject` (email, waiting), `draft.body` (github_pr), `schedule` and
-  `prompt` (suggested_schedule), `choice` and `note` (decision), `entry`
+  `prompt` (suggested_schedule), `entry`
   (digest Undo) and `checklist.<n>.done` (task). A custom card has none.
   Any other edit is refused.
 
@@ -417,7 +428,6 @@ Snooze and Won't do come on every card):
 | `github_pr` | `{ repo, number, title, author?, url?, state?, comment?: { author, body, path?, line? }, checks?, draft?: { body } }` | `reply` with a draft, `open` with `url` |
 | `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply`; Won't do reads Reject |
 | `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` Schedule it; Won't do reads Not now |
-| `decision` | `{ question, context?, options: [{ id, label, detail? }] (2–6), recommended?, allowOther? }`; the answer is edits `{ choice, note? }`; the card shows `recommended` chosen, so an untouched Answer sends `{ choice: recommended }`, and Answer stays off until there is a choice | `answer` Answer |
 | `text` | `{ markdown }`, for a ready action with no richer shape | none: give one (`approve` "Approve") |
 | `custom` | `{ card: { type: "html", html } or { type: "mini", miniId }, data?, height? }` | none: give your own |
 
@@ -450,15 +460,6 @@ A task with your own actions:
   "finish": "complete" }
 ```
 
-A worker's question:
-
-```json
-{ "key": "changelog-format", "kind": "decision",
-  "title": "Changelog writer needs a format choice", "summary": "Bullets or prose?",
-  "payload": { "question": "Which changelog format?", "recommended": "bullets", "allowOther": true,
-    "options": [{ "id": "bullets", "label": "Bullets" }, { "id": "prose", "label": "Prose" }] } }
-```
-
 A pattern turned into a schedule:
 
 ```json
@@ -480,8 +481,8 @@ A reminder at a set time, in Now & next:
 
 - **`anchor`** `{ type: "start" | "due" | "remind", at, end? }` puts an item
   in Now & next on its day. Without one the kind decides: an event or
-  invite its `start` (and `end`), a task its `due`; email, alerts,
-  decisions and text have none and go to the Inbox. A `start` (a meeting)
+  invite its `start` (and `end`), a task its `due`; email, alerts and
+  text have none and go to the Inbox. A `start` (a meeting)
   never goes overdue and leaves when it ends; `due` and `remind` show red
   Overdue after their time. An invite without an answer shows under today
   to answer. A snoozed item waits at its wake time, then comes back to the
@@ -587,7 +588,7 @@ File not found.
   (ok, flagged, broken), where it stands, open items and recent runs. A runner writes `status.json` beside its
   STATUS.md each run (`status`, `now`, `open` [{title, since, needsUser}],
   `updatedAt`); Studio reads it when the run ends. An open item with
-  `needsUser` goes to the user's Feed as "needs you" and pushes once. A lead or the Bot updates its own with
+  `needsUser` marks the conversation the area reports into (else Main) as needing the user and pushes once. A lead or the Bot updates its own with
   `area (op: update)` (name it the first time); each status it sets counts as a
   run. Read them with `area (op: list)` and `area (op: get)`.
 - A watcher's finding is one finding: its repeats update it quietly (no new

@@ -421,6 +421,18 @@ export class FeedStore {
       : this.update(id, "working_action = NULL, working_at = NULL, outcome = @outcome", { outcome });
   }
 
+  /**
+   * Closes a publisher's open items quietly, as "moved" (expired, so not done
+   * and not Handled; outcomesSince leaves them out). Answers the items as
+   * they were.
+   */
+  retire(publisher: Omit<PublisherRef, "title">): FeedItem[] {
+    const open = this.openOf(publisher);
+    const close = this.db.prepare("UPDATE feed_items SET state = 'expired', snooze_until = NULL, closed_at = @now, closed_as = 'moved', working_action = NULL, working_at = NULL, updated_at = @now WHERE id = @id AND state IN ('new','snoozed')");
+    this.db.transaction(() => { for (const item of open) close.run({ id: item.id, now: this.now() }); })();
+    return open;
+  }
+
   /** A publisher's latest item in any state (its plugin callback, when it has no open items). */
   latestOf(botId: string, publisher: Omit<PublisherRef, "title">): FeedItem | null {
     const row = this.db.prepare("SELECT * FROM feed_items WHERE bot_id = ? AND publisher_type = ? AND publisher_id = ? ORDER BY updated_at DESC LIMIT 1")
@@ -488,7 +500,7 @@ export class FeedStore {
   /** Items closed since `since`, counted by how they ended (archived, sent, wont_do, dismissed…). */
   outcomesSince(botId: string, since: number): Record<string, number> {
     const rows = this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
-      WHERE bot_id = ? AND state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? GROUP BY 1`).all(botId, since) as { outcome: string; n: number }[];
+      WHERE bot_id = ? AND state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? AND COALESCE(closed_as, '') != 'moved' GROUP BY 1`).all(botId, since) as { outcome: string; n: number }[];
     // A script's "already_archived" (done before the user got to it) counts as archived.
     const counts: Record<string, number> = {};
     for (const row of rows) {
