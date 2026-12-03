@@ -390,7 +390,8 @@ export class SkillLearning {
    * archived in BB, and its turn is over. Forks it now, while BB still can.
    * Finish archives it through `keepThroughArchive`, then calls `launch`,
    * which sends the review its prompt. It may run beside a daily or manual
-   * review (this is its only chance), but not beside another archive pass.
+   * review (this is its only chance), but not beside another archive pass
+   * or the curator's consolidation.
    * Null when learning is off, the Bot paused or external, another archive
    * pass is running, the day's cap is reached or the thread can't be forked
    * (all but the first two say so in the log).
@@ -569,6 +570,8 @@ export class SkillLearning {
     const key = reason === "archive" ? `${botId}#archive` : botId;
     if (!bot || !sourceId || bot.state !== "active") return "the Bot isn't active";
     if (this.starting.has(key) || (reason === "archive" ? this.runningArchivePass(botId) : this.running(botId))) return "another review is running";
+    // An archive pass never writes skills the curator is merging.
+    if (reason === "archive" && this.deps.db.prepare("SELECT 1 FROM bot_skill_reviews WHERE bot_id = ? AND status = 'running' AND kind = 'consolidate'").get(botId)) return "the skill curator is merging skills";
     this.starting.add(key);
     let opened = false;
     try {

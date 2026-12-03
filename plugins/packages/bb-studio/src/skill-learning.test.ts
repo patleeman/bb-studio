@@ -488,6 +488,21 @@ it("runs an archive pass beside a daily review, one archive pass at a time", asy
   expect((await x.learning.reviewBeforeArchive("bot_main", "conv3"))?.forkId).toBe("fork3");
 });
 
+it("skips the archive pass while the curator merges skills", async () => {
+  const x = await setup();
+  const log = vi.fn();
+  (x.learning as unknown as { deps: { log: unknown } }).deps.log = log;
+  x.threads.set("conv2", conversation("conv2"));
+  expect(await x.learning.start("bot_main", "consolidate")).toBe(true);
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/conv2 at archive: skipped, the skill curator is merging skills/)]]);
+  expect(x.fork).toHaveBeenCalledTimes(1);
+  // The merge done: the pass may run.
+  await x.learning.active("fork1");
+  await x.learning.idle(x.threads.get("fork1")!, "[PASS]");
+  expect((await x.learning.reviewBeforeArchive("bot_main", "conv2"))?.forkId).toBe("fork2");
+});
+
 it("hides a review fork left visible when it settles it", async () => {
   const x = await setup();
   x.threads.set("conv2", conversation("conv2"));
