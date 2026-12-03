@@ -30,13 +30,17 @@ async function setup() {
     return { id, projectId: "proj_studio", providerId: "claude" };
   });
   // + New's threads, and what each thread runs on (threads.update changes the model in place).
-  const spawn = vi.fn(async (args: { projectId: string; providerId: string; model: string }) => {
+  const spawn = vi.fn(async (args: { projectId: string; providerId: string; model: string; pluginMetadata?: Record<string, unknown> }) => {
     const id = `new_${threads.size}`;
     threads.set(id, { id, title: null, projectId: args.projectId, createdAt: 10, status: "active" });
+    // BB keeps a spawn's metadata seed in the spawning plugin's namespace.
+    if (args.pluginMetadata) metadata.set(id, args.pluginMetadata);
     models.set(id, args.model);
     return { id, projectId: args.projectId };
   });
   const models = new Map<string, string>();
+  /** Studio's metadata on each thread (threads.getPluginMetadata reads it). */
+  const metadata = new Map<string, Record<string, unknown>>();
   const update = vi.fn(async ({ threadId, model }: { threadId: string; model?: string }) => { if (model) models.set(threadId, model); return {}; });
   /** Each Bot's default model (src/bot.ts). */
   const defaults = new Map<string, { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null }>();
@@ -54,6 +58,7 @@ async function setup() {
       send: send as never,
       fork: fork as never,
       spawn: spawn as never,
+      getPluginMetadata: (async ({ threadId, pluginId }: { threadId: string; pluginId: string }) => (pluginId === "studio" ? metadata.get(threadId) : undefined) ?? {}) as never,
       update: update as never,
       interactions: { list: (async ({ threadId }: { threadId: string }) => interactions.get(threadId) ?? []) as never } as never,
       // Each thread's latest real event: now, unless a test says otherwise.
@@ -621,9 +626,14 @@ it("won't adopt Studio's own hidden helper fork, which has no row yet", async ()
   await expect(server.rpc.bot_conversation_adopt({ threadId: "helper", botId: "dot" })).rejects.toThrow(/helper/);
 });
 
-it("won't adopt a runner's thread before the runner has saved its id: its metadata says it is one", async () => {
-  const { server, threads } = await setup();
-  threads.set("run_new", { id: "run_new", title: "Prices", createdAt: 7, pluginMetadata: { runner: "run_1", bot: "dot" } } as never);
-  await expect(server.rpc.bot_conversation_adopt({ threadId: "run_new", botId: "dot" })).rejects.toThrow("That's a runner; it stays with its bot.");
-  expect(server.store.get("run_new")).toBeNull();
+it("won't adopt a runner's thread before the runner has saved its id: Studio's metadata on it says it is one", async () => {
+  const { bb, server } = await setup();
+  // As src/runners.ts starts a runner's thread: its metadata seed names the runner.
+  const made = await bb.sdk.threads.spawn({ projectId: "proj_personal", providerId: "claude", model: "m", input: [], pluginMetadata: { runner: "run_1", bot: "dot" } } as never) as { id: string };
+  expect(await bb.sdk.threads.getPluginMetadata({ threadId: made.id })).toEqual({ runner: "run_1", bot: "dot" });
+  await expect(server.rpc.bot_conversation_adopt({ threadId: made.id, botId: "dot" })).rejects.toThrow("That's a runner; it stays with its bot.");
+  expect(server.store.get(made.id)?.kind ?? null).not.toBe("conversation");
+  // A thread with no runner in its metadata is adopted.
+  const plain = await bb.sdk.threads.spawn({ projectId: "proj_personal", providerId: "claude", model: "m", input: [], pluginMetadata: { botConversation: "dot" } } as never) as { id: string };
+  expect(await server.rpc.bot_conversation_adopt({ threadId: plain.id, botId: "dot" })).toMatchObject({ threadId: plain.id, renamed: false });
 });

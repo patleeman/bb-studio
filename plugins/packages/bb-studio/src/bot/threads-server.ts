@@ -620,8 +620,10 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (!thread) throw new Error(`No thread ${threadId}.`);
     if (thread.archivedAt) throw new Error("That thread is archived; unarchive it first.");
     if (studioHelperFork(thread)) throw new Error("That's one of Studio's own helper threads; it stays a worker.");
-    // A runner's thread says so in its metadata before the runner saves its id.
-    if ((thread as { pluginMetadata?: { runner?: unknown } | null }).pluginMetadata?.runner) throw new Error("That's a runner; it stays with its bot.");
+    // A runner's thread says so in Studio's metadata on it (src/runners.ts seeds it) before the runner saves its id.
+    // Unreadable (an older BB): the runner checks above stand alone.
+    const metadata = await Promise.resolve().then(() => bb.sdk.threads.getPluginMetadata({ threadId })).catch(() => null) as { runner?: unknown } | null;
+    if (metadata?.runner) throw new Error("That's a runner; it stays with its bot.");
     // The workers it started (at any depth, through archived ones and ones it owns already), by BB's record of who
     // spawned whom: they move under it. Only threads made after it can be its.
     const workers: string[] = [];
