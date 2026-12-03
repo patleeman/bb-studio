@@ -20,8 +20,8 @@ export const APP_POINTER = 'An app is a saved output or an interactive tool with
 
 export const CONTINUE_POINTER = 'New topic? Offer a new conversation; call conversation_continue_new only when they agree or ask.';
 
-/** Needs you: how an ask reaches the user's Feed and phone (src/needs-you). */
-export const NEEDS_YOU_POINTER = 'Only the user can answer or approve? Ask in the chat and call bot_needs_you with a short reason: it reaches their Feed and phone once.';
+/** Needs you: how an ask reaches the user: a mark on the conversation and one push (src/needs-you). */
+export const NEEDS_YOU_POINTER = 'Only the user can answer or approve? Ask in the chat and call bot_needs_you with a short reason: it marks this conversation and pushes their phone once.';
 
 /**
  * The end-of-reply line: the Next row (with which attributes are on and the

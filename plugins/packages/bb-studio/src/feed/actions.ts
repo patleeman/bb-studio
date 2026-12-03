@@ -13,7 +13,7 @@ import type { FeedAction, FeedActionSpec, FeedItemAction, FeedKind } from "./con
 
 /** An http(s) URL or an app path (not protocol-relative). */
 export const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
-/** Letters Home keeps: J/K move, S snoozes, E runs the finish, W is Won't do, N goes to what needs you, T asks, G leads Go-to keys. */
+/** Letters Home keeps: J/K move, S snoozes, E runs the finish, W is Won't do, N goes to Now & next, T asks, G leads Go-to keys. */
 export const STUDIO_KEYS: ReadonlySet<string> = new Set(["j", "k", "s", "e", "w", "n", "t", "g"]);
 /** Studio's actions on every card. */
 export const SNOOZE_ID = "snooze";

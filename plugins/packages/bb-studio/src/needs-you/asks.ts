@@ -1,6 +1,5 @@
-// What waits on the user, read for the Needs you publisher
-// (src/needs-you/publisher.ts), with whether each ask pushes and about which
-// conversation. The push rules:
+// What waits on the user, read for Needs you (src/needs-you/marks.ts), with
+// the conversation each ask marks and whether it pushes. The push rules:
 //
 // - a pending BB question or approval pushes when BB doesn't push it itself:
 //   the thread is hidden and not muted. That covers Main, a hidden worker,
@@ -14,18 +13,20 @@
 // - an area's item that needs the user pushes, about the conversation its
 //   area reports into (else the Bot's Main), unless that one is muted.
 //
-// Null when any source can't be read: unknown, so nothing closes. `checked`
+// Null when any source can't be read: unknown, so nothing clears. `checked`
 // names the threads whose interactions were read (or that are gone): only
-// their asks may close.
+// their marks may clear.
 import { conversationTitle, type BotThreadRecord, type ThreadFacts } from "../bot/threads";
 import { nudgeReason } from "../bot/nudge";
 import { isWorkerApproval, type Interaction } from "../worker-approvals";
-import type { NeedsYouAsk } from "./publisher";
+import type { NeedsYouAsk } from "./marks";
 
 export type AreaAsk = { threadId: string; ref: string; area: string; item: string; at: number };
 export type NeedsYouMark = { threadId: string; source: string; reason: string; at: number };
-/** `keep`: keys of open ask items still pending in a thread read only for them (left as they are). */
-export type AskRead = { asks: NeedsYouAsk[]; checked: Set<string>; keep: Set<string> };
+export type AskRead = { asks: NeedsYouAsk[]; checked: Set<string> };
+
+/** An area's mark on a conversation: its source names the area item, not a thread. */
+export const AREA_SOURCE = "area:";
 
 export interface AskSources {
   bots(): { id: string; mainThreadId: string | null }[];
@@ -49,13 +50,10 @@ export interface AskSources {
 const OWN_MARKS = new Set(["bot", "user"]);
 
 /** A thread to read pending interactions in: whose Bot, which conversation a push opens, and how it is titled. */
-type Watched = { threadId: string; botId: string; conversation: string | null; worker: boolean; onlyOpen?: boolean; title: (fact: ThreadFacts) => string };
+type Watched = { threadId: string; botId: string; conversation: string | null; worker: boolean; title: (fact: ThreadFacts) => string };
 
-/**
- * `open`: threads that have an open ask item already; they are read too,
- * so an ask that is answered closes even when nothing else names the thread.
- */
-export async function readAsks(sources: AskSources, open: { threadId: string; botId: string }[] = []): Promise<AskRead | null> {
+/** Every open ask now; the threads behind marks they raised are read too, so an answered one clears. */
+export async function readAsks(sources: AskSources): Promise<AskRead | null> {
   const areas = sources.areaAsks();
   if (!areas) return null;
   const bots = sources.bots();
@@ -81,6 +79,7 @@ export async function readAsks(sources: AskSources, open: { threadId: string; bo
   for (const mark of sources.marks()) {
     const rec = live(mark.threadId);
     if (!rec) continue;
+    if (mark.source.startsWith(AREA_SOURCE)) continue;
     if (OWN_MARKS.has(mark.source)) {
       asks.push({
         kind: "flag", botId: rec.botId, threadId: rec.threadId, source: mark.source, conversation: conversationTitle(rec, undefined),
@@ -91,14 +90,10 @@ export async function readAsks(sources: AskSources, open: { threadId: string; bo
       watched.set(mark.source, { threadId: mark.source, botId: rec.botId, worker: false, conversation: rec.threadId, title: (fact) => fact.title?.trim() || fact.titleFallback?.trim() || "A thread" });
     }
   }
-  for (const each of open) {
-    if (!watched.has(each.threadId)) watched.set(each.threadId, { threadId: each.threadId, botId: each.botId, worker: false, conversation: null, onlyOpen: true, title: () => "" });
-  }
 
   let facts: Map<string, ThreadFacts>;
   try { facts = await sources.facts([...watched.keys()]); } catch { return null; }
   const checked = new Set<string>();
-  const keep = new Set<string>();
   for (const thread of watched.values()) {
     const fact = facts.get(thread.threadId);
     checked.add(thread.threadId);
@@ -106,15 +101,11 @@ export async function readAsks(sources: AskSources, open: { threadId: string; bo
     if (!fact?.hasPendingInteraction) continue;
     let pending: Interaction[];
     try { pending = await sources.pending(thread.threadId); } catch { return null; }
-    if (thread.onlyOpen) {
-      for (const interaction of pending) keep.add(`ask:${thread.threadId}:${interaction.id}`);
-      continue;
-    }
     const title = thread.title(fact);
     for (const interaction of pending) {
       const pushes = fact.visibility === "hidden" && !(thread.worker && isWorkerApproval(interaction));
       asks.push({
-        kind: "ask", botId: thread.botId, threadId: thread.threadId, interactionId: interaction.id, title,
+        kind: "ask", botId: thread.botId, threadId: thread.threadId, conversation: thread.conversation, interactionId: interaction.id, title,
         label: nudgeReason({ id: thread.threadId, title }, interaction as never),
         pushTo: pushes && !(await sources.muted(thread.threadId)) ? thread.conversation : null,
       });
@@ -124,7 +115,7 @@ export async function readAsks(sources: AskSources, open: { threadId: string; bo
   for (const area of areas) {
     const botId = sources.botOf(area.threadId);
     const conversation = live(area.threadId)?.threadId ?? (botId ? mainOf.get(botId) ?? null : null);
-    asks.push({ kind: "area", botId, ...area, pushTo: await unlessMuted(conversation) });
+    asks.push({ kind: "area", botId, ...area, conversation, pushTo: await unlessMuted(conversation) });
   }
-  return { asks, checked, keep };
+  return { asks, checked };
 }

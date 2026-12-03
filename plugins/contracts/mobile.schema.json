@@ -129,11 +129,6 @@
             "minLength": 1,
             "maxLength": 200
           },
-          "feedItemId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
           "quietsReply": {
             "type": "boolean"
           },

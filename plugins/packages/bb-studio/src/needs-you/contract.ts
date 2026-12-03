@@ -8,7 +8,7 @@
 // - `needsYouPluginContract`: what other plugins call. `needsYou.ask` puts a
 //   background approval or question into a conversation (a pending
 //   interaction there), marks it, pushes once, and calls the plugin back with
-//   the answer (src/needs-you/asks-plugin.ts). docs/needs-you.md.
+//   the answer (src/needs-you/plugin-asks.ts). docs/needs-you.md.
 // - `needsYouMobileContract`: what Studio Mobile asks before it sends a
 //   needs-you push it held at the desk.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
@@ -17,9 +17,7 @@ import { z } from "zod";
 const threadId = z.string().min(1).max(200);
 const text = (max: number) => z.string().trim().min(1).max(max);
 
-/** The renderer Studio's app (and the phone) draw an approval ask with: the core question shape, one question. */
-export const APPROVAL_ASK_RENDERER = "approval-ask";
-export const APPROVAL_ASK_QUESTION_ID = "answer";
+export { APPROVAL_ASK_QUESTION_ID, APPROVAL_ASK_RENDERER } from "./renderer";
 export const APPROVAL_ASK_MAX_OPTIONS = 6;
 /** How long an ask waits by default, and at most (BB's limit for a plugin form). */
 export const APPROVAL_ASK_DEFAULT_MS = 24 * 60 * 60_000;

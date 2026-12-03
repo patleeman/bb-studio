@@ -172,9 +172,9 @@ describe("BB's push for a finished turn", () => {
     } });
     try {
       const base = { title: "Dot", projectId: "proj_personal", botId: "dot" } as const;
-      await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1", quietsReply: true });
+      await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", coalesceKey: "needs-you:fd_1", quietsReply: true });
       // A BB question's push speaks for nothing the reply says: the answer the user waited for still pushes.
-      await host.harness.behavior.callRpc("notify", { ...base, body: "Deploy: staging or prod?", kind: "needs-you", threadId: "thr_ask", conversationId: "thr_ask", feedItemId: "fd_2", coalesceKey: "needs-you:fd_2" });
+      await host.harness.behavior.callRpc("notify", { ...base, body: "Deploy: staging or prod?", kind: "needs-you", threadId: "thr_ask", conversationId: "thr_ask", coalesceKey: "needs-you:fd_2" });
       await host.push("thr_conv", "Which hotel, A or B?");
       await host.push("thr_ask", "Deployed.");
       expect(host.requests.map((request) => [request.body.threadId, request.body.kind])).toEqual([["thr_conv", "needs-you"], ["thr_ask", "needs-you"], ["thr_ask", "turn-finished"]]);
@@ -194,7 +194,7 @@ describe("BB's push for a finished turn", () => {
     const beat = (state: "active" | "away") => host.harness.behavior.callRpc("desk_beat", { clientId: "desktop-test1", state, source: "system" });
     try {
       await beat("active");
-      await host.harness.behavior.callRpc("notify", { title: "Dot", body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "dot", projectId: "proj_personal", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1", quietsReply: true });
+      await host.harness.behavior.callRpc("notify", { title: "Dot", body: "Pick a hotel", kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "dot", projectId: "proj_personal", coalesceKey: "needs-you:fd_1", quietsReply: true });
       expect(host.requests).toEqual([]);
       vi.setSystemTime(t + 60_000);
       host.threads.set("thr_conv", [{ request: user("B, please"), reply: "Booked the Hilton.", startedAt: t + 60_000 }]);
@@ -251,8 +251,8 @@ describe("BB's push for a finished turn", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       host.read.set("thr_main", { lastReadAt: Date.now(), latestAttentionAt: Date.now() - 1 });
       await vi.advanceTimersByTimeAsync(40_000);
-      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", feedItemId: "fd_9", coalesceKey: "needs-you:fd_9" })).toEqual({ ok: true, sent: 1 });
-      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", feedItemId: "fd_9", aps: { alert: { body: "Approve the push?" } } });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", coalesceKey: "needs-you:fd_9" })).toEqual({ ok: true, sent: 1 });
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", aps: { category: "BB_NEEDS_YOU", alert: { body: "Approve the push?" } } });
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
       expect(host.requests.filter((request) => (request.body.aps as { alert?: unknown }).alert)).toHaveLength(2);
     } finally { await host.harness.lifecycle.dispose(); }
@@ -315,7 +315,7 @@ describe("one push per conversation per window", () => {
       const base = { title: "Dot", projectId: "proj_personal", botId: "dot", conversationId: "thr_main" } as const;
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Morning card", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 1 });
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Second reply", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 0 });
-      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_main", feedItemId: "fd_1", coalesceKey: "needs-you:fd_1" })).toEqual({ ok: true, sent: 1 });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_main", coalesceKey: "needs-you:fd_1" })).toEqual({ ok: true, sent: 1 });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Renew the key", kind: "turn-finished", threadId: "thr_main", category: "BB_LOOP", loopId: "loop_1", actions: ["done"] });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Runner stopped again", kind: "turn-finished", threadId: "thr_main", coalesceKey: "thread-resume:thr_r" });
       expect(host.requests.map((request) => request.body.aps)).toMatchObject([{ alert: { body: "Morning card" } }, { alert: { body: "Pick a hotel" } }, { alert: { body: "Renew the key" } }, { alert: { body: "Runner stopped again" } }]);

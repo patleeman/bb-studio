@@ -15,7 +15,6 @@ import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
 import { registerFeedTools } from "../feed/tools";
 import { FeedValidationError } from "../feed/validate";
-import { HANDLED_ACTION, NEEDS_YOU_PUBLISHER } from "../needs-you/publisher";
 
 const SIGNAL_MS = 150;
 
@@ -35,8 +34,8 @@ export function setupFeed(deps: {
   claimThread?: (threadId: string, botId: string) => Promise<unknown>;
 }) {
   const { bb } = deps;
-  // Needs you items from before actions: their agent Handled is now the close it is on new items.
-  const store = new FeedStore(deps.db, undefined, { legacyCloses: { [`plugin:${NEEDS_YOU_PUBLISHER}`]: { action: HANDLED_ACTION, outcome: "handled" } } });
+  // The old Needs you items (closed since it left the feed) read their Handled as a close.
+  const store = new FeedStore(deps.db, undefined, { legacyCloses: { "plugin:studio-needs-you": { action: "handled", outcome: "handled" } } });
 
   // Coalesce bursts (a sweep, a publish and its trigger) into one signal per Bot.
   const pending = new Map<string, Set<string>>();
@@ -317,11 +316,13 @@ export function setupFeed(deps: {
   const userClient = (context: { experimental_caller?: { kind: string } } | undefined) => {
     if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may read the feed or act on it." });
   };
+  let badge = () => 0;
   bb.rpc.register(feedRpcContract, {
     "feed.overview": ({ botId }, context) => { userClient(context); return service.overview(botId); },
     "feed.count": ({ botId }, context) => { userClient(context); return service.count(botId); },
     "feed.home": ({ botId, timeZone }, context) => { userClient(context); return service.home(botId, timeZone); },
-    "feed.badge": (_input, context) => { userClient(context); return { count: service.needsYouTotal() }; },
+    // Older phones read the badge here: how many conversations need the user (src/needs-you/marks.ts).
+    "feed.badge": (_input, context) => { userClient(context); return { count: badge() }; },
     "feed.read": ({ id, unread }, context) => { userClient(context); return guard(() => ({ item: service.read(id, unread ?? false) })); },
     "feed.handled.undo": async ({ id }, context) => { userClient(context); try { return { row: await service.undoHandled(id) }; } catch (error) { return refuse(error); } },
     "feed.handled.clear": ({ botId, timeZone }, context) => { userClient(context); return guard(() => ({ ids: service.clearHandled(botId, timeZone) })); },
@@ -359,6 +360,8 @@ export function setupFeed(deps: {
   bb.onDispose(() => { if (timer) clearTimeout(timer); timer = null; pending.clear(); });
   return {
     feed: service,
+    /** What feed.badge answers: the conversations that need the user (Needs you, set up after the feed). */
+    countBadge: (count: () => number) => { badge = count; },
     /** Registers one of Studio's own publishers under a plugin id no installed plugin uses; feed.publish refuses it from plugins. */
     registerLocalPublisher: (pluginId: string, publisher: { title: string; callback(method: string, input: FeedCallbackInput): Promise<void> }) => {
       localPublishers.set(pluginId, publisher);

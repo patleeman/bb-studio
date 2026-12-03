@@ -3,7 +3,7 @@
 // faint tint with the now-line, four at most), the INBOX, and Handled for
 // you folded at the bottom. Right: the open item drawn by its kind, its
 // action bar, and Ask underneath. Keys: J/K move, ↵ opens, ⌘↵ acts, E
-// finishes, S snoozes, W is Won't do, N goes to what needs you, T asks,
+// finishes, S snoozes, W is Won't do, N goes to Now & next, T asks,
 // "." opens More, / searches, ⇧E hides Handled for you (open and focused,
 // with an Undo), G then N or I jumps to a group, ? shows them all; ⌘K has
 // the filters and Home's commands. Keys count only inside Home, and ↵ only
@@ -26,7 +26,7 @@ import { HomeList, Kbd } from "./HomeList";
 import { MeetingBody, type StripMeeting } from "./MeetingBody";
 import { setHomeCommands } from "./home-commands";
 import { attachHome, takeHomeFocus } from "./home-focus";
-import { homeSections, navOrder, nextNeedingYou } from "./home-format";
+import { homeSections, navOrder } from "./home-format";
 import { focusAfterLeaving, homeKey, moveFocus, neighbourStaying } from "./keys";
 import type { Edits } from "./renderers";
 import { backAt } from "./snooze";
@@ -87,7 +87,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const view = useMemo(() => homeSections(data ?? { next: [], later: [], inbox: [], day: { tomorrowEnd: 0 } }, { filter, query: query ?? "", nextOpen, tomorrowOpen }), [data, filter, query, nextOpen, tomorrowOpen]);
   const held = useMemo(() => data?.held ?? [], [data]);
   const handled = useMemo(() => data?.handled ?? [], [data]);
-  const heldRows = useMemo<FeedHomeRow[]>(() => (heldOpen ? held.flatMap((group) => group.items) : []).map((item) => ({ item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [] })), [held, heldOpen]);
+  const heldRows = useMemo<FeedHomeRow[]>(() => (heldOpen ? held.flatMap((group) => group.items) : []).map((item) => ({ item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, filters: [] })), [held, heldOpen]);
   const rows = useMemo(() => [...view.next, ...view.tomorrow, ...view.inbox, ...heldRows], [view, heldRows]);
   const ids = useMemo(() => [...navOrder(view), ...heldRows.map((row) => row.item.id), ...(handledOpen ? handled.map((row) => row.id) : [])], [view, heldRows, handled, handledOpen]);
   // When the open row leaves (closed here, elsewhere, or by a refresh), its neighbour opens, not the top.
@@ -204,13 +204,12 @@ export default function FeedPage({ botId }: { botId?: string }) {
   });
   const submitSearch = () => { const first = navOrder(view)[0]; if (first) select(first); searchRef.current?.blur(); };
   const openSearch = () => { setQuery((current) => current ?? ""); setTimeout(() => searchRef.current?.focus(), 0); };
-  const toNeedsYou = () => { const to = nextNeedingYou(rows, current); if (to) select(to); };
 
   // One listener for the page's life; it reads the latest render through a ref.
   const latest = useRef({ focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows, canClear });
   latest.current = { focused, focusedHandled, ids, current, picking, snoozeOpen, moreOpen, help, query, rows, canClear };
-  const actions = useRef({ select, toNeedsYou, openSearch, clearHandled, markRead, openLink });
-  actions.current = { select, toNeedsYou, openSearch, clearHandled, markRead, openLink };
+  const actions = useRef({ select, openSearch, clearHandled, markRead, openLink });
+  actions.current = { select, openSearch, clearHandled, markRead, openLink };
   useEffect(() => {
     let chord = 0;
     const onKey = (event: KeyboardEvent) => {
@@ -229,14 +228,14 @@ export default function FeedPage({ botId }: { botId?: string }) {
       const gWaiting = Date.now() - chord < CHORD_MS;
       chord = 0;
       if (typeof key === "object" && key.letter === "g") { event.preventDefault(); chord = Date.now(); return; }
-      if (gWaiting && (key === "needsYou" || (typeof key === "object" && key.letter === "i"))) {
+      // N, or G then N: the first row of Now & next; G then I: the Inbox's.
+      if (key === "nowNext" || (gWaiting && typeof key === "object" && key.letter === "i")) {
         event.preventDefault();
-        const first = key === "needsYou" ? state.rows.find((row) => row.at != null) : state.rows.find((row) => row.at == null);
+        const first = key === "nowNext" ? state.rows.find((row) => row.at != null) : state.rows.find((row) => row.at == null);
         if (first) doing.select(first.item.id);
         return;
       }
       if (key === "next" || key === "previous") { event.preventDefault(); doing.select(moveFocus(state.ids, state.current, key)); return; }
-      if (key === "needsYou") { event.preventDefault(); doing.toNeedsYou(); return; }
       if (key === "search") { event.preventDefault(); doing.openSearch(); return; }
       if (key === "help") { event.preventDefault(); setHelp(true); return; }
       if (key === "clearHandled") { if (state.canClear) { event.preventDefault(); void doing.clearHandled(); } return; }
@@ -267,7 +266,6 @@ export default function FeedPage({ botId }: { botId?: string }) {
   useEffect(() => setHomeCommands([
     { key: "studio:home:filter:all", title: "Filter: All", icon: "Filter", keywords: ["home", "filter"], run: () => setFilter(null) },
     ...(chips ?? []).map((chip) => ({ key: `studio:home:filter:${chip.id}`, title: `Filter: ${chip.name}`, icon: "Filter", keywords: ["home", "filter"], run: () => setFilter(chip.id) })),
-    { key: "studio:home:needs-you", title: "Home: Next that needs you", icon: "AlertCircle", keywords: ["home"], shortcut: "N", run: () => actions.current.toNeedsYou() },
     { key: "studio:home:search", title: "Home: Search", icon: "Search", keywords: ["home", "find"], shortcut: "/", run: () => actions.current.openSearch() },
     ...(canClear ? [{ key: "studio:home:clear-handled", title: "Home: Clear Handled for you", icon: "CircleCheck", keywords: ["home", "handled"], shortcut: "⇧E", run: () => void actions.current.clearHandled() }] : []),
     { key: "studio:home:keys", title: "Home: Keyboard shortcuts", icon: "CircleQuestion", keywords: ["home", "keys", "help"], shortcut: "?", run: () => setHelp(true) },
@@ -284,11 +282,6 @@ export default function FeedPage({ botId }: { botId?: string }) {
   return (
     <BotPageLayout title="Home" testId="feed-page" fill actions={
       <>
-        {data?.needsYou ? (
-          <button type="button" onClick={toNeedsYou} data-testid="home-needs-you" className="inline-flex h-6 items-center gap-1.5 rounded-full bg-primary/15 px-2.5 text-xs font-semibold text-primary">
-            <i aria-hidden className="size-[7px] rounded-full bg-primary" />{data.needsYou} need{data.needsYou === 1 ? "s" : ""} you
-          </button>
-        ) : null}
         <span className="hidden items-center gap-1 text-xs text-muted-foreground @3xl/bot-page:flex">Search <Kbd>/</Kbd> · Filter <Kbd>⌘K</Kbd> · Keys <Kbd>?</Kbd></span>
         <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}
           className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">
@@ -358,7 +351,7 @@ function HandledPane({ row, timeZone, onUndo, onOpen }: { row: FeedHandledRow; t
 
 export const HOME_KEYS: [string, string][] = [
   ["J / K", "Next or previous row"], ["↵", "Open the row"], ["⌘↵", "The item's main action"], ["E", "Finish (Done, Archive)"],
-  ["S", "Snooze"], ["W", "Won't do"], ["N", "Next that needs you"], ["T", "Ask about it"], [".", "More actions"], ["/", "Search"],
+  ["S", "Snooze"], ["W", "Won't do"], ["N", "Now & next"], ["T", "Ask about it"], [".", "More actions"], ["/", "Search"],
   ["⌘K", "Commands and filters"], ["⇧E", "Clear Handled for you (open it first)"], ["G then N / I", "Go to Now & next or the Inbox"], ["Esc", "Leave the Ask field"], ["?", "These keys"],
 ];
 

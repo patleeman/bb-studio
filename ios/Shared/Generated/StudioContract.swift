@@ -5468,17 +5468,15 @@ public enum Studio {
     public var overdue: Bool?
     public var snoozed: Bool?
     public var toAnswer: Bool?
-    public var needsYou: Bool?
     public var filters: [String]?
 
-    public init(item: FeedItem? = nil, at: Int? = nil, end: Int? = nil, overdue: Bool? = nil, snoozed: Bool? = nil, toAnswer: Bool? = nil, needsYou: Bool? = nil, filters: [String]? = nil) {
+    public init(item: FeedItem? = nil, at: Int? = nil, end: Int? = nil, overdue: Bool? = nil, snoozed: Bool? = nil, toAnswer: Bool? = nil, filters: [String]? = nil) {
       self.item = item
       self.at = at
       self.end = end
       self.overdue = overdue
       self.snoozed = snoozed
       self.toAnswer = toAnswer
-      self.needsYou = needsYou
       self.filters = filters
     }
   }
@@ -5550,9 +5548,8 @@ public enum Studio {
     public var handled: [FeedHomeOutputHandledItem]?
     public var held: [FeedHomeOutputHeldItem]?
     public var filters: [FeedHomeOutputFiltersItem]?
-    public var needsYou: Int?
 
-    public init(botId: String? = nil, now: Int? = nil, day: FeedHomeOutputDay? = nil, next: [FeedHomeOutputNextItem]? = nil, later: [FeedHomeOutputNextItem]? = nil, tomorrow: Int? = nil, inbox: [FeedHomeOutputNextItem]? = nil, handled: [FeedHomeOutputHandledItem]? = nil, held: [FeedHomeOutputHeldItem]? = nil, filters: [FeedHomeOutputFiltersItem]? = nil, needsYou: Int? = nil) {
+    public init(botId: String? = nil, now: Int? = nil, day: FeedHomeOutputDay? = nil, next: [FeedHomeOutputNextItem]? = nil, later: [FeedHomeOutputNextItem]? = nil, tomorrow: Int? = nil, inbox: [FeedHomeOutputNextItem]? = nil, handled: [FeedHomeOutputHandledItem]? = nil, held: [FeedHomeOutputHeldItem]? = nil, filters: [FeedHomeOutputFiltersItem]? = nil) {
       self.botId = botId
       self.now = now
       self.day = day
@@ -5563,7 +5560,6 @@ public enum Studio {
       self.handled = handled
       self.held = held
       self.filters = filters
-      self.needsYou = needsYou
     }
   }
 

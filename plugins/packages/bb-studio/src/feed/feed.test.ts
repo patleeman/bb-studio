@@ -7,6 +7,8 @@ import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MAR
 import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
+import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, type FeedQuestions } from "./questions";
+import type { ApprovalAskAnswer, ApprovalAskSpec } from "../needs-you/contract";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
 const HOUR = 3_600_000;
@@ -54,6 +56,33 @@ function setup(extra: Partial<FeedDeps> = {}) {
     ...extra,
   });
   return { db, clock, engine, store, feed, sent, calls, changes, failSend: (error: Error | null) => { failSend = error; } };
+}
+
+/** A decision item from before decisions left the feed, as a thread published it then (still answerable while open). */
+function legacyDecision(env: ReturnType<typeof setup>, spec: FeedPublishSpec): FeedItem {
+  const result = env.store.publish("bot_main", { type: "thread", id: "thr_a", title: "Inbox sweep" }, validatePublish(spec, env.clock.now), { cap: FEED_PUBLISHER_CAP, callback: null, threadId: "thr_a" });
+  if (result.status === "capped") throw new Error("capped");
+  return result.item;
+}
+
+/** Where the feed sends questions (src/needs-you/plugin-asks.ts), faked: what was asked, and a way to answer. */
+function fakeQuestions() {
+  const asked: { askerId: string; spec: ApprovalAskSpec; meta: Record<string, unknown> }[] = [];
+  const handlers: [string, Parameters<FeedQuestions["answers"]>[1]][] = [];
+  const questions: FeedQuestions = {
+    ask: (askerId, spec, meta) => {
+      const existing = asked.findIndex((each) => each.askerId === askerId && each.spec.key === spec.key);
+      if (existing < 0) asked.push({ askerId, spec, meta: meta ?? {} });
+      return { askId: `ask_${existing < 0 ? asked.length : existing + 1}`, threadId: spec.threadId ?? "thr_main", created: existing < 0 };
+    },
+    answers: (prefix, deliver) => { handlers.push([prefix, deliver]); },
+  };
+  const answer = async (index: number, answer: Partial<ApprovalAskAnswer> & { outcome: ApprovalAskAnswer["outcome"] }) => {
+    const { askerId, spec, meta } = asked[index]!;
+    const full = { key: spec.key, askId: `ask_${index + 1}`, threadId: "thr_main", optionId: null, label: null, text: null, ...answer } as ApprovalAskAnswer;
+    await handlers.find(([prefix]) => askerId.startsWith(prefix))![1](askerId, spec, meta, full);
+  };
+  return { questions, asked, answer };
 }
 
 /** The JSON in a message's fenced feed-edits block. */
@@ -335,7 +364,9 @@ describe("the studio skill's feed section", () => {
       else expect(() => validatePublish(example, 1_700_000_000_000), example.key).not.toThrow();
     }
     expect(section).toContain("[bb feed action]");
-    for (const kind of Object.keys(EXAMPLES)) expect(section).toContain(`| \`${kind}\` |`);
+    // Every kind an agent may publish has its row; a decision isn't one (it is refused: approvals stay in the conversation).
+    for (const kind of Object.keys(EXAMPLES).filter((each) => each !== "decision")) expect(section).toContain(`| \`${kind}\` |`);
+    expect(section).not.toContain("| `decision` |");
   });
 });
 
@@ -404,30 +435,58 @@ describe("after a week on probation", () => {
   }
   const question = (env: ReturnType<typeof setup>) => env.feed.overview().items.find((item) => item.publisher.id === FEED_SYSTEM.id);
 
-  it("asks once, with Keep and Turn off", async () => {
+  it("asks once, in the Bot's Main and not in the feed, with Keep and Turn off", async () => {
     const { env } = await onProbation();
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
     env.clock.now += 6 * DAY;
     env.feed.sweep();
-    expect(question(env)).toBeUndefined();
+    expect(fake.asked).toHaveLength(0);
     env.clock.now += DAY;
     env.feed.sweep();
-    const asked = question(env)!;
-    expect(asked).toMatchObject({ kind: "decision", key: "probation:thread:thr_a", title: "Turn off Inbox sweep?" });
-    expect((asked.payload as { options: { id: string }[] }).options.map((option) => option.id)).toEqual(["keep", "off"]);
-    await env.feed.act(asked.id, "answer", { choice: "keep" });
-    expect(env.store.get(asked.id)?.state).toBe("done");
+    expect(question(env)).toBeUndefined();
+    expect(fake.asked).toHaveLength(1);
+    expect(fake.asked[0]!.spec).toMatchObject({ key: "probation:bot_main:thread:thr_a", botId: "bot_main", title: "Turn off Inbox sweep?" });
+    expect(fake.asked[0]!.spec.threadId).toBeUndefined();
+    expect(fake.asked[0]!.spec.options.map((option) => option.id)).toEqual(["keep", "off"]);
+    await fake.answer(0, { outcome: "answered", optionId: "keep", label: "Keep" });
     env.clock.now += 30 * DAY;
     env.feed.sweep();
-    expect(question(env)).toBeUndefined();
+    expect(fake.asked).toHaveLength(1);
     expect(env.store.isOff("bot_main", { type: "thread", id: "thr_a" })).toBe(false);
+  });
+
+  it("asks nothing until questions have somewhere to go", async () => {
+    const { env } = await onProbation();
+    env.clock.now += 8 * DAY;
+    env.feed.sweep();
+    expect(question(env)).toBeUndefined();
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
+    env.feed.sweep();
+    expect(fake.asked).toHaveLength(1);
+  });
+
+  it("an open probation question from before still works from the feed", async () => {
+    const { env, ids } = await onProbation();
+    const old = env.store.publish("bot_main", FEED_SYSTEM, validatePublish({
+      key: "probation:thread:thr_a", kind: "decision", title: "Turn off Inbox sweep?", summary: "On probation",
+      payload: { question: "Keep or turn off?", options: [{ id: "keep", label: "Keep" }, { id: "off", label: "Turn off" }], recommended: "keep" }, actions: ["answer"],
+    }, env.clock.now), { cap: 99, callback: null, threadId: null });
+    if (old.status === "capped") throw new Error("capped");
+    await env.feed.act(old.item.id, "answer", { choice: "off" });
+    expect(env.store.get(ids[3]!)?.state).toBe("dismissed");
+    expect(env.store.get(old.item.id)?.state).toBe("done");
   });
 
   it("Turn off dismisses its items, tells it, and refuses its publishes", async () => {
     const { env, ids } = await onProbation();
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
     env.clock.now += 8 * DAY;
     env.feed.sweep();
     const sentBefore = env.sent.length;
-    await env.feed.act(question(env)!.id, "answer", { choice: "off" });
+    await fake.answer(0, { outcome: "answered", optionId: "off", label: "Turn off" });
     expect(env.store.get(ids[3]!)?.state).toBe("dismissed");
     expect(env.feed.overview().held).toHaveLength(0);
     expect(env.sent.slice(sentBefore).map((message) => message.text)).toEqual([expect.stringContaining(FEED_OFF_MARKER)]);
@@ -440,9 +499,11 @@ describe("after a week on probation", () => {
     const ids: string[] = [];
     for (let n = 0; n < 4; n++) ids.push(((await env.feed.publishFromThread("thr_a", email({ key: `k${n}`, notifyOnClose: true }))) as { item: { id: string } }).item.id);
     for (const id of ids.slice(0, 3)) await env.feed.feedback(id, "down");
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
     env.clock.now += 8 * DAY;
     env.feed.sweep();
-    await env.feed.act(question(env)!.id, "answer", { choice: "off" });
+    await fake.answer(0, { outcome: "answered", optionId: "off", label: "Turn off" });
     expect(env.store.get(ids[3]!)?.state).toBe("dismissed");
     env.feed.reopen(ids[3]!);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -471,9 +532,9 @@ describe("review fixes", () => {
     expect(() => env.feed.edit(item.id, { "draft.body": 42 })).toThrow(/can't take/);
     expect(() => env.feed.edit(item.id, { __proto__: { x: 1 } } as never)).not.toThrow();
     await expect(env.feed.act(item.id, "send", { "payload.to": "x" })).rejects.toThrow(/isn't an editable field/);
-    const decision = await env.feed.publishFromThread("thr_a", { key: "d", ...EXAMPLES.decision }) as { item: { id: string } };
-    expect(() => env.feed.edit(decision.item.id, { choice: "nope" })).toThrow(/can't take/);
-    expect(env.feed.edit(decision.item.id, { choice: "prose" }).edits).toEqual({ choice: "prose" });
+    const decision = legacyDecision(env, { key: "d", ...EXAMPLES.decision } as FeedPublishSpec);
+    expect(() => env.feed.edit(decision.id, { choice: "nope" })).toThrow(/can't take/);
+    expect(env.feed.edit(decision.id, { choice: "prose" }).edits).toEqual({ choice: "prose" });
   });
 
   it("gives a custom card no editable fields", async () => {
@@ -615,11 +676,12 @@ describe("re-review fixes", () => {
     for (let n = 0; n < 3; n++) ids.push(((await env.feed.publishFromPlugin("deliveries", { ...custom, key: `d${n}` }, "deliveries.feed.act")) as { item: { id: string } }).item.id);
     for (const id of ids) await env.feed.feedback(id, "down");
     for (const id of ids) env.feed.done(id);
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
     env.clock.now += 8 * 86_400_000;
     env.feed.sweep();
-    const question = env.feed.overview().items.find((item) => item.publisher.id === FEED_SYSTEM.id)!;
     env.calls.length = 0;
-    await env.feed.act(question.id, "answer", { choice: "off" });
+    await fake.answer(0, { outcome: "answered", optionId: "off", label: "Turn off" });
     expect(env.calls).toEqual([expect.objectContaining({ pluginId: "deliveries", method: "deliveries.feed.act", input: expect.objectContaining({ actionId: "turned-off" }) })]);
   });
 
@@ -830,7 +892,48 @@ describe("the close callback (notifyOnClose)", () => {
   });
 });
 
-describe("a decision's answer", () => {
+describe("approvals and decisions stay out of the feed", () => {
+  it("feed_publish and feed_update refuse a decision with the rule, and nothing is published", async () => {
+    const env = setup();
+    await expect(env.feed.publishFromThread("thr_a", { key: "d", ...EXAMPLES.decision })).rejects.toThrow(`Not published: ${FEED_DECISION_REFUSAL}.`);
+    expect(FEED_DECISION_REFUSAL).toBe("approvals and decisions stay in your conversation; ask there, and raise bot_needs_you if the user isn't watching");
+    const { item } = await env.feed.publishFromThread("thr_a", email()) as { item: FeedItem };
+    await expect(env.feed.updateFromThread("thr_a", { id: item.id }, { kind: "decision", payload: EXAMPLES.decision.payload })).rejects.toThrow(FEED_DECISION_REFUSAL);
+    expect(env.feed.overview().items.map((each) => each.kind)).toEqual(["email"]);
+  });
+
+  it("asks a plugin's decision in the conversation it links to, with a deprecation warning, and answers through its callback", async () => {
+    const env = setup();
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
+    const spec = { key: "write:1", ...EXAMPLES.decision, link: { label: "Open", href: "/threads/thr_conv" }, notifyOnClose: true };
+    const published = await env.feed.publishFromPlugin("memex", spec, "memex.feed.act");
+    expect(published).toMatchObject({ status: "created", item: { id: "ask_1", key: "write:1", kind: "decision", closedAs: "asked_in_conversation", link: { href: "/threads/thr_conv" } } });
+    expect(published.warnings).toContain(FEED_DECISION_DEPRECATED);
+    expect(env.feed.overview().items).toHaveLength(0);
+    expect(fake.asked[0]).toMatchObject({ askerId: "feed-decision:memex", spec: { key: "write:1", threadId: "thr_conv", callback: "memex.feed.act", allowText: true }, meta: { actionId: "answer", notifyOnClose: true } });
+    expect(fake.asked[0]!.spec.options.map((option) => option.id)).toEqual(["bullets", "prose"]);
+    expect((await env.feed.publishFromPlugin("memex", spec, "memex.feed.act")).status).toBe("updated");
+    await fake.answer(0, { outcome: "answered", optionId: "prose", label: "Prose", text: "As a table" });
+    expect(env.calls).toEqual([{ pluginId: "memex", method: "memex.feed.act", input: { itemId: "ask_1", key: "write:1", actionId: "answer", edits: { choice: "prose", note: "As a table" } } }]);
+    await fake.answer(0, { outcome: "cancelled", reason: "timeout" });
+    expect(env.calls[1]).toMatchObject({ input: { actionId: "closed", closed: { kind: "decision", how: "expired" } } });
+    // The plugin's feed.resolve for it finds no item and changes nothing.
+    expect(env.feed.resolveFromPlugin("memex", "write:1", true, null)).toBeNull();
+  });
+
+  it("asks in the Bot's Main when the decision links nowhere; other kinds still publish", async () => {
+    const env = setup();
+    const fake = fakeQuestions();
+    env.feed.routeQuestions(fake.questions);
+    await env.feed.publishFromPlugin("browser", { key: "nav:1", ...EXAMPLES.decision }, "browser.feed.act");
+    expect(fake.asked[0]!.spec.threadId).toBeUndefined();
+    expect(fake.asked[0]!.spec.botId).toBe("bot_main");
+    expect(((await env.feed.publishFromPlugin("browser", { ...email(), key: "mail:1" }, "browser.feed.act")) as { item: FeedItem }).item.kind).toBe("email");
+  });
+});
+
+describe("a decision's answer (an item from before decisions left the feed)", () => {
   const decision = (payload: Record<string, unknown> = {}): FeedPublishSpec => ({
     key: "d", ...EXAMPLES.decision, secondary: [{ id: "later", label: "Ask me later" }],
     payload: { ...EXAMPLES.decision.payload, ...payload },
@@ -838,24 +941,24 @@ describe("a decision's answer", () => {
 
   it("sends the recommended option when the user answers without touching the card", async () => {
     const env = setup();
-    const { item } = await env.feed.publishFromThread("thr_a", decision()) as { item: FeedItem };
+    const item = legacyDecision(env, decision());
     await env.feed.act(item.id, "answer");
     expect(editsBlock(env.sent[0]!.text)).toEqual({ choice: "bullets" });
   });
 
   it("sends the user's pick over the recommendation, and no default with a secondary action", async () => {
     const env = setup();
-    const picked = (await env.feed.publishFromThread("thr_a", decision()) as { item: FeedItem }).item;
+    const picked = legacyDecision(env, decision());
     await env.feed.act(picked.id, "answer", { choice: "prose" });
     expect(editsBlock(env.sent[0]!.text)).toEqual({ choice: "prose" });
-    const later = (await env.feed.publishFromThread("thr_a", { ...decision(), key: "d2" }) as { item: FeedItem }).item;
+    const later = legacyDecision(env, { ...decision(), key: "d2" });
     await env.feed.act(later.id, "later");
     expect(env.sent[1]!.text).not.toMatch(/feed-edits/);
   });
 
   it("refuses an answer with no choice, or Something else with no words", async () => {
     const env = setup();
-    const { item } = await env.feed.publishFromThread("thr_a", decision({ recommended: undefined })) as { item: FeedItem };
+    const item = legacyDecision(env, decision({ recommended: undefined }));
     await expect(env.feed.act(item.id, "answer")).rejects.toThrow(/Pick an option/);
     await expect(env.feed.act(item.id, "answer", { choice: "other", note: "  " })).rejects.toThrow(/Write your answer/);
     expect(env.sent).toHaveLength(0);
@@ -866,7 +969,7 @@ describe("a decision's answer", () => {
 
   it("drops a failed note once the user picks again", async () => {
     const env = setup();
-    const { item } = await env.feed.publishFromThread("thr_a", decision()) as { item: FeedItem };
+    const item = legacyDecision(env, decision());
     await env.feed.act(item.id, "answer");
     await env.feed.resolveFromThread("thr_a", { id: item.id }, false, "That option is no longer possible.");
     expect(env.store.get(item.id)!.outcome).toMatchObject({ ok: false });

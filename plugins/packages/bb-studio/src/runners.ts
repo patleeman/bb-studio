@@ -899,7 +899,7 @@ Your previous thread was deleted or archived, so this is your new one. Reply exa
  * The agent-only note on an urgent line: the Bot is the triage layer. The
  * user hears about it from the Bot, in its own words, only when they must act.
  */
-export const TRIAGE_NOTE = "Urgent report. You decide what the user sees: if you can handle it yourself, do. If the user must act, tell them in one or two short lines what happened and what to do, and call bot_needs_you with a short reason: your reply to a report doesn't reach their phone, the mark goes to their Feed and pushes once. If it needs nothing from them, reply exactly [PASS].";
+export const TRIAGE_NOTE = "Urgent report. You decide what the user sees: if you can handle it yourself, do. If the user must act, tell them in one or two short lines what happened and what to do, and call bot_needs_you with a short reason: your reply to a report doesn't reach their phone, the mark shows on this conversation and pushes once. If it needs nothing from them, reply exactly [PASS].";
 
 /**
  * One line in a Bot's thread the user reads as is (runner reports, Studio's

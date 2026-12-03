@@ -275,14 +275,16 @@ export default async function plugin(bb: BbPluginApi) {
   });
   feedReply = (threadId, sequence) => feedWiring.feed.store.isReply(threadId, sequence);
 
-  // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as feed items; the only feed items that push.
-  setupNeedsYou({
-    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
-    registerLocalPublisher: feedWiring.registerLocalPublisher, onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
+  // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as a mark on its conversation and one push.
+  // Approvals and questions from the background (other plugins' needsYou.ask, a plugin's decision) are asked there too.
+  const needsYouWiring = setupNeedsYou({
+    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
+    onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
     areaAsks: areasWiring.areaAsks, pushRpc: botThreadsWiring.pushRpc, triggers,
     pushing: (conversationId) => feedPushedAt.set(conversationId, Date.now()),
     onAreasRead: areasWiring.onAreasRead,
   });
+  feedWiring.countBadge(() => needsYouWiring.needsYou.count());
 
   // Signals (src/signals/): outside events into the feed, as Studio's own publisher.
   const signalsWiring = setupSignals({

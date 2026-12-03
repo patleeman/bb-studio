@@ -3,7 +3,6 @@ import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import { FEED_HANDLED_RESTORE_MAX, feedClientContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import { FEED_UNDO_MARKER, FeedError, FeedService, type FeedDeps, type Published } from "./service";
-import { NEEDS_YOU_PUBLISHER_ID } from "./home";
 import { FeedStore } from "./store";
 import { EXAMPLES } from "./test/items";
 
@@ -336,20 +335,5 @@ describe("Ask about this", () => {
     const own = (await itemOf(feed.publishFromThread("thr_sweep", mail())));
     expect(await feed.askTarget(own.id)).toMatchObject({ threadId: "thr_main", via: "main" });
     await expect(feed.askTarget("fd_nope")).rejects.toBeInstanceOf(FeedError);
-  });
-});
-
-describe("the badge", () => {
-  it("counts what needs the user across every Bot, not snoozed or closed", async () => {
-    const { feed } = setup({ botExists: () => true });
-    const ask = (key: string, botId: string) => itemOf(feed.publishFromStudio(NEEDS_YOU_PUBLISHER_ID, { ...EXAMPLES.custom, key }, "needsYou.act", botId, null));
-    await ask("ask:1", "bot_main");
-    const snoozed = await ask("ask:2", "bot_main");
-    await ask("ask:3", "bot_side");
-    const closed = await ask("ask:4", "bot_side");
-    await feed.publishFromThread("thr_sweep", mail());
-    feed.snooze(snoozed.id, T0 + HOUR);
-    feed.dismiss(closed.id);
-    expect([feed.home("bot_main").needsYou, feed.home("bot_side").needsYou, feed.needsYouTotal()]).toEqual([1, 1, 2]);
   });
 });
