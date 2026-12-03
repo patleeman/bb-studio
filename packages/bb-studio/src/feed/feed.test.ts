@@ -7,6 +7,8 @@ import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MAR
 import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
+import { LONG_BRIEF } from "./test/brief";
+import { briefMarkdown, type FeedBriefPayload } from "./brief";
 import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, decisionAsker, decisionPlugin, type FeedQuestions } from "./questions";
 import type { ApprovalAskAnswer, ApprovalAskSpec } from "../needs-you/contract";
 import { PluginAsks } from "../needs-you/plugin-asks";
@@ -401,6 +403,16 @@ describe("feed tools in sessions", () => {
       expect(scope.loaded, kind).toEqual(expect.arrayContaining(["feed_publish", "feed_update", "feed_resolve"]));
     }
     expect(scopeTools({ kind: "classifier", full, providerId: "codex", lean: false, deferSupported: true }).loaded).toEqual([]);
+  });
+  it("registers feed_publish with the brief payload and an example in its text", async () => {
+    const { registerFeedTools } = await import("./tools");
+    const tools: { name: string; description: string }[] = [];
+    registerFeedTools({ agents: { registerTool: (tool: { name: string; description: string }) => { tools.push(tool); } } } as never, () => setup().feed);
+    const publish = tools.find((tool) => tool.name === "feed_publish")!.description;
+    expect(publish).toContain('kind "brief"');
+    expect(publish).toContain("at most 8 sections, 12 items each, 6 links per item");
+    expect(publish).toContain('"label": "AI labs", "accent": "violet"');
+    expect(publish).not.toMatch(/\$\{/);
   });
 });
 
@@ -1586,5 +1598,86 @@ describe("actions", () => {
     const listed = await env.feed.updateFromThread("thr_a", { id: first.item.id }, { actions: ["send", "archive"], finish: null });
     expect(ids(listed)).toEqual(["send", "archive", "snooze", "wont_do"]);
     expect(ids(await env.feed.updateFromThread("thr_a", { id: first.item.id }, { title: "New title" }))).toEqual(["send", "archive", "snooze", "wont_do"]);
+  });
+});
+
+describe("the brief kind", () => {
+  const brief = (overrides: Partial<FeedPublishSpec> = {}, payload: Record<string, unknown> = LONG_BRIEF.payload): FeedPublishSpec => ({ ...LONG_BRIEF, key: "brief:daily", payload, ...overrides });
+  const section = (items: number, extra: Record<string, unknown> = {}) => ({ label: "S", items: Array.from({ length: items }, (_, n) => ({ title: `T${n}`, summary: "s" })), ...extra });
+  const problems = (spec: FeedPublishSpec) => { try { validatePublish(spec, T0); return []; } catch (error) { return (error as FeedValidationError).problems; } };
+
+  it("takes a long brief with the kind's defaults: Save as page, Done (the finish), Snooze, Won't do", () => {
+    const checked = validatePublish(brief(), T0);
+    expect(checked.resolved.actions.map((action) => [action.id, action.label, action.type])).toEqual([
+      ["save_page", "Save as page", "agent"], ["read", "Done", "close"], ["snooze", "Snooze", "snooze"], ["wont_do", "Won't do", "close"],
+    ]);
+    expect(checked.resolved.finish).toBe("read");
+  });
+
+  it("takes a publisher's own Save as page, Done and Snooze (a news publisher's shape)", () => {
+    const checked = validatePublish(brief({ actions: [{ id: "save_page", label: "Save as page", type: "script", script: "brief", outcome: "saved" }, { id: "finish", label: "Done", type: "close", outcome: "done" }, "snooze"], finish: "finish" }), T0);
+    expect(checked.resolved.actions.map((action) => action.id)).toEqual(["save_page", "finish", "snooze", "wont_do"]);
+  });
+
+  it("holds its limits", () => {
+    const sections = (count: number, items = 1) => ({ sections: Array.from({ length: count }, () => section(items)) });
+    expect(problems(brief({}, sections(8, 12)))).toEqual([]);
+    expect(problems(brief({}, sections(9))).join(" ")).toMatch(/payload\.sections/);
+    expect(problems(brief({}, sections(1, 13))).join(" ")).toMatch(/payload\.sections\.0\.items/);
+    expect(problems(brief({}, { sections: [] })).join(" ")).toMatch(/payload\.sections/);
+    expect(problems(brief({}, { sections: [section(0)] })).join(" ")).toMatch(/items/);
+    const links = (count: number) => ({ sections: [{ label: "S", items: [{ title: "T", summary: "s", links: Array.from({ length: count }, (_, n) => ({ label: `L${n}`, url: `https://x.example/${n}` })) }] }] });
+    expect(problems(brief({}, links(6)))).toEqual([]);
+    expect(problems(brief({}, links(7))).join(" ")).toMatch(/links/);
+    expect(problems(brief({}, { lead: "x".repeat(301), sections: [section(1)] })).join(" ")).toMatch(/payload\.lead/);
+    expect(problems(brief({}, { sections: [{ label: "S", items: [{ title: "T", summary: "x".repeat(1201) }] }] })).join(" ")).toMatch(/summary/);
+    const url = (length: number) => ({ sections: [{ label: "S", items: [{ title: "T", summary: "s", links: [{ label: "L", url: `https://x.example/${"a".repeat(length - 18)}` }] }] }] });
+    expect(problems(brief({}, url(500)))).toEqual([]);
+    expect(problems(brief({}, url(501))).join(" ")).toMatch(/links/);
+    // Within every count and length, but over 64 KB in all: refused, so no brief floods a page or a client.
+    const full = (summary: number) => ({ sections: Array.from({ length: 8 }, () => ({ label: "S", items: Array.from({ length: 12 }, () => ({ title: "T", summary: "x".repeat(summary) })) })) });
+    expect(problems(brief({}, full(600)))).toEqual([]);
+    expect(problems(brief({}, full(1200))).join(" ")).toMatch(/64 KB/);
+  });
+
+  it("refuses a link that isn't https, an unknown accent, and a title or lead on two lines", () => {
+    const one = (item: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ sections: [{ label: "S", items: [{ title: "T", summary: "s", ...item }], ...extra }] });
+    expect(problems(brief({}, one({ links: [{ label: "L", url: "http://x.example" }] }))).join(" ")).toMatch(/https/);
+    expect(problems(brief({}, one({ links: [{ label: "L", url: "javascript:alert(1)" }] }))).join(" ")).toMatch(/https/);
+    expect(problems(brief({}, one({}, { accent: "#ff0000" }))).join(" ")).toMatch(/accent/);
+    expect(problems(brief({}, one({ title: "two\nlines" }))).join(" ")).toMatch(/one line/i);
+    expect(problems(brief({}, { lead: "two\nlines", sections: [section(1)] })).join(" ")).toMatch(/one line/i);
+  });
+
+  it("saves the page itself for any publisher, and closes the item saved with the page linked", async () => {
+    const pages: { title: string; markdown: string }[] = [];
+    const env = setup({ savePage: (input) => { pages.push(input); return { id: `pg_${pages.length}`, href: `/pages/pg_${pages.length}` }; } });
+    const fromThread = (await env.feed.publishFromThread("thr_a", brief()) as { item: FeedItem }).item;
+    const fromPlugin = (await env.feed.publishFromPlugin("deliveries", brief(), "cb") as { item: FeedItem }).item;
+    const fromSignals = (await env.feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-1" }), "cb", undefined, "signals:news:", { cap: 3 }) as { item: FeedItem }).item;
+    for (const [n, item] of [fromThread, fromPlugin, fromSignals].entries()) {
+      const saved = await env.feed.act(item.id, "save_page");
+      expect(saved).toMatchObject({ state: "done", closedAs: "saved", working: null, link: { label: "Open page", href: `/pages/pg_${n + 1}` } });
+    }
+    expect(pages.map((page) => page.title)).toEqual([LONG_BRIEF.title, LONG_BRIEF.title, LONG_BRIEF.title]);
+    expect(pages[0]!.markdown).toBe(briefMarkdown(LONG_BRIEF.payload as FeedBriefPayload));
+    // No publisher had to do anything: no thread message, no callback for the action.
+    expect(env.sent).toEqual([]);
+    expect(env.calls.filter((call) => call.input.actionId === "save_page")).toEqual([]);
+  });
+
+  it("keeps the brief open with a note when the page can't be made", async () => {
+    const env = setup({ savePage: () => { throw new Error("disk full"); } });
+    const { item } = await env.feed.publishFromThread("thr_a", brief()) as { item: FeedItem };
+    const after = await env.feed.act(item.id, "save_page");
+    expect(after).toMatchObject({ state: "new", working: null, outcome: { ok: false, note: "Couldn't save the page: disk full" } });
+  });
+
+  it("publishes through Studio's Signals path under a source's cap group", async () => {
+    const { feed } = setup();
+    const result = await feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-1" }), "cb", undefined, "signals:news:", { cap: 3 });
+    expect(result).toMatchObject({ status: "created", item: { kind: "brief" } });
+    for (let i = 2; i <= 3; i++) expect((await feed.publishFromStudio("studio-signals", brief({ key: `signals:news:brief-${i}` }), "cb", undefined, "signals:news:", { cap: 3 })).status).toBe("created");
+    expect((await feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-4" }), "cb", undefined, "signals:news:", { cap: 3 })).status).toBe("capped");
   });
 });

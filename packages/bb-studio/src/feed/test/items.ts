@@ -22,6 +22,20 @@ export const EXAMPLES: Record<FeedKind, Omit<FeedPublishSpec, "key">> = {
   suggested_schedule: { kind: "suggested_schedule", title: "You asked for the Friday metrics 4 times", summary: "Run it every Friday?", payload: { pattern: "You asked for the metrics recap on the last 4 Fridays.", schedule: "Fridays at 9:00", prompt: "Post the weekly metrics recap" }, primary: { id: "schedule", label: "Schedule it" } },
   decision: { kind: "decision", title: "Changelog writer needs a format choice", summary: "Bullets or prose?", payload: { question: "Which changelog format?", options: [{ id: "bullets", label: "Bullets" }, { id: "prose", label: "Prose" }], recommended: "bullets", allowOther: true }, primary: { id: "answer", label: "Answer" } },
   text: { kind: "text", title: "Approve the refund", summary: "A $40 refund for order 1182.", payload: { markdown: "Approve the refund of **$40** for order 1182?" }, primary: { id: "approve", label: "Approve" } },
+  brief: {
+    kind: "brief", title: "Morning brief · Thu Dec 3", summary: "Two model launches and a policy change.", reason: "Your daily brief",
+    payload: {
+      lead: "An open coding model tops the leaderboard.",
+      sections: [
+        { label: "AI labs", accent: "violet", items: [
+          { title: "Northwind releases an open 70B model", summary: "It beats last month's leader on **three of four** suites.", source: "Northwind blog", links: [{ label: "Announcement", url: "https://example.com/northwind" }] },
+          { title: "Lumen Labs cuts API prices", summary: "Batch calls drop *another* 50%.", source: "Lumen" },
+        ] },
+        { label: "Policy", accent: "amber", items: [{ title: "Export rules take effect Dec 10", summary: "Licensing for cloud access is new.", links: [{ label: "Rule", url: "https://example.com/rule" }] }] },
+      ],
+    },
+    primary: { id: "save_page", label: "Save as page" },
+  },
   custom: { kind: "custom", title: "Package arrives Thu", summary: "Signature needed, 10 AM – 2 PM", payload: { card: { type: "html", html: "<b>Arrives Thu</b>" }, data: { eta: "Thu" } }, primary: { id: "redirect", label: "Leave with a neighbor" } },
 };
 

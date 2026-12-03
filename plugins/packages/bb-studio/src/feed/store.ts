@@ -378,6 +378,11 @@ export class FeedStore {
     })();
   }
 
+  /** Sets the item's link (a brief's saved page). */
+  setLink(id: string, link: { label: string; href: string } | null): FeedItem | null {
+    return this.update(id, "link = @link", { link: link ? JSON.stringify(link) : null });
+  }
+
   /** The publisher was told these items closed (notifyOnClose): a reopen is told too. */
   markToldClosed(ids: string[]): void {
     const mark = this.db.prepare("UPDATE feed_items SET told_closed = 1 WHERE id = ?");

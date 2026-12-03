@@ -53,10 +53,34 @@ const address = z.string().trim().max(320).regex(/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s
 /** The kinds Studio draws natively, plus `custom` (a sandboxed card). */
 export const FEED_KINDS = [
   "email", "event", "invite", "task", "waiting", "digest", "github_pr", "diff",
-  "suggested_schedule", "decision", "text", "custom",
+  "suggested_schedule", "decision", "text", "brief", "custom",
 ] as const;
 export const feedKind = z.enum(FEED_KINDS);
 export type FeedKind = z.infer<typeof feedKind>;
+
+/** A brief section's accent: a named color each client draws from its theme (never a raw color). */
+export const FEED_BRIEF_ACCENTS = ["blue", "green", "amber", "violet", "red", "gray"] as const;
+export type FeedBriefAccent = (typeof FEED_BRIEF_ACCENTS)[number];
+/** A brief's limits: sections, items per section, links per item, the lengths of its words, and its whole size (bytes of JSON). */
+export const FEED_BRIEF_LIMITS = {
+  sections: 8, items: 12, links: 6,
+  lead: 300, label: 60, title: 200, summary: 1200, source: 60, linkLabel: 40, url: 500,
+  bytes: 64 * 1024,
+} as const;
+const httpsUrl = z.string().trim().max(FEED_BRIEF_LIMITS.url).regex(/^https:\/\/[^\s<>]+$/i, "Use an https URL.");
+const briefItem = z.object({
+  title: oneLine(FEED_BRIEF_LIMITS.title),
+  /** Inline Markdown only (bold, italic, code, https links); block syntax shows as text. */
+  summary: text(FEED_BRIEF_LIMITS.summary),
+  /** Where it's from ("The Verge", "@karpathy"): a small chip. */
+  source: oneLine(FEED_BRIEF_LIMITS.source).optional(),
+  links: z.array(z.object({ label: oneLine(FEED_BRIEF_LIMITS.linkLabel), url: httpsUrl })).max(FEED_BRIEF_LIMITS.links).optional(),
+});
+const briefSection = z.object({
+  label: oneLine(FEED_BRIEF_LIMITS.label),
+  accent: z.enum(FEED_BRIEF_ACCENTS).optional(),
+  items: z.array(briefItem).min(1).max(FEED_BRIEF_LIMITS.items),
+});
 
 /** A draft the user can edit in place; the edits travel with the primary action. */
 const draft = z.object({
@@ -168,6 +192,17 @@ export const feedPayloadSchemas = {
   }),
   /** Plain Markdown, for anything that has a ready action but no richer shape. */
   text: z.object({ markdown: text(20_000) }),
+  /**
+   * A news brief read in the feed: a headline, then sections of items, each
+   * a title, an inline-Markdown summary, a source and links that open in the
+   * browser. Save as page is Studio's own: it writes the brief as a page
+   * (src/feed/brief.ts) and closes the item saved, with the page linked.
+   */
+  brief: z.object({
+    lead: oneLine(FEED_BRIEF_LIMITS.lead).optional(),
+    sections: z.array(briefSection).min(1).max(FEED_BRIEF_LIMITS.sections),
+  }).refine((brief) => new TextEncoder().encode(JSON.stringify(brief)).length <= FEED_BRIEF_LIMITS.bytes,
+    `A brief is at most ${FEED_BRIEF_LIMITS.bytes / 1024} KB: drop items or shorten summaries.`),
   /**
    * The publisher's own card. HTML is drawn from a strict allowlist (p,
    * h1–h4, lists, strong, em, code, pre, br, hr, tables, data: images; no

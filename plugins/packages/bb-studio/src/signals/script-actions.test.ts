@@ -310,3 +310,24 @@ describe("a turned-off source", () => {
     expect(await call()).toEqual({ ok: false, note: "mail is turned off in Signals.", outcome: null });
   });
 });
+
+describe("a brief card from a source", () => {
+  // A source's daily brief: its rules pass kind and payload through. Save as page is Studio's (src/feed/service.ts), unless the source gives its own script.
+  const BRIEF_RULES = `${READ_STDIN}
+const { events } = await readInput();
+process.stdout.write(JSON.stringify({ results: events.map((e) => ({ id: e.id, result: "card", card: { kind: "brief", title: "Morning brief", summary: "2 stories", payload: { lead: "Lead", sections: [{ label: "AI labs", accent: "violet", items: [{ title: "A model ships", summary: "It **wins**.", source: "Blog", links: [{ label: "Post", url: "https://example.com/post" }] }] }] }, actions: [{ id: "save_page", label: "Save as page", type: "script", script: "mail", outcome: "saved" }, "snooze"] } })) }));`;
+
+  it("publishes kind brief with its payload, and a source's own script action still runs with the item", async () => {
+    const { specs, call, got, item } = await stage(30_000, { rules: BRIEF_RULES });
+    expect(specs[0]).toMatchObject({ kind: "brief", title: "Morning brief", payload: { lead: "Lead", sections: [{ label: "AI labs", accent: "violet" }] } });
+    const brief = feedItem("brief", { ...item, kind: "brief", payload: specs[0]!.payload as FeedItem["payload"] });
+    expect(await call({ item: brief, actionId: "save_page", edits: {} })).toMatchObject({ ok: true });
+    expect(got().input.item).toMatchObject({ kind: "brief", payload: { lead: "Lead" } });
+  });
+  it("publishes a brief with no script: Save as page stays, for Studio to run", async () => {
+    const NO_SCRIPT = BRIEF_RULES.replace(/actions: \[.*?"snooze"\]/, 'primary: { id: "save_page", label: "Save as page" }');
+    expect(NO_SCRIPT).not.toContain("actions:");
+    const { specs } = await stage(30_000, { rules: NO_SCRIPT });
+    expect(specs[0]).toMatchObject({ kind: "brief", primary: { id: "save_page", label: "Save as page" } });
+  });
+});

@@ -6,7 +6,7 @@ import { type ReactNode, type RefObject } from "react";
 import { Icon } from "../../kit/ui/icon";
 import type { FeedHandledRow, FeedHomeRow, FeedItem } from "../contract";
 import {
-  ago, avatarHue, clock, dayTitle, detail, initials, marker, nowLineIndex, sender, soon, timeOfDay, type HomeListView,
+  ago, avatarHue, clock, dayTitle, detail, initials, itemLine, marker, nowLineIndex, sender, soon, timeOfDay, type HomeListView,
 } from "./home-format";
 
 export interface HomeListProps {
@@ -182,6 +182,7 @@ function Row({ row, day, now, selected, onSelect }: { row: FeedHomeRow; day: { s
   const timed = row.at != null;
   const read = !item.unread;
   const who = sender(item);
+  const line = itemLine(item);
   const note = marker(item);
   const inSoon = soon(row, now);
   let left: ReactNode;
@@ -213,7 +214,7 @@ function Row({ row, day, now, selected, onSelect }: { row: FeedHomeRow; day: { s
           {note ? <Pill>{note}</Pill> : null}
         </span>
         <span className="block truncate text-[12.5px] text-muted-foreground">
-          {timed ? detail(row, day) : <><em className={`not-italic ${read ? "" : "text-foreground/85"}`}>{item.title}</em>{item.summary && item.summary !== item.title ? ` — ${item.summary}` : ""}</>}
+          {timed ? detail(row, day) : <><em className={`not-italic ${read ? "" : "text-foreground/85"}`}>{item.title}</em>{line && line !== item.title ? ` — ${line}` : ""}</>}
         </span>
       </span>
       <span className="flex items-center gap-1 self-start pt-px text-xs text-muted-foreground">

@@ -13,7 +13,7 @@ import { defaultEdits, primaryBlocked } from "../validate";
 
 export const KIND_ICONS: Record<FeedItem["kind"], string> = {
   email: "Mail", event: "Calendar", invite: "CalendarCheckOut02", task: "CircleCheck", waiting: "Clock", digest: "ListTodo",
-  github_pr: "GitPullRequest", diff: "FileDiff", suggested_schedule: "TimeSchedule", decision: "MessageQuestion", text: "FileText", custom: "PackageReceive",
+  github_pr: "GitPullRequest", diff: "FileDiff", suggested_schedule: "TimeSchedule", decision: "MessageQuestion", text: "FileText", brief: "News01", custom: "PackageReceive",
 };
 
 const DOWN_REASONS = [

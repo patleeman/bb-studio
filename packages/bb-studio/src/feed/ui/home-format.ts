@@ -1,6 +1,7 @@
 // What Home's rows say: the left column's time or avatar, the two lines,
 // the right side, and the markers. Pure, so the list and its tests share it.
 import type { FeedHomeRow, FeedItem } from "../contract";
+import { briefLine, type FeedBriefPayload } from "../brief";
 
 const MIN = 60_000;
 
@@ -45,6 +46,12 @@ export function sender(item: FeedItem): string {
   return item.publisher.title;
 }
 
+/** An item's quiet line after its title: a brief's "8 items across 3 sections" (never its Markdown), else the summary. */
+export function itemLine(item: Pick<FeedItem, "kind" | "payload" | "summary">): string {
+  if (item.kind === "brief" && Array.isArray((item.payload as Partial<FeedBriefPayload>).sections)) return briefLine(item.payload as FeedBriefPayload);
+  return item.summary;
+}
+
 /** Up to two initials: "Ines Varga" → "IV", "bufo" → "b". */
 export function initials(name: string): string {
   const words = name.split(/[\s·]+/).filter((word) => /[A-Za-z0-9]/.test(word));
@@ -77,7 +84,7 @@ export function detail(row: FeedHomeRow, day: { start: number; timeZone: string 
     const when = row.at >= day.start ? `was due at ${clock(row.at, day.timeZone)}` : days <= 1 ? "was due yesterday" : `was due ${days} days ago`;
     return `${item.publisher.title} · ${when}`;
   }
-  return item.reason ?? item.summary;
+  return item.kind === "brief" ? itemLine(item) : item.reason ?? item.summary;
 }
 
 /** The neutral marker on a row: what state it's in ("Reply drafted", "Working…"). */
