@@ -18,7 +18,7 @@ Signals only runs scripts from its data folder, as the user Studio runs as:
     rules                           the rules script (optional; config "rules")
     actions/<name>                  action scripts for template cards (optional)
     cursor.json                     the saved position; written by Signals only
-    cards.json                      the source's open cards, for its scripts; written by Signals only
+    cards.json                      the source's open and recently closed cards, for its scripts; written by Signals only
   logs/<source-id>.log              the scripts' stderr, capped at 256 KB (one older copy, .log.1)
 ```
 
@@ -209,7 +209,10 @@ of its events are cards worth checking:
 ```json
 {"v": 1, "at": 1796200000000, "cards": [
   {"id": "M4", "kind": "mail.new", "key": "signals:example:M4", "state": "open", "unread": true, "working": false,
-   "at": 1796200000000, "ref": {"emailId": "M4", "threadId": "T77", "subject": "Renewal questions"}}]}
+   "at": 1796200000000, "ref": {"emailId": "M4", "threadId": "T77", "subject": "Renewal questions"}}],
+ "closed": [
+  {"id": "M2", "kind": "mail.new", "key": "signals:example:M2", "how": "wont_do", "outcome": "wont_do",
+   "at": 1796100000000, "ref": {"emailId": "M2", "threadId": "T70", "subject": "Lunch"}}]}
 ```
 
 - `id`, `kind`, `at`: the event that made the card. `ref`: the card's `ref`
@@ -223,6 +226,12 @@ of its events are cards worth checking:
 - Signals writes it (0600, atomically) before each run, after each batch and
   once a minute, when it changed or the file is gone; cards the user closed
   or that expired leave it within a minute. Scripts only read it.
+- `closed`: the source's cards closed in the last 3 days (up to 500), with
+  `how` (the feed state: `done`, `dismissed`, `wont_do`) and `outcome` (what
+  it closed as: the user's `wont_do` or `done`, a rule's `cancelled`…).
+  Expired cards aren't listed. An event whose card never reached Home (over
+  the source's `cardCap`, or over its rate) is in neither list, so a source
+  can tell it from a card the user closed and print it again.
 
 What `updates` touches, and what it leaves alone:
 

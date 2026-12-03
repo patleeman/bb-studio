@@ -464,7 +464,7 @@ describe("Fastmail templates through Signals", () => {
       attendees: [{ name: "Sam", address: "sam@example.test", partstat: "ACCEPTED" }], ...extra });
     // There before Signals starts: the first run puts it on Home (no change needed).
     fake.setEvent("work", "review.ics", review(now + 2 * HOUR));
-    const { feedStore, sent, signals } = await wire(root);
+    const { feed, feedStore, sent, signals } = await wire(root);
     const events = () => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.kind === "event");
     await until(() => events().length === 1, 10_000, "meeting card");
     const card = events()[0]!;
@@ -494,6 +494,20 @@ describe("Fastmail templates through Signals", () => {
     await until(() => feedStore.get(card.id)?.state === "done", 8000, "card closed");
     expect(feedStore.get(card.id)).toMatchObject({ closedAs: "cancelled", outcome: { ok: true, note: "in Fastmail" } });
     expect(feedStore.handledSince("bot_main", 0).map((r) => r.text)).toContain("Cancelled in Fastmail: Design review");
+    // The user marks a meeting Won't go: cards.json lists it as closed, and a move later the same
+    // day doesn't bring it back.
+    const coffee = (start: number, sequence = 0) => ics({ uid: "coffee", summary: "Coffee", start, end: start + 30 * MIN, created: now, sequence });
+    fake.setEvent("personal", "coffee.ics", coffee(now + 2 * HOUR));
+    await until(() => events().some((i) => i.title === "Coffee"), 8000, "coffee card");
+    const cup = events().find((i) => i.title === "Coffee")!;
+    await feed.act(cup.id, "wont_do", {}, { reason: "Busy" });
+    type Listed = { cards: { id: string }[]; closed: { id: string; how: string; outcome: string | null; ref: { uid: string } }[] };
+    await until(() => (JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as Listed).closed.some((c) => c.ref.uid === "coffee"), 8000, "listed as closed");
+    expect((JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as Listed).closed.find((c) => c.ref.uid === "coffee")).toMatchObject({ how: "wont_do", outcome: "wont_do" });
+    fake.setEvent("personal", "coffee.ics", coffee(now + 3 * HOUR, 1));
+    await new Promise((resolve) => setTimeout(resolve, 1200)); // a few runs
+    expect(events().filter((i) => i.title === "Coffee")).toEqual([]);
+
     // Home was never woken about it: the card showed every change.
     expect(sent.filter((m) => m.threadId === "thr_run_home")).toEqual([]);
     expect(signals.overview(50).events.filter((e) => e.source === "fastmail-calendar" && e.status === "failed")).toEqual([]);

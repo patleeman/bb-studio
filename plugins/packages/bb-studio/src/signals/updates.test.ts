@@ -112,6 +112,9 @@ describe("rule updates to earlier cards", () => {
     expect(cardsJson().cards.map((c) => c.id).sort()).toEqual(["b", "c"]);
     expect(cardsJson().cards.find((c) => c.id === "b")).toMatchObject({ unread: false });
     expect(cardsJson().cards.find((c) => c.id === "c")).toMatchObject({ ref: { at: 10 } }); // the new card's ref
+    // The closed one is listed under `closed`, with how and as what it closed, and its ref.
+    await until(() => (cardsJson() as { closed?: Record<string, unknown>[] }).closed?.length === 1, 8000, "closed listed");
+    expect((cardsJson() as { closed?: Record<string, unknown>[] }).closed).toEqual([{ id: "a", kind: "t.card", key: "signals:s:a", how: "done", outcome: "archived", at: 1, ref: { mailId: "M1" } }]);
   });
 
   it("a card update with a priority changes the card's priority, and later updates keep it (a meeting raised as it starts)", async () => {

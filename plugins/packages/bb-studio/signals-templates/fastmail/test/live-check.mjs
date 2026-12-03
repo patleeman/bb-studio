@@ -258,7 +258,7 @@ async function meetings() {
   const signals = opt("--signals");
   const calDir = resolve(opt("--dir") ?? (signals ? join(signals, "sources", "fastmail-calendar") : join(here, "..", "calendar")));
   process.env.SIGNALS_DIR = calDir;
-  const { readCards, stateFile } = await import("../lib/util.mjs");
+  const { readCards, readClosedCards, stateFile } = await import("../lib/util.mjs");
   const { openCalendar, watchedCalendars } = await import("../lib/account.mjs");
   const { meetingRun, meetingSettings } = await import("../lib/meetings.mjs");
   const { settings, dav, me, error } = openCalendar();
@@ -274,7 +274,7 @@ async function meetings() {
     // The state as saved (what was already printed), read only: nothing here is written.
     const state = stateFile("meetings.json", calDir).read({});
     const prevIndex = stateFile("calendar-index.json", calDir).read({});
-    const run = await meetingRun({ dav, settings, calendars, cards: readCards(calDir), state, ctx, prevIndex });
+    const run = await meetingRun({ dav, settings, calendars, cards: readCards(calDir), closed: readClosedCards(calDir), state, ctx, prevIndex });
     const days = meetingSettings(settings).days;
     console.log(`meetings: ${meetingSettings(settings).on ? "on" : "off"}; window: ${days} day(s), ${Math.round((run.window.end - now) / 3600_000)} h left`);
     console.log(`meetings: events in the window: ${run.counts.inWindow}; open meeting cards: ${run.counts.openCards}`);

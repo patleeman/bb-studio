@@ -126,6 +126,11 @@ export class SignalsStore {
   }
 
   /** A source's cards held for quiet hours (the open ones are the feed's to list), newest first. */
+  /** A source's card events received since `since`, newest first, at most `limit` (cards.json's `closed`). */
+  recentCards(source: string, since: number, limit: number): EventRow[] {
+    return this.db.prepare("SELECT * FROM signals_events WHERE source = ? AND result = 'card' AND received_at >= ? ORDER BY received_at DESC, rowid DESC LIMIT ?").all(source, since, limit) as EventRow[];
+  }
+
   heldCards(source: string): EventRow[] {
     return this.db.prepare("SELECT * FROM signals_events WHERE source = ? AND result = 'card' AND status = 'held' ORDER BY received_at DESC, rowid DESC").all(source) as EventRow[];
   }

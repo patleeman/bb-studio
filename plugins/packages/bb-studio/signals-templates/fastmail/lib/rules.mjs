@@ -408,7 +408,9 @@ export function decideCalendar(event, { settings, now }) {
   const comms = settings.commsOwner || undefined;
   if (event.kind === "cal.meeting") {
     if (typeof d.start !== "number" || typeof d.end !== "number") return { id: event.id, result: "drop", note: "no time" };
-    return { id: event.id, result: "card", priority: d.soon === true ? "urgent" : "normal", card: meetingCard(event, settings) };
+    // data.replaces: the "starts soon" cards of the same meeting (an invite accepted in its last minutes): closed as it goes out.
+    const replaces = Array.isArray(d.replaces) ? d.replaces.filter((id) => typeof id === "string" && id).slice(0, 20) : [];
+    return { id: event.id, result: "card", priority: d.soon === true ? "urgent" : "normal", card: meetingCard(event, settings), ...(replaces.length ? { resolves: replaces } : {}) };
   }
   if (d.meetingCards === true && ["cal.new", "cal.changed", "cal.cancelled"].includes(event.kind)) {
     const window = meetingWindow(now, settings.timezone, settings.meetingWindowDays);

@@ -771,6 +771,8 @@ describe("meeting cards", () => {
     const r3 = await runPoll(dir, { cursor: r2.cursor });
     // Seen for the first time by the change feed, it's cal.new to the source; the rules drop it.
     assert.deepEqual(r3.events.map((e) => [e.kind, e.data.change ?? null]).sort(), [["cal.new", null], ["cal.sync", "moved"]]);
+    // Meeting cards' events come first in a poll, so a bulk change can't push them over the rate limit.
+    assert.equal(r3.events[0].kind, "cal.sync");
     const res3 = await settle(r3.events);
     assert.deepEqual(res3.map((r) => r.result).sort(), ["drop", "drop"]);
     assert.ok(!res3.some((r) => r.result === "wake"));

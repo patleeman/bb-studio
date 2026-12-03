@@ -22,7 +22,7 @@ import { openCalendar, watchedCalendars } from "./lib/account.mjs";
 import { calendarCards, calendarSyncEvent, cardChanges, checkCalendarCards, classify, findMoved, hrefKey, pruneIndex, soonEvents } from "./lib/calendar.mjs";
 import { instanceKey, meetingRun, meetingSettings, skipped } from "./lib/meetings.mjs";
 import { parseEvents } from "./lib/ical.mjs";
-import { emit, fatalConfig, log, readCards, stateFile } from "./lib/util.mjs";
+import { emit, fatalConfig, log, readCards, readClosedCards, stateFile } from "./lib/util.mjs";
 
 const { settings, dav, me, error } = openCalendar();
 if (error) fatalConfig(error);
@@ -107,12 +107,13 @@ async function run() {
   const meetings = meetingSettings(settings);
   let owned = new Set();
   let meetingState = null;
+  let meetingEvents = [];
   if (meetings.on) {
     const stateOf = stateFile("meetings.json");
     const inviteUids = new Set(settings.invites === "wake" ? [] : events.filter((e) => e.kind === "cal.invite").map((e) => e.data.uid));
-    const run = await meetingRun({ dav, settings, calendars, cards: listed, state: stateOf.read({}), ctx, prevIndex, inviteUids });
+    const run = await meetingRun({ dav, settings, calendars, cards: listed, closed: readClosedCards(), state: stateOf.read({}), ctx, prevIndex, inviteUids });
     owned = run.owned;
-    events.push(...run.events);
+    meetingEvents = run.events;
     meetingState = () => stateOf.write(run.state);
     // The cards show these changes: the rules don't wake Home for them (data.meetingCards).
     const calByHref = new Map(calendars.map((c) => [hrefKey(c.href), c]));
@@ -132,7 +133,8 @@ async function run() {
     }
   }
 
-  for (const event of events.sort((a, b) => a.at - b.at)) emit(event);
+  // Meeting cards first: a bulk change in the calendar can't push them over the rate limit.
+  for (const event of [...meetingEvents, ...events.sort((a, b) => a.at - b.at)]) emit(event);
   meetingState?.();
   emit({ cursor: JSON.stringify(next) });
 }

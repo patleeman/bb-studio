@@ -1,7 +1,7 @@
 // Unit tests for meeting cards (lib/meetings.mjs) and their rules: node --test test/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayStart, instanceKey, meetingCards, meetingId, meetingRun, meetingWindow, missingChange, planMeetings, windowInstances } from "../lib/meetings.mjs";
+import { dayStart, instanceKey, meetingCards, meetingId, meetingRun, meetingWindow, missingChange, planMeetings, REPRINT_MS, windowInstances } from "../lib/meetings.mjs";
 import { decide, decideCalendar, decideCalendarSync, meetingCard } from "../lib/rules.mjs";
 import { placeHash, shortHash } from "../lib/util.mjs";
 import { expandIcs, ics } from "./mock-fastmail.mjs";
@@ -84,10 +84,13 @@ function asCard(event, extra = {}) {
 }
 
 async function runAt(now, dav, cards, state = {}, extra = {}) {
-  return meetingRun({ dav, settings: { ...settings, ...extra.settings }, calendars: extra.calendars ?? [WORK, HOME], cards, state, ctx: ctxAt(now), inviteUids: extra.inviteUids });
+  return meetingRun({ dav, settings: { ...settings, ...extra.settings }, calendars: extra.calendars ?? [WORK, HOME], cards, closed: extra.closed ?? [], state, ctx: ctxAt(now), inviteUids: extra.inviteUids });
 }
 
-test("meetingRun: each timed meeting in the window gets one card; all-day, declined, cancelled, over and later ones don't; a second run prints nothing", async () => {
+/** cards.json's `closed` entry for a card: how the feed closed it, and the outcome. */
+const asClosed = (card, outcome, how = outcome === "wont_do" ? "wont_do" : "done") => ({ id: card.id, kind: card.kind, key: card.key, how, outcome, at: card.at, ref: card.ref });
+
+test("meetingRun: each timed meeting in the window gets one card; all-day, declined, cancelled, over and later ones don't; a card listed in cards.json is covered", async () => {
   const dav = fakeDav({
     [WORK.href]: {
       "a.ics": ics({ uid: "a", summary: "Design review", start: NOW + 2 * HOUR, end: NOW + 3 * HOUR, location: "Room 4", description: LINK,
@@ -112,11 +115,9 @@ test("meetingRun: each timed meeting in the window gets one card; all-day, decli
   assert.equal(a.data.conference, LINK);
   assert.equal(a.data.location, "Room 4");
   assert.equal(a.data.soon, false);
-  // Printed once: the next run remembers it, though Signals hasn't listed the card yet.
-  const again = await runAt(NOW + MIN, dav, [], r.state);
-  assert.deepEqual(again.events, []);
-  assert.equal(again.counts.publish, 0);
-  // Listed in cards.json: covered, so nothing either, even with no memory.
+  // Printed moments ago: it waits for Signals to list it.
+  assert.deepEqual((await runAt(NOW + REPRINT_MS - 1000, dav, [], r.state)).events, []);
+  // Listed in cards.json: covered, so nothing, even with no memory.
   const covered = await runAt(NOW + MIN, dav, r.events.map((e) => asCard(e)), {});
   assert.deepEqual(covered.events, []);
 });
@@ -191,23 +192,92 @@ test("meetingRun: moved within the window updates in place; moved out of it, del
   assert.deepEqual((await runAt(NOW + 3 * HOUR + MIN, dav, [card])).events, []);
 });
 
-test("meetingRun: a closed card's meeting that comes back gets a new card id; a card the user closed is not published again", async () => {
-  const accepted = ics({ uid: "b", summary: "Board", start: NOW + 2 * HOUR, end: NOW + 3 * HOUR, organizer: org, attendees: [{ name: "User", address: ME, partstat: "ACCEPTED" }] });
-  const declined = accepted.replace("PARTSTAT=ACCEPTED", "PARTSTAT=DECLINED");
-  const files = { "b.ics": accepted };
-  const dav = fakeDav({ [WORK.href]: files });
+test("meetingRun: cards.json is the truth: a card that never reached Home (rate, cardCap) is printed again on the next poll, under a new id", async () => {
+  const dav = fakeDav({ [WORK.href]: { "b.ics": ics({ uid: "b", summary: "Board", start: NOW + 2 * HOUR, end: NOW + 3 * HOUR }) } });
   const first = await runAt(NOW, dav, []);
+  const id = first.events[0].id;
+  // The next poll, a minute later: not open in cards.json and not closed there, so it was lost. Again, with a new id.
+  const second = await runAt(NOW + MIN, dav, [], first.state);
+  assert.deepEqual(second.events.map((e) => [e.kind, e.id]), [["cal.meeting", `${id}:1`]]);
+  // Listed: nothing more.
+  assert.deepEqual((await runAt(NOW + 2 * MIN, dav, [asCard(second.events[0])], second.state)).events, []);
+  // Card changes too: one that didn't take is printed again, with a new id.
   const card = asCard(first.events[0]);
-  files["b.ics"] = declined;
-  const closed = await runAt(NOW + MIN, dav, [card], first.state);
-  assert.deepEqual(closed.events.map((e) => e.data.change), ["declined"]);
-  // Accepted again: a new card under a new id.
-  files["b.ics"] = accepted;
-  const back = await runAt(NOW + 2 * MIN, dav, [], closed.state);
+  const moved = fakeDav({ [WORK.href]: { "b.ics": ics({ uid: "b", summary: "Board", start: NOW + 4 * HOUR, end: NOW + 5 * HOUR, sequence: 1 }) } });
+  const m1 = await runAt(NOW, moved, [card], {});
+  const m2 = await runAt(NOW + MIN, moved, [card], m1.state);
+  assert.deepEqual(m2.events.map((e) => e.id), [`${m1.events[0].id}:1`]);
+});
+
+test("meetingRun: a card the user closed isn't published again unless its meeting moves to another day; one the source closed comes back with its meeting", async () => {
+  const at = (start) => ics({ uid: "w", summary: "Weekly", start, end: start + HOUR, organizer: org, attendees: [{ name: "User", address: ME, partstat: "ACCEPTED" }] });
+  const files = { "w.ics": at(NOW + 2 * HOUR) };
+  const dav = fakeDav({ [WORK.href]: files });
+  const card = asCard((await runAt(NOW, dav, [])).events[0]);
+  // The user tapped Won't go. Moved later the same day: still closed.
+  files["w.ics"] = at(NOW + 5 * HOUR);
+  assert.deepEqual((await runAt(NOW + MIN, dav, [], {}, { closed: [asClosed(card, "wont_do")] })).events, []);
+  // Joined (Join closes as done): the same.
+  assert.deepEqual((await runAt(NOW + MIN, dav, [], {}, { closed: [asClosed(card, "done")] })).events, []);
+  // Moved to tomorrow: a new day, a new card.
+  files["w.ics"] = at(NOW + DAY);
+  assert.deepEqual((await runAt(NOW + MIN, dav, [], {}, { closed: [asClosed(card, "wont_do")] })).events.map((e) => e.data.start), [NOW + DAY]);
+  // The source closed it (declined in Fastmail), then it was accepted again: it comes back.
+  files["w.ics"] = at(NOW + 2 * HOUR);
+  const back = await runAt(NOW + MIN, dav, [], {}, { closed: [asClosed(card, "declined")] });
   assert.deepEqual(back.events.map((e) => e.kind), ["cal.meeting"]);
-  assert.equal(back.events[0].id, `${first.events[0].id}:1`);
-  // The user closed that one (Won't go): it's not in cards.json, and it isn't printed again.
-  assert.deepEqual((await runAt(NOW + 3 * MIN, dav, [], back.state)).events, []);
+  // While the user's close holds, the meeting is still the meeting cards': no "starts soon" card for it.
+  assert.ok((await runAt(NOW + MIN, dav, [], {}, { closed: [asClosed(card, "wont_do")] })).owned.has(instanceKey("w", null)));
+});
+
+test("meetingRun: a single meeting made recurring (or a series made single) keeps its card, re-keyed in place", async () => {
+  const start = NOW + 2 * HOUR;
+  const files = { "x.ics": ics({ uid: "x", summary: "Sync", start, end: start + HOUR }) };
+  const dav = fakeDav({ [WORK.href]: files });
+  const single = asCard((await runAt(NOW, dav, [])).events[0]);
+  assert.equal(single.ref.recurrenceId, undefined);
+  // Made a daily series: today's instance is the same meeting; tomorrow's is new.
+  files["x.ics"] = ics({ uid: "x", summary: "Sync", start, end: start + HOUR, rrule: "FREQ=DAILY;COUNT=3" });
+  const r = await runAt(NOW, dav, [single]);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.data.change ?? null, e.data.start]), [["cal.sync", "edited", start], ["cal.meeting", null, start + DAY]]);
+  const rekeyed = asCard({ ...r.events[0], id: single.id });
+  assert.equal(rekeyed.ref.recurrenceId, start);
+  const tomorrow = asCard(r.events[1]);
+  assert.deepEqual((await runAt(NOW, dav, [rekeyed, tomorrow], r.state)).events, []);
+  // Back to a single event: today's card follows again; tomorrow's occurrence no longer exists, so its card closes as cancelled.
+  files["x.ics"] = ics({ uid: "x", summary: "Sync", start, end: start + HOUR, sequence: 1 });
+  const r2 = await runAt(NOW, dav, [rekeyed, tomorrow], r.state);
+  assert.deepEqual(r2.events.map((e) => [e.data.card, e.data.change]).sort(), [[tomorrow.id, "cancelled"], [single.id, "edited"]].sort());
+  assert.equal(asCard({ ...r2.events.find((e) => e.data.card === single.id), id: single.id }).ref.recurrenceId, undefined);
+});
+
+test("meetingRun: an open card outside the window closes, recurring or not: a calendar now skipped, a smaller window", async () => {
+  const dav = fakeDav({
+    [WORK.href]: { "far.ics": ics({ uid: "far", summary: "Tomorrow late", start: NOW + 20 * HOUR, end: NOW + 21 * HOUR }) },
+    [HOME.href]: { "h.ics": ics({ uid: "h", summary: "Gym", start: NOW + HOUR, end: NOW + 2 * HOUR }) },
+  });
+  const cards = (await runAt(NOW, dav, [])).events.map((e) => asCard(e));
+  // Home added to skipCalendars: its card closes (moved out).
+  const skip = await runAt(NOW, dav, cards, {}, { settings: { skipCalendars: ["Home"] } });
+  assert.deepEqual(skip.events.map((e) => [e.data.title, e.data.change]), [["Gym", "left"]]);
+  // meetingWindowDays 1: tomorrow's card closes.
+  const today = await runAt(NOW, dav, cards, {}, { settings: { meetingWindowDays: 1 } });
+  assert.deepEqual(today.events.map((e) => [e.data.title, e.data.change]), [["Tomorrow late", "left"]]);
+  // A single event still in the window, in a calendar that was read, that the range didn't list: left alone.
+  const blind = { ...dav, range: async () => [] };
+  const kept = await runAt(NOW, blind, cards.filter((c) => c.ref.title === "Gym"));
+  assert.deepEqual(kept.events.filter((e) => e.kind === "cal.sync"), []);
+});
+
+test("meetingRun: an invite accepted in its last minutes: its meeting card closes the open \"starts soon\" card", async () => {
+  const files = { "i.ics": ics({ uid: "late", summary: "Call", start: NOW + 6 * MIN, end: NOW + 30 * MIN, description: LINK, organizer: org, attendees: [{ name: "User", address: ME, partstat: "ACCEPTED" }] }) };
+  const dav = fakeDav({ [WORK.href]: files });
+  const soon = { id: `soon:late:${NOW + 6 * MIN}`, kind: "cal.soon", key: "k", state: "open", working: false, at: NOW, ref: { uid: "late", href: `${WORK.href}i.ics`, start: NOW + 6 * MIN, end: NOW + 30 * MIN, title: "Call", place: null } };
+  const r = await runAt(NOW, dav, [soon]);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.data.replaces]), [["cal.meeting", [soon.id]]]);
+  const [result] = decide({ now: NOW, events: r.events }, { settings }).results;
+  assert.equal(result.result, "card");
+  assert.deepEqual(result.resolves, [soon.id]);
 });
 
 test("meetingRun: in its last minutes a card is raised once (soon); a meeting first seen then is published raised", async () => {
@@ -258,9 +328,9 @@ test("planMeetings and missingChange: pure checks", () => {
   const card = { id: "c", recurrenceId: null };
   assert.equal(missingChange(card, { change: "cancelled" }), "cancelled");
   assert.equal(missingChange(card, { change: "moved" }), "left");
-  assert.equal(missingChange(card, null), null); // not sure: leave it
-  assert.equal(missingChange({ ...card, recurrenceId: 5 }, null), "left");
-  assert.equal(missingChange(card, null, { skippedCal: true }), "left");
+  assert.equal(missingChange(card, null), "left"); // not in the window: it goes
+  assert.equal(missingChange(card, null, { calendarRead: true, inWindow: true }), null); // the range missed it: it stays
+  assert.equal(missingChange({ ...card, recurrenceId: 5 }, null, { calendarRead: true, inWindow: true }), "left");
 });
 
 // ---- The rules
