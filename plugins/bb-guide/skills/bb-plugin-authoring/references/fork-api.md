@@ -175,7 +175,8 @@ run })` → an item in the ··· menu of chat messages, in the main thread
   view and in every `ThreadChat`, before bb's own Fork item and never as an
   inline icon. `isAvailable(message)` and `run(message)` get `{ threadId,
 messageId, turnId, role, sourceSeqEnd }`; `role` is `"user"` or
-  `"assistant"` and `turnId` is null outside a turn. Keep `isAvailable`
+  `"assistant"`; `turnId` is the message's turn in `run` (null outside a
+  turn) and always null in `isAvailable`. Keep `isAvailable`
   synchronous and cheap; it runs while the message renders, and a throw
   hides the item. `experimental_replaces: "thread.fork"` hides bb's own
   Fork item where yours shows. To fork after the message, call
