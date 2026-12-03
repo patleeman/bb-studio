@@ -345,6 +345,28 @@ extension FeedDemo {
             That's 31 merged PRs; the small fixes are listed on the full page.
             """
 
+        /// A status update's HTML body, as the server cleaned it (plugins/packages/bb-studio/src/feed/test/update.ts).
+        static let statusUpdateHTML = #"""
+            <h2>Where it stands</h2>
+            <p>The release candidate built and staged overnight. <span class="badge green">On track</span> <span class="badge amber">1 risk</span></p>
+            <div class="stats">
+              <div class="stat"><span class="label">Tests passing</span><span class="value green">1,284</span></div>
+              <div class="stat"><span class="label">Failing</span><span class="value red">2</span></div>
+              <div class="stat"><span class="label">Open PRs</span><span class="value">7</span></div>
+              <div class="stat"><span class="label">p95 latency</span><span class="value">212 ms</span></div>
+            </div>
+            <div class="callout warn"><p><strong>Risk:</strong> the payments migration needs a 10-minute write freeze. It is planned for Thursday at 06:00 UTC.</p></div>
+            <h3>What changed</h3>
+            <ul><li>Search results stream in as they arrive.</li><li>Exports keep the column order you set. <span class="badge blue">UI</span></li><li>Sync retries back off for up to <code>5m</code>.</li></ul>
+            <h3>Checks</h3>
+            <table><thead><tr><th>Suite</th><th>Status</th><th>Time</th></tr></thead><tbody><tr><td>Unit</td><td><span class="badge green">Passed</span></td><td>4m 12s</td></tr><tr><td>Integration</td><td><span class="badge red">2 failed</span></td><td>11m 40s</td></tr><tr><td>End to end</td><td><span class="badge gray">Queued</span></td><td>—</td></tr></tbody></table>
+            <div class="cols">
+              <div><h4>Owners</h4><div class="kv"><span>Release</span><span>Release team</span><span>Payments</span><span>Platform team</span></div></div>
+              <div><h4>Links</h4><ul><li><a href="https://example.com/atlas/releases/2.4" target="_blank" rel="noopener noreferrer nofollow">Release notes</a></li><li><a href="https://example.com/atlas/ci/1842" target="_blank" rel="noopener noreferrer nofollow">CI run 1842</a></li></ul></div>
+            </div>
+            <p><span class="muted">Next update after the freeze.</span></p>
+            """#
+
         static func item(_ id: String, kind: String, publisher: String, reason: String?, title: String, summary: String,
                          payload: JSONValue, primary: (String, String), secondary: [(String, String, String?)] = [],
                          doneLabel: String? = nil, link: (String, String)? = nil, priority: String = "normal",
@@ -548,6 +570,13 @@ extension FeedDemo {
                      title: "The changelog page is ready to publish", summary: "Publish it?",
                      payload: ["markdown": .string(changelog)],
                      primary: ("publish", "Publish"), age: 12 * hour),
+                item("fd_update", kind: "text", publisher: "Release desk", reason: "Release status",
+                     title: "Atlas 2.4 release: on track", summary: "1,284 tests passing, 2 failing; one risk: a 10-minute payments write freeze on Thursday.",
+                     payload: [
+                        "markdown": "**Atlas 2.4 is on track.** 1,284 tests passing, 2 failing. Risk: the payments migration needs a 10-minute write freeze on Thursday at 06:00 UTC.",
+                        "html": .string(statusUpdateHTML),
+                     ],
+                     primary: ("read", "OK"), age: 12.2 * hour, actions: briefActions, finish: "read", swipe: ["read"]),
                 item("fd_brief", kind: "brief", publisher: "Morning desk", reason: "Your daily brief",
                      title: "Morning brief · Thu Dec 3", summary: "Open-weight models, a chip export update and two security fixes.",
                      payload: brief, primary: ("read", "OK"), age: 12.5 * hour,

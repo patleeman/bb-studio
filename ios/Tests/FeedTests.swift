@@ -174,8 +174,18 @@ final class FeedPayloadTests: XCTestCase {
     }
 
     func testText() throws {
-        guard case .text(let markdown) = FeedBody(try item("text", #"{"markdown":"**Ready**"}"#)) else { return XCTFail() }
+        guard case .text(let markdown, let html) = FeedBody(try item("text", #"{"markdown":"**Ready**"}"#)) else { return XCTFail() }
         XCTAssertEqual(markdown, "**Ready**")
+        XCTAssertNil(html)
+    }
+
+    /// An update's HTML body travels beside its Markdown; blank HTML is none.
+    func testTextWithHTML() throws {
+        guard case .text(let markdown, let html) = FeedBody(try item("text", #"{"markdown":"Fallback","html":"<h2>Atlas</h2><p>On track</p>"}"#)) else { return XCTFail() }
+        XCTAssertEqual(markdown, "Fallback")
+        XCTAssertEqual(html, "<h2>Atlas</h2><p>On track</p>")
+        guard case .text(_, let blank) = FeedBody(try item("text", #"{"markdown":"m","html":"  "}"#)) else { return XCTFail() }
+        XCTAssertNil(blank)
     }
 
     func testBrief() throws {
@@ -409,7 +419,7 @@ final class FeedPayloadTests: XCTestCase {
     /// The offline demo's items decode, and each renders natively but the one meant to fall back.
     func testDemoFixturesDecode() throws {
         let items = try FeedDemo.Fixtures.items().map { try JSONDecoder().decode(Studio.FeedItem.self, from: JSONEncoder().encode($0)) }
-        XCTAssertEqual(items.count, 14)
+        XCTAssertEqual(items.count, 15)
         for item in items {
             let fallback: Bool
             if case .fallback = FeedBody(item) { fallback = true } else { fallback = false }
@@ -635,5 +645,54 @@ final class FeedDecisionAnswerTests: XCTestCase {
         let email = try JSONDecoder().decode(Studio.FeedItem.self, from: Data(json.utf8))
         XCTAssertEqual(email.defaultEdits, [:])
         XCTAssertNil(email.primaryBlocked([:]))
+    }
+}
+
+/// The page a text card's HTML body is drawn in: the desktop's stylesheet,
+/// the look's tokens, Dynamic Type's size, no script, and links out.
+final class FeedHTMLPageTests: XCTestCase {
+    private let look = Look(theme: LookCatalog.shared.theme(LookTheme.onAirId), scheme: .dark)
+
+    func testThePageHasTheStylesheetTheTokensAndANonceOnlyCSP() {
+        let page = FeedHTMLPage.document(html: "<h2>Atlas</h2>", tokens: FeedHTMLPage.tokens(look), fontSize: 15, nonce: "n0nce")
+        XCTAssertTrue(page.contains(#"content="default-src 'none'; img-src https:; style-src 'nonce-n0nce'""#), "no script, no other style, https images only")
+        XCTAssertEqual(page.components(separatedBy: #"<style nonce="n0nce">"#).count - 1, 2, "only its own two style blocks")
+        XCTAssertTrue(page.contains(FeedHTMLStyleSheet.css), "the desktop's stylesheet, as is")
+        XCTAssertTrue(page.contains("--foreground:\(look.tokens.ink);"))
+        XCTAssertTrue(page.contains("--warning-text:\(look.tokens.warningText);"))
+        XCTAssertTrue(page.contains("color-scheme:dark"))
+        XCTAssertTrue(page.contains(".feed-html{--fh-size:15.00px}"))
+        XCTAssertTrue(page.contains(#"<body><div class="feed-html"><h2>Atlas</h2></div></body>"#))
+    }
+
+    func testTheTokensFollowTheLookAndOnlyHexColorsGetIn() {
+        let light = Look(theme: LookCatalog.shared.theme(LookTheme.onAirId), scheme: .light)
+        XCTAssertEqual(FeedHTMLPage.tokens(light).dark, light.colorScheme == .dark)
+        var odd = look
+        odd.tokens.ink = "red;}body{display:none"
+        XCTAssertFalse(FeedHTMLPage.tokens(odd).values.contains { $0.0 == "--foreground" }, "a value that isn't a hex color stays out")
+    }
+
+    func testTheTextGrowsWithDynamicType() {
+        XCTAssertLessThan(FeedHTMLPage.fontSize(.large), FeedHTMLPage.fontSize(.xxxLarge))
+        XCTAssertLessThan(FeedHTMLPage.fontSize(.xxxLarge), FeedHTMLPage.fontSize(.accessibility3))
+    }
+
+    func testLinksOpenOutsideAndNothingElseLoads() {
+        let https = URL(string: "https://example.com/atlas")!
+        XCTAssertEqual(FeedHTMLPage.decide(url: URL(string: "about:blank"), linkActivated: false, mainFrame: true), .allow, "the page itself")
+        XCTAssertEqual(FeedHTMLPage.decide(url: https, linkActivated: true, mainFrame: true), .open(https))
+        XCTAssertEqual(FeedHTMLPage.decide(url: https, linkActivated: false, mainFrame: false), .open(https), "a new-window link")
+        XCTAssertEqual(FeedHTMLPage.decide(url: https, linkActivated: false, mainFrame: true), .cancel, "no load the user didn't tap")
+        for bad in ["javascript:alert(1)", "http://example.com", "file:///etc/hosts", "data:text/html,x", "bblook://x"] {
+            XCTAssertEqual(FeedHTMLPage.decide(url: URL(string: bad), linkActivated: true, mainFrame: true), .cancel, bad)
+        }
+        XCTAssertEqual(FeedHTMLPage.decide(url: nil, linkActivated: true, mainFrame: true), .cancel)
+    }
+
+    func testTheStylesheetHasStudiosClasses() {
+        for name in ["callout", "warn", "success", "danger", "badge", "stats", "stat", "label", "value", "kv", "cols", "muted", "blue", "green", "amber", "violet", "red", "gray"] {
+            XCTAssertTrue(FeedHTMLStyleSheet.css.contains(".\(name)"), name)
+        }
     }
 }
