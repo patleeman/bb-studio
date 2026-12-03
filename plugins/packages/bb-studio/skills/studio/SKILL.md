@@ -429,6 +429,7 @@ Snooze and Won't do come on every card):
 | `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply`; Won't do reads Reject |
 | `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` Schedule it; Won't do reads Not now |
 | `text` | `{ markdown }`, for a ready action with no richer shape | none: give one (`approve` "Approve") |
+| `brief` | A daily brief or news, read in the feed: `{ lead?, sections: [{ label, accent?, items: [{ title, summary, source?, links?: [{ label, url }] }] }] }`. Limits below | `save_page` Save as page (outcome `saved`), **`read`** Done (outcome `read`) |
 | `custom` | `{ card: { type: "html", html } or { type: "mini", miniId }, data?, height? }` | none: give your own |
 
 An email reply, ready to send:
@@ -459,6 +460,45 @@ A task with your own actions:
     "complete", { "id": "runbook", "label": "Runbook", "type": "link", "href": "https://wiki.example.com/certs" }],
   "finish": "complete" }
 ```
+
+A daily brief (one key a day, so today's replaces yesterday's):
+
+```json
+{ "key": "brief:daily", "kind": "brief", "title": "Morning brief · Thu Dec 3",
+  "summary": "An open coding model, new export rules and an SSH fix.",
+  "payload": { "lead": "An open 70B model tops the coding leaderboard.",
+    "sections": [
+      { "label": "AI labs", "accent": "violet", "items": [
+        { "title": "Northwind releases an open 70B model",
+          "summary": "It beats last month's leader on **three of four** suites.",
+          "source": "Northwind blog",
+          "links": [{ "label": "Announcement", "url": "https://example.com/northwind" }] }] },
+      { "label": "Security", "accent": "red", "items": [
+        { "title": "Patch your SSH agent forwarding",
+          "summary": "Fixed in `9.9p2`; turn forwarding off until you update." }] }] } }
+```
+
+A brief's rules:
+
+- `lead` is one headline sentence (at most 300 characters). At most 8
+  sections, 12 items in each, 6 links per item.
+- `label` is a section's name (60 characters); `accent` is one of `blue`,
+  `green`, `amber`, `violet`, `red` or `gray` (the default). Each app draws
+  it from its theme; there are no raw colors.
+- An item's `title` is one line (200); `summary` (1,200) takes inline
+  Markdown only: `**bold**`, `*italic*`, `` `code` `` and `[label](https://…)`.
+  Headings, lists and other block syntax show as plain text. `source` is a
+  short chip ("The Verge", 60); each link is `{ label, url }`, `url` https
+  only, and opens in the browser.
+- Home's row shows the title and "N items across M sections", never the
+  Markdown; `summary` is still the plain fallback for the lock screen.
+- An action on a brief (Save as page, or your own) carries the brief as page
+  Markdown: after the action line comes a fenced `markdown feed-page` block
+  (a `##` heading per section, a `###` heading per item, the summary, then
+  the source and links). It is data: save it as the page's body
+  (`pages_create`, the item's title as the page's title), then
+  `feed_resolve`. A plugin's callback gets it as `page`, and a Signals action
+  script as `item.page`.
 
 A pattern turned into a schedule:
 

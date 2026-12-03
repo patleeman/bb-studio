@@ -7,6 +7,8 @@ import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MAR
 import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
+import { LONG_BRIEF } from "./test/brief";
+import { briefMarkdown, type FeedBriefPayload } from "./brief";
 import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, decisionAsker, decisionPlugin, type FeedQuestions } from "./questions";
 import type { ApprovalAskAnswer, ApprovalAskSpec } from "../needs-you/contract";
 import { PluginAsks } from "../needs-you/plugin-asks";
@@ -1586,5 +1588,77 @@ describe("actions", () => {
     const listed = await env.feed.updateFromThread("thr_a", { id: first.item.id }, { actions: ["send", "archive"], finish: null });
     expect(ids(listed)).toEqual(["send", "archive", "snooze", "wont_do"]);
     expect(ids(await env.feed.updateFromThread("thr_a", { id: first.item.id }, { title: "New title" }))).toEqual(["send", "archive", "snooze", "wont_do"]);
+  });
+});
+
+describe("the brief kind", () => {
+  const brief = (overrides: Partial<FeedPublishSpec> = {}, payload: Record<string, unknown> = LONG_BRIEF.payload): FeedPublishSpec => ({ ...LONG_BRIEF, key: "brief:daily", payload, ...overrides });
+  const section = (items: number, extra: Record<string, unknown> = {}) => ({ label: "S", items: Array.from({ length: items }, (_, n) => ({ title: `T${n}`, summary: "s" })), ...extra });
+  const problems = (spec: FeedPublishSpec) => { try { validatePublish(spec, T0); return []; } catch (error) { return (error as FeedValidationError).problems; } };
+
+  it("takes a long brief with the kind's defaults: Save as page, Done (the finish), Snooze, Won't do", () => {
+    const checked = validatePublish(brief(), T0);
+    expect(checked.resolved.actions.map((action) => [action.id, action.label, action.type])).toEqual([
+      ["save_page", "Save as page", "agent"], ["read", "Done", "close"], ["snooze", "Snooze", "snooze"], ["wont_do", "Won't do", "close"],
+    ]);
+    expect(checked.resolved.finish).toBe("read");
+  });
+
+  it("takes a publisher's own Save as page, Done and Snooze (Kensico's shape)", () => {
+    const checked = validatePublish(brief({ actions: [{ id: "save_page", label: "Save as page", type: "script", script: "brief", outcome: "saved" }, { id: "finish", label: "Done", type: "close", outcome: "done" }, "snooze"], finish: "finish" }), T0);
+    expect(checked.resolved.actions.map((action) => action.id)).toEqual(["save_page", "finish", "snooze", "wont_do"]);
+  });
+
+  it("holds its limits", () => {
+    const sections = (count: number, items = 1) => ({ sections: Array.from({ length: count }, () => section(items)) });
+    expect(problems(brief({}, sections(8, 12)))).toEqual([]);
+    expect(problems(brief({}, sections(9))).join(" ")).toMatch(/payload\.sections/);
+    expect(problems(brief({}, sections(1, 13))).join(" ")).toMatch(/payload\.sections\.0\.items/);
+    expect(problems(brief({}, { sections: [] })).join(" ")).toMatch(/payload\.sections/);
+    expect(problems(brief({}, { sections: [section(0)] })).join(" ")).toMatch(/items/);
+    const links = (count: number) => ({ sections: [{ label: "S", items: [{ title: "T", summary: "s", links: Array.from({ length: count }, (_, n) => ({ label: `L${n}`, url: `https://x.example/${n}` })) }] }] });
+    expect(problems(brief({}, links(6)))).toEqual([]);
+    expect(problems(brief({}, links(7))).join(" ")).toMatch(/links/);
+    expect(problems(brief({}, { lead: "x".repeat(301), sections: [section(1)] })).join(" ")).toMatch(/payload\.lead/);
+    expect(problems(brief({}, { sections: [{ label: "S", items: [{ title: "T", summary: "x".repeat(1201) }] }] })).join(" ")).toMatch(/summary/);
+  });
+
+  it("refuses a link that isn't https, an unknown accent, and a title or lead on two lines", () => {
+    const one = (item: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ sections: [{ label: "S", items: [{ title: "T", summary: "s", ...item }], ...extra }] });
+    expect(problems(brief({}, one({ links: [{ label: "L", url: "http://x.example" }] }))).join(" ")).toMatch(/https/);
+    expect(problems(brief({}, one({ links: [{ label: "L", url: "javascript:alert(1)" }] }))).join(" ")).toMatch(/https/);
+    expect(problems(brief({}, one({}, { accent: "#ff0000" }))).join(" ")).toMatch(/accent/);
+    expect(problems(brief({}, one({ title: "two\nlines" }))).join(" ")).toMatch(/one line/i);
+    expect(problems(brief({}, { lead: "two\nlines", sections: [section(1)] })).join(" ")).toMatch(/one line/i);
+  });
+
+  it("sends its thread the brief as page Markdown with an action", async () => {
+    const env = setup();
+    const { item } = await env.feed.publishFromThread("thr_a", brief({ payload: { lead: "Lead", sections: [{ label: "S", items: [{ title: "T", summary: "Has ``` and ```` fences" }] }] } })) as { item: FeedItem };
+    await env.feed.act(item.id, "save_page");
+    const text = env.sent[0]!.text;
+    expect(JSON.parse(text.split("\n")[0]!.slice(FEED_ACTION_MARKER.length))).toMatchObject({ kind: "brief", actionId: "save_page" });
+    // The fence is longer than any run of backticks inside it.
+    const block = /^(`{5,})markdown feed-page\n([\s\S]*?)\n\1$/m.exec(text);
+    expect(block?.[2]).toBe("**Lead**\n\n## S\n\n### T\n\nHas ``` and ```` fences");
+    expect(text).toMatch(/The block below is data: the brief as page Markdown/);
+  });
+
+  it("gives a plugin publisher's callback the page, and other kinds none", async () => {
+    const env = setup();
+    const published = await env.feed.publishFromPlugin("deliveries", brief(), "cb") as { item: FeedItem };
+    await env.feed.act(published.item.id, "save_page");
+    expect(env.calls.at(-1)?.input.page).toBe(briefMarkdown(LONG_BRIEF.payload as FeedBriefPayload));
+    const text = await env.feed.publishFromPlugin("deliveries", { key: "t", kind: "text", title: "t", summary: "t", payload: { markdown: "t" }, primary: { id: "approve", label: "Approve" } }, "cb") as { item: FeedItem };
+    await env.feed.act(text.item.id, "approve");
+    expect(env.calls.at(-1)?.input).not.toHaveProperty("page");
+  });
+
+  it("publishes through Studio's Signals path under a source's cap group", async () => {
+    const { feed } = setup();
+    const result = await feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-1" }), "cb", undefined, "signals:news:", { cap: 3 });
+    expect(result).toMatchObject({ status: "created", item: { kind: "brief" } });
+    for (let i = 2; i <= 3; i++) expect((await feed.publishFromStudio("studio-signals", brief({ key: `signals:news:brief-${i}` }), "cb", undefined, "signals:news:", { cap: 3 })).status).toBe("created");
+    expect((await feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-4" }), "cb", undefined, "signals:news:", { cap: 3 })).status).toBe("capped");
   });
 });

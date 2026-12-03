@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "nod
 import { join } from "node:path";
 import type Database from "better-sqlite3";
 import { feedGroupCap, type FeedCallbackInput, type FeedHandledSpec, type FeedItem } from "../feed/contract";
+import { briefPageOf } from "../feed/brief";
 import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
 import { RESERVED_ID_PREFIX, type SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
@@ -758,14 +759,19 @@ export class SignalsService {
     const { entry, row } = match;
     const card = JSON.parse(row.card ?? "null") as CardTemplate | null;
     if (card?.actions && input.actionId === DRAFT_ACTION) { await this.askForDraft(entry, row, input.key, card, resolve); return; }
-    if (!card?.action) { resolve(true, null); return; }
+    if (!card?.action) {
+      // A brief's default Save as page needs the source's script to make the page: without one it would close having saved nothing.
+      if (card?.kind === "brief" && input.actionId === "save_page") resolve(false, "This source has no action script to save the page.");
+      else resolve(true, null);
+      return;
+    }
     const path = actionPath(entry.dir, card.action);
     if (typeof path !== "string") { resolve(false, path.error); return; }
     const event = rowEvent(row);
     const log = this.supervisors.get(entry.id)?.log;
     const run = await runToEnd({
       path, args: [input.actionId], cwd: entry.dir, env: this.env(entry), timeoutMs: this.actionMs, maxStdout: ACTION_MAX_STDOUT,
-      input: JSON.stringify({ source: entry.id, action: input.actionId, edits: input.edits, event, item: { key: input.key, kind: card.kind, title: card.title, payload: card.payload } }),
+      input: JSON.stringify({ source: entry.id, action: input.actionId, edits: input.edits, event, item: { key: input.key, kind: card.kind, title: card.title, payload: card.payload, page: briefPageOf(card) } }),
       onStderr: (text) => log?.write(text), register: (handle) => this.track(handle),
     });
     const answer = readAnswer(run, lastLine);
@@ -855,7 +861,7 @@ export class SignalsService {
         path, args: [call.actionId], cwd: entry.dir, env: this.env(entry), timeoutMs: this.actionMs, maxStdout: ACTION_MAX_STDOUT,
         input: JSON.stringify({
           source: entry.id, action: call.actionId, key: idempotencyKey(call),
-          item: { key: item.key, kind: item.kind, title: item.title, payload: item.payload },
+          item: { key: item.key, kind: item.kind, title: item.title, payload: item.payload, page: briefPageOf(item) },
           edits: call.edits, input: call.input, event: rowEvent(row),
         }),
         onStderr: (text) => log?.write(text), register: (handle) => this.track(handle),

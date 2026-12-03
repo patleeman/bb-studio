@@ -48989,6 +48989,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -49668,6 +49669,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -50303,6 +50305,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -51403,6 +51406,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -51975,6 +51979,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -52577,6 +52582,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -53099,6 +53105,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -53615,6 +53622,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -54131,6 +54139,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -54647,6 +54656,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -55196,6 +55206,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -55682,6 +55693,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -56020,6 +56032,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -56522,6 +56535,7 @@
                         "suggested_schedule",
                         "decision",
                         "text",
+                        "brief",
                         "custom"
                       ]
                     },
@@ -56589,6 +56603,7 @@
                         "suggested_schedule",
                         "decision",
                         "text",
+                        "brief",
                         "custom"
                       ]
                     },
@@ -56887,6 +56902,7 @@
                   "suggested_schedule",
                   "decision",
                   "text",
+                  "brief",
                   "custom"
                 ]
               },
@@ -57742,6 +57758,7 @@
                 "suggested_schedule",
                 "decision",
                 "text",
+                "brief",
                 "custom"
               ]
             },
@@ -59132,6 +59149,111 @@
       },
       "required": [
         "markdown"
+      ],
+      "additionalProperties": false
+    },
+    "FeedBriefPayload": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "lead": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\r\\n]*$"
+        },
+        "sections": {
+          "minItems": 1,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[^\\r\\n]*$"
+              },
+              "accent": {
+                "type": "string",
+                "enum": [
+                  "blue",
+                  "green",
+                  "amber",
+                  "violet",
+                  "red",
+                  "gray"
+                ]
+              },
+              "items": {
+                "minItems": 1,
+                "maxItems": 12,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^[^\\r\\n]*$"
+                    },
+                    "summary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1200
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[^\\r\\n]*$"
+                    },
+                    "links": {
+                      "maxItems": 6,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40,
+                            "pattern": "^[^\\r\\n]*$"
+                          },
+                          "url": {
+                            "type": "string",
+                            "maxLength": 2000,
+                            "pattern": "^https:\\/\\/[^\\s<>]+$"
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "summary"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "label",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "sections"
       ],
       "additionalProperties": false
     },

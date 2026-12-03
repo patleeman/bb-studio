@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FEED_KINDS, type FeedItem } from "../contract";
 import { EXAMPLES, feedItem } from "../test/items";
+import { LONG_BRIEF } from "../test/brief";
+import { detail, itemLine } from "./home-format";
 
 const state = vi.hoisted(() => ({
   overview: null as unknown,
@@ -504,6 +506,16 @@ describe("FeedPage (Home)", () => {
     expect(open()).toBe("fd_soon");
   });
 
+  it("lists a brief in the Inbox as its title and N items across M sections, and reads it whole in the pane", () => {
+    state.overview = home([feedItem("brief", { id: "fd_brief" }, { ...LONG_BRIEF, primary: undefined })]);
+    render(<FeedPage />);
+    const row = $("[data-row=fd_brief]")!;
+    expect(row.textContent).toContain("Morning brief · Thu Dec 3 — 14 items across 6 sections");
+    expect(row.textContent).not.toContain("**");
+    expect($("[data-testid=home-pane] [data-testid=feed-brief]")).not.toBeNull();
+    expect($("[data-testid=home-pane]")!.querySelectorAll("[data-testid=feed-brief-item]")).toHaveLength(14);
+  });
+
   it("marks the open item read after a moment, and at once on ↵", async () => {
     state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
     render(<FeedPage />);
@@ -975,5 +987,42 @@ describe("FeedPage (Home)", () => {
       expect(popoverOpen()).toBe(false);
       expect(open()).toBe("fd_soon");
     });
+  });
+});
+
+describe("brief card", () => {
+  const long = () => feedItem("brief", { id: "fd_brief" }, { ...LONG_BRIEF, primary: undefined });
+
+  it("draws the lead as a headline, each section under its accented label, and each item as a card", () => {
+    card(long());
+    expect($("[data-testid=feed-brief-lead]")?.textContent).toBe("An open 70B model tops the coding leaderboard, and the new export rules land next week.");
+    const sections = [...container.querySelectorAll("[data-testid=feed-brief-section]")];
+    expect(sections.map((section) => [section.getAttribute("aria-label"), section.getAttribute("data-accent")])).toEqual([
+      ["AI labs", "violet"], ["Abroad", "blue"], ["Policy", "amber"], ["Security", "red"], ["Markets", "green"], ["Outside my lane", "gray"],
+    ]);
+    expect(container.querySelectorAll("[data-testid=feed-brief-item]")).toHaveLength(14);
+    const first = $("[data-testid=feed-brief-item]")!;
+    expect(first.querySelector("div")?.textContent).toBe("Northwind releases an open 70B coding model");
+    expect(first.querySelector("[data-testid=feed-brief-source]")?.textContent).toBe("Northwind blog");
+    // Inline Markdown only: bold, and the summary's link, drawn; no Markdown block renderer.
+    expect(first.querySelector("p strong")?.textContent).toBe("three of four");
+    expect(first.querySelector("p a")?.getAttribute("href")).toBe("https://example.com/northwind/report");
+    expect($("[data-markdown]")).toBeNull();
+    expect(container.querySelector("code")?.textContent).toBe("long-horizon-bench");
+  });
+
+  it("opens link buttons and summary links through the card's open, and keeps the kind's actions", () => {
+    const { onOpen } = card(long());
+    click([...container.querySelectorAll("[data-testid=feed-brief-link]")].find((button) => button.textContent?.startsWith("Weights"))!);
+    expect(onOpen).toHaveBeenLastCalledWith("https://example.com/northwind/weights", "Weights");
+    click($("[data-testid=feed-brief-item] p a"));
+    expect(onOpen).toHaveBeenLastCalledWith("https://example.com/northwind/report", "https://example.com/northwind/report");
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("Save as page");
+  });
+
+  it("shows the title and N items across M sections on Home's row, never the Markdown", () => {
+    expect(itemLine(long())).toBe("14 items across 6 sections");
+    expect(itemLine(feedItem("text"))).toBe(EXAMPLES.text.summary);
+    expect(detail({ item: long(), at: 1, end: null, overdue: false, snoozed: false, toAnswer: false, filters: [] }, { start: 0, timeZone: "UTC" })).toBe("14 items across 6 sections");
   });
 });

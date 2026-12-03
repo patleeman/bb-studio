@@ -310,3 +310,29 @@ describe("a turned-off source", () => {
     expect(await call()).toEqual({ ok: false, note: "mail is turned off in Signals.", outcome: null });
   });
 });
+
+describe("a brief card from a source", () => {
+  // A source's daily brief: its rules pass kind and payload through, and Save as page is its own script.
+  const BRIEF_RULES = `${READ_STDIN}
+const { events } = await readInput();
+process.stdout.write(JSON.stringify({ results: events.map((e) => ({ id: e.id, result: "card", card: { kind: "brief", title: "Morning brief", summary: "2 stories", payload: { lead: "Lead", sections: [{ label: "AI labs", accent: "violet", items: [{ title: "A model ships", summary: "It **wins**.", source: "Blog", links: [{ label: "Post", url: "https://example.com/post" }] }] }] }, actions: [{ id: "save_page", label: "Save as page", type: "script", script: "mail", outcome: "saved" }, "snooze"] } })) }));`;
+
+  it("publishes kind brief with its payload, and its script gets the brief as page Markdown", async () => {
+    const { specs, call, got, item } = await stage(30_000, { rules: BRIEF_RULES });
+    expect(specs[0]).toMatchObject({ kind: "brief", title: "Morning brief", payload: { lead: "Lead", sections: [{ label: "AI labs", accent: "violet" }] } });
+    const brief = feedItem("brief", { ...item, kind: "brief", payload: specs[0]!.payload as FeedItem["payload"] });
+    expect(await call({ item: brief, actionId: "save_page", edits: {} })).toMatchObject({ ok: true });
+    expect(got().input.item).toMatchObject({ kind: "brief", page: "**Lead**\n\n## AI labs\n\n### A model ships\n\nIt **wins**.\n\n*Blog* · [Post](https://example.com/post)\n" });
+    // Other kinds get no page.
+    expect(await call()).toMatchObject({ ok: true });
+    expect(got().input.item).not.toHaveProperty("page");
+  });
+  it("doesn't close a brief as saved when its source has no script for Save as page", async () => {
+    const NO_SCRIPT = BRIEF_RULES.replace(/actions: \[.*?"snooze"\]/, 'primary: { id: "save_page", label: "Save as page" }');
+    expect(NO_SCRIPT).not.toContain("actions:");
+    const { signals, specs, resolved, item } = await stage(30_000, { rules: NO_SCRIPT });
+    expect(specs[0]).toMatchObject({ kind: "brief" });
+    await signals.callback({ itemId: "fd_1", key: item.key, actionId: "save_page", edits: {} } as never, "bot_main");
+    expect(resolved.at(-1)).toEqual([item.key, false, "This source has no action script to save the page.", "bot_main"]);
+  });
+});

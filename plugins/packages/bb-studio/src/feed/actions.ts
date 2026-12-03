@@ -81,6 +81,9 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
       return { known: [agent("schedule", "Schedule it", { outcome: "scheduled" }), wontDo("Not now")], list: ["schedule", WONT_DO_ID, SNOOZE_ID], finish: null };
     case "decision":
       return { known: [agent("answer", "Answer"), wontDo()], list: ["answer", SNOOZE_ID, WONT_DO_ID], finish: null };
+    case "brief":
+      // Save as page comes to the publisher with the brief as page Markdown (src/feed/brief.ts); Done closes it read.
+      return { known: [agent("save_page", "Save as page", { outcome: "saved", key: "p" }), close("read", "Done", "read"), wontDo()], list: ["save_page", "read", SNOOZE_ID, WONT_DO_ID], finish: "read" };
     default:
       return { known: [wontDo()], list: [SNOOZE_ID, WONT_DO_ID], finish: null };
   }

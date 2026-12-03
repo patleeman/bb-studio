@@ -4,7 +4,8 @@
 // with the primary action.
 import { Component, useState, type ReactNode } from "react";
 import { Markdown } from "@get-bb/plugin-sdk/app";
-import type { FeedItem, FeedKind } from "../contract";
+import type { FeedBriefAccent, FeedItem, FeedKind } from "../contract";
+import { parseInline, type BriefInline } from "../brief";
 import type { feedPayloadSchemas } from "../contract";
 import type { z } from "zod";
 import { CustomCard } from "./CustomCard";
@@ -222,6 +223,81 @@ function Decision({ payload, edits, setEdit, busy }: RendererProps<"decision">) 
   </>;
 }
 
+/** A brief section's accent from the theme: success, warning and destructive where the theme has them. */
+const ACCENTS: Record<FeedBriefAccent, { text: string; bar: string }> = {
+  blue: { text: "text-sky-600 dark:text-sky-400", bar: "bg-sky-500" },
+  green: { text: "text-success-foreground", bar: "bg-success" },
+  amber: { text: "text-warning-text", bar: "bg-warning" },
+  violet: { text: "text-violet-600 dark:text-violet-300", bar: "bg-violet-500" },
+  red: { text: "text-destructive-text", bar: "bg-destructive" },
+  gray: { text: "text-muted-foreground", bar: "bg-muted-foreground/60" },
+};
+
+/** A summary's inline Markdown; links open in the browser through the card's `open`. */
+function Inline({ nodes, open }: { nodes: BriefInline[]; open: RendererProps["open"] }): ReactNode {
+  return nodes.map((node, index) => {
+    switch (node.type) {
+      case "text": return node.text;
+      case "code": return <code key={index} className="rounded bg-muted px-1 py-px font-mono text-[0.92em]">{node.text}</code>;
+      case "strong": return <strong key={index} className="font-semibold text-foreground"><Inline nodes={node.children} open={open} /></strong>;
+      case "em": return <em key={index}><Inline nodes={node.children} open={open} /></em>;
+      case "link": return (
+        <a key={index} href={node.href} className="text-primary-color underline decoration-primary-color/40 underline-offset-2 hover:decoration-primary-color"
+          onClick={(event) => { event.preventDefault(); open(node.href, node.href); }}>
+          <Inline nodes={node.children} open={open} />
+        </a>
+      );
+    }
+  });
+}
+
+type BriefItemData = Payload<"brief">["sections"][number]["items"][number];
+
+function BriefItem({ item, bar, open }: { item: BriefItemData; bar: string; open: RendererProps["open"] }) {
+  return (
+    <li data-testid="feed-brief-item" className="relative overflow-hidden rounded-lg border border-border bg-muted/25 py-3 pr-3.5 pl-4">
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-[3px] ${bar}`} />
+      <div className="text-[14px] font-semibold leading-snug text-foreground">{item.title}</div>
+      <p className="mt-1 whitespace-pre-line text-[13.5px] leading-relaxed text-foreground/85"><Inline nodes={parseInline(item.summary)} open={open} /></p>
+      {item.source || item.links?.length ? (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {item.source ? <span data-testid="feed-brief-source" className={`rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium ${MUTED}`}>{item.source}</span> : null}
+          {item.links?.map((link) => (
+            <button key={link.url} type="button" data-testid="feed-brief-link" title={link.url} onClick={() => open(link.url, link.label)}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+              {link.label}<span aria-hidden className={MUTED}>↗</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** A news brief: the lead as a headline, then each section's items as cards under its accented label. */
+function Brief({ payload, open }: RendererProps<"brief">) {
+  return (
+    <div data-testid="feed-brief" className="flex flex-col gap-5">
+      {payload.lead ? <p data-testid="feed-brief-lead" className="text-[16px] font-semibold leading-snug text-foreground">{payload.lead}</p> : null}
+      {payload.sections.map((section, index) => {
+        const accent = ACCENTS[section.accent ?? "gray"] ?? ACCENTS.gray;
+        return (
+          <section key={index} aria-label={section.label} data-testid="feed-brief-section" data-accent={section.accent ?? "gray"} className="flex flex-col gap-2">
+            <h3 className={`flex items-center gap-2 text-[11.5px] font-semibold tracking-[0.06em] uppercase ${accent.text}`}>
+              <span aria-hidden className={`size-2 rounded-full ${accent.bar}`} />
+              {section.label}
+              <span className={`ml-auto font-normal tracking-normal normal-case ${MUTED}`}>{section.items.length}</span>
+            </h3>
+            <ul className="flex flex-col gap-2">
+              {section.items.map((item, at) => <BriefItem key={at} item={item} bar={accent.bar} open={open} />)}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 const RENDERERS: { [K in FeedKind]: (props: RendererProps<K>) => ReactNode } = {
   email: Email,
   event: ({ payload }) => <EventBody payload={payload} />,
@@ -234,6 +310,7 @@ const RENDERERS: { [K in FeedKind]: (props: RendererProps<K>) => ReactNode } = {
   suggested_schedule: SuggestedSchedule,
   decision: Decision,
   text: ({ payload }) => <div className="text-[13.5px]"><Markdown content={payload.markdown} /></div>,
+  brief: Brief,
   custom: ({ item, payload, open }) => <CustomCard payload={payload} summary={item.summary} onOpen={open} />,
 };
 
