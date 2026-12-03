@@ -376,10 +376,10 @@ index 7ce4baf398..18a841dc09 100644
  
  export type BundledPluginSetup =
 diff --git a/packages/db/scripts/query-costs/cases.ts b/packages/db/scripts/query-costs/cases.ts
-index 6f7081b7f5..33d7ac5404 100644
+index 9d80011aa3..062635e5a5 100644
 --- a/packages/db/scripts/query-costs/cases.ts
 +++ b/packages/db/scripts/query-costs/cases.ts
-@@ -6,7 +6,6 @@ import { PLUGINS_COST_GROUP } from "./plugins-cases.js";
+@@ -7,7 +7,6 @@ import { PLUGINS_COST_GROUP } from "./plugins-cases.js";
  import {
    ACCOUNT_POOL_COST_GROUP,
    AUTOMATIONS_COST_GROUP,
@@ -387,7 +387,7 @@ index 6f7081b7f5..33d7ac5404 100644
  } from "./plugin-databases-cases.js";
  import { QUEUED_THREAD_MESSAGES_COST_CASES } from "./queued-thread-messages-cases.js";
  import { THREAD_FILES_COST_GROUP } from "./thread-files-cases.js";
-@@ -29,7 +28,6 @@ const ALL_GROUPS: readonly RegisteredCostGroup[] = [
+@@ -30,7 +29,6 @@ const ALL_GROUPS: readonly RegisteredCostGroup[] = [
    PLUGINS_COST_GROUP,
    ACCOUNT_POOL_COST_GROUP,
    AUTOMATIONS_COST_GROUP,
@@ -1130,10 +1130,10 @@ index ac11a16697..c8d062efda 100644
 -  };
 -}
 diff --git a/packages/templates/src/templates/bb-guide-machines.md b/packages/templates/src/templates/bb-guide-machines.md
-index 33d64c3604..ad8e8b8181 100644
+index c398daaf5b..5488ab89da 100644
 --- a/packages/templates/src/templates/bb-guide-machines.md
 +++ b/packages/templates/src/templates/bb-guide-machines.md
-@@ -334,16 +334,6 @@ a getbb.app machine credential that `bb machine remove` revokes; if that
+@@ -336,16 +336,6 @@ a getbb.app machine credential that `bb machine remove` revokes; if that
  revocation fails, the machine is still removed and the response carries a
  warning (printed to stderr) to revoke the machine in the getbb.app dashboard.
  
@@ -1147,14 +1147,14 @@ index 33d64c3604..ad8e8b8181 100644
 -prints `{code, serverUrl, apex, expiresAt}`. Without an installed bb, pair a
 -dashboard code with `npx -p bb-app@latest bb connect --code <code>`.
 -
- ## Move the server
+ ## Sign in other devices
  
- Moving the server is experimental and off by default. Turn on the `serverMove`
+ Sign-in is optional until it is turned on. It needs the `serverRoutes`
 diff --git a/packages/templates/src/templates/bb-guide-plugins.md b/packages/templates/src/templates/bb-guide-plugins.md
-index ac40c1984d..beb2dcf990 100644
+index 0e341a643f..81353aded3 100644
 --- a/packages/templates/src/templates/bb-guide-plugins.md
 +++ b/packages/templates/src/templates/bb-guide-plugins.md
-@@ -193,17 +193,9 @@ Each bundled plugin documents its commands and behavior in its own skill.
+@@ -196,17 +196,9 @@ Each bundled plugin documents its commands and behavior in its own skill.
  - MCP server (builtin, disabled by default): `bb plugin enable bb--mcp` lets
    ChatGPT, Claude, or another MCP client control this bb; an approved app can
    run any `bb` command. `bb mcp status|clients|revoke`; see the `mcp` skill.
@@ -1173,10 +1173,10 @@ index ac40c1984d..beb2dcf990 100644
    agent memory. `bb memory catalog|search|get|add|update|forget|history`;
    see the `memory` skill.
 diff --git a/packages/templates/src/templates/bb-guide-threads.md b/packages/templates/src/templates/bb-guide-threads.md
-index c1a3c09e83..e0a59cacf2 100644
+index 7235cf3c04..e49334a61f 100644
 --- a/packages/templates/src/templates/bb-guide-threads.md
 +++ b/packages/templates/src/templates/bb-guide-threads.md
-@@ -191,8 +191,7 @@ Editing a sent message:
+@@ -193,8 +193,7 @@ Editing a sent message:
    replacement history. If the thread is running,
    submission stops the current turn and waits for it to settle. Provider-owned
    background commands, agents, and workflows are stopped before replacing the
@@ -1187,7 +1187,7 @@ index c1a3c09e83..e0a59cacf2 100644
    changes. Unsent queued messages remain in the queue and dispatch after the
    replacement turn when their waits clear. An already-sending queued message
 diff --git a/plugins/plugin-api-docs/src/surfaces.ts b/plugins/plugin-api-docs/src/surfaces.ts
-index 3195133f9b..8fa8bd9ce0 100644
+index a42c24ed30..3328540ba3 100644
 --- a/plugins/plugin-api-docs/src/surfaces.ts
 +++ b/plugins/plugin-api-docs/src/surfaces.ts
 @@ -115,7 +115,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
@@ -1199,7 +1199,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "thread-row-status",
-@@ -411,13 +411,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -413,13 +413,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginMessageDirectiveProps",
            "PluginMessageDirectiveOpenWorkspaceFile",
          ],
@@ -1214,16 +1214,16 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "code-fence-renderers",
-@@ -458,7 +452,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
-           "PluginMessageActionRegistration.experimental_surfaces",
-           "ExperimentalMessageActionSurface",
+@@ -478,7 +472,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+           "ThreadChatProps.experimental_messageActions",
+           "ExperimentalThreadChatMessageAction",
          ],
 -        firstParty: ["Side chat"],
 +        firstParty: [],
        },
        {
          id: "message-metadata",
-@@ -566,7 +560,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -612,7 +606,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ExperimentalPluginBrowserPageEvaluateOptions",
            "ExperimentalPluginBrowserPageWorld",
          ],
@@ -1232,7 +1232,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          experimental: true,
        },
        {
-@@ -610,14 +604,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -656,14 +650,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ExperimentalThreadTabActionContext",
            "ExperimentalPluginActionContext.panel",
          ],
@@ -1248,7 +1248,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "file-opener",
-@@ -635,7 +622,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -681,7 +668,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginFileOpenerProps",
            "PluginFileOpenerSource",
          ],
@@ -1257,7 +1257,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "app-overlay",
-@@ -702,7 +689,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -748,7 +735,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "experimental_matchesShortcutKey",
            "ExperimentalShortcutKeyEvent",
          ],
@@ -1266,7 +1266,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
      ],
    },
-@@ -785,7 +772,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -833,7 +820,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "Send later",
@@ -1274,7 +1274,7 @@ index 3195133f9b..8fa8bd9ce0 100644
            "GitHub PR Status",
            "Codex provider",
          ],
-@@ -815,7 +801,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -863,7 +849,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginComposerApi.insert",
            "ComposerMention",
          ],
@@ -1283,7 +1283,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "mention-provider",
-@@ -832,7 +818,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -880,7 +866,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginMentionSearchContext",
            "PluginMentionItem",
          ],
@@ -1292,7 +1292,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "composer-rich-text",
-@@ -1006,16 +992,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1054,16 +1040,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "ACP providers",
@@ -1309,7 +1309,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          ],
        },
        {
-@@ -1039,12 +1020,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1087,12 +1068,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "Account Pooler [Experimental]",
@@ -1322,7 +1322,7 @@ index 3195133f9b..8fa8bd9ce0 100644
            "Provider usage",
            "Push notifications",
          ],
-@@ -1068,12 +1045,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1116,12 +1093,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Send them to Settings; saving a changed value loads the plugin again",
          ],
          apiSymbols: ["PluginStatusApi"],
@@ -1336,7 +1336,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
      ],
    },
-@@ -1147,23 +1119,13 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1195,23 +1167,13 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1360,7 +1360,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          ],
        },
        {
-@@ -1186,29 +1148,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1234,29 +1196,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1390,7 +1390,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          ],
        },
        {
-@@ -1227,17 +1177,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1275,17 +1225,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Account Pooler [Experimental]",
            "ACP providers",
            "Automations",
@@ -1408,7 +1408,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          ],
        },
        {
-@@ -1308,30 +1250,16 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1358,30 +1300,16 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1439,7 +1439,7 @@ index 3195133f9b..8fa8bd9ce0 100644
            "Worktree",
          ],
        },
-@@ -1355,15 +1283,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1405,15 +1333,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "Automations",
@@ -1455,7 +1455,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          ],
        },
        {
-@@ -1405,7 +1329,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1455,7 +1379,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ThreadDeleteFinalizeHookContext",
            "ThreadDeleteFinalizeHookDecision",
          ],
@@ -1464,7 +1464,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          experimental: true,
        },
        {
-@@ -1457,12 +1381,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1507,12 +1431,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginEnvironmentProviderLocateContext",
            "PluginBbSdk.environments.experimental_create",
          ],
@@ -1478,7 +1478,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          experimental: true,
        },
        {
-@@ -1508,7 +1427,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1558,7 +1477,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginMachineProviderResource",
            "PluginMachineProviderRemoveResult",
          ],
@@ -1487,7 +1487,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          experimental: true,
        },
        {
-@@ -1531,7 +1450,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1583,7 +1502,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginHosts.ensureSharedPortTunnel",
            "PluginSharedPortTunnelIdentity",
          ],
@@ -1496,7 +1496,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          experimental: true,
        },
        {
-@@ -1710,24 +1629,12 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1769,24 +1688,12 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          apiSymbols: ["PluginStorage"],
          firstParty: [
            "Account Pooler [Experimental]",
@@ -1521,7 +1521,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          ],
        },
        {
-@@ -1807,29 +1714,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1870,29 +1777,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Account Pooler [Experimental]",
            "ACP providers",
            "Automations",
@@ -1551,7 +1551,7 @@ index 3195133f9b..8fa8bd9ce0 100644
            "Worktree",
          ],
        },
-@@ -1851,7 +1746,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1914,7 +1809,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ReadonlyJsonValue",
            "BbPluginApi",
          ],
@@ -1560,7 +1560,7 @@ index 3195133f9b..8fa8bd9ce0 100644
        },
        {
          id: "desktop-browsers",
-@@ -1892,7 +1787,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1955,7 +1850,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginAiServiceDeclaration",
            "PluginAiServiceStatus",
          ],
@@ -1569,7 +1569,7 @@ index 3195133f9b..8fa8bd9ce0 100644
          experimental: true,
        },
        {
-@@ -1963,15 +1858,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2026,15 +1921,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1585,16 +1585,15 @@ index 3195133f9b..8fa8bd9ce0 100644
            "Thread list",
          ],
        },
-@@ -1993,7 +1880,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
-           "Hosts that stack entries reveal one only after the entries above it are ready, holding the rest for at most 3 seconds behind a slow entry, which then appears in its place when it loads; a page waits for the lazy parts of the plugin that owns it. bb's own core contributions use the same helper.",
+@@ -2059,7 +1946,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+         firstParty: [
+           "Account Pooler [Experimental]",
+           "Automations",
+-          "bb connect",
+           "Git",
          ],
-         apiSymbols: ["experimental_lazy", "ExperimentalLazyComponent"],
--        firstParty: ["Account Pooler [Experimental]", "Automations", "bb connect", "Git"],
-+        firstParty: ["Account Pooler [Experimental]", "Automations", "Git"],
          experimental: true,
-       },
-       {
-@@ -2035,26 +1922,15 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2103,26 +1989,15 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1621,7 +1620,7 @@ index 3195133f9b..8fa8bd9ce0 100644
            "PDF preview",
            "Personal workspace",
            "Pi provider",
-@@ -2064,11 +1940,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2132,11 +2007,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Push notifications",
            "Secrets",
            "Send later",
@@ -1680,10 +1679,10 @@ index c3d5714694..a7db19b973 100644
      expect(navigate).not.toHaveBeenCalled();
      act(() => {
 diff --git a/scripts/check-plugin-forks.mjs b/scripts/check-plugin-forks.mjs
-index be5bfd5d01..538601f93e 100644
+index f0d9a0f4d4..7bf51f7138 100644
 --- a/scripts/check-plugin-forks.mjs
 +++ b/scripts/check-plugin-forks.mjs
-@@ -361,7 +361,6 @@ try {
+@@ -368,7 +368,6 @@ try {
    }
    const longRunningPlugins = new Set([
      "plugins/provider-pi",
