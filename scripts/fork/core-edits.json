@@ -97,9 +97,9 @@
       "budget": 9
     },
     "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx": {
-      "seam": "quiet-turns, message-menu, sign-in-errors, unread-divider",
-      "intent": "A finished assistant message that a plugin's reply classifier calls quiet (useQuietReply, lib/fork-reply-classifiers.ts, which redraws the row when a classifier registers after it was drawn) draws as QuietTurnMarker instead of a message. Core has no rule of its own. ConversationRowContent reads the plugins' slots.experimental_messageAction items (useForkMessageActions) and wraps the row's plugin actions in withForkMessageMenu (forkMessageActions.ts), which adds the items that are available for that message, keyed as menu items. A system row that is a sign-in error draws forkSignInErrorBody (SignInErrorActions.fork.tsx, imported at the top of the file: Sign in runs the provider's login command in a terminal, Pick another model opens the picker) instead of the detail code box. findUnreadDividerIndex moves the divider back to the first unread row of the reply's turn with unreadDividerTurnStart (unreadDividerTurnStart.fork.ts, imported at the top of the file), so NEW never sits between a Thought or tool row and its reply. buildTimelineRowsListItems skips a settled Thought row with no text (isEmptyThought, emptyThought.fork.ts, imported at the top of the file); a thought with text, deferred text or still running is always drawn. TimelineRowsList builds its items from useRelayedFold's rows and provides its folded ids (relayedFold.fork.tsx, imported at the top of the file): a message that came into the thread whose turn ends in a quiet reply folds with that reply into its own row; ConversationRow wraps its content in RelayedRowFolded so that row draws a check, and a compaction bb ran on its own (a system row with a compaction subject) draws as a labelled QuietTurnMarker in its place.",
-      "budget": 35
+      "seam": "quiet-turns, sign-in-errors, unread-divider",
+      "intent": "A finished assistant message that a plugin's reply classifier calls quiet (useQuietReply, lib/fork-reply-classifiers.ts, which redraws the row when a classifier registers after it was drawn) draws as QuietTurnMarker instead of a message. Core has no rule of its own. A system row that is a sign-in error draws forkSignInErrorBody (SignInErrorActions.fork.tsx, imported at the top of the file: Sign in runs the provider's login command in a terminal, Pick another model opens the picker) instead of the detail code box. findUnreadDividerIndex moves the divider back to the first unread row of the reply's turn with unreadDividerTurnStart (unreadDividerTurnStart.fork.ts, imported at the top of the file), so NEW never sits between a Thought or tool row and its reply. buildTimelineRowsListItems skips a settled Thought row with no text (isEmptyThought, emptyThought.fork.ts, imported at the top of the file); a thought with text, deferred text or still running is always drawn. TimelineRowsList builds its items from useRelayedFold's rows and provides its folded ids (relayedFold.fork.tsx, imported at the top of the file): a message that came into the thread whose turn ends in a quiet reply folds with that reply into its own row; ConversationRow wraps its content in RelayedRowFolded so that row draws a check, and a compaction bb ran on its own (a system row with a compaction subject) draws as a labelled QuietTurnMarker in its place.",
+      "budget": 30
     },
     "apps/app/src/components/ui/tab-pill.tsx": {
       "seam": "workbench",
@@ -196,7 +196,7 @@
       "intent": "Calls forkBeforeDatabase right after refuseInterruptedServerImport and before initDb. It runs the first-run import (services/fork-import/first-run.ts) when the data dir has no database yet, and tells the fork module which data dir is active. A fork import at the top and one line after createCliCommandService: migrateLegacyStudioBbLink (cli-command.fork.ts) gives an old Studio `bb` link (before bbs) a `bbs` and `bb-studio` beside it, removes the old link only when another `bb` is on PATH, and logs what it did.",
       "budget": 4
     },
-    "apps/server/test/services/plugins/plugin-authoring-docs.test.ts": {
+    "plugins/bb-guide/plugin-authoring-docs.test.ts": {
       "seam": "sdk-tables",
       "intent": "receivedFields reads only the object parts of a callback's first parameter, skipping primitives and arrays, so a fork callback that takes a JsonValue (experimental_tab's experimental_instanceIcon(params)) is not checked for String and Array prototype members. One line.",
       "budget": 2
@@ -401,11 +401,6 @@
       "intent": "SidebarTopReserveRow asks useForkSidebarHeader (ForkSidebarHeader.tsx) for its header slot: while the thread list set experimental_hideSidebarHeader the slot is dropped, the back and forward buttons are not drawn, and in the browser rail layout (no window chrome) the row returns null.",
       "budget": 8
     },
-    "apps/app/src/components/thread/timeline/MessageActionBar.tsx": {
-      "seam": "message-menu",
-      "intent": "Plugin actions keyed as fork menu items (forkMessageActions.ts) are left out of the inline candidates (forkInlineMessageActions) and added to the ··· menu after Add to chat and before Fork (forkMenuMessageActions). bb's own Fork item is left out when forkKeepsThreadFork(pluginActions) is false: a plugin item on that message declared experimental_replaces: \"thread.fork\".",
-      "budget": 6
-    },
     "apps/app/src/components/secondary-panel/sidebarSplitLayout.ts": {
       "seam": "workbench-panes",
       "intent": "MAX_PANES is WORKBENCH_MAX_PANES (2) from workbenchSplitLimits.fork.ts, imported at the top of the file in place of the shared cap, so moveSidebarTab and the stored-state schema allow two panes while the main view stays at one.",
@@ -550,21 +545,6 @@
       "seam": "picker-browse",
       "intent": "One call of useSignedInProviderDefault (hooks/useSignedInProviderDefault.fork.ts, imported at the top of the file) after pickerLocksRef: when the composer opens with a remembered provider that is signed out or not installed and another provider is ready, it switches to the ready one once; a provider a plugin locked is left alone. handleProviderModelPick = useProviderModelPick(setProviderModelReasoning, snapshotDraftBeforeOptionChange) (same file) is the provider config's onProviderModelChange (undefined while the provider is locked) and is in renderPromptBox's dependencies.",
       "budget": 5
-    },
-    "apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx": {
-      "seam": "host-copy",
-      "intent": "The parent section's relationship is ParentRelationship (parentRelationship.fork.ts, imported at the top of the file), which adds \"reply\": a fork a plugin made reads \"Reply to <title>\" with its own icon; copy and icon come from REPLY_SECTION_COPY and REPLY_SECTION_ICON.",
-      "budget": 5
-    },
-    "apps/app/src/views/thread-detail/useParentThreadSection.ts": {
-      "seam": "host-copy",
-      "intent": "The returned relationship is parentRelationship(thread.originKind, thread.originPluginId) (components/promptbox/banner/parentRelationship.fork.ts, imported at the top of the file): parent, fork, or reply for a plugin-made fork. Upstream's own relationship still picks the related thread.",
-      "budget": 4
-    },
-    "apps/app/src/views/thread-detail/ThreadContextCardCore.tsx": {
-      "seam": "host-copy, no-child-threads-card",
-      "intent": "The Info card's parent row takes its icon and label from parentRowIcon and parentRowLabel (parentRelationship.fork.ts, imported at the top of the file), so a reply reads \"Reply to: <title>\". Both exported lists go through studioCoreCardEntries (threadContextCardCore.fork.ts, imported at the top of the file), which drops the \"childThreads\" section: the card shows no Child threads list; plugin rows and sections are untouched.",
-      "budget": 14
     },
     "apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx": {
       "seam": "host-copy, quiet-turns",
@@ -870,6 +850,21 @@
       "seam": "export-snapshot",
       "intent": "One fork import (snapshotServerFile, server-move/snapshot-file.fork.ts). Every plain server-owned file is copied once into the export's private snapshot folder before writeServerArchive runs, and the archive is written from those copies, so a plugin that rewrites a file mid-export (account-pool's hub-token-*.json) cannot fail the archive with digest_mismatch. A file that disappeared since the inventory is left out and logged by name (args.logger).",
       "budget": 12
+    },
+    "apps/app/src/lib/message-action-surface.tsx": {
+      "seam": "message-menu",
+      "intent": "useSurfaceMessageActionSlots builds its list with useForkMessageActionSlots(CORE_MESSAGE_ACTION_SLOTS, pluginSlots) (components/thread/timeline/forkMessageActions.ts, imported at the top of the file) and filters that list by surface. The fork hook appends each slots.experimental_messageAction item as a menu-placed message action in bb's branch group before Fork, and wraps bb's own Fork registration so it returns no item on a message where an experimental_replaces: \"thread.fork\" item is available.",
+      "budget": 6
+    },
+    "apps/app/src/core-contributions/parent-thread.tsx": {
+      "seam": "host-copy",
+      "intent": "Relationship is ParentRelationship and COPY has a reply entry (REPLY_COPY), both from components/promptbox/banner/parentRelationship.fork.ts, imported at the top of the file. useParentThread returns relationship parentRelationship(thread.originKind, thread.originPluginId), so a fork a plugin made reads \"Reply to <title>\" with its own icon in the banner and the card; upstream's own fork-or-parent rule still picks the related thread.",
+      "budget": 6
+    },
+    "apps/app/src/lib/core-thread-context.ts": {
+      "seam": "no-child-threads-card",
+      "intent": "CORE_THREAD_CONTEXT_ITEMS goes through studioCoreCardEntries (views/thread-detail/threadContextCardCore.fork.ts, imported at the top of the file), which drops core's \"childThreads\" item: the thread context card shows no Child threads list; the parent item and plugin items are untouched.",
+      "budget": 5
     }
   }
 }
