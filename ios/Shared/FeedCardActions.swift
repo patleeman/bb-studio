@@ -32,6 +32,11 @@ public struct FeedCardAction: Identifiable, Equatable, Sendable {
 
     /// Sent to the publisher (or its script), so it waits while another action is in flight.
     public var needsPublisher: Bool { kind == .agent || kind == .script }
+
+    /// Only acknowledges: a close action that closes the card read (an
+    /// information card's OK, a digest's OK). As the primary it shows alone,
+    /// the rest in ⋯ (isOkPrimary in plugins/packages/bb-studio/src/feed/actions.ts).
+    public var isOk: Bool { kind == .close && (outcome == "read" || outcome == "kept") }
 }
 
 extension Studio.FeedItem {
@@ -41,6 +46,10 @@ extension Studio.FeedItem {
         let all = actions.map { $0.compactMap(FeedCardAction.init) } ?? legacyActions
         return all.filter { !(kind == .digest && $0.id == "undo") }
     }
+
+    /// The actions shown as buttons beside ⋯: the primary and the second,
+    /// or the primary alone when it is OK (so OK and Done never sit side by side).
+    public var rowButtons: Int { cardActions.first?.isOk == true ? 1 : 2 }
 
     /// The action the phone's right swipe runs when there is one (Archive, Complete).
     public var finishAction: FeedCardAction? {

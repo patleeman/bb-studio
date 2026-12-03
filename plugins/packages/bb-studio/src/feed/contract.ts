@@ -190,13 +190,14 @@ export const feedPayloadSchemas = {
     /** The user may write their own answer (edits `{ choice: "other", note }`). */
     allowOther: z.boolean().optional(),
   }),
-  /** Plain Markdown, for anything that has a ready action but no richer shape. */
+  /** Plain Markdown: a note (OK closes it read) or anything with a ready action but no richer shape. */
   text: z.object({ markdown: text(20_000) }),
   /**
    * A news brief read in the feed: a headline, then sections of items, each
    * a title, an inline-Markdown summary, a source and links that open in the
-   * browser. Save as page is Studio's own: it writes the brief as a page
-   * (src/feed/brief.ts) and closes the item saved, with the page linked.
+   * browser. OK, its primary, closes it read. Save as page (in More) is
+   * Studio's own: it writes the brief as a page (src/feed/brief.ts) and
+   * closes the item saved, with the page linked.
    */
   brief: z.object({
     lead: oneLine(FEED_BRIEF_LIMITS.lead).optional(),

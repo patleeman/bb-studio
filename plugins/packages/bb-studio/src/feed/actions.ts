@@ -25,12 +25,25 @@ export const LEGACY_DONE_ID = "done";
 export const FEED_ACTIONS_MAX = 8;
 
 export const isStudioAction = (id: string) => id === SNOOZE_ID || id === WONT_DO_ID;
+/** An information card's primary (brief, text): it closes the card read. */
+export const OK_ID = "read";
+export const OK_LABEL = "OK";
+
+/**
+ * The primary only acknowledges: a close action that closes the card read
+ * (OK, or a digest's OK that keeps all). Then the bar shows it alone, with
+ * the rest in More, so OK and a second close button never sit side by side.
+ */
+export const isOkPrimary = (action: FeedItemAction | undefined) =>
+  !!action && action.type === "close" && (action.outcome === "read" || action.outcome === "kept");
 
 const SNOOZE: FeedItemAction = { id: SNOOZE_ID, label: "Snooze", type: "snooze", key: "s" };
 const wontDo = (label = "Won't do"): FeedItemAction => ({ id: WONT_DO_ID, label, type: "close", outcome: "wont_do", key: "w", asks: "reason" });
 const agent = (id: string, label: string, extra: Partial<FeedItemAction> = {}): FeedItemAction => ({ id, label, type: "agent", ...extra });
 const close = (id: string, label: string, outcome: string): FeedItemAction => ({ id, label, type: "close", outcome });
 const link = (id: string, label: string, href: string, extra: Partial<FeedItemAction> = {}): FeedItemAction => ({ id, label, type: "link", href, ...extra });
+/** An information card's OK: it closes the card read. */
+const ok = (): FeedItemAction => close(OK_ID, OK_LABEL, "read");
 
 /** A kind's defaults for one payload: the actions a publisher may name, the default list, the finish and the right swipe. */
 interface KindDefaults { known: FeedItemAction[]; list: string[]; finish: string | null; swipe?: string[] }
@@ -70,7 +83,8 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
     case "waiting":
       return { known: [agent("nudge", "Send nudge", { outcome: "sent" }), wontDo()], list: [...(draftBody(payload) ? ["nudge"] : []), SNOOZE_ID, WONT_DO_ID], finish: null };
     case "digest":
-      return { known: [close("keep", "Keep all", "kept"), agent("undo", "Undo all"), wontDo()], list: ["keep", "undo"], finish: "keep" };
+      // OK keeps them all (it closes the digest, read); Undo all goes to More.
+      return { known: [close("keep", OK_LABEL, "kept"), agent("undo", "Undo all"), wontDo()], list: ["keep", "undo"], finish: "keep" };
     case "github_pr": {
       const url = httpsUrl(payload.url);
       const known = [agent("reply", "Reply", { outcome: "sent" }), agent("merge", "Merge", { outcome: "merged", confirm: "Merge this pull request?" }), ...(url ? [link("open", "Open", url, { key: "o" })] : []), wontDo()];
@@ -83,8 +97,11 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
     case "decision":
       return { known: [agent("answer", "Answer"), wontDo()], list: ["answer", SNOOZE_ID, WONT_DO_ID], finish: null };
     case "brief":
-      // Save as page is Studio's own (it writes the page; src/feed/service.ts saveBriefPage); Done closes it read.
-      return { known: [agent(BRIEF_SAVE_PAGE, "Save as page", { outcome: "saved", key: "p" }), close("read", "Done", "read"), wontDo()], list: [BRIEF_SAVE_PAGE, "read", SNOOZE_ID, WONT_DO_ID], finish: "read" };
+      // Information: OK closes it read. Save as page is Studio's own (it writes the page; src/feed/service.ts saveBriefPage), in More.
+      return { known: [ok(), agent(BRIEF_SAVE_PAGE, "Save as page", { outcome: "saved", key: "p" }), wontDo()], list: [OK_ID, BRIEF_SAVE_PAGE, SNOOZE_ID, WONT_DO_ID], finish: OK_ID };
+    case "text":
+      // Information unless the publisher lists its own actions: OK closes it read.
+      return { known: [ok(), wontDo()], list: [OK_ID, SNOOZE_ID, WONT_DO_ID], finish: OK_ID };
     default:
       return { known: [wontDo()], list: [SNOOZE_ID, WONT_DO_ID], finish: null };
   }

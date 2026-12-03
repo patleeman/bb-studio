@@ -312,7 +312,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
     /// A long brief reads in the feed: the lead as a headline, each section
     /// under its label, each item a card with its source and link buttons;
     /// it scrolls to its last item, its row says how much is in it, and its
-    /// actions are Save as page, then Done.
+    /// bar is one OK (no Done beside it) and ⋯, with Save as page in ⋯.
     func testBriefReadsAsSectionsOfCardsAndScrolls() throws {
         launch()
         waitForHome()
@@ -326,10 +326,22 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'AI LABS'")).firstMatch.exists, "the first section's label")
         XCTAssertTrue(app.staticTexts["Northwind releases an open 70B coding model"].exists, "an item's title")
         XCTAssertTrue(app.buttons["Weights"].exists, "an item's link button")
-        XCTAssertTrue(app.buttons["Save as page"].exists || any("feedPrimary").label.contains("Save as page"), "the card's primary")
+        let primary = any("feedPrimary")
+        XCTAssertTrue(primary.exists)
+        XCTAssertEqual(primary.label, "OK", "the card's primary is OK")
+        XCTAssertFalse(any("feedAction-save_page").exists, "Save as page isn't a button beside OK")
+        XCTAssertFalse(any("feedAction-read").exists, "no Done beside OK")
+        XCTAssertFalse(any("feedAction-snooze").exists, "Snooze is in ⋯")
         let marks = NSPredicate(format: "label CONTAINS '**' OR label CONTAINS '](' OR label CONTAINS '`'")
         XCTAssertEqual(app.staticTexts.matching(marks).count, 0, "no Markdown marks showing")
         shot("brief-top")
+        any("feedMore").tap()
+        XCTAssertTrue(menuItem("Save as page").waitForExistence(timeout: 5), "Save as page, in ⋯")
+        XCTAssertTrue(menuItem("Snooze").exists, "Snooze, in ⋯")
+        shot("brief-more")
+        // Closes the menu with a tap above it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
         app.swipeUp()
         shot("brief-middle")
         let last = app.staticTexts["A new e-ink tablet with a color screen"]

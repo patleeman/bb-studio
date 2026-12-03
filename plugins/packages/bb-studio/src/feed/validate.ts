@@ -3,7 +3,7 @@
 // perform. "Look at this" items (flag-only) are refused with a reason the
 // publisher can fix.
 import { z } from "zod";
-import { isStudioAction, LEGACY_DONE_ID, resolveActions, SAFE_HREF } from "./actions";
+import { isOkPrimary, isStudioAction, LEGACY_DONE_ID, resolveActions, SAFE_HREF } from "./actions";
 import { feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedItemAction, type FeedPublishSpec } from "./contract";
 
 export { SAFE_HREF } from "./actions";
@@ -80,7 +80,9 @@ export function validatePublish(input: unknown, now: number): CheckedPublish {
  * The first action is the card's primary: something the publisher does for
  * the user. Not Studio's Snooze or Won't do, not a plain link (an event's
  * https call link aside, or a link a working action follows), and not a
- * label that only flags the item.
+ * label that only flags the item. An information card's OK (a close action
+ * that closes it read: a brief's, a text's, a digest's) is the exception:
+ * it is how the user says they've read it.
  */
 function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
   const primary = actions[0];
@@ -93,7 +95,7 @@ function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
   if (primary.type === "link" && !callLink(kind, primary) && !works) {
     problems.push("The primary action must be something you do for the user, not a link (only an event's https call link may be, or a link followed by an action that does the work). Put links later in the list, or in link.");
   }
-  if (FLAG_ONLY.test(primary.label) || FLAG_ONLY.test(primary.id)) {
+  if (!isOkPrimary(primary) && (FLAG_ONLY.test(primary.label) || FLAG_ONLY.test(primary.id))) {
     problems.push(`A primary action like "${primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
   }
   return problems;
