@@ -189,6 +189,9 @@ public enum Studio {
     public static let feed_dismiss = "feed.dismiss"
     public static let feed_reopen = "feed.reopen"
     public static let feed_feedback = "feed.feedback"
+    public static let needsYou_count = "needsYou.count"
+    public static let needsYou_handled = "needsYou.handled"
+    public static let needsYou_snooze = "needsYou.snooze"
   }
 
   public enum Channel {
@@ -332,6 +335,12 @@ public enum Studio {
   public typealias FeedReopen = FeedReopenOutput
 
   public typealias FeedFeedback = FeedFeedbackOutput
+
+  public typealias NeedsYouCount = NeedsYouCountOutput
+
+  public typealias NeedsYouHandled = NeedsYouHandledOutput
+
+  public typealias NeedsYouSnooze = NeedsYouSnoozeOutput
 
   public enum FeedPublisherType: Sendable, Hashable, Codable {
     case thread
@@ -6113,6 +6122,30 @@ public enum Studio {
     public init(item: FeedItem? = nil, probation: Bool? = nil) {
       self.item = item
       self.probation = probation
+    }
+  }
+
+  public struct NeedsYouCountOutput: Sendable, Hashable, Codable {
+    public var count: Int?
+
+    public init(count: Int? = nil) {
+      self.count = count
+    }
+  }
+
+  public struct NeedsYouHandledOutput: Sendable, Hashable, Codable {
+    public var ok: Bool?
+
+    public init(ok: Bool? = nil) {
+      self.ok = ok
+    }
+  }
+
+  public struct NeedsYouSnoozeOutput: Sendable, Hashable, Codable {
+    public var ok: Bool?
+
+    public init(ok: Bool? = nil) {
+      self.ok = ok
     }
   }
 

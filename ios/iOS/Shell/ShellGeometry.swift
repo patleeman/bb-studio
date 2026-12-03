@@ -42,8 +42,12 @@ extension EnvironmentValues {
     @Entry var shellSplit = ShellSplit()
     /// The window is on the Duo's inner screen (see `ShellGeometry.innerScreen`).
     @Entry var shellInnerScreen = false
-    /// Home is over this screen (`ShellPages`): VoiceOver leaves it, its UIKit views too.
+    /// The Conversations list is over this screen (`ShellPages`): VoiceOver leaves it, its UIKit views too.
     @Entry var shellCovered = false
+    /// A tab's list shown as the open Duo's left column, beside its detail
+    /// (`ShellListDetail`): no bar of its own, so its search field and
+    /// actions sit in the list, and a row it opens shows selected.
+    @Entry var shellColumn = false
 }
 
 /// A screen's page and its Workbench's widths on the open Duo's stack; no Workbench: 0.

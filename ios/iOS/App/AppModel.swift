@@ -128,7 +128,7 @@ final class AppModel: ObservableObject {
         // relay, a Live Activity token) doesn't open a socket.
         realtime.subscribeThreadList()
         flushOutboxOnConnect()
-        countBadgeOnFeedChange()
+        countBadgeOnConversationsChange()
         BotSpacesStore.shared.attach(client: client, realtime: realtime)
         BotLiveActivities.shared.attach(store: BotSpacesStore.shared, client: client)
         idleWatch = EnergyGate.shared.$idle.removeDuplicates().dropFirst().sink { [weak self] idle in
@@ -163,7 +163,7 @@ final class AppModel: ObservableObject {
         realtime.start()
         realtime.subscribeThreadList()
         flushOutboxOnConnect()
-        countBadgeOnFeedChange()
+        countBadgeOnConversationsChange()
         BotSpacesStore.shared.attach(client: client, realtime: realtime)
         BotLiveActivities.shared.attach(store: BotSpacesStore.shared, client: client)
         BotSpacesStore.shared.askIfUnknown()
@@ -207,12 +207,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The badge counts every Bot's Needs you, so it follows the Feed whether or not Home is loaded.
-    private func countBadgeOnFeedChange() {
+    /// The badge counts every Bot's conversations that need the user, so it
+    /// follows them whether or not Conversations is loaded.
+    private func countBadgeOnConversationsChange() {
         let client = client
         _ = realtime.listen { event in
             switch event {
-            case .connected, .pluginSignal("studio", Studio.Channel.feed_changed, _): AppBadge.refresh(client)
+            case .connected, .pluginSignal("studio", Studio.Channel.bot_threads_changed, _): AppBadge.refresh(client)
             default: break
             }
         }
@@ -223,7 +224,7 @@ final class AppModel: ObservableObject {
     /// `dictate`, `record`, `write`, `handsfree`, `new`, `studio` (or `talk`),
     /// `usage`, `archived`, `drawing[s][/<id>]`, `pages`, `recordings`,
     /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `loops`,
-    /// `settings` and `feed[/<item id>]` (Home, or the item opened). Anything else opens the conversation list.
+    /// `settings` and `feed[/<item id>]` (Home, or the item opened). Anything else opens the Conversations list.
     func handle(_ url: URL) {
         guard AppLink.handles(url), AppLink.acceptsOrigin(url, serverURL: serverURL) else { return }
         let id = url.pathComponents.dropFirst().first
@@ -255,7 +256,7 @@ final class AppModel: ObservableObject {
         case "artifact", "artifacts": .studio(kind: "artifact", id.map { .artifact(id: $0) })
         case "design", "designs": .studio(kind: "design", id.map { .design(id: $0) })
         case "bot": .bot(id)
-        case "feed": id.map { .route(.feedItem(id: $0)) } ?? .bot(nil)
+        case "feed": .feed(id)
         case "mini", "minis": .studio(kind: "mini", id.map { .mini(id: $0) })
         case "dictate": .sheet(.dictation(threadId: id, autoStart: true))
         case "record": .sheet(.recording)

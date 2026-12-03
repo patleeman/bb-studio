@@ -109,7 +109,7 @@ final class ErrorStatesCaptureUITests: ServerIsolatedUITestCase {
         launch(["-qaBotDemo", "duo", "-qaDuoPhone", "-qaDuoColdWide", "-qaDuoLong", "-openURL", "bbstudio://bot"])
         XCTAssertTrue(app.otherElements["threadComposer"].firstMatch.waitForExistence(timeout: 30))
         // Main, as any conversation opens: from Home.
-        app.goHome()
+        app.goToConversations()
         let thread = app.buttons["homeConversation-thr_botdemo01"]
         XCTAssertTrue(thread.waitForExistence(timeout: 20))
         app.press(thread, id: "homeConversation-thr_botdemo01")

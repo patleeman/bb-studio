@@ -16,7 +16,7 @@ final class ShellPanesTests: XCTestCase {
     func testTheMinimumsScaleWithTheText() {
         XCTAssertEqual(ShellPanes.conversationMinimum(body: large), 481, "about 60 characters at 17 pt")
         XCTAssertGreaterThan(ShellPanes.conversationMinimum(body: xxxLarge), ShellPanes.conversationMinimum(body: large))
-        XCTAssertGreaterThan(ShellPanes.homeMinimum(body: xxxLarge), ShellPanes.homeMinimum(body: large))
+        XCTAssertGreaterThan(ShellPanes.listMinimum(body: xxxLarge), ShellPanes.listMinimum(body: large))
         XCTAssertGreaterThan(ShellPanes.sideMinimum(body: xxxLarge), ShellPanes.sideMinimum(body: large))
         XCTAssertEqual(ShellPanes.body(.large), 17)
         XCTAssertEqual(ShellPanes.body(.xxxLarge), 23)
@@ -37,9 +37,9 @@ final class ShellPanesTests: XCTestCase {
     }
 
     func testAWorkbenchTabGivesTheConversationTheLargerShare() {
-        let panes = ShellPanes.make(width: duo, body: large, side: true, home: true)
-        XCTAssertEqual(panes.home, 0, "Home doesn't fit beside both: its button brings it")
-        XCTAssertFalse(panes.homeFits)
+        let panes = ShellPanes.make(width: duo, body: large, side: true, list: true)
+        XCTAssertEqual(panes.list, 0, "Home doesn't fit beside both: its button brings it")
+        XCTAssertFalse(panes.listFits)
         XCTAssertEqual(panes.conversation + panes.side, duo)
         XCTAssertEqual(panes.conversation / duo, 0.58, accuracy: 0.01)
         XCTAssertGreaterThanOrEqual(panes.conversation, ShellPanes.conversationMinimum(body: large))
@@ -47,27 +47,27 @@ final class ShellPanesTests: XCTestCase {
     }
 
     func testNoTabThePhoneCanShowClaimsNoPane() {
-        let panes = ShellPanes.make(width: duo, body: large, side: false, home: true)
+        let panes = ShellPanes.make(width: duo, body: large, side: false, list: true)
         XCTAssertEqual(panes.side, 0)
-        XCTAssertTrue(panes.homeFits)
-        XCTAssertGreaterThanOrEqual(panes.home, ShellPanes.homeMinimum(body: large))
+        XCTAssertTrue(panes.listFits)
+        XCTAssertGreaterThanOrEqual(panes.list, ShellPanes.listMinimum(body: large))
         XCTAssertGreaterThanOrEqual(panes.conversation, ShellPanes.conversationMinimum(body: large))
-        XCTAssertEqual(panes.home + panes.conversation, duo)
-        let hidden = ShellPanes.make(width: duo, body: large, side: false, home: false)
+        XCTAssertEqual(panes.list + panes.conversation, duo)
+        let hidden = ShellPanes.make(width: duo, body: large, side: false, list: false)
         XCTAssertEqual(hidden.conversation, duo, "Home hidden by hand: the conversation takes it all")
-        XCTAssertTrue(hidden.homeFits)
+        XCTAssertTrue(hidden.listFits)
     }
 
     func testThreePanesOnlyWhenAllMeetTheirMinimums() {
         let iPad: CGFloat = 1366
-        let panes = ShellPanes.make(width: iPad, body: large, side: true, home: true)
-        XCTAssertGreaterThan(panes.home, 0)
+        let panes = ShellPanes.make(width: iPad, body: large, side: true, list: true)
+        XCTAssertGreaterThan(panes.list, 0)
         XCTAssertGreaterThan(panes.side, 0)
-        XCTAssertEqual(panes.home + panes.conversation + panes.side, iPad)
+        XCTAssertEqual(panes.list + panes.conversation + panes.side, iPad)
         XCTAssertGreaterThanOrEqual(panes.conversation, ShellPanes.conversationMinimum(body: large))
         XCTAssertGreaterThan(panes.conversation, panes.side)
-        let crowded = ShellPanes.make(width: iPad, body: accessibility, side: true, home: true)
-        XCTAssertEqual(crowded.home, 0, "large text: Home gives way first")
+        let crowded = ShellPanes.make(width: iPad, body: accessibility, side: true, list: true)
+        XCTAssertEqual(crowded.list, 0, "large text: Home gives way first")
     }
 
     func testEveryWidthAndSizeKeepsTheMinimumsOrDropsAPane() {
@@ -75,10 +75,10 @@ final class ShellPanesTests: XCTestCase {
             let body = ShellPanes.body(size)
             for width in stride(from: CGFloat(700), through: 1400, by: 50) where ShellPanes.splits(width: width, body: body) {
                 for side in [false, true] {
-                    let panes = ShellPanes.make(width: width, body: body, side: side, home: true)
-                    XCTAssertEqual(panes.home + panes.conversation + panes.side, width, accuracy: 0.5)
+                    let panes = ShellPanes.make(width: width, body: body, side: side, list: true)
+                    XCTAssertEqual(panes.list + panes.conversation + panes.side, width, accuracy: 0.5)
                     XCTAssertGreaterThanOrEqual(panes.conversation, ShellPanes.conversationMinimum(body: body))
-                    if panes.home > 0 { XCTAssertGreaterThanOrEqual(panes.home, ShellPanes.homeMinimum(body: body)) }
+                    if panes.list > 0 { XCTAssertGreaterThanOrEqual(panes.list, ShellPanes.listMinimum(body: body)) }
                     if side { XCTAssertGreaterThanOrEqual(panes.side, ShellPanes.sideMinimum(body: body), "\(size) at \(width)") }
                 }
             }
@@ -87,7 +87,7 @@ final class ShellPanesTests: XCTestCase {
 
     func testHomeOverTheConversationIsNeverTheWholeWidth() {
         XCTAssertEqual(ShellPanes.overlayWidth(width: duo, body: large), (duo * 0.4).rounded())
-        XCTAssertGreaterThanOrEqual(ShellPanes.overlayWidth(width: duo, body: large), ShellPanes.homeMinimum(body: large))
+        XCTAssertGreaterThanOrEqual(ShellPanes.overlayWidth(width: duo, body: large), ShellPanes.listMinimum(body: large))
     }
 
     /// Review nit 5: on the Duo, xxLarge text (21 pt) misses two readable
@@ -113,7 +113,7 @@ final class ShellPanesTests: XCTestCase {
 
     /// Review SF4: Home over the conversation, closed by a new layout, stays closed.
     func testANewLayoutClosesHomeOverTheConversation() {
-        var pane = ShellHomePane()
+        var pane = ShellListPane()
         pane.toggle(fits: false)
         XCTAssertTrue(pane.shown(fits: false))
         pane.layoutChanged()
@@ -133,10 +133,10 @@ final class ShellPanesTests: XCTestCase {
         for width in [duo, 1366] {
             for body in [large, 19] {
                 for side in [true, false] {
-                    for home in [true, false] {
-                        let panes = ShellPanes.make(width: width, body: body, side: side, home: home)
-                        let state = "\(width) at \(body) pt, side \(side), home \(home)"
-                        XCTAssertEqual(panes.home + panes.stack, width, state)
+                    for list in [true, false] {
+                        let panes = ShellPanes.make(width: width, body: body, side: side, list: list)
+                        let state = "\(width) at \(body) pt, side \(side), list \(list)"
+                        XCTAssertEqual(panes.list + panes.stack, width, state)
                         XCTAssertEqual(panes.stack, panes.conversation + panes.side, state)
                         // Every screen on the stack splits it alike for the same thread.
                         let split = ShellPanes.split(stack: panes.stack, body: body, side: side)
@@ -151,20 +151,20 @@ final class ShellPanesTests: XCTestCase {
     /// The Workbench hidden by hand lays out as no tab: the conversation takes
     /// its room, and Home fits beside it again.
     func testAHiddenWorkbenchGivesTheConversationTheRoom() {
-        let shown = ShellPanes.make(width: duo, body: large, side: true, home: true)
-        let hidden = ShellPanes.make(width: duo, body: large, side: false, home: true)
+        let shown = ShellPanes.make(width: duo, body: large, side: true, list: true)
+        let hidden = ShellPanes.make(width: duo, body: large, side: false, list: true)
         XCTAssertGreaterThan(shown.side, 0)
         XCTAssertEqual(hidden.side, 0)
         XCTAssertGreaterThan(hidden.conversation, shown.conversation)
-        XCTAssertTrue(hidden.homeFits, "Home beside the conversation again")
-        XCTAssertEqual(ShellPanes.make(width: duo, body: large, side: false, home: false).conversation, duo,
+        XCTAssertTrue(hidden.listFits, "Home beside the conversation again")
+        XCTAssertEqual(ShellPanes.make(width: duo, body: large, side: false, list: false).conversation, duo,
                        "and with Home hidden too, all of it")
     }
 
     /// A screen pushed over the conversation splits the stack for its own
     /// thread: none where both can't be readable in the room it has.
     func testAPushedScreenSplitsTheStackItself() {
-        let stack = duo - ShellPanes.homeMinimum(body: large)
+        let stack = duo - ShellPanes.listMinimum(body: large)
         let alone = ShellPanes.split(stack: stack, body: large, side: false)
         XCTAssertEqual(alone.conversation, stack)
         XCTAssertEqual(alone.side, 0)

@@ -33,51 +33,79 @@ final class ShellPostureTests: XCTestCase {
         XCTAssertEqual(ShellPosture.allCases.filter(\.largeType), [.vertical])
     }
 
-    /// Review B1: anything pushed (not only a conversation) closes Home over
-    /// the conversation, through `Router.path`.
-    @MainActor func testEveryPushClosesHomeOverTheConversation() {
+    /// Review B1: anything pushed (not only a conversation) closes the
+    /// Conversations list over the conversation, through `Router.path`.
+    @MainActor func testEveryPushClosesTheListOverTheConversation() {
         for route: Route in [.place(.memory), .thread(id: "thr_w"), .settings, .studio, .conversation(id: "thr_c")] {
             let router = Router()
-            router.homePane.toggle(fits: false)
-            XCTAssertTrue(router.homePane.shown(fits: false))
+            router.listPane.toggle(fits: false)
+            XCTAssertTrue(router.listPane.shown(fits: false))
             router.path = [route]
-            XCTAssertFalse(router.homePane.shown(fits: false), "\(route) closes Home over the conversation")
+            XCTAssertFalse(router.listPane.shown(fits: false), "\(route) closes the list over the conversation")
         }
         let router = Router()
         router.path = [.conversation(id: "thr_c")]
-        router.homePane.toggle(fits: false)
+        router.listPane.toggle(fits: false)
         router.openConversation("thr_c")
-        XCTAssertFalse(router.homePane.shown(fits: false), "the same conversation picked again")
-        router.homePane.toggle(fits: false)
+        XCTAssertFalse(router.listPane.shown(fits: false), "the same conversation picked again")
+        router.listPane.toggle(fits: false)
         router.path = []
-        XCTAssertTrue(router.homePane.shown(fits: false), "back to Home keeps Home")
+        XCTAssertTrue(router.listPane.shown(fits: false), "back to the list keeps the list")
     }
 
-    /// Library is a tab; Memory is a place inside Home, as on the desktop: it
-    /// pushes on Home's stack, and what it opens pushes over it, never twice in a row.
-    @MainActor func testMemoryPushesOnHomeAndLibraryIsATab() {
-        XCTAssertEqual(ShellTab.allCases, [.home, .library, .search], "no Memory tab")
+    /// Library is a tab; Memory is a place inside Conversations, as on the
+    /// desktop: it pushes on Conversations' stack, and what it opens pushes
+    /// over it, never twice in a row.
+    @MainActor func testMemoryPushesOnConversationsAndLibraryIsATab() {
+        XCTAssertEqual(ShellTab.allCases, [.home, .conversations, .library, .search], "no Memory tab")
         let router = Router()
         router.tab = .search
         router.open(item: .page(.memory))
-        XCTAssertEqual(router.tab, .home)
-        XCTAssertEqual(router.path, [.place(.memory)], "pushed over Home")
+        XCTAssertEqual(router.tab, .conversations)
+        XCTAssertEqual(router.path, [.place(.memory)], "pushed over Conversations")
         router.push(.memorySkill(botId: "b", name: "s"))
         XCTAssertEqual(router.path, [.place(.memory), .memorySkill(botId: "b", name: "s")])
         router.push(.memorySkill(botId: "b", name: "s"))
         XCTAssertEqual(router.path.count, 2, "a double tap pushes once")
         router.path.removeLast(2)
-        XCTAssertEqual(router.path, [], "Back twice returns to Home")
+        XCTAssertEqual(router.path, [], "Back twice returns to the list")
         router.open(item: .page(.library))
         XCTAssertEqual(router.tab, .library)
-        XCTAssertEqual(router.path, [], "not pushed over Home")
+        XCTAssertEqual(router.path, [], "not pushed over Conversations")
         router.open(item: .page(.archive))
-        XCTAssertEqual(router.tab, .home)
-        XCTAssertEqual(router.path, [.place(.archive)], "Archive opens on Home")
+        XCTAssertEqual(router.tab, .conversations)
+        XCTAssertEqual(router.path, [.place(.archive)], "Archive opens over Conversations")
         router.tab = .library
         router.openConversation("thr_c")
-        XCTAssertEqual(router.tab, .home, "a conversation opens on Home's tab")
+        XCTAssertEqual(router.tab, .conversations, "a conversation opens in Conversations, a push's too")
         XCTAssertEqual(router.path, [.conversation(id: "thr_c")])
+    }
+
+    /// Home is the feed alone: an item opens over it (one replaces another),
+    /// and `bbstudio://feed` opens Home, with the item when it names one.
+    @MainActor func testFeedItemsOpenOnHome() {
+        let router = Router()
+        router.tab = .conversations
+        router.follow(.route(.feedItem(id: "fd_1")), store: BotSpacesStore(serverURL: URL(string: "http://feed-home.test")!))
+        XCTAssertEqual(router.tab, .home)
+        XCTAssertEqual(router.feedPath, [.feedItem(id: "fd_1")])
+        XCTAssertEqual(router.path, [], "Conversations' stack untouched")
+        router.feed("fd_2")
+        XCTAssertEqual(router.feedPath, [.feedItem(id: "fd_2")], "one item replaces another")
+        router.feed(nil)
+        XCTAssertEqual(router.feedPath, [], "just the feed")
+        XCTAssertEqual(AppModel.destination(URL(string: "bbstudio://feed/fd_3")!, id: "fd_3"), .feed("fd_3"))
+        XCTAssertEqual(AppModel.destination(URL(string: "bbstudio://feed")!, id: nil), .feed(nil))
+    }
+
+    /// A list's row on the shown tab sets the screen over the list, replacing the one before.
+    @MainActor func testARowReplacesTheScreenOverItsList() {
+        let router = Router()
+        router.tab = .library
+        router.select(.page(id: "p1"))
+        router.select(.page(id: "p2"))
+        XCTAssertEqual(router.libraryPath, [.page(id: "p2")])
+        XCTAssertEqual(router.selected, .page(id: "p2"))
     }
 
     /// The Bot menu's Memory item: Core's budget and the skills Memory has, quietly.
@@ -110,7 +138,7 @@ final class ShellPostureTests: XCTestCase {
     }
 
     func testHomeBesideOrOverTheConversation() {
-        var pane = ShellHomePane()
+        var pane = ShellListPane()
         XCTAssertTrue(pane.shown(fits: true), "Home shows where it fits")
         XCTAssertFalse(pane.shown(fits: false), "and waits for its button where it doesn't")
         pane.toggle(fits: false)

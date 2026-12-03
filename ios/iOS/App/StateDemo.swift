@@ -88,7 +88,7 @@ struct StateDemoSheets: ViewModifier {
 ///   asked you a question, two threads wait on you and one failed, and six run.
 /// - `widgets-bot`: the Bot small, medium and large: a long reply, its chat and the threads it's on.
 /// - `widgets-work`: BB work medium and large.
-/// - `widgets-nownext`: Now & next small, medium, large and Lock Screen (unlocked and locked): an overdue item, a meeting in 12 minutes, one that needs you.
+/// - `widgets-nownext`: Now & next small, medium, large and Lock Screen (unlocked and locked): an overdue item, a meeting in 12 minutes, and what follows.
 /// - `widgets-live`: the Bot Live Activity: lock screen, compact and expanded island (design 10e).
 /// On an iPad, every variant shows all three widgets extra large.
 /// `-qaWidgetState empty` draws them with nothing to show; `placeholder`, as

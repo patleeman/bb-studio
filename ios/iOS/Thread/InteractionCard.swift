@@ -26,6 +26,9 @@ struct InteractionCard: View {
             case "user_question": questions
             case "plugin" where interaction.pluginQuestions != nil:
                 if let title = interaction.payload.title { Text(title).font(.subheadline.weight(.semibold)) }
+                if let detail = interaction.approvalDetail {
+                    MarkdownText(detail).font(.footnote).accessibilityIdentifier("approvalAskDetail")
+                }
                 questions
                 Button("Skip", role: .cancel) { decline() }.font(.footnote)
             case "plugin" where interaction.designQuestions != nil:
@@ -59,6 +62,7 @@ struct InteractionCard: View {
     private var header: String {
         if interaction.secretRequest != nil { return "An agent needs credentials" }
         if interaction.designQuestions != nil { return "Before designing" }
+        if interaction.isApprovalAsk { return "Waiting for your answer" }
         return interaction.allQuestions != nil ? "BB has a question" : "Waiting for your approval"
     }
 

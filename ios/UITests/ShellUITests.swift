@@ -70,10 +70,10 @@ final class ShellUITests: ServerIsolatedUITestCase {
         launch(["-qaConversation", "thr_botdemo01", "-qaDemoLatency", "300", "-qaDemoColdCache"])
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 30), "the conversation")
         for _ in 0..<3 {
-            app.goHome()
+            app.goToConversations()
             XCTAssertTrue(app.waitForRoom(timeout: 15), "Main again")
         }
-        app.goHome()
+        app.goToConversations()
         sleep(2)
         command("counts")
         let counts = (try? JSONDecoder().decode([String: Int].self, from: Data((app.windows.firstMatch.value as? String ?? "").utf8))) ?? [:]
@@ -84,7 +84,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testHomeGoesIdleAfterAConversation() {
         launch(["-qaConversation", "thr_botdemo01"])
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 30), "the conversation")
-        app.goHome()
+        app.goToConversations()
         sleep(8)
         command("animations")
         let running = (app.windows.firstMatch.value as? String ?? "").split(separator: "\n").map(String.init)
@@ -143,10 +143,10 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testHomeIsTheRootAndTheTabsHoldThePlaces() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch()
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
-        XCTAssertTrue(app.navigationBars["Home"].exists, "a native bar titled Home")
-        XCTAssertTrue(app.buttons["homeNew"].exists, "New in the bar")
-        for title in ["Home", "Library", "Search"] { XCTAssertTrue(app.tab(title).exists, "the \(title) tab") }
+        XCTAssertTrue(app.openConversations(timeout: 30), "the app opens on Home")
+        XCTAssertTrue(app.navigationBars["Conversations"].exists, "a native bar titled Home")
+        XCTAssertTrue(app.buttons["conversationsNew"].exists, "New in the bar")
+        for title in ["Home", "Conversations", "Library", "Search"] { XCTAssertTrue(app.tab(title).exists, "the \(title) tab") }
         XCTAssertFalse(app.tab("Memory").exists, "Memory is in Home, not a tab")
         XCTAssertTrue(element("homeConversation-thr_botdemo01").exists, "the conversations")
         capture("iphone-home")
@@ -154,12 +154,12 @@ final class ShellUITests: ServerIsolatedUITestCase {
         app.tab("Library").tap()
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10), "Library is a tab")
         capture("iphone-library")
-        app.tab("Home").tap()
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 10), "and back to Home")
+        app.tab("Conversations").tap()
+        XCTAssertTrue(app.openConversations(timeout: 10), "and back to Home")
 
         element("homeConversation-thr_botdemo01").tap()
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "the system's Back returns to Home")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "the system's Back returns to Home")
     }
 
     /// Memory is in the Bot's menus, not a row on Home: the name's menu and
@@ -168,7 +168,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testTheBotMenusOpenMemory() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch()
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
+        XCTAssertTrue(app.openConversations(timeout: 30), "the app opens on Home")
         XCTAssertFalse(app.descendants(matching: .any)["homeMemory"].exists, "no Memory row on Home")
         let usage = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "/ 2,000", "skill")
 
@@ -184,7 +184,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.backButton.exists, "with Back to Home")
         capture("iphone-memory")
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back returns to Home")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "Back returns to Home")
         XCTAssertFalse(element("memory-page").exists)
 
         app.buttons["botControls"].firstMatch.tap()
@@ -195,7 +195,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
         control.tap()
         XCTAssertTrue(element("memory-page").waitForExistence(timeout: 10), "the same page from ⋯")
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10))
     }
 
     /// A nearly full Core shows in the Bot menu itself: "Nearly full" before
@@ -203,7 +203,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testTheBotMenuWarnsWhenMemoryIsNearlyFull() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch(["-qaMemoryNearlyFull"])
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30), "the app opens on Home")
+        XCTAssertTrue(app.openConversations(timeout: 30), "the app opens on Home")
         app.openBotMenu()
         let item = app.botMenuItem("memory")
         XCTAssertTrue(item.waitForExistence(timeout: 5), "Memory in the Bot menu")
@@ -217,20 +217,20 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testAMemoryLinkLandsOnMemoryInsideHome() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch()
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.openConversations(timeout: 30))
         app.tab("Library").tap()
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10))
         XCUIDevice.shared.system.open(URL(string: "bbstudio://memory")!)
         XCTAssertTrue(element("memory-page").waitForExistence(timeout: 15), "Memory")
-        XCTAssertTrue(app.tab("Home").isSelected, "on Home's tab")
+        XCTAssertTrue(app.tab("Conversations").isSelected, "on Home's tab")
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "Back is Home")
     }
 
     func testSearchIsATab() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch()
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.openConversations(timeout: 30))
         app.tab("Search").tap()
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the native search field")
@@ -242,8 +242,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         row.tap()
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 15), "it opens")
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "on Home's tab: Back is Home")
-        XCTAssertTrue(app.tab("Home").isSelected, "Home's tab")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "on Home's tab: Back is Home")
+        XCTAssertTrue(app.tab("Conversations").isSelected, "Home's tab")
     }
 
     func testConversationHasNativeBarWithTheWorkbenchButton() throws {
@@ -337,7 +337,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10), "Library's tab")
         command("say?Arrived%20while%20away")
         sleep(2)
-        command("tab?home")
+        command("tab?conversations")
         let said = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Arrived while away")).firstMatch
         XCTAssertTrue(said.waitForExistence(timeout: 10), "the message, without a refresh")
         XCTAssertTrue(app.textViews["Message"].exists, "the same conversation")
@@ -354,9 +354,9 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(back.exists && workbench.exists && more.exists, "Back, Workbench and ⋯ in the native bar")
         XCTAssertEqual(workbench.label, "Workbench, 3 tabs")
         XCTAssertGreaterThan(workbench.frame.minX, 466 - 100, "the system puts them in the right column")
-        XCTAssertTrue(app.tab("Home").exists && app.tab("Library").exists, "the tab bar")
+        XCTAssertTrue(app.tab("Conversations").exists && app.tab("Library").exists, "the tab bar")
         XCTAssertFalse(app.tab("Memory").exists, "Memory is in Home, not a tab")
-        XCTAssertGreaterThan(app.tab("Home").frame.minX, 466 - 100, "in the right column too")
+        XCTAssertGreaterThan(app.tab("Conversations").frame.minX, 466 - 100, "in the right column too")
         capture("duo-folded-chat")
 
         workbench.tap()
@@ -370,8 +370,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         app.buttons["Lisbon budget"].tap()
 
         back.tap()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
-        XCTAssertTrue(app.navigationBars["Home"].exists, "Home's large title")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "Back is Home")
+        XCTAssertTrue(app.navigationBars["Conversations"].exists, "Home's large title")
         capture("duo-folded-home")
         app.openBotMenu()
         XCTAssertTrue(app.botMenuItem("memory").waitForExistence(timeout: 5), "Memory in the Bot menu")
@@ -381,7 +381,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.segmentedControls["memoryLayer"].buttons["Core"].exists, "one page: all three layers")
         capture("duo-folded-memory")
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "Back is Home")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "Back is Home")
         app.tab("Library").tap()
         XCTAssertTrue(element("library-page").waitForExistence(timeout: 10), "Library's tab")
         capture("duo-folded-library")
@@ -395,13 +395,13 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testPushedScreensUseTheNativeBar() throws {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
         launch(["-qaPageDemo", "-qaDesignDemo"])
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.openConversations(timeout: 30))
         for (link, name) in [("page/qa-demo", "page"), ("design/dsn_demo", "design")] {
             XCUIDevice.shared.system.open(URL(string: "bbstudio://" + link)!)
             XCTAssertTrue(app.backButton.waitForExistence(timeout: 15), "\(name): the system's Back")
             sleep(2)
             capture("duo-folded-\(name)")
-            app.goHome()
+            app.goToConversations()
         }
 
         app.tab("Library").tap()
@@ -421,8 +421,8 @@ final class ShellUITests: ServerIsolatedUITestCase {
         resize("landscape", CGSize(width: 951, height: 669))
         XCTAssertTrue(element("conversationColumn").waitForExistence(timeout: 10), "the conversation")
         XCTAssertTrue(element("workbenchPage").exists, "its Workbench beside it")
-        XCTAssertFalse(element("homeColumn").exists, "Home doesn't fit beside both")
-        XCTAssertTrue(element("homePane").exists && element("conversationMore").exists && element("workbenchTitle").exists,
+        XCTAssertFalse(element("conversationsColumn").exists, "Home doesn't fit beside both")
+        XCTAssertTrue(element("listPane").exists && element("conversationMore").exists && element("workbenchTitle").exists,
                       "Home and ⋯ in the conversation's bar, the tab menu as the Workbench's title")
         XCTAssertFalse(app.backButton.exists, "the conversation is its page's root: no Back")
         capture("duo-book")
@@ -436,15 +436,15 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.menuItem("Edit").waitForNonExistence(timeout: 5), "the menu closes")
 
         command("counts?reset")
-        activate("homePane")
-        XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "Home over the conversation")
+        activate("listPane")
+        XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "Home over the conversation")
         // Review S3: the conversation stays mounted under Home; its thread keeps running.
         command("counts")
         let counts = (try? JSONDecoder().decode([String: Int].self, from: Data((app.windows.firstMatch.value as? String ?? "").utf8))) ?? [:]
         XCTAssertNil(counts["session.detach"], "opening Home detached the conversation: \(counts)")
         capture("duo-book-home")
         activate("homeConversation-thr_botdemo01")
-        XCTAssertTrue(element("homeColumn").waitForNonExistence(timeout: 10), "picking a conversation closes Home")
+        XCTAssertTrue(element("conversationsColumn").waitForNonExistence(timeout: 10), "picking a conversation closes Home")
         command("outer")
     }
 
@@ -497,7 +497,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(element("workbenchTitle").waitForExistence(timeout: 10), "the same flip as the iPhone")
         capture("duo-vertical-workbench")
         activate("BackButton")
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 10), "the system's Back is Home")
+        XCTAssertTrue(app.openConversations(timeout: 10), "the system's Back is Home")
         capture("duo-vertical-home")
         app.openBotMenu()
         XCTAssertTrue(app.botMenuItem("memory").waitForExistence(timeout: 5), "Memory in the Bot menu")

@@ -71,7 +71,7 @@ enum FeedDemo {
                 switch method {
                 case Studio.Method.feed_overview: return ok(overview())
                 case Studio.Method.feed_home: return ok(home())
-                case Studio.Method.feed_badge: return ok(["count": home()["needsYou"] ?? .number(0)])
+                case Studio.Method.feed_badge: return ok(["count": 0])
                 case Studio.Method.feed_read:
                     update(id) { $0 = Self.set($0, "unread", false) }
                     return ok(["item": items[id] ?? .null])
@@ -176,9 +176,8 @@ enum FeedDemo {
                 let kind = item["kind"]?.stringValue ?? ""
                 let snoozed = state == "snoozed"
                 let at = snoozed ? item["snoozeUntil"]?.numberValue : Self.when(item, kind: kind)
-                let needsYou = kind == "decision" || kind == "invite" || item["priority"]?.stringValue == "high"
                 var row: [String: JSONValue] = ["item": item, "overdue": false, "snoozed": .bool(snoozed), "toAnswer": .bool(kind == "invite"),
-                                                "needsYou": .bool(needsYou && !snoozed), "filters": .array(Self.filters(kind).map(JSONValue.string))]
+                                                "filters": .array(Self.filters(kind).map(JSONValue.string))]
                 guard let at else { inbox.append(.object(row)); continue }
                 row["at"] = .number(at)
                 if let finish = item["payload"]?["end"]?.numberValue { row["end"] = .number(finish) }
@@ -191,13 +190,13 @@ enum FeedDemo {
             }
             let isOverdue = { (row: JSONValue) in row["overdue"] == .bool(true) }
             let sortedNext = next.sorted { isOverdue($0.1) != isOverdue($1.1) ? isOverdue($0.1) : $0.0 < $1.0 }.map(\.1)
+            // By priority, then as listed (newest first).
+            let high = { (row: JSONValue) in row["item"]?["priority"]?.stringValue == "high" }
             let sortedInbox = inbox.enumerated().sorted { lhs, rhs in
-                let a = lhs.element["needsYou"] == .bool(true), b = rhs.element["needsYou"] == .bool(true)
-                return a != b ? a : lhs.offset < rhs.offset
+                high(lhs.element) != high(rhs.element) ? high(lhs.element) : lhs.offset < rhs.offset
             }.map(\.element)
             let rows = sortedNext + sortedInbox
             let count = { (filter: String) in rows.filter { ($0["filters"]?.arrayValue ?? []).contains(.string(filter)) }.count }
-            let needsYou = rows.filter { $0["needsYou"] == .bool(true) }.count
             let tomorrow = later.filter { $0.0 < ms(tomorrowEnd) }.count
             return [
                 "botId": .string(FeedDemo.botId), "now": .number(State.now),
@@ -210,7 +209,6 @@ enum FeedDemo {
                     ["id": "email", "name": "Email", "icon": "Mail", "count": .number(Double(count("email")))],
                     ["id": "calendar", "name": "Calendar", "icon": "Calendar", "count": .number(Double(count("calendar")))],
                 ],
-                "needsYou": .number(Double(needsYou)),
             ]
         }
 

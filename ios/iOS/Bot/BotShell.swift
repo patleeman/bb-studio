@@ -48,6 +48,8 @@ struct BotConversationLine: Equatable, Identifiable {
     var text: String
     /// BB's provider id for its logo (`claude-code`, `codex`…), nil when unknown.
     var providerId: String? = nil
+    /// Why the conversation needs the user (its mark), nil when it doesn't.
+    var needsYou: String? = nil
 }
 
 /// What the root shows: the room once Studio's Bots answer (or from what
@@ -84,6 +86,11 @@ enum BotShell {
         return bot?.mainThreadId
     }
 
+    /// How many of the Bot's conversations need the user: the Conversations tab's badge.
+    static func needingYou(_ view: BotThreadsView?) -> Int {
+        view?.conversations.filter { $0.needsYou != nil }.count ?? 0
+    }
+
     static func lines(_ view: BotThreadsView?) -> [BotConversationLine] {
         guard let view else { return [] }
         var out: [BotConversationLine] = []
@@ -93,7 +100,7 @@ enum BotShell {
             out.append(BotConversationLine(threadId: conversation.threadId, title: conversation.title.isEmpty ? "Untitled" : conversation.title,
                                            updatedAt: conversation.updatedAt, running: conversation.running,
                                            text: latest ?? (conversation.running ? "Working…" : ""),
-                                           providerId: conversation.providerId))
+                                           providerId: conversation.providerId, needsYou: conversation.needsYou.map(\.reason)))
         }
         return out
     }

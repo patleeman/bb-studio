@@ -4,19 +4,21 @@ import SwiftUI
 /// quick actions, the Watch and the app's own buttons all go through
 /// `Router.open`, so the same thing opens the same way from anywhere.
 enum Destination: Hashable {
-    /// A Bot's conversation, or any BB thread: pushed over Home.
+    /// A Bot's conversation, or any BB thread: pushed over Conversations.
     case conversation(String)
-    /// A worker's thread, pushed over Home.
+    /// A worker's thread, pushed over Conversations.
     case worker(String)
     /// One of the Bot's places (Memory, Library, Schedules, Archive).
     case place(BotPage, botId: String?)
     /// A screen pushed on what shows: a page, an automation, a memory record…
     case route(Route)
-    /// Home.
+    /// Home: the feed, with an item opened over it (nil: just the feed).
+    case feed(String?)
+    /// The Conversations list.
     case list
     /// New conversation, its message prefilled.
     case compose(String)
-    /// A Bot's Home, on its Main (nil: the current Bot).
+    /// A Bot's Main conversation (nil: the current Bot).
     case bot(String?)
     /// Studio's list (with a kind filter), or one item over it.
     case studio(kind: String?, Route?)
@@ -25,31 +27,36 @@ enum Destination: Hashable {
     case sheet(Sheet)
 }
 
-/// The app's top-level places: the tab bar's tabs (round 8). Each has its
-/// own stack. Memory is a place inside Home, as on the desktop.
+/// The app's top-level places: the tab bar's tabs. Each has its own stack.
+/// Home is the feed alone; Conversations is the desktop's sidebar (the Bot,
+/// its conversations and workers, Projects, Archive), with Memory and the
+/// Bot's other places pushed over it.
 enum ShellTab: String, Hashable, CaseIterable {
-    case home, library, search
+    case home, conversations, library, search
 }
 
 /// All of the app's navigation in one place (round 8, as Kensico's
 /// Navigator): the tab showing, and one stack per tab. Home's stack holds
-/// the conversations and everything opened from them. Beside two Duo pages
-/// the conversation is a column of its own, Home's detail page:
-/// `conversation` is the one it shows, and `path` past it is what's pushed over it.
+/// the feed's items; Conversations' stack the conversations and everything
+/// opened from them. Beside two Duo pages the conversation is a column of
+/// its own, the Conversations list's detail page: `conversation` is the one
+/// it shows, and `path` past it is what's pushed over it.
 @MainActor
 final class Router: ObservableObject {
     static let shared = Router()
 
     @Published var tab: ShellTab = .home
-    /// Home's stack: a conversation, a worker, a page, Settings…
-    /// Anything pushed closes Home over the conversation column (it shows in that column).
+    /// Home's stack: a feed item, and what it opens.
+    @Published var feedPath: [Route] = []
+    /// Conversations' stack: a conversation, a worker, a page, Settings…
+    /// Anything pushed closes the list over the conversation column (it shows in that column).
     @Published var path: [Route] = [] {
-        didSet { if !path.isEmpty, homePane.overlaid { homePane.pushed() } }
+        didSet { if !path.isEmpty, listPane.overlaid { listPane.pushed() } }
     }
     @Published var libraryPath: [Route] = []
     @Published var searchPath: [Route] = []
     /// The conversation on screen (or last on screen): the conversation
-    /// column beside two pages, and where Home's "You're here" points.
+    /// column beside two pages, and the list's selected row.
     @Published private(set) var conversation: String?
     @Published var sheet: Sheet?
     /// Set by `bbstudio://reply/<id>`; that thread focuses its composer.
@@ -64,8 +71,8 @@ final class Router: ObservableObject {
         didSet { BotSpacesStore.shared.shownBotId = shownBotId }
     }
     @Published var themeOverride: [String: String] = [:]
-    /// Home's pane beside the conversation on the open Duo.
-    @Published var homePane = ShellHomePane()
+    /// The Conversations list's pane beside the conversation on the open Duo.
+    @Published var listPane = ShellListPane()
     /// Bumped to put the keyboard in the conversation's composer.
     @Published private(set) var focusRequests = 0
 
@@ -85,9 +92,31 @@ final class Router: ObservableObject {
     /// tap on what's already on top (a quick double tap) pushes nothing.
     func push(_ route: Route) {
         switch tab {
-        case .home: Self.push(route, on: &path)
+        case .home: Self.push(route, on: &feedPath)
+        case .conversations: Self.push(route, on: &path)
         case .library: Self.push(route, on: &libraryPath)
         case .search: Self.push(route, on: &searchPath)
+        }
+    }
+
+    /// A list's row on the shown tab: its screen, alone over the list (on the
+    /// open Duo, the right page's first screen, replacing the one before).
+    func select(_ route: Route) {
+        switch tab {
+        case .home: feedPath = [route]
+        case .conversations: path = [route]
+        case .library: libraryPath = [route]
+        case .search: searchPath = [route]
+        }
+    }
+
+    /// The first screen over the shown tab's list: the row a column shows selected.
+    var selected: Route? {
+        switch tab {
+        case .home: feedPath.first
+        case .conversations: path.first
+        case .library: libraryPath.first
+        case .search: searchPath.first
         }
     }
 
@@ -95,21 +124,33 @@ final class Router: ObservableObject {
         if stack.last != route { stack.append(route) }
     }
 
-    /// One of the Bot's places: Library is a tab; Memory, Schedules and Archive open on Home.
+    /// One of the Bot's places: Library is a tab; Memory, Schedules and Archive open over Conversations.
     func show(_ page: BotPage) {
         switch page {
         case .library:
             tab = .library
             libraryPath = []
         case .memory, .automations, .archive:
-            home([.place(page)])
+            conversations([.place(page)])
         }
     }
 
-    /// Home's tab, with this stack.
-    func home(_ stack: [Route]) {
-        tab = .home
+    /// The Conversations tab, with this stack.
+    func conversations(_ stack: [Route]) {
+        tab = .conversations
         path = stack
+    }
+
+    /// Home's tab, with a feed item opened (or just the feed). One item
+    /// replaces another on top, so moving between items doesn't pile up a stack.
+    func feed(_ itemId: String?) {
+        tab = .home
+        guard let itemId else { return feedPath = [] }
+        if case .feedItem? = feedPath.last {
+            feedPath[feedPath.count - 1] = .feedItem(id: itemId)
+        } else {
+            feedPath = [.feedItem(id: itemId)]
+        }
     }
 
     /// Takes the waiting destination once Studio's Bots are loaded. True when one was followed.
@@ -125,20 +166,24 @@ final class Router: ObservableObject {
         landed = true
         switch destination {
         case .conversation(let id):
-            if Self.isConversation(id, store: store) { openConversation(id) } else { home([.thread(id: id)]) }
+            if Self.isConversation(id, store: store) { openConversation(id) } else { conversations([.thread(id: id)]) }
         case .worker(let id):
-            home([.thread(id: id)])
+            conversations([.thread(id: id)])
         case .place(let page, let botId):
             // Every place is a Bot's: with none, a link to one has nothing to open.
             guard store.spaces?.bots.isEmpty == false else { return }
             if let botId, store.spaces?.bots.contains(where: { $0.id == botId }) == true { show(botId, store: store) }
             show(page)
+        case .route(.feedItem(let id)):
+            feed(id)
         case .route(let route):
             push(route)
+        case .feed(let id):
+            feed(id)
         case .list:
-            home([])
+            conversations([])
         case .compose(let text):
-            home([.newConversation(text: text)])
+            conversations([.newConversation(text: text)])
         case .bot(let id):
             let botId = id ?? store.spaces?.bots.first(where: \.primary)?.id ?? store.spaces?.current?.id
             guard let botId, let bot = store.spaces?.bots.first(where: { $0.id == botId }) else { return }
@@ -149,9 +194,9 @@ final class Router: ObservableObject {
             }
         case .studio(let kind, let route):
             if let kind { studioKind = StudioKind.family(kind) }
-            home([.studio] + (route.map { [$0] } ?? []))
+            conversations([.studio] + (route.map { [$0] } ?? []))
         case .settings:
-            home([.settings])
+            conversations([.settings])
         case .sheet(let next):
             sheet = next
         }
@@ -162,18 +207,18 @@ final class Router: ObservableObject {
         store.views.values.contains { $0.conversations.contains { $0.threadId == id } }
     }
 
-    /// A conversation over Home, which Back returns to.
+    /// A conversation over the Conversations list, which Back returns to.
     func openConversation(_ threadId: String) {
         landed = true
         conversation = threadId
-        home([.conversation(id: threadId)])
+        conversations([.conversation(id: threadId)])
     }
 
-    /// Memory, Library, a worker…: from Home's rows and the Bot's pages.
+    /// Memory, Library, a worker…: from the list's rows and the Bot's pages.
     func open(item: BotShellItem) {
         switch item {
         case .conversation(let id): openConversation(id)
-        case .worker(let id): home([.thread(id: id)])
+        case .worker(let id): conversations([.thread(id: id)])
         case .page(let page): show(page)
         }
     }
@@ -194,7 +239,7 @@ final class Router: ObservableObject {
         conversation = opening(bot, main)
     }
 
-    /// Another Bot: its Home.
+    /// Another Bot: its feed and its conversations, nothing pushed.
     func show(_ botId: String, store: BotSpacesStore) {
         let previous = BotShell.shownBot(store.spaces, chosen: shownBotId)?.id
         guard botId != previous, store.spaces?.bots.contains(where: { $0.id == botId }) == true else { return }
@@ -203,14 +248,15 @@ final class Router: ObservableObject {
         shownBotId = botId
         landed = true
         conversation = nil
+        feedPath = []
         path = []
         libraryPath = []
         searchPath = []
     }
 
-    /// New conversation, pushed over what Home's stack shows: Back returns there, and its draft waits.
+    /// New conversation, pushed over what Conversations' stack shows: Back returns there, and its draft waits.
     func newConversation() {
-        tab = .home
+        tab = .conversations
         push(.newConversation(text: ""))
     }
 
@@ -227,11 +273,12 @@ final class Router: ObservableObject {
         shownBotId = nil
         conversation = nil
         tab = .home
+        feedPath = []
         path = []
         libraryPath = []
         searchPath = []
         landed = false
-        homePane = ShellHomePane()
+        listPane = ShellListPane()
     }
 }
 

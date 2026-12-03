@@ -60,7 +60,7 @@ final class HeatScreensUITests: ServerIsolatedUITestCase {
 
     func test1Home() {
         launch([])
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 40), "Home")
+        XCTAssertTrue(app.openConversations(timeout: 40), "Home")
         hold("home")
     }
 

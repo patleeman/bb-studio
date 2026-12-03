@@ -16,10 +16,10 @@ enum ShellBotState: Equatable {
 }
 
 /// The app once Studio's Bots answer (round 8, native as Kensico): the
-/// system's tab bar (Home, Library, Search), one stack per tab with
-/// native bars. Home's tab is laid out by the posture: one column on the
-/// iPhone and the folded or vertical Duo; panes side by side on the open
-/// Duo, by width and text size (`ShellPanes`).
+/// system's tab bar (Home, Conversations, Library, Search), one stack per
+/// tab with native bars. Each tab is laid out by the posture: one column on
+/// the iPhone and the folded or vertical Duo; on the open Duo its list and
+/// what it opens side by side, by width and text size (`ShellPanes`).
 struct ShellRoot: View {
     @ObservedObject var store: BotSpacesStore
     @ObservedObject private var router = Router.shared
@@ -73,7 +73,7 @@ struct ShellRoot: View {
                           catalog: looks.catalog)
     }
 
-    /// Home first; the conversation column (two pages) on the last one shown.
+    /// Home first; Conversations' column (two pages) on the last conversation shown.
     private func land() {
         router.land(store) { bot, main in ShellMemory.opening(main: main, botId: bot.id, store: store) }
         #if DEBUG
@@ -107,10 +107,10 @@ enum ShellMemory {
     }
 
     #if DEBUG
-    /// Once a launch: Home stays Home after the test goes back to it.
+    /// Once a launch: the list stays the list after the test goes back to it.
     static var qaOpened = false
 
-    /// `-qaConversation <id>`: the UI tests open on a conversation, pushed over Home.
+    /// `-qaConversation <id>`: the UI tests open on a conversation, pushed over Conversations.
     static var qaConversation: String? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-qaConversation"), arguments.indices.contains(at + 1) else { return nil }
@@ -123,12 +123,13 @@ enum ShellMemory {
 
 /// The tabs, as Kensico's: SwiftUI's TabView with the tab bar only. The
 /// system draws it (on the folded Duo, as the capsule in the reserved right
-/// column). Home holds the conversations and the Bot's places pushed over
-/// it (Memory among them, as on the desktop); Library is a tab of its own;
-/// Search finds across them. As UIKit's tab bar controller, a
-/// visited tab stays mounted while another shows (its stack, a conversation
-/// still listening), so going back is instant and nothing is missed; the
-/// cost is memory for what's pushed in tabs out of sight.
+/// column). Home is the feed; Conversations holds the conversations and the
+/// Bot's places pushed over them (Memory among them, as on the desktop),
+/// its badge the conversations that need the user; Library is a tab of its
+/// own; Search finds across them. As UIKit's tab bar controller, a visited
+/// tab stays mounted while another shows (its stack, a conversation still
+/// listening), so going back is instant and nothing is missed; the cost is
+/// memory for what's pushed in tabs out of sight.
 private struct ShellTabs: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -138,13 +139,23 @@ private struct ShellTabs: View {
     var body: some View {
         TabView(selection: $router.tab) {
             Tab("Home", systemImage: "house", value: ShellTab.home) {
-                HomeTab(bot: bot, store: store, width: width)
+                ShellListDetail(path: $router.feedPath, bot: bot, store: store, width: width, title: "Home", empty: "No item open") {
+                    FeedHomeView(botId: bot.id)
+                }
             }
+            Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: ShellTab.conversations) {
+                ConversationsTab(bot: bot, store: store, width: width)
+            }
+            .badge(BotShell.needingYou(store.view(for: bot.id)))
             Tab("Library", systemImage: BotPage.library.symbol, value: ShellTab.library) {
-                ShellStack(path: $router.libraryPath, bot: bot, store: store) { LibraryPageView(botId: bot.id) }
+                ShellListDetail(path: $router.libraryPath, bot: bot, store: store, width: width, title: "Library", empty: "No item open") {
+                    LibraryPageView(botId: bot.id)
+                }
             }
             Tab(value: ShellTab.search, role: .search) {
-                ShellStack(path: $router.searchPath, bot: bot, store: store) { HomeSearchView(bot: bot, store: store) }
+                ShellListDetail(path: $router.searchPath, bot: bot, store: store, width: width, title: "Search", empty: "No result open") {
+                    HomeSearchView(bot: bot, store: store)
+                }
             }
         }
         .tabViewStyle(.tabBarOnly)
@@ -168,8 +179,8 @@ private struct ShellStack<Root: View>: View {
     }
 }
 
-/// Home's tab: Home with everything pushed over it, or beside two pages, the panes.
-private struct HomeTab: View {
+/// Conversations' tab: the list with everything pushed over it, or beside two pages, the panes.
+private struct ConversationsTab: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
     let width: CGFloat
@@ -180,8 +191,70 @@ private struct HomeTab: View {
         if posture.splitsWorkbench {
             ShellPages(bot: bot, store: store, width: width)
         } else {
-            ShellStack(path: $router.path, bot: bot, store: store) { HomeScreen(bot: bot, store: store) }
+            ShellStack(path: $router.path, bot: bot, store: store) { ConversationsScreen(bot: bot, store: store) }
         }
+    }
+}
+
+/// Home's, Library's and Search's tab: the list with what it opens pushed
+/// over it, or on the open Duo the list as a column and what it opens beside
+/// it, to the window's trailing edge (the system puts that stack's bar
+/// buttons in the control strip). The list has no bar there, only its
+/// title at a bar's height; a row sets the stack's first screen, so picking
+/// another replaces it. Where the two can't both be readable, one column.
+private struct ShellListDetail<Content: View>: View {
+    @Binding var path: [Route]
+    let bot: BotSpace
+    @ObservedObject var store: BotSpacesStore
+    let width: CGFloat
+    let title: String
+    /// What the right page says before anything is opened.
+    let empty: String
+    @ViewBuilder var list: Content
+    @Environment(\.shellPosture) private var posture
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let panes = ShellPanes.make(width: width, body: ShellPanes.body(typeSize), side: false, list: true)
+        if posture.splitsWorkbench, panes.list > 0 {
+            HStack(spacing: 0) {
+                list
+                    .environment(\.shellColumn, true)
+                    .paneBar { Text(title).font(.headline).accessibilityAddTraits(.isHeader) }
+                    .ignoresSafeArea(.container, edges: .trailing)
+                    .frame(width: panes.list)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("listColumn")
+                detail
+                    .frame(width: panes.stack)
+                    .overlay(alignment: .leading) { Divider() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            ShellStack(path: $path, bot: bot, store: store) { list }
+        }
+    }
+
+    private var detail: some View {
+        NavigationStack(path: rest) {
+            Group {
+                if let first = path.first {
+                    ShellDestination(route: first, bot: bot, store: store, pane: true).id(first)
+                } else {
+                    ContentUnavailableView(empty, systemImage: "sidebar.left")
+                        .accessibilityIdentifier("detailEmpty")
+                }
+            }
+            .shellSurface()
+            .navigationDestination(for: Route.self) { ShellDestination(route: $0, bot: bot, store: store, pane: true).shellSurface() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("detailColumn")
+    }
+
+    /// What's pushed over the right page's first screen.
+    private var rest: Binding<[Route]> {
+        Binding(get: { Array(path.dropFirst()) }, set: { next in path = Array(path.prefix(1)) + next })
     }
 }
 
@@ -245,24 +318,24 @@ private struct ShellNoBotDestination: View {
     }
 }
 
-/// Home at the root of its tab: a large title, and New conversation in the bar.
-private struct HomeScreen: View {
+/// Conversations at the root of its tab: a large title, and New conversation in the bar.
+private struct ConversationsScreen: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
 
     var body: some View {
-        HomeView(bot: bot, store: store)
-            .navigationTitle("Home")
+        ConversationsView(bot: bot, store: store)
+            .navigationTitle("Conversations")
             .navigationBarTitleDisplayMode(.large)
             .toolbar { ToolbarItem(placement: .primaryAction) { NewConversationButton() } }
     }
 }
 
-/// New conversation, in Home's bar and the open Duo's conversation column.
+/// New conversation, in Conversations' bar and the open Duo's conversation column.
 private struct NewConversationButton: View {
     var body: some View {
         Button { Router.shared.newConversation() } label: { Label("New conversation", systemImage: "square.and.pencil") }
-            .accessibilityIdentifier("homeNew")
+            .accessibilityIdentifier("conversationsNew")
     }
 }
 
@@ -317,7 +390,7 @@ struct ShellDestination: View {
 }
 
 extension ShellDestination {
-    /// New conversation started: with this Bot it opens here; with another, that Bot's Home opens on it.
+    /// New conversation started: with this Bot it opens here; with another, that Bot's Conversations open on it.
     private func started(_ id: String, botId: String?) {
         Task {
             if let botId, botId != bot.id { store.watch(botId, fetch: false) }
@@ -329,7 +402,7 @@ extension ShellDestination {
     }
 }
 
-/// One of the Bot's places, pushed on Home: Memory, Schedules, Archive (Library is a tab).
+/// One of the Bot's places, pushed over Conversations: Memory, Schedules, Archive (Library is a tab).
 struct ShellPlace: View {
     let page: BotPage
     let bot: BotSpace
@@ -360,26 +433,26 @@ enum ShellContext {
         return BotShell.context(threadId: threadId, kind: kind, bot: bot, view: store.view(for: bot.id),
                                 push: { router.push($0) },
                                 openConversation: { router.openConversation($0) },
-                                showList: { router.home([]) },
+                                showList: { router.conversations([]) },
                                 refresh: { Task { await store.refresh() } })
     }
 }
 
 // MARK: Side by side
 
-/// Home's tab on the open Duo (book or flat), as Kensico's two pages: Home's
-/// column, then the conversation's stack to the window's trailing edge. The
+/// Conversations' tab on the open Duo (book or flat), as Kensico's two pages:
+/// the list's column, then the conversation's stack to the window's trailing edge. The
 /// conversation is the stack's root (no Back to an empty page); what it opens
 /// pushes over it. Each screen on the stack lays out as a page and, for a
 /// conversation or a worker with a tab the phone can show, that thread's
 /// Workbench beside it (`PaneSplit`), as wide as `ShellPanes` decides.
 ///
 /// One stack, at the trailing edge in every state: the system puts that
-/// stack's bar buttons (Home, the Workbench, New, ⋯) in the Duo's control
+/// stack's bar buttons (the list, the Workbench, New, ⋯) in the Duo's control
 /// strip, and any other stack's inline in its bar, so a stack short of the
-/// edge left them floating mid-screen and Home's button at its top-left.
-/// Home has a bar-height title of its own (`PaneBar`). Home that doesn't fit
-/// comes over the conversation from Home's button or the edge swipe.
+/// edge left them floating mid-screen and the list's button at its top-left.
+/// The list has a bar-height title of its own (`PaneBar`). A list that doesn't fit
+/// comes over the conversation from its button or the edge swipe.
 private struct ShellPages: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -397,49 +470,49 @@ private struct ShellPages: View {
     private var pushed: Bool { !panePath.wrappedValue.isEmpty }
     private var bodySize: CGFloat { ShellPanes.body(typeSize) }
 
-    /// The screen on top of the stack: Home's width follows its side pane.
+    /// The screen on top of the stack: the list's width follows its side pane.
     private var top: Route { panePath.wrappedValue.last ?? .conversation(id: conversation) }
 
     private var panes: ShellPanes {
         ShellPanes.make(width: width, body: bodySize, side: PaneSplit.side(top, workbench: workbench, choice: choice) != nil,
-                        home: !router.homePane.hidden)
+                        list: !router.listPane.hidden)
     }
 
     var body: some View {
         let panes = panes
-        let overlaid = !panes.homeFits && router.homePane.overlaid
+        let overlaid = !panes.listFits && router.listPane.overlaid
         // Not over a pushed screen: the edge is its Back swipe there.
-        let edgeSwipe = panes.home == 0 && !overlaid && !pushed
+        let edgeSwipe = panes.list == 0 && !overlaid && !pushed
         HStack(spacing: 0) {
-            if panes.home > 0 {
-                homeColumn.frame(width: panes.home)
+            if panes.list > 0 {
+                listColumn.frame(width: panes.list)
             }
             stack(panes)
                 .frame(width: panes.stack)
-                .overlay(alignment: .leading) { if panes.home > 0 { Divider() } }
-                .gesture(HomeEdgePan(enabled: edgeSwipe, fits: panes.homeFits))
+                .overlay(alignment: .leading) { if panes.list > 0 { Divider() } }
+                .gesture(ListEdgePan(enabled: edgeSwipe, fits: panes.listFits))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Under Home (both panes): out of VoiceOver's reach, the transcript's UIKit views too.
+        // Under the list (both panes): out of VoiceOver's reach, the transcript's UIKit views too.
         .environment(\.shellCovered, overlaid)
         .environment(\.transcriptCovered, overlaid)
         #if DEBUG
-        .overlay(alignment: .topLeading) { HomeEdgeMarker(enabled: edgeSwipe) }
+        .overlay(alignment: .topLeading) { ListEdgeMarker(enabled: edgeSwipe) }
         .background(ShellPagesReport(panes: panes))
         #endif
         .overlay(alignment: .leading) {
             if overlaid {
-                HomeOverlay(width: ShellPanes.overlayWidth(width: width, body: bodySize)) { homeColumn }
+                ListOverlay(width: ShellPanes.overlayWidth(width: width, body: bodySize)) { listColumn }
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.25), value: panes)
         .animation(.snappy(duration: 0.25), value: overlaid)
-        .onChange(of: overlaid) { _, over in HomeOverlayFocus.changed(over: over) }
-        // Side by side again, or Home now fits beside the others (the last
+        .onChange(of: overlaid) { _, over in ListOverlayFocus.changed(over: over) }
+        // Side by side again, or the list now fits beside the others (the last
         // tab the phone shows closed, the text got smaller), or no longer does.
-        .onChange(of: panes.homeFits, initial: true) { _, _ in
-            if router.homePane.overlaid { router.homePane.layoutChanged() }
+        .onChange(of: panes.listFits, initial: true) { _, _ in
+            if router.listPane.overlaid { router.listPane.layoutChanged() }
         }
         // The side pane follows the Workbench's tabs, shown or not.
         .task(id: conversation) {
@@ -448,13 +521,13 @@ private struct ShellPages: View {
         }
     }
 
-    private var homeColumn: some View {
-        HomeView(bot: bot, store: store, column: true)
-            .paneBar { Text("Home").font(.headline).accessibilityAddTraits(.isHeader) }
+    private var listColumn: some View {
+        ConversationsView(bot: bot, store: store, column: true)
+            .paneBar { Text("Conversations").font(.headline).accessibilityAddTraits(.isHeader) }
             // As the conversation's column: SwiftUI hands it the window's trailing inset, a screen away.
             .ignoresSafeArea(.container, edges: .trailing)
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("homeColumn")
+            .accessibilityIdentifier("conversationsColumn")
     }
 
     private func stack(_ panes: ShellPanes) -> some View {
@@ -474,7 +547,7 @@ private struct ShellPages: View {
         PaneSplit(route: route, bot: bot, store: store, stack: panes.stack, bodySize: bodySize)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HomePaneButton(fits: panes.homeFits, shown: panes.home > 0 || router.homePane.overlaid)
+                    ListPaneButton(fits: panes.listFits, shown: panes.list > 0 || router.listPane.overlaid)
                 }
                 ToolbarItem(placement: .topBarTrailing) { NewConversationButton() }
             }
@@ -526,7 +599,7 @@ private struct PaneSplit: View {
         let side = Self.side(route, workbench: workbench, choice: choice)
         let split = ShellPanes.split(stack: stack, body: bodySize, side: side != nil)
         // Memory keeps one identity as the stack's room changes (a skill pushed
-        // over it lets Home in beside): its layer and search survive Back.
+        // over it lets the list in beside): its layer and search survive Back.
         if side == .memory {
             MemoryPages(botId: bot.id, split: ShellSplit(conversation: split.conversation, side: split.side), open: Router.shared.open(item:))
         } else {
@@ -561,32 +634,32 @@ enum PaneSide: Equatable {
     case memory
 }
 
-/// Home's column shown or hidden beside the conversation, or brought over it where it doesn't fit.
-private struct HomePaneButton: View {
+/// The Conversations list's column shown or hidden beside the conversation, or brought over it where it doesn't fit.
+private struct ListPaneButton: View {
     let fits: Bool
     let shown: Bool
 
     var body: some View {
-        Button { Router.shared.homePane.toggle(fits: fits) } label: {
-            Label(shown ? "Hide Home" : "Home", systemImage: "sidebar.leading")
+        Button { Router.shared.listPane.toggle(fits: fits) } label: {
+            Label(shown ? "Hide Conversations" : "Conversations", systemImage: "sidebar.leading")
         }
-        .accessibilityIdentifier("homePane")
+        .accessibilityIdentifier("listPane")
     }
 }
 
-/// Home over the conversation, from its leading edge, where it doesn't fit
-/// beside it; a tap beside it, a pick in it, the bar's Home or VoiceOver's
+/// The Conversations list over the conversation, from its leading edge, where it doesn't fit
+/// beside it; a tap beside it, a pick in it, the bar's list button or VoiceOver's
 /// escape closes it. Modal to VoiceOver: the dimmed panes are out of reach,
 /// and the dimming is its close button.
-private struct HomeOverlay<Home: View>: View {
+private struct ListOverlay<Content: View>: View {
     let width: CGFloat
-    @ViewBuilder var home: Home
+    @ViewBuilder var list: Content
     @ObservedObject private var router = Router.shared
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(spacing: 0) {
-            home
+            list
                 .frame(width: width)
                 .background(look.canvas)
                 .overlay(alignment: .trailing) { Divider() }
@@ -595,34 +668,34 @@ private struct HomeOverlay<Home: View>: View {
                 .contentShape(.rect)
                 .onTapGesture { close() }
                 .accessibilityElement()
-                .accessibilityLabel("Close Home")
+                .accessibilityLabel("Close Conversations")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { close() }
-                .accessibilityIdentifier("homeOverlayScrim")
+                .accessibilityIdentifier("listOverlayScrim")
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
     }
 
-    private func close() { router.homePane.toggle(fits: false) }
+    private func close() { router.listPane.toggle(fits: false) }
 }
 
-/// What opening or closing Home over the conversation does beyond showing it.
+/// What opening or closing the list over the conversation does beyond showing it.
 @MainActor
-enum HomeOverlayFocus {
+enum ListOverlayFocus {
     static func changed(over: Bool) {
-        // The composer's keyboard (and a hardware keyboard's typing) stays with the conversation under Home.
+        // The composer's keyboard (and a hardware keyboard's typing) stays with the conversation under the list.
         if over { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-        // VoiceOver moves into Home, or back to the conversation.
+        // VoiceOver moves into the list, or back to the conversation.
         UIAccessibility.post(notification: .screenChanged, argument: nil)
     }
 }
 
 /// A swipe in from the screen's left edge, over the conversation, shows
-/// Home (or brings it over). A screen-edge pan: it starts only on a
+/// the list (or brings it over). A screen-edge pan: it starts only on a
 /// sideways drag from the edge, so taps there (the composer's +) go through.
-private struct HomeEdgePan: UIGestureRecognizerRepresentable {
+private struct ListEdgePan: UIGestureRecognizerRepresentable {
     let enabled: Bool
     let fits: Bool
 
@@ -639,7 +712,7 @@ private struct HomeEdgePan: UIGestureRecognizerRepresentable {
     func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
         guard recognizer.state == .ended else { return }
         let drag = recognizer.translation(in: recognizer.view)
-        if drag.x > 60, abs(drag.y) < drag.x { Router.shared.homePane.toggle(fits: fits) }
+        if drag.x > 60, abs(drag.y) < drag.x { Router.shared.listPane.toggle(fits: fits) }
     }
 }
 
@@ -655,9 +728,9 @@ private struct ShellPagesReport: View {
     var body: some View {
         GeometryReader { proxy in
             let minX = proxy.frame(in: .global).minX
-            Color.clear.onChange(of: [minX, panes.home, panes.conversation, panes.side, CGFloat(Router.shared.path.count)], initial: true) { _, _ in
+            Color.clear.onChange(of: [minX, panes.list, panes.conversation, panes.side, CGFloat(Router.shared.path.count)], initial: true) { _, _ in
                 RenderCount.set("pages.minX", Int(minX.rounded()))
-                RenderCount.set("pages.home", Int(panes.home))
+                RenderCount.set("pages.list", Int(panes.list))
                 RenderCount.set("pages.conversation", Int(panes.conversation))
                 RenderCount.set("pages.side", Int(panes.side))
                 RenderCount.set("pages.pushed", Router.shared.path.count)
@@ -666,14 +739,14 @@ private struct ShellPagesReport: View {
     }
 }
 
-/// A point for the UI tests: whether the edge swipe would open Home.
-private struct HomeEdgeMarker: View {
+/// A point for the UI tests: whether the edge swipe would open the list.
+private struct ListEdgeMarker: View {
     let enabled: Bool
 
     var body: some View {
         Color.clear.frame(width: 1, height: 1)
             .accessibilityElement()
-            .accessibilityIdentifier("homeEdge")
+            .accessibilityIdentifier("listEdge")
             .accessibilityValue(enabled ? "on" : "off")
     }
 }
@@ -710,7 +783,7 @@ private struct ShellSidePane: View {
     }
 }
 
-/// The top of a page beside the stack on the open Duo (Home):
+/// The top of a page beside the stack on the open Duo (a tab's list):
 /// its title at a bar's height. Such a page has no stack of its own: the
 /// control strip takes one stack's bar buttons, the one at the trailing edge.
 private struct PaneBar<Title: View>: ViewModifier {
@@ -732,8 +805,8 @@ extension View {
     }
 }
 
-/// A pane under Home over the conversation: hidden from VoiceOver, besides
-/// being outside Home's modal (the pane's own hiding: a container's doesn't reach it).
+/// A pane under the list over the conversation: hidden from VoiceOver, besides
+/// being outside the list's modal (the pane's own hiding: a container's doesn't reach it).
 private struct ShellCovered: ViewModifier {
     @Environment(\.shellCovered) private var covered
 
@@ -746,6 +819,24 @@ extension View {
     /// A screen on a shell stack: see-through, so the theme's backdrop behind the shell shows.
     func shellSurface() -> some View {
         containerBackground(.clear, for: .navigation)
+    }
+
+    /// A tab's root title, large, on its own page; none as the open Duo's column (its `PaneBar` has it).
+    func shellTitle(_ title: String) -> some View {
+        modifier(ShellTitle(title: title))
+    }
+}
+
+private struct ShellTitle: ViewModifier {
+    let title: String
+    @Environment(\.shellColumn) private var column
+
+    func body(content: Content) -> some View {
+        if column {
+            content
+        } else {
+            content.navigationTitle(title).navigationBarTitleDisplayMode(.large)
+        }
     }
 }
 

@@ -20,11 +20,9 @@ enum StatusWidgets {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    /// Now & next redraws when Home's head or its Needs-you count changes.
+    /// Now & next redraws when the head of Home's Now & next changes.
     static func reloadNowNextIfChanged(_ home: Studio.FeedHomeOutput) {
-        let rows = (home.next ?? []) + (home.inbox ?? []).filter { $0.needsYou == true }
-        let key = rows.map { "\($0.item?.id ?? ""):\($0.at ?? 0):\($0.snoozed == true):\($0.item?.title ?? "")" }.joined(separator: ",")
-            + "|\(home.needsYou ?? 0)"
+        let key = (home.next ?? []).map { "\($0.item?.id ?? ""):\($0.at ?? 0):\($0.snoozed == true):\($0.item?.title ?? "")" }.joined(separator: ",")
         guard key != nowNextKey else { return }
         nowNextKey = key
         WidgetCenter.shared.reloadTimelines(ofKind: "BBNowNext")

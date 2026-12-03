@@ -11,27 +11,30 @@ struct HomeSearchView: View {
     @State private var query = ""
     @StateObject private var projects = HomeProjects()
     @State private var studio: [Studio.SearchAllOutputItem] = []
+    @Environment(\.shellColumn) private var column
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         List {
+            if column {
+                ShellSearchField(text: $query, prompt: "Conversations, Memory and Library", id: "searchColumnField")
+                    .listRowSeparator(.hidden)
+            }
             if !trimmed.isEmpty {
                 HomeSearchResults(bot: bot, view: store.view(for: bot.id), query: query, studio: studio,
                                   projects: projects.groups(query: query), open: router.open(item:))
             }
         }
-        .listStyle(.insetGrouped)
+        .modifier(ShellListStyle())
         .scrollContentBackground(.hidden)
         .overlay {
-            if trimmed.isEmpty {
+            if trimmed.isEmpty, !column {
                 ContentUnavailableView("Search", systemImage: "magnifyingglass",
                                        description: Text("Conversations, workers, Memory, Library and Studio's items."))
             }
         }
-        .navigationTitle("Search")
-        .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $query, prompt: "Conversations, Memory and Library")
+        .modifier(SearchChrome(query: $query))
         .task(id: trimmed) { await searchStudio() }
         .task(id: trimmed.isEmpty) {
             if !trimmed.isEmpty && !projects.loaded { await projects.load(client: app.client, bots: store.spaces?.bots ?? [bot]) }
@@ -47,6 +50,24 @@ struct HomeSearchView: View {
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled, let found = try? await app.client.studioSearchAll(trimmed), !Task.isCancelled else { return }
         studio = Array(found.prefix(12))
+    }
+}
+
+/// Search's title and the native search field, on its own page. As the open
+/// Duo's column it has no bar: the field is the list's first row.
+private struct SearchChrome: ViewModifier {
+    @Binding var query: String
+    @Environment(\.shellColumn) private var column
+
+    func body(content: Content) -> some View {
+        if column {
+            content
+        } else {
+            content
+                .navigationTitle("Search")
+                .navigationBarTitleDisplayMode(.large)
+                .searchable(text: $query, prompt: "Conversations, Memory and Library")
+        }
     }
 }
 

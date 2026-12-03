@@ -15,7 +15,7 @@ final class LookUITests: ServerIsolatedUITestCase {
 
     /// Home, back from Main.
     private func toList() {
-        app.goHome()
+        app.goToConversations()
     }
 
     /// The scene behind the shell: its theme's id, or none for a Classic theme.
