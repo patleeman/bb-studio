@@ -396,6 +396,7 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
         return send(res, 207, multistatus(inner), "application/xml");
       }
       if (/calendar-query/.test(body)) {
+        stats.ranges = (stats.ranges ?? 0) + (/time-range/.test(body) ? 1 : 0);
         const uid = body.match(/<c:text-match[^>]*>([^<]*)</i)?.[1];
         const range = body.match(/time-range start="(\w+)" end="(\w+)"/);
         const toMs = (s) => Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13), +s.slice(13, 15));
@@ -403,6 +404,12 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
         for (const [file, obj] of cal.objects) {
           const evs = parseEvents(obj.data);
           if (uid && !evs.some((e) => e.uid === uid)) continue;
+          if (range && /<c:expand/.test(body)) {
+            // As a CalDAV server's expand: each instance in the range, in UTC, with its RECURRENCE-ID.
+            const data = expandIcs(obj.data, toMs(range[1]), toMs(range[2]));
+            if (data) inner += objResponse(home + id + "/" + file, { ...obj, data });
+            continue;
+          }
           if (range && !evs.some((e) => e.start < toMs(range[2]) && Math.max(e.end, e.start + 1) > toMs(range[1]))) continue;
           inner += objResponse(home + id + "/" + file, obj);
         }
@@ -593,23 +600,71 @@ export async function createMock({ token = "test-token", writeToken = "test-writ
   return api;
 }
 
-/** A small VCALENDAR with one VEVENT (UTC times). */
-export function ics({ uid, summary = "Meeting", start, end, organizer, attendees = [], status, sequence = 0, created, location, description, tzid }) {
-  const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  const local = (ms) => stamp(ms).replace("Z", "");
+const utcStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+const dateStamp = (ms) => utcStamp(ms).slice(0, 8);
+
+/** One VEVENT's lines (UTC times; an all-day one as DATEs, its `start` a UTC midnight). */
+function veventLines({ uid, summary = "Meeting", start, end, organizer, attendees = [], status, sequence = 0, created, location, description, tzid, allDay, rrule, exdates = [], recurrenceId }) {
+  const local = (ms) => utcStamp(ms).replace("Z", "");
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Signals test//EN", "BEGIN:VEVENT",
-    `UID:${uid}`, `DTSTAMP:${stamp(Date.now())}`, `SUMMARY:${summary}`,
-    tzid ? `DTSTART;TZID=${tzid}:${local(start)}` : `DTSTART:${stamp(start)}`,
-    tzid ? `DTEND;TZID=${tzid}:${local(end)}` : `DTEND:${stamp(end)}`,
+    "BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${utcStamp(Date.now())}`, `SUMMARY:${summary}`,
+    allDay ? `DTSTART;VALUE=DATE:${dateStamp(start)}` : tzid ? `DTSTART;TZID=${tzid}:${local(start)}` : `DTSTART:${utcStamp(start)}`,
+    allDay ? `DTEND;VALUE=DATE:${dateStamp(end)}` : tzid ? `DTEND;TZID=${tzid}:${local(end)}` : `DTEND:${utcStamp(end)}`,
     `SEQUENCE:${sequence}`,
   ];
-  if (created) lines.push(`CREATED:${stamp(created)}`);
+  if (recurrenceId !== undefined) lines.push(`RECURRENCE-ID:${utcStamp(recurrenceId)}`);
+  if (rrule) lines.push(`RRULE:${rrule}`);
+  for (const x of exdates) lines.push(`EXDATE:${utcStamp(x)}`);
+  if (created) lines.push(`CREATED:${utcStamp(created)}`);
   if (status) lines.push(`STATUS:${status}`);
   if (location) lines.push(`LOCATION:${location}`);
   if (description) lines.push(`DESCRIPTION:${description}`);
   if (organizer) lines.push(`ORGANIZER;CN=${organizer.name}:mailto:${organizer.address}`);
   for (const a of attendees) lines.push(`ATTENDEE;CN=${a.name};PARTSTAT=${a.partstat ?? "NEEDS-ACTION"};RSVP=TRUE:mailto:${a.address}`);
-  lines.push("END:VEVENT", "END:VCALENDAR");
+  lines.push("END:VEVENT");
+  return lines;
+}
+
+/**
+ * A small VCALENDAR with one VEVENT (UTC times). `rrule` (DAILY or WEEKLY, with INTERVAL, COUNT or
+ * a UTC UNTIL) and `exdates` make it a series; `overrides` ([{recurrenceId, …the same fields}]) add
+ * its changed occurrences.
+ */
+export function ics({ overrides = [], ...fields }) {
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Signals test//EN", ...veventLines(fields)];
+  for (const o of overrides) lines.push(...veventLines({ ...fields, rrule: undefined, exdates: [], ...o }));
+  lines.push("END:VCALENDAR");
   return lines.join("\r\n") + "\r\n";
+}
+
+/**
+ * A CalDAV expand of one object over [from, to): its instances that overlap, each a VEVENT in UTC
+ * with a RECURRENCE-ID (a single event as it is), or null when none does. Series: DAILY and WEEKLY
+ * RRULEs (INTERVAL, COUNT, UTC UNTIL), EXDATEs and overrides.
+ */
+export function expandIcs(data, from, to) {
+  const blocks = data.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT\r?\n?/g) ?? [];
+  const one = (block) => parseEvents(`BEGIN:VCALENDAR\r\n${block.trimEnd()}\r\nEND:VCALENDAR\r\n`)[0];
+  const overlaps = (s, e) => s < to && Math.max(e, s + 1) > from;
+  const out = [];
+  const parsed = blocks.map((block) => ({ block, ev: one(block) })).filter((x) => x.ev);
+  const overridden = new Set(parsed.filter((x) => x.ev.recurrenceId !== null).map((x) => x.ev.recurrenceId));
+  for (const { block, ev } of parsed) {
+    if (ev.recurrenceId !== null || !ev.rrule) {
+      if (overlaps(ev.start, ev.end)) out.push(block.trimEnd());
+      continue;
+    }
+    const rule = Object.fromEntries(ev.rrule.split(";").map((p) => p.split("=")));
+    const step = (rule.FREQ === "WEEKLY" ? 7 : 1) * 86400_000 * (Number(rule.INTERVAL) || 1);
+    const until = rule.UNTIL ? Date.UTC(+rule.UNTIL.slice(0, 4), +rule.UNTIL.slice(4, 6) - 1, +rule.UNTIL.slice(6, 8), +rule.UNTIL.slice(9, 11) || 0, +rule.UNTIL.slice(11, 13) || 0, +rule.UNTIL.slice(13, 15) || 0) : Infinity;
+    const length = ev.end - ev.start;
+    for (let k = 0, at = ev.start; at < to && at <= until && (!rule.COUNT || k < Number(rule.COUNT)); k++, at += step) {
+      if (ev.exdates?.includes(at) || overridden.has(at) || !overlaps(at, at + length)) continue;
+      const body = block.trimEnd().split(/\r?\n/).filter((l) => !/^(DTSTART|DTEND|RRULE|EXDATE|DURATION|RECURRENCE-ID)[;:]/.test(l));
+      body.splice(1, 0, `DTSTART:${utcStamp(at)}`, `DTEND:${utcStamp(at + length)}`, `RECURRENCE-ID:${utcStamp(at)}`);
+      out.push(body.join("\r\n"));
+    }
+  }
+  if (!out.length) return null;
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Signals test//EN", ...out, "END:VCALENDAR"].join("\r\n") + "\r\n";
 }

@@ -12,5 +12,8 @@
   "calendars": [],
   "soonMinutes": 10,
   "soonCards": true,
-  "invites": "wake"
+  "invites": "card",
+  "meetingCards": true,
+  "meetingWindowDays": 2,
+  "skipCalendars": []
 }

@@ -28,6 +28,9 @@ export const ACTION_MAX_STDOUT = 64 * 1024;
 const CLEARED_NOTE = "Cleared before it went out";
 /** The most open cards cards.json lists per source. */
 export const CARDS_MAX = 2000;
+/** cards.json's `closed`: the source's cards closed (not expired) in the last 3 days, at most this many. */
+export const CLOSED_CARDS_MAX = 500;
+export const CLOSED_CARDS_MS = 3 * 86_400_000;
 /** A delivery in flight: a `resolves` or a close update that reaches it only flags it here; `close` keeps the update's outcome. */
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
@@ -478,7 +481,7 @@ export class SignalsService {
       if (claim) { if (update.close) { claim.cleared = true; claim.close = { close: update.close, note: update.note ?? null }; } continue; }
       if (row.status === "held") {
         if (update.close) this.store.finish(entry.id, update.id, "done", short(`${closeWords(update)} before it went out`, 200), this.now(), ["held"]);
-        else if (update.card) this.store.setCard(entry.id, update.id, update.card);
+        else if (update.card) this.store.setCard(entry.id, update.id, update.card, update.priority);
         else if (update.snooze !== undefined && update.snooze > this.now()) this.store.requeue(entry.id, update.id, "held", update.snooze, ["held"]);
         continue;
       }
@@ -495,8 +498,8 @@ export class SignalsService {
           continue;
         }
         if (update.card) {
-          const result = await this.deps.feed.publish(this.cardSpec(entry, key, update.card, row.priority), bot, cardGroup(entry.id), undefined, sourceCardCap(entry));
-          if (result.status === "updated") this.store.setCard(entry.id, update.id, update.card);
+          const result = await this.deps.feed.publish(this.cardSpec(entry, key, update.card, update.priority ?? row.priority), bot, cardGroup(entry.id), undefined, sourceCardCap(entry));
+          if (result.status === "updated") this.store.setCard(entry.id, update.id, update.card, update.priority);
         }
         if (update.read) this.deps.feed.read?.(key, bot);
       } catch (error) {
@@ -521,8 +524,9 @@ export class SignalsService {
    * Writes <source>/cards.json: the source's cards still on Home (open, snoozed, or held for quiet
    * hours), each with its event id, kind, key, state and the card's `ref` (what the source put there
    * to find its subject again: ids and times, never a body), so the source can check them against
-   * the outside world and print updates for them. Written before each run, after each batch and on
-   * the health tick; only when it changed, or when the file is gone.
+   * the outside world and print updates for them. `closed` lists the cards closed in the last 3
+   * days (not expired), with how (the feed state) and the outcome. Written before each run, after
+   * each batch and on the health tick; only when it changed, or when the file is gone.
    */
   writeCards(entry: SourceEntry): void {
     if (!entry.config || this.disposed) return;
@@ -541,12 +545,23 @@ export class SignalsService {
       if (!row || row.source !== entry.id || row.result !== "card") continue;
       cards.push({ id: row.event_id, kind: row.kind, key: item.key, state: item.state === "snoozed" ? "snoozed" : "open", unread: item.unread, working: !!item.working, at: row.at, ref: refOf(row) });
     }
-    const body = JSON.stringify({ v: 1, cards });
+    // The cards closed lately, and how (the user's Won't do, a rule's cancelled…), so a source can
+    // tell a card the user closed from one that never reached Home (over its cardCap or rate).
+    const listed = new Set(cards.map((card) => card.id));
+    const closed: Record<string, unknown>[] = [];
+    for (const row of this.store.recentCards(entry.id, now - CLOSED_CARDS_MS, CLOSED_CARDS_MAX)) {
+      if (listed.has(row.event_id) || row.status === "held") continue;
+      const key = cardKey(entry.id, row.event_id);
+      const item = this.deps.feed.item(key, row.bot_id ?? botId);
+      if (!item || item.state === "new" || item.state === "snoozed" || item.state === "expired") continue;
+      closed.push({ id: row.event_id, kind: row.kind, key, how: item.state, outcome: item.closedAs ?? null, at: row.at, ref: refOf(row) });
+    }
+    const body = JSON.stringify({ v: 1, cards, closed });
     const file = join(entry.dir, "cards.json");
     if (this.cardsWritten.get(entry.id) === body && existsSync(file)) return;
     const temp = `${file}.${process.pid}.tmp`;
     try {
-      writeFileSync(temp, `${JSON.stringify({ v: 1, at: now, cards })}\n`, { mode: 0o600 });
+      writeFileSync(temp, `${JSON.stringify({ v: 1, at: now, cards, closed })}\n`, { mode: 0o600 });
       chmodSync(temp, 0o600);
       renameSync(temp, file);
       this.cardsWritten.set(entry.id, body);

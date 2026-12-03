@@ -15,6 +15,10 @@ export const CALENDAR_DEFAULTS = {
   myAddresses: [],
   calendars: [],
   soonMinutes: 10,
+  invites: "card",
+  meetingCards: true,
+  meetingWindowDays: 2,
+  skipCalendars: [],
 };
 
 /**

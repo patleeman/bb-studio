@@ -215,6 +215,27 @@ asking, and `feed_filters` declares your filter chips. Plugins use the
 action, Studio sends it back to you, you do the work, and you resolve the
 item.
 
+### What goes in the feed
+
+The feed holds what the user would want to see, sorted by when it matters.
+Every publisher follows these rules:
+
+- **Now & next is timed:** meetings, due tasks and reminders, and snoozed
+  items. Meetings come from the calendar's Signals source; don't publish
+  them yourself.
+- **The Inbox is untimed,** for things the user handles themselves: every
+  email, your questions and decisions that need them, daily briefs and
+  outages. A daily brief is one item a day: publish it under one key, so
+  today's replaces yesterday's. An outage is one item per outage: update it
+  while it lasts and resolve it when it ends.
+- **What you did goes only to Handled for you.** Report "I did X" with
+  `feed_handled`, never as an item in the Inbox.
+- **No progress and no repeats.** "Still working on it" never goes in the
+  feed, and neither does a second item for something already there: update
+  that item.
+- **Only Needs you pushes to the phone** (`bot_needs_you`). Feed items never
+  push.
+
 ### The flow
 
 1. Prepare the work first: the draft, the answer, the change. Then call

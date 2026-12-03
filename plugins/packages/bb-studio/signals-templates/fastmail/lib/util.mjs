@@ -90,6 +90,20 @@ export function readCards(dir = sourceDir()) {
   }
 }
 
+/**
+ * The source's cards closed in the last 3 days (cards.json's `closed`, not expired ones):
+ * [{id, kind, key, how, outcome, at, ref}]. `how` is the feed state (done, dismissed, wont_do);
+ * `outcome` what it closed as (a rule's cancelled, the user's wont_do…). [] when there's none.
+ */
+export function readClosedCards(dir = sourceDir()) {
+  try {
+    const file = JSON.parse(readFileSync(join(dir, "cards.json"), "utf8"));
+    return Array.isArray(file?.closed) ? file.closed.filter((c) => c && typeof c.id === "string" && c.ref && typeof c.ref === "object") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** A short hash of a card's place, so cards.json can tell a new place without holding it. */
 export const placeHash = (place) => shortHash(String(place ?? ""));
 

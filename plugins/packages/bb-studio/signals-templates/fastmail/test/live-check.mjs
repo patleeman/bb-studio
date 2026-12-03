@@ -19,6 +19,11 @@
 //       checks each one against Fastmail as a resync would (the mail's Inbox, Trash, $seen and
 //       replies in Sent; the event's time, status and the user's answer). Prints counts only: open
 //       cards checked, and how many would change, by change. Changes nothing, prints no event.
+//   node test/live-check.mjs meetings [--signals <Signals data folder>] [--dir <installed fastmail-calendar>]
+//       read-only: reads the meeting window (now through the end of tomorrow, or the source's
+//       meetingWindowDays) as the source does, and compares it with the meeting cards in the source's
+//       cards.json. Prints counts only: events in the window, open meeting cards, cards it would
+//       publish, and changes it would make, by change. Saves no state, prints no event.
 //   node test/live-check.mjs invite-roundtrip --calendar <name or number> [--dir …]
 //       WRITES: creates a test event 30 days out with a made-up organizer (example.invalid,
 //       SCHEDULE-AGENT=CLIENT so the server sends no scheduling mail), accepts it through the
@@ -249,13 +254,46 @@ async function sync() {
   if (failed) process.exit(1);
 }
 
+async function meetings() {
+  const signals = opt("--signals");
+  const calDir = resolve(opt("--dir") ?? (signals ? join(signals, "sources", "fastmail-calendar") : join(here, "..", "calendar")));
+  process.env.SIGNALS_DIR = calDir;
+  const { readCards, readClosedCards, stateFile } = await import("../lib/util.mjs");
+  const { openCalendar, watchedCalendars } = await import("../lib/account.mjs");
+  const { meetingRun, meetingSettings } = await import("../lib/meetings.mjs");
+  const { settings, dav, me, error } = openCalendar();
+  if (error) {
+    console.log("meetings: credentials missing; skipped");
+    process.exit(78);
+  }
+  const counts = (by) => Object.entries(by).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
+  try {
+    const calendars = await watchedCalendars(dav, settings);
+    const now = Date.now();
+    const ctx = { now, me, tz: settings.timezone, link: settings.calendarLink };
+    // The state as saved (what was already printed), read only: nothing here is written.
+    const state = stateFile("meetings.json", calDir).read({});
+    const prevIndex = stateFile("calendar-index.json", calDir).read({});
+    const run = await meetingRun({ dav, settings, calendars, cards: readCards(calDir), closed: readClosedCards(calDir), state, ctx, prevIndex });
+    const days = meetingSettings(settings).days;
+    console.log(`meetings: ${meetingSettings(settings).on ? "on" : "off"}; window: ${days} day(s), ${Math.round((run.window.end - now) / 3600_000)} h left`);
+    console.log(`meetings: events in the window: ${run.counts.inWindow}; open meeting cards: ${run.counts.openCards}`);
+    console.log(`meetings: cards it would publish: ${run.counts.publish}; changes it would make: ${run.counts.changes} (${counts(run.counts.byChange)})`);
+  } catch (err) {
+    // A status or the error's kind only: a message may hold a path with the account's address.
+    console.log("meetings: check failed:", err.status ? `HTTP ${err.status}` : err.name ?? "error");
+    process.exit(1);
+  }
+}
+
 if (mode === "mail") await mail();
+else if (mode === "meetings") await meetings();
 else if (mode === "sync") await sync();
 else if (mode === "mail-actions") await mailActions();
 else if (mode === "contacts") await contacts();
 else if (mode === "calendar") await calendar({ roundtrip: false });
 else if (mode === "invite-roundtrip") await calendar({ roundtrip: true });
 else {
-  console.log("usage: live-check.mjs mail | mail-actions | contacts | calendar | sync [--signals <folder>] | invite-roundtrip --calendar <name> [--dir <source folder>]");
+  console.log("usage: live-check.mjs mail | mail-actions | contacts | calendar | sync [--signals <folder>] | meetings [--signals <folder>] | invite-roundtrip --calendar <name> [--dir <source folder>]");
   process.exit(2);
 }

@@ -44,7 +44,7 @@ The Signals data folder is `<Studio data dir>/signals`. On BB Studio that is
    Other paths or key names go in each source's `settings.json` (`credentialsFile`, `tokenKey`, `usernameKey`, `passwordKey`).
 
    With no plaintext files (a secret store), set `credentialsCommand` instead: an argv list such as `["/home/me/.local/bin/secret", "env", "fastmail-api"]` whose stdout is the same `KEY=VALUE` lines. The first item must be an absolute path; it runs without a shell, has 15 s and at most 64 KB of output, and its stderr is discarded. The timeout kills only that command, so a wrapper script should `exec` the real one. When both are set, the command wins and `credentialsFile` is not read; an empty `credentialsCommand` (`""` or `[]`) counts as unset. The two are parsed differently: the command's output follows the health templates' rules (a trailing ` # comment` is dropped and spaces inside a quoted value are kept), while a `credentialsFile` is read as before (quotes stripped, every space removed, no comment handling). Keep the values free of spaces and comments and both give the same result. A failing command stops the source with exit 78 and a note that names only the command's basename and exit code, never its output. The helper is `lib/credentials.mjs`, shared with the health templates (docs/signals-health.md, "Credentials").
-2. **Copy the templates** and set the owners. `--comms` is the runner (or thread) that handles mail and invites. `--home` is the one that handles calendar changes.
+2. **Copy the templates** and set the owners. `--comms` is the runner (or thread) that handles mail (and invites, with `invites: "wake"`). `--home` is the one woken for calendar changes that no card shows.
    ```sh
    signals-templates/fastmail/install --signals ~/.bb-studio/plugins/studio/signals \
      --comms run_<comms runner> --home run_<home runner> \
@@ -56,8 +56,8 @@ The Signals data folder is `<Studio data dir>/signals`. On BB Studio that is
    - `commsOwner`, `homeOwner`: the wake targets. The installer sets them.
    - `myAddresses`: extra addresses of yours (aliases), lowercase. The CalDAV username always counts. The mail source also learns your From addresses from Sent.
    - Mail: `knownAddresses`, `knownDomains` (always wake Comms), `dropSenders` (regexes for senders to drop), `mailLink` (the web link template), `mailCards`, `mailFilter` and `mailFilters` (below).
-   - Calendar: `timezone` (for all-day and floating times and the summaries), `calendars` (names or hrefs to watch; empty means all event calendars), `soonMinutes` (10), `soonCards` (true), `invites` (`"wake"` wakes Comms; `"card"` publishes an invite card with Accept, Maybe and Decline).
-   - The quiet hours and `cardCap` (the mail source's 500 open cards) are in `source.json`. An upgrade keeps an installed `source.json`: add `"cardCap": 500` to it by hand.
+   - Calendar: `timezone` (the user's clock: the meeting window's days, all-day and floating times, the summaries), `calendars` (names or hrefs to watch; empty means all event calendars), `soonMinutes` (10), `soonCards` (true), `invites` (`"card"`, the default, publishes an invite card with Accept, Maybe and Decline; `"wake"` wakes Comms instead), `meetingCards` (true: every meeting in the window is a card; below), `meetingWindowDays` (2: today and tomorrow; 1 to 14) and `skipCalendars` (names, case aside, or hrefs of watched calendars whose meetings get no meeting cards, such as a shared family calendar).
+   - The quiet hours, `cardCap` and `maxEventsPerMinute` are in `source.json`. The mail source's `cardCap` is 500 (every email a card). The calendar source's is 200 and its `maxEventsPerMinute` 120: two days of meetings (recurring ones count once per instance), open invite cards, and a run that publishes the window at once all fit, with room to spare; the source itself prints at most 25 new meeting cards and 25 card changes a run, so it stays under the rate limit, and the rest come a minute later. An upgrade keeps an installed `source.json`: add these to it by hand.
 4. **Turn them on** from the Signals page.
 5. **Check** them with the live check below, then watch the Signals page's recent-events log for a day.
 
@@ -166,14 +166,92 @@ Nothing is backfilled: only mail that arrives after the change becomes a card.
 
 | Event | Result |
 |---|---|
-| `cal.soon` (starts within 10 minutes) with an https call link | card, urgent: kind `event`, "<title> in N min"; its primary **Join** is the call link, opened on the device showing the card; the feed's own Snooze |
-| `cal.soon` without a call link | drop (nothing to join; Home was already woken for it within 2 h) |
-| `cal.invite` (someone else's event with you as an attendee who hasn't answered) | wake Comms (urgent within 2 h); or, with `invites: "card"`, an invite card answered by `actions/answer-invite` |
-| `cal.new`, `cal.changed`, `cal.cancelled` starting (at the new or the old time) within 24 h | wake Home, urgent within 2 h |
+| `cal.meeting` (a meeting in the window with no card yet) | card, kind `event`: the meeting card (below); urgent in its last `soonMinutes` |
+| `cal.sync` for a meeting card | the card moves, is raised, or closes (below) |
+| `cal.soon` (starts within 10 minutes) with an https call link, for a meeting with no meeting card (`meetingCards` off, or a skipped calendar) | card, urgent: kind `event`, "<title> in N min"; its primary **Join** is the call link, opened on the device showing the card; the feed's own Snooze |
+| `cal.soon` without a call link | drop (nothing to join) |
+| `cal.invite` (someone else's event with you as an attendee who hasn't answered) | an invite card answered by `actions/answer-invite` (Accept, Maybe, Decline); with `invites: "wake"`, wake Comms (urgent within 2 h) |
+| `cal.new`, `cal.changed`, `cal.cancelled` that a meeting card shows (a timed event in a calendar that isn't skipped, at the new or the old time in the window) | drop: its card shows the change |
+| other `cal.new`, `cal.changed`, `cal.cancelled` starting (at the new or the old time) within 24 h (all-day events, skipped calendars, `meetingCards` off) | wake Home, urgent within 2 h |
 | the same, later than 24 h or already over | digest |
 | an event you declined changed | digest |
 
-The Home wake's note says what Home should do with its own Now & next item:
+### Meeting cards
+
+With `meetingCards` on (the default), Home's **Now & next** shows the
+calendar: every timed meeting from now through the end of tomorrow, on the
+user's clock (`timezone`; `meetingWindowDays` sets how many days), that isn't
+cancelled or declined, is a card of kind `event`. Its anchor is the start, its
+end is set, and the payload carries the place (or the call link when there's
+no place), the attendees with their answers, and the calendar's name. Its
+actions are **Open in Fastmail** (`calendarLink`), **Join** (the call link,
+when there is one), the feed's Snooze and **Won't go**. It leaves at its end
+(`expiresAt` is the end): an ended meeting closes as expired, with no Handled
+row.
+
+The source keeps the cards in step on **every** poll, not only when CalDAV
+reports a change: each run reads the window with a server-side `expand` (one
+REPORT per calendar), so each instance of a recurring meeting is its own card,
+and compares it with the meeting cards in `cards.json`:
+
+| In the window | The card |
+|---|---|
+| a meeting with no card (new in Fastmail, or a new day brought it into the window) | published at once (`cal.meeting`) |
+| moved, within the window | published again in place: the new time, anchor and expiry |
+| retitled, a new place, or moved to another calendar | published again in place |
+| in its last `soonMinutes` | raised (urgent, which the feed shows as high) once, with **Join** first; Join closes the card as done when tapped. This is the "starts soon" card: there is no second one |
+| moved out of the window (next week), made all-day, or moved to a skipped calendar | closed as `moved`, note "in Fastmail" |
+| cancelled (`STATUS:CANCELLED`, an EXDATE, a series shortened) or deleted | closed as `cancelled`, note "in Fastmail" |
+| declined | closed as `declined`, note "in Fastmail" |
+| ended | nothing: it expires at its end |
+
+Each close adds a Handled row ("Cancelled in Fastmail: Standup"); moves and
+the soon promotion don't. A card whose instance is no longer in the window is
+looked up (a multiget, a GET for any the multiget didn't answer, and a search
+by UID in the other calendars) to tell how it went: cancelled or deleted,
+declined, or else moved out (closed as `moved`). That includes a calendar
+added to `skipCalendars`, a smaller `meetingWindowDays`, and a recurring
+meeting whose series moved as a whole (the old instance's card closes as
+moved and the new instance gets a card). One case stays open: a single event
+whose calendar was read and whose time is still in the window, which the
+range didn't list (a server hiccup must not close cards).
+
+Some cases the source decides without asking:
+
+- **One card per instance.** An instance is its UID and recurrence id. A
+  single event made recurring, or a series made single, keeps its card: the
+  card is matched by UID and start and re-keyed in place.
+- **cards.json is the truth.** An instance with no open card and no closed
+  one in `cards.json` (its `closed` list: the last 3 days) is printed again on
+  the next poll, under a new id (`meet:<hash>:<start>:<n>`). So a card that
+  never reached Home, over the rate limit or the `cardCap`, isn't lost. The
+  source waits 45 s after a print for Signals to list it
+  (`state/meetings.json`); a card change that didn't take is printed again
+  the same way. Meeting events come first in a poll's output, so a bulk
+  calendar change can't push them over the rate limit.
+- **Closes.** A card the user closed (Won't go, Join) stays closed, matched
+  by UID and recurrence id, unless the meeting moves to another day. A card
+  the source closed (cancelled, declined, moved out) gets a new card when its
+  meeting comes back (accepted again, restored).
+- **Invites.** While an invite waits for your answer on its invite card, it
+  has no meeting card. Once you answer (on the card or in Fastmail), the
+  invite card closes and the meeting card comes on the next poll. With
+  `invites: "wake"` (no invite card), the meeting card shows at once. An
+  invite answered in its last minutes may already have a "starts soon" card:
+  the meeting card closes it as it goes out (`resolves`, no Handled row).
+- **All-day events are left out.** Home V1 draws a meeting row with its start
+  time and treats a start anchor as "now" while it runs, so an all-day event
+  would show at midnight and sit in the title-bar heads-up all day. They come
+  back when Home can show a day row; until then their changes wake Home as
+  before.
+- **Skipped calendars** (`skipCalendars`) aren't read for the window. Their
+  meetings keep the old behaviour: the "starts soon" card and Home wakes.
+
+With `meetingCards` off, nothing of this runs, and the calendar behaves as
+before: "starts soon" cards for meetings with a call link, and Home wakes for
+changes within 24 h.
+
+The Home wake's note (for the changes no meeting card shows) says what Home should do with its own Now & next item:
 "moved in Fastmail: update your Now & next item to the new time", "cancelled in
 Fastmail: close your Now & next item", or "changed in Fastmail: update your Now
 & next item if it shows this meeting". Signals puts the note in each event of
@@ -221,7 +299,8 @@ card came: a message a Fastmail rule filed straight to a folder closes only
 when it moves again.
 
 **Calendar cards** (the "starts soon" card and the invite card; matched by the
-event's href and uid, and an occurrence by its recurrence id). The objects that
+event's href and uid, and an occurrence by its recurrence id; meeting cards are
+checked against the window on every run instead, above). The objects that
 changed since the last sync token decide which cards to look at:
 
 | In Fastmail | The card |
@@ -238,11 +317,13 @@ A moved meeting with an open soon card gets no second soon card at its new
 time: the open one is updated. Every close adds a Handled row, such as
 "Archived in Fastmail: Friend: Photos" or "Cancelled in Fastmail: Standup in 7 min".
 
-**Home's own meeting items** in Now & next belong to the Home runner, another
-publisher. Signals never edits them. The calendar source's `cal.changed` and
-`cal.cancelled` wake Home as before (within 24 h of the new or the old time),
-and the note tells Home what to do (above). Home updates or resolves its own
-item.
+**Home's own meeting items.** With meeting cards on, the Home runner no
+longer publishes meetings: the calendar source does, and it isn't woken for
+changes a meeting card shows. Items Home published before stay its own;
+Signals never edits them. For the changes no card shows (all-day events,
+skipped calendars, `meetingCards` off), `cal.changed` and `cal.cancelled` wake
+Home as before (within 24 h of the new or the old time), and the note tells
+Home what to do (above).
 
 **Resync.** When the server can't calculate Email changes from the saved state
 (`cannotCalculateChanges`), the mail source starts from now and checks every
@@ -256,6 +337,10 @@ how many open cards it checked. New mail or events from the lost window are
 still skipped.
 
 ## "Starts in 10 minutes"
+
+With meeting cards on, a meeting's own card is raised in its last minutes
+(above), and this card is only for meetings with no meeting card (skipped
+calendars, invites still waiting on their invite card, `meetingCards` off).
 
 The calendar poll source runs every 60 s. Each run asks every calendar for
 events in the next `soonMinutes` + 30 s, using a server-side `expand`, so
@@ -513,8 +598,9 @@ node --test test/*.test.mjs
 - `test/unit.test.mjs`: the iCalendar parser (folding, quoted params, time zones, all-day, durations, call links, EXDATE), `setPartstat`, the CalDAV XML reader, the SSE parser, `toMailEvent`, the mail and calendar rules, and change classification (new, invite, changed, replay, cancelled, deleted). For changes made in Fastmail: reading `cards.json`, the sync events, what each card's change is (moved, edited, cancelled, gone, answered, declined; an occurrence through its override, an EXDATE or a moved series; an event moved to another calendar is edited, never cancelled), a series shortened by UNTIL (a date or a time) or COUNT (daily, with an interval, weekly on several days), where a message went (Trash, Junk, Archive, only Sent/All, Snoozed, another folder, or a card that came filed), the email card's `ref` (ids and the subject only), and the `mail.sync` and `cal.sync` rules (read, close, `junk`, `filed` with the folder, `forwarded`, snooze with or without a wake time, publish again, a soon card moved past 2 h), and Home's notes.
 - `test/mail-actions.test.mjs`: the mail action script against the fake server, which takes writes the way Fastmail does (`Email/set` patches and creates, `EmailSubmission/set` with creation references and `onSuccessUpdateEmail`, `Identity/get`; `accountReadOnly` for the read-only token, `unknownMethod` without the submission capability). Archive and read act once; send and forward go out once across retries, a second run at the same time, a submission Fastmail took but answered too late, and a draft left behind; a refused submission leaves no draft and is never `ok`; a card whose sender doesn't match sends nothing; no, read-only or refused tokens write nothing; slow answers end in a note within the limit.
 - `test/contacts.test.mjs`: the contacts lookup against the fake server's `ContactCard/query` and `/get` (RFC 9610 filters, OR, back-references; contacts only for the writable token, and hooks for a token without them and a server that takes only the free-text filter). People by name and by address, at most 20, names and addresses only, nothing written; nothing typed asks nothing; no contacts capability answers `available: false` with a note; the read-only token and a missing token look up nothing; a slow server ends in a note within the limit.
-- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential or a failing `credentialsCommand`, credentials from a command, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series. With a `cards.json`: mail read, archived, trashed, destroyed and replied to (a draft that is then sent) in Fastmail becomes `mail.sync`, and a card with an action running is left alone; Junk, a Receipts folder, Snoozed with a wake time (the fake server's snooze extension) and only Sent close or snooze their cards, and Snoozed with no wake time leaves its card; a reply counts only to the card's sender or Reply-To or naming its message, a forward to someone else naming it is `forwarded`, and a message to someone else naming nothing is no change; a lost Email state checks every open card; a moved meeting and an answered invite become `cal.sync`, with no second soon card; a deleted event closes its card; an expired sync token checks every open card of that calendar; an event moved to another calendar updates its card (new href), in one sync and on a resync, with no `cal.cancelled`; and `live-check sync` prints counts only and writes nothing. The fake server's `Email/changes` lists created, updated and destroyed ids as RFC 8621 says, and it can forget Email states and expire sync tokens.
-- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits. With `mailCards` on, a friend's mail is an email card: Draft reply wakes Comms and its draft comes back on the open card; Forward's field finds a contact through `feed.recipients.search` and the same script's lookup; Send reply, Forward and Archive run `actions/mail` through the feed's script runner, act on the fake Fastmail once, and close the card as `sent`, `forwarded` and `archived`. Changes made in the fake Fastmail reach the cards: read keeps the card open and read; archived, trashed and replied close it (`archived`, `deleted`, `replied`, note "in Fastmail") with a Handled row; filed to Receipts closes as `filed` "in Receipts in Fastmail"; snoozed with a wake time snoozes the card until then; `cards.json` holds only ids, state and each card's `ref` (no body, addresses, organizer or link); a forgotten Email state checks every open card. A moved meeting updates its soon card in place (time, anchor, expiry, no second card) and wakes Home with the note; a moved invite follows; one accepted in Fastmail closes as `accepted`; a move past 2 h closes the soon card as `moved`; a meeting moved to another calendar keeps its card open and its `ref` follows the new href; a deleted event closes it as `cancelled`; an expired sync token checks the calendar's open cards. Nothing is written to Fastmail.
+- `test/meetings.test.mjs`: meeting cards. The window on the user's clock (New York, UTC, Tokyo, an unknown zone; `meetingWindowDays` 1 and 7; across the DST changes in New York and Chile's skipped midnight); a run against a fake CalDAV that expands like a server: one card per timed meeting in the window (not all-day, declined, cancelled, over or later), each id printed once; the day rolling over brings Friday in at Thursday 00:00 with no change in CalDAV; a recurring meeting is one card per instance, and an override's cancel, an override's move and an EXDATE reach only their instance; moved within the window, renamed, moved out, declined and deleted; an ended meeting is left to expire; cards.json as the truth (a print that never reached Home goes again on the next poll under a new id, and so does a card change that didn't take); a card the user closed stays closed unless its meeting moves to another day, one the source closed comes back with its meeting; a single event made recurring and back keeps its card, re-keyed; an open card outside the window closes (a calendar now skipped, a smaller window) while one the range merely missed stays; an invite answered in its last minutes closes its "starts soon" card; the soon promotion (once; a meeting first seen in its last minutes goes out raised); invites waiting on an invite card; skipped calendars (by name or href). The rules: the meeting card's payload, actions, expiry and `ref`; each `cal.sync` change; changes a card shows don't wake Home.
+- `test/e2e.test.mjs`: installs the templates into a scratch folder and runs the real scripts against `test/mock-fastmail.mjs`, a fake JMAP (session, API, EventSource) and CalDAV server. It runs them the way signals.md describes (`test/harness.mjs`): push streaming with a restart from the cursor, rules routing, exit 78 on a missing or refused credential or a failing `credentialsCommand`, credentials from a command, an expired state, the poll cursor, invites accepted through the card action and the CLI, a moved or deleted event, hostile hrefs (from the server's XML, `--href` and a card's event) and a hostile JMAP session (a second server checks that nothing reaches it), ETag conflicts, and answering one occurrence of a series. With a `cards.json`: mail read, archived, trashed, destroyed and replied to (a draft that is then sent) in Fastmail becomes `mail.sync`, and a card with an action running is left alone; Junk, a Receipts folder, Snoozed with a wake time (the fake server's snooze extension) and only Sent close or snooze their cards, and Snoozed with no wake time leaves its card; a reply counts only to the card's sender or Reply-To or naming its message, a forward to someone else naming it is `forwarded`, and a message to someone else naming nothing is no change; a lost Email state checks every open card; a moved meeting and an answered invite become `cal.sync`, with no second soon card; a deleted event closes its card; an expired sync token checks every open card of that calendar; an event moved to another calendar updates its card (new href), in one sync and on a resync, with no `cal.cancelled`; and `live-check sync` prints counts only and writes nothing. "Meeting cards" (its own fake server, the defaults): the first run fills the window (a daily series' instances today and tomorrow and a lunch; not next week or an all-day holiday); a move updates the card in place and wakes nobody; a move into the last minutes raises the same card with Join first and no `cal.soon`; one cancelled occurrence and a deleted event close their cards "in Fastmail"; an invite is an invite card by default and its meeting card comes once it's accepted; `live-check meetings` prints counts only and writes no state. The fake server's `Email/changes` lists created, updated and destroyed ids as RFC 8621 says, and it can forget Email states and expire sync tokens.
+- `src/signals/fastmail.e2e.test.ts` (vitest, in `pnpm test`): the same templates through the real Signals core and feed. Mail from a known person wakes the staged Comms runner's thread, a newsletter drops, and a stranger goes to a staged Jev and lands in the digest. A new event within 2 h wakes Home. The "starts soon" card's primary is its call link (a link the app opens and closes, never sent to Signals), and the invite card's Accept answers through CalDAV. Stopping Signals closes the push script's stdin, and it exits. With `mailCards` on, a friend's mail is an email card: Draft reply wakes Comms and its draft comes back on the open card; Forward's field finds a contact through `feed.recipients.search` and the same script's lookup; Send reply, Forward and Archive run `actions/mail` through the feed's script runner, act on the fake Fastmail once, and close the card as `sent`, `forwarded` and `archived`. Changes made in the fake Fastmail reach the cards: read keeps the card open and read; archived, trashed and replied close it (`archived`, `deleted`, `replied`, note "in Fastmail") with a Handled row; filed to Receipts closes as `filed` "in Receipts in Fastmail"; snoozed with a wake time snoozes the card until then; `cards.json` holds only ids, state and each card's `ref` (no body, addresses, organizer or link); a forgotten Email state checks every open card. A moved meeting updates its soon card in place (time, anchor, expiry, no second card) and wakes Home with the note; a moved invite follows; one accepted in Fastmail closes as `accepted`; a move past 2 h closes the soon card as `moved`; a meeting moved to another calendar keeps its card open and its `ref` follows the new href; a deleted event closes it as `cancelled`; an expired sync token checks the calendar's open cards. With meeting cards (the defaults): a meeting there before Signals starts is a card in Now & next (anchor, end, expiry, place, attendees, calendar; Open in Fastmail, Join, Snooze, Won't go); moved an hour later, the same card moves; moved into its last minutes, the same card is raised to high with Join first, and no second card comes; cancelled, it closes as `cancelled` "in Fastmail" with a Handled row; Home is never woken. Nothing is written to Fastmail.
 
 These tests run with `node --test`, not with the package's vitest suite, which covers `src/` only.
 
@@ -528,6 +614,7 @@ node test/live-check.mjs mail-actions --dir <signals>/sources/fastmail-mail  # r
 node test/live-check.mjs contacts --dir <signals>/sources/fastmail-mail      # read-only: the contacts lookup
 node test/live-check.mjs calendar --dir <signals>/sources/fastmail-calendar  # read-only
 node test/live-check.mjs sync --signals <signals>                            # read-only: the open cards against Fastmail
+node test/live-check.mjs meetings --signals <signals>                        # read-only: the meeting window against cards.json
 node test/live-check.mjs invite-roundtrip --calendar <name or number> --dir …  # writes, then deletes
 ```
 
@@ -541,6 +628,15 @@ read-only token and CalDAV reads. It prints two lines, for example
 `mail: open cards checked: 3; would change: 1 (archived 1)`, and never a subject,
 title or address. It changes nothing: the next change in Fastmail, or a resync,
 applies what it found.
+
+`meetings` reads the calendar source's meeting window as a run does (one
+range REPORT per calendar not skipped, then reads for any card whose meeting
+left the window) and compares it with the meeting cards in its `cards.json`.
+It prints three lines of counts, for example
+`meetings: events in the window: 9; open meeting cards: 7` and
+`meetings: cards it would publish: 2; changes it would make: 1 (moved 1)`. It
+writes nothing, not even `state/meetings.json`, and prints no title or
+address.
 
 `invite-roundtrip` creates a test event 30 days out. Its organizer is made up
 (`organizer@example.invalid`), and `SCHEDULE-AGENT=CLIENT` keeps the server
@@ -556,8 +652,10 @@ stored PARTSTAT, and deletes the event. Never point it at a real invite.
 - [ ] A mail from someone you've written to wakes Comms within seconds (the recent-events log shows `wake`, "known correspondent").
 - [ ] A newsletter drops with its reason, and a new sender gets an `ask`.
 - [ ] A reply in your own thread wakes Comms.
-- [ ] An event you create for later today wakes Home. Move it to next week: a digest line.
-- [ ] An event 12 minutes out gives a "starts in 10 minutes" card about two minutes later. Join opens the call on the device showing the card and closes the card, and Snooze brings it back.
+- [ ] `live-check meetings`: the count in the window matches your calendar for today and tomorrow (timed meetings you haven't declined).
+- [ ] An event you create for later today is a card in Now & next within a minute, and Home isn't woken. Move it: the same card moves. Move it to next week: it closes as moved, with a Handled row.
+- [ ] A meeting with a call link, 12 minutes out: about two minutes later its card is raised and Join comes first. Join opens the call on the device showing the card and closes the card, and Snooze brings it back.
+- [ ] Just after midnight, tomorrow's meetings are on Home without any change in Fastmail.
 - [ ] `invite list` shows your pending invites. `live-check invite-roundtrip` passes, which needs an app password with calendar write access.
 - [ ] Stop and start `fastmail-mail`: mail received while it was down arrives once, with no repeats.
 - [ ] Rename the token file: the source stops with a "down" alert that names the file, and starts again after the file is restored and the source restarted.

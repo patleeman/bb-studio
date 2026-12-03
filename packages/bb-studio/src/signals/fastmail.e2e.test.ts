@@ -91,7 +91,7 @@ describe("Fastmail templates through Signals", () => {
     writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD=${fake.password}\n`, { mode: 0o600 });
     // Mail that needs the user wakes Comms here (mailCards off); the email card path is its own test.
     editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: fake.sessionUrl, heartbeatSeconds: 1, mailCards: false }));
-    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card" }));
+    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card", meetingCards: false }));
     // No quiet hours in the test: they'd hold the normal-priority wakes.
     for (const dir of [mailDir, calDir]) editJson(join(dir, "source.json"), (s) => { delete s.quietHours; });
 
@@ -364,7 +364,7 @@ describe("Fastmail templates through Signals", () => {
     execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
     const calDir = join(root, "sources", "fastmail-calendar");
     writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD=${fake.password}\n`, { mode: 0o600 });
-    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card" }));
+    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base, invites: "card", meetingCards: false }));
     editJson(join(calDir, "source.json"), (s) => { delete s.quietHours; });
     editJson(join(root, "sources", "fastmail-mail", "source.json"), (s) => { s.enabled = false; });
 
@@ -443,5 +443,74 @@ describe("Fastmail templates through Signals", () => {
     await until(() => feedStore.get(retro.id)?.state === "done", 8000, "retro cancelled by the resync");
     expect(feedStore.get(retro.id)).toMatchObject({ closedAs: "cancelled" });
     expect(readFileSync(join(root, "logs", "fastmail-calendar.log"), "utf8")).toMatch(/sync token expired; starting from now .*1 open card\(s\) checked/);
+  }, 60_000);
+
+  it("meeting cards: a meeting appears in Now & next, moves in place, is raised with Join first in its last minutes (no second card), and closes when cancelled; Home isn't woken", async () => {
+    const fake = mock = await createMock();
+    const root = scratchRoot();
+    execFileSync(join(TEMPLATES, "install"), ["--signals", root, "--comms", "run_comms", "--home", "run_home", "--user-name", "Alex", "--timezone", "UTC"]);
+    const calDir = join(root, "sources", "fastmail-calendar");
+    writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD=${fake.password}\n`, { mode: 0o600 });
+    // The defaults: meeting cards on, invite cards.
+    editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: fake.base }));
+    editJson(join(calDir, "source.json"), (s) => { delete s.quietHours; });
+    editJson(join(root, "sources", "fastmail-mail", "source.json"), (s) => { s.enabled = false; });
+    const source = JSON.parse(readFileSync(join(calDir, "source.json"), "utf8")) as { cardCap: number; maxEventsPerMinute: number };
+    expect([source.cardCap, source.maxEventsPerMinute]).toEqual([200, 120]);
+
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const link = "https://meet.google.com/aaa-bbbb-ccc";
+    const review = (start: number, extra: Record<string, unknown> = {}) => ics({ uid: "review", summary: "Design review", start, end: start + HOUR, created: now, location: "Room 4", description: link,
+      attendees: [{ name: "Sam", address: "sam@example.test", partstat: "ACCEPTED" }], ...extra });
+    // There before Signals starts: the first run puts it on Home (no change needed).
+    fake.setEvent("work", "review.ics", review(now + 2 * HOUR));
+    const { feed, feedStore, sent, signals } = await wire(root);
+    const events = () => feedStore.openOf({ type: "plugin", id: PLUGIN }).filter((i) => i.kind === "event");
+    await until(() => events().length === 1, 10_000, "meeting card");
+    const card = events()[0]!;
+    expect(card).toMatchObject({
+      title: "Design review", priority: "normal", expiresAt: now + 3 * HOUR,
+      anchor: { type: "start", at: now + 2 * HOUR, end: now + 3 * HOUR },
+      payload: { title: "Design review", start: now + 2 * HOUR, end: now + 3 * HOUR, location: "Room 4", attendees: [{ name: "Sam", response: "accepted" }], calendar: "Work" },
+    });
+    expect(card.actions.slice(0, 2)).toMatchObject([{ id: "calendar", label: "Open in Fastmail", type: "link" }, { id: "join", label: "Join", type: "link", href: link }]);
+    expect(card.actions.map((a) => a.id)).toEqual(["calendar", "join", "snooze", "wont_do"]);
+
+    // Moved an hour later in Fastmail: the same card, at the new time.
+    fake.setEvent("work", "review.ics", review(now + 3 * HOUR, { sequence: 1 }));
+    await until(() => (feedStore.get(card.id)?.payload as { start?: number }).start === now + 3 * HOUR, 8000, "card moved");
+    expect(feedStore.get(card.id)).toMatchObject({ state: "new", anchor: { at: now + 3 * HOUR, end: now + 4 * HOUR }, expiresAt: now + 4 * HOUR });
+
+    // Moved to 6 minutes from now: the same card is raised, Join first. No separate "starts soon" card.
+    fake.setEvent("work", "review.ics", review(now + 6 * MIN, { sequence: 2 }));
+    await until(() => feedStore.get(card.id)?.priority === "high", 8000, "card raised");
+    expect(feedStore.get(card.id)!.actions[0]).toMatchObject({ id: "join", type: "link", href: link, outcome: "done" });
+    expect(feedStore.get(card.id)!.anchor).toMatchObject({ at: now + 6 * MIN });
+    await new Promise((resolve) => setTimeout(resolve, 900)); // a few more runs
+    expect(events().map((i) => i.id)).toEqual([card.id]);
+
+    // Cancelled in Fastmail: the card closes as cancelled, with a Handled row.
+    fake.setEvent("work", "review.ics", review(now + 6 * MIN, { sequence: 3, status: "CANCELLED" }));
+    await until(() => feedStore.get(card.id)?.state === "done", 8000, "card closed");
+    expect(feedStore.get(card.id)).toMatchObject({ closedAs: "cancelled", outcome: { ok: true, note: "in Fastmail" } });
+    expect(feedStore.handledSince("bot_main", 0).map((r) => r.text)).toContain("Cancelled in Fastmail: Design review");
+    // The user marks a meeting Won't go: cards.json lists it as closed, and a move later the same
+    // day doesn't bring it back.
+    const coffee = (start: number, sequence = 0) => ics({ uid: "coffee", summary: "Coffee", start, end: start + 30 * MIN, created: now, sequence });
+    fake.setEvent("personal", "coffee.ics", coffee(now + 2 * HOUR));
+    await until(() => events().some((i) => i.title === "Coffee"), 8000, "coffee card");
+    const cup = events().find((i) => i.title === "Coffee")!;
+    await feed.act(cup.id, "wont_do", {}, { reason: "Busy" });
+    type Listed = { cards: { id: string }[]; closed: { id: string; how: string; outcome: string | null; ref: { uid: string } }[] };
+    await until(() => (JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as Listed).closed.some((c) => c.ref.uid === "coffee"), 8000, "listed as closed");
+    expect((JSON.parse(readFileSync(join(calDir, "cards.json"), "utf8")) as Listed).closed.find((c) => c.ref.uid === "coffee")).toMatchObject({ how: "wont_do", outcome: "wont_do" });
+    fake.setEvent("personal", "coffee.ics", coffee(now + 3 * HOUR, 1));
+    await new Promise((resolve) => setTimeout(resolve, 1200)); // a few runs
+    expect(events().filter((i) => i.title === "Coffee")).toEqual([]);
+
+    // Home was never woken about it: the card showed every change.
+    expect(sent.filter((m) => m.threadId === "thr_run_home")).toEqual([]);
+    expect(signals.overview(50).events.filter((e) => e.source === "fastmail-calendar" && e.status === "failed")).toEqual([]);
+    expect(fake.puts).toEqual([]);
   }, 60_000);
 });

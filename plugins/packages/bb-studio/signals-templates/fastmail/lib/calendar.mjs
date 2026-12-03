@@ -241,7 +241,7 @@ export function instanceOf(events, card, prev) {
 
 const ANSWERED = new Set(["accepted", "declined", "tentative"]);
 /** The place a card shows for an event, as eventData and the rules' payload make it. */
-const shownPlace = (ev) => {
+export const shownPlace = (ev) => {
   const place = (ev.location ? clip(ev.location, 300) : null) || ev.conference;
   return place ? String(place).slice(0, 500) : null;
 };
@@ -282,7 +282,7 @@ export function cardChanges({ cards, objects, removed, prevIndex = {}, ctx }) {
     let change = null;
     if (!ev || ev.status === "CANCELLED") change = "cancelled";
     else if (card.kind === "cal.invite" && ANSWERED.has(ev.myStatus)) change = "answered";
-    else if (card.kind === "cal.soon" && ev.myStatus === "declined") change = "declined";
+    else if ((card.kind === "cal.soon" || card.kind === "cal.meeting") && ev.myStatus === "declined") change = "declined";
     else if (ev.start !== card.start || Math.max(ev.end, ev.start) !== card.end) change = "moved";
     else if (relocated || (card.title !== null && clip(ev.summary, 300) !== card.title) || (card.place !== null && placeHash(shownPlace(ev)) !== card.place)) change = "edited";
     if (change) out.push({ card, change, ev: ev ?? null, obj });
@@ -290,7 +290,7 @@ export function cardChanges({ cards, objects, removed, prevIndex = {}, ctx }) {
   return out;
 }
 
-const SYNC_LABEL = { cancelled: "Cancelled", answered: "Answered", declined: "Declined", moved: "Moved", edited: "Changed" };
+const SYNC_LABEL = { cancelled: "Cancelled", answered: "Answered", declined: "Declined", moved: "Moved", edited: "Changed", left: "Moved", soon: "Starts soon" };
 
 /**
  * A cal.sync event: the event behind an open card changed in Fastmail. data: the card's event id

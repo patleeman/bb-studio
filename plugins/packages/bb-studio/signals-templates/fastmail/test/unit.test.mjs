@@ -312,10 +312,11 @@ test("decideCalendar: within 24 h wakes Home, urgent within 2 h; later goes to t
   assert.equal(decideCalendar(calEvent("cal.changed", NOW + HOUR, { myStatus: "declined" }), { settings, now: NOW }).result, "digest");
 });
 
-test("decideCalendar: invites wake Comms, or become invite cards", () => {
+test("decideCalendar: invites become invite cards by default; with invites \"wake\" they wake Comms", () => {
   const inv = calEvent("cal.invite", NOW + 3 * 24 * HOUR, { uid: "u", href: "/h", organizer: { name: "Org", address: "org@example.test" }, myStatus: "none" });
-  assert.deepEqual(decideCalendar(inv, { settings, now: NOW }), { id: inv.id, result: "wake", owner: "run_comms", priority: "normal", note: "invite" });
-  const card = decideCalendar(inv, { settings: { ...settings, invites: "card" }, now: NOW });
+  assert.deepEqual(decideCalendar(inv, { settings: { ...settings, invites: "wake" }, now: NOW }), { id: inv.id, result: "wake", owner: "run_comms", priority: "normal", note: "invite" });
+  assert.equal(decideCalendar(inv, { settings: { ...settings, invites: "card" }, now: NOW }).result, "card");
+  const card = decideCalendar(inv, { settings, now: NOW });
   assert.equal(card.result, "card");
   assert.equal(card.card.kind, "invite");
   assert.equal(card.card.action, "answer-invite");
