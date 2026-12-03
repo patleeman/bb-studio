@@ -51,7 +51,8 @@ export type CardTemplate = z.infer<typeof cardSchema>;
  * A change to a card an earlier event of the same source published: close it
  * with an outcome (`note` says where, such as "in Fastmail"), snooze it until a
  * time, mark it read, or replace it (`card`: the whole template, published
- * again under its key).
+ * again under its key; `priority` with it changes the card's priority, such as
+ * a meeting's card raised as it starts).
  */
 const updateSchema = z.object({
   id: z.string().min(1).max(200),
@@ -60,9 +61,10 @@ const updateSchema = z.object({
   snooze: z.number().int().min(0).optional(),
   read: z.literal(true).optional(),
   card: cardSchema.optional(),
+  priority: z.enum(["urgent", "normal"]).optional(),
 }).refine((update) => (update.close ? !update.read && !update.card && update.snooze === undefined
-  : update.snooze !== undefined ? !update.read && !update.card : !!(update.read || update.card)) && (!update.note || !!update.close), {
-  message: "Give close (with an optional note), snooze, or read and/or card.",
+  : update.snooze !== undefined ? !update.read && !update.card : !!(update.read || update.card)) && (!update.note || !!update.close) && (!update.priority || !!update.card), {
+  message: "Give close (with an optional note), snooze, or read and/or card (with an optional priority).",
 });
 export type CardUpdate = z.infer<typeof updateSchema>;
 

@@ -10,13 +10,19 @@
 //      against the objects that changed, and prints cal.sync for each one whose event moved, was
 //      cancelled or deleted, or (an invite) was answered in Fastmail; the rules update or close
 //      the card. When a sync token expired, it checks every open card of that calendar instead;
-//   4. prints the cursor: {"v":1,"cals":{"<calendar href>":"<sync token>"}}.
+//   4. with settings.meetingCards (the default), compares the meetings from now through the end of
+//      tomorrow (settings.meetingWindowDays) with the meeting cards in cards.json, on every run:
+//      cal.meeting publishes a card for an instance that has none; cal.sync (cardKind cal.meeting)
+//      moves, raises ("starts soon") or closes one (lib/meetings.mjs). A meeting with a card gets
+//      no separate "starts soon" card;
+//   5. prints the cursor: {"v":1,"cals":{"<calendar href>":"<sync token>"}}.
 // Credentials: the Fastmail username and an app password with CalDAV access, from
 // settings.credentialsCommand or settings.credentialsFile (never printed). Exit 78 when they're missing or rejected.
 import { openCalendar, watchedCalendars } from "./lib/account.mjs";
 import { calendarCards, calendarSyncEvent, cardChanges, checkCalendarCards, classify, findMoved, hrefKey, pruneIndex, soonEvents } from "./lib/calendar.mjs";
+import { instanceKey, meetingRun, meetingSettings, skipped } from "./lib/meetings.mjs";
 import { parseEvents } from "./lib/ical.mjs";
-import { emit, fatalConfig, log, readCards, stateFile } from "./lib/util.mjs";
+import { emit, fatalConfig, log, readCards, readClosedCards, stateFile } from "./lib/util.mjs";
 
 const { settings, dav, me, error } = openCalendar();
 if (error) fatalConfig(error);
@@ -38,7 +44,8 @@ async function run() {
   const index = indexFile.read({});
   // As it was before this run: an occurrence of a series moves with the series' old start.
   const prevIndex = JSON.parse(JSON.stringify(index));
-  const cards = calendarCards(readCards());
+  const listed = readCards();
+  const cards = calendarCards(listed);
   const events = [];
   const next = { v: 1, cals: {} };
   const looked = new Map();
@@ -96,17 +103,39 @@ async function run() {
 
   events.push(...synced);
 
+  // Meeting cards: the window against cards.json, on every run (a new day brings new meetings).
+  const meetings = meetingSettings(settings);
+  let owned = new Set();
+  let meetingState = null;
+  let meetingEvents = [];
+  if (meetings.on) {
+    const stateOf = stateFile("meetings.json");
+    const inviteUids = new Set(settings.invites === "wake" ? [] : events.filter((e) => e.kind === "cal.invite").map((e) => e.data.uid));
+    const run = await meetingRun({ dav, settings, calendars, cards: listed, closed: readClosedCards(), state: stateOf.read({}), ctx, prevIndex, inviteUids });
+    owned = run.owned;
+    meetingEvents = run.events;
+    meetingState = () => stateOf.write(run.state);
+    // The cards show these changes: the rules don't wake Home for them (data.meetingCards).
+    const calByHref = new Map(calendars.map((c) => [hrefKey(c.href), c]));
+    for (const e of events) {
+      if (!["cal.new", "cal.changed", "cal.cancelled"].includes(e.kind) || e.data.allDay) continue;
+      if (!skipped(calByHref.get(hrefKey(e.data.calendarHref ?? "")), meetings.skip)) e.data.meetingCards = true;
+    }
+  }
+
   if (settings.soonCards !== false) {
     // An open soon card already covers its meeting, at the time it will show after this run's updates.
     const moved = new Map(synced.filter((e) => e.data.cardKind === "cal.soon" && (e.data.change === "moved" || e.data.change === "edited")).map((e) => [e.data.card, e.data.start]));
     const covered = new Set(cards.filter((c) => c.kind === "cal.soon").map((c) => `${c.uid}\u0000${moved.get(c.id) ?? c.start}`));
     for (const cal of calendars) {
       const objects = await dav.range(cal.href, now, now + leadMs);
-      events.push(...soonEvents({ cal, objects, ctx, leadMs }).filter((e) => !covered.has(`${e.data.uid}\u0000${e.data.start}`)));
+      events.push(...soonEvents({ cal, objects, ctx, leadMs }).filter((e) => !covered.has(`${e.data.uid}\u0000${e.data.start}`) && !owned.has(instanceKey(e.data.uid, e.data.recurrenceId ?? null))));
     }
   }
 
-  for (const event of events.sort((a, b) => a.at - b.at)) emit(event);
+  // Meeting cards first: a bulk change in the calendar can't push them over the rate limit.
+  for (const event of [...meetingEvents, ...events.sort((a, b) => a.at - b.at)]) emit(event);
+  meetingState?.();
   emit({ cursor: JSON.stringify(next) });
 }
 

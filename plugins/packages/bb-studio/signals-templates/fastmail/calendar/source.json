@@ -6,6 +6,7 @@
   "timeout": 45,
   "rules": "rules",
   "quietHours": { "start": "22:00", "end": "07:00", "timezone": "America/New_York" },
-  "maxEventsPerMinute": 60,
+  "maxEventsPerMinute": 120,
+  "cardCap": 200,
   "enabled": true
 }

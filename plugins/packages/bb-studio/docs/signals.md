@@ -18,7 +18,7 @@ Signals only runs scripts from its data folder, as the user Studio runs as:
     rules                           the rules script (optional; config "rules")
     actions/<name>                  action scripts for template cards (optional)
     cursor.json                     the saved position; written by Signals only
-    cards.json                      the source's open cards, for its scripts; written by Signals only
+    cards.json                      the source's open and recently closed cards, for its scripts; written by Signals only
   logs/<source-id>.log              the scripts' stderr, capped at 256 KB (one older copy, .log.1)
 ```
 
@@ -193,7 +193,7 @@ with a 10 s timeout.
 | `note` | Shown in the recent-events log (≤ 200). |
 | `wake` | `card` only: `{"owner"?, "note"?}`. Wake an owner about the event as well (default: the config's `owner`); the card shows either way. The wake is batched, held for quiet hours and retried like any `wake`, and its event names the card's key (`card`), so the owner can put a reply draft on it (see "Draft reply"). Dropped when the result isn't a card in the end (`low` priority, a Jev answer) or there is no owner. It is logged as its own row, `signals-wake:<event id>`, with result `wake` (a source can't use that prefix for its own ids). The wake names its card only while the card is on Home: a card the user closes before the wake goes out takes the wake with it (Done, Won't do or Dismiss stop it at once, through the feed's close callback; a close by an action, such as Archive, when the wake comes due), and a card that never reached Home (over `cardCap`, or the feed refused it) leaves a plain wake without `card`, so the event still reaches the owner. |
 | `resolves` | Any result: ids (≤ 20) of earlier events from the same source that this one clears. Their cards are resolved ("Cleared"); a card or wake of theirs still held or batched is not sent. For "one alert per outage": the recovery event resolves the outage's event. |
-| `updates` | Any result: changes (≤ 20) to the cards of earlier events from the same source, for something that changed outside Studio (the mail was archived in the mail app, the meeting moved). Each is `{"id": "<earlier event id>", …}` with one of: `"close": "<outcome>"` and an optional `"note"` (≤ 200; closes the card as that outcome, such as `archived`, with the note, and adds a Handled row "Archived <note>: <card title>"); `"snooze": <ms>` (snoozes the card until then; a held card waits until then instead); `"read": true` (marks the card read; it stays open); `"card": {…}` (a whole card template, as for `card`: the card is published again under its key, in place, and its buttons act on the new template); `read` and `card` may go together. See "Updating cards" below. |
+| `updates` | Any result: changes (≤ 20) to the cards of earlier events from the same source, for something that changed outside Studio (the mail was archived in the mail app, the meeting moved). Each is `{"id": "<earlier event id>", …}` with one of: `"close": "<outcome>"` and an optional `"note"` (≤ 200; closes the card as that outcome, such as `archived`, with the note, and adds a Handled row "Archived <note>: <card title>"); `"snooze": <ms>` (snoozes the card until then; a held card waits until then instead); `"read": true` (marks the card read; it stays open); `"card": {…}` (a whole card template, as for `card`: the card is published again under its key, in place, and its buttons act on the new template), with an optional `"priority": "urgent" | "normal"` (the card's new priority, kept by later updates; a meeting's card is raised as it starts); `read` and `card` may go together. See "Updating cards" below. |
 
 **The default** (no rules script, no result for the event, the script failed,
 timed out or printed bad JSON): `wake` the config's `owner` with normal
@@ -209,7 +209,10 @@ of its events are cards worth checking:
 ```json
 {"v": 1, "at": 1796200000000, "cards": [
   {"id": "M4", "kind": "mail.new", "key": "signals:example:M4", "state": "open", "unread": true, "working": false,
-   "at": 1796200000000, "ref": {"emailId": "M4", "threadId": "T77", "subject": "Renewal questions"}}]}
+   "at": 1796200000000, "ref": {"emailId": "M4", "threadId": "T77", "subject": "Renewal questions"}}],
+ "closed": [
+  {"id": "M2", "kind": "mail.new", "key": "signals:example:M2", "how": "wont_do", "outcome": "wont_do",
+   "at": 1796100000000, "ref": {"emailId": "M2", "threadId": "T70", "subject": "Lunch"}}]}
 ```
 
 - `id`, `kind`, `at`: the event that made the card. `ref`: the card's `ref`
@@ -223,6 +226,12 @@ of its events are cards worth checking:
 - Signals writes it (0600, atomically) before each run, after each batch and
   once a minute, when it changed or the file is gone; cards the user closed
   or that expired leave it within a minute. Scripts only read it.
+- `closed`: the source's cards closed in the last 3 days (up to 500), with
+  `how` (the feed state: `done`, `dismissed`, `wont_do`) and `outcome` (what
+  it closed as: the user's `wont_do` or `done`, a rule's `cancelled`…).
+  Expired cards aren't listed. An event whose card never reached Home (over
+  the source's `cardCap`, or over its rate) is in neither list, so a source
+  can tell it from a card the user closed and print it again.
 
 What `updates` touches, and what it leaves alone:
 
