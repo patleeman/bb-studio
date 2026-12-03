@@ -47,6 +47,9 @@ final class FeedAskAbout {
     static let settle: Duration = .seconds(5)
     /// How long an answer may take before the chat stops waiting (the conversation still has it).
     static let giveUp: TimeInterval = 10 * 60
+    /// This chat's poll and give-up (the tests shorten them).
+    var pollEvery = FeedAskAbout.pollInterval
+    var giveUpAfter = FeedAskAbout.giveUp
 
     let itemId: String
     private let client: BBClient
@@ -123,15 +126,18 @@ final class FeedAskAbout {
         polling?.cancel()
         guard let exchange else { return }
         let started = Date()
+        let every = pollEvery, giveUp = giveUpAfter
         polling = Task { [weak self, client] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: Self.pollInterval)
+                try? await Task.sleep(for: every)
                 guard !Task.isCancelled else { return }
-                guard let reply = try? await client.feedAskReply(threadId: exchange.threadId, askId: exchange.askId) else { continue }
-                let late = reply.done != true && Date().timeIntervalSince(started) > Self.giveUp
+                let reply = try? await client.feedAskReply(threadId: exchange.threadId, askId: exchange.askId)
+                // Late is checked first: offline, every reply fails, and the wait still ends.
+                let late = reply?.done != true && Date().timeIntervalSince(started) > giveUp
+                guard reply != nil || late else { continue }
                 guard let self, self.exchange?.askId == exchange.askId else { return }
-                self.exchange?.text = reply.text ?? ""
-                if reply.done == true || late {
+                if let reply { self.exchange?.text = reply.text ?? "" }
+                if reply?.done == true || late {
                     self.exchange?.done = true
                     if late { self.exchange?.note = "Still working: open the conversation to follow it." }
                     self.answered(self.asked)

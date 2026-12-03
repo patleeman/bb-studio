@@ -247,12 +247,14 @@ final class FeedStore {
     // MARK: Actions
 
     /// Sends an action (with the edits) to the publisher; the item shows Working… until it resolves.
-    /// `extra` adds edits for this action only (a digest entry's Undo).
-    func act(_ item: Studio.FeedItem, action: String, extra: [String: JSONValue] = [:], input: FeedActionInput? = nil) async {
-        guard let id = item.id else { return }
+    /// `extra` adds edits for this action only (a digest entry's Undo). False when it didn't run:
+    /// another action for the item was still on its way.
+    @discardableResult
+    func act(_ item: Studio.FeedItem, action: String, extra: [String: JSONValue] = [:], input: FeedActionInput? = nil) async -> Bool {
+        guard let id = item.id else { return false }
         // One action at a time (a double tap, a swipe and a tap); a digest entry's Undo isn't held up by another's.
         let held = extra.isEmpty
-        if held { guard acting.insert(id).inserted else { return } }
+        if held { guard acting.insert(id).inserted else { return false } }
         defer { if held { acting.remove(id) } }
         saves[id]?.cancel()
         failures[id] = nil
@@ -264,6 +266,7 @@ final class FeedStore {
         } catch {
             failures[id] = BBClient.describe(error, server: client.baseURL)
         }
+        return true
     }
 
     /// Forward's recipients for what's typed (`feed.recipients.search`); nil when the call failed (the typed address still works).

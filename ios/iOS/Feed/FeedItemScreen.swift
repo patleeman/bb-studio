@@ -191,10 +191,17 @@ struct FeedItemBar: View {
         let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks, sent: sent)
         Group {
             if editing {
-                HStack {
-                    Button("Done") { editing = false }.font(.body.weight(.medium)).accessibilityIdentifier("feedEditDone")
-                    Spacer()
-                    FeedPrimaryButton(item: item, store: store, runner: runner)
+                // Large text: the primary under Done, full width, when the two don't fit side by side.
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        editDone
+                        Spacer()
+                        FeedPrimaryButton(item: item, store: store, runner: runner)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        editDone
+                        FeedPrimaryButton(item: item, store: store, runner: runner, fullWidth: true)
+                    }
                 }
             } else {
                 FeedActionsRow(item: item, store: store, feedbackInMenu: false, runner: runner, askWhy: {})
@@ -206,6 +213,13 @@ struct FeedItemBar: View {
         .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feedItemBar")
+    }
+}
+
+extension FeedItemBar {
+    /// Done: the keyboard away, the draft kept.
+    fileprivate var editDone: some View {
+        Button("Done") { editing = false }.font(.body.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("feedEditDone")
     }
 }
 

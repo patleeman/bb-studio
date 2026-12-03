@@ -322,29 +322,37 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(taskSwipes.wontDo?.id, "wont_do")
     }
 
-    func testAFullSwipeRunsOnlyWhatIsSafeDoneBlind() throws {
-        func action(_ id: String, _ type: String = "agent", outcome: String? = nil, confirm: String? = nil, asks: Studio.FeedItemActionsItemAsks? = nil) throws -> FeedCardAction {
+    func testAFullSwipeRunsOnlyTheAllowlist() throws {
+        func action(_ id: String, _ type: String = "agent", outcome: String? = nil, href: String? = nil, confirm: String? = nil,
+                    asks: Studio.FeedItemActionsItemAsks? = nil) throws -> FeedCardAction {
             let types: [String: Studio.FeedItemActionsItemType] = ["agent": .agent, "close": .close, "snooze": .snooze, "link": .link]
             let type = types[type] ?? .agent
-            return try XCTUnwrap(FeedCardAction(Studio.FeedItemActionsItem(id: id, label: id, type: type, outcome: outcome, confirm: confirm, asks: asks)))
+            return try XCTUnwrap(FeedCardAction(Studio.FeedItemActionsItem(id: id, label: id, type: type, href: href, outcome: outcome,
+                                                                           confirm: confirm, asks: asks)))
         }
-        // It closes the item with Undo: OK, Done, Archive, Mark read.
-        XCTAssertTrue(try action("read", "close", outcome: "read").fullSwipeSafe)
-        XCTAssertTrue(try action("complete", "close", outcome: "done").fullSwipeSafe)
-        XCTAssertTrue(try action("archive", outcome: "archived").fullSwipeSafe)
-        XCTAssertTrue(try action("mark_read", outcome: "read").fullSwipeSafe)
         // It asks first: a confirm, a reason, recipients, Snooze's picker.
         XCTAssertTrue(try action("nudge", outcome: "sent", confirm: "Send it?").fullSwipeSafe)
         XCTAssertTrue(try action("forward", outcome: "forwarded", asks: .recipients).fullSwipeSafe)
         XCTAssertTrue(try action("wont_do", "close", outcome: "wont_do", asks: .reason).fullSwipeSafe)
         XCTAssertTrue(try action("snooze", "snooze").fullSwipeSafe)
-        // It sends, or does something else for good, without asking: only shown.
+        // It closes at once, with the phone's Undo: OK, Done, Complete, a call link that marks it done.
+        XCTAssertTrue(try action("ok", "close", outcome: "read").fullSwipeSafe)
+        XCTAssertTrue(try action("complete", "close", outcome: "done").fullSwipeSafe)
+        XCTAssertTrue(try action("join", "link", outcome: "done", href: "https://meet.example.com/a").fullSwipeSafe)
+        // Archive and Mark read: no Undo on the phone (the publisher does them), on the list on purpose.
+        XCTAssertTrue(try action("archive", outcome: "archived").fullSwipeSafe)
+        XCTAssertTrue(try action("read", outcome: "read").fullSwipeSafe)
+        // Everything else is only shown: an outcome alone doesn't make it safe.
+        XCTAssertFalse(try action("mark_read", outcome: "read").fullSwipeSafe, "only the exact ids")
+        XCTAssertFalse(try action("archive_all", outcome: "archived").fullSwipeSafe)
+        XCTAssertFalse(try action("apply").fullSwipeSafe, "a publisher's own, with no outcome")
+        XCTAssertFalse(try action("publish", outcome: "published").fullSwipeSafe)
+        XCTAssertFalse(try action("open", "link", href: "https://example.com").fullSwipeSafe, "a link that doesn't close")
+        // What sends never goes by a full swipe without a confirm, even when it closes at once.
         for id in ["send", "reply", "nudge", "respond", "forward", "merge"] {
             XCTAssertFalse(try action(id, outcome: "sent").fullSwipeSafe, id)
             XCTAssertFalse(try action(id, "close", outcome: "done").fullSwipeSafe, "\(id) closes, but sends")
         }
-        XCTAssertFalse(try action("apply").fullSwipeSafe, "a publisher's own, with no outcome")
-        XCTAssertFalse(try action("publish", outcome: "published").fullSwipeSafe)
 
         let mail = try item("email", #"{"from":{"name":"Ines"},"subject":"Hi","received":1796143350125,"body":"Hi"}"#, extra: #"""
         ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived"}],
@@ -831,11 +839,41 @@ final class FeedStoreActingTests: XCTestCase {
         XCTAssertTrue(store.busy(item))
         XCTAssertTrue(store.acting.contains("fi_acting"))
         XCTAssertNil(item.rowSwipes(primaryBlocked: false, acting: store.acting.contains("fi_acting")).primary)
-        await store.act(item, action: "send")
-        await first.value
+        let second = await store.act(item, action: "send")
+        XCTAssertFalse(second, "it says it didn't run, so the screen doesn't move on for it")
+        let ran = await first.value
+        XCTAssertTrue(ran)
         XCTAssertEqual(sent.withLock { $0 }, 1, "sent once")
         XCTAssertFalse(store.busy(item), "free again once answered")
-        await store.act(item, action: "send")
+        let later = await store.act(item, action: "send")
+        XCTAssertTrue(later)
         XCTAssertEqual(sent.withLock { $0 }, 2, "and a later action goes")
+    }
+}
+
+
+/// Ask about this, offline: every reply fails, and the wait still ends,
+/// so the pinned actions come back.
+@MainActor
+final class FeedAskOfflineTests: XCTestCase {
+    func testAnAnswerThatNeverComesStillEnds() async throws {
+        let client = BBClient(baseURL: URL(string: "https://ask-offline.invalid")!)
+        client.transport = { _, path, _ in
+            if path.hasSuffix(Studio.Method.feed_ask_reply) { throw URLError(.notConnectedToInternet) }
+            if path.hasSuffix(Studio.Method.feed_ask) {
+                return (200, Data(#"{"ok":true,"result":{"threadId":"thr_owner","title":"Owner","askId":"ask_1"}}"#.utf8))
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let chat = FeedAskAbout(itemId: "fi_offline", client: client)
+        chat.pollEvery = .milliseconds(20)
+        chat.giveUpAfter = 0.2
+        chat.question = "Can we offer a discount?"
+        await chat.ask(nil)
+        XCTAssertEqual(chat.exchange?.done, false, "asked, and waiting")
+        let deadline = Date().addingTimeInterval(3)
+        while chat.exchange?.done != true, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(chat.exchange?.done, true, "it gives up though no reply ever came")
+        XCTAssertNotNil(chat.exchange?.note)
     }
 }

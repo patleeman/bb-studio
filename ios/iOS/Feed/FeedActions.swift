@@ -57,7 +57,8 @@ struct FeedActionRunner {
         // Another action is on its way: this one would be a second run.
         if action.needsPublisher, store.busy(item) { return }
         Task {
-            await store.act(item, action: action.id, input: input)
+            // A second run that lost the race to the first: the first moves the screen on.
+            guard await store.act(item, action: action.id, input: input) else { return }
             // It stays while its failure shows: the call's, or the publisher's at once (gone).
             let id = item.id ?? ""
             if store.failures[id] == nil, store.item(id).flatMap(store.failedOutcome) == nil { sent() }

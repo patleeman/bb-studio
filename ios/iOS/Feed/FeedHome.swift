@@ -424,7 +424,8 @@ struct FeedHandledRow: View {
 
 /// An Inbox row's swipes, by the thumb (`rowSwipes`): right to left shows
 /// the primary, with Snooze beside it, and a full swipe runs it when that's
-/// safe done blind (it closes with Undo, or asks first; never Send reply);
+/// safe done blind (`fullSwipeSafe`: it asks first, closes at once with
+/// Undo, or is Archive or Mark read; never Send reply);
 /// left to right shows the second action, with Won't do. They run as the
 /// card's buttons do (`FeedActionRunner`), so a confirm or a reason still
 /// asks first; a primary that can't go yet isn't offered. Every Snooze
@@ -479,7 +480,8 @@ struct FeedInboxSwipes: ViewModifier {
 
 /// A timed row's swipes: right for the finish (Archive, Complete), or both
 /// of an invite's answers; left to snooze (Later today, or the menu's first
-/// time) or say Won't do, which asks its reason.
+/// time) or say Won't do, which asks its reason. A full right swipe runs
+/// the finish only when that's safe done blind (`fullSwipeSafe`).
 struct FeedSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
@@ -490,7 +492,7 @@ struct FeedSwipes: ViewModifier {
         let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks)
         let right = item.swipeRight
         content
-            .swipeActions(edge: .leading, allowsFullSwipe: right.count == 1) {
+            .swipeActions(edge: .leading, allowsFullSwipe: right.count == 1 && right[0].fullSwipeSafe) {
                 ForEach(right) { action in
                     Button { runner.run(action) } label: { Label(action.label, systemImage: FeedKindStyle.actionSymbol(action)) }
                         .tint(action.id == right.first?.id ? .green : .orange)

@@ -42,17 +42,18 @@ public struct FeedCardAction: Identifiable, Equatable, Sendable {
     /// `irreversible` flag doesn't reach the phone, so these go by id.
     public static let sendingIds: Set<String> = ["send", "reply", "nudge", "respond", "forward", "merge"]
 
-    /// Outcomes that close the item with Undo.
-    static let undoableOutcomes: Set<String> = ["archived", "read", "done", "kept", "dismissed"]
-
-    /// Safe to run from a full swipe, done without looking: it asks or
-    /// confirms first, opens Snooze's picker, or closes the item with Undo
-    /// (OK, Done, Archive, Mark read). An action that sends, or any other
-    /// the user can't take back, is only revealed by the swipe; a tap runs it.
+    /// Run by a full swipe, done without looking. An allowlist: actions
+    /// that ask or confirm first (a confirm, a reason, recipients, Snooze's
+    /// picker); actions that close the item at once, with the phone's Undo
+    /// (OK, Done, Complete), unless they send; and Archive and Mark read.
+    /// Those two go to the publisher, so the phone has no Undo for them;
+    /// they're on the list on purpose (Archive is one flick), and both can
+    /// be undone in the mail account. Anything else is only shown by the
+    /// swipe, and a tap runs it.
     public var fullSwipeSafe: Bool {
         if confirm != nil || ask != nil || kind == .snooze { return true }
-        if Self.sendingIds.contains(id) { return false }
-        return kind == .close || outcome.map(Self.undoableOutcomes.contains) == true
+        if id == "archive" || id == "read" { return true }
+        return closesAtOnce && !Self.sendingIds.contains(id)
     }
 }
 
