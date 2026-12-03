@@ -51,6 +51,26 @@ extension Studio.FeedItem {
     /// or the primary alone when it is OK (so OK and Done never sit side by side).
     public var rowButtons: Int { cardActions.first?.isOk == true ? 1 : 2 }
 
+    /// The second button, beside the primary (none beside an OK primary).
+    public var secondAction: FeedCardAction? { rowButtons > 1 ? cardActions.dropFirst().first : nil }
+
+    /// An Inbox row's swipes. Right to left: the primary (a full swipe runs
+    /// it), then Snooze. Left to right: the second action, then Won't do.
+    /// A primary that can't go yet (`primaryBlocked`, or another action in
+    /// flight) isn't offered, nor an action waiting on the publisher.
+    public func rowSwipes(primaryBlocked: Bool) -> FeedRowSwipes {
+        let actions = cardActions
+        let busy = { (action: FeedCardAction) in action.needsPublisher && working != nil }
+        let first = actions.first, second = secondAction
+        let shown = [first, second].compactMap(\.self)
+        return FeedRowSwipes(
+            primary: first.flatMap { primaryBlocked || busy($0) ? nil : $0 },
+            snooze: !shown.contains { $0.kind == .snooze },
+            second: second.flatMap { busy($0) ? nil : $0 },
+            wontDo: wontDoAction.flatMap { wontDo in shown.contains { $0.id == wontDo.id } ? nil : wontDo }
+        )
+    }
+
     /// The action the phone's right swipe runs when there is one (Archive, Complete).
     public var finishAction: FeedCardAction? {
         guard let finish = actions == nil ? "done" : finish else { return nil }
@@ -83,6 +103,18 @@ extension Studio.FeedItem {
         list.append(FeedCardAction(id: FeedCardAction.snoozeId, label: "Snooze", kind: .snooze))
         return list
     }
+}
+
+/// What an Inbox row's swipes offer (`rowSwipes`).
+public struct FeedRowSwipes: Equatable, Sendable {
+    /// Right to left, the full swipe.
+    public var primary: FeedCardAction?
+    /// Studio's Snooze beside the primary, unless a button already snoozes.
+    public var snooze: Bool
+    /// Left to right.
+    public var second: FeedCardAction?
+    /// Beside the second, unless it is the second.
+    public var wontDo: FeedCardAction?
 }
 
 extension FeedCardAction {

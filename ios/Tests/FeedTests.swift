@@ -276,6 +276,51 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(older.rowButtons, 2)
     }
 
+    func testAnInboxRowSwipesThePrimaryOneWayAndTheSecondTheOther() throws {
+        let mail = try item("email", #"{"from":{"name":"Ines"},"subject":"Hi","received":1796143350125,"body":"Hi"}"#, extra: #"""
+        ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived","key":"a"},
+         {"id":"snooze","label":"Snooze","type":"snooze","key":"s"},{"id":"wont_do","label":"Won't reply","type":"close","outcome":"wont_do","key":"w","asks":"reason"}],
+         "finish":"archive","swipe":["archive"],"closedAs":null
+        """#)
+        // The server's order stands: the first is the primary, the second beside it.
+        let swipes = mail.rowSwipes(primaryBlocked: false)
+        XCTAssertEqual(swipes.primary?.id, "send")
+        XCTAssertEqual(swipes.second?.id, "archive")
+        XCTAssertEqual(mail.secondAction?.id, "archive")
+        XCTAssertTrue(swipes.snooze)
+        XCTAssertEqual(swipes.wontDo?.id, "wont_do")
+        // A primary that can't go yet isn't swipeable; the rest still are.
+        let blocked = mail.rowSwipes(primaryBlocked: true)
+        XCTAssertNil(blocked.primary)
+        XCTAssertEqual(blocked.second?.id, "archive")
+        // While the publisher has one action, no other goes to it.
+        var working = mail
+        working.working = Studio.FeedItemWorking(actionId: "send", at: 1)
+        XCTAssertNil(working.rowSwipes(primaryBlocked: false).primary)
+        XCTAssertNil(working.rowSwipes(primaryBlocked: false).second)
+        XCTAssertEqual(working.rowSwipes(primaryBlocked: false).wontDo?.id, "wont_do", "Won't do closes at once")
+
+        // An OK primary swipes alone; Won't do is the other way, once.
+        let brief = try item("brief", #"{"sections":[{"label":"AI","items":[{"title":"A","summary":"B"}]}]}"#, extra: #"""
+        ,"actions":[{"id":"read","label":"OK","type":"close","outcome":"read"},{"id":"wont_do","label":"Won't do","type":"close","outcome":"wont_do","asks":"reason"},
+         {"id":"snooze","label":"Snooze","type":"snooze","key":"s"}],"finish":"read","swipe":["read"],"closedAs":null
+        """#)
+        let okSwipes = brief.rowSwipes(primaryBlocked: false)
+        XCTAssertEqual(okSwipes.primary?.id, "read")
+        XCTAssertNil(okSwipes.second)
+        XCTAssertEqual(okSwipes.wontDo?.id, "wont_do")
+
+        // A second that is Won't do or Snooze isn't offered twice.
+        let task = try item("task", #"{"text":"Renew"}"#, extra: #"""
+        ,"actions":[{"id":"complete","label":"Complete","type":"close","outcome":"done"},{"id":"snooze","label":"Snooze","type":"snooze","key":"s"},
+         {"id":"wont_do","label":"Won't do","type":"close","outcome":"wont_do","asks":"reason"}],"finish":"complete","swipe":["complete"],"closedAs":null
+        """#)
+        let taskSwipes = task.rowSwipes(primaryBlocked: false)
+        XCTAssertEqual(taskSwipes.second?.kind, .snooze)
+        XCTAssertFalse(taskSwipes.snooze)
+        XCTAssertEqual(taskSwipes.wontDo?.id, "wont_do")
+    }
+
     func testTheServersActionsComeInOrderWithTheirSteps() throws {
         let actions = #"""
         ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived","key":"a"},

@@ -39,7 +39,7 @@ enum FeedNav {
 }
 
 /// An item opened whole (12c): its card at full size, the actions under it
-/// (the first two and ⋯), its link and 👍/👎, and Ask about this at the
+/// (⋯ and the first two, the primary on the right), its link and 👍/👎, and Ask about this at the
 /// foot. On the folded Duo the actions stay in a bar at the foot, by the
 /// thumb. While its draft has the keyboard the foot is Done and the primary,
 /// kept above the keyboard. Open a moment, it's marked read.
@@ -169,7 +169,7 @@ struct FeedLinks: View {
     }
 }
 
-/// The bottom bar: the second action, ⋯ and the primary last; while editing, Done (the keyboard) and the primary.
+/// The bottom bar: ⋯, the second action and the primary last, by the thumb; while editing, Done (the keyboard) and the primary.
 struct FeedItemBar: View {
     let item: Studio.FeedItem
     let store: FeedStore
@@ -190,7 +190,7 @@ struct FeedItemBar: View {
                     FeedPrimaryButton(item: item, store: store, runner: runner)
                 }
             } else {
-                FeedActionsRow(item: item, store: store, primaryTrailing: true, feedbackInMenu: false, runner: runner, askWhy: {})
+                FeedActionsRow(item: item, store: store, feedbackInMenu: false, runner: runner, askWhy: {})
             }
         }
         .padding(.horizontal, inline ? 0 : 16)

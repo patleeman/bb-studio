@@ -372,13 +372,13 @@ extension FeedDemo {
                          payload: JSONValue, primary: (String, String), secondary: [(String, String, String?)] = [],
                          doneLabel: String? = nil, link: (String, String)? = nil, priority: String = "normal",
                          state: String = "new", snoozeUntil: JSONValue = .null, age: Double = 0,
-                         actions: [JSONValue]? = nil, finish: String? = nil, swipe: [String]? = nil) -> JSONValue {
+                         actions: [JSONValue]? = nil, finish: String? = nil, swipe: [String]? = nil, confirm: String? = nil) -> JSONValue {
             var item: JSONValue = [
                 "id": .string(id), "botId": .string(FeedDemo.botId),
                 "publisher": ["type": "thread", "id": .string("thr_demo_\(publisher.lowercased().replacingOccurrences(of: " ", with: "_"))"), "title": .string(publisher)],
                 "key": .string(id), "kind": .string(kind), "title": .string(title), "summary": .string(summary),
                 "reason": reason.map(JSONValue.string) ?? .null, "payload": payload,
-                "primary": ["id": .string(primary.0), "label": .string(primary.1)],
+                "primary": ["id": .string(primary.0), "label": .string(primary.1), "confirm": confirm.map(JSONValue.string) ?? .null],
                 "secondary": .array(secondary.map { s in
                     var action: [String: JSONValue] = ["id": .string(s.0), "label": .string(s.1)]
                     if let href = s.2 { action["href"] = .string(href) }
@@ -566,7 +566,7 @@ extension FeedDemo {
                             ["field": "Priority", "before": "Medium", "after": "High"],
                         ],
                      ],
-                     primary: ("apply", "Apply changes"), age: 11 * hour),
+                     primary: ("apply", "Apply changes"), age: 11 * hour, confirm: "Apply 3 changes to FLD-219?"),
                 item("fd_text", kind: "text", publisher: "Launch site", reason: nil,
                      title: "The changelog page is ready to publish", summary: "Publish it?",
                      payload: ["markdown": .string(changelog)],

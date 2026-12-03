@@ -79,31 +79,34 @@ struct FeedActionRunner {
     }
 }
 
-/// The actions row (6c): the first two actions (the first is the primary)
-/// and ⋯ with the rest, Studio's Snooze and Won't do last, then 👍/👎. An
-/// OK primary (an information card's) shows alone, the rest in ⋯. On
-/// the open Duo's card, a pushed screen's bar and the folded Duo, the
-/// primary sits last, by the thumb.
+/// The actions row (6c), by the thumb: the primary last, on the right,
+/// with the second action and ⋯ to its left (⋯ holds the rest, Studio's
+/// Snooze and Won't do last, then 👍/👎). An OK primary (an information
+/// card's) shows alone, the rest in ⋯. The order is the server's: the
+/// first action is the primary.
 struct FeedActionsRow: View {
     let item: Studio.FeedItem
     let store: FeedStore
-    var primaryTrailing = false
     /// 👍/👎 in ⋯ (Home's card); a pushed screen shows them in its content.
     var feedbackInMenu = true
     let runner: FeedActionRunner
     let askWhy: () -> Void
 
     var body: some View {
-        let actions = item.cardActions
-        let buttons = item.rowButtons
-        let second = buttons > 1 ? actions.dropFirst().first : nil
         HStack(spacing: 8) {
-            if !primaryTrailing { FeedPrimaryButton(item: item, store: store, runner: runner); Spacer(minLength: 4) }
-            if let second { FeedSecondButton(item: item, action: second, runner: runner) }
-            FeedMoreMenu(item: item, store: store, actions: Array(actions.dropFirst(buttons)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
-            if primaryTrailing { Spacer(minLength: 4); FeedPrimaryButton(item: item, store: store, runner: runner) }
+            Spacer(minLength: 0)
+            FeedMoreMenu(item: item, store: store, actions: Array(item.cardActions.dropFirst(item.rowButtons)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
+            if let second = item.secondAction { FeedSecondButton(item: item, action: second, runner: runner) }
+            FeedPrimaryButton(item: item, store: store, runner: runner).layoutPriority(1)
         }
     }
+}
+
+/// The primary's tap target: the row's full height and wide, a step larger
+/// on the Duo, whose bigger screens put the corner further from the thumb.
+enum FeedPrimarySize {
+    static func height(_ posture: ShellPosture) -> CGFloat { posture == .phone ? 48 : 54 }
+    static func minWidth(_ posture: ShellPosture) -> CGFloat { posture == .phone ? 124 : 148 }
 }
 
 /// The primary: its label, "Try again" after the publisher's failure (a gone
@@ -113,43 +116,72 @@ struct FeedPrimaryButton: View {
     let store: FeedStore
     let runner: FeedActionRunner
     @Environment(\.look) private var look
+    @Environment(\.shellPosture) private var posture
 
     var body: some View {
         if let action = item.cardActions.first {
             Button { runner.run(action) } label: {
-                Text(label(action)).font(.body.weight(.semibold)).lineLimit(1)
-                    .padding(.horizontal, 8).frame(minHeight: 34)
+                Text(Self.label(action, item: item, store: store)).lineLimit(1)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .tint(look.accent)
+            .buttonStyle(FeedPrimaryStyle(tint: look.accent, height: FeedPrimarySize.height(posture), minWidth: FeedPrimarySize.minWidth(posture)))
             .disabled((action.needsPublisher && item.working != nil) || store.primaryBlocked(item) != nil)
             .accessibilityHint(store.primaryBlocked(item) ?? "")
             .accessibilityIdentifier("feedPrimary")
         }
     }
 
-    private func label(_ action: FeedCardAction) -> String {
+    /// The primary's words: Working… while the publisher has it, Try again after it failed.
+    static func label(_ action: FeedCardAction, item: Studio.FeedItem, store: FeedStore) -> String {
         if item.working != nil, action.needsPublisher { return "Working…" }
         return store.failedOutcome(item) != nil && action.needsPublisher ? "Try again" : action.label
     }
 }
 
-/// The second action, beside the primary.
+/// The primary's look: a filled capsule the size of its tap target, faded when off.
+struct FeedPrimaryStyle: ButtonStyle {
+    let tint: Color
+    let height: CGFloat
+    let minWidth: CGFloat
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .frame(minWidth: minWidth, minHeight: height)
+            .background(tint.opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.35), in: .capsule)
+            .contentShape(.capsule)
+    }
+}
+
+/// The second action, left of the primary.
 struct FeedSecondButton: View {
     let item: Studio.FeedItem
     let action: FeedCardAction
     let runner: FeedActionRunner
 
     var body: some View {
-        Button { runner.run(action) } label: {
-            Text(action.label).font(.subheadline.weight(.medium)).lineLimit(1).frame(minHeight: 34)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(.primary)
-        .disabled(action.needsPublisher && item.working != nil)
-        .accessibilityIdentifier("feedAction-\(action.id)")
+        Button { runner.run(action) } label: { Text(action.label).lineLimit(1) }
+            .buttonStyle(FeedSecondStyle())
+            .disabled(action.needsPublisher && item.working != nil)
+            .accessibilityIdentifier("feedAction-\(action.id)")
+    }
+}
+
+/// The second action's look: a quiet capsule, 44 pt tall, faded when off.
+struct FeedSecondStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(.fill.tertiary, in: .capsule)
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+            .contentShape(.capsule)
     }
 }
 

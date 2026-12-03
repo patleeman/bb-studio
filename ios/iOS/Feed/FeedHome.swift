@@ -3,8 +3,9 @@ import SwiftUI
 /// Home: the feed alone. The day, the filter chips, Now & next (today's
 /// timed rows with the now-line, four before "N more today", then "Tomorrow
 /// N"), the Inbox (who it's from, by priority, then newest) and Handled for
-/// you today, folded. Rows swipe (right for the finish, left to snooze or
-/// say Won't do) and open the item. As the open Duo's list column the row
+/// you today, folded. Rows open the item and swipe: an Inbox row right to
+/// left for its primary, left to right for its second action; a timed row
+/// right for the finish, left to snooze or say Won't do. As the open Duo's list column the row
 /// that's open on the right page shows selected. Information only: what
 /// waits on the user is marked on its conversation (Conversations).
 struct FeedHomeView: View {
@@ -360,7 +361,7 @@ struct FeedInboxRow: View {
         .listRowBackground(selected ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("feedRow-\(row.id)")
-        .modifier(FeedSwipes(item: item, store: store))
+        .modifier(FeedInboxSwipes(item: item, store: store))
     }
 
     private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
@@ -421,9 +422,55 @@ struct FeedHandledRow: View {
     }
 }
 
-/// Swipe right for the finish (Archive, Complete), or both of an invite's
-/// answers; left to snooze (Later today, or the menu's first time) or say
-/// Won't do, which asks its reason.
+/// An Inbox row's swipes, by the thumb (`rowSwipes`): right to left runs
+/// the primary (a full swipe), with Snooze beside it; left to right shows
+/// the second action, with Won't do. They run as the card's buttons do
+/// (`FeedActionRunner`), so a confirm or a reason still asks first; a
+/// primary that can't go yet isn't offered.
+struct FeedInboxSwipes: ViewModifier {
+    let item: Studio.FeedItem
+    let store: FeedStore
+    @State private var asks = FeedAsks()
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks)
+        let swipes = item.rowSwipes(primaryBlocked: store.primaryBlocked(item) != nil)
+        content
+            .swipeActions(edge: .trailing, allowsFullSwipe: swipes.primary != nil) {
+                if let primary = swipes.primary {
+                    Button { runner.run(primary) } label: {
+                        Label(FeedPrimaryButton.label(primary, item: item, store: store), systemImage: FeedKindStyle.actionSymbol(primary))
+                    }
+                    .tint(look.accent)
+                    .accessibilityIdentifier("feedSwipe-\(primary.id)")
+                }
+                if swipes.snooze, let first = FeedSnooze.choices(now: Date()).first {
+                    Button { store.snooze(item, until: first.until) } label: { Label("Snooze", systemImage: "moon") }
+                        .tint(.indigo)
+                        .accessibilityIdentifier("feedSwipeSnooze")
+                }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if let second = swipes.second {
+                    Button { runner.run(second) } label: { Label(second.label, systemImage: FeedKindStyle.actionSymbol(second)) }
+                        .tint(.orange)
+                        .accessibilityIdentifier("feedSwipe-\(second.id)")
+                }
+                if let wontDo = swipes.wontDo {
+                    Button { runner.run(wontDo) } label: { Label(wontDo.label, systemImage: "nosign") }
+                        .tint(.gray)
+                        .accessibilityIdentifier("feedSwipeWontDo")
+                }
+            }
+            .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
+    }
+}
+
+/// A timed row's swipes: right for the finish (Archive, Complete), or both
+/// of an invite's answers; left to snooze (Later today, or the menu's first
+/// time) or say Won't do, which asks its reason.
 struct FeedSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore

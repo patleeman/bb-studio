@@ -5,7 +5,9 @@ import XCTest
 /// now-line and Tomorrow, the Inbox, a chip, Handled for you with Clear and
 /// Undo; an item opened from its row with Snooze and its toast's Undo,
 /// Forward, Won't do and 👎 in two steps, Ask with the agent's edit kept or
-/// undone, its draft edited above the keyboard; swipes on the rows; the
+/// undone, its draft edited above the keyboard; swipes on the rows (an
+/// Inbox row's primary right to left, its second left to right); the
+/// primary on the right, by the thumb; the
 /// snoozed list and "Inbox clear". On the iPhone and the folded Duo (the
 /// item's actions at the foot, away from the top left); the open Duo lists
 /// the items on the left and opens one on the right. Needs you isn't here:
@@ -190,18 +192,110 @@ final class FeedUITests: ServerIsolatedUITestCase {
                        "Working… until the publisher forwards it")
     }
 
-    func testSwipesRunTheFinishAndSnooze() throws {
+    /// Drags a row sideways from its edge: partway shows its swipe actions, all the way runs the outermost.
+    private func drag(_ row: XCUIElement, leftward: Bool, full: Bool = false) {
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: leftward ? 0.92 : 0.08, dy: 0.5))
+        let distance = row.frame.width * (full ? 0.9 : 0.45) * (leftward ? -1 : 1)
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: distance, dy: 0)),
+                   withVelocity: full ? .fast : .slow, thenHoldForDuration: 0.1)
+    }
+
+    /// Scrolls Home until the row can be touched.
+    private func reach(_ id: String) -> XCUIElement {
+        // The list is lazy: a row further down exists once scrolled to.
+        let row = any("feedRow-\(id)")
+        for _ in 0..<10 where !(row.waitForExistence(timeout: 2) && row.isHittable) { app.swipeUp() }
+        XCTAssertTrue(row.isHittable, "\(id)'s row")
+        return row
+    }
+
+    private func workingCount(atLeast count: Int) -> Bool {
+        let predicate = NSPredicate { _, _ in self.app.staticTexts.matching(NSPredicate(format: "label == 'Working…'")).count >= count }
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 10) == .completed
+    }
+
+    func testInboxRowsSwipeThePrimaryRightToLeftAndTheSecondLeftToRight() throws {
         launch()
         waitForHome()
-        any("feedRow-fd_email").swipeRight()
-        let archive = any("feedSwipe-archive")
-        if archive.waitForExistence(timeout: 3) { archive.tap() }
-        // Archive is the publisher's to do: the row says Working… until it does.
-        XCTAssertTrue(app.staticTexts["Working…"].waitForExistence(timeout: 10), "Archive sent")
-        any("feedRow-fd_decision").swipeLeft()
-        let snoozeSwipe = any("feedSwipeSnooze")
-        if snoozeSwipe.waitForExistence(timeout: 3) { snoozeSwipe.tap() }
+        // Right to left: the primary outermost, by the thumb, and Snooze beside it.
+        let mail = reach("fd_email")
+        drag(mail, leftward: true)
+        let send = any("feedSwipe-send"), snooze = any("feedSwipeSnooze")
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the primary, Send reply")
+        XCTAssertTrue(snooze.exists, "Snooze beside it")
+        XCTAssertGreaterThan(send.frame.midX, snooze.frame.midX, "the primary at the edge")
+        XCTAssertFalse(any("feedSwipe-archive").exists, "the second is the other way")
+        shot("home-swiped-primary")
+        send.tap()
+        XCTAssertTrue(workingCount(atLeast: 1), "Send reply sent, as its button sends it")
+
+        // Left to right: the second action (an older server's Done), which closes it at once.
+        let pr = reach("fd_pr")
+        drag(pr, leftward: false)
+        let done = any("feedSwipe-done")
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "the second action")
+        XCTAssertFalse(any("feedSwipe-post").exists, "the primary is the other way")
+        shot("home-swiped-second")
+        done.tap()
+        gone("fd_pr")
+
+        // Snooze, beside the primary.
+        let decision = reach("fd_decision")
+        drag(decision, leftward: true)
+        XCTAssertTrue(snooze.waitForExistence(timeout: 5))
+        snooze.tap()
         gone("fd_decision")
+
+        // A full swipe runs the primary; one with a confirm still asks first.
+        let diff = reach("fd_diff")
+        drag(diff, leftward: true, full: true)
+        let confirm = any("feedConfirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the publisher's confirm")
+        XCTAssertTrue(app.staticTexts["Apply 3 changes to FLD-219?"].exists, "naming it")
+        shot("home-swiped-confirm")
+        confirm.tap()
+        let working = NSPredicate { _, _ in diff.label.contains("Working…") || diff.staticTexts["Working…"].exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: working, object: nil)], timeout: 10), .completed,
+                       "Apply changes sent after the confirm")
+    }
+
+    func testTimedRowsKeepTheFinishOnTheRightSwipe() throws {
+        launch()
+        waitForHome()
+        drag(any("feedRow-fd_overdue"), leftward: false)
+        let complete = any("feedSwipe-done")
+        XCTAssertTrue(complete.waitForExistence(timeout: 5), "the finish, Complete")
+        complete.tap()
+        gone("fd_overdue")
+    }
+
+    func testThePrimarySitsOnTheRightByTheThumb() throws {
+        launch()
+        waitForHome()
+        open("fd_email")
+        let window = app.windows.firstMatch.frame
+        let primary = any("feedPrimary"), second = any("feedAction-archive"), more = any("feedMore")
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        XCTAssertEqual(primary.label, "Send reply", "the server's first action")
+        XCTAssertGreaterThan(primary.frame.minX, second.frame.maxX - 1, "the second to its left")
+        XCTAssertGreaterThan(second.frame.minX, more.frame.maxX - 1, "⋯ left of both")
+        XCTAssertGreaterThan(primary.frame.midX, window.midX, "on the right")
+        // The folded Duo keeps a column on the right for the system's bar.
+        if !isDuo { XCTAssertLessThan(window.maxX - primary.frame.maxX, 40, "at the right edge") }
+        XCTAssertGreaterThanOrEqual(primary.frame.height, isDuo ? 54 : 48, "the row's full height")
+        XCTAssertGreaterThanOrEqual(primary.frame.width, isDuo ? 148 : 124, "wide")
+        XCTAssertGreaterThanOrEqual(primary.frame.height, second.frame.height, "the biggest target")
+        shot("item-primary-right")
+
+        // An OK primary shows alone, still on the right.
+        app.terminate()
+        launch(["-qaFeedOpen", "fd_update"])
+        let ok = any("feedPrimary")
+        XCTAssertTrue(ok.waitForExistence(timeout: 30))
+        XCTAssertEqual(ok.label, "OK")
+        XCTAssertFalse(any("feedAction-save_page").exists, "the rest in ⋯")
+        XCTAssertGreaterThan(ok.frame.minX, any("feedMore").frame.maxX - 1)
+        XCTAssertGreaterThan(ok.frame.midX, app.windows.firstMatch.frame.midX)
     }
 
     func testSnoozedListAndEmptyState() throws {
@@ -485,6 +579,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/landscape")!)
         sleep(3)
         shot("duo-open-start")
+        capture("feed-duo-open-home")
         let row = any("feedRow-fd_email")
         XCTAssertTrue(row.waitForExistence(timeout: 15), "the list in Home's column")
         XCTAssertTrue(any("listColumn").exists && any("detailEmpty").exists, "two panes: the list, and nothing open yet")
@@ -493,10 +588,22 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(any("detailColumn").exists)
         XCTAssertTrue(row.exists, "the list stays beside it")
         XCTAssertTrue(row.isSelected, "the row shows as chosen")
+        let primary = any("feedPrimary"), detail = any("detailColumn").frame
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(primary.frame.midX, detail.midX, "the primary on the right page's right")
+        XCTAssertGreaterThanOrEqual(primary.frame.height, 54, "a step larger on the Duo")
         shot("duo-open-item")
+        capture("feed-duo-open-item")
         let other = any("feedRow-fd_pr")
         app.press(other, id: "feedRow-fd_pr")
         XCTAssertTrue(other.waitForExistence(timeout: 5) && row.exists, "another row replaces the item, the list stays")
+    }
+
+    /// The open Duo's whole window (the screen shot holds only the outer screen's part), into the app's Documents.
+    private func capture(_ name: String) {
+        guard ProcessInfo.processInfo.environment["FEED_OUT"] != nil else { return }
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/capture?" + name)!)
+        sleep(2)
     }
 
     private func shot(_ name: String) {
