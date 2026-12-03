@@ -229,7 +229,7 @@ describe("the feed's HTML as page Markdown", () => {
 
   it("writes the sample status update with its headings, table and links", () => {
     const page = feedHtmlMarkdown(STATUS_UPDATE_HTML);
-    expect(page).toContain("## Atlas 2.4 is on track\n");
+    expect(page).toContain("## Where it stands\n");
     expect(page).toContain("- Tests passing: **1,284**\n- Failing: **2**");
     expect(page).toContain("> **Risk:** the payments migration");
     expect(page).toContain("| Suite | Status | Time |\n| --- | --- | --- |\n| Unit | `Passed` | 4m 12s |");

@@ -520,7 +520,7 @@ Studio cleans the HTML when you publish (and each app cleans it again), at
 most 64 KB. It keeps only these elements:
 
 - `h2`, `h3`, `h4` (`h1` reads as `h2`; the card's title is the top
-  heading), `p`, `br`, `hr`, `ul`, `ol`, `li`, `strong`, `em`, `b`, `i`,
+  heading, so don't repeat it), `p`, `br`, `hr`, `ul`, `ol`, `li`, `strong`, `em`, `b`, `i`,
   `code`, `pre`, `blockquote`
 - `a` with an `https://` `href`: it opens in the browser
 - `table`, `thead`, `tbody`, `tr`, `th`, `td` (`colspan`, `rowspan`)
@@ -552,7 +552,7 @@ A status update:
   "summary": "1,284 tests passing, 2 failing; one risk: a payments write freeze Thursday.",
   "payload": {
     "markdown": "**Atlas 2.4 is on track.** 1,284 tests passing, 2 failing. Risk: a 10-minute payments write freeze on Thursday.",
-    "html": "<h2>Atlas 2.4 is on track</h2><p>The release candidate is staged. <span class=\"badge green\">On track</span> <span class=\"badge amber\">1 risk</span></p><div class=\"stats\"><div class=\"stat\"><span class=\"label\">Tests passing</span><span class=\"value green\">1,284</span></div><div class=\"stat\"><span class=\"label\">Failing</span><span class=\"value red\">2</span></div></div><div class=\"callout warn\"><p><strong>Risk:</strong> the payments migration needs a 10-minute write freeze, Thursday 06:00 UTC.</p></div><h3>Checks</h3><table><thead><tr><th>Suite</th><th>Status</th></tr></thead><tbody><tr><td>Unit</td><td><span class=\"badge green\">Passed</span></td></tr><tr><td>Integration</td><td><span class=\"badge red\">2 failed</span></td></tr></tbody></table><p><a href=\"https://example.com/atlas/ci/1842\">CI run 1842</a></p>" } }
+    "html": "<h2>Where it stands</h2><p>The release candidate is staged. <span class=\"badge green\">On track</span> <span class=\"badge amber\">1 risk</span></p><div class=\"stats\"><div class=\"stat\"><span class=\"label\">Tests passing</span><span class=\"value green\">1,284</span></div><div class=\"stat\"><span class=\"label\">Failing</span><span class=\"value red\">2</span></div></div><div class=\"callout warn\"><p><strong>Risk:</strong> the payments migration needs a 10-minute write freeze, Thursday 06:00 UTC.</p></div><h3>Checks</h3><table><thead><tr><th>Suite</th><th>Status</th></tr></thead><tbody><tr><td>Unit</td><td><span class=\"badge green\">Passed</span></td></tr><tr><td>Integration</td><td><span class=\"badge red\">2 failed</span></td></tr></tbody></table><p><a href=\"https://example.com/atlas/ci/1842\">CI run 1842</a></p>" } }
 ```
 
 A pattern turned into a schedule:

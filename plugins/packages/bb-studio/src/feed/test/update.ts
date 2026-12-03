@@ -4,7 +4,7 @@
 import type { FeedPublishSpec } from "../contract";
 
 export const STATUS_UPDATE_HTML = `
-<h2>Atlas 2.4 is on track</h2>
+<h2>Where it stands</h2>
 <p>The release candidate built and staged overnight. <span class="badge green">On track</span> <span class="badge amber">1 risk</span></p>
 <div class="stats">
   <div class="stat"><span class="label">Tests passing</span><span class="value green">1,284</span></div>

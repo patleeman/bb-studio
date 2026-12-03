@@ -1765,7 +1765,7 @@ describe("a text card's HTML body", () => {
     const saved = await env.feed.act(item.id, "save_page");
     expect(saved).toMatchObject({ state: "done", closedAs: "saved", link: { label: "Open page", href: "/pages/pg_1" } });
     expect(pages).toEqual([{ title: STATUS_UPDATE.title, markdown: feedHtmlMarkdown(STATUS_UPDATE_HTML) }]);
-    expect(pages[0]!.markdown).toMatch(/^## Atlas 2\.4 is on track\n/);
+    expect(pages[0]!.markdown).toMatch(/^## Where it stands\n/);
     expect(pages[0]!.markdown).toContain("| Suite | Status | Time |");
     expect(pages[0]!.markdown).toContain("[CI run 1842](https://example.com/atlas/ci/1842)");
     expect(env.sent).toEqual([]);

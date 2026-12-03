@@ -1059,7 +1059,7 @@ describe("a text card's HTML body", () => {
     card(update());
     const body = $("[data-testid=feed-html]")!;
     expect(body.classList.contains("feed-html")).toBe(true);
-    expect(body.querySelector("h2")?.textContent).toBe("Atlas 2.4 is on track");
+    expect(body.querySelector("h2")?.textContent).toBe("Where it stands");
     expect([...body.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["What changed", "Checks"]);
     expect([...body.querySelectorAll(".badge")].map((badge) => [badge.textContent, badge.className])).toEqual([
       ["On track", "badge green"], ["1 risk", "badge amber"], ["UI", "badge blue"], ["Passed", "badge green"], ["2 failed", "badge red"], ["Queued", "badge gray"],
