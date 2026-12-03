@@ -15,6 +15,7 @@ enum FeedBody {
     case schedule(Studio.FeedSuggestedSchedulePayload)
     case decision(Studio.FeedDecisionPayload)
     case text(String)
+    case brief(Studio.FeedBriefPayload)
     /// A custom HTML card, rebuilt from the allowlist off the main thread; `key` is the item's version.
     case custom(key: String, html: String)
     /// A mini app card: the title and summary with Open.
@@ -60,6 +61,9 @@ enum FeedBody {
         case .text:
             guard let p = item.payload(as: Studio.FeedTextPayload.self), let markdown = p.markdown, !markdown.isEmpty else { return nil }
             return .text(markdown)
+        case .brief:
+            guard let p = item.payload(as: Studio.FeedBriefPayload.self), p.sections?.contains(where: { $0.items?.isEmpty == false }) == true else { return nil }
+            return .brief(p)
         case .custom:
             guard let p = item.payload(as: Studio.FeedCustomPayload.self), case .object(let card)? = p.card else { return nil }
             if card["type"]?.stringValue == "mini", let id = card["miniId"]?.stringValue { return .mini(id) }
@@ -95,6 +99,7 @@ enum FeedKindStyle {
         case .suggested_schedule: "clock.arrow.circlepath"
         case .decision: "questionmark.circle"
         case .text: "text.alignleft"
+        case .brief: "newspaper"
         case .custom, .unknown, nil: "square.on.square"
         }
     }

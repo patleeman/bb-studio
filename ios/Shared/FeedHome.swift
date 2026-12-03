@@ -137,7 +137,20 @@ public enum FeedHomeFormat {
             let when = at >= dayStart ? "was due at \(clock(at, timeZone: timeZone))" : days <= 1 ? "was due yesterday" : "was due \(days) days ago"
             return "\(publisher(item)) · \(when)"
         }
-        return plain(item.reason ?? item.summary ?? "")
+        return briefLine(item) ?? plain(item.reason ?? item.summary ?? "")
+    }
+
+    /// A brief's quiet line, never its Markdown: "8 items across 3 sections"; nil for other kinds.
+    public static func briefLine(_ item: Studio.FeedItem) -> String? {
+        guard item.kind == .brief, let sections = item.payload?["sections"]?.arrayValue else { return nil }
+        let items = sections.reduce(0) { $0 + ($1.objectValue?["items"]?.arrayValue?.count ?? 0) }
+        let words = { (n: Int, one: String) in "\(n) \(one)\(n == 1 ? "" : "s")" }
+        return "\(words(items, "item")) \(sections.count == 1 ? "in" : "across") \(words(sections.count, "section"))"
+    }
+
+    /// The line after an item's title on a row: a brief's count, else its summary as plain text.
+    public static func line(_ item: Studio.FeedItem) -> String {
+        briefLine(item) ?? plain(item.summary ?? "")
     }
 
     /// Who an Inbox row is from: an email's sender, a waiting item's person, else the publisher.

@@ -396,6 +396,7 @@ public enum Studio {
     case suggested_schedule
     case decision
     case text
+    case brief
     case custom
     case unknown(String)
 
@@ -413,6 +414,7 @@ public enum Studio {
       case "suggested_schedule": self = .suggested_schedule
       case "decision": self = .decision
       case "text": self = .text
+      case "brief": self = .brief
       case "custom": self = .custom
       default: self = .unknown(value)
       }
@@ -432,6 +434,7 @@ public enum Studio {
       case .suggested_schedule: try container.encode("suggested_schedule")
       case .decision: try container.encode("decision")
       case .text: try container.encode("text")
+      case .brief: try container.encode("brief")
       case .custom: try container.encode("custom")
       case .unknown(let value): try container.encode(value)
       }
@@ -1372,6 +1375,88 @@ public enum Studio {
 
     public init(markdown: String? = nil) {
       self.markdown = markdown
+    }
+  }
+
+  public enum FeedBriefPayloadSectionsItemAccent: Sendable, Hashable, Codable {
+    case blue
+    case green
+    case amber
+    case violet
+    case red
+    case gray
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "blue": self = .blue
+      case "green": self = .green
+      case "amber": self = .amber
+      case "violet": self = .violet
+      case "red": self = .red
+      case "gray": self = .gray
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .blue: try container.encode("blue")
+      case .green: try container.encode("green")
+      case .amber: try container.encode("amber")
+      case .violet: try container.encode("violet")
+      case .red: try container.encode("red")
+      case .gray: try container.encode("gray")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct FeedBriefPayloadSectionsItemItemsItemLinksItem: Sendable, Hashable, Codable {
+    public var label: String?
+    public var url: String?
+
+    public init(label: String? = nil, url: String? = nil) {
+      self.label = label
+      self.url = url
+    }
+  }
+
+  public struct FeedBriefPayloadSectionsItemItemsItem: Sendable, Hashable, Codable {
+    public var title: String?
+    public var summary: String?
+    public var source: String?
+    public var links: [FeedBriefPayloadSectionsItemItemsItemLinksItem]?
+
+    public init(title: String? = nil, summary: String? = nil, source: String? = nil, links: [FeedBriefPayloadSectionsItemItemsItemLinksItem]? = nil) {
+      self.title = title
+      self.summary = summary
+      self.source = source
+      self.links = links
+    }
+  }
+
+  public struct FeedBriefPayloadSectionsItem: Sendable, Hashable, Codable {
+    public var label: String?
+    public var accent: FeedBriefPayloadSectionsItemAccent?
+    public var items: [FeedBriefPayloadSectionsItemItemsItem]?
+
+    public init(label: String? = nil, accent: FeedBriefPayloadSectionsItemAccent? = nil, items: [FeedBriefPayloadSectionsItemItemsItem]? = nil) {
+      self.label = label
+      self.accent = accent
+      self.items = items
+    }
+  }
+
+  public struct FeedBriefPayload: Sendable, Hashable, Codable {
+    public var lead: String?
+    public var sections: [FeedBriefPayloadSectionsItem]?
+
+    public init(lead: String? = nil, sections: [FeedBriefPayloadSectionsItem]? = nil) {
+      self.lead = lead
+      self.sections = sections
     }
   }
 

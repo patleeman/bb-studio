@@ -178,6 +178,32 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(markdown, "**Ready**")
     }
 
+    func testBrief() throws {
+        let payload = #"{"lead":"Big day","sections":[{"label":"AI labs","accent":"violet","items":[{"title":"A model ships","summary":"It **wins**.","source":"Blog","links":[{"label":"Post","url":"https://example.com/p"}]},{"title":"Second","summary":"s"}]},{"label":"Odd","accent":"teal","items":[{"title":"T","summary":"s"}]}]}"#
+        let item = try item("brief", payload)
+        guard case .brief(let p) = FeedBody(item) else { return XCTFail() }
+        XCTAssertEqual(p.lead, "Big day")
+        XCTAssertEqual(p.sections?.first?.accent, .violet)
+        XCTAssertEqual(p.sections?.last?.accent, .unknown("teal"), "an accent from a newer server still decodes")
+        XCTAssertEqual(p.sections?.first?.items?.first?.links?.first?.url, "https://example.com/p")
+        XCTAssertEqual(FeedHomeFormat.briefLine(item), "3 items across 2 sections")
+        XCTAssertEqual(FeedHomeFormat.line(item), "3 items across 2 sections")
+        // No section with an item: the plain fallback.
+        guard case .fallback = FeedBody(try self.item("brief", #"{"sections":[]}"#)) else { return XCTFail("an empty brief falls back") }
+    }
+
+    /// A summary's inline Markdown: bold, italic, code and https links read; other links keep their label as text; block syntax stays text.
+    func testBriefSummaryInlineMarkdown() {
+        let text = FeedBriefText.inline("**Bold** *it* `code` [safe](https://example.com/a) [plain](http://example.com) [js](javascript:alert(1))\n# not a heading")
+        XCTAssertEqual(String(text.characters), "Bold it code safe plain js\n# not a heading")
+        let links = text.runs.compactMap(\.link)
+        XCTAssertEqual(links, [URL(string: "https://example.com/a")!])
+        XCTAssertNotNil(text.runs.first { String(text[$0.range].characters) == "Bold" }?.inlinePresentationIntent?.contains(.stronglyEmphasized))
+        XCTAssertNil(FeedBriefText.https("http://example.com"))
+        XCTAssertNil(FeedBriefText.https("javascript:alert(1)"))
+        XCTAssertEqual(FeedBriefText.https("https://example.com/x")?.host, "example.com")
+    }
+
     func testCustomHTML() throws {
         let body = FeedBody(try item("custom", #"{"card":{"type":"html","html":"<p><strong>Hi</strong></p>"},"data":{"n":1},"height":200}"#))
         guard case .custom(let key, let html) = body else { return XCTFail("\(body)") }
@@ -362,7 +388,7 @@ final class FeedPayloadTests: XCTestCase {
     /// The offline demo's items decode, and each renders natively but the one meant to fall back.
     func testDemoFixturesDecode() throws {
         let items = try FeedDemo.Fixtures.items().map { try JSONDecoder().decode(Studio.FeedItem.self, from: JSONEncoder().encode($0)) }
-        XCTAssertEqual(items.count, 13)
+        XCTAssertEqual(items.count, 14)
         for item in items {
             let fallback: Bool
             if case .fallback = FeedBody(item) { fallback = true } else { fallback = false }

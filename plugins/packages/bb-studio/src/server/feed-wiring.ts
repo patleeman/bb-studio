@@ -13,6 +13,7 @@ import { askMessage, FeedError, FeedPublisherGone, FeedService, type FeedTrigger
 import { rpcErrorStatus } from "../kit/server/index";
 import type { Runners } from "../runners";
 import { FeedStore } from "../feed/store";
+import { pagePath } from "../pages/constants";
 import { registerFeedTools } from "../feed/tools";
 import { FeedValidationError } from "../feed/validate";
 
@@ -32,6 +33,8 @@ export function setupFeed(deps: {
   runners?: Pick<Runners, "forThread" | "byId" | "liveThread">;
   /** Files a thread Studio started for a Bot under it (BotOwnedThreads.claim). */
   claimThread?: (threadId: string, botId: string) => Promise<unknown>;
+  /** Makes a page (a brief's Save as page): its id. */
+  createPage?: (input: { projectId: string | null; title: string; markdown: string }) => string;
 }) {
   const { bb } = deps;
   // The old Needs you items (closed since it left the feed) read their Handled as a close.
@@ -208,6 +211,10 @@ export function setupFeed(deps: {
       await bb.sdk.plugins.callRpc({ pluginId, method, input: input as never, outputSchema: z.unknown(), signal: AbortSignal.timeout(30_000) });
     },
     changed,
+    ...(deps.createPage ? { savePage: ({ title, markdown }: { title: string; markdown: string }) => {
+      const id = deps.createPage!({ projectId: null, title, markdown });
+      return { id, href: pagePath(id) };
+    } } : {}),
     warn: (message) => bb.log.warn(message),
   });
 

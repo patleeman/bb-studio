@@ -348,6 +348,9 @@ struct FeedInboxRow: View {
                         Text(age).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Text(item.title ?? "").font(.subheadline).foregroundStyle(unread ? .primary : .secondary).lineLimit(2)
+                    if let line = FeedHomeFormat.briefLine(item) {
+                        Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
             }
             .padding(.vertical, 2)
@@ -465,7 +468,7 @@ struct FeedRowLabel: View {
             FeedRowIcon(item: item)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title ?? "").font(.subheadline.weight(.medium)).lineLimit(2)
-                if let line = detail ?? item.summary.map(FeedHomeFormat.plain), !line.isEmpty {
+                if let line = detail ?? Optional(FeedHomeFormat.line(item)), !line.isEmpty {
                     Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

@@ -10,6 +10,7 @@
 // action may claim one letter; Studio's own letters and a letter already
 // taken on the card are dropped with a warning.
 import type { FeedAction, FeedActionSpec, FeedItemAction, FeedKind } from "./contract";
+import { BRIEF_SAVE_PAGE } from "./brief";
 
 /** An http(s) URL or an app path (not protocol-relative). */
 export const SAFE_HREF = /^(https?:\/\/|\/(?![/\\]))/i;
@@ -81,6 +82,9 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
       return { known: [agent("schedule", "Schedule it", { outcome: "scheduled" }), wontDo("Not now")], list: ["schedule", WONT_DO_ID, SNOOZE_ID], finish: null };
     case "decision":
       return { known: [agent("answer", "Answer"), wontDo()], list: ["answer", SNOOZE_ID, WONT_DO_ID], finish: null };
+    case "brief":
+      // Save as page is Studio's own (it writes the page; src/feed/service.ts saveBriefPage); Done closes it read.
+      return { known: [agent(BRIEF_SAVE_PAGE, "Save as page", { outcome: "saved", key: "p" }), close("read", "Done", "read"), wontDo()], list: [BRIEF_SAVE_PAGE, "read", SNOOZE_ID, WONT_DO_ID], finish: "read" };
     default:
       return { known: [wontDo()], list: [SNOOZE_ID, WONT_DO_ID], finish: null };
   }

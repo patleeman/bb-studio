@@ -94,6 +94,19 @@ final class FeedHomeTests: XCTestCase {
         XCTAssertEqual(FeedHomeFormat.ago(ms(2, 9) - 9 * 24 * 60 * minute, now: now, dayStart: start, timeZone: utc), "Nov 23")
     }
 
+    /// A brief's row reads as its count, never its Markdown, and the widget's row as its plain title.
+    func testBriefRowLine() {
+        let sections: StudioJSONValue = .array([
+            .object(["label": .string("A"), "items": .array([.object(["title": .string("t"), "summary": .string("**s**")]), .object(["title": .string("u"), "summary": .string("s")])])]),
+            .object(["label": .string("B"), "items": .array([.object(["title": .string("v"), "summary": .string("s")])])]),
+        ])
+        let brief = row("b", at: ms(2, 16), kind: "brief", payload: ["sections": sections])
+        XCTAssertEqual(FeedHomeFormat.detail(brief, dayStart: ms(2, 0), timeZone: utc), "3 items across 2 sections")
+        XCTAssertEqual(FeedHomeFormat.briefLine(item("one", kind: "brief", payload: ["sections": .array([.object(["label": .string("A"), "items": .array([.object(["title": .string("t")])])])])])), "1 item in 1 section")
+        XCTAssertNil(FeedHomeFormat.briefLine(item("t")))
+        XCTAssertEqual(NowNextRow(FeedHomeRow(item: item("b", kind: "brief", title: "Morning brief", payload: ["sections": sections]), id: "b", at: ms(2, 16))).title, "Morning brief")
+    }
+
     func testDetailSaysWhereWhenOrWhy() {
         let start = ms(2, 0)
         let meeting = row("m", at: ms(2, 14), kind: "event",

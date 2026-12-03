@@ -272,6 +272,7 @@ export default async function plugin(bb: BbPluginApi) {
     sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
     runners: runnersWiring.runners,
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
+    createPage: (input) => builtins.pages.createPage(input),
   });
   feedReply = (threadId, sequence) => feedWiring.feed.store.isReply(threadId, sequence);
 

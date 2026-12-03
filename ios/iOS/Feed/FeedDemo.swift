@@ -395,6 +395,56 @@ extension FeedDemo {
             action("wont_do", "Won't reply", "close", outcome: "wont_do", key: "w", asks: "reason"),
         ]
 
+        /// A brief's defaults: Save as page, Done (the finish), Snooze, Won't do.
+        static let briefActions: [JSONValue] = [
+            action("save_page", "Save as page", outcome: "saved", key: "p"),
+            action("read", "Done", "close", outcome: "read"),
+            action("snooze", "Snooze", "snooze", key: "s"),
+            action("wont_do", "Won't do", "close", outcome: "wont_do", key: "w", asks: "reason"),
+        ]
+
+        /// A long made-up news brief: six sections, fourteen items (plugins' src/feed/test/brief.ts).
+        static var brief: JSONValue {
+            func story(_ title: String, _ summary: String, _ source: String, _ links: [(String, String)] = []) -> JSONValue {
+                ["title": .string(title), "summary": .string(summary), "source": .string(source),
+                 "links": .array(links.map { ["label": .string($0.0), "url": .string($0.1)] })]
+            }
+            func section(_ label: String, _ accent: String, _ items: [JSONValue]) -> JSONValue {
+                ["label": .string(label), "accent": .string(accent), "items": .array(items)]
+            }
+            return [
+                "lead": "An open 70B model tops the coding leaderboard, and the new export rules land next week.",
+                "sections": [
+                    section("AI labs", "violet", [
+                        story("Northwind releases an open 70B coding model", "It beats last month's leader on **three of four** coding suites and ships under a permissive license. Weights and a [technical report](https://example.com/northwind/report) are out today.", "Northwind blog", [("Announcement", "https://example.com/northwind"), ("Weights", "https://example.com/northwind/weights")]),
+                        story("Lumen Labs cuts API prices by 40%", "The cut applies to the small and medium tiers. Batch calls drop *another* 50% overnight.", "Lumen pricing page", [("Pricing", "https://example.com/lumen/pricing")]),
+                        story("A new eval for long agent runs", "Researchers propose `long-horizon-bench`, 120 tasks that each take an agent over an hour. Current models finish about a third.", "arXiv", [("Paper", "https://example.com/papers/long-horizon"), ("Code", "https://example.com/code/long-horizon")]),
+                        story("Kestrel open-sources its tokenizer", "A byte-level tokenizer tuned for code and CJK text, with a 15% shorter average sequence on mixed repositories.", "Kestrel on X", [("Thread", "https://example.com/kestrel/thread")]),
+                    ]),
+                    section("Abroad", "blue", [
+                        story("Harbor AI ships a 1M-token context model", "Priced at a fifth of comparable models. Local developers report strong retrieval but slower first tokens.", "Tech press", [("Story", "https://example.com/harbor")]),
+                        story("A national compute fund opens applications", "Startups can apply for subsidized GPU hours from January; the first round covers **2,000** teams.", "Ministry notice", [("Notice", "https://example.com/compute-fund")]),
+                        story("Developers debate a new agent framework", "Forum threads compare it with the older orchestration libraries: easier tools, weaker tracing.", "Developer forum", [("Thread", "https://example.com/forum/agents")]),
+                    ]),
+                    section("Policy", "amber", [
+                        story("Chip export rules take effect Dec 10", "The update tightens limits on high-bandwidth memory and adds licensing for cloud access. Vendors expect *some* delays.", "Federal register", [("Rule text", "https://example.com/rules/export"), ("Analysis", "https://example.com/analysis/export")]),
+                        story("A draft AI disclosure bill clears committee", "It would require labels on synthetic media in political ads from next summer.", "Statehouse news", [("Bill", "https://example.com/bill/ai-disclosure")]),
+                    ]),
+                    section("Security", "red", [
+                        story("Patch your SSH agent forwarding", "A flaw lets a malicious server reuse forwarded keys. Fixed in **9.9p2**; turn forwarding off until you update.", "Security advisory", [("Advisory", "https://example.com/advisory/ssh")]),
+                        story("A popular npm package shipped a token stealer", "Version 4.2.1 of a logging helper was compromised for six hours. Check lockfiles for it.", "Package registry", [("Report", "https://example.com/report/npm"), ("Check script", "https://example.com/check/npm")]),
+                    ]),
+                    section("Markets", "green", [
+                        story("GPU rental prices fall again", "Spot H-class hours are down 18% this quarter as new capacity comes online.", "Compute index", [("Index", "https://example.com/compute-index")]),
+                        story("Two AI infrastructure IPOs filed", "Both list in Q1; one sells inference hardware, the other a vector database.", "Markets desk"),
+                    ]),
+                    section("Outside my lane", "gray", [
+                        story("A new e-ink tablet with a color screen", "Thinner than last year's and with a pen that needs no charging.", "Gadget review", [("Review", "https://example.com/review/eink")]),
+                    ]),
+                ],
+            ]
+        }
+
         static func items() -> [JSONValue] {
             [
                 item("fd_email", kind: "email", publisher: "Comms runner", reason: "She needs pricing before Friday",
@@ -498,6 +548,10 @@ extension FeedDemo {
                      title: "The changelog page is ready to publish", summary: "Publish it?",
                      payload: ["markdown": .string(changelog)],
                      primary: ("publish", "Publish"), age: 12 * hour),
+                item("fd_brief", kind: "brief", publisher: "Morning desk", reason: "Your daily brief",
+                     title: "Morning brief · Thu Dec 3", summary: "Open-weight models, a chip export update and two security fixes.",
+                     payload: brief, primary: ("save_page", "Save as page"), age: 12.5 * hour,
+                     actions: briefActions, finish: "read", swipe: ["read"]),
                 item("fd_custom", kind: "custom", publisher: "Deliveries", reason: "Someone needs to be home to sign",
                      title: "Halden Outfitters package arrives Thu", summary: "Signature needed, 10 AM – 2 PM",
                      payload: [
