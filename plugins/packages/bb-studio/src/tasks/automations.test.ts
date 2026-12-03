@@ -227,14 +227,14 @@ it("a check-in run that needs the user moves to them (Today and its card) and st
   const { store, tasks, tool, posts, loops } = setup();
   tasks.started({ owner: "automation", ownerId: "aut_daily" }, "thr_main");
   const run = children(store, "aut_daily")[0]!;
-  const out = await tool("task_handoff", { id: run.id, to: "user", needs: "Approve the Kensico budget raise" }, "thr_main");
-  expect(out.task).toMatchObject({ owner: "patrick", state: "waiting", title: "Daily check-in: Approve the Kensico budget raise", attention: { queue: "surfaced" } });
+  const out = await tool("task_handoff", { id: run.id, to: "user", needs: "Approve the Atlas budget raise" }, "thr_main");
+  expect(out.task).toMatchObject({ owner: "patrick", state: "waiting", title: "Daily check-in: Approve the Atlas budget raise", attention: { queue: "surfaced" } });
   expect(posts).toEqual([`Please post this card in your chat exactly once: ::loop{id="${run.id}"}`]);
   expect(loops.store.get(run.id)).toMatchObject({ status: "surfaced", owner: "patrick" });
   at(NOW + 60_000);
   tasks.settle("thr_main", "I put it in your Today.", "succeeded");
   expect(store.get(run.id).state).toBe("waiting");
-  expect(store.get("task_auto-aut-daily").progress.line).toBe("Needs you: Approve the Kensico budget raise");
+  expect(store.get("task_auto-aut-daily").progress.line).toBe("Needs you: Approve the Atlas budget raise");
 });
 
 it("a runner's report lands on its run: log and tell close it quietly, urgent hands it to the user", () => {
@@ -285,26 +285,26 @@ it("a watcher's finding is one task; the next finding for the same thing updates
   seed();
   const { store, tasks } = setup();
   tasks.sync();
-  const first = tasks.watcherRun("aut_silent", "Kensico health rc=1: writer: Claude spend $5.42 today for write-ups and summaries (over $5/day)", null, NOW);
-  expect(first).toMatchObject({ post: "Kensico health rc=1: writer: Claude spend $5.42 today for write-ups and summaries (over $5/day)", note: expect.stringMatching(/^This is a watcher finding\..*bot_needs_you.*closes the finding when the problem clears/) });
+  const first = tasks.watcherRun("aut_silent", "Atlas health rc=1: writer: Claude spend $5.42 today for write-ups and summaries (over $5/day)", null, NOW);
+  expect(first).toMatchObject({ post: "Atlas health rc=1: writer: Claude spend $5.42 today for write-ups and summaries (over $5/day)", note: expect.stringMatching(/^This is a watcher finding\..*bot_needs_you.*closes the finding when the problem clears/) });
   const [finding] = children(store, "aut_silent");
-  expect(finding).toMatchObject({ owner: "cos", state: "in_progress", conversation: "thr_main", automation: { role: "finding", count: 1 }, title: "Silent heartbeat: Kensico health rc=1: writer: Claude spend $5.42 today for write-ups and summaries (over $5/day)" });
+  expect(finding).toMatchObject({ owner: "cos", state: "in_progress", conversation: "thr_main", automation: { role: "finding", count: 1 }, title: "Silent heartbeat: Atlas health rc=1: writer: Claude spend $5.42 today for write-ups and summaries (over $5/day)" });
   at(NOW + 24 * HOUR);
-  expect(tasks.watcherRun("aut_silent", "Kensico health rc=1: writer: Claude spend $5.61 today for write-ups and summaries (over $5/day)", null, NOW + 24 * HOUR)).toBe("quiet");
+  expect(tasks.watcherRun("aut_silent", "Atlas health rc=1: writer: Claude spend $5.61 today for write-ups and summaries (over $5/day)", null, NOW + 24 * HOUR)).toBe("quiet");
   const kids = children(store, "aut_silent");
   expect(kids).toHaveLength(1);
   expect(kids[0]).toMatchObject({ id: finding!.id, state: "in_progress", automation: { count: 2, lastAt: NOW + 24 * HOUR }, progress: { line: expect.stringContaining("$5.61") } });
   expect(store.history(finding!.id).at(-1)).toMatchObject({ type: "found_again", data: expect.stringContaining("\"count\":2") });
-  const both = tasks.watcherRun("aut_silent", "Kensico health rc=1: writer: Claude spend $5.80 today for write-ups and summaries (over $5/day)\nOpenCode Go 5-hour window: only 12% left", null, NOW + 26 * HOUR);
-  expect(both).toMatchObject({ post: "Kensico health rc=1: writer: Claude spend $5.80 today for write-ups and summaries (over $5/day)\nOpenCode Go 5-hour window: only 12% left" });
-  expect(children(store, "aut_silent").map((t) => [t.automation!.count, t.title])).toEqual([[3, "Silent heartbeat: Kensico health rc=1: writer: Claude spend $5.80 today for write-ups and summaries (over $5/day)"], [1, "Silent heartbeat: OpenCode Go 5-hour window: only 12% left"]]);
-  expect(store.get("task_auto-aut-silent").progress.line).toMatch(/^Found: Kensico health/);
+  const both = tasks.watcherRun("aut_silent", "Atlas health rc=1: writer: Claude spend $5.80 today for write-ups and summaries (over $5/day)\nOpenCode Go 5-hour window: only 12% left", null, NOW + 26 * HOUR);
+  expect(both).toMatchObject({ post: "Atlas health rc=1: writer: Claude spend $5.80 today for write-ups and summaries (over $5/day)\nOpenCode Go 5-hour window: only 12% left" });
+  expect(children(store, "aut_silent").map((t) => [t.automation!.count, t.title])).toEqual([[3, "Silent heartbeat: Atlas health rc=1: writer: Claude spend $5.80 today for write-ups and summaries (over $5/day)"], [1, "Silent heartbeat: OpenCode Go 5-hour window: only 12% left"]]);
+  expect(store.get("task_auto-aut-silent").progress.line).toMatch(/^Found: Atlas health/);
 });
 
 it("a finding closes when its condition clears: no repeat for 30 hours and a run since without it, or the script says clear", () => {
   seed();
   const { store, tasks } = setup();
-  tasks.watcherRun("aut_silent", "Red4 does not answer", null, NOW);
+  tasks.watcherRun("aut_silent", "Nas1 does not answer", null, NOW);
   at(NOW + 1000);
   tasks.watcherRun("aut_silent", "Disk 91% full", null, NOW + 1000);
   const [red, disk] = children(store, "aut_silent");
@@ -318,8 +318,8 @@ it("a finding closes when its condition clears: no repeat for 30 hours and a run
   expect(tasks.watcherRun("aut_silent", null, '{"wakeAgent": false, "clear": true}', NOW + CLEAR_AFTER_MS + 2 * HOUR)).toBe("quiet");
   expect(store.get(disk!.id).state).toBe("done");
   expect(store.get("task_auto-aut-silent").progress.line).toBe("Nothing found");
-  const again = tasks.watcherRun("aut_silent", "Red4 does not answer", null, NOW + 40 * HOUR);
-  expect(again).toMatchObject({ post: "Red4 does not answer" });
+  const again = tasks.watcherRun("aut_silent", "Nas1 does not answer", null, NOW + 40 * HOUR);
+  expect(again).toMatchObject({ post: "Nas1 does not answer" });
   expect(children(store, "aut_silent")).toHaveLength(3);
 });
 
@@ -338,8 +338,8 @@ it("a finding the user dismissed stays quiet while it repeats, and comes back as
 
 it("a watcher can name its finding's key, owner and clear it; a print-only watcher's every run is a run, not a finding", () => {
   seed();
-  runner("run_kensico", "Kensico lead", "thr_kensico");
-  automation("aut_inv", "watcher", "Kensico inventory", { script: "out=$(x) || echo failed", target: "run_kensico" });
+  runner("run_atlas", "Atlas lead", "thr_atlas");
+  automation("aut_inv", "watcher", "Atlas inventory", { script: "out=$(x) || echo failed", target: "run_atlas" });
   const { store, tasks } = setup();
   const first = tasks.watcherRun("aut_inv", 'Push failed at 10:15\n{"key": "push", "owner": "cos"}', null, NOW);
   expect(first).toMatchObject({ post: "Push failed at 10:15" });
@@ -349,7 +349,7 @@ it("a watcher can name its finding's key, owner and clear it; a print-only watch
   expect(children(store, "aut_inv")[0]!.state).toBe("done");
   at(NOW + 3 * HOUR);
   tasks.watcherRun("aut_inv", "Disk full", null, NOW + 3 * HOUR);
-  expect(children(store, "aut_inv")[1]).toMatchObject({ owner: "thread:thr_kensico", conversation: "thr_kensico" });
+  expect(children(store, "aut_inv")[1]).toMatchObject({ owner: "thread:thr_atlas", conversation: "thr_atlas" });
   const morning1 = tasks.watcherRun("aut_morning", "Write today's morning card.", null, NOW);
   at(NOW + 24 * HOUR);
   const morning2 = tasks.watcherRun("aut_morning", "Write today's morning card.", null, NOW + 24 * HOUR);
@@ -377,13 +377,13 @@ it("stores recurring tasks, runs and findings as ordinary tasks, so code without
 
 it("reads watcher keys, control lines and print-only scripts", () => {
   expect(findingKey("Claude spend $5.42 today (over $5/day)")).toBe(findingKey("Claude  spend $11.07 today (over $5/day)"));
-  expect(findingKey("red4 down")).not.toBe(findingKey("mac down"));
+  expect(findingKey("nas1 down")).not.toBe(findingKey("mac down"));
   expect(splitControl('found it\n{"key":"k","clear":["a"],"owner":"thread:thr_1","each":true}')).toEqual({ body: "found it", control: { key: "k", clear: ["a"], owner: "thread:thr_1", each: true } });
   expect(splitControl('{"wakeAgent": false}')).toEqual({ body: '{"wakeAgent": false}', control: null });
-  expect(splitControl('{"status":"down","host":"red4"}')).toEqual({ body: '{"status":"down","host":"red4"}', control: null });
-  expect(splitControl('Red4 is down\n{"wakeAgent": true, "reason": "x"}')).toEqual({ body: 'Red4 is down\n{"wakeAgent": true, "reason": "x"}', control: null });
-  expect(splitControl('Red4 is down\n{"key": "red4", "status": 3}').control).toBeNull();
-  expect(splitControl('Red4 is down\n{"wakeAgent": true, "severity": "critical"}')).toEqual({ body: "Red4 is down", control: { severity: "critical" } });
+  expect(splitControl('{"status":"down","host":"nas1"}')).toEqual({ body: '{"status":"down","host":"nas1"}', control: null });
+  expect(splitControl('Nas1 is down\n{"wakeAgent": true, "reason": "x"}')).toEqual({ body: 'Nas1 is down\n{"wakeAgent": true, "reason": "x"}', control: null });
+  expect(splitControl('Nas1 is down\n{"key": "nas1", "status": 3}').control).toBeNull();
+  expect(splitControl('Nas1 is down\n{"wakeAgent": true, "severity": "critical"}')).toEqual({ body: "Nas1 is down", control: { severity: "critical" } });
   expect(splitControl("no control {here}")).toEqual({ body: "no control {here}", control: null });
   expect(alwaysPrints("#!/bin/bash\n# note\necho \"Write today's morning card.\"", "bash")).toBe(true);
   expect(alwaysPrints("echo \"$(date)\"", "bash")).toBe(false);
@@ -395,22 +395,22 @@ it("reads watcher keys, control lines and print-only scripts", () => {
 it("P0: a finding whose post failed is posted on the next run, and counts as posted only once it went out", () => {
   seed();
   const { store, raw } = setup();
-  const first = raw.watcherRun("aut_silent", "Red4 does not answer", null, NOW);
-  expect(first).toMatchObject({ post: "Red4 does not answer" });
+  const first = raw.watcherRun("aut_silent", "Nas1 does not answer", null, NOW);
+  expect(first).toMatchObject({ post: "Nas1 does not answer" });
   (first as { done(posted: boolean): void }).done(false);
   expect(children(store, "aut_silent")[0]!.automation!.posted).toBe(false);
-  const retry = raw.watcherRun("aut_silent", "Red4 does not answer", null, NOW + HOUR);
-  expect(retry).toMatchObject({ post: "Red4 does not answer", taskId: children(store, "aut_silent")[0]!.id });
+  const retry = raw.watcherRun("aut_silent", "Nas1 does not answer", null, NOW + HOUR);
+  expect(retry).toMatchObject({ post: "Nas1 does not answer", taskId: children(store, "aut_silent")[0]!.id });
   (retry as { done(posted: boolean): void }).done(true);
   expect(children(store, "aut_silent")).toHaveLength(1);
   expect(children(store, "aut_silent")[0]!.automation!.posted).toBe(true);
-  expect(raw.watcherRun("aut_silent", "Red4 does not answer", null, NOW + 2 * HOUR)).toBe("quiet");
+  expect(raw.watcherRun("aut_silent", "Nas1 does not answer", null, NOW + 2 * HOUR)).toBe("quiet");
 });
 
 it("P1: a one-line JSON output, or one with unknown keys, is posted as output", () => {
   seed();
   const { tasks } = setup();
-  expect(tasks.watcherRun("aut_silent", '{"status":"down","host":"red4"}', null, NOW)).toMatchObject({ post: '{"status":"down","host":"red4"}' });
+  expect(tasks.watcherRun("aut_silent", '{"status":"down","host":"nas1"}', null, NOW)).toMatchObject({ post: '{"status":"down","host":"nas1"}' });
 });
 
 it("P1: a watcher's mode is kept once mapped: an edit never turns a reminder-style watcher into a quiet one, and {\"each\": true} sticks", () => {
@@ -496,7 +496,7 @@ it("severity: higher wakes again and raises it, the same or lower stays quiet, c
   expect(tasks.watcherRun("aut_silent", "[warn] Disk 92% full", null, NOW + 2 * HOUR)).toBe("quiet");
   expect(tasks.watcherRun("aut_silent", "[info] Disk 85% full", null, NOW + 3 * HOUR)).toBe("quiet");
   expect(store.get(disk!.id)).toMatchObject({ why: "Disk 85% full", automation: { severity: "warn" } });
-  await tool("task_handoff", { id: disk!.id, to: "user", needs: "Free some space on red4" }, "thr_main");
+  await tool("task_handoff", { id: disk!.id, to: "user", needs: "Free some space on nas1" }, "thr_main");
   expect(tasks.watcherRun("aut_silent", 'Disk 99% full\n{"severity": "critical"}', null, NOW + 4 * HOUR)).toMatchObject({ post: "Disk 99% full" });
   expect(pushes).toEqual([disk!.id]);
   expect(loops.store.get(disk!.id).owner).toBe("patrick");
@@ -522,7 +522,7 @@ it("P2: a run settles only on an idle after its prompt was sent", () => {
 it("P2: a failed or timed-out watcher run neither clears a finding nor reads Nothing found", () => {
   seed();
   const { store, tasks } = setup();
-  tasks.watcherRun("aut_silent", "Red4 does not answer", null, NOW);
+  tasks.watcherRun("aut_silent", "Nas1 does not answer", null, NOW);
   expect(tasks.watcherRun("aut_silent", null, null, NOW + 40 * HOUR, "ssh: timed out\nmore")).toBe("quiet");
   expect(children(store, "aut_silent")[0]!.state).toBe("in_progress");
   expect(store.get("task_auto-aut-silent").progress.line).toBe("Failed: ssh: timed out");
@@ -557,7 +557,7 @@ it("P3: the Bot's own check-in matches its scheduled item; tools refuse to chang
 
 it("re-review: a dismissed finding that turns critical reopens and posts; [info] on a finding with no severity is not worse; a worse post goes to the finding's owner", async () => {
   seed();
-  runner("run_lead", "Kensico lead", "thr_kensico");
+  runner("run_lead", "Atlas lead", "thr_atlas");
   const { store, tasks } = setup();
   tasks.watcherRun("aut_silent", "[warn] Spend $5.10 over budget", null, NOW);
   const [spend] = children(store, "aut_silent");
@@ -568,16 +568,16 @@ it("re-review: a dismissed finding that turns critical reopens and posts; [info]
   expect(store.get(spend!.id)).toMatchObject({ state: "in_progress", automation: { severity: "critical" } });
   tasks.watcherRun("aut_silent", "Disk 80% full", null, NOW + 3 * HOUR);
   expect(tasks.watcherRun("aut_silent", "[info] Disk 81% full", null, NOW + 4 * HOUR)).toBe("quiet");
-  tasks.watcherRun("aut_silent", 'Inventory push failed\n{"key": "push", "owner": "thread:thr_kensico"}', null, NOW + 5 * HOUR);
+  tasks.watcherRun("aut_silent", 'Inventory push failed\n{"key": "push", "owner": "thread:thr_atlas"}', null, NOW + 5 * HOUR);
   const worse = tasks.watcherRun("aut_silent", 'Inventory push failed again\n{"key": "push", "severity": "critical"}', null, NOW + 6 * HOUR);
-  expect(worse).toMatchObject({ thread: "thr_kensico", note: expect.stringMatching(/is now critical/) });
+  expect(worse).toMatchObject({ thread: "thr_atlas", note: expect.stringMatching(/is now critical/) });
 });
 
 it("a watcher that wakes a runner's thread says runner_report, not bot_needs_you, which runner threads don't have", async () => {
   seed();
-  runner("run_kensico", "Kensico lead", "thr_kensico");
-  automation("aut_inv", "watcher", "Kensico inventory", { script: "x", target: "run_kensico" });
-  automation("aut_each", "watcher", "Kensico digest", { script: "#!/bin/bash\n# Wakes the runner.\necho \"Digest\"", target: "run_kensico" });
+  runner("run_atlas", "Atlas lead", "thr_atlas");
+  automation("aut_inv", "watcher", "Atlas inventory", { script: "x", target: "run_atlas" });
+  automation("aut_each", "watcher", "Atlas digest", { script: "#!/bin/bash\n# Wakes the runner.\necho \"Digest\"", target: "run_atlas" });
   const nudges: { threadId: string; text: string }[] = [];
   const { tasks } = setup({ nudge: async (threadId, text) => { nudges.push({ threadId, text }); } });
   const first = tasks.watcherRun("aut_inv", "Inventory push failed", null, NOW);
@@ -594,7 +594,7 @@ it("a watcher that wakes a runner's thread says runner_report, not bot_needs_you
     await Promise.resolve();
   }
   expect(nudges.length).toBeGreaterThan(0);
-  expect(nudges[0]!.threadId).toBe("thr_kensico");
+  expect(nudges[0]!.threadId).toBe("thr_atlas");
   expect(nudges[0]!.text).toMatch(/runner_report.*Otherwise reply exactly \[PASS\]/s);
   expect(nudges[0]!.text).not.toContain("bot_needs_you");
   const main = tasks.watcherRun("aut_silent", "Disk 95% full", null, NOW);

@@ -82,7 +82,7 @@ it("cuts a long message to one line around the match", () => {
   expect(snippet).toContain("zebra crossing permit");
   expect(snippet.length).toBeLessThanOrEqual(162);
   expect(snippetOf("**Bold** and [a link](https://example.com)\n\nsecond line", ["link"])).toBe("Bold and a link second line");
-  expect(snippetOf("Deleted the red4/Backups_old folders, _all_ of them; # not a heading", ["backups"])).toBe("Deleted the red4/Backups_old folders, all of them; # not a heading");
+  expect(snippetOf("Deleted the nas1/Backups_old folders, _all_ of them; # not a heading", ["backups"])).toBe("Deleted the nas1/Backups_old folders, all of them; # not a heading");
   expect(snippetOf("## Heading\n> quoted line", ["quoted"])).toBe("Heading quoted line");
   expect(queryWords("Café  über-cool, café")).toEqual(["cafe", "uber", "cool"]);
   expect(hasWords("The Café opened", ["cafe"])).toBe(true);

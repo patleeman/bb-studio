@@ -653,7 +653,7 @@ async function withTasks(off: Off | null = null) {
   return { ...x, tasks, store: new TaskStore(x.db) };
 }
 
-it("with findings as tasks, the same Kensico spend finding twice is one task updated twice and one post, and the list reads the same", async () => {
+it("with findings as tasks, the same Atlas spend finding twice is one task updated twice and one post, and the list reads the same", async () => {
   const x = await withTasks();
   const plain = await setup();
   const spec = { kind: "watcher" as const, name: "Silent heartbeat", instruction: "Fix it.", schedule: { type: "interval" as const, every: 2, unit: "hours" as const, days: [0, 1, 2, 3, 4, 5, 6] as Weekday[] }, script: { body: "check || echo problem", interpreter: "bash" as const } };
@@ -661,17 +661,17 @@ it("with findings as tasks, the same Kensico spend finding twice is one task upd
   await plain.auto.create(spec);
   const t = Date.now() + 1000;
   const runsOf = (later: number) => [
-    { id: "r3", status: "succeeded", output: "Kensico health rc=1: writer: Claude spend $5.80 today (over $5/day)\n", exitCode: 0, finishedAt: t + later + 3 },
-    { id: "r2", status: "succeeded", output: "Kensico health rc=1: writer: Claude spend $5.61 today (over $5/day)\n", exitCode: 0, finishedAt: t + later + 2 },
-    { id: "r1", status: "succeeded", output: "Kensico health rc=1: writer: Claude spend $5.42 today (over $5/day)\n", exitCode: 0, finishedAt: t + later + 1 },
+    { id: "r3", status: "succeeded", output: "Atlas health rc=1: writer: Claude spend $5.80 today (over $5/day)\n", exitCode: 0, finishedAt: t + later + 3 },
+    { id: "r2", status: "succeeded", output: "Atlas health rc=1: writer: Claude spend $5.61 today (over $5/day)\n", exitCode: 0, finishedAt: t + later + 2 },
+    { id: "r1", status: "succeeded", output: "Atlas health rc=1: writer: Claude spend $5.42 today (over $5/day)\n", exitCode: 0, finishedAt: t + later + 1 },
   ];
   x.runs.set("a1", runsOf(0));
   await x.auto.tick();
   expect(sent(x)).toHaveLength(1);
-  expect(sent(x)[0]!.input[0]!.text).toBe("[bb studio] Watcher Silent heartbeat: Kensico health rc=1: writer: Claude spend $5.42 today (over $5/day)");
+  expect(sent(x)[0]!.input[0]!.text).toBe("[bb studio] Watcher Silent heartbeat: Atlas health rc=1: writer: Claude spend $5.42 today (over $5/day)");
   const findings = x.store.children(parentIdOf(made.id));
   expect(findings).toHaveLength(1);
-  expect(findings[0]).toMatchObject({ owner: "cos", state: "in_progress", automation: { role: "finding", count: 3 }, progress: { line: "Kensico health rc=1: writer: Claude spend $5.80 today (over $5/day)" } });
+  expect(findings[0]).toMatchObject({ owner: "cos", state: "in_progress", automation: { role: "finding", count: 3 }, progress: { line: "Atlas health rc=1: writer: Claude spend $5.80 today (over $5/day)" } });
   expect(sent(x)[0]!.input[1]!.text).toContain("This is a watcher finding.");
   expect(x.store.history(findings[0]!.id).filter((e) => e.type === "found_again")).toHaveLength(1);
   plain.runs.set("a1", runsOf(0));
@@ -679,7 +679,7 @@ it("with findings as tasks, the same Kensico spend finding twice is one task upd
   expect(sent(plain)).toHaveLength(3);
   const strip = (views: Awaited<ReturnType<typeof x.auto.list>>) => views.map(({ lastOutcome: _o, lastRunAt: _l, id: _i, ...rest }) => rest);
   expect(strip(await x.auto.list())).toEqual(strip(await plain.auto.list()));
-  expect((await x.auto.list()).find((each) => each.id === made.id)?.lastOutcome).toBe("Woke it: Kensico health rc=1: writer: Claude spend $5.42 today (over $5/day)");
+  expect((await x.auto.list()).find((each) => each.id === made.id)?.lastOutcome).toBe("Woke it: Atlas health rc=1: writer: Claude spend $5.42 today (over $5/day)");
 });
 
 it("with findings as tasks, a Studio-run print-only watcher still wakes the Bot every run, each run its own task", async () => {
@@ -705,7 +705,7 @@ it("a watcher whose task step fails still posts its finding as before", async ()
 it("with findings as tasks, a finding whose post fails is posted on the next tick, once", async () => {
   const x = await withTasks();
   const made = await x.auto.create({ ...watcher, schedule: { type: "interval", every: 15, unit: "minutes", days: [0, 1, 2, 3, 4, 5, 6] }, script: { body: "check || echo down", interpreter: "bash" } });
-  x.runs.set("a1", [{ id: "r1", status: "succeeded", output: "Red4 does not answer\n", exitCode: 0, finishedAt: Date.now() + 5 }]);
+  x.runs.set("a1", [{ id: "r1", status: "succeeded", output: "Nas1 does not answer\n", exitCode: 0, finishedAt: Date.now() + 5 }]);
   x.send.mockRejectedValueOnce(new Error("Bot thread restarting") as never);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await x.auto.tick();
@@ -713,7 +713,7 @@ it("with findings as tasks, a finding whose post fails is posted on the next tic
   expect(x.store.children(parentIdOf(made.id))[0]!.automation!.posted).toBe(false);
   await x.auto.tick();
   await x.auto.tick();
-  expect(sent(x).map((each) => each.input[0]!.text)).toEqual(["[bb studio] Watcher Releases: Red4 does not answer", "[bb studio] Watcher Releases: Red4 does not answer"]);
+  expect(sent(x).map((each) => each.input[0]!.text)).toEqual(["[bb studio] Watcher Releases: Nas1 does not answer", "[bb studio] Watcher Releases: Nas1 does not answer"]);
   expect(x.store.children(parentIdOf(made.id))).toHaveLength(1);
   expect(x.store.children(parentIdOf(made.id))[0]!.automation!.posted).toBe(true);
 });

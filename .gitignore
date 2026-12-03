@@ -13,3 +13,6 @@ auth-secret
 MERGE_REVIEW.md
 REBASE_REVIEW.md
 .turbo
+
+# Local agent notes (machine paths, hosts, remotes); see AGENTS.md
+AGENTS.local.md

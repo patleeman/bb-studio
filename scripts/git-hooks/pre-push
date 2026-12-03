@@ -1,12 +1,25 @@
 #!/bin/sh
 remote="$1"
 url="$2"
-case "$url" in
-  *get-bb/*|*patleeman/bb|*patleeman/bb.git|*patleeman/bb-studio-app|*patleeman/bb-studio-app.git)
-    echo "pre-push: refusing to push to $url" >&2
-    exit 1
-    ;;
-esac
+# Remotes refused outright: upstream bb, plus one shell glob per line in
+# .git/info/blocked-remotes (shared by every worktree, never committed; blank
+# lines and # comments are skipped). Put private archives and old forks there.
+blocked="$(git rev-parse --git-common-dir)/info/blocked-remotes"
+patterns='*get-bb/*'
+if [ -f "$blocked" ]; then
+  patterns="$patterns
+$(grep -vE '^[[:space:]]*(#|$)' "$blocked" || true)"
+fi
+set -f
+for pattern in $patterns; do
+  case "$url" in
+    $pattern)
+      echo "pre-push: refusing to push to $url" >&2
+      exit 1
+      ;;
+  esac
+done
+set +f
 case "$url" in
   *patleeman/bb-studio|*patleeman/bb-studio.git) ;;
   *)
