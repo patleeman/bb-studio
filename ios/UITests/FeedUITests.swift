@@ -226,7 +226,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
         waitForHome()
         open("fd_email")
         XCTAssertTrue(any("feedEmailMessage").waitForExistence(timeout: 5), "the latest message, whole")
-        let place = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of 17'")).firstMatch
+        let place = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of 18'")).firstMatch
         XCTAssertTrue(place.waitForExistence(timeout: 5), "its place in the list")
         XCTAssertTrue(any("feedLink").exists, "the deep view")
         shot("item-email")
@@ -279,7 +279,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
         let kinds = ["fd_invite": "feedConflict", "fd_event": "1:1 with Mara Okafor", "fd_pr": "Post reply", "fd_decision": "feedOption-area",
                      "fd_schedule": "feedSchedule", "fd_task": "feedChecklist-1", "fd_waiting": "Send nudge",
                      "fd_digest": "feedDigestUndo-e2", "fd_diff": "Apply changes", "fd_text": "Publish",
-                     "fd_custom": "feedCustomCard", "fd_broken": "feedFallback"]
+                     "fd_custom": "feedCustomCard", "fd_brief": "feedBrief", "fd_broken": "feedFallback"]
         for (id, mark) in kinds.sorted(by: { $0.key < $1.key }) {
             app.terminate()
             launch(["-qaFeedOpen", id])
@@ -307,6 +307,36 @@ final class FeedUITests: ServerIsolatedUITestCase {
                       "a list item, without its marker")
         let marks = NSPredicate(format: "label CONTAINS '## ' OR label CONTAINS '**' OR label BEGINSWITH '- ' OR label CONTAINS '\\n- '")
         XCTAssertEqual(app.staticTexts.matching(marks).count, 0, "no Markdown marks showing")
+    }
+
+    /// A long brief reads in the feed: the lead as a headline, each section
+    /// under its label, each item a card with its source and link buttons;
+    /// it scrolls to its last item, its row says how much is in it, and its
+    /// actions are Save as page, then Done.
+    func testBriefReadsAsSectionsOfCardsAndScrolls() throws {
+        launch()
+        waitForHome()
+        let row = any("feedRow-fd_brief")
+        for _ in 0..<8 where !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["14 items across 6 sections"].waitForExistence(timeout: 5), "the row's count, not the Markdown")
+        shot("brief-home-row")
+        row.tap()
+        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 10))
+        XCTAssertTrue(any("feedBriefLead").waitForExistence(timeout: 10), "the lead, as a headline")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'AI LABS'")).firstMatch.exists, "the first section's label")
+        XCTAssertTrue(app.staticTexts["Northwind releases an open 70B coding model"].exists, "an item's title")
+        XCTAssertTrue(app.buttons["Weights"].exists, "an item's link button")
+        XCTAssertTrue(app.buttons["Save as page"].exists || any("feedPrimary").label.contains("Save as page"), "the card's primary")
+        let marks = NSPredicate(format: "label CONTAINS '**' OR label CONTAINS '](' OR label CONTAINS '`'")
+        XCTAssertEqual(app.staticTexts.matching(marks).count, 0, "no Markdown marks showing")
+        shot("brief-top")
+        app.swipeUp()
+        shot("brief-middle")
+        let last = app.staticTexts["A new e-ink tablet with a color screen"]
+        for _ in 0..<10 where !last.isHittable { app.swipeUp() }
+        XCTAssertTrue(last.isHittable, "it scrolls to its last item")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'OUTSIDE MY LANE'")).firstMatch.exists)
+        shot("brief-end")
     }
 
     func testDecisionChoiceAndDigestUndo() throws {
