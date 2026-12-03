@@ -22,6 +22,7 @@
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
 import { BRIEF_SAVE_PAGE, briefPageOf } from "./brief";
+import { feedHtmlMarkdown } from "./html";
 import type { ApprovalAskSpec } from "../needs-you/contract";
 import {
   FEED_HANDLED_RESTORE_MAX, FEED_PUBLISHER_CAP, feedGroupCap, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
@@ -614,7 +615,7 @@ export class FeedService {
     const blocked = primary ? primaryBlocked(item, merged) : null;
     if (blocked) throw new FeedError(blocked);
     if (item.publisher.type === FEED_SYSTEM.type && item.publisher.id === FEED_SYSTEM.id) return this.actOnSystemItem(item, merged);
-    if (item.kind === "brief" && action.id === BRIEF_SAVE_PAGE && action.type === "agent" && this.deps.savePage) return this.saveBriefPage(item);
+    if ((item.kind === "brief" || item.kind === "text") && action.id === BRIEF_SAVE_PAGE && action.type === "agent" && this.deps.savePage) return this.saveAsPage(item);
     const runner = action.type === "script" ? this.scriptRunners.get(item.publisher.id) : undefined;
     if (action.type === "script" && (!runner || item.publisher.type !== "plugin")) throw new FeedError(`${item.publisher.title} can't run ${action.label} now.`);
     // Single flight: a second act (another device, a double click) finds it working and is refused.
@@ -656,17 +657,18 @@ export class FeedService {
   }
 
   /**
-   * A brief's Save as page, Studio's own for any publisher: the brief as a
-   * page (src/feed/brief.ts) titled as the item, then the item closes saved
-   * with an Open page link. The publisher hears only the close, if it asked to.
+   * Save as page, Studio's own for any publisher: a brief (src/feed/brief.ts)
+   * or a text card's HTML (src/feed/html.ts) as page Markdown, titled as the
+   * item, then the item closes saved with an Open page link. The publisher
+   * hears only the close, if it asked to.
    */
-  private async saveBriefPage(item: FeedItem): Promise<FeedItem> {
-    const markdown = briefPageOf(item);
-    if (!markdown) throw new FeedError("This brief has nothing to save.");
-    if (!this.deps.store.startWorking(item.id, BRIEF_SAVE_PAGE)) throw new FeedError("Studio is still saving this brief.", "closed");
+  private async saveAsPage(item: FeedItem): Promise<FeedItem> {
+    const markdown = pageMarkdownOf(item);
+    if (!markdown) throw new FeedError("This item has nothing to save.");
+    if (!this.deps.store.startWorking(item.id, BRIEF_SAVE_PAGE)) throw new FeedError("Studio is still saving this item.", "closed");
     let page: { id: string; href: string };
     try {
-      page = await this.deps.savePage!({ title: item.title || "Brief", markdown });
+      page = await this.deps.savePage!({ title: item.title || (item.kind === "brief" ? "Brief" : "Update"), markdown });
     } catch (error) {
       return this.resolve(item.id, false, `Couldn't save the page: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000))!;
     }
@@ -1292,4 +1294,11 @@ export class FeedService {
     for (const item of items) byBot.set(item.botId, [...(byBot.get(item.botId) ?? []), item.id]);
     for (const [botId, ids] of byBot) this.deps.changed(botId, ids);
   }
+}
+
+/** What Save as page writes for an item: a brief's page, or a text card's HTML as page Markdown; undefined when there is nothing. */
+export function pageMarkdownOf(item: { kind: string; payload: unknown }): string | undefined {
+  if (item.kind === "brief") return briefPageOf(item);
+  const html = item.kind === "text" ? (item.payload as { html?: unknown } | null)?.html : undefined;
+  return typeof html === "string" && html.trim() ? feedHtmlMarkdown(html) || undefined : undefined;
 }

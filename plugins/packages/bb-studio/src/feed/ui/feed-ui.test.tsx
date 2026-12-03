@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FEED_KINDS, type FeedItem } from "../contract";
 import { EXAMPLES, feedItem } from "../test/items";
 import { LONG_BRIEF } from "../test/brief";
+import { STATUS_UPDATE } from "../test/update";
+import { FEED_HTML_CSS } from "../html-style";
 import { detail, itemLine } from "./home-format";
 
 const state = vi.hoisted(() => ({
@@ -1047,5 +1049,67 @@ describe("brief card", () => {
     expect(itemLine(long())).toBe("14 items across 6 sections");
     expect(itemLine(feedItem("text"))).toBe(EXAMPLES.text.summary);
     expect(detail({ item: long(), at: 1, end: null, overdue: false, snoozed: false, toAnswer: false, filters: [] }, { start: 0, timeZone: "UTC" })).toBe("14 items across 6 sections");
+  });
+});
+
+describe("a text card's HTML body", () => {
+  const update = (payload: Record<string, unknown> = STATUS_UPDATE.payload) => feedItem("text", { id: "fd_update" }, { ...STATUS_UPDATE, payload });
+
+  it("draws the HTML in the feed's style: headings, badges, stats, a callout, a table and links; not the Markdown", () => {
+    card(update());
+    const body = $("[data-testid=feed-html]")!;
+    expect(body.classList.contains("feed-html")).toBe(true);
+    expect(body.querySelector("h2")?.textContent).toBe("Atlas 2.4 is on track");
+    expect([...body.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["What changed", "Checks"]);
+    expect([...body.querySelectorAll(".badge")].map((badge) => [badge.textContent, badge.className])).toEqual([
+      ["On track", "badge green"], ["1 risk", "badge amber"], ["UI", "badge blue"], ["Passed", "badge green"], ["2 failed", "badge red"], ["Queued", "badge gray"],
+    ]);
+    expect([...body.querySelectorAll(".stat .value")].map((value) => value.textContent)).toEqual(["1,284", "2", "7", "212 ms"]);
+    expect(body.querySelector(".callout.warn strong")?.textContent).toBe("Risk:");
+    expect([...body.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent))).toEqual([
+      ["Unit", "Passed", "4m 12s"], ["Integration", "2 failed", "11m 40s"], ["End to end", "Queued", "—"],
+    ]);
+    expect(body.querySelector(".cols .kv")?.children).toHaveLength(4);
+    expect($("[data-markdown]")).toBeNull();
+    // The one stylesheet, put in the page once however many cards draw.
+    card(update());
+    expect(document.querySelectorAll("style#studio-feed-html")).toHaveLength(1);
+    expect(document.getElementById("studio-feed-html")?.textContent).toBe(FEED_HTML_CSS);
+  });
+
+  it("opens links in the browser through the card's open, never in place", () => {
+    const { onOpen } = card(update());
+    const link = [...container.querySelectorAll<HTMLAnchorElement>("[data-testid=feed-html] a")].find((a) => a.textContent === "CI run 1842")!;
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer nofollow");
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => { link.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(onOpen).toHaveBeenLastCalledWith("https://example.com/atlas/ci/1842", "https://example.com/atlas/ci/1842");
+  });
+
+  it("cleans the HTML again before drawing it: no script, handler, style or other class reaches the page", () => {
+    card(update({ markdown: "m", html: "<p onclick=\"alert(1)\" style=\"color:red\">Hi <a href=\"javascript:alert(1)\">x</a></p><img src=\"https://example.com/a.png\" onerror=\"alert(1)\"><script>window.bad = 1</script><div class=\"callout evil\">c</div><svg><a href=\"https://x\">s</a></svg>" }));
+    const body = $("[data-testid=feed-html]")!;
+    expect([...body.querySelectorAll("*")].map((element) => [element.tagName.toLowerCase(), element.getAttributeNames().sort().join(" ")])).toEqual([
+      ["p", ""], ["img", "alt decoding loading referrerpolicy src"], ["div", "class"],
+    ]);
+    expect(body.textContent).toBe("Hi xc");
+    expect(body.querySelector("img")?.getAttribute("src")).toBe("https://example.com/a.png");
+    expect(body.querySelector("div")?.className).toBe("callout");
+    expect((window as unknown as { bad?: number }).bad).toBeUndefined();
+  });
+
+  it("shows the Markdown without HTML, and the summary on Home's row", () => {
+    card(update({ markdown: "Just **Markdown**" }));
+    expect($("[data-testid=feed-html]")).toBeNull();
+    expect($("[data-markdown]")?.textContent).toBe("Just **Markdown**");
+    expect(itemLine(update())).toBe(STATUS_UPDATE.summary);
+  });
+
+  it("has OK, with Save as page in More", () => {
+    card(update());
+    expect($("[data-testid=feed-primary]")?.textContent).toBe("OK");
+    expect(update().actions.map((action) => action.id)).toEqual(["read", "save_page", "snooze", "wont_do"]);
   });
 });

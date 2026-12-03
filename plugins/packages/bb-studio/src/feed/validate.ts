@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { isOkPrimary, isStudioAction, LEGACY_DONE_ID, resolveActions, SAFE_HREF } from "./actions";
 import { feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedItemAction, type FeedPublishSpec } from "./contract";
+import { sanitizeFeedHtml } from "./html";
 
 export { SAFE_HREF } from "./actions";
 
@@ -54,7 +55,8 @@ export function validatePublish(input: unknown, now: number): CheckedPublish {
 
   const payload = feedPayloadSchemas[spec.kind].safeParse(spec.payload);
   if (!payload.success) problems.push(...zodProblems(payload.error, "payload"));
-  const data = (payload.success ? payload.data : spec.payload) as Record<string, unknown>;
+  const notes: string[] = [];
+  const data = cleanPayload(spec.kind, (payload.success ? payload.data : spec.payload) as Record<string, unknown>, notes);
 
   const given = [...(spec.primary ? [spec.primary] : []), ...(spec.secondary ?? []), ...(spec.actions ?? []).map((entry) => (typeof entry === "string" ? { id: entry } : entry))];
   for (const id of new Set(given.map((action) => action.id))) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
@@ -73,7 +75,23 @@ export function validatePublish(input: unknown, now: number): CheckedPublish {
   if (payload.success) problems.push(...kindProblems(spec, data, resolved.actions));
   if (!resolved.problems.length) problems.push(...confirmProblems(spec, data, resolved.actions));
   if (problems.length) throw new FeedValidationError(problems);
-  return { ...spec, payload: data, resolved: { actions: resolved.actions, finish: resolved.finish, warnings: resolved.warnings } };
+  return { ...spec, payload: data, resolved: { actions: resolved.actions, finish: resolved.finish, warnings: [...resolved.warnings, ...notes] } };
+}
+
+/**
+ * A text card's `html`, cleaned with the feed's allowlist (src/feed/html.ts):
+ * what Studio stores and every client draws. What was left out goes back to
+ * the publisher as a note; HTML with nothing left to show is dropped, and
+ * the card shows its Markdown.
+ */
+function cleanPayload(kind: string, payload: Record<string, unknown>, notes: string[]): Record<string, unknown> {
+  if (kind !== "text" || typeof payload.html !== "string") return payload;
+  const { html, removed } = sanitizeFeedHtml(payload.html);
+  if (removed.length) notes.push(`payload.html: removed ${removed.join(", ")}; use only the feed's elements and Studio's classes (studio skill, "HTML bodies").`);
+  if (html) return { ...payload, html };
+  if (payload.html.trim()) notes.push("payload.html had nothing left to show; the card shows payload.markdown.");
+  const { html: _dropped, ...rest } = payload;
+  return rest;
 }
 
 /**

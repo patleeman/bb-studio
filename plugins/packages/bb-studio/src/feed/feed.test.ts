@@ -8,6 +8,9 @@ import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
 import { LONG_BRIEF } from "./test/brief";
+import { STATUS_UPDATE, STATUS_UPDATE_HTML } from "./test/update";
+import { feedHtmlMarkdown, sanitizeFeedHtml } from "./html";
+import { pageMarkdownOf } from "./service";
 import { briefMarkdown, type FeedBriefPayload } from "./brief";
 import { isOkPrimary } from "./actions";
 import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, decisionAsker, decisionPlugin, type FeedQuestions } from "./questions";
@@ -1703,5 +1706,76 @@ describe("the brief kind", () => {
     expect(result).toMatchObject({ status: "created", item: { kind: "brief" } });
     for (let i = 2; i <= 3; i++) expect((await feed.publishFromStudio("studio-signals", brief({ key: `signals:news:brief-${i}` }), "cb", undefined, "signals:news:", { cap: 3 })).status).toBe("created");
     expect((await feed.publishFromStudio("studio-signals", brief({ key: "signals:news:brief-4" }), "cb", undefined, "signals:news:", { cap: 3 })).status).toBe("capped");
+  });
+});
+
+describe("a text card's HTML body", () => {
+  const update = (payload: Record<string, unknown> = STATUS_UPDATE.payload, overrides: Partial<FeedPublishSpec> = {}): FeedPublishSpec => ({ ...STATUS_UPDATE, key: "status:atlas", payload, ...overrides });
+  const problems = (spec: FeedPublishSpec) => { try { validatePublish(spec, T0); return []; } catch (error) { return (error as FeedValidationError).problems; } };
+
+  it("is cleaned at publish: what Studio stores is the allowlist's, and the publisher hears what was removed", async () => {
+    const env = setup();
+    const result = await env.feed.publishFromThread("thr_a", update({ markdown: "Fallback", html: "<h2 onclick=\"x()\">Hi</h2><script>alert(1)</script><p style=\"color:red\" class=\"big\">Body <a href=\"javascript:alert(1)\">bad</a></p>" }));
+    if (result.status === "capped") throw new Error("capped");
+    expect(result.item.payload).toEqual({ markdown: "Fallback", html: "<h2>Hi</h2><p>Body bad</p>" });
+    expect(result.warnings.join(" ")).toMatch(/payload\.html: removed on… attribute, <script>, style attribute, class attribute, a link that isn't https/);
+    // The sample update keeps all of it, and says nothing.
+    const sample = await env.feed.publishFromThread("thr_a", update(undefined, { key: "status:sample" }));
+    if (sample.status === "capped") throw new Error("capped");
+    expect((sample.item.payload as { html: string }).html).toBe(sanitizeFeedHtml(STATUS_UPDATE_HTML).html);
+    expect(sample.warnings).toEqual([]);
+  });
+
+  it("is cleaned on an update too", async () => {
+    const env = setup();
+    const first = await env.feed.publishFromThread("thr_a", update());
+    if (first.status === "capped") throw new Error("capped");
+    const updated = await env.feed.updateFromThread("thr_a", { id: first.item.id }, { payload: { markdown: "m", html: "<p>ok</p><img src=x onerror=alert(1)>" } });
+    expect(updated.payload).toEqual({ markdown: "m", html: "<p>ok</p>" });
+  });
+
+  it("is dropped when nothing is left to show, and the card shows its Markdown", () => {
+    const checked = validatePublish(update({ markdown: "Fallback", html: "<script>alert(1)</script>" }), T0);
+    expect(checked.payload).toEqual({ markdown: "Fallback" });
+    expect(checked.resolved.warnings.join(" ")).toMatch(/nothing left to show/);
+    expect(checked.resolved.actions.map((action) => action.id)).toEqual(["read", "snooze", "wont_do"]);
+  });
+
+  it("holds its limit, and keeps the Markdown required", () => {
+    const html = (bytes: number) => `<p>${"x".repeat(bytes - 7)}</p>`;
+    expect(problems(update({ markdown: "m", html: html(64 * 1024) }))).toEqual([]);
+    expect(problems(update({ markdown: "m", html: html(64 * 1024 + 1) })).join(" ")).toMatch(/payload\.html/);
+    // Multi-byte text counts in bytes.
+    expect(problems(update({ markdown: "m", html: `<p>${"é".repeat(33_000)}</p>` })).join(" ")).toMatch(/64 KB/);
+    expect(problems(update({ html: "<p>x</p>" })).join(" ")).toMatch(/payload\.markdown/);
+    expect(problems(update({ markdown: "m", html: 5 }))).not.toEqual([]);
+  });
+
+  it("gets OK and, in More, Save as page; a Markdown note keeps OK alone", () => {
+    expect(validatePublish(update(), T0).resolved.actions.map((action) => [action.id, action.label, action.type, action.outcome])).toEqual([
+      ["read", "OK", "close", "read"], ["save_page", "Save as page", "agent", "saved"], ["snooze", "Snooze", "snooze", undefined], ["wont_do", "Won't do", "close", "wont_do"],
+    ]);
+    expect(validatePublish(update({ markdown: "A note" }), T0).resolved.actions.map((action) => action.id)).toEqual(["read", "snooze", "wont_do"]);
+  });
+
+  it("saves as page Markdown with its headings, lists, tables and links, and closes saved", async () => {
+    const pages: { title: string; markdown: string }[] = [];
+    const env = setup({ savePage: (input) => { pages.push(input); return { id: "pg_1", href: "/pages/pg_1" }; } });
+    const { item } = await env.feed.publishFromThread("thr_a", update()) as { item: FeedItem };
+    const saved = await env.feed.act(item.id, "save_page");
+    expect(saved).toMatchObject({ state: "done", closedAs: "saved", link: { label: "Open page", href: "/pages/pg_1" } });
+    expect(pages).toEqual([{ title: STATUS_UPDATE.title, markdown: feedHtmlMarkdown(STATUS_UPDATE_HTML) }]);
+    expect(pages[0]!.markdown).toMatch(/^## Atlas 2\.4 is on track\n/);
+    expect(pages[0]!.markdown).toContain("| Suite | Status | Time |");
+    expect(pages[0]!.markdown).toContain("[CI run 1842](https://example.com/atlas/ci/1842)");
+    expect(env.sent).toEqual([]);
+  });
+
+  it("is what Save as page writes, for a brief or an HTML text card only", () => {
+    expect(pageMarkdownOf({ kind: "brief", payload: LONG_BRIEF.payload })).toBe(briefMarkdown(LONG_BRIEF.payload as FeedBriefPayload));
+    expect(pageMarkdownOf({ kind: "text", payload: { markdown: "m", html: "<h2>T</h2>" } })).toBe("## T\n");
+    expect(pageMarkdownOf({ kind: "text", payload: { markdown: "m" } })).toBeUndefined();
+    expect(pageMarkdownOf({ kind: "text", payload: { markdown: "m", html: "<script>x</script>" } })).toBeUndefined();
+    expect(pageMarkdownOf({ kind: "email", payload: { html: "<h2>T</h2>" } })).toBeUndefined();
   });
 });
