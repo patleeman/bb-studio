@@ -3391,10 +3391,13 @@ of Staff", with the same thread and check-ins; rename it from its page.
     archive takes a thread's hidden forks with it. So Finish starts the
     pass just before BB archives the conversation, once its turn is over
     (`reviewBeforeArchive`), and the fork is visible only for the moment of
-    the archive call, then hidden again (`keepThroughArchive`). The archive
-    waits at most 10 seconds for the fork and never fails because of it.
-    When the pass can't start then (another review running, the day's cap
-    of 6), it's skipped with a log line, not queued.
+    the archive call, then hidden again (`keepThroughArchive`); the review
+    gets its prompt after the archive. The archive waits at most 10 seconds
+    for the fork and never fails because of it. The pass may run beside a
+    daily or manual review, but not beside another archive pass; when it
+    can't start (another archive pass running, the day's cap of 6), it's
+    skipped with a log line, not queued. When it ends, Studio archives its
+    fork, which holds the conversation's workspace.
   - **Review.** Studio forks the thread under review (`threads.fork`,
     hidden, so no notice reaches the bot), switches the fork to the cheapest model
     of the same provider (a price in the model's description, else a name

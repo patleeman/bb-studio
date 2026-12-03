@@ -16,6 +16,7 @@ async function setup(options: { isBotThread?: (threadId: string) => boolean; pro
     ["prep", { id: "prep", title: "Launch prep", createdAt: 2, status: "idle" }],
     ["review", { id: "review", title: "Reviewer", createdAt: 3, parentThreadId: "prep", status: "idle" }],
   ]);
+  let getError: Error | null = null;
   const send = vi.fn(async (_args: unknown) => ({ ok: true }));
   const archive = vi.fn(async ({ threadId }: { threadId: string }) => { threads.set(threadId, { ...threads.get(threadId)!, archivedAt: 9 }); return {}; });
   const unarchive = vi.fn(async ({ threadId }: { threadId: string }) => { threads.set(threadId, { ...threads.get(threadId)!, archivedAt: null }); return {}; });
@@ -23,7 +24,7 @@ async function setup(options: { isBotThread?: (threadId: string) => boolean; pro
   const { bb, harness } = createFakePluginHost({ pluginId: "studio", sdk: {
     threads: {
       list: (async (args: { threadIds?: string[] }) => [...threads.values()].filter((thread) => !args.threadIds || args.threadIds.includes(thread.id))) as never,
-      get: (async ({ threadId }: { threadId: string }) => { const thread = threads.get(threadId); if (!thread) throw new Error("Not found"); return thread; }) as never,
+      get: (async ({ threadId }: { threadId: string }) => { if (getError) throw getError; const thread = threads.get(threadId); if (!thread) throw new Error("Not found"); return thread; }) as never,
       send: send as never, archive: archive as never, unarchive: unarchive as never,
       events: { list: events as never },
     },
@@ -42,7 +43,8 @@ async function setup(options: { isBotThread?: (threadId: string) => boolean; pro
   const reviewBeforeArchive = vi.fn(async (botId: string, threadId: string) => {
     order.push(`review ${threadId} (${x().threads.get(threadId)?.archivedAt ? "archived" : "unarchived"}, ${x().threads.get(threadId)?.status})`);
     reviewed.push([botId, threadId]);
-    return options.review ? options.review(botId, threadId) : "fork1";
+    const forkId = options.review ? await options.review(botId, threadId) : "fork1";
+    return forkId ? { forkId, launch: async () => { order.push(`launch ${forkId}`); } } : null;
   });
   const keepThroughArchive = vi.fn(async (forkId: string, run: () => Promise<void>) => { order.push(`keep ${forkId}`); await run(); });
   archive.mockImplementation(async ({ threadId }: { threadId: string }) => { order.push(`archive ${threadId}`); threads.set(threadId, { ...threads.get(threadId)!, archivedAt: 9 }); return {}; });
@@ -51,7 +53,7 @@ async function setup(options: { isBotThread?: (threadId: string) => boolean; pro
     changed: () => {}, log, now: () => now, providerReady: options.providerReady, summarize: options.summarize,
     reviewBeforeArchive, keepThroughArchive,
   });
-  const result = { bb, harness, db, store, finish, threads, send, archive, unarchive, events, reviewed, order, log, reviewBeforeArchive, keepThroughArchive, tick: (ms: number) => { now += ms; } };
+  const result = { bb, harness, db, store, finish, threads, send, archive, unarchive, events, reviewed, order, log, reviewBeforeArchive, keepThroughArchive, tick: (ms: number) => { now += ms; }, failGet: (error: Error | null) => { getError = error; } };
   const x = () => result;
   return result;
 }
@@ -108,7 +110,8 @@ it("bot_finish_done archives the conversation with its summary, posts the card t
   await x.harness.emitThreadEvent("thread.idle", { thread: x.threads.get("prep") as never, lastAssistantText: "Done, it's in Memory." } as never);
   await vi.waitFor(() => expect(x.archive).toHaveBeenCalledWith({ threadId: "prep" }));
   // Its one skill review pass forked the idle, unarchived conversation first; the archive kept the review.
-  expect(x.order).toEqual(["review prep (unarchived, idle)", "keep fork1", "archive prep"]);
+  // The review's prompt goes after the archive.
+  await vi.waitFor(() => expect(x.order).toEqual(["review prep (unarchived, idle)", "keep fork1", "archive prep", "launch fork1"]));
   // Once: a later idle or sweep neither archives nor reviews it again.
   await x.finish.finish.sweep();
   await x.harness.emitThreadEvent("thread.idle", { thread: x.threads.get("prep") as never, lastAssistantText: "" } as never);
@@ -242,6 +245,36 @@ it("archives in BB even when the skill review can't start, fails or hangs", asyn
   await done;
   expect(hung.archive).toHaveBeenCalledWith({ threadId: "prep" });
   expect(hung.log).toHaveBeenCalledWith(expect.stringMatching(/slow to start; archiving without waiting/));
+  // A fork that comes after the archive is still launched (and closes at once if the archive took it).
+  let arrive = (_forkId: string) => {};
+  const slow = await setup({ review: () => new Promise<string | null>((done) => { arrive = done; }) });
+  await slow.finish.rpc.bot_finish({ threadId: "prep" });
+  const finished = slow.harness.callAgentTool("bot_finish_done", { summary: SUMMARY }, { threadId: "prep" });
+  await vi.advanceTimersByTimeAsync(REVIEW_START_WAIT_MS);
+  await finished;
+  arrive("fork9");
+  await vi.waitFor(() => expect(slow.order).toEqual(["review prep (unarchived, idle)", "archive prep", "launch fork9"]));
+  expect(slow.keepThroughArchive).not.toHaveBeenCalled();
+});
+
+it("keeps BB's archive owed when the conversation can't be read for now; clears it when the thread is gone", async () => {
+  const x = await setup();
+  await x.finish.rpc.bot_finish({ threadId: "prep" });
+  x.threads.set("prep", { ...x.threads.get("prep")!, status: "active" });
+  await x.harness.callAgentTool("bot_finish_done", { summary: SUMMARY }, { threadId: "prep" });
+  const owed = () => x.db.prepare("SELECT bb_archive_pending, review_pending FROM bot_finishes WHERE thread_id = 'prep'").get();
+  expect(owed()).toEqual({ bb_archive_pending: 1, review_pending: 1 });
+  // Its turn is over, but BB can't be read just now: still owed, nothing archived or reviewed.
+  x.threads.set("prep", { ...x.threads.get("prep")!, status: "idle" });
+  x.failGet(new Error("fetch failed"));
+  await x.finish.finish.sweep();
+  expect(owed()).toEqual({ bb_archive_pending: 1, review_pending: 1 });
+  x.failGet(Object.assign(new Error("Thread not found"), { status: 404 }));
+  await x.finish.finish.sweep();
+  expect(owed()).toEqual({ bb_archive_pending: 0, review_pending: 0 });
+  x.failGet(null);
+  expect(x.archive).not.toHaveBeenCalled();
+  expect(x.reviewBeforeArchive).not.toHaveBeenCalled();
 });
 
 it("asks for the summary in the second person", () => {
