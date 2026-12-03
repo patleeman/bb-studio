@@ -41,8 +41,8 @@ import {
 } from "../../src/services/fork-headless/webauthn.js";
 import { forkAppWindowCaller } from "../../src/services/plugins/fork-app-window-caller.js";
 
-const ORIGIN = "https://red5.example.ts.net";
-const RP_ID = "red5.example.ts.net";
+const ORIGIN = "https://server.example.ts.net";
+const RP_ID = "server.example.ts.net";
 const ENV = { [HEADLESS_APPROVER_ENV]: "1" };
 const silent = { info: () => {}, warn: () => {} };
 
@@ -344,7 +344,7 @@ describe("headless approver enrollment", () => {
         await context.post(
           "/register/options",
           { code },
-          { ...browserHeaders(), origin: "http://red5.example.ts.net" },
+          { ...browserHeaders(), origin: "http://server.example.ts.net" },
         )
       ).status,
     ).toBe(403);
