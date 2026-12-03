@@ -49,6 +49,15 @@ export interface AskSources {
 
 const OWN_MARKS = new Set(["bot", "user"]);
 
+/**
+ * A plugin ask's own id (src/needs-you/plugin-asks.ts askPayload): the same
+ * ask keeps it when its form opens again with a new interaction id.
+ */
+function refOf(interaction: Interaction): { ref?: string } {
+  const payload = interaction.payload as { kind?: string; data?: { ref?: unknown } } | undefined;
+  return payload?.kind === "plugin" && typeof payload.data?.ref === "string" && payload.data.ref ? { ref: payload.data.ref } : {};
+}
+
 /** A thread to read pending interactions in: whose Bot, which conversation a push opens, and how it is titled. */
 type Watched = { threadId: string; botId: string; conversation: string | null; worker: boolean; title: (fact: ThreadFacts) => string };
 
@@ -105,7 +114,7 @@ export async function readAsks(sources: AskSources): Promise<AskRead | null> {
     for (const interaction of pending) {
       const pushes = fact.visibility === "hidden" && !(thread.worker && isWorkerApproval(interaction));
       asks.push({
-        kind: "ask", botId: thread.botId, threadId: thread.threadId, conversation: thread.conversation, interactionId: interaction.id, title,
+        kind: "ask", botId: thread.botId, threadId: thread.threadId, conversation: thread.conversation, interactionId: interaction.id, ...refOf(interaction), title,
         label: nudgeReason({ id: thread.threadId, title }, interaction as never),
         pushTo: pushes && !(await sources.muted(thread.threadId)) ? thread.conversation : null,
       });

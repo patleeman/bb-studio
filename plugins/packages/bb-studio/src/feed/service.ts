@@ -31,7 +31,7 @@ import { declarationMatches, digestRows, filterId, homeDay, homeView, todaysDige
 import { z } from "zod";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
-import { DECISION_ASKER, FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, PROBATION_ASKER, decisionAsk, decisionCallback, routedItem, type FeedQuestions } from "./questions";
+import { DECISION_ASKER, FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, PROBATION_ASKER, decisionAsk, decisionAsker, decisionCallback, decisionPlugin, routedItem, type FeedQuestions } from "./questions";
 
 export const FEED_TRIGGER_OWNER = "feed";
 export const FEED_ACTION_MARKER = "[bb feed action]";
@@ -383,10 +383,14 @@ export class FeedService {
    * plugin's callback as the decision's primary action.
    */
   private askDecision(botId: string, publisher: PublisherRef, spec: CheckedPublish, callback: string): Published {
+    if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
     const { ask, actionId } = decisionAsk(spec, botId, callback, this.now());
     this.deps.warn?.(`${publisher.id} published a decision to the feed (${spec.key}); it was asked in a conversation instead. ${FEED_DECISION_DEPRECATED}`);
-    const asked = this.questions!.ask(`${DECISION_ASKER}${publisher.id}`, ask, { actionId, notifyOnClose: spec.notifyOnClose === true });
-    return { status: asked.created ? "created" : "updated", item: routedItem(spec, publisher, botId, asked, this.now()), botId, warnings: [...spec.resolved.warnings, FEED_DECISION_DEPRECATED] };
+    const asked = this.questions!.ask(decisionAsker(botId, publisher.id), ask, { actionId, notifyOnClose: spec.notifyOnClose === true });
+    const item = routedItem(spec, publisher, botId, asked, this.now());
+    // Answered, dismissed or resolved: closed for good, as a closed feed item was (nothing is asked).
+    if (asked.closed) return { status: "closed", item, botId, warnings: [...spec.resolved.warnings, FEED_DECISION_DEPRECATED] };
+    return { status: asked.created ? "created" : "updated", item, botId, warnings: [...spec.resolved.warnings, FEED_DECISION_DEPRECATED] };
   }
 
   /**
@@ -398,8 +402,8 @@ export class FeedService {
     this.questions = questions;
     questions.answers(DECISION_ASKER, async (askerId, spec, meta, answer) => {
       const input = decisionCallback(answer, meta);
-      if (input) await this.deps.callPlugin(askerId.slice(DECISION_ASKER.length), spec.callback, input);
-    });
+      if (input) await this.deps.callPlugin(decisionPlugin(askerId), spec.callback, input);
+    }, { final: true });
     questions.answers(PROBATION_ASKER, async (_askerId, _spec, meta, answer) => {
       const botId = typeof meta.botId === "string" ? meta.botId : null;
       const type = meta.type as PublisherRef["type"] | undefined;
@@ -529,6 +533,8 @@ export class FeedService {
   /** feed.resolve from a plugin, by key. `outcome`: what it closes as (Studio's own publishers: Signals' rule updates). */
   resolveFromPlugin(pluginId: string, key: string, ok: boolean, note: string | null, botId?: string, keepOpen = false, outcome?: string): FeedItem | null {
     const target = botId ?? this.deps.defaultBot();
+    // A decision routed to a conversation: resolving it withdraws the question there (its form and mark go; the plugin isn't called back).
+    if (target && this.questions && ok && !keepOpen) void this.questions.withdraw(decisionAsker(target, pluginId), key);
     const item = target ? this.deps.store.byKey(target, { type: "plugin", id: pluginId }, key) : null;
     const closeAs = outcome && feedOutcomeName.safeParse(outcome).success ? outcome : null;
     return item ? this.resolve(item.id, ok, note, { keepOpen, ...(closeAs ? { outcome: closeAs } : {}) }) : null;

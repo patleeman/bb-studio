@@ -45,8 +45,12 @@ const REASON_MAX = 200;
 export type NeedsYouAsk =
   /** One raiser's mark on a conversation ("bot" or "user"); `at` is when it was first raised (it stays while the mark is set). */
   | { kind: "flag"; botId: string; threadId: string; source: string; conversation: string; reason: string; at: number; pushTo: string | null }
-  /** A pending BB question or approval in `threadId` (Main, a conversation or a worker); `conversation` is the one it marks. */
-  | { kind: "ask"; botId: string; threadId: string; conversation: string | null; interactionId: string; title: string; label: string; pushTo: string | null }
+  /**
+   * A pending BB question or approval in `threadId` (Main, a conversation or a
+   * worker); `conversation` is the one it marks. `ref`: a plugin ask's own id
+   * (src/needs-you/plugin-asks.ts), kept when its form opens again.
+   */
+  | { kind: "ask"; botId: string; threadId: string; conversation: string | null; interactionId: string; ref?: string; title: string; label: string; pushTo: string | null }
   | { kind: "area"; botId: string | null; threadId: string; conversation: string | null; area: string; item: string; ref: string; at: number; pushTo: string | null };
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -54,7 +58,8 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 export function askKey(ask: NeedsYouAsk): string {
   if (ask.kind === "flag") return `flag:${ask.threadId}:${ask.source}:${ask.at}`;
-  if (ask.kind === "ask") return `ask:${ask.threadId}:${ask.interactionId}`;
+  // A plugin ask is keyed on its own id: its form opened again (a restart, a stopped thread) never pushes again.
+  if (ask.kind === "ask") return ask.ref ? `plugin-ask:${ask.ref}` : `ask:${ask.threadId}:${ask.interactionId}`;
   return `area:${hash(ask.ref)}:${ask.at}`;
 }
 

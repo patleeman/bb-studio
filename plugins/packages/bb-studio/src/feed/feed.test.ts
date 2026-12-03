@@ -7,8 +7,10 @@ import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MAR
 import { FeedStore } from "./store";
 import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
-import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, type FeedQuestions } from "./questions";
+import { FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, decisionAsker, decisionPlugin, type FeedQuestions } from "./questions";
 import type { ApprovalAskAnswer, ApprovalAskSpec } from "../needs-you/contract";
+import { PluginAsks } from "../needs-you/plugin-asks";
+import { approvalAnswer } from "../needs-you/ui/ApprovalAskForm";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
 const HOUR = 3_600_000;
@@ -76,6 +78,7 @@ function fakeQuestions() {
       return { askId: `ask_${existing < 0 ? asked.length : existing + 1}`, threadId: spec.threadId ?? "thr_main", created: existing < 0 };
     },
     answers: (prefix, deliver) => { handlers.push([prefix, deliver]); },
+    withdraw: async () => false,
   };
   const answer = async (index: number, answer: Partial<ApprovalAskAnswer> & { outcome: ApprovalAskAnswer["outcome"] }) => {
     const { askerId, spec, meta } = asked[index]!;
@@ -83,6 +86,25 @@ function fakeQuestions() {
     await handlers.find(([prefix]) => askerId.startsWith(prefix))![1](askerId, spec, meta, full);
   };
   return { questions, asked, answer };
+}
+
+/** Real asks (src/needs-you/plugin-asks.ts) on the feed's database, with BB's form faked: what was opened, and a way to end each. */
+function realQuestions(env: ReturnType<typeof setup>) {
+  const forms: { threadId: string; payload: unknown; signal: AbortSignal; end(result: { outcome: "submitted"; value: unknown } | { outcome: "cancelled"; reason: string }): void }[] = [];
+  const asks = new PluginAsks({
+    db: env.db,
+    conversationFor: (threadId) => threadId ?? "thr_main",
+    threadOpen: async () => true,
+    requestInput: ({ threadId, payload }, signal) => new Promise((resolve) => {
+      forms.push({ threadId, payload, signal, end: resolve });
+      signal.addEventListener("abort", () => resolve({ outcome: "cancelled", reason: "request-aborted" }), { once: true });
+    }),
+    callback: async () => { throw new Error("A routed decision answers through the feed callback, never a plugin's ask callback."); },
+    now: () => env.clock.now,
+  });
+  env.feed.routeQuestions(asks);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  return { asks, forms, settle };
 }
 
 /** The JSON in a message's fenced feed-edits block. */
@@ -904,22 +926,76 @@ describe("approvals and decisions stay out of the feed", () => {
 
   it("asks a plugin's decision in the conversation it links to, with a deprecation warning, and answers through its callback", async () => {
     const env = setup();
-    const fake = fakeQuestions();
-    env.feed.routeQuestions(fake.questions);
+    const real = realQuestions(env);
     const spec = { key: "write:1", ...EXAMPLES.decision, link: { label: "Open", href: "/threads/thr_conv" }, notifyOnClose: true };
     const published = await env.feed.publishFromPlugin("memex", spec, "memex.feed.act");
-    expect(published).toMatchObject({ status: "created", item: { id: "ask_1", key: "write:1", kind: "decision", closedAs: "asked_in_conversation", link: { href: "/threads/thr_conv" } } });
+    expect(published).toMatchObject({ status: "created", item: { key: "write:1", kind: "decision", state: "new", closedAs: "asked_in_conversation", link: { href: "/threads/thr_conv" } } });
     expect(published.warnings).toContain(FEED_DECISION_DEPRECATED);
+    const askId = (published as { item: FeedItem }).item.id;
     expect(env.feed.overview().items).toHaveLength(0);
-    expect(fake.asked[0]).toMatchObject({ askerId: "feed-decision:memex", spec: { key: "write:1", threadId: "thr_conv", callback: "memex.feed.act", allowText: true }, meta: { actionId: "answer", notifyOnClose: true } });
-    expect(fake.asked[0]!.spec.options.map((option) => option.id)).toEqual(["bullets", "prose"]);
+    expect(real.forms).toHaveLength(1);
+    expect(real.forms[0]).toMatchObject({ threadId: "thr_conv", payload: { ref: askId, questions: [{ allowFreeText: true }] } });
+    expect((real.forms[0]!.payload as { questions: { options: { value: string }[] }[] }).questions[0]!.options.map((option) => option.value)).toEqual(["bullets", "prose"]);
     expect((await env.feed.publishFromPlugin("memex", spec, "memex.feed.act")).status).toBe("updated");
-    await fake.answer(0, { outcome: "answered", optionId: "prose", label: "Prose", text: "As a table" });
-    expect(env.calls).toEqual([{ pluginId: "memex", method: "memex.feed.act", input: { itemId: "ask_1", key: "write:1", actionId: "answer", edits: { choice: "prose", note: "As a table" } } }]);
-    await fake.answer(0, { outcome: "cancelled", reason: "timeout" });
-    expect(env.calls[1]).toMatchObject({ input: { actionId: "closed", closed: { kind: "decision", how: "expired" } } });
-    // The plugin's feed.resolve for it finds no item and changes nothing.
-    expect(env.feed.resolveFromPlugin("memex", "write:1", true, null)).toBeNull();
+    real.forms[0]!.end({ outcome: "submitted", value: approvalAnswer({ option: "prose", text: "As a table" }) });
+    await real.settle();
+    expect(env.calls).toEqual([{ pluginId: "memex", method: "memex.feed.act", input: { itemId: askId, key: "write:1", actionId: "answer", edits: { choice: "prose", note: "As a table" } } }]);
+  });
+
+  it("a republish of a decision once answered, dismissed or resolved asks nothing: it is closed, as a closed feed item was", async () => {
+    const env = setup();
+    const real = realQuestions(env);
+    const decision = (key: string) => ({ key, ...EXAMPLES.decision, notifyOnClose: true });
+    for (const key of ["answered", "dismissed", "resolved", "expired"]) await env.feed.publishFromPlugin("memex", decision(key), "memex.feed.act");
+    real.forms[0]!.end({ outcome: "submitted", value: approvalAnswer({ option: "bullets" }) });
+    real.forms[1]!.end({ outcome: "cancelled", reason: "user" });
+    expect(env.feed.resolveFromPlugin("memex", "resolved", true, null)).toBeNull();
+    real.forms[3]!.end({ outcome: "cancelled", reason: "timeout" });
+    await real.settle();
+    expect(real.forms[2]!.signal.aborted).toBe(true);
+    // Answered, and the user's own Dismiss (notifyOnClose): told. A resolve and an expiry tell nothing.
+    expect(env.calls.map((call) => [(call.input as { key: string }).key, (call.input as { actionId: string }).actionId])).toEqual([["answered", "answer"], ["dismissed", "closed"]]);
+    const again = await Promise.all(["answered", "dismissed", "resolved"].map((key) => env.feed.publishFromPlugin("memex", decision(key), "memex.feed.act")));
+    expect(again.map((each) => [each.status, (each as { item: FeedItem }).item.state])).toEqual([["closed", "done"], ["closed", "dismissed"], ["closed", "done"]]);
+    expect(real.forms).toHaveLength(4);
+    // An expired one opens again, as an expired feed item did.
+    expect((await env.feed.publishFromPlugin("memex", decision("expired"), "memex.feed.act")).status).toBe("created");
+    expect(real.forms).toHaveLength(5);
+  });
+
+  it("a decision's key is the plugin's on one Bot: another Bot's same key is its own question", async () => {
+    const env = setup({ botExists: (botId: string) => botId === "bot_main" || botId === "bot_other" });
+    const real = realQuestions(env);
+    await env.feed.publishFromPlugin("memex", { key: "k", ...EXAMPLES.decision }, "memex.feed.act");
+    real.forms[0]!.end({ outcome: "submitted", value: approvalAnswer({ option: "bullets" }) });
+    await real.settle();
+    expect((await env.feed.publishFromPlugin("memex", { key: "k", ...EXAMPLES.decision }, "memex.feed.act", "bot_other")).status).toBe("created");
+    expect(real.forms).toHaveLength(2);
+    expect(real.asks.status(decisionAsker("bot_main", "memex"), "k").status).toBe("answered");
+    expect(real.asks.status(decisionAsker("bot_other", "memex"), "k").status).toBe("open");
+    expect(decisionPlugin(decisionAsker("bot_main", "memex"))).toBe("memex");
+    real.asks.dispose();
+  });
+
+  it("a thread stopping under the question isn't the user's Dismiss: nothing is told, and it is asked again", async () => {
+    const env = setup();
+    const real = realQuestions(env);
+    await env.feed.publishFromPlugin("memex", { key: "k", ...EXAMPLES.decision, notifyOnClose: true }, "memex.feed.act");
+    real.forms[0]!.end({ outcome: "cancelled", reason: "thread-stopped" });
+    await real.settle();
+    real.asks.threadIdle("thr_main");
+    await real.settle();
+    expect(real.forms).toHaveLength(2);
+    expect(env.calls).toEqual([]);
+    real.asks.dispose();
+  });
+
+  it("a plugin the user turned off can't ask either", async () => {
+    const env = setup();
+    const real = realQuestions(env);
+    env.store.setOff("bot_main", { type: "plugin", id: "memex" }, true);
+    await expect(env.feed.publishFromPlugin("memex", { key: "k", ...EXAMPLES.decision }, "memex.feed.act")).rejects.toThrow(/turned off/);
+    expect(real.forms).toHaveLength(0);
   });
 
   it("asks in the Bot's Main when the decision links nowhere; other kinds still publish", async () => {
@@ -927,6 +1003,7 @@ describe("approvals and decisions stay out of the feed", () => {
     const fake = fakeQuestions();
     env.feed.routeQuestions(fake.questions);
     await env.feed.publishFromPlugin("browser", { key: "nav:1", ...EXAMPLES.decision }, "browser.feed.act");
+    expect(fake.asked[0]).toMatchObject({ askerId: "feed-decision:bot_main:browser" });
     expect(fake.asked[0]!.spec.threadId).toBeUndefined();
     expect(fake.asked[0]!.spec.botId).toBe("bot_main");
     expect(((await env.feed.publishFromPlugin("browser", { ...email(), key: "mail:1" }, "browser.feed.act")) as { item: FeedItem }).item.kind).toBe("email");

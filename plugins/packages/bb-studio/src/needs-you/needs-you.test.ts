@@ -260,6 +260,25 @@ describe("a conversation that needs the user", () => {
     expect(t.notified).toHaveLength(3);
   });
 
+  it("a plugin's ask is keyed on its own id: its form opened again (a restart, a stopped thread) never pushes again", async () => {
+    const t = setup();
+    const background = (interactionId: string) => ask({ threadId: "thr_main", conversation: "thr_main", interactionId, ref: "ask_memex_1", title: "Save a link", label: "Save this link?", pushTo: "thr_main" });
+    t.setAsks([background("int_1")]);
+    await t.check();
+    // BB cancelled the form (a restart, the thread stopped): it is gone for a while, then opens again with a new interaction id.
+    t.setAsks([]);
+    await t.check();
+    t.setAsks([background("int_2")]);
+    await t.check();
+    expect(t.notified.map((push) => push.title)).toEqual(["Save a link"]);
+    expect(t.marked()).toEqual([["thr_main", "thr_main", "Save this link?"]]);
+    // readAsks reads the ask's id from the form's payload.
+    const read = await readAsks(sources([{ rec: { threadId: "thr_main", isMain: true }, fact: { visibility: "hidden", hasPendingInteraction: true }, pending: [
+      { id: "int_3", status: "pending", payload: { kind: "plugin", title: "Save a link", data: { ref: "ask_memex_1", questions: [] } } } as unknown as Interaction,
+    ] }]));
+    expect(read!.asks.map((each) => askKey(each))).toEqual(["plugin-ask:ask_memex_1"]);
+  });
+
   it("raising the agent's mark again updates its reason and doesn't push again", async () => {
     const t = setup();
     t.threads.setNeedsYou("thr_conv", "Pick a hotel", "bot");

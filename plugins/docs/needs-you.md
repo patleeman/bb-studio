@@ -55,9 +55,23 @@ What happens:
    your `callback` method once with the answer. The mark clears.
 
 Asking again with the same `key` while the ask is open changes nothing
-(`created: false`). Once it is closed, the same key asks again. Asks are kept
-in Studio's database, and an ask that is still open is asked again after BB
-or Studio restarts.
+(`created: false`). Once the ask is closed (answered, dismissed, timed out,
+withdrawn), the same key asks a new question, with a new form and a new
+push. Use a new key, or check `needsYou.ask.status` first, if you poll and
+don't want to ask twice.
+
+Asks are kept in Studio's database. An ask stays open until the user answers
+or dismisses it, it times out, or you withdraw it:
+
+- After BB or Studio restarts, an open ask is asked again in the same
+  conversation.
+- When its thread stops under it (a stop, the host's connection lost), it is
+  asked again when the thread is idle, or after a short wait. Your callback
+  hears nothing.
+- If its conversation is deleted or archived meanwhile, it ends as
+  `thread-gone`.
+
+Either way it is the same ask: the push it already sent isn't sent again.
 
 Only plugins may call `needsYou.ask` (the caller is checked). An ask that
 can't be placed (the user has no Bot yet) is refused with code `invalid`.
@@ -74,10 +88,11 @@ Your `callback` method gets one input, `approvalAskAnswer`:
 { outcome: "cancelled", key, askId, threadId, reason: "user" | "timeout" | "withdrawn" | "thread-gone" }
 ```
 
-- `user`: the user dismissed the form.
+- `user`: the user dismissed the form. Only their own Dismiss counts; a
+  stopped thread asks again instead.
 - `timeout`: `timeoutMs` passed.
 - `withdrawn`: you called `needsYou.ask.cancel`.
-- `thread-gone`: the conversation was deleted.
+- `thread-gone`: the conversation was deleted or archived.
 
 Register the callback like any plugin RPC. If the call fails, Studio logs it
 and keeps the answer. Read it with `needsYou.ask.status`.
@@ -106,8 +121,20 @@ The Feed no longer takes approvals or decisions.
 - The answer comes back through your existing feed callback, as the
   decision's primary action would have: `{ itemId, key, actionId, edits: {
   choice, note? } }`. `choice` is the option id, or `"other"` for a typed
-  answer, with the text in `note`. A dismissed or expired ask is reported as
-  a close only when the item set `notifyOnClose`.
+  answer, with the text in `note`.
+- It keeps the Feed's rules for a key:
+  - The key is yours on one Bot, as a Feed item's was.
+  - Republishing while the question is open changes nothing (`updated`).
+  - Once it is answered, dismissed or resolved, a republish asks nothing and
+    returns `status: "closed"`, as a closed Feed item did.
+  - After it expires (its `expiresAt`; without one, after 7 days), a
+    republish asks again, as an expired Feed item opened again.
+  - `feed.resolve` with `ok: true` on an open one withdraws it: the form and
+    the mark go, and your callback isn't called.
+  - The user's own Dismiss is reported as a close (`actionId: "closed"`,
+    `how: "dismissed"`) only when the item set `notifyOnClose`. Its expiry,
+    a resolve and a stopped thread report nothing.
+  - A publisher the user turned off can't ask.
 
 ## Migration note for Memex and Real Browser
 

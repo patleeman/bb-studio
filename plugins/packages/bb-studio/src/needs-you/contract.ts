@@ -54,7 +54,7 @@ export const approvalAskOption = z.object({
 
 /** What a plugin sends to ask the user something from the background. */
 export const approvalAskSpec = z.object({
-  /** The plugin's own id for the ask; asking again with the same key while it is open changes nothing. */
+  /** The plugin's own id for the ask; asking again with the same key while it is open changes nothing, and once it is closed asks a new question. */
   key: text(200),
   /**
    * Where to ask: a conversation, or any thread one of the user's Bots owns

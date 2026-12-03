@@ -103,7 +103,12 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
       const bot = (threadId ? bots.forThread(threadId) : null) ?? bots.stored(botId ?? rec?.botId ?? null);
       return bot?.threadId ?? null;
     },
-    threadExists: async (threadId) => !!(await bb.sdk.threads.get({ threadId }).catch(() => null)),
+    threadOpen: async (threadId) => {
+      const rec = store.get(threadId);
+      if (rec && rec.archivedAt !== null) return false;
+      const thread = (await bb.sdk.threads.get({ threadId }).catch(() => null)) as { archivedAt?: unknown } | null;
+      return !!thread && !thread.archivedAt;
+    },
     requestInput: ({ threadId, title, payload, timeoutMs, describe }, signal) => bb.ui.requestInput({
       threadId, rendererId: APPROVAL_ASK_RENDERER, title, payload: payload as never, timeoutMs,
       presentation: { label: { pending: `Waiting for your answer: ${title}`, completed: title } },
@@ -153,6 +158,8 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
   onAreasRead(() => needsYou.poke());
   // A question or approval starts waiting; a thread's turn ends (the wait may be over, an area run ended); and every few minutes.
   for (const event of ["interaction.pending", "thread.active", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => needsYou.poke());
+  // A plugin ask whose thread stopped under it is asked again once the thread is idle.
+  bb.events.on("thread.idle", ({ thread }) => asks.threadIdle(thread.id));
   triggers.every("needs-you", NEEDS_YOU_EVERY_MS, () => needsYou.poke());
   void moved.then(() => { needsYou.poke(); return asks.resume(); }).catch((error: unknown) => bb.log.warn(`Needs you: asking the open plugin asks again failed: ${errorText(error)}`));
   bb.onDispose(() => { stop(); needsYou.dispose(); asks.dispose(); });
