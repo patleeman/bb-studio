@@ -57,7 +57,7 @@ import {
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
-const TARGET = "acp-cursor";
+const TARGET = "acp-grok";
 const TARGET_MODEL = "gpt-5.3-codex";
 const disposers: Array<() => void> = [];
 
