@@ -422,11 +422,13 @@ struct FeedHandledRow: View {
     }
 }
 
-/// An Inbox row's swipes, by the thumb (`rowSwipes`): right to left runs
-/// the primary (a full swipe), with Snooze beside it; left to right shows
-/// the second action, with Won't do. They run as the card's buttons do
-/// (`FeedActionRunner`), so a confirm or a reason still asks first; a
-/// primary that can't go yet isn't offered.
+/// An Inbox row's swipes, by the thumb (`rowSwipes`): right to left shows
+/// the primary, with Snooze beside it, and a full swipe runs it when that's
+/// safe done blind (it closes with Undo, or asks first; never Send reply);
+/// left to right shows the second action, with Won't do. They run as the
+/// card's buttons do (`FeedActionRunner`), so a confirm or a reason still
+/// asks first; a primary that can't go yet isn't offered. Every Snooze
+/// here snoozes to the menu's first time, as the timed rows' does.
 struct FeedInboxSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
@@ -436,9 +438,9 @@ struct FeedInboxSwipes: ViewModifier {
 
     func body(content: Content) -> some View {
         let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks)
-        let swipes = item.rowSwipes(primaryBlocked: store.primaryBlocked(item) != nil)
+        let swipes = item.rowSwipes(primaryBlocked: store.primaryBlocked(item) != nil, acting: store.acting.contains(item.id ?? ""))
         content
-            .swipeActions(edge: .trailing, allowsFullSwipe: swipes.primary != nil) {
+            .swipeActions(edge: .trailing, allowsFullSwipe: swipes.primaryFullSwipe) {
                 if let primary = swipes.primary {
                     Button { runner.run(primary) } label: {
                         Label(FeedPrimaryButton.label(primary, item: item, store: store), systemImage: FeedKindStyle.actionSymbol(primary))
@@ -446,17 +448,19 @@ struct FeedInboxSwipes: ViewModifier {
                     .tint(look.accent)
                     .accessibilityIdentifier("feedSwipe-\(primary.id)")
                 }
-                if swipes.snooze, let first = FeedSnooze.choices(now: Date()).first {
-                    Button { store.snooze(item, until: first.until) } label: { Label("Snooze", systemImage: "moon") }
+                if swipes.snooze {
+                    Button { snooze() } label: { Label("Snooze", systemImage: "moon") }
                         .tint(.indigo)
                         .accessibilityIdentifier("feedSwipeSnooze")
                 }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                 if let second = swipes.second {
-                    Button { runner.run(second) } label: { Label(second.label, systemImage: FeedKindStyle.actionSymbol(second)) }
-                        .tint(.orange)
-                        .accessibilityIdentifier("feedSwipe-\(second.id)")
+                    Button { second.kind == .snooze ? snooze() : runner.run(second) } label: {
+                        Label(second.label, systemImage: second.kind == .snooze ? "moon" : FeedKindStyle.actionSymbol(second))
+                    }
+                    .tint(second.kind == .snooze ? .indigo : .orange)
+                    .accessibilityIdentifier("feedSwipe-\(second.id)")
                 }
                 if let wontDo = swipes.wontDo {
                     Button { runner.run(wontDo) } label: { Label(wontDo.label, systemImage: "nosign") }
@@ -465,6 +469,11 @@ struct FeedInboxSwipes: ViewModifier {
                 }
             }
             .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
+    }
+
+    /// Snooze's first time (Later today, or the menu's first).
+    private func snooze() {
+        if let first = FeedSnooze.choices(now: Date()).first { store.snooze(item, until: first.until) }
     }
 }
 

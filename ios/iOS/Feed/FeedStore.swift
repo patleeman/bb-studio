@@ -25,6 +25,9 @@ final class FeedStore {
     var toast: FeedToast?
     /// An action that failed to reach the server, shown on the item.
     private(set) var failures: [String: String] = [:]
+    /// Items with an action sent from here and not yet answered: until the
+    /// answer sets `working`, no other action for the publisher goes.
+    private(set) var acting: Set<String> = []
     /// A failed outcome (by its time) the user has since changed the answer for:
     /// its note is stale. The server drops it with the edit's save.
     private var movedPast: [String: Int] = [:]
@@ -224,6 +227,11 @@ final class FeedStore {
         return edits
     }
 
+    /// An action for the publisher is under way: sent from here, or `working` on the server.
+    func busy(_ item: Studio.FeedItem) -> Bool {
+        item.working != nil || acting.contains(item.id ?? "")
+    }
+
     /// Why the primary can't go yet (a decision with no choice), or nil.
     func primaryBlocked(_ item: Studio.FeedItem) -> String? {
         item.primaryBlocked(sendEdits(item, action: item.cardActions.first?.id ?? ""))
@@ -242,6 +250,10 @@ final class FeedStore {
     /// `extra` adds edits for this action only (a digest entry's Undo).
     func act(_ item: Studio.FeedItem, action: String, extra: [String: JSONValue] = [:], input: FeedActionInput? = nil) async {
         guard let id = item.id else { return }
+        // One action at a time (a double tap, a swipe and a tap); a digest entry's Undo isn't held up by another's.
+        let held = extra.isEmpty
+        if held { guard acting.insert(id).inserted else { return } }
+        defer { if held { acting.remove(id) } }
         saves[id]?.cancel()
         failures[id] = nil
         var edits = sendEdits(item, action: action)

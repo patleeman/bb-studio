@@ -259,6 +259,39 @@ final class FeedUITests: ServerIsolatedUITestCase {
                        "Apply changes sent after the confirm")
     }
 
+    func testAFullSwipeRunsOnlyWhatIsSafeDoneBlind() throws {
+        launch()
+        waitForHome()
+        // Send reply sends the draft: a full swipe only shows it, and a tap runs it.
+        let mail = reach("fd_email")
+        drag(mail, leftward: true, full: true)
+        let send = any("feedSwipe-send")
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "Send reply, shown")
+        let sent = NSPredicate { _, _ in self.app.staticTexts["Working…"].exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 3), .timedOut,
+                       "a full swipe doesn't send it")
+        shot("home-fullswipe-send-shown")
+
+        // A primary that confirms first: the full swipe asks.
+        let waiting = reach("fd_waiting")
+        drag(waiting, leftward: true, full: true)
+        let confirm = any("feedConfirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the publisher's confirm")
+        XCTAssertTrue(app.staticTexts["Send the nudge to Sam?"].exists)
+        confirm.tap()
+        let working = NSPredicate { _, _ in waiting.label.contains("Working…") || waiting.staticTexts["Working…"].exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: working, object: nil)], timeout: 10), .completed,
+                       "sent after the confirm")
+
+        // OK closes it read, with Undo: a full swipe runs it.
+        let update = reach("fd_update")
+        drag(update, leftward: true, full: true)
+        gone("fd_update")
+        XCTAssertTrue(any("feedToastUndo").waitForExistence(timeout: 5), "with Undo")
+        any("feedToastUndo").tap()
+        XCTAssertTrue(any("feedRow-fd_update").waitForExistence(timeout: 10), "Undo brings it back")
+    }
+
     func testTimedRowsKeepTheFinishOnTheRightSwipe() throws {
         launch()
         waitForHome()
@@ -361,6 +394,43 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(any("feedItemScreen").waitForNonExistence(timeout: 10), "back on Home once sent")
         XCTAssertTrue(app.staticTexts["Working…"].waitForExistence(timeout: 10), "Working… until the publisher resolves it")
         shot("home-working")
+    }
+
+    func testThePinnedActionsStepAsideWhileAskHasTheKeyboard() throws {
+        launch()
+        waitForHome()
+        open("fd_email")
+        let primary = any("feedPrimary"), field = any("feedAskField")
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard")
+        XCTAssertTrue(primary.waitForNonExistence(timeout: 5), "not between Ask and the keyboard")
+        XCTAssertGreaterThan(field.frame.maxY, app.keyboards.firstMatch.frame.minY - 120, "Ask sits on the keyboard")
+        shot("item-ask-focused")
+        // The keyboard away: the actions come back.
+        // Dragged down into the keyboard, as the item's scroll view dismisses it (interactively).
+        let from = app.staticTexts["Renewal questions for next year"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let keyboard = app.keyboards.firstMatch.frame
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: keyboard.maxY - 10 - from.screenPoint.y)),
+                   withVelocity: .default, thenHoldForDuration: 0.05)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard down")
+        XCTAssertTrue(primary.waitForExistence(timeout: 5), "back at the foot")
+    }
+
+    func testAtAccessibilitySizesThePrimaryTakesTheFullWidth() throws {
+        // AX3: the second action moves into ⋯ and the primary takes the row, under it.
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL", "-qaFeedOpen", "fd_email"])
+        let primary = any("feedPrimary"), more = any("feedMore")
+        XCTAssertTrue(primary.waitForExistence(timeout: 30))
+        XCTAssertEqual(primary.label, "Send reply")
+        // As wide as the foot: from its left margin, most of the way across.
+        XCTAssertLessThan(primary.frame.minX - app.windows.firstMatch.frame.minX, 40, "from the left margin")
+        XCTAssertGreaterThan(primary.frame.width, 280, "the full width")
+        XCTAssertGreaterThanOrEqual(primary.frame.minY, more.frame.maxY - 1, "under ⋯")
+        XCTAssertFalse(any("feedAction-archive").exists, "Archive is in ⋯")
+        shot("item-ax3")
+        more.tap()
+        XCTAssertTrue(menuItem("Archive").waitForExistence(timeout: 5), "Archive in ⋯")
     }
 
     func testAskAboutAnItemAndKeepOrUndoTheAgentsEdit() throws {

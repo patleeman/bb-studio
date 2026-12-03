@@ -54,6 +54,8 @@ struct FeedActionRunner {
             return
         }
         if action.id == item.cardActions.first?.id, store.primaryBlocked(item) != nil { return }
+        // Another action is on its way: this one would be a second run.
+        if action.needsPublisher, store.busy(item) { return }
         Task {
             await store.act(item, action: action.id, input: input)
             // It stays while its failure shows: the call's, or the publisher's at once (gone).
@@ -83,7 +85,9 @@ struct FeedActionRunner {
 /// with the second action and ⋯ to its left (⋯ holds the rest, Studio's
 /// Snooze and Won't do last, then 👍/👎). An OK primary (an information
 /// card's) shows alone, the rest in ⋯. The order is the server's: the
-/// first action is the primary.
+/// first action is the primary. When the labels don't fit (large text)
+/// the second action moves into ⋯; at accessibility sizes, or when even
+/// that doesn't fit, the primary takes the full width under ⋯.
 struct FeedActionsRow: View {
     let item: Studio.FeedItem
     let store: FeedStore
@@ -91,14 +95,45 @@ struct FeedActionsRow: View {
     var feedbackInMenu = true
     let runner: FeedActionRunner
     let askWhy: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            FeedMoreMenu(item: item, store: store, actions: Array(item.cardActions.dropFirst(item.rowButtons)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
-            if let second = item.secondAction { FeedSecondButton(item: item, action: second, runner: runner) }
-            FeedPrimaryButton(item: item, store: store, runner: runner).layoutPriority(1)
+        if typeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    more(buttons: item.rowButtons)
+                    if let second = item.secondAction { FeedSecondButton(item: item, store: store, action: second, runner: runner) }
+                    primary
+                }
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    more(buttons: 1)
+                    primary
+                }
+                stacked
+            }
         }
+    }
+
+    /// ⋯ (with the second action in it) on its own line, the primary full width under it, by the thumb.
+    private var stacked: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            more(buttons: 1)
+            FeedPrimaryButton(item: item, store: store, runner: runner, fullWidth: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var primary: some View {
+        FeedPrimaryButton(item: item, store: store, runner: runner).layoutPriority(1)
+    }
+
+    /// ⋯ with the actions after the first `buttons`.
+    private func more(buttons: Int) -> some View {
+        FeedMoreMenu(item: item, store: store, actions: Array(item.cardActions.dropFirst(buttons)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
     }
 }
 
@@ -111,33 +146,39 @@ enum FeedPrimarySize {
 
 /// The primary: its label, "Try again" after the publisher's failure (a gone
 /// publisher too: the try checks again), off while working or with no answer to send.
+/// VoiceOver reaches it first in the row.
 struct FeedPrimaryButton: View {
     let item: Studio.FeedItem
     let store: FeedStore
     let runner: FeedActionRunner
+    var fullWidth = false
     @Environment(\.look) private var look
     @Environment(\.shellPosture) private var posture
 
     var body: some View {
         if let action = item.cardActions.first {
             Button { runner.run(action) } label: {
-                Text(Self.label(action, item: item, store: store)).lineLimit(1)
+                Text(Self.label(action, item: item, store: store)).lineLimit(fullWidth ? 2 : 1)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
             }
             .buttonStyle(FeedPrimaryStyle(tint: look.accent, height: FeedPrimarySize.height(posture), minWidth: FeedPrimarySize.minWidth(posture)))
-            .disabled((action.needsPublisher && item.working != nil) || store.primaryBlocked(item) != nil)
+            .disabled((action.needsPublisher && store.busy(item)) || store.primaryBlocked(item) != nil)
             .accessibilityHint(store.primaryBlocked(item) ?? "")
+            .accessibilitySortPriority(1)
             .accessibilityIdentifier("feedPrimary")
         }
     }
 
     /// The primary's words: Working… while the publisher has it, Try again after it failed.
     static func label(_ action: FeedCardAction, item: Studio.FeedItem, store: FeedStore) -> String {
-        if item.working != nil, action.needsPublisher { return "Working…" }
+        if action.needsPublisher, store.busy(item) { return "Working…" }
         return store.failedOutcome(item) != nil && action.needsPublisher ? "Try again" : action.label
     }
 }
 
-/// The primary's look: a filled capsule the size of its tap target, faded when off.
+/// The primary's look: a filled capsule the size of its tap target. Off,
+/// it's a quiet fill with secondary text, readable in light and dark.
 struct FeedPrimaryStyle: ButtonStyle {
     let tint: Color
     let height: CGFloat
@@ -147,10 +188,10 @@ struct FeedPrimaryStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(enabled ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
             .padding(.horizontal, 20)
             .frame(minWidth: minWidth, minHeight: height)
-            .background(tint.opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.35), in: .capsule)
+            .background(enabled ? AnyShapeStyle(tint.opacity(configuration.isPressed ? 0.75 : 1)) : AnyShapeStyle(.fill.secondary), in: .capsule)
             .contentShape(.capsule)
     }
 }
@@ -158,13 +199,14 @@ struct FeedPrimaryStyle: ButtonStyle {
 /// The second action, left of the primary.
 struct FeedSecondButton: View {
     let item: Studio.FeedItem
+    let store: FeedStore
     let action: FeedCardAction
     let runner: FeedActionRunner
 
     var body: some View {
         Button { runner.run(action) } label: { Text(action.label).lineLimit(1) }
             .buttonStyle(FeedSecondStyle())
-            .disabled(action.needsPublisher && item.working != nil)
+            .disabled(action.needsPublisher && store.busy(item))
             .accessibilityIdentifier("feedAction-\(action.id)")
     }
 }
@@ -176,11 +218,11 @@ struct FeedSecondStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
             .background(.fill.tertiary, in: .capsule)
-            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+            .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(.capsule)
     }
 }
@@ -486,7 +528,7 @@ struct FeedMoreMenu: View {
             .accessibilityIdentifier("feedSnooze")
         } else {
             Button { runner.run(action) } label: { Label(action.label, systemImage: FeedKindStyle.actionSymbol(action)) }
-                .disabled(action.needsPublisher && item.working != nil)
+                .disabled(action.needsPublisher && store.busy(item))
                 .accessibilityIdentifier("feedAction-\(action.id)")
         }
     }

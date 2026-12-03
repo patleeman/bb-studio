@@ -400,8 +400,10 @@ extension FeedDemo {
         }
 
         /// One resolved action, as the server sends it (src/feed/actions.ts).
-        static func action(_ id: String, _ label: String, _ type: String = "agent", outcome: String? = nil, key: String? = nil, asks: String? = nil) -> JSONValue {
+        static func action(_ id: String, _ label: String, _ type: String = "agent", outcome: String? = nil, key: String? = nil, asks: String? = nil,
+                           confirm: String? = nil) -> JSONValue {
             var fields: [String: JSONValue] = ["id": .string(id), "label": .string(label), "type": .string(type)]
+            if let confirm { fields["confirm"] = .string(confirm) }
             if let outcome { fields["outcome"] = .string(outcome) }
             if let key { fields["key"] = .string(key) }
             if let asks { fields["asks"] = .string(asks) }
@@ -416,6 +418,14 @@ extension FeedDemo {
             action("snooze", "Snooze", "snooze", key: "s"),
             action("read", "Mark read", outcome: "read", key: "m"),
             action("wont_do", "Won't reply", "close", outcome: "wont_do", key: "w", asks: "reason"),
+        ]
+
+        /// A waiting item's: Send nudge (the publisher confirms it first), Not waiting (the finish), Snooze, Won't do.
+        static let waitingActions: [JSONValue] = [
+            action("nudge", "Send nudge", outcome: "sent", confirm: "Send the nudge to Sam?"),
+            action("not_waiting", "Not waiting", "close", outcome: "done"),
+            action("snooze", "Snooze", "snooze", key: "s"),
+            action("wont_do", "Won't do", "close", outcome: "wont_do", key: "w", asks: "reason"),
         ]
 
         /// A brief's defaults: OK (the finish), Save as page, Snooze, Won't do.
@@ -544,7 +554,8 @@ extension FeedDemo {
                         "since": at(-4 * 24 * hour),
                         "draft": ["body": "Hi Sam, a quick check on the Q4 numbers. Even a rough cut by Thursday would let me finish the plan. Thanks!"],
                      ],
-                     primary: ("send", "Send nudge"), secondary: [("not_waiting", "Not waiting", nil)], age: 9 * hour),
+                     primary: ("nudge", "Send nudge"), secondary: [("not_waiting", "Not waiting", nil)], age: 9 * hour,
+                     actions: waitingActions, finish: "not_waiting", swipe: ["not_waiting"]),
                 item("fd_digest", kind: "digest", publisher: "Chief of Staff", reason: nil,
                      title: "A quiet night", summary: "23 new emails; the 4 that need you are in this feed.",
                      payload: [

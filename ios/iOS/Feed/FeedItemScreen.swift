@@ -42,8 +42,9 @@ enum FeedNav {
 /// and Ask about this and the actions at the foot (⋯ and the first two,
 /// the primary on the right): pinned there on an iPhone and the Duo in
 /// one column (folded, or open with the hinge across), by the thumb, with the item scrolling above; under the card on the
-/// open Duo's right page. While its draft has the keyboard the foot is Done and the primary,
-/// kept above the keyboard. Open a moment, it's marked read.
+/// open Duo's right page. While Ask has the keyboard (or its answer is
+/// coming) the pinned actions step aside; while its draft has the keyboard
+/// the foot is Done and the primary, kept above the keyboard. Open a moment, it's marked read.
 struct FeedItemScreen: View {
     let itemId: String
     let store: FeedStore
@@ -105,6 +106,9 @@ struct FeedItemPage: View {
     /// hinge across) the actions stay pinned at the foot, by the thumb,
     /// however long the item; the open Duo's right page keeps them under the card.
     private var barAtFoot: Bool { posture == .phone || posture == .folded || posture == .vertical }
+    /// Ask has the keyboard, or its answer is still coming: the pinned
+    /// actions step aside, so they never sit between Ask and the keyboard.
+    private var askBusy: Bool { asking || chat?.exchange.map { !$0.done } == true }
 
     var body: some View {
         ScrollView {
@@ -134,7 +138,7 @@ struct FeedItemPage: View {
             } else {
                 VStack(spacing: 0) {
                     if let chat { FeedAskPanel(item: item, store: store, chat: chat, focused: $asking) }
-                    if actionsShown, barAtFoot { FeedItemBar(item: item, store: store, editing: $editing, sent: leave) }
+                    if actionsShown, barAtFoot, !askBusy { FeedItemBar(item: item, store: store, editing: $editing, sent: leave) }
                 }
             }
         }
