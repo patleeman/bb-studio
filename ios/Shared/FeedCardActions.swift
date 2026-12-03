@@ -37,6 +37,24 @@ public struct FeedCardAction: Identifiable, Equatable, Sendable {
     /// information card's OK, a digest's OK). As the primary it shows alone,
     /// the rest in ⋯ (isOkPrimary in plugins/packages/bb-studio/src/feed/actions.ts).
     public var isOk: Bool { kind == .close && (outcome == "read" || outcome == "kept") }
+
+    /// Actions that send, forward or merge for the user. The publisher's
+    /// `irreversible` flag doesn't reach the phone, so these go by id.
+    public static let sendingIds: Set<String> = ["send", "reply", "nudge", "respond", "forward", "merge"]
+
+    /// Run by a full swipe, done without looking. An allowlist: actions
+    /// that ask or confirm first (a confirm, a reason, recipients, Snooze's
+    /// picker); actions that close the item at once, with the phone's Undo
+    /// (OK, Done, Complete), unless they send; and Archive and Mark read.
+    /// Those two go to the publisher, so the phone has no Undo for them;
+    /// they're on the list on purpose (Archive is one flick), and both can
+    /// be undone in the mail account. Anything else is only shown by the
+    /// swipe, and a tap runs it.
+    public var fullSwipeSafe: Bool {
+        if confirm != nil || ask != nil || kind == .snooze { return true }
+        if id == "archive" || id == "read" { return true }
+        return closesAtOnce && !Self.sendingIds.contains(id)
+    }
 }
 
 extension Studio.FeedItem {
@@ -50,6 +68,30 @@ extension Studio.FeedItem {
     /// The actions shown as buttons beside ⋯: the primary and the second,
     /// or the primary alone when it is OK (so OK and Done never sit side by side).
     public var rowButtons: Int { cardActions.first?.isOk == true ? 1 : 2 }
+
+    /// The second button, beside the primary (none beside an OK primary).
+    public var secondAction: FeedCardAction? { rowButtons > 1 ? cardActions.dropFirst().first : nil }
+
+    /// An Inbox row's swipes. Right to left: the primary (a full swipe runs
+    /// it only when that's safe done blind, `fullSwipeSafe`), then Snooze.
+    /// Left to right: the second action, then Won't do. A primary that
+    /// can't go yet (`primaryBlocked`) isn't offered, nor an action for the
+    /// publisher while one is in flight (`working`, or `acting`: sent from
+    /// the phone and not yet answered).
+    public func rowSwipes(primaryBlocked: Bool, acting: Bool = false) -> FeedRowSwipes {
+        let actions = cardActions
+        let busy = { (action: FeedCardAction) in action.needsPublisher && (working != nil || acting) }
+        let first = actions.first, second = secondAction
+        let shown = [first, second].compactMap(\.self)
+        let primary = first.flatMap { primaryBlocked || busy($0) ? nil : $0 }
+        return FeedRowSwipes(
+            primary: primary,
+            primaryFullSwipe: primary?.fullSwipeSafe ?? false,
+            snooze: !shown.contains { $0.kind == .snooze },
+            second: second.flatMap { busy($0) ? nil : $0 },
+            wontDo: wontDoAction.flatMap { wontDo in shown.contains { $0.id == wontDo.id } ? nil : wontDo }
+        )
+    }
 
     /// The action the phone's right swipe runs when there is one (Archive, Complete).
     public var finishAction: FeedCardAction? {
@@ -83,6 +125,20 @@ extension Studio.FeedItem {
         list.append(FeedCardAction(id: FeedCardAction.snoozeId, label: "Snooze", kind: .snooze))
         return list
     }
+}
+
+/// What an Inbox row's swipes offer (`rowSwipes`).
+public struct FeedRowSwipes: Equatable, Sendable {
+    /// Right to left, at the edge.
+    public var primary: FeedCardAction?
+    /// Whether a full swipe runs the primary (`fullSwipeSafe`); else the swipe only shows it.
+    public var primaryFullSwipe: Bool
+    /// Studio's Snooze beside the primary, unless a button already snoozes.
+    public var snooze: Bool
+    /// Left to right.
+    public var second: FeedCardAction?
+    /// Beside the second, unless it is the second.
+    public var wontDo: FeedCardAction?
 }
 
 extension FeedCardAction {

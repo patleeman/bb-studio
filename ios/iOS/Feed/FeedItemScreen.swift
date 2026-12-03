@@ -38,11 +38,13 @@ enum FeedNav {
     }
 }
 
-/// An item opened whole (12c): its card at full size, the actions under it
-/// (the first two and ⋯), its link and 👍/👎, and Ask about this at the
-/// foot. On the folded Duo the actions stay in a bar at the foot, by the
-/// thumb. While its draft has the keyboard the foot is Done and the primary,
-/// kept above the keyboard. Open a moment, it's marked read.
+/// An item opened whole (12c): its card at full size, its link and 👍/👎,
+/// and Ask about this and the actions at the foot (⋯ and the first two,
+/// the primary on the right): pinned there on an iPhone and the Duo in
+/// one column (folded, or open with the hinge across), by the thumb, with the item scrolling above; under the card on the
+/// open Duo's right page. While Ask has the keyboard (or its answer is
+/// coming) the pinned actions step aside; while its draft has the keyboard
+/// the foot is Done and the primary, kept above the keyboard. Open a moment, it's marked read.
 struct FeedItemScreen: View {
     let itemId: String
     let store: FeedStore
@@ -100,8 +102,13 @@ struct FeedItemPage: View {
 
     private var open: Bool { item.state == .new || item.state == .snoozed }
     private var actionsShown: Bool { open && !editing && !askingWhy }
-    /// The folded Duo's top half is out of the thumb's reach.
-    private var barAtFoot: Bool { posture == .folded }
+    /// On an iPhone and the Duo in one column (folded, or open with the
+    /// hinge across) the actions stay pinned at the foot, by the thumb,
+    /// however long the item; the open Duo's right page keeps them under the card.
+    private var barAtFoot: Bool { posture == .phone || posture == .folded || posture == .vertical }
+    /// Ask has the keyboard, or its answer is still coming: the pinned
+    /// actions step aside, so they never sit between Ask and the keyboard.
+    private var askBusy: Bool { asking || chat?.exchange.map { !$0.done } == true }
 
     var body: some View {
         ScrollView {
@@ -131,7 +138,7 @@ struct FeedItemPage: View {
             } else {
                 VStack(spacing: 0) {
                     if let chat { FeedAskPanel(item: item, store: store, chat: chat, focused: $asking) }
-                    if actionsShown, barAtFoot { FeedItemBar(item: item, store: store, editing: $editing, sent: leave) }
+                    if actionsShown, barAtFoot, !askBusy { FeedItemBar(item: item, store: store, editing: $editing, sent: leave) }
                 }
             }
         }
@@ -169,7 +176,7 @@ struct FeedLinks: View {
     }
 }
 
-/// The bottom bar: the second action, ⋯ and the primary last; while editing, Done (the keyboard) and the primary.
+/// The bottom bar: ⋯, the second action and the primary last, by the thumb; while editing, Done (the keyboard) and the primary.
 struct FeedItemBar: View {
     let item: Studio.FeedItem
     let store: FeedStore
@@ -184,13 +191,20 @@ struct FeedItemBar: View {
         let runner = FeedActionRunner(item: item, store: store, app: app, asks: asks, sent: sent)
         Group {
             if editing {
-                HStack {
-                    Button("Done") { editing = false }.font(.body.weight(.medium)).accessibilityIdentifier("feedEditDone")
-                    Spacer()
-                    FeedPrimaryButton(item: item, store: store, runner: runner)
+                // Large text: the primary under Done, full width, when the two don't fit side by side.
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        editDone
+                        Spacer()
+                        FeedPrimaryButton(item: item, store: store, runner: runner)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        editDone
+                        FeedPrimaryButton(item: item, store: store, runner: runner, fullWidth: true)
+                    }
                 }
             } else {
-                FeedActionsRow(item: item, store: store, primaryTrailing: true, feedbackInMenu: false, runner: runner, askWhy: {})
+                FeedActionsRow(item: item, store: store, feedbackInMenu: false, runner: runner, askWhy: {})
             }
         }
         .padding(.horizontal, inline ? 0 : 16)
@@ -199,6 +213,13 @@ struct FeedItemBar: View {
         .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feedItemBar")
+    }
+}
+
+extension FeedItemBar {
+    /// Done: the keyboard away, the draft kept.
+    fileprivate var editDone: some View {
+        Button("Done") { editing = false }.font(.body.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("feedEditDone")
     }
 }
 
