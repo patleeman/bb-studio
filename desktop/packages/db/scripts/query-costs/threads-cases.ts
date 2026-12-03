@@ -91,6 +91,7 @@ import {
   upsertThreadSearchSegments,
   type ReorderPinnedThreadArgs,
   clearThreadForkHistoryCopyMark,
+  getThreadFailureKind,
   getThreadStatus,
   hasLiveChildThread,
   hasProjectThreads,
@@ -553,9 +554,11 @@ const RUN_STATE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   {
     name: `${RUN_STATE}#writeThreadLifecycleStateInTransaction`,
     run: (db, _fixture, seed) =>
-      db.transaction((tx) =>
-        writeThreadLifecycleStateInTransaction(tx, {
-          expectedStatus: "idle",
+      db.transaction((tx) => {
+        const thread = getThread(tx, seed.idleThreadId);
+        if (thread === null) throw new Error("Seeded idle thread is missing");
+        return writeThreadLifecycleStateInTransaction(tx, {
+          failureKind: null,
           next: {
             heldCompletion: null,
             requests: [],
@@ -568,9 +571,9 @@ const RUN_STATE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
             },
           },
           previous: { heldCompletion: null, requests: [], stop: null },
-          threadId: seed.idleThreadId,
-        }),
-      ),
+          thread,
+        });
+      }),
   },
   {
     name: `${RUN_STATE}#hasThreadStartTurnRequest`,
@@ -873,6 +876,10 @@ const PROMPT_HISTORY_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
 ];
 
 const THREAD_LIFECYCLE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
+  {
+    name: `${THREADS}#getThreadFailureKind`,
+    run: (db, fixture) => getThreadFailureKind(db, fixture.threadId),
+  },
   {
     name: `${THREADS}#getThreadStatus`,
     run: (db, fixture) => getThreadStatus(db, fixture.threadId),

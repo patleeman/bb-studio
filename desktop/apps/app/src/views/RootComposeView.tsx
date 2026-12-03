@@ -1,5 +1,5 @@
 import { AppPanelTabsPublisher } from "@/lib/app-panel-tabs";
-import { appendQuoteAndAttachmentsToDraft } from "@bb/client-core";
+import { appendQuoteAndAttachmentsToDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 import type { ComposerAttachment, NewThreadRequest } from "@get-bb/plugin-sdk";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 
@@ -15,6 +15,7 @@ import {
 } from "@/components/promptbox/mentions/initial-prompt-draft";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
 import { useProviderDirectory } from "@/hooks/queries/system-queries";
 import {
   findLocalPathProjectSourceForHost,
@@ -67,7 +68,6 @@ import {
   LazyBrowserTabDeck,
   preloadThreadSecondaryPanel,
 } from "@/components/secondary-panel/lazySecondaryPanelComponents";
-import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { PageShell } from "@/components/ui/page-shell.js";
@@ -476,6 +476,7 @@ function RootComposeSurface({
   const isFocusedPane = paneContext?.isFocused ?? true;
   const location = useLocation();
   const navigate = useNavigate();
+  const navigateRoute = useImmediateRouteNavigate();
   const [, setPlacement] = useRootComposePlacement();
   const isPointerCoarse = usePointerCoarse();
   const quickCreateProject = useQuickCreateProjectController();
@@ -993,7 +994,7 @@ function RootComposeSurface({
       if (resource.kind === "thread") {
         return () =>
           openThread({
-            navigate,
+            navigate: navigateRoute,
             projectId: resource.projectId ?? projectId,
             threadId: resource.threadId,
           });
@@ -1052,6 +1053,7 @@ function RootComposeSurface({
       isProjectless,
       openLiveFilePreview,
       navigate,
+      navigateRoute,
       projectId,
       rootPanelEnvironmentId,
       rootPanelThreadId,
@@ -1284,16 +1286,6 @@ function RootComposeSurface({
       terminals,
     ],
   );
-  const rootPanelMetadataContent = useMemo(
-    () => (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-1">
-        <EmptyStatePanel className="rounded-lg">
-          No thread details available.
-        </EmptyStatePanel>
-      </div>
-    ),
-    [],
-  );
   const handleOpenFilePreview = useCallback(
     (relativePath: string) => {
       openWorkspaceFile({
@@ -1485,7 +1477,6 @@ function RootComposeSurface({
                 secondaryPanel={{
                   activeTab: activeFixedSecondaryTab,
                   environmentId: rootPanelEnvironmentId ?? undefined,
-                  metadataContent: rootPanelMetadataContent,
                   workspaceRootPath:
                     rootPanelEnvironment?.path ??
                     (rootPanelTerminalTarget?.kind === "host_path"

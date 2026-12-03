@@ -1,144 +1,149 @@
-import type { ExperimentalMessageActionMessage } from "@get-bb/plugin-sdk";
+import {
+  experimental_MESSAGE_ACTION_GROUPS,
+  type ExperimentalMessageActionMessage,
+  type ThreadChatMessageReference,
+} from "@get-bb/plugin-sdk";
+import { CORE_PLUGIN_ID } from "@bb/domain";
+import { useMemo, useSyncExternalStore } from "react";
 import type { PluginMessageActionMenuSlot } from "@/lib/fork-slots";
-import { useSyncExternalStore } from "react";
 import {
   getPluginSlotSnapshot,
   subscribePluginSlots,
+  type PluginMessageActionSlot,
 } from "@/lib/plugin-slots";
-import type { ThreadTimelinePluginMessageAction } from "./types.js";
+import { sdk } from "@/lib/sdk";
 
-const MENU_KEY_PREFIX = "fork-menu/";
-const REPLACES_FORK_KEY_PREFIX = `${MENU_KEY_PREFIX}replaces=thread.fork/`;
+const MENU_ID_PREFIX = "fork-menu/";
+const MENU_ORDER = 0;
+const MENU_SURFACES = ["thread-view", "embedded-chat"] as const;
+const CORE_FORK_ID = "fork";
 
-interface MessageRow {
-  id: string;
-  threadId: string;
-  role: "user" | "assistant";
-  turnId: string | null;
-  sourceSeqEnd: number;
-}
+type MenuSlots = readonly PluginMessageActionMenuSlot[];
+type ActionSlots = readonly PluginMessageActionSlot[];
 
-function menuSlots(): readonly PluginMessageActionMenuSlot[] {
+function menuSlots(): MenuSlots {
   return getPluginSlotSnapshot().forkMessageActions;
 }
 
-export function useForkMessageActions(): readonly PluginMessageActionMenuSlot[] {
-  return useSyncExternalStore(subscribePluginSlots, menuSlots, menuSlots);
+function forkMessage(
+  message: ThreadChatMessageReference,
+  turnId: string | null,
+): ExperimentalMessageActionMessage {
+  return {
+    threadId: message.threadId,
+    messageId: message.id,
+    turnId,
+    role: message.role,
+    sourceSeqEnd: message.sourceSeqEnd,
+  };
 }
 
 function isAvailable(
   slot: PluginMessageActionMenuSlot,
-  message: ExperimentalMessageActionMessage,
+  message: ThreadChatMessageReference,
 ): boolean {
   if (slot.isAvailable === undefined) return true;
   try {
-    return slot.isAvailable(message) === true;
+    return slot.isAvailable(forkMessage(message, null)) === true;
   } catch {
     return false;
   }
 }
 
-function run(
-  slot: PluginMessageActionMenuSlot,
-  message: ExperimentalMessageActionMessage,
-): void {
-  const warn = (error: unknown) => {
-    console.warn(
-      `[plugin:${slot.pluginId}] message action "${slot.id}" failed`,
-      error,
-    );
-  };
+async function messageTurnId(
+  message: ThreadChatMessageReference,
+): Promise<string | null> {
   try {
-    const result = slot.run(message);
-    if (result instanceof Promise) result.catch(warn);
-  } catch (error) {
-    warn(error);
+    const found = await sdk.threads.message({
+      threadId: message.threadId,
+      seq: message.experimental_messageSeq,
+    });
+    return found.message.id === message.id ? found.message.turnId : null;
+  } catch {
+    return null;
   }
 }
 
-const sortedSlotsCache = new WeakMap<
-  readonly PluginMessageActionMenuSlot[],
-  readonly PluginMessageActionMenuSlot[]
->();
-
-function sortedSlots(
-  slots: readonly PluginMessageActionMenuSlot[],
-): readonly PluginMessageActionMenuSlot[] {
-  let cached = sortedSlotsCache.get(slots);
-  if (cached === undefined) {
-    cached = [...slots].sort(
-      (a, b) =>
-        a.pluginId.localeCompare(b.pluginId) || a.id.localeCompare(b.id),
-    );
-    sortedSlotsCache.set(slots, cached);
-  }
-  return cached;
+async function runMenuSlot(
+  slot: PluginMessageActionMenuSlot,
+  message: ThreadChatMessageReference,
+): Promise<void> {
+  await slot.run(forkMessage(message, await messageTurnId(message)));
 }
 
-export function forkMessageMenuActions(
-  slots: readonly PluginMessageActionMenuSlot[],
-  row: MessageRow,
-): ThreadTimelinePluginMessageAction[] {
-  if (slots.length === 0) return [];
-  const message: ExperimentalMessageActionMessage = {
-    threadId: row.threadId,
-    messageId: row.id,
-    turnId: row.turnId,
-    role: row.role,
-    sourceSeqEnd: row.sourceSeqEnd,
+function menuActionSlot(
+  slot: PluginMessageActionMenuSlot,
+): PluginMessageActionSlot {
+  return {
+    id: `${MENU_ID_PREFIX}${slot.id}`,
+    pluginId: slot.pluginId,
+    generation: slot.generation,
+    title: slot.title,
+    ...(slot.icon === undefined ? {} : { icon: slot.icon }),
+    experimental_surfaces: MENU_SURFACES,
+    experimental_placement: "menu",
+    experimental_group: experimental_MESSAGE_ACTION_GROUPS.branch,
+    experimental_order: MENU_ORDER,
+    experimental_item: ({ message }) =>
+      isAvailable(slot, message)
+        ? { label: slot.title, run: () => runMenuSlot(slot, message) }
+        : null,
   };
-  return sortedSlots(slots)
-    .filter((slot) => isAvailable(slot, message))
-    .map((slot) => ({
-      key: `${slot.experimental_replaces === "thread.fork" ? REPLACES_FORK_KEY_PREFIX : MENU_KEY_PREFIX}${slot.pluginId}/${slot.id}/${slot.generation}`,
-      pluginId: slot.pluginId,
-      icon: slot.icon ?? null,
-      label: slot.title,
-      onSelect: () => run(slot, message),
-    }));
 }
 
-export function withForkMessageMenu(
-  slots: readonly PluginMessageActionMenuSlot[],
-  row: MessageRow,
-  actions: readonly ThreadTimelinePluginMessageAction[] | undefined,
-): readonly ThreadTimelinePluginMessageAction[] | undefined {
-  const menu = forkMessageMenuActions(slots, row);
-  return menu.length === 0 ? actions : [...(actions ?? []), ...menu];
+function replacedCoreFork(
+  slot: PluginMessageActionSlot,
+  replacing: MenuSlots,
+): PluginMessageActionSlot {
+  const item = slot.experimental_item;
+  if (item === undefined) return slot;
+  return {
+    ...slot,
+    experimental_item: (input) =>
+      replacing.some((menuSlot) => isAvailable(menuSlot, input.message))
+        ? null
+        : item(input),
+  };
 }
 
-function isMenuAction(action: ThreadTimelinePluginMessageAction): boolean {
-  return action.key.startsWith(MENU_KEY_PREFIX);
+function byPluginThenId(
+  a: PluginMessageActionMenuSlot,
+  b: PluginMessageActionMenuSlot,
+): number {
+  return a.pluginId.localeCompare(b.pluginId) || a.id.localeCompare(b.id);
 }
 
-export function forkInlineMessageActions(
-  actions: readonly ThreadTimelinePluginMessageAction[],
-): readonly ThreadTimelinePluginMessageAction[] {
-  return actions.filter((action) => !isMenuAction(action));
+export function withForkMessageActions(
+  core: ActionSlots,
+  plugins: ActionSlots,
+  menu: MenuSlots,
+): ActionSlots {
+  if (menu.length === 0) return [...core, ...plugins];
+  const replacing = menu.filter(
+    (slot) => slot.experimental_replaces === "thread.fork",
+  );
+  const coreSlots =
+    replacing.length === 0
+      ? core
+      : core.map((slot) =>
+          slot.pluginId === CORE_PLUGIN_ID && slot.id === CORE_FORK_ID
+            ? replacedCoreFork(slot, replacing)
+            : slot,
+        );
+  return [
+    ...coreSlots,
+    ...plugins,
+    ...[...menu].sort(byPluginThenId).map(menuActionSlot),
+  ];
 }
 
-export function forkMenuMessageActions(
-  actions: readonly ThreadTimelinePluginMessageAction[],
-): {
-  icon: "Copy";
-  plugin: { pluginId: string | null; icon: string | null };
-  key: string;
-  label: string;
-  onSelect: () => void;
-}[] {
-  return actions.filter(isMenuAction).map((action) => ({
-    icon: "Copy",
-    plugin: { pluginId: action.pluginId, icon: action.icon },
-    key: action.key,
-    label: action.label,
-    onSelect: action.onSelect,
-  }));
-}
-
-export function forkKeepsThreadFork(
-  actions: readonly ThreadTimelinePluginMessageAction[],
-): boolean {
-  return !actions.some((action) =>
-    action.key.startsWith(REPLACES_FORK_KEY_PREFIX),
+export function useForkMessageActionSlots(
+  core: ActionSlots,
+  plugins: ActionSlots,
+): ActionSlots {
+  const menu = useSyncExternalStore(subscribePluginSlots, menuSlots, menuSlots);
+  return useMemo(
+    () => withForkMessageActions(core, plugins, menu),
+    [core, plugins, menu],
   );
 }

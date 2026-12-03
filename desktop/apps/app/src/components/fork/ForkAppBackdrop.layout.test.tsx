@@ -438,11 +438,10 @@ async function renderThreadInLayout() {
         thread={THREAD}
         timelineEnabled
         timelineHost={{
-          consumerMessageActions: [],
           environmentHostName: null,
+          instanceMessageActions: [],
           leadingContent: null,
           messageActionSurface: "thread-view",
-          onForkMessage: null,
           onTitleAction: null,
           unreadDividerAutoScroll: false,
           unreadDividerPlacement: null,

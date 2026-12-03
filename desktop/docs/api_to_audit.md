@@ -207,8 +207,11 @@ the surface's suppression. The host components are the voice button
 (`experimental_FailedVoiceRecordings`), shortcut hints
 (`experimental_ShortcutHint`), mention and plugin icons
 (`experimental_PromptMentionIcon`, `experimental_PluginIcon`) and thread-title
-text (`experimental_ThreadTitleText`, with the
-`experimental_useThreadTitleDisplayText(title)` hook for plain strings). The
+text (`experimental_ThreadTitleText`, whose `tooltip` sets the display text as
+the native tooltip, with the
+`experimental_useThreadTitleDisplayText(title)` hook for plain strings and
+`experimental_threadDisplayTitle(thread)` for a thread's title; core's Info
+parent row and parent picker draw titles with it). The
 image lightbox the composer uses for attachments has its own entry
 (`experimental_ImageLightbox`).
 
@@ -231,7 +234,12 @@ focusing a composer costs no request. A character is a mention trigger or a comm
 when a plugin mention provider claims `$`, `$` opens the mention menu.
 Every type in the contract is public: mentions, attachments and history use
 the `useComposer()` shapes, and suggestions carry the mention to insert plus
-per-kind display fields. bb's composer works in these types throughout. bb
+per-kind display fields. A command suggestion's `submitOnSelect` marks bb's own
+standalone commands (`/clear` and `/compact` from the server's command list,
+`/handoff` from client-core), which bb's composer sends as soon as one is
+picked with Enter, a click or a tap; Tab and every other command insert. The
+flag replaces reading `origin: "builtin"` as a send policy, since live provider
+commands such as Claude Code's `/goal` also carry that origin. bb's composer works in these types throughout. bb
 reaches a composer only through the editor it hands to
 `experimental_ComposerRoot`.
 
@@ -405,6 +413,120 @@ chats and other plugins' embedded chats.
 Before stabilizing, decide whether surfaces should instead follow panel
 capability (whether the surface's panel can host the tab the action opens), and
 whether more surfaces (New thread previews, plugin documents) need names.
+
+## Message action items, data, placement, groups, order and bb's message flows (`@get-bb/plugin-sdk/app`)
+
+Requires SDK 0.6.215.
+
+`app.slots.messageAction` registrations take the model
+`experimental_threadAction` uses. `experimental_useData({ threadId })` is a
+React hook bb calls once per mounted timeline with that timeline's thread
+(`MessageActionCollectors`,
+`apps/app/src/components/plugin/MessageActionCollectors.tsx`, mounted by
+`ThreadTimelineRows`, which keeps the collected values in its own state). It
+runs only while the timeline is mounted, and two timelines showing the same
+thread each run it. A registration with `useData` stays off a timeline's
+messages until its first value is published there. Thread facts come from
+`experimental_useThread(threadId)` inside `useData`, not from the item input:
+the timeline passes the collected values through their own context, so only a
+changed `useData` value re-renders the message rows, and a registration that
+returns a narrow value (bb's Fork returns a boolean) keeps thread bookkeeping
+updates such as `lastReadAt` from reaching them.
+`experimental_item(input)` is pure and synchronous, called per message while
+rendering; it returns null or an `ExperimentalMessageAction`
+(`{ label, icon?, disabled?, run({ invokedFrom, confirm }) }`) closing over what `run`
+needs. `experimental_selectionItem(input)` does the same for the
+assistant-text selection menu, its input adding `selection: { text, markdown }`.
+The item input (`ExperimentalMessageActionItemInput`) is the callback context
+plus `message` (whose `threadId` is the timeline's thread; a fork copies its
+source's history into itself), the thread's `composer` on this surface,
+`requestEdit` (bb's inline sent-message editor, null when bb would not offer
+Edit; a request because that editor has no public API) and `data`.
+`experimental_placement` is `"inline"` (default) or `"menu"`.
+The row, its overflow menu and the selection menu sort by `experimental_group`
+(string compare; unset sorts after every group), then `experimental_order`
+within the group (ascending; unset sorts last), then registration order with
+bb's own first on a tie: the rule `experimental_threadAction` uses with its
+`group` and `order`. `experimental_group` is optional here, unlike every other
+slot's `group`, because `slots.messageAction` is a stable slot whose run-only
+form predates groups. Groups only order actions; the menus draw no separator.
+`experimental_MESSAGE_ACTION_GROUPS` exports bb's groups: `copy` (Copy link
+10, Copy 20), `edit` (Edit 10), `compose` (Add to chat 10, in the row menu and
+the selection menu) and `branch` (Fork 10). `run` calls `confirm()` to show a check mark on an
+inline button for 2 seconds (bb's Copy does after a successful copy);
+`confirm()` does nothing when the action ran from a menu. A throw or a malformed result from `item` or
+`selectionItem` hides the action and logs once per registration; a throw from
+`useData` unmounts its collector and drops the registration from that
+timeline. Validation lives
+in `collectMessageActionRegistration`
+(`packages/plugin-sdk/src/internal/plugin-app-registration-collector.ts`),
+which fills every default once.
+
+The original run-only form (`{ id, title, icon?, experimental_surfaces?, run }`
+with `PluginMessageActionContext`) still works and shows where it always did:
+inline on every user and assistant message and in the selection menu.
+`buildMessageActions` (`apps/app/src/lib/plugin-message-actions.ts`) adapts it
+into an item; a registration mixing `run` with `experimental_item` or
+`experimental_selectionItem` fails registration.
+
+`ThreadChatMessageReference` gains `experimental_settled`,
+`experimental_attachments` (as `ComposerAttachment`s) and
+`experimental_imageUrls`. `ExperimentalClipboardContent.imageUrl` copies an
+image with the text through bb's own image clipboard writer.
+
+`ThreadChatProps.experimental_messageActions` takes
+`ExperimentalThreadChatMessageAction`s for one embedded chat: the item form
+without `experimental_surfaces` or `experimental_useData` (the rendering
+component can read its own state), validated by
+`collectThreadChatMessageAction` and resolved, filtered and ordered with the
+registered ones. It replaces `ThreadChatProps.messageActions`
+(`ThreadChatMessageAction`, with `roles` and `run(message)`), which is gone
+from the types and docs. Compiled plugins that still pass it keep working:
+`PluginThreadChat` adapts each entry into an inline item that returns null
+outside its roles (`collectThreadChatMessageActions` in
+`apps/app/src/lib/plugin-message-actions.ts`) and warns once per plugin.
+
+bb's Fork into new thread is `sdk.threads.fork({ sourceThreadId,
+sourceSeqEnd, origin: "app" })` then `navigate.toThread`, so a plugin forks
+exactly as bb does. Its `useData` reads `experimental_useThread` and
+`experimental_useProviders` and returns whether the thread has an
+environment, is not archived and its provider declares `supportsFork`; its
+`item` offers Fork on assistant messages when that is true and the surface
+has a composer. The fork route makes the same checks and also requires the
+source environment to be ready. A fork is a top-level
+thread, so the server no longer applies the child-nesting depth cap to fork
+sources (`createThreadFromRequest`,
+`apps/server/src/services/threads/thread-create.ts`), and Fork is never shown
+disabled. The fork route takes the source's next-turn model and
+reasoning level, and a visible fork also its section and pin (a hidden fork,
+such as Side chat's, has no sidebar place), and the plugin-bound `fork` puts the new
+thread in the app's cache before the caller navigates. bb's Add to chat is
+`composer.replace` with `experimental_appendQuoteToDraft` (below), then
+`composer.focus()`.
+
+Core callers: bb's Copy link, Copy, Edit, Add to chat (an `item` and a
+`selectionItem` registration) and Fork are item registrations in
+`apps/app/src/core-contributions/message-actions.ts`, collected with the
+plugin registrations in `apps/app/src/lib/plugin-slots.ts` and resolved for
+every surface by `buildMessageActions`. The action row (`MessageActionBar`)
+and the selection menu (`TimelineSelectionMenu`) render only that resolved
+list. First-party plugin callers: Side chat ("Reply in side chat" is an
+assistant-only `item` and `selectionItem`; "Send to main thread" uses
+`experimental_messageActions`) and Conductor ("Fork to new workspace" is an
+assistant-only `item` with the same fork checks as bb's Fork in its own
+`experimental_useData`; its `run` reads the source thread with
+`sdk.threads.get`).
+
+Inline actions that do not fit the row join its overflow menu as one block,
+in row order, where the row's first inline action sorts among the menu
+actions. That keeps an ungrouped plugin action's overflow row between bb's
+Copy link and Add to chat, as before.
+
+Decided and kept: overflowed inline actions join the menu as one block rather
+than each taking its own sorted place, so the menu continues the row; a plugin
+that needs a fixed menu position uses `experimental_placement: "menu"`. The
+overflow menu draws no separators between groups. Generated messages
+(automations, other threads, bb) get no actions.
 
 ## `app.commands.register`
 
@@ -1382,8 +1504,8 @@ bridge parses.
 
 `experimental_registerAcpDialect` adds a dialect. A plugin calls it at module
 load in its `bb.host` artifact with an `AcpDialect` and names the id as
-`acpDialect` in its registration. Empty and built-in ids (`acp`, `cursor`,
-`grok`, `omp`, `opencode`) throw, re-registering an id replaces it, and an
+`acpDialect` in its registration. Empty and built-in ids (`acp`, `grok`,
+`omp`, `opencode`, `fx`, `antigravity`) throw, re-registering an id replaces it, and an
 unregistered id resolves to the generic dialect. bb's own dialects resolve
 through the same registry (`resolveAcpDialect`).
 
@@ -1568,8 +1690,9 @@ Docs: `backend-sdk.md`.
 `experimental_useExperiment(key)` returns whether the bb experiment `key` is
 on, from the same live system config core reads (Settings → Experiments,
 `bb settings experiment`). It is false while config loads and for unknown
-keys. No core caller reads it now that push notifications' focused-thread
-skip graduated; decide whether to keep it before stabilizing.
+keys. The first-party inline-vis plugin reads `inlineVisEmbedAssets` with it
+to decide whether HTML previews embed their sibling files; no core caller reads
+it now that push notifications' focused-thread skip graduated.
 
 **Audit before stabilizing.**
 
@@ -1751,7 +1874,9 @@ Docs: `bb guide thread-lifecycle`, `backend-sdk.md`.
 `POST /threads/:id/title/regenerate` asks the thread-title AI service for a new
 title built from the thread's first task message, up to eight of its latest
 user messages, and the first 125 columns of the agent's final reply in each of
-its latest thirty-two turns, in the task's language. The prompt includes the
+its latest thirty-two turns, in the task's language. Messages include the
+start of their uploaded text attachments, such as long pastes, as text. The
+prompt includes the
 current title so the service can keep it; a changed title replaces the current
 one and syncs to providers that support renaming, like a manual rename. When
 no title service is available, generation fails, or the thread has no task
@@ -1863,6 +1988,48 @@ sends nothing for non-public plugins or when usage data is off. Each plugin's
 use is sent at most once per day. Forks of these plugins inherit the call, so
 removing it later means leaving a no-op stub.
 
+## `bb.server.experimental_tunnelMarker`
+
+Returns `{ header, value }`: the header name (`x-bb-tunnel-marker`) and a
+32-byte secret the server makes at start. A plugin that runs a gate in front of
+bb and tunnels what it admits to `loopbackBaseUrl` stamps it on every request
+it forwards. The server honours the `x-bb-gate-*` verdict only on requests
+carrying the current value: `x-bb-gate-auth: session` is the owner's browser,
+`machine` an enrolled machine (with `x-bb-gate-machine-id`), and `oauth` an
+OAuth client (with `x-bb-gate-oauth-scope`); a marked request without one of
+these is signed out. From every other request the server deletes the marker
+and every gate header before any handler or plugin sees them, so a gate
+verdict can never be forged from the network. Giving the value to any plugin
+grants nothing new: plugins already act as the owner, and a gate verdict can
+only lower a request's access. Core path: `resolveRequestAccess`
+(`apps/server/src/request-access.ts`) decides every request with it. Caller:
+bb connect (`plugins/connect/src/plugin.ts`), which stamps it on every stream it
+forwards (never on shared-port streams), while `@bb/tunnel-client` replaces any
+client-supplied copy.
+
+**Audit before stabilizing.** Whether the gate header vocabulary (`session`,
+`machine`, `oauth`, the machine id and scope headers) is the contract other
+tunnel plugins should target, whether two gates may run at once, and whether
+the value should rotate while the server runs.
+
+## `bb.http.route` option `experimental_oauthScope`
+
+`bb.http.route(method, path, handler, { auth: "local",
+experimental_oauthScope: "<scope>" })` keeps the route's `local` checks for
+signed-in callers and also admits OAuth clients a gate let in (see
+`bb.server.experimental_tunnelMarker`) whose `x-bb-gate-oauth-scope` includes
+the scope. Core answers a client without the scope with 403
+`insufficient_scope` and skips the browser Origin and JSON checks for OAuth
+clients. Registration throws for a scope that is not one OAuth scope token, or
+for any auth mode but `local`. Core path: the plugin HTTP dispatcher
+(`apps/server/src/routes/plugins.ts`) runs the check before the handler, from
+the same request resolution as core's routes. Caller: the bundled `mcp`
+plugin's `/mcp` route, scope `bb`.
+
+**Audit before stabilizing.** Whether WebSocket routes need it, whether a route
+should accept several scopes, and whether OAuth clients should be able to reach
+anything outside plugin routes.
+
 ## `app.slots.internal_DO_NOT_USE_setupGuideSection` (`@get-bb/plugin-sdk/app`)
 
 Internal to bb's bundled `connect` plugin: the `internal_DO_NOT_USE_` prefix marks members that are not part of the plugin API and may change or disappear in any release. They are left out of the Plugin Guide and the API index, but nothing enforces this at runtime: any plugin that calls one is accepted.
@@ -1903,8 +2070,8 @@ projects it onto every provider-states row (`GET /system/provider-states`) as
 a required boolean, so the Agent step's row and its sign-in mode come from the
 same response. It is not part of `ProviderInfo`.
 
-Callers: `provider-claude-code`, `provider-codex`, and `provider-acp` for its
-Cursor agent only. Core caller: the onboarding Agent step
+Callers: `provider-claude-code` and `provider-codex`. `provider-acp` sets it
+for none of its agents: `grok login` opens a sign-in method picker first. Core caller: the onboarding Agent step
 (`OnboardingFlow`), which reads `SystemProviderState.internal_DO_NOT_USE_guidedSignIn`
 instead of a list of provider ids.
 
@@ -2096,7 +2263,7 @@ names what the provider got (an error or a protocol value such as `cancel`).
 Summary and details wording is bb's, and the delta is vouched to the open turn.
 Core callers: the ACP bridge (`packages/provider-bridge-acp`), the Pi
 extension-dialog coordinator, every Codex question request, and Claude Code's
-canUseTool denials. The `unanswered-interactions` contract test in
+canUseTool denials and MCP elicitations. The `unanswered-interactions` contract test in
 `@bb/provider-bridge-protocol` runs each bridge's question kinds (ACP, Pi and
 Codex rows come from the kinds each bridge routes) through every cause and a
 stopped turn.
@@ -2112,6 +2279,46 @@ stopped turn.
 3. **Error versus cancel stays the bridge's call.** Decide whether the kit
    should pick the provider answer too (it cannot without knowing each
    protocol) or keep only the warning and the message.
+
+## MCP elicitation forms (`@get-bb/plugin-sdk/provider-bridge`, `@get-bb/plugin-sdk/app`)
+
+A provider bridge passes an MCP server's elicitation request (server name,
+message, mode, and the requested schema, URL, or elicitation id) to
+`experimental_normalizeMcpElicitation`. It returns the pending interaction
+data: a `form` with typed fields (text with length and format limits,
+numbers and integers with ranges, Yes/No, one choice, several choices with
+count limits), a `url` limited to HTTP(S), or an `unsupported` request with a
+reason, which the user can only decline. `experimental_mcpElicitationSchema`
+reads that data back and `experimental_mcpElicitationResponseSchema` reads the
+answer (`accept` with content, `accept`, `decline`, `cancel`).
+`experimental_buildMcpElicitationResult` turns the answer into the MCP result
+and throws when it breaks the form's rules or does not fit the request.
+
+On the app side, `experimental_parseMcpElicitation` reads the same data and
+`experimental_validateMcpFormContent` applies the same field rules, keyed by
+field name, so the form shows an error before it submits. The component
+registry's `mcp-elicitation-form` (`packages/shared-ui`) renders all three
+kinds through these two functions, with Decline on the card. Its hook and
+heading also serve Codex's own Computer Use and tool-approval cards.
+
+Core callers on the same path: the Codex bridge decodes every
+`mcpServer/elicitation/request` that is not a Computer Use or tool-approval
+request through `experimental_normalizeMcpElicitation`, and the Claude Code
+bridge's `onElicitation` does the same for every Claude Code elicitation. Both
+plugins render the result with `mcp-elicitation-form`. The
+`unanswered-interactions` contract test runs both bridges' MCP rows.
+
+**Audit before stabilizing.**
+
+1. **ACP.** The ACP bridge still asks MCP forms as user questions. Decide
+   whether ACP agents should send this payload instead, which needs a plugin
+   app for ACP providers.
+2. **Field coverage.** The form follows the MCP spec's flat primitive schema.
+   A server that sends nested objects, other string formats, or patterns gets
+   the unsupported card. Decide whether to widen the field set first.
+3. **Two app helpers or one component.** Plugins vendor the form from the
+   registry and call the two pure helpers. Decide whether bb should instead
+   ship the form itself as an `/app` component.
 
 ## `experimental_readBoundedLines` (`@get-bb/plugin-sdk/provider-bridge`)
 
@@ -3001,6 +3208,30 @@ Docs: `frontend-hooks-and-ui.md`.
    Shiki and terminal renderers. Confirm the payload serves the terminal
    engines before the prefix drops.
 
+## `app.experimental_appendQuoteToDraft` (`@get-bb/plugin-sdk/app`)
+
+A pure function, `(draft, text, attachments?) => ComposerDraftSnapshot`:
+bb's Add to chat quoting. It appends `text` to the draft as a `> ` blockquote
+on its own lines (blank text adds nothing, blank lines between quoted blocks
+collapse) and adds each attachment whose path the draft does not hold yet,
+returning the same draft when nothing changes. Plugins pass it to
+`composer.replace`.
+
+**Core callers.** The implementation is `appendQuoteAndAttachmentsToDraft` in
+`packages/plugin-sdk/src/internal/composer-draft-transforms.ts`, the only copy:
+bb's message Add to chat (`apps/app/src/core-contributions/message-actions.ts`,
+through this export), the diff, file-preview and terminal selection Add to
+chat (`useThreadComposerAddToChat` in `ThreadScreen.tsx`), root compose's
+quote (`RootComposeView.tsx`) and the deprecated `composer.addQuote`. The test
+harness runs the same function.
+
+Docs: `frontend-renderer-slots.md`.
+
+**Audit before stabilizing.** Whether the quote should carry a source link or
+mention back to the quoted message, whether the attachment merge should
+consider names as well as paths, and whether a cursor-position variant is
+needed beside the append-at-end one.
+
 ## `app.experimental_copyToClipboard` (`@get-bb/plugin-sdk/app`)
 
 A plain function, `({ text, html? }) => Promise<boolean>`, over the writer
@@ -3819,7 +4050,16 @@ iframes alive where `Element.moveBefore` exists. A language several plugins
 claim follows the shared exclusive-slot rule (`codeFence.byLanguage`, Settings
 → Appearance → Markdown, one row per set of languages with the same
 claimants). A missing plugin and a throwing fence fall back to
-`Original`. The harness
+`Original`. While plugin frontends boot, a language a plugin rendered last
+time resolves to loading instead of `Original`, and its fence keeps the box
+it last drew at that column width (localStorage, the 500 most recently seen
+messages) with a skeleton inside, so the component mounts without moving the
+reply; the component should mount at its final size. The wait lasts at most
+3 s from the start of plugin boot (`PLUGIN_FRONTEND_LOADING_DEADLINE_MS`):
+after that, until the plugin registers, the fence shows `Original` with
+"Waiting for <plugin> to load.", or "<plugin> didn't load." once boot finishes
+with a failure, and the component replaces it when it registers.
+The harness
 exposes `loadPluginApp(...).codeFenceRenderers`.
 
 **Core callers.** `MarkdownPreview`'s code renderer
@@ -3932,8 +4172,8 @@ Docs: `frontend-thread-list.md`.
 Requires SDK 0.6.190.
 
 - **Surface:** `PluginSdkApp.experimental_useThread(threadId): ExperimentalThreadState`, `ExperimentalThreadState` and `ExperimentalThread`.
-- **Behavior:** one thread by id. `ExperimentalThreadState` is `{ status: "loading" | "notFound" | "error", thread: null }` or `{ status: "ready", thread }`. A thread the sidebar's per-thread entry store holds (`useSidebarThreadEntry`, `apps/app/src/lib/sidebar-thread-entries.ts`) is ready at once with no request, and the component re-renders only when that thread's entry changes. Any other thread (archived, unloaded, or before the sidebar's first load) is read with the thread query behind `useSdk().threads.get` (`useThread`), then kept current by its realtime subscription. A 404 from that read, which covers unknown ids, deleted threads and threads in deleted projects, is `notFound`, also when the query still holds the thread's earlier data, as it does after a watched thread is deleted. Thread data with a non-null `deletedAt` from either source is `notFound` too. Any other failure with no data is `error`. A held thread that leaves the store (archived, for example) keeps its last held value as `ready` until the fetch answers, so the state goes ready to ready rather than through `loading`; that memory lives in the component's own store subscription (`useTrackedSidebarEntry`). An empty id is `notFound` with no request. `ExperimentalThread` is the domain `ThreadWithRuntime`: the fields `threads.get` returns without `activeBackgroundAgentCount`, `canRestoreEnvironment`, `canEditMessages`, `canSpawnChild` and `queuedMessageCount`, which only that request computes. Both sources are projected onto exactly those fields, so a held and a fetched thread have the same shape. The shape follows `threads.get` rather than `PluginSidebarThread`: it carries `deletedAt` and none of the row-only fields (`indicator`, `indicatorLabel`, `activity`, `queuedWork`, `hasPendingInteraction`, `pinSortKey`, the flattened `environment*` fields).
-- **Core callers:** `useThreadState` (`apps/app/src/lib/thread-state.ts`) is the one implementation behind the SDK member. `useParentThreadSection` (`apps/app/src/views/thread-detail/useParentThreadSection.ts`) calls it for the current thread and for its parent or fork source, and has no fetch or fallback of its own. It feeds core's parent-thread segment (`ThreadPromptContextBanner.tsx`: summary, details and `useVisible`, in the writable and read-only banners) and the context card's parent row (`ThreadContextCardCore.tsx`). Tests: `thread-state.test.tsx` (a held thread: no request, re-renders only for itself against a whole-list subscriber; a fetched thread has a held one's shape; 404 against other failures; a fetched thread deleted while watched; data carrying `deletedAt`; a held thread leaving the store stays `ready` until its fetch answers; empty id), and `ThreadPromptContextBanner.test.tsx` (a parent the sidebar lacks shows nothing while it loads and stays hidden once it reads as archived; an archived thread's parent is read through the fetch).
+- **Behavior:** one thread by id. `ExperimentalThreadState` is `{ status: "loading" | "notFound" | "error", thread: null }` or `{ status: "ready", thread }`. A thread the sidebar's per-thread entry store holds (`useSidebarThreadEntry`, `apps/app/src/lib/sidebar-thread-entries.ts`) is ready at once with no request, and the component re-renders only when that thread's entry changes. Any other thread (archived, unloaded, or before the sidebar's first load) is read with the thread query behind `useSdk().threads.get` (`useThread`), then kept current by its realtime subscription. A 404 from that read, which covers unknown ids, deleted threads and threads in deleted projects, is `notFound`, also when the query still holds the thread's earlier data, as it does after a watched thread is deleted. Thread data with a non-null `deletedAt` from either source is `notFound` too. Any other failure with no data is `error`. A held thread that leaves the store (archived, for example) keeps its last held value as `ready` until the fetch answers, so the state goes ready to ready rather than through `loading`; that memory lives in the component's own store subscription (`useTrackedSidebarEntry`). An empty id is `notFound` with no request. `ExperimentalThread` is the domain `ThreadWithRuntime`: the fields `threads.get` returns without `activeBackgroundAgentCount`, `canRestoreEnvironment`, `canEditMessages`, `canSpawnChild` and `queuedMessageCount`, which only that request computes. Both sources are projected onto exactly those fields, so a held and a fetched thread have the same shape. The shape follows `threads.get` rather than `PluginSidebarThread`: it carries `deletedAt` and none of the row-only fields (`indicator`, `indicatorLabel`, `activity`, `queuedWork`, `hasPendingInteraction`, `pinSortKey`, the flattened `environment*` fields). `runtime.failure` (SDK 0.6.205) is `"provisioning"` while the thread is in `error` because its environment setup failed, null otherwise: the server stores it in `threads.failure_kind`, written only by the lifecycle write path (`writeThreadLifecycleStateInTransaction`, `packages/db/src/data/thread-run-state.ts`) when `provisioning.failed` applies and cleared on every other status move, and fills it in the runtime builders (`apps/server/src/services/threads/thread-runtime-display.ts`) for `threads.get`, sidebar entries and status-change realtime. A lost start, a refused start command, `provider.failed` before start and a deleted environment row leave it null (`apps/server/test/services/threads/lifecycle-failure-kind.test.ts`).
+- **Core callers:** `useThreadState` (`apps/app/src/lib/thread-state.ts`) is the one implementation behind the SDK member, and the core binding (`apps/app/src/lib/core-plugin-sdk-app.ts`) serves it to core contributions. Core's parent thread contribution (`apps/app/src/core-contributions/parent-thread.tsx`) imports `experimental_useThread` from `@get-bb/plugin-sdk/app` for the current thread and for its parent or fork source, and has no fetch or fallback of its own. It feeds the parent-thread item's banner part (summary, details and `useVisible`, in the writable and read-only banners) and card row. Core's Info rows (`apps/app/src/core-contributions/thread-info.tsx` and `thread-info/parent-row.tsx`) read the thread, its parent and `runtime.failure` through it. Tests: `thread-state.test.tsx` (a held thread: no request, re-renders only for itself against a whole-list subscriber; a fetched thread has a held one's shape; 404 against other failures; a fetched thread deleted while watched; data carrying `deletedAt`; a held thread leaving the store stays `ready` until its fetch answers; empty id), and `ThreadPromptContextBanner.test.tsx` (a parent the sidebar lacks shows nothing while it loads and stays hidden once it reads as archived; an archived thread's parent is read through the fetch).
 - **Plugin callers:** none in-repo. Community plugins that run `threads.find((t) => t.id === id)` over `experimental_useSidebarThreads()` for one thread, such as work-map and attention-sidebar, can migrate.
 - **Stabilization:** decide whether `ready` should also carry the five request-only fields, which would mean a request for held threads too; whether boards need a batched form (`ids[]`); and whether `error` should expose the failure. Then rename project-wide and remove this entry.
 
@@ -3999,7 +4239,7 @@ shortcut hook.
    `useSidebarThreadDraftIds` and `useSidebarThreadRowStatuses` keep their
    identity while nothing changes, at ten thousand threads.
 
-## `app.slots.experimental_threadInfoRow` / `app.slots.experimental_threadInfoSection` / `experimental_THREAD_INFO_ROW_GROUPS` / `experimental_THREAD_INFO_SECTION_GROUPS` / `experimental_InfoSection` / `experimental_DetailRow` / `experimental_InfoList` / `experimental_InfoListRow` (`@get-bb/plugin-sdk/app`)
+## `app.slots.experimental_threadInfoRow` / `app.slots.experimental_threadInfoSection` / `experimental_THREAD_INFO_ROW_GROUPS` / `experimental_THREAD_INFO_SECTION_GROUPS` / `experimental_ThreadInfo` / `experimental_InfoSection` / `experimental_DetailRow` / `experimental_InfoList` / `experimental_InfoListRow` (`@get-bb/plugin-sdk/app`)
 
 A registration is `{ id, group, order?, component }`. The component receives
 `{ threadId, projectId, environment }` and mounts once per visible thread's Info
@@ -4010,60 +4250,110 @@ render in the details block, sections below it, each sorted the way thread
 actions are: by `group` (string compare), then `order` within the group (unset
 last), then registration order with core first on a tie. bb's groups are the
 two exported tables; core uses orders 10, 20, 30 within each. Groups draw no
-separator. Each plugin
-entry mounts in its own crash boundary keyed by thread, so a crash drops only
-that row or section. The four components are the Info tab's own building
-blocks: `experimental_InfoSection` (heading, count pill, collapse),
+separator. Every entry, bb's own included, mounts in its own crash boundary
+keyed by thread, so a crash drops only that row or section.
+`experimental_ThreadInfo` (props `ExperimentalThreadTabProps`) is the Info
+tab's body: every registered row in the details block and every section below
+it. It shows a skeleton while the thread loads, "No thread details available."
+for a thread that is not found or failed to load, and otherwise the same text
+only when no row and no section rendered anything (a CSS `:has` check on `dt`
+and `[data-info-section]`, so emptiness follows what rendered, never core
+fields). The four other components are the Info tab's own building blocks:
+`experimental_InfoSection` (heading, count pill, collapse),
 `experimental_DetailRow` (label/value row with an optional icon),
-`experimental_InfoList` (the "N more" list), and `experimental_InfoListRow`.
-Inside a section slot, `experimental_InfoSection` collapses, and the state is
-stored in the `infoPanel.collapsedSections` preference under the core id or
-`<pluginId>/<id>`. In a thread context card section it folds instead (see the
-card's entry below).
+`experimental_InfoList` (the "N more" list), and `experimental_InfoListRow`. Inside a section slot,
+`experimental_InfoSection` collapses, and the state is stored in the
+`infoPanel.collapsedSections` preference under `<pluginId>/<id>`, which is
+`bb--core/<id>` for bb's own sections; the preference maps the legacy bare ids
+`childThreads`, `forks` and `threadStorage` to those keys. In a thread context
+card section it folds instead (see the card's entry below).
 
-**Core callers.** `ThreadMetadataContent` renders the Info tab only through
-`ThreadInfoRows` and `ThreadInfoSections`
-(`apps/app/src/components/secondary-panel/info/ThreadInfoSlots.tsx`), which
-merge `CORE_THREAD_INFO_ROWS` and `CORE_THREAD_INFO_SECTIONS` with plugin
-registrations. `experimental_DetailRow` is bb's only label/value row
-(`DetailRow` in `apps/app/src/components/ui/detail-card.tsx`): all seven core
-rows and the Git plugin's commit dialog draw with it, and core's three
-sections draw with `InfoSection` and `InfoList`. The git and pull request
+**Core callers.** bb's Info tab is the core contribution
+`apps/app/src/core-contributions/thread-info.tsx`: it registers the `info`
+fixed tab with `component: experimental_ThreadInfo` and its seven rows
+(Parent, Notify parent, Project, Environment with Machine, provisioning
+failure, Directory, Archived) and three sections (Child threads, Forks, Thread
+storage) through `app.slots.experimental_threadInfoRow`/`Section`, behind the
+`bb/core-contribution-imports` lint, so they read only public SDK members and
+registry components. The registration module stays light for the boot payload: the row and section components live in `core-contributions/components/ThreadInfoEntries.tsx` and each entry is an `experimental_lazy` part, so the host's ordered reveal holds them like plugin entries (the host shows its skeleton, not the empty text, while one is held). When Info is the restored panel tab, the plugin loader starts them with the plugins' restored parts: `bootPluginFrontends` passes the same `restoredLazyParts` list to `startRestoredCoreContributionParts` (`apps/app/src/lib/core-contribution-parts.ts`). `vite-core-plugin-sdk-app.ts` resolves the one core binding with `moduleSideEffects: false`, so the eager registration pulls in only `definePluginApp` and `experimental_ThreadInfo`, and the hooks the components use load with them. `apps/app/src/lib/plugin-slots.ts` places them first in
+the same slot lists plugin entries join, and `ThreadInfoRows` and
+`ThreadInfoSections`
+(`apps/app/src/components/secondary-panel/info/ThreadInfoSlots.tsx`) mount
+every entry the same way. `ThreadInfo`
+(`apps/app/src/components/secondary-panel/info/ThreadInfo.tsx`) is the one
+implementation of `experimental_ThreadInfo`; the lazy panel's loading
+placeholder renders it too. `experimental_DetailRow` is bb's only label/value
+row (`DetailRow` in `apps/app/src/components/ui/detail-card.tsx`): every core
+row and the Git plugin's commit dialog draw with it, and core's sections draw
+with `experimental_InfoSection` and `experimental_InfoList`. The git and pull request
 groups hold no core entries. The Git plugin registers the branch, merge-base
 and git-status rows in the `git` group and the commits and uncommitted
 changes sections (`plugins/git/app.tsx`). The Automations plugin registers
 the Automations section, and the GitHub PR Status plugin registers the Pull
 request row in the `pullRequest` group, reading its pull request through
-`environment`. Contract tests: `ThreadInfoSlots.test.tsx`.
+`environment`. Contract tests: `ThreadInfoSlots.test.tsx` (placement, crash
+isolation, per-registration collapse) and `ThreadInfo.test.tsx` (a plugin
+section and core rows on a thread with no environment or parent; each core
+row's rules).
 
 Docs: `frontend-registration.md`, `frontend-components.md`.
 
 **Audit before stabilizing.**
 
 1. **Props.** Components get `threadId`, `projectId` and `environment` (`{ id }`
-   only), so a plugin row that needs the environment's state or the thread
-   itself reads it through the SDK; core rows read the Info tab's host state
-   instead. Decide whether the props should carry a thread snapshot.
+   only), so a row that needs the environment's state or the thread itself
+   reads it through `experimental_useEnvironment` and `experimental_useThread`,
+   as core's rows do. Decide whether the props should carry a thread snapshot.
 2. **Group boundaries.** Rows are grouped thread, environment, git, pull
    request, lifecycle; sections related, changes, storage. Confirm these are
    the groups to freeze, since moving a core entry between groups moves the
    plugin entries that anchor to it.
-3. **Empty state.** The Info tab still decides between its details, a loading
-   skeleton, and "No thread details available." from core state
-   (`hasAnyThreadMetadata`), so plugin entries never count toward it and are
-   hidden with core's details. Decide whether registrations should report
-   visibility.
+3. **Empty state.** The body is empty when no `dt` and no
+   `[data-info-section]` rendered, so a row that draws without
+   `experimental_DetailRow` does not count. Confirm that, or let registrations
+   report visibility.
 4. **Separators.** The Info tab draws section separators on every
    `[data-info-section]`, so a section that renders without
    `experimental_InfoSection` gets no separator. Confirm that is acceptable.
 
-## `app.slots.experimental_threadContextCardRow` / `app.slots.experimental_threadContextCardSection` / `experimental_ThreadContextCardRow` / `experimental_useThreadContextKind` (`@get-bb/plugin-sdk/app`)
+## `experimental_useEnvironment` (`@get-bb/plugin-sdk/app`)
 
-A thread pane shows its thread context one of two ways, its
-`ExperimentalThreadContextKind`: `banner`, the context row above the composer,
-or `card`, the thread context card at the pane's upper-right.
-`experimental_useThreadContextKind()` returns the kind of the pane the calling
-component renders in, `banner` outside a thread pane. A pane is `card` for a
+Requires SDK 0.6.205.
+
+- **Surface:** `PluginSdkApp.experimental_useEnvironment(environmentId): ExperimentalEnvironmentState`, `ExperimentalEnvironmentState`, `ExperimentalEnvironment`, `ExperimentalEnvironmentHost`; and `useSdk().hosts.get({ hostId, includeRemoved: true })` (`GET /api/v1/hosts/:id?includeRemoved=true`).
+- **Behavior:** one environment by id, with `experimental_useThread`'s states: `loading`, `ready` with `environment`, `notFound` (404 or empty id, no request), `error`. `ExperimentalEnvironment` is what `useSdk().environments.get` returns plus `label` and `host`. It reads the environment query the thread view uses (`useEnvironment`, kept current by its realtime subscription), the machine list (`useHosts`), the environment and machine provider catalogs and the local daemon's host id, so an environment bb already shows costs no request. `label` is bb's own environment label, computed with `formatEnvironmentDisplay` and `getEnvironmentWorkspaceInfoDisplay`, the functions the composer's environment chrome uses. `host` is `{ id, name, connected, local, named, machineProvider }`: `named` carries core's rule for when the Machine row shows (more than one persistent machine, a non-persistent machine, or a host lifecycle other than `active`), and `machineProvider` is the icon record `experimental_ProviderIcon` takes, null for a machine the user enrolled. For a removed machine the list no longer holds, the hook reads its name once with `hosts.get({ includeRemoved: true })`, which returns a removed machine disconnected instead of 404; `host` is null while bb has no record.
+- **Core callers:** `useEnvironmentState` (`apps/app/src/lib/environment-state.ts`) is the one implementation. Core's Environment, Machine and Directory Info rows (`apps/app/src/core-contributions/thread-info/environment-row.tsx`, `directory-row.tsx`) and the Thread storage section's connected-machine gate read it. Tests: `ThreadInfo.test.tsx` (label and Machine row with two machines and an offline one; a removed machine named through the removed-host read), `apps/server/test` hosts route test for `includeRemoved`.
+- **Plugin callers:** none in-repo. 14 community folders call `useSdk().environments.*` in the app and about 10 call `hosts.*`, as one-shot fetches with no refresh (SergeyGavrilov/bb-diff-tree `use-changes.ts`, wy3z/bb-cursor-suite agent-pills `store.ts`).
+- **Stabilization:** decide whether `label` should stay a host-computed string or become structured (lifecycle, provider, locality); whether `named` belongs on the host or with the caller; and whether other surfaces (composer chrome, sidebar groups) should read this hook. Then rename project-wide and remove this entry.
+
+## `experimental_useThreadStorageFiles` (`@get-bb/plugin-sdk/app`)
+
+Requires SDK 0.6.205.
+
+- **Surface:** `PluginSdkApp.experimental_useThreadStorageFiles(threadId, options?): ExperimentalThreadStorageFilesState`, `ExperimentalThreadStorageFilesOptions` (`{ enabled? }`), `ExperimentalThreadStorageFile` (`{ path, name }`).
+- **Behavior:** `{ status: "loading", files: null }`, `{ status: "ready", files }` or `{ status: "error", files: null, errorMessage }`, where `errorMessage` is the text core shows for the failure (lifecycle errors described, then the mutation error message). It reads the thread storage file list query the thread view uses (`useThreadStorageFiles` with the default 1000-file options), kept current by the thread's realtime subscription; a failed refresh keeps the last list. `{ enabled: false }` pauses the read: no request or realtime subscription, and the hook reports the last list it read for the thread, or `loading` before the first, the same option shape as the RPC query hooks.
+- **Core callers:** `useThreadStorageFilesState` (`apps/app/src/lib/thread-storage-files-state.ts`) is the one implementation. Core's Thread storage Info section (`apps/app/src/core-contributions/thread-info/thread-storage-section.tsx`) passes `enabled` only while its tab is visible and its machine is connected, and opens files with `experimental_openFilePreview` and a `thread-storage` target.
+- **Plugin callers:** none in-repo; 9 community folders call `threads.storageFiles` directly.
+- **Stabilization:** decide whether to expose `truncated` and a server-side `query`/`limit`. Then rename project-wide and remove this entry.
+
+## `experimental_searchPickerOptions` (`@get-bb/plugin-sdk/app`)
+
+Requires SDK 0.6.205.
+
+- **Surface:** `PluginSdkApp.experimental_searchPickerOptions({ options, query, getLabel, getAliases? })`, `ExperimentalSearchPickerOptionsArgs`.
+- **Behavior:** bb's picker search: fzf-style fuzzy matching over each option's label and aliases, best match first, non-matches dropped; a blank query returns `options` unchanged. The name is the function's own: `searchPickerOptions` in `@bb/fuzzy-match`, which moved there from `@bb/shared-ui/picker-search` so core, the SDK runtime and the test harness share one implementation.
+- **Core callers:** core's parent thread picker (`apps/app/src/core-contributions/thread-info/parent-thread-picker.tsx`) through the SDK; `BranchPicker`, `ProjectSelector`, `ModelReasoningPicker` and the machine picker search call `searchPickerOptions` directly.
+- **Plugin callers:** none in-repo; 33 community folders ship their own fuzzy search.
+- **Stabilization:** decide whether a `limit` and match positions (for highlighting) belong in the result. Then rename project-wide and remove this entry.
+
+## `app.slots.experimental_threadContextCardRow` / `app.slots.experimental_threadContextCardSection` / `experimental_ThreadContextCardRow` (`@get-bb/plugin-sdk/app`)
+
+A thread pane shows its thread context one of two ways, its kind: `banner`,
+the context row above the composer, or `card`, the thread context card at the
+pane's upper-right. Core reads it with `useThreadContextKind`
+(`apps/app/src/components/plugin/thread-context-card-pane.ts`), `banner`
+outside a thread pane; plugins no longer read it (see the retired
+`experimental_useThreadContextKind` runtime member). A pane is `card` for a
 thread opened as a page whose pane is wide enough to fit the card beside the transcript (the `card` layout
 `ThreadContextCard` measures), except on phones (a compact
 viewport with a coarse pointer, the rule `MessageActionBar` uses). A narrower
@@ -4086,9 +4376,12 @@ null to hide it, with rows inside.
 `ThreadDetailView` wraps each thread page and split pane in
 `ThreadContextCardProvider`
 (`apps/app/src/components/plugin/PluginThreadContextCard.tsx`), enabled only
-where the pane's kind is `card`. Rows and sections each merge bb's with plugin
-registrations and sort by `group`, `order` (unset last), then
-registration order with core first on a tie. Rows share one block with no
+where the pane's kind is `card`. Rows and sections are the card parts of
+thread context items (see `app.slots.experimental_threadContextItem`); the
+host adapts each legacy card row and section onto an item with only that card
+part (`threadContextItemsOf`, `apps/app/src/lib/plugin-slots.ts`). Rows and
+sections each merge bb's items with plugins' and sort by `group`, `order`
+(unset last), then registration order with core first on a tie. Rows share one block with no
 heading; sections follow, each with a divider above it. In a section,
 `experimental_InfoSection` (`SurfaceInfoSection`) draws the Info tab's
 collapsible heading, open by default. Folds are stored in the synced
@@ -4114,28 +4407,38 @@ button opens the same content in the shared Popover, which is the shared
 bottom drawer in a compact viewport. Unpinning or closing the popover does not
 change the pane's kind.
 
-Context segments render in both kinds, so a plugin that has not added a card
-row or section keeps its segment above the composer. A segment whose content is also a
-card row or section hides itself in `useVisible` while the kind is `card`.
+A thread context item with both parts shows its banner part only where the
+card cannot show its card part: the host leaves the banner part out of `card`
+panes without running its `useVisible`. Legacy context segments have no card
+part, so they render in both kinds and a plugin that has not moved keeps its
+segment above the composer.
 
 **Core callers.** bb's parent row (thread group) and its Child threads section
-(related group) are `CORE_THREAD_CONTEXT_CARD_ROWS` and
-`CORE_THREAD_CONTEXT_CARD_SECTIONS` in
-`apps/app/src/views/thread-detail/ThreadContextCardCore.tsx`, drawn with
-`ThreadContextCardRow` and `SurfaceInfoSection`, the components behind
-`experimental_ThreadContextCardRow` and `experimental_InfoSection`.
-bb's parent segment hides through `useThreadContextKind`, the function behind
-`experimental_useThreadContextKind`. The Git plugin registers its `changes`
-row (full `+N −M` counts; it opens the Diff tab, where the merge base is
-picked) and GitHub PR Status its `pull-request` row (the banner's own label,
+(related group) are the card parts of thread context items registered through
+`app.slots.experimental_threadContextItem` in
+`apps/app/src/core-contributions/parent-thread.tsx` and
+`apps/app/src/core-contributions/child-threads.tsx`, importing only the public
+SDK and registry components (`bb/core-contribution-imports`).
+`apps/app/src/lib/core-thread-context.ts` collects them with
+`collectCoreContributionSlots`, stamping `bb--core`, and they mount through the
+same `PluginSlotMount` crash boundary as plugin rows and sections. The parent
+row reads `experimental_useThread` and opens the thread with
+`navigate.toThread`; the Child threads section filters
+`experimental_useSidebarThreads()` to visible, non-fork children and draws
+each with `experimental_resolveThreadStatus`, `useSidebarThreadDraft`,
+`useSidebarThreadRowStatus`, `experimental_ThreadStatusGlyph`,
+`experimental_ThreadTitleText` and the `info-list-row` registry item's
+`InfoRowTime`. The Git plugin's `changed-files` item has a card row (full
+`+N −M` counts; it opens the Diff tab, where the merge base is picked) and
+GitHub PR Status's `pull-request` item a card row (the banner's own label,
 `PullRequestSummaryLabel`, after the GitHub icon that carries the checks,
 opening the pull request; its `…` menu opens GitHub, copies the link, merges,
-and marks it ready or draft, at the card's width, flush with its edges); both
-hide their segments with `experimental_useThreadContextKind`. A row's `action`
+and marks it ready or draft, at the card's width, flush with its edges). A row's `action`
 replaces its `trailing` while the row is hovered or focused or the action's
 menu is open, and always shows on touch screens. Contract tests:
-`PluginThreadContextCard.test.tsx`,
-`plugin-app-thread-context-card-section.test.ts` and
+`PluginThreadContextCard.test.tsx` (legacy rows and sections and core
+items), `plugin-app-thread-context-card-section.test.ts`,
+`plugin-app-thread-context-item.test.ts` and
 `ThreadPromptContextBanner.segments.test.tsx`.
 
 Docs: `frontend-thread-context-card.md`, `frontend-registration.md`,
@@ -4146,9 +4449,11 @@ Docs: `frontend-thread-context-card.md`, `frontend-registration.md`,
 
 1. **Kinds.** Confirm `banner | card` covers the presentations bb plans, and
    that a pane's kind should not follow the pin or the popover.
-2. **Context segments.** Decide whether `experimental_threadContextSegment`
-   becomes the banner's slot under a matching name once the card stabilizes,
-   and whether unmigrated segments should keep showing in card panes.
+2. **Legacy slots.** Thread context items replace
+   `experimental_threadContextSegment`, `experimental_threadContextCardRow`
+   and `experimental_threadContextCardSection` for bb's own callers. Decide
+   when to retire the three, and whether unmigrated segments should keep
+   showing in card panes until then.
 3. **Transcript slide.** Pinning or unpinning in a pane narrower than 1384px
    moves the transcript sideways. Confirm that is acceptable or reserve the
    space permanently.
@@ -4159,7 +4464,10 @@ Docs: `frontend-thread-context-card.md`, `frontend-registration.md`,
    shows an empty state ("Nothing to show yet") instead of hiding, so the
    header button and the transcript's position do not depend on the thread.
 6. **Groups.** Rows and sections reuse the Info tab's groups. Confirm the two surfaces
-   should share one group vocabulary.
+   should share one group vocabulary. `pullRequest` is `2_pullRequest` (SDK
+   0.6.206), sorting the pull request before Git in the banner, the card and
+   the Info tab alike; a plugin built against an older SDK keeps
+   `4_pullRequest` and sorts after Git.
 7. **Folding.** Sections start open and the person folds the ones they don't
    need. Decide whether a folded section needs a one-line summary beside its
    title, and whether a section that needs the person (a pending question) may
@@ -5340,6 +5648,30 @@ behavior when the target runs a provider-managed machine; and whether
 `startMove` should return immediately or expose progress through a durable
 operation id instead of the in-memory status.
 
+## Signing devices in (`bb.sdk.experimental_access`)
+
+`experimental_access` wraps `/api/v1/access/*`. `session()` says how the caller
+is let in (`{ authenticated, via: "local" | "plugin" | "connect" | "credential"
+| "machine" | null, credentialId, problem }`). `createPairing()` mints a
+10-minute, single-use `XXXXX-XXXXX` code (owner only; machine credentials get
+403). `redeemPairing({ kind: "browser", code })` sets the HttpOnly
+`bb_session_<port>` cookie (30 days without use). `pairDevice({ code, label,
+signer })` redeems as a device: it sends a DPoP proof made with the caller's
+P-256 key and returns a one-hour access token bound to that key (`Authorization:
+DPoP` plus a proof per request; renew at `POST /api/v1/access/token`).
+`listCredentials()` lists signed-in devices with `current`, `expiresAt` and
+`deviceBound`; `revokeCredential({ id })` signs one out and closes its sockets;
+`signOut()` revokes the caller's own. A credential redeemed over HTTPS is
+refused over plain HTTP (`credential_requires_https`). Core callers: the app's
+pairing screen and Settings → Devices, and `bb access` (`pair`, `login` via
+`pairDevice`, `list`, `revoke`, `logout`). Desktop and mobile call the
+renewal, device-browser-session and websocket-ticket routes directly.
+
+Before stabilization, audit: whether plugins should be able to mint pairing
+codes at all (a plugin already acts as the owner over loopback), credential
+expiry and renewal, per-device scopes if bb ever has more than one user, and
+whether `session()` should name the route a request arrived over.
+
 ## Server sweep failures (`bb.sdk.experimental_server.sweepFailures`, `retrySweepFailures`)
 
 `experimental_server.sweepFailures()` returns every failing item of the
@@ -5414,6 +5746,31 @@ Docs: `frontend-thread-list.md`.
 
 1. **Archived rows.** No plugin passes `archived` yet; confirm the archived
    glyph belongs on this component rather than in the archived list.
+
+## `experimental_threadDisplayTitle` / `ExperimentalThreadDisplayTitleInput` (`@get-bb/plugin-sdk`, `@get-bb/plugin-sdk/app`)
+
+A pure function from `{ id, title, titleFallback }` to the title bb shows for
+a thread before mentions resolve: `title`, else `titleFallback` (each only
+when it has non-blank text), else `Thread ` and the id's first 8 characters.
+A `PluginSidebarThread` and an `ExperimentalThread` both fit the input. It
+lives in `packages/plugin-sdk/src/thread-display-title.ts` and is exported
+from the root entry and `./app`, like the thread info groups, so plugins
+bundle it rather than reading it from the host runtime.
+
+**Core callers.** It is the only implementation. Core's
+`getThreadDisplayTitle` (`apps/app/src/lib/thread-title.ts`) returns it, so
+every core list, header, and `PluginSidebarThread.displayTitle` use it. Core's
+parent thread segment and card row
+(`apps/app/src/core-contributions/parent-thread.tsx`) and Child threads
+section (`apps/app/src/core-contributions/child-threads.tsx`) call it
+directly.
+
+**Audit before stabilizing.**
+
+1. **Mention resolution.** Decide whether `PluginSidebarThread.displayTitle`
+   (mentions resolved) and this raw title should stay two names, or whether
+   `experimental_useThread` should report a `displayTitle` too.
+2. Then rename project-wide and remove this entry.
 
 ## `experimental_resolveThreadStatus` (`@get-bb/plugin-sdk/app`)
 
@@ -5874,7 +6231,9 @@ entry. `AppLayoutSidebar` mounts whichever entry resolves in the alternate
 sidebar body, holds the outgoing entry while a compact drawer closes, and
 retains the native rail and mounted thread-list state. Every entry renders in
 `SectionSidebar`, which owns the top chrome and history controls, the "Back to
-app" row and title in the top-list layout, compact-drawer dismissal for SDK and
+app" row in the top-list layout, the region's accessible name (the section or
+panel title; no visible title label in either layout, since the page header
+shows it), compact-drawer dismissal for SDK and
 delegated-link navigation, and the resize handle. Panel sidebar routes are
 section routes in `useAppSettingsRouteMemory`, so Back to app and the `app.back`
 command return to the last core app route, as from Plugins and Skills. A crash
@@ -6028,6 +6387,10 @@ to `composer`.
 
 `ExperimentalComposerRendererApi.view`, `.key` and the `ExperimentalComposerView` type are gone from `@get-bb/plugin-sdk/app`, the Plugin Guide and the authoring docs: inside a composer box `useComposer().scope` and `.key` are bound to the box's host and carry the same values, and the bundled composer reads them there. `ComposerBox` still puts `view` and `key` on the renderer object (`RetiredComposerRendererMembers`), and `composer-contract.test.tsx` checks that they match `useComposer()` on every surface. The removal gate is met: the named caller, smsunarto/bb-plugins' t3-composer fork, no longer reads `renderer.key` or `renderer.view`, and the November 2026 scan of 503 community repositories finds no other reader. The runtime members can go.
 
+## Retired `experimental_useThreadContextKind` runtime member
+
+`experimental_useThreadContextKind()` and its `ExperimentalThreadContextKind` type are gone from `@get-bb/plugin-sdk/app`, the testing harness (`threadContextKind` option), the Plugin Guide and the authoring docs. Its one purpose was letting a context segment hide in `useVisible` while the pane showed the same content in the thread context card; thread context items (`app.slots.experimental_threadContextItem`) do that placement in the host, which leaves the banner part out of `card` panes without running its `useVisible`. The core binding (`apps/app/src/lib/core-plugin-sdk-app.ts`) no longer exports it; core keeps `useThreadContextKind` for item placement. The app installs it in `retiredPluginSdkAppMembers` (`apps/app/src/lib/plugin-sdk-app-impl.tsx`) with unchanged behavior, and `RETIRED_PLUGIN_SDK_APP_EXPORTS` (`packages/plugin-build/src/build-plugin-app.ts`) keeps it in the runtime shim with a build warning naming the item registration. Callers in the November 2026 community scan: nickcox/highwater (`ContextRow.tsx`) and koenvg/bb-plugins (`bb-plugin-changes`), both hiding a segment in `card` panes, and kalindudc/bb-marketplace's tavern, which found the kind unreliable (`card` while the card is collapsed) and reads the card's DOM instead; wy3z/bb-cursor-suite and vburojevic/bb-plugin-iris also reference it. Remove the runtime member and the shim entry after they migrate to items.
+
 ## Retired `experimental_useSidebarThreadPullRequest` runtime member
 
 `experimental_useSidebarThreadPullRequest(threadId)` and its `PluginSidebarPullRequest` and `PluginSidebarThreadPullRequestState` types are gone from `@get-bb/plugin-sdk/app`, the Plugin Guide and the authoring docs. Published bundles resolve `@get-bb/plugin-sdk/app` exports by name on `globalThis.__bbPluginRuntime.pluginSdkApp`, so the app installs `retiredPluginSdkAppMembers` (`apps/app/src/lib/plugin-sdk-app-impl.tsx`) next to the implementation. The member keeps its old shape, reads the GitHub PR Status plugin's `pullRequests` row for the thread's environment through `useRetiredSidebarEnvironmentPullRequest` (`apps/app/src/lib/retired-sidebar-pull-request.ts`), main's hook kept for it: a cached row refetches on mount and on page show, and the plugin's server decides whether that needs GitHub. It returns `{ isLoading: false, pullRequest: null }` when the plugin is disabled or the read fails. The GitHub PR Status plugin's own segment and Info row use the plugin's copy of that hook. Both copies use `useRefetchOnShowAndFocus` (`plugins/github-pr-status/ui/refetch-on-show.ts`), which refetches a row once when its first view mounts. The name leaves only the typings. `bb-plugin-build` keeps it in the `@get-bb/plugin-sdk/app` runtime shim's export list (`RETIRED_PLUGIN_SDK_APP_EXPORTS` in `packages/plugin-build/src/build-plugin-app.ts`), so plugins that still import it build and run, because git-sourced marketplace plugins are built by bb at install and update and path and builtin plugins rebuild when the SDK version changes. An import of it is a build warning carrying the replacement call: `bb plugin build` and `bb plugin dev` print it, and the server writes it to the plugin's log and the server log when it builds the plugin. Callers are marketplace plugins written against the old SDK (t3sidebar, dockside, gtd-sidebar, thread-inbox, radar-sidebar, bb-sidebar, sidebar-plus, cursor-sidebar, switchboard, vantage, jb-flow, tinted-threads among them). Their migration path is `experimental_ThreadRowMetadata` in the row, which draws the GitHub PR Status badge as bb's sidebar does; the build warning names it. Remove the runtime member and the shim entry only after those plugins have migrated.
@@ -6078,7 +6441,7 @@ own value, so plugins built against the old constant keep working.
 - **Behavior:** one registry and destination dispatcher serve thread fixed, thread action, navigation-page fixed and navigation-page action tabs. `useVisible` runs inside plugin scope/crash isolation for the current context. It hides a destination or launcher without removing saved fixed identity/order or already-open action instances. Action params deduplicate instances; fixed tabs have one identity and cannot close. Every opener goes through the surface's panel controller (see Panel controller), including the retired `openFixedTab`, `experimental_openTab`, action `openPanel` and `openThreadPanel`. New-thread-screen actions retain their project-context API and use the same action-opening implementation.
 - **Compatibility:** `threadPanelAction`, `PluginThreadPanelActionRegistration`, `PluginThreadPanelProps`, `PluginThreadPanelActionContext`, `navPanel.fixedTabs`, `PluginFixedTabRegistration` and `PluginFixedTabDeclaration` are removed from public source typings by explicit product decision. Runtime adapters in the registration collector remain for published bundles and Git-source install/update builds: 92 marketplace repositories use `threadPanelAction`, 15 use `fixedTabs`. Legacy optional icons, unknown fields and older fixed-tab owner shapes are accepted; malformed entries warn/skip rather than crashing the plugin. `bb-plugin-build` emits migration warnings with replacement examples and the authoring migration link. Server install/rebuild paths copy warnings into the plugin log; warnings never block install or update. The runtime export manifest continues to expose existing SDK functions. Remove adapters only after known callers have migrated.
 - **Persistence and automation:** thread fixed entries use `{id, kind: 'plugin-fixed', pluginId, tabId}` through SDK `threads.tabs.get/update` and CLI `bb thread tabs show/set`, with revision checks. Existing `plugin-page-fixed` and `plugin-panel` action entries/params keep their IDs and storage keys. Selection is client-local. Legacy core Info/Diff kinds, active selections and split IDs convert without reordering; server entries rewrite through the revision-checked queue. Split restoration waits for registration/visibility readiness.
-- **Core callers:** Info registers as thread + fixed (`apps/app/src/components/secondary-panel/thread-info-registration.tsx`) and uses the shared content host, visibility, descriptor and open paths; its metadata remains a pane-owned context, not public plugin API. Diff is the Git plugin's thread + fixed registration (`plugins/git/app.tsx`), which keeps its shortcut, file/commit navigation and review state. Docs, GitHub, Side Chat, Tasks, Workflows and the `examples/plugins/thread-chat-demo` example use the unified registration.
+- **Core callers:** Info registers as thread + fixed from the core contribution `apps/app/src/core-contributions/thread-info.tsx`, with `component: experimental_ThreadInfo`, and uses the shared content host, visibility, descriptor and open paths; its body reads only the tab props and public members (see the Info rows entry). Diff is the Git plugin's thread + fixed registration (`plugins/git/app.tsx`), which keeps its shortcut, file/commit navigation and review state. Docs, GitHub, Side Chat, Tasks, Workflows and the `examples/plugins/thread-chat-demo` example use the unified registration.
 - **Stabilization:** audit context typing, targets versus persisted inputs, visibility and crash/reload lifecycles, independent panes/threads, startup split restoration, revision conflicts and compact drawers. Keep the shared contract table across contexts and legacy adapters, verify actual published plugin installs, then rename project-wide and remove this entry.
 
 ## Tab visibility (`experimental_useTabVisible`)
@@ -6096,11 +6459,18 @@ own value, so plugins built against the old constant keep working.
 - **Core callers:** `lazyComponent` in `apps/app/src/lib/lazy-component.tsx` is the one implementation: `pluginSdkAppImplementation` serves it to plugin bundles and `apps/app/src/lib/core-plugin-sdk-app.ts` binds it for core contributions. It is a `defineSplit` preload-tier split registered in `apps/app/src/lib/lazy-parts.ts`, whose `useOrderedReveal` every stacking host uses. Core contribution caller: `apps/app/src/core-contributions/thread-outline.tsx` (the rail outline), whose lazy part the thread route starts alongside the thread view through `apps/app/src/lib/core-contribution-parts.ts`. Bundled plugin callers: Git (Diff tab, commit dialog), Automations (panel, thread Info section), Account Pooler and bb connect (settings and setup-guide sections). Tests: `lazy-parts.test.tsx`, `plugin-app-component-fields.test.ts`, `plugin-frontend-load-order.test.ts`, `build-plugin-app.test.ts`, `plugin-app-bundle.test.ts`, `plugin-update.test.ts`.
 - **Stabilization:** whether the 3-second bound should differ per host and whether hosts should show a placeholder while they hold. Then rename project-wide and remove this entry.
 
+## Thread context items (`app.slots.experimental_threadContextItem`)
+
+- **Surface:** `PluginAppSlots.experimental_threadContextItem`, `ExperimentalThreadContextItemRegistration`, `ExperimentalThreadContextItemBanner`, `ExperimentalThreadContextItemCard` (SDK 0.6.206).
+- **Behavior:** a registration is `{ id, title, group, order?, banner?, card? }` and needs at least one part. `banner` is `{ summary, action?, details?, useVisible? }`, a context row segment with the props, focus handoff and visibility of `experimental_threadContextSegment`; `title` names its summary group, and its segment key is `<pluginId>/<id>`. `card` is `{ row }` or `{ section }`, a thread context card row or section with the props of `experimental_threadContextCardRow` / `experimental_threadContextCardSection`. The host places the parts: the banner part renders in panes whose thread context kind is `banner`, and also in `card` panes when the item has no card part; the card part renders wherever the card does. In a `card` pane the host leaves the banner part out before visibility, so its `useVisible` does not run there. Items sort by `group`, `order` (unset last), registration order, core first on a tie, separately on each surface; bb's groups are `experimental_THREAD_INFO_ROW_GROUPS` (rows and the banner) and `experimental_THREAD_INFO_SECTION_GROUPS` (card sections). The collector rejects an item without parts, a card with both or neither of `row` and `section`, and an id the plugin already uses for an item, segment, card row or card section, in either registration order; legacy segments and card rows may still share an id. The host turns every legacy segment, card row and card section into an item with that one part (`threadContextItemsOf`, `apps/app/src/lib/plugin-slots.ts`), so the banner and the card read one slot kind, `threadContextItems`, and plugins built against older SDKs keep working unchanged. `CapturedPluginApp.threadContextItems` (testing) reports the collected items, with absent parts as null and `card.kind`.
+- **Core callers:** core's parent thread (`apps/app/src/core-contributions/parent-thread.tsx`, banner and card row) and Child threads (`apps/app/src/core-contributions/child-threads.tsx`, card section) register items, importing only the public SDK and registry components (`bb/core-contribution-imports`). `apps/app/src/lib/core-thread-context.ts` collects them, stamping `bb--core`. The Git plugin's `changed-files` item (banner summary, merge-base action and details; card row) and GitHub PR Status's `pull-request` item (banner summary and Mark ready and merge actions; card row) are the plugin callers. `useThreadContextSegments` and `useVisibleThreadContextSegments` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`) apply the banner rule; `ThreadContextCardProvider` (`apps/app/src/components/plugin/PluginThreadContextCard.tsx`) takes the card parts. Contract tests: `ThreadPromptContextBanner.segments.test.tsx` runs one placement table against core's parent thread, the Git item and a third-party item in `card` and `banner` panes, plus a banner-only item and a legacy segment, which show in both; `plugin-app-thread-context-item.test.ts` covers collection and rejection.
+- **Stabilization:** add an `info` part now that the Info tab body is public (#8095), so one item reaches the Info tab too and the PR and parent Info rows move onto it. Decide whether the banner part should hide only while the card is on screen rather than whenever the pane's kind is `card` (an unpinned card in a wide pane hides both today). Retire the three legacy slots once maintained plugins have moved, then rename project-wide and remove this entry.
+
 ## Thread context segments (`app.slots.experimental_threadContextSegment` / `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`)
 
 - **Surface:** `PluginAppSlots.experimental_threadContextSegment`, `PluginSdkApp.experimental_THREAD_CONTEXT_SEGMENT_GROUPS`, `ExperimentalThreadContextSegmentRegistration`, `ExperimentalThreadContextSegmentProps` (including `toggleRef` and `collapseRef`, SDK 0.6.190), `ExperimentalThreadContextSegmentInput`, `ExperimentalThreadContextSegmentReference` and `ExperimentalThreadEnvironment` (also used by `ExperimentalThreadInfoProps.environment`).
-- **Behavior:** a registration is `{ id, title, group, order?, summary, action?, details?, useVisible? }`. Segments share the context row above an existing thread's composer, and the host mounts each component in its own crash boundary: `summary` in the row (wrapped in a group named by `title`), `action` at the row's end after every summary, and `details` below the row. Segments sort like Info rows and thread actions: by `group` (string compare), then `order` within it (unset last), then registration order, core first on a tie. bb's groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`: `thread` (`1_thread`: core's parent thread) and `git` (`3_git`: the Git plugin's changed files). Any other plugin names its own group, placed where its string sorts. Each entry of `segments` is `{ key, pluginId }` with `key` `<pluginId>/<id>`, the key shape thread actions use; core's segments use `bb--core`. `useVisible(input)` runs in plugin scope per thread; false, or a crash, leaves the segment out of the row and of `segments`. Props carry `threadId`, `projectId`, `environment`, the visible `segments` in row order, and the shared disclosure state: one segment of the row is expanded at a time, keyed by `key`. The host owns focus for that disclosure: `toggleRef` and `collapseRef` are callback refs a segment attaches to its expand control and to the collapse control in `details`. When `onToggle` runs while focus is on one of them, the host focuses the other after the commit that changed `isExpanded` (the collapse control on expand, the toggle on collapse). Focus elsewhere, such as in the composer or in another segment, is left where it is, and a segment that attaches neither ref keeps the browser's behavior. `environment` is `{ id }`, or null when the thread has no environment, its host is not active, or the environment is not a usable checkout. The row is withheld while core's workspace status loads and while a question is pending, and read-only history (archived thread or gone environment) shows core's parent thread only. The banner renders under every composer plugin, because the host draws it above `ComposerBox`.
-- **Core callers:** `ThreadPromptContextBanner` (`apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx`) registers only the parent thread (summary and details, including read-only history) through `definePluginApp` and the same collector, and renders it with plugin registrations through `useThreadContextSegments` and `ThreadContextSegmentMount` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`). The parent thread reads its data through `useParentThreadSection`, which calls `useThreadState`, the implementation of `experimental_useThread`, and renders without a plugin crash boundary, as core Info rows do. Both banners hand focus through `useThreadContextSegmentDisclosure` (`PluginThreadContextSegments.tsx`), which supplies `isExpanded`, `onToggle`, `toggleRef` and `collapseRef` to core and plugin segments alike; core's parent thread and the Git plugin's changed files attach both refs and have no focus code of their own. The Git plugin registers the changed files segment (summary, merge-base action, details) in the `git` group (`plugins/git/app.tsx`). The GitHub PR Status plugin registers the pull request segment in its own group `2_pullRequest`, between the parent thread and changed files, with its Mark ready and merge actions. Active child threads are a separate core row above the context row (`ThreadChildThreadsBanner`), not a segment. Contract tests: `ThreadPromptContextBanner.segments.test.tsx`, including one focus-handoff case table run against core's parent thread (writable and read-only), the Git segment and a plugin segment.
+- **Behavior:** a registration is `{ id, title, group, order?, summary, action?, details?, useVisible? }`. The host adapts each segment onto a thread context item with only a banner part, so segments share the context row with items' banner parts and show in every pane. The host mounts each component in its own crash boundary: `summary` in the row (wrapped in a group named by `title`), `action` at the row's end after every summary, and `details` below the row. Segments sort like Info rows and thread actions: by `group` (string compare), then `order` within it (unset last), then registration order, core first on a tie. bb's groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`: `thread` (`1_thread`: core's parent thread) and `git` (`3_git`: the Git plugin's changed files), the same values as `experimental_THREAD_INFO_ROW_GROUPS`, so segments and items interleave. Any other plugin names its own group, placed where its string sorts. Each entry of `segments` is `{ key, pluginId }` with `key` `<pluginId>/<id>`, the key shape thread actions use; core's segments use `bb--core`. `useVisible(input)` runs in plugin scope per thread; false, or a crash, leaves the segment out of the row and of `segments`. Props carry `threadId`, `projectId`, `environment`, the visible `segments` in row order, and the shared disclosure state: one segment of the row is expanded at a time, keyed by `key`. The host owns focus for that disclosure: `toggleRef` and `collapseRef` are callback refs a segment attaches to its expand control and to the collapse control in `details`. When `onToggle` runs while focus is on one of them, the host focuses the other after the commit that changed `isExpanded` (the collapse control on expand, the toggle on collapse). Focus elsewhere, such as in the composer or in another segment, is left where it is, and a segment that attaches neither ref keeps the browser's behavior. `environment` is `{ id }` from the thread, as card rows, Info rows and tabs receive it (SDK 0.6.206), and null only when the thread has no environment or the row belongs to an embedded `ThreadChat`; a segment checks host, checkout and git state itself. The row is withheld while core's workspace status loads and while a question is pending, and read-only history (archived thread or gone environment) shows core's parent thread only. The banner renders under every composer plugin, because the host draws it above `ComposerBox`.
+- **Core callers:** core's parent thread renders here as the banner part of its thread context item (see that entry), with `experimental_useThread` for its data, `navigate.experimental_threadHref` for the link, `experimental_threadDisplayTitle`, `experimental_ThreadTitleText` (`inline`) and `experimental_useThreadTitleDisplayText` for the title. `ThreadPromptContextBanner` (`apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx`) renders items' banner parts and adapted segments through `useThreadContextSegments` and `ThreadContextSegmentMount` (`apps/app/src/components/plugin/PluginThreadContextSegments.tsx`), and read-only history runs the same placement and visibility (`useVisibleThreadContextSegments`) over the parent thread alone. Every banner part, core's included, mounts through `PluginSlotMount`, so core gets the same crash boundary, summary group and in-place routing of plain `<a href>` clicks as plugins. Both banners hand focus through `useThreadContextSegmentDisclosure` (`PluginThreadContextSegments.tsx`), which supplies `isExpanded`, `onToggle`, `toggleRef` and `collapseRef` to core and plugin segments alike; core's parent thread and the Git plugin's changed files attach both refs and have no focus code of their own. The Git plugin's changed files segment shows only when its git status carries a workspace with changes (`useChangedFilesSegmentVisible`, `plugins/git/ui/segment/ChangedFilesSegment.tsx`; a non-git environment reports `not_applicable` and an unreachable one `unavailable`, neither with a workspace), and GitHub PR Status's only when the environment has a pull request, so neither needs the host to withhold non-git environments. Active child threads are a separate core row above the context row (`ThreadChildThreadsBanner`), not a segment. Contract tests: `ThreadPromptContextBanner.segments.test.tsx`, including one focus-handoff case table run against core's parent thread (writable and read-only), the Git segment and a plugin segment.
 - **Stabilization:** audit per-component mounts and crash recovery across reloads and plugin disable, `segments` stability while visibility settles, focus handoff when the collapse control renders after an asynchronous load, independent panes, and compact widths with several plugin segments. Then rename project-wide and remove this entry.
 
 ## Collapsible stack card (`experimental_CollapsibleStackCard`)

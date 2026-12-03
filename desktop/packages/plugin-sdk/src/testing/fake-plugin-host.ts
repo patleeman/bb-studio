@@ -190,6 +190,7 @@ export interface FakeHttpRouteRecord {
   method: string;
   path: string;
   auth: PluginHttpAuthMode;
+  oauthScope: string | null;
   handler: PluginHttpHandler;
 }
 
@@ -1192,6 +1193,10 @@ function createFakePluginHostInternal(
     get loopbackBaseUrl(): string {
       assertLive();
       return loopbackBaseUrl;
+    },
+    get experimental_tunnelMarker() {
+      assertLive();
+      return { header: "x-bb-tunnel-marker", value: "fake-tunnel-marker" };
     },
     get experimental_dataDir(): string {
       assertLive();

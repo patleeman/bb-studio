@@ -14,7 +14,6 @@ import {
   type AcpBridgePermissionCli,
   type AcpBridgeReasoningCli,
 } from "./bridge-protocol.js";
-import { cursorParameterizedSelection } from "./cursor-model-selection.js";
 import type { AcpLaunchSpec } from "./launch-spec.js";
 
 export interface AcpSessionExecutionOptions {
@@ -45,7 +44,6 @@ export interface AcpModelListParams {
   agent?: AcpAgentCommandParam;
   optionsAgent?: AcpAgentCommandParam;
   primaryModels: string[];
-  parameterizedModelPicker: boolean;
   reasoningCli?: AcpBridgeReasoningCli;
   nativeReasoning?: AcpBridgeNativeReasoning;
 }
@@ -73,7 +71,6 @@ export interface AcpSessionParams {
   launchReasoningLevel?: ReasoningLevel | undefined;
   reasoningCli?: AcpBridgeReasoningCli;
   nativeReasoning?: AcpBridgeNativeReasoning;
-  parameterizedModelPicker: boolean;
   permissionCli?: AcpBridgePermissionCli;
   permissionMode: "accept-edits" | "full";
   workspaceWriteRoots: string[];
@@ -180,8 +177,6 @@ function buildAcpModelDiscoveryAgentCommand(
 }
 
 interface AcpModelListOptions {
-  parameterizedModelPicker: boolean;
-  primaryModels?: readonly string[];
   envVars: Readonly<Record<string, string>>;
 }
 
@@ -189,14 +184,9 @@ export function buildAcpModelListParams(
   launchSpec: AcpLaunchSpec | null,
   options: AcpModelListOptions,
 ): AcpModelListParams {
-  const primaryModels = [
-    ...(options.primaryModels ?? launchSpec?.modelCli?.primaryModels ?? []),
-  ];
+  const primaryModels = [...(launchSpec?.modelCli?.primaryModels ?? [])];
   if (launchSpec === null) {
-    return {
-      primaryModels,
-      parameterizedModelPicker: options.parameterizedModelPicker,
-    };
+    return { primaryModels };
   }
   const listCommand = buildAcpModelListCommand(launchSpec, options.envVars);
   const agent = buildAcpModelDiscoveryAgentCommand(launchSpec, options.envVars);
@@ -205,7 +195,6 @@ export function buildAcpModelListParams(
     ...(agent !== undefined ? { agent } : {}),
     optionsAgent: buildAcpAgentCommand(launchSpec, options.envVars),
     primaryModels,
-    parameterizedModelPicker: options.parameterizedModelPicker,
     ...(launchSpec.reasoningCli !== undefined
       ? { reasoningCli: launchSpec.reasoningCli }
       : {}),
@@ -221,15 +210,8 @@ export function buildAcpModelSelectionParams(
     AcpSessionExecutionOptions,
     "model" | "reasoningLevel" | "serviceTier" | "envVars"
   >,
-  parameterizedModelPicker: boolean,
-  dialectId: string | undefined,
 ): Pick<AcpSessionParams, "modelSelection" | "launchReasoningLevel"> {
-  const modelSelection = buildAcpModelSelection(
-    launchSpec,
-    options,
-    parameterizedModelPicker,
-    dialectId,
-  );
+  const modelSelection = buildAcpModelSelection(launchSpec, options);
   return {
     ...(modelSelection !== undefined ? { modelSelection } : {}),
     ...(launchSpec.reasoningCli !== undefined &&
@@ -245,8 +227,6 @@ function buildAcpModelSelection(
     AcpSessionExecutionOptions,
     "model" | "reasoningLevel" | "serviceTier" | "envVars"
   >,
-  parameterizedModelPicker: boolean,
-  dialectId: string | undefined,
 ): AcpModelSelection | undefined {
   const model = options.model;
   const listCommand = buildAcpModelListCommand(
@@ -256,23 +236,13 @@ function buildAcpModelSelection(
   if (!model || model === ACP_DEFAULT_MODEL_ID) {
     return undefined;
   }
-  if (
-    parameterizedModelPicker ||
-    !listCommand ||
-    !launchSpec.modelCli?.selectFlag
-  ) {
-    const modelSelection =
-      parameterizedModelPicker && dialectId === "cursor"
-        ? cursorParameterizedSelection(model, options.reasoningLevel)
-        : {
-            modelId: model,
-            ...(options.reasoningLevel !== undefined
-              ? { reasoningLevel: options.reasoningLevel }
-              : {}),
-          };
+  if (!listCommand || !launchSpec.modelCli?.selectFlag) {
     return {
-      ...modelSelection,
-      ...(parameterizedModelPicker && options.serviceTier !== undefined
+      modelId: model,
+      ...(options.reasoningLevel !== undefined
+        ? { reasoningLevel: options.reasoningLevel }
+        : {}),
+      ...(options.serviceTier !== undefined
         ? { serviceTier: options.serviceTier }
         : {}),
     };
@@ -299,7 +269,6 @@ interface BuildAcpSessionParamsArgs {
   options: AcpSessionExecutionOptions;
   providerLabel: string;
   threadId: string;
-  parameterizedModelPicker: boolean;
 }
 
 export function buildAcpSessionParams(
@@ -325,13 +294,7 @@ export function buildAcpSessionParams(
       args: [...launchSpec.args],
     },
     ...(args.dialectId === undefined ? {} : { dialectId: args.dialectId }),
-    ...buildAcpModelSelectionParams(
-      launchSpec,
-      options,
-      args.parameterizedModelPicker,
-      args.dialectId,
-    ),
-    parameterizedModelPicker: args.parameterizedModelPicker,
+    ...buildAcpModelSelectionParams(launchSpec, options),
     ...(launchSpec.reasoningCli !== undefined
       ? { reasoningCli: launchSpec.reasoningCli }
       : {}),

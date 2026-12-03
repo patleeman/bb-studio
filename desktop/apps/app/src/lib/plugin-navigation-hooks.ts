@@ -16,12 +16,16 @@ import {
   getProjectComposeRoutePath,
   getThreadLocationPath,
 } from "@/lib/route-paths";
-import { RouteNavigationCallbackContext } from "@/components/ui/app-route-anchor";
+import {
+  RouteNavigationCallbackContext,
+  useImmediateRouteNavigate,
+} from "@/components/ui/app-route-anchor";
 import { useStore } from "jotai";
 import { useRouteState } from "@/hooks/useRouteState";
 import { useTimelinePaneThreadId } from "@/lib/timeline-viewport";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
+import { threadDetailBootstrapQueryOptions } from "@/hooks/queries/thread-queries";
 import { lookupCachedThread } from "@/lib/cached-thread";
 import { openThread, type OpenThreadArgs } from "@/lib/split-layout/openThread";
 import { openNewThread } from "@/lib/split-layout/openNewThread";
@@ -44,7 +48,7 @@ import {
   withRetiredPanelAlias,
 } from "@/lib/plugin-panel-controller";
 import { getActiveComposerHandle } from "@/lib/active-composer";
-import { initialPromptSeedFromComposer } from "@/lib/plugin-composer-handle";
+import { initialPromptSeedFromComposer } from "@/lib/initial-prompt-seed";
 import { bindThreadRequests } from "@/lib/thread-requests";
 
 export function useSdk(): PluginBrowserBbSdk {
@@ -60,6 +64,7 @@ export type BindPluginActionContext = (
 
 interface BbNavigateDeps {
   navigate: NavigateFunction;
+  navigateRoute: ReturnType<typeof useImmediateRouteNavigate>;
   onNavigate: (() => void) | null;
   paneThreadId: string | null;
   routeThreadId: string | undefined;
@@ -118,7 +123,7 @@ function createBbNavigate(
     toThread(threadId, options) {
       const {
         isCompact,
-        navigate,
+        navigateRoute,
         onNavigate,
         paneThreadId,
         queryClient,
@@ -134,9 +139,7 @@ function createBbNavigate(
       const open = (projectId: string) => {
         openThreadForPlugin({
           store,
-          navigate: (route, navigateOptions) => {
-            void navigate(route, navigateOptions);
-          },
+          navigate: navigateRoute,
           projectId,
           threadId,
           isCompact,
@@ -150,11 +153,15 @@ function createBbNavigate(
         open(cached.projectId);
         return;
       }
-      void sdk.threads
-        .get({ threadId })
+      void queryClient
+        .ensureQueryData(
+          threadDetailBootstrapQueryOptions(queryClient, threadId, {
+            timelinePrefetch: !isCompact,
+          }),
+        )
         .then((thread) => open(thread.projectId))
         .catch(() =>
-          navigate(
+          navigateRoute(
             getThreadLocationPath({
               threadId,
               ...(messageSeq === undefined ? {} : { messageSeq }),
@@ -264,6 +271,7 @@ function createBbNavigate(
 export function usePluginActionContextBinder(): BindPluginActionContext {
   const deps: BbNavigateDeps = {
     navigate: useNavigate(),
+    navigateRoute: useImmediateRouteNavigate(),
     onNavigate: useContext(RouteNavigationCallbackContext),
     paneThreadId: useTimelinePaneThreadId(),
     routeThreadId: useRouteState().threadId,

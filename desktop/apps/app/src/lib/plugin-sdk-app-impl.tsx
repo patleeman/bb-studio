@@ -3,8 +3,10 @@ import { useConversationOutline } from "@/lib/conversation-outline";
 import { lazyComponent } from "./lazy-component";
 import { useTimelineViewport } from "@/lib/timeline-viewport";
 import { applicationLinkApprovals } from "./application-url";
+import { appendQuoteToComposerDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 import { matchesAppShortcutKey } from "@bb/domain";
 import { sliceUtf16Head } from "@bb/text-utils";
+import { searchPickerOptions } from "@bb/fuzzy-match";
 import {
   LazyPluginMarkdown,
   LazyPluginDiff,
@@ -73,7 +75,6 @@ import {
   useActiveComposer,
   useComposerView,
   useEnvironmentProviders,
-  useProviders,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
@@ -87,6 +88,7 @@ import {
   experimental_useFixedTabTarget,
   experimental_usePanelTabs,
 } from "./plugin-sdk-hooks";
+import { useProviders } from "./provider-directory-state";
 import { useAppNavigationHost } from "./app-navigation-host";
 import { useThreadRequests } from "./thread-requests";
 import {
@@ -102,15 +104,23 @@ import {
 import { useSidebarSplitLayout } from "./plugin-split-layout";
 import { useSidebarThreadSplit } from "./plugin-sidebar-split";
 import { useThreadState } from "./thread-state";
+import { useEnvironmentState } from "./environment-state";
+import { useThreadStorageFilesState } from "./thread-storage-files-state";
 import { useExperiment } from "./plugin-experiments";
 import {
   experimental_PluginRpcCallError,
   experimental_THREAD_ACTION_GROUPS,
+  experimental_MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
+  experimental_threadDisplayTitle,
 } from "@get-bb/plugin-sdk";
 import { experimental_resolveThreadStatus } from "@get-bb/plugin-sdk/internal/thread-status";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "@get-bb/plugin-sdk/internal/mcp-elicitation";
 import {
   ThreadActionsContextMenu,
   ThreadActionsMenu,
@@ -134,6 +144,7 @@ import { InfoListRow } from "@bb/shared-ui/info-list-row";
 import { DetailRow } from "@/components/ui/detail-card";
 import { ThreadContextCardRow } from "@/components/plugin/ThreadContextCardRow";
 import { SurfaceInfoSection } from "@/components/plugin/ThreadContextCardSection";
+import { ThreadInfo } from "@/components/secondary-panel/info/ThreadInfo";
 import { useThreadContextKind } from "@/components/plugin/thread-context-card-pane";
 import { useTabVisible } from "@/components/secondary-panel/tab-visibility";
 import { useServerChoices } from "@/hooks/useServerChoices";
@@ -200,6 +211,7 @@ export const pluginSdkAppImplementation = {
   experimental_useCommandShortcut: useExperimentalCommandShortcut,
   experimental_matchesShortcutKey: matchesAppShortcutKey,
   experimental_sliceUtf16Head: sliceUtf16Head,
+  experimental_searchPickerOptions: searchPickerOptions,
   experimental_ImageLightbox: ImageLightbox,
   experimental_PromptMentionIcon: ComposerMentionIcon,
   experimental_describePromptMention: describePromptMention,
@@ -232,6 +244,7 @@ export const pluginSdkAppImplementation = {
   experimental_FilePreview: ExperimentalFilePreview,
   experimental_Diff: LazyPluginDiff,
   experimental_InfoSection: SurfaceInfoSection,
+  experimental_ThreadInfo: ThreadInfo,
   experimental_CollapsibleStackCard: CollapsibleStackCard,
   experimental_ThreadRowMetadata: ThreadRowMetadata,
   experimental_DetailRow: DetailRow,
@@ -243,6 +256,8 @@ export const pluginSdkAppImplementation = {
   experimental_useThread: useThreadState,
   experimental_useConversationOutline: useConversationOutline,
   experimental_useTimelineViewport: useTimelineViewport,
+  experimental_useEnvironment: useEnvironmentState,
+  experimental_useThreadStorageFiles: useThreadStorageFilesState,
   experimental_useSidebarThreadActions: useSidebarThreadActions,
   experimental_useThreadActions: useThreadActionEntries,
   experimental_useArchiveEnvironmentThreads: useArchiveEnvironmentThreads,
@@ -251,12 +266,12 @@ export const pluginSdkAppImplementation = {
   experimental_ThreadActionsContextMenu: ThreadActionsContextMenu,
   experimental_PluginRpcCallError,
   experimental_THREAD_ACTION_GROUPS,
+  experimental_MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
   experimental_useSidebarThreadSplit: useSidebarThreadSplit,
   experimental_useExperiment: useExperiment,
-  experimental_useThreadContextKind: useThreadContextKind,
   experimental_useThreadExtensionState: usePluginThreadExtensionState,
   experimental_useSidebarNavigation: useSidebarNavigation,
   experimental_useSidebarNavigationSplit: useSidebarNavigationSplit,
@@ -270,15 +285,20 @@ export const pluginSdkAppImplementation = {
   ThreadTitle: PluginThreadTitle,
   experimental_ThreadStatusGlyph: ThreadStatusGlyph,
   experimental_resolveThreadStatus,
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
+  experimental_threadDisplayTitle,
   useEnvironmentProviders,
   useSdk,
   experimental_useProviders: useProviders,
   experimental_useCodeTheme: useCodeTheme,
   experimental_copyToClipboard: copyToClipboard,
+  experimental_appendQuoteToDraft: appendQuoteToComposerDraft,
   experimental_showErrorToast: showMutationErrorToast,
   experimental_saveFile: saveFile,
 } satisfies PluginSdkApp;
 
 export const retiredPluginSdkAppMembers = {
   experimental_useSidebarThreadPullRequest: useSidebarThreadPullRequest,
+  experimental_useThreadContextKind: useThreadContextKind,
 };
