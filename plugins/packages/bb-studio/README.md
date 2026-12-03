@@ -1530,6 +1530,16 @@ once, since signals sent while the socket was down are lost.
   composer with the Bot's `defaultModel` (`bot_info (view: profile)`). The thread starts on
   the request's model and is recorded as that Bot's conversation (its own
   call: no later rule moves it).
+- `bot_conversation_adopt({ threadId, botId?, title? })` → `{ threadId,
+  botId, renamed }`: **Make a conversation** on a worker's menu. An existing
+  thread (a worker, or one no Bot has) becomes a conversation of `botId`
+  (else its own Bot, else the current one), listed in the sidebar, the
+  user's own call (no later rule makes it a worker again). The workers it
+  started move under it; `title` names it. Refused on a Main, a runner, a
+  project's lead, Studio's own helper threads, an archived thread, a thread
+  BB doesn't have, and another Bot's thread; on a
+  conversation already, only with a `title`, which renames it (`renamed`).
+  Main does the same with the `conversation_adopt` tool (Main only).
 - `bot_set_default_model({ botId, providerId, model, reasoning? })` → `{
   bot, run }`: what the Bot's new conversations start on. It switches no
   thread. Refused for a provider BB doesn't have, and for one of the other

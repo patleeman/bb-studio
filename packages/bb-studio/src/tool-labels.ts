@@ -50,6 +50,7 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   conversation_continue_new: ["Continuing in a new conversation", "Continued in a new conversation"],
   bot_activity_lookup: ["Looking up a conversation", "Looked up a conversation"],
   bot_finish_done: ["Archiving the conversation", "Archived the conversation"],
+  conversation_adopt: ["Making a conversation", "Made a conversation"],
   studio_list_items: ["Listing files", "Listed files"],
   theme: ["Working on appearance", "Worked on appearance"],
   presence: ["Working with living icons", "Worked with living icons"],

@@ -13959,6 +13959,12 @@
               "string",
               "null"
             ]
+          },
+          "workerOf": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -26197,6 +26203,53 @@
         "required": [
           "threadId",
           "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bot_conversation_adopt": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "botId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "botId": {
+            "type": "string"
+          },
+          "renamed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "threadId",
+          "botId",
+          "renamed"
         ],
         "additionalProperties": false
       }

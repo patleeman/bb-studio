@@ -32,6 +32,12 @@ const LOOKUP_POLL_MS = 120_000;
  * One value per thread whose header is on screen, loaded with `load` for ids
  * not loaded yet and refreshed every `pollMs`. A failed load reads as null.
  */
+/** Every mounted lookup's reload, for a change that moves a thread (Make a conversation): menus show the new state at once. */
+const lookupReloads = new Set<() => void>();
+export function reloadThreadLookups(): void {
+  for (const reload of lookupReloads) reload();
+}
+
 export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId: string) => Promise<T | null>, options: { enabled?: boolean; pollMs?: number } = {}): ReadonlyMap<string, T | null> {
   const { enabled = true, pollMs = LOOKUP_POLL_MS } = options;
   const [values, setValues] = useState<ReadonlyMap<string, T | null>>(() => new Map());
@@ -53,7 +59,9 @@ export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId
     };
     fetch(false);
     const stop = visiblePoll(() => fetch(true), pollMs);
-    return () => { stopped = true; stop(); };
+    const reload = () => fetch(true);
+    lookupReloads.add(reload);
+    return () => { stopped = true; stop(); lookupReloads.delete(reload); };
   }, [key, enabled, load, pollMs]);
   return values;
 }
@@ -134,6 +142,20 @@ export const pageLinkHeaderAction: PluginThreadActionRegistration<ReadonlyMap<st
   },
 };
 
+/** bot_conversation_owner, one call per thread for both menu items that read it (Make this the Main, Make a conversation). */
+const OWNER_SHARE_MS = 5_000;
+const ownerCalls = new Map<string, { at: number; answer: Promise<{ botId: string | null; workerOf?: string | null }> }>();
+function conversationOwner(call: ReturnType<typeof useCall>, threadId: string) {
+  const now = Date.now();
+  for (const [id, each] of ownerCalls) if (now - each.at > OWNER_SHARE_MS) ownerCalls.delete(id);
+  const shared = ownerCalls.get(threadId);
+  if (shared) return shared.answer;
+  const answer = call("bot_conversation_owner", { threadId });
+  ownerCalls.set(threadId, { at: now, answer });
+  answer.catch(() => ownerCalls.delete(threadId));
+  return answer;
+}
+
 /** Registers Studio's header buttons; Page only while Pages is on. */
 interface MakeMainData {
   owners: ReadonlyMap<string, string | null>;
@@ -154,7 +176,7 @@ export const makeMainAction: PluginThreadActionRegistration<MakeMainData> = {
   order: 1,
   useData: ({ threadIds }) => {
     const call = useCall();
-    const load = useCallback(async (threadId: string) => (await call("bot_conversation_owner", { threadId })).botId ?? null, [call]);
+    const load = useCallback(async (threadId: string) => (await conversationOwner(call, threadId)).botId ?? null, [call]);
     const owners = useThreadLookup(threadIds, load);
     const bots = useLive("bot_list", {}, { enabled: threadIds.length > 0, pollMs: LOOKUP_POLL_MS }).data?.bots ?? [];
     return { owners, bots, call };
@@ -179,9 +201,50 @@ export const makeMainAction: PluginThreadActionRegistration<MakeMainData> = {
   },
 };
 
+/**
+ * "Make a conversation" in every thread menu (the sidebar's worker row, the
+ * thread header's): on a Bot's worker. It becomes a conversation of that
+ * Bot, listed in the sidebar, with the workers it started under it.
+ */
+export const adoptConversationAction: PluginThreadActionRegistration<MakeMainData> = {
+  id: "adopt-conversation",
+  title: "Make a conversation",
+  icon: "MessageSquare",
+  group: HEADER_GROUP,
+  order: 2,
+  useData: ({ threadIds }) => {
+    const call = useCall();
+    const load = useCallback(async (threadId: string) => (await conversationOwner(call, threadId)).workerOf ?? null, [call]);
+    const owners = useThreadLookup(threadIds, load);
+    const bots = useLive("bot_list", {}, { enabled: threadIds.length > 0, pollMs: LOOKUP_POLL_MS }).data?.bots ?? [];
+    return { owners, bots, call };
+  },
+  item: ({ thread, data }) => {
+    const botId = data.owners.get(thread.id);
+    const bot = botId ? data.bots.find((each) => each.id === botId) : undefined;
+    if (!bot || bot.threadId === thread.id) return null;
+    return {
+      label: "Make a conversation",
+      detail: `${bot.name}'s conversation`,
+      icon: "MessageSquare",
+      run: async () => {
+        try {
+          await data.call("bot_conversation_adopt", { threadId: thread.id, botId: bot.id });
+          ownerCalls.delete(thread.id);
+          reloadThreadLookups();
+          toast.success(`This is ${bot.name}'s conversation now.`);
+        } catch (error) {
+          toast.error(errorMessage(error) || "Couldn't make it a conversation.");
+        }
+      },
+    };
+  },
+};
+
 export function registerThreadHeader(app: PluginAppBuilder, options: { pages: boolean }): void {
   registerBotAvatarIcons(app);
   app.slots.experimental_threadAction(makeMainAction);
+  app.slots.experimental_threadAction(adoptConversationAction);
   // Mark handled and Snooze on a conversation that needs the user (src/needs-you/ui/dismiss.tsx).
   app.slots.experimental_threadAction(markHandledAction);
   app.slots.experimental_threadAction(snoozeAction);

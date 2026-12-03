@@ -1427,4 +1427,19 @@ export const MIGRATIONS: string[] = [
        feed_key TEXT NOT NULL,
        raised_at INTEGER NOT NULL
      );`,
+  // Ranking an email card's primary (src/signals/rank.ts, FeedStore.emailSenderHistory): done email items
+  // by Bot and sender domain, and by Bot and sender (a sender at a shared domain such as gmail.com is a
+  // seek, not a walk of the domain), each newest last. The expressions match EMAIL_SENDER / EMAIL_DOMAIN
+  // in src/feed/store.ts exactly (SQLite uses an expression index only for the same expression); a
+  // payload that isn't JSON indexes as NULL instead of failing. Partial: only done email items are in them.
+  `CREATE INDEX IF NOT EXISTS feed_items_email_domain ON feed_items (
+       bot_id,
+       substr(lower(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.from.address')), instr(lower(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.from.address')), '@') + 1),
+       closed_at
+     ) WHERE kind = 'email' AND state = 'done';
+   CREATE INDEX IF NOT EXISTS feed_items_email_sender ON feed_items (
+       bot_id,
+       lower(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.from.address')),
+       closed_at
+     ) WHERE kind = 'email' AND state = 'done';`,
 ];

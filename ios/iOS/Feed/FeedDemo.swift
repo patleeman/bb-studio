@@ -372,13 +372,13 @@ extension FeedDemo {
                          payload: JSONValue, primary: (String, String), secondary: [(String, String, String?)] = [],
                          doneLabel: String? = nil, link: (String, String)? = nil, priority: String = "normal",
                          state: String = "new", snoozeUntil: JSONValue = .null, age: Double = 0,
-                         actions: [JSONValue]? = nil, finish: String? = nil, swipe: [String]? = nil) -> JSONValue {
+                         actions: [JSONValue]? = nil, finish: String? = nil, swipe: [String]? = nil, confirm: String? = nil) -> JSONValue {
             var item: JSONValue = [
                 "id": .string(id), "botId": .string(FeedDemo.botId),
                 "publisher": ["type": "thread", "id": .string("thr_demo_\(publisher.lowercased().replacingOccurrences(of: " ", with: "_"))"), "title": .string(publisher)],
                 "key": .string(id), "kind": .string(kind), "title": .string(title), "summary": .string(summary),
                 "reason": reason.map(JSONValue.string) ?? .null, "payload": payload,
-                "primary": ["id": .string(primary.0), "label": .string(primary.1)],
+                "primary": ["id": .string(primary.0), "label": .string(primary.1), "confirm": confirm.map(JSONValue.string) ?? .null],
                 "secondary": .array(secondary.map { s in
                     var action: [String: JSONValue] = ["id": .string(s.0), "label": .string(s.1)]
                     if let href = s.2 { action["href"] = .string(href) }
@@ -400,8 +400,10 @@ extension FeedDemo {
         }
 
         /// One resolved action, as the server sends it (src/feed/actions.ts).
-        static func action(_ id: String, _ label: String, _ type: String = "agent", outcome: String? = nil, key: String? = nil, asks: String? = nil) -> JSONValue {
+        static func action(_ id: String, _ label: String, _ type: String = "agent", outcome: String? = nil, key: String? = nil, asks: String? = nil,
+                           confirm: String? = nil) -> JSONValue {
             var fields: [String: JSONValue] = ["id": .string(id), "label": .string(label), "type": .string(type)]
+            if let confirm { fields["confirm"] = .string(confirm) }
             if let outcome { fields["outcome"] = .string(outcome) }
             if let key { fields["key"] = .string(key) }
             if let asks { fields["asks"] = .string(asks) }
@@ -416,6 +418,14 @@ extension FeedDemo {
             action("snooze", "Snooze", "snooze", key: "s"),
             action("read", "Mark read", outcome: "read", key: "m"),
             action("wont_do", "Won't reply", "close", outcome: "wont_do", key: "w", asks: "reason"),
+        ]
+
+        /// A waiting item's: Send nudge (the publisher confirms it first), Not waiting (the finish), Snooze, Won't do.
+        static let waitingActions: [JSONValue] = [
+            action("nudge", "Send nudge", outcome: "sent", confirm: "Send the nudge to Sam?"),
+            action("not_waiting", "Not waiting", "close", outcome: "done"),
+            action("snooze", "Snooze", "snooze", key: "s"),
+            action("wont_do", "Won't do", "close", outcome: "wont_do", key: "w", asks: "reason"),
         ]
 
         /// A brief's defaults: OK (the finish), Save as page, Snooze, Won't do.
@@ -544,7 +554,8 @@ extension FeedDemo {
                         "since": at(-4 * 24 * hour),
                         "draft": ["body": "Hi Sam, a quick check on the Q4 numbers. Even a rough cut by Thursday would let me finish the plan. Thanks!"],
                      ],
-                     primary: ("send", "Send nudge"), secondary: [("not_waiting", "Not waiting", nil)], age: 9 * hour),
+                     primary: ("nudge", "Send nudge"), secondary: [("not_waiting", "Not waiting", nil)], age: 9 * hour,
+                     actions: waitingActions, finish: "not_waiting", swipe: ["not_waiting"]),
                 item("fd_digest", kind: "digest", publisher: "Chief of Staff", reason: nil,
                      title: "A quiet night", summary: "23 new emails; the 4 that need you are in this feed.",
                      payload: [
@@ -566,7 +577,7 @@ extension FeedDemo {
                             ["field": "Priority", "before": "Medium", "after": "High"],
                         ],
                      ],
-                     primary: ("apply", "Apply changes"), age: 11 * hour),
+                     primary: ("apply", "Apply changes"), age: 11 * hour, confirm: "Apply 3 changes to FLD-219?"),
                 item("fd_text", kind: "text", publisher: "Launch site", reason: nil,
                      title: "The changelog page is ready to publish", summary: "Publish it?",
                      payload: ["markdown": .string(changelog)],

@@ -429,7 +429,7 @@ Snooze and Won't do come on every card):
 
 | Kind | Payload | Default actions |
 | --- | --- | --- |
-| `email` | `{ from: { name, address? }, subject, received, body, threadSize?, to?, draft?: { body, subject?, to?, cc? }, mail?: { emailId, threadId?, url? }, forwardTo?: [{ name?, address }] }` | `send` Send reply (`draft` Draft reply without a draft), **`archive`**, `forward`, `read` Mark read, Won't reply; `open` with `mail.url` |
+| `email` | `{ from: { name, address? }, subject, received, body, threadSize?, to?, draft?: { body, subject?, to?, cc? }, mail?: { emailId, threadId?, url? }, forwardTo?: [{ name?, address }] }` | **`archive`** (first; `send` first once there is a draft), `send` Send reply (`draft` Draft reply without a draft), `forward`, `read` Mark read, Won't reply; `open` with `mail.url` |
 | `event` | `{ title, start, end, allDay?, location?, attendees?, conflict?: { title, start, end }, notes? }` | none: give one (`send-prep` "Send prep" with a `confirm`, or an https call link `join`) |
 | `invite` | the event's fields plus `organizer: { name }`, `response?` | `accept`, `decline`, `maybe` (the phone swipes Accept and Decline) |
 | `task` | `{ text, due?, notes?, checklist?: [{ text, done }] }` | **`complete`** (a close action) |
@@ -456,7 +456,7 @@ An email reply, ready to send:
     "mail": { "emailId": "18c2f", "url": "https://mail.example.com/t/18c2f" } } }
 ```
 
-It gets the email's defaults: Send reply, Archive, Forward and Mark read
+It gets the email's defaults: Send reply (the primary, as it has a draft), Archive, Forward and Mark read
 come to you as actions (Forward with the recipients); resolve them and the
 item closes as `sent`, `archived`, `forwarded` or `read`.
 
@@ -675,6 +675,15 @@ File not found.
   `[Continued in …](/threads/thr_…)` link under it (the phone shows
   the link; the desktop shows the card). The older **Fork conversation from here** copies
   the whole history; use it only when the user asks for a fork.
+- **Making a worker a conversation**: when the user wants to keep talking
+  in a thread that is one of your workers (or a thread no Bot has), call
+  `conversation_adopt { threadId, title? }` from Main (only Main has it).
+  It becomes one of your conversations, in their sidebar and phone, and
+  stays one; the workers it started move under it. Main, a runner, a
+  project's lead, an archived thread and another Bot's can't be adopted; on
+  a thread that is already your
+  conversation, only a `title` is taken, and it renames it. The user can do
+  the same with **Make a conversation** on the worker's menu.
 
 ### Runs, findings and areas
 

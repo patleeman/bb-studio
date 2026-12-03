@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import BBShared
 @testable import BBStudio
 
@@ -274,6 +275,102 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(task.rowButtons, 2)
         let older = try item("event", #"{"title":"Standup","start":1796200000000,"end":1796200900000}"#)
         XCTAssertEqual(older.rowButtons, 2)
+    }
+
+    func testAnInboxRowSwipesThePrimaryOneWayAndTheSecondTheOther() throws {
+        let mail = try item("email", #"{"from":{"name":"Ines"},"subject":"Hi","received":1796143350125,"body":"Hi"}"#, extra: #"""
+        ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived","key":"a"},
+         {"id":"snooze","label":"Snooze","type":"snooze","key":"s"},{"id":"wont_do","label":"Won't reply","type":"close","outcome":"wont_do","key":"w","asks":"reason"}],
+         "finish":"archive","swipe":["archive"],"closedAs":null
+        """#)
+        // The server's order stands: the first is the primary, the second beside it.
+        let swipes = mail.rowSwipes(primaryBlocked: false)
+        XCTAssertEqual(swipes.primary?.id, "send")
+        XCTAssertEqual(swipes.second?.id, "archive")
+        XCTAssertEqual(mail.secondAction?.id, "archive")
+        XCTAssertTrue(swipes.snooze)
+        XCTAssertEqual(swipes.wontDo?.id, "wont_do")
+        // A primary that can't go yet isn't swipeable; the rest still are.
+        let blocked = mail.rowSwipes(primaryBlocked: true)
+        XCTAssertNil(blocked.primary)
+        XCTAssertEqual(blocked.second?.id, "archive")
+        // While the publisher has one action, no other goes to it.
+        var working = mail
+        working.working = Studio.FeedItemWorking(actionId: "send", at: 1)
+        XCTAssertNil(working.rowSwipes(primaryBlocked: false).primary)
+        XCTAssertNil(working.rowSwipes(primaryBlocked: false).second)
+        XCTAssertEqual(working.rowSwipes(primaryBlocked: false).wontDo?.id, "wont_do", "Won't do closes at once")
+
+        // An OK primary swipes alone; Won't do is the other way, once.
+        let brief = try item("brief", #"{"sections":[{"label":"AI","items":[{"title":"A","summary":"B"}]}]}"#, extra: #"""
+        ,"actions":[{"id":"read","label":"OK","type":"close","outcome":"read"},{"id":"wont_do","label":"Won't do","type":"close","outcome":"wont_do","asks":"reason"},
+         {"id":"snooze","label":"Snooze","type":"snooze","key":"s"}],"finish":"read","swipe":["read"],"closedAs":null
+        """#)
+        let okSwipes = brief.rowSwipes(primaryBlocked: false)
+        XCTAssertEqual(okSwipes.primary?.id, "read")
+        XCTAssertNil(okSwipes.second)
+        XCTAssertEqual(okSwipes.wontDo?.id, "wont_do")
+
+        // A second that is Won't do or Snooze isn't offered twice.
+        let task = try item("task", #"{"text":"Renew"}"#, extra: #"""
+        ,"actions":[{"id":"complete","label":"Complete","type":"close","outcome":"done"},{"id":"snooze","label":"Snooze","type":"snooze","key":"s"},
+         {"id":"wont_do","label":"Won't do","type":"close","outcome":"wont_do","asks":"reason"}],"finish":"complete","swipe":["complete"],"closedAs":null
+        """#)
+        let taskSwipes = task.rowSwipes(primaryBlocked: false)
+        XCTAssertEqual(taskSwipes.second?.kind, .snooze)
+        XCTAssertFalse(taskSwipes.snooze)
+        XCTAssertEqual(taskSwipes.wontDo?.id, "wont_do")
+    }
+
+    func testAFullSwipeRunsOnlyTheAllowlist() throws {
+        func action(_ id: String, _ type: String = "agent", outcome: String? = nil, href: String? = nil, confirm: String? = nil,
+                    asks: Studio.FeedItemActionsItemAsks? = nil) throws -> FeedCardAction {
+            let types: [String: Studio.FeedItemActionsItemType] = ["agent": .agent, "close": .close, "snooze": .snooze, "link": .link]
+            let type = types[type] ?? .agent
+            return try XCTUnwrap(FeedCardAction(Studio.FeedItemActionsItem(id: id, label: id, type: type, href: href, outcome: outcome,
+                                                                           confirm: confirm, asks: asks)))
+        }
+        // It asks first: a confirm, a reason, recipients, Snooze's picker.
+        XCTAssertTrue(try action("nudge", outcome: "sent", confirm: "Send it?").fullSwipeSafe)
+        XCTAssertTrue(try action("forward", outcome: "forwarded", asks: .recipients).fullSwipeSafe)
+        XCTAssertTrue(try action("wont_do", "close", outcome: "wont_do", asks: .reason).fullSwipeSafe)
+        XCTAssertTrue(try action("snooze", "snooze").fullSwipeSafe)
+        // It closes at once, with the phone's Undo: OK, Done, Complete, a call link that marks it done.
+        XCTAssertTrue(try action("ok", "close", outcome: "read").fullSwipeSafe)
+        XCTAssertTrue(try action("complete", "close", outcome: "done").fullSwipeSafe)
+        XCTAssertTrue(try action("join", "link", outcome: "done", href: "https://meet.example.com/a").fullSwipeSafe)
+        // Archive and Mark read: no Undo on the phone (the publisher does them), on the list on purpose.
+        XCTAssertTrue(try action("archive", outcome: "archived").fullSwipeSafe)
+        XCTAssertTrue(try action("read", outcome: "read").fullSwipeSafe)
+        // Everything else is only shown: an outcome alone doesn't make it safe.
+        XCTAssertFalse(try action("mark_read", outcome: "read").fullSwipeSafe, "only the exact ids")
+        XCTAssertFalse(try action("archive_all", outcome: "archived").fullSwipeSafe)
+        XCTAssertFalse(try action("apply").fullSwipeSafe, "a publisher's own, with no outcome")
+        XCTAssertFalse(try action("publish", outcome: "published").fullSwipeSafe)
+        XCTAssertFalse(try action("open", "link", href: "https://example.com").fullSwipeSafe, "a link that doesn't close")
+        // What sends never goes by a full swipe without a confirm, even when it closes at once.
+        for id in ["send", "reply", "nudge", "respond", "forward", "merge"] {
+            XCTAssertFalse(try action(id, outcome: "sent").fullSwipeSafe, id)
+            XCTAssertFalse(try action(id, "close", outcome: "done").fullSwipeSafe, "\(id) closes, but sends")
+        }
+
+        let mail = try item("email", #"{"from":{"name":"Ines"},"subject":"Hi","received":1796143350125,"body":"Hi"}"#, extra: #"""
+        ,"actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"},{"id":"archive","label":"Archive","type":"agent","outcome":"archived"}],
+         "finish":"archive","swipe":["archive"],"closedAs":null
+        """#)
+        XCTAssertEqual(mail.rowSwipes(primaryBlocked: false).primary?.id, "send", "Send reply is still swiped to")
+        XCTAssertFalse(mail.rowSwipes(primaryBlocked: false).primaryFullSwipe, "but never run by a full swipe")
+        let archiveFirst = try item("email", #"{"from":{"name":"Ines"},"subject":"Hi","received":1796143350125,"body":"Hi"}"#, extra: #"""
+        ,"actions":[{"id":"archive","label":"Archive","type":"agent","outcome":"archived"},{"id":"send","label":"Send reply","type":"agent","outcome":"sent"}],
+         "finish":"archive","swipe":["archive"],"closedAs":null
+        """#)
+        XCTAssertTrue(archiveFirst.rowSwipes(primaryBlocked: false).primaryFullSwipe, "Archive stays a full swipe")
+        // An older server's publisher primary (Send, no outcome) is only shown.
+        XCTAssertFalse(try item("task", #"{"text":"Renew"}"#).rowSwipes(primaryBlocked: false).primaryFullSwipe)
+        // Sent from here and not yet answered: nothing more for the publisher.
+        let acting = mail.rowSwipes(primaryBlocked: false, acting: true)
+        XCTAssertNil(acting.primary)
+        XCTAssertNil(acting.second)
     }
 
     func testTheServersActionsComeInOrderWithTheirSteps() throws {
@@ -713,5 +810,70 @@ final class FeedHTMLPageTests: XCTestCase {
         for name in ["callout", "warn", "success", "danger", "badge", "stats", "stat", "label", "value", "kv", "cols", "muted", "blue", "green", "amber", "violet", "red", "gray"] {
             XCTAssertTrue(FeedHTMLStyleSheet.css.contains(".\(name)"), name)
         }
+    }
+}
+
+
+/// One action at a time per item: a second tap, or a swipe and a tap, while
+/// the first is on its way doesn't send it again.
+@MainActor
+final class FeedStoreActingTests: XCTestCase {
+    func testASecondActionWhileTheFirstIsOnItsWayDoesNotRun() async throws {
+        let sent = OSAllocatedUnfairLock(initialState: 0)
+        let client = BBClient(baseURL: URL(string: "https://feed-acting.invalid")!)
+        client.transport = { _, path, _ in
+            if path.hasSuffix(Studio.Method.feed_act) {
+                sent.withLock { $0 += 1 }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            return (200, Data(#"{"ok":true,"result":{"item":null}}"#.utf8))
+        }
+        let store = FeedStore(botId: "bot_acting", client: client)
+        let item = try JSONDecoder().decode(Studio.FeedItem.self, from: Data(#"""
+        {"id":"fi_acting","botId":"bot_acting","kind":"email","title":"A","state":"new",
+         "actions":[{"id":"send","label":"Send reply","type":"agent","outcome":"sent"}]}
+        """#.utf8))
+        let first = Task { await store.act(item, action: "send") }
+        // Until the first answers, the item is busy and a second run returns at once.
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(store.busy(item))
+        XCTAssertTrue(store.acting.contains("fi_acting"))
+        XCTAssertNil(item.rowSwipes(primaryBlocked: false, acting: store.acting.contains("fi_acting")).primary)
+        let second = await store.act(item, action: "send")
+        XCTAssertFalse(second, "it says it didn't run, so the screen doesn't move on for it")
+        let ran = await first.value
+        XCTAssertTrue(ran)
+        XCTAssertEqual(sent.withLock { $0 }, 1, "sent once")
+        XCTAssertFalse(store.busy(item), "free again once answered")
+        let later = await store.act(item, action: "send")
+        XCTAssertTrue(later)
+        XCTAssertEqual(sent.withLock { $0 }, 2, "and a later action goes")
+    }
+}
+
+
+/// Ask about this, offline: every reply fails, and the wait still ends,
+/// so the pinned actions come back.
+@MainActor
+final class FeedAskOfflineTests: XCTestCase {
+    func testAnAnswerThatNeverComesStillEnds() async throws {
+        let client = BBClient(baseURL: URL(string: "https://ask-offline.invalid")!)
+        client.transport = { _, path, _ in
+            if path.hasSuffix(Studio.Method.feed_ask_reply) { throw URLError(.notConnectedToInternet) }
+            if path.hasSuffix(Studio.Method.feed_ask) {
+                return (200, Data(#"{"ok":true,"result":{"threadId":"thr_owner","title":"Owner","askId":"ask_1"}}"#.utf8))
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let chat = FeedAskAbout(itemId: "fi_offline", client: client)
+        chat.pollEvery = .milliseconds(20)
+        chat.giveUpAfter = 0.2
+        chat.question = "Can we offer a discount?"
+        await chat.ask(nil)
+        XCTAssertEqual(chat.exchange?.done, false, "asked, and waiting")
+        let deadline = Date().addingTimeInterval(3)
+        while chat.exchange?.done != true, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(chat.exchange?.done, true, "it gives up though no reply ever came")
+        XCTAssertNotNil(chat.exchange?.note)
     }
 }

@@ -92,10 +92,12 @@ export function replyTarget(event) {
 }
 
 /**
- * The email card for a mail.new event: the message; Send reply, Archive, Forward and Mark read
- * through actions/mail (with no draft yet, the feed shows Send reply as Draft reply, which wakes
- * Comms through Signals to write one); Snooze and Won't reply from the feed; Open in Fastmail from
- * payload.mail.url. `contacts`: Forward's suggestions.
+ * The email card for a mail.new event: the message; Archive (the primary), Send reply, Forward and
+ * Mark read through actions/mail (with no draft yet, the feed shows Send reply as Draft reply,
+ * which wakes Comms through Signals to write one); Snooze and Won't reply from the feed; Open in
+ * Fastmail from payload.mail.url. `contacts`: Forward's suggestions. Signals may move another of
+ * these to the front (rank, settings.primaryRanking: docs/signals.md, "Ranking an email's primary");
+ * once a draft is on the card, Send reply leads.
  */
 export function emailCard(event, contacts = []) {
   const d = event.data ?? {};
@@ -120,7 +122,7 @@ export function emailCard(event, contacts = []) {
       ...(target.to.length ? { replyTo: target.to.slice(0, 50).map((address) => ({ name: address, address })) } : {}),
       ...(contacts.length ? { forwardTo: contacts } : {}),
     },
-    actions: [send, mailScript("archive"), mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
+    actions: [mailScript("archive"), send, mailScript("forward"), "snooze", mailScript("read"), "wont_do"],
     finish: "archive",
     // What the source needs to find the message again (cards.json): ids and the subject, no body or addresses.
     ref: { emailId: d.emailId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(d.mailboxIds?.length ? { mailboxIds: d.mailboxIds.slice(0, 20) } : {}), subject: clip(subject, 300) },
@@ -439,12 +441,35 @@ export function decideCalendar(event, { settings, now }) {
 }
 
 /** All results for a rules batch. `known` and `recent` come from the correspondents cache. */
-export function decide(input, { settings, known = new Set(), recent = [] }) {
+/** How Signals picks an email card's primary (settings.primaryRanking): "off", "history" or "history+jev" (the default). */
+export const PRIMARY_RANKINGS = ["off", "history", "history+jev"];
+export const primaryRankingOf = (settings) => (PRIMARY_RANKINGS.includes(settings.primaryRanking) ? settings.primaryRanking : "history+jev");
+
+/**
+ * An email card result (or an ask that may become one) with settings.primaryRanking for Signals.
+ * Mail the automated checks flag (bulk, no-reply, a newsletter, dropSenders), whether or not those
+ * filters drop it now, never asks Jev: "history" at most, so Archive without history. The user's
+ * own domains (`ownDomains`) never stand in for a sender (rankDomain false).
+ */
+function withRank(result, event, settings, ownDomains) {
+  if (result.card?.kind !== "email") return result;
+  let rank = primaryRankingOf(settings);
+  if (rank === "history+jev" && automatedReason(event.data ?? {}, event.from ?? null, settings)) rank = "history";
+  const domain = domainOf(event.from?.address ?? "");
+  return { ...result, rank, ...(domain && ownDomains.has(domain) ? { rankDomain: false } : {}) };
+}
+
+/** The domains of the user's own addresses (settings.myAddresses and the From addresses learned from Sent). */
+export function ownDomainsOf(addresses) {
+  return new Set([...addresses].map((address) => domainOf(address)).filter(Boolean));
+}
+
+export function decide(input, { settings, known = new Set(), recent = [], ownDomains = new Set() }) {
   const now = input.now ?? Date.now();
   const results = [];
   for (const event of input.events ?? []) {
     try {
-      if (event.kind === "mail.new") results.push(decideMail(event, { settings, known, recent }));
+      if (event.kind === "mail.new") results.push(withRank(decideMail(event, { settings, known, recent }), event, settings, ownDomains));
       else if (event.kind === "mail.sync") results.push(decideMailSync(event, { now }));
       else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now, settings }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));
