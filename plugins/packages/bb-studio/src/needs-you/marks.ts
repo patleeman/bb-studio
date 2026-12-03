@@ -24,10 +24,14 @@
 // One push per ask, when it is first seen, and only when nothing else tells
 // the phone: `pushTo` names the conversation the push is about, or is null
 // (BB pushes a visible thread's ask, Studio a worker's approval, the user
-// raised it themselves, or the thread is muted). The lock screen's Handled
-// clears the conversation's marks (a waiting question's or an area's is set
-// aside while that ask stays open); Snooze sends the push again later if the
-// conversation still needs the user.
+// raised it themselves, or the thread is muted). Handled (the lock screen's,
+// the desktop's row and header) clears the conversation's marks (a waiting
+// question's or an area's is set aside while that ask stays open). Snooze
+// takes the conversation out of the badge and the sidebar until its time,
+// then pushes again if it still needs the user; a new ask there ends it
+// early. What the user set aside or snoozed is the conversation's hold
+// (`hold`), which the sidebar reads so BB's waiting question doesn't mark the
+// row again.
 //
 // The first check after the move from the feed (or on a fresh install) is
 // quiet: what is open then was already pushed.
@@ -84,13 +88,20 @@ export type MarksState = {
   pushed: Record<string, number>;
   /** Ask keys the user set aside with Handled, with when they were last seen open. */
   aside: Record<string, number>;
-  /** Conversations whose push comes again at this time (Snooze). */
+  /** Conversations snoozed until this time: out of the badge and the sidebar, pushed again then (Snooze). */
   snoozed: Record<string, number>;
 };
 
 export const emptyState = (): MarksState => ({ pushed: {}, aside: {}, snoozed: {} });
 
 export type NeedsYouMark = { threadId: string; source: string; reason: string; at: number };
+
+/**
+ * Why a conversation shows no mark although something there may still wait:
+ * "aside", the user marked its own waiting question handled (it stays in the
+ * thread); "snoozed", until `until`.
+ */
+export type NeedsYouHold = { kind: "aside" } | { kind: "snoozed"; until: number };
 
 export interface NeedsYouDeps {
   /** Every open ask now (src/needs-you/asks.ts); null when any source couldn't be read (nothing is marked or cleared then). */
@@ -110,6 +121,8 @@ export interface NeedsYouDeps {
   /** False until the first check has run on this install (or after the move from the feed): that check is quiet. */
   seeded(): Promise<boolean>;
   markSeeded(): Promise<void>;
+  /** The conversations held now (set aside or snoozed), after every check, Handled and Snooze. */
+  hold?(holds: ReadonlyMap<string, NeedsYouHold>): void;
   log?(message: string): void;
   now?(): number;
   delayMs?: number;
@@ -122,6 +135,8 @@ export class NeedsYouMarks {
   private disposed = false;
   /** The asks the last check read, for Handled and Snooze. */
   private lastAsks: NeedsYouAsk[] = [];
+  /** The conversations set aside or snoozed (syncHolds). */
+  private holds = new Map<string, NeedsYouHold>();
 
   constructor(private readonly deps: NeedsYouDeps) {}
 
@@ -145,14 +160,40 @@ export class NeedsYouMarks {
     if (this.again && !this.disposed) { this.again = false; await this.check(); }
   }
 
-  /** How many conversations need the user, across all their Bots: the app badge. */
+  /** How many conversations need the user, across all their Bots: the app badge. A snoozed one doesn't count until its time. */
   count(): number {
-    return new Set(this.deps.marks().map((mark) => mark.threadId).filter((threadId) => this.deps.live(threadId))).size;
+    return new Set(this.deps.marks().map((mark) => mark.threadId).filter((threadId) => this.deps.live(threadId) && !this.snoozed(threadId))).size;
   }
 
-  /** Whether a conversation needs the user now. */
+  /** Whether a conversation needs the user now (a snoozed one doesn't until its time). */
   needs(conversationId: string): boolean {
+    return this.marked(conversationId) && !this.snoozed(conversationId);
+  }
+
+  private marked(conversationId: string): boolean {
     return this.deps.live(conversationId) && this.deps.marks().some((mark) => mark.threadId === conversationId);
+  }
+
+  private snoozed(conversationId: string): boolean {
+    const hold = this.holds.get(conversationId);
+    return hold?.kind === "snoozed" && hold.until > this.now();
+  }
+
+  /**
+   * The conversations held now: snoozed until a later time, or whose own
+   * waiting question the user set aside (the question stays in the thread,
+   * so BB still says it waits). Told through `hold` when it changes.
+   */
+  private syncHolds(state: MarksState): void {
+    const now = this.now();
+    const next = new Map<string, NeedsYouHold>();
+    for (const ask of this.lastAsks) {
+      if (ask.kind === "ask" && ask.conversation === ask.threadId && askKey(ask) in state.aside) next.set(ask.threadId, { kind: "aside" });
+    }
+    for (const [conversation, until] of Object.entries(state.snoozed)) if (until > now) next.set(conversation, { kind: "snoozed", until });
+    const same = next.size === this.holds.size && [...next].every(([id, hold]) => JSON.stringify(this.holds.get(id)) === JSON.stringify(hold));
+    this.holds = next;
+    if (!same) this.deps.hold?.(next);
   }
 
   private async state(): Promise<MarksState> {
@@ -190,6 +231,9 @@ export class NeedsYouMarks {
       const key = askKey(ask);
       const seen = key in state.pushed;
       state.pushed[key] = now;
+      // A new ask in a snoozed conversation ends the snooze: it shows (and pushes) at once.
+      const marks = ask.kind === "flag" ? ask.threadId : askMark(ask)?.conversation;
+      if (!seen && marks && marks in state.snoozed && !(key in state.aside)) delete state.snoozed[marks];
       if (seen || quiet || !ask.pushTo || key in state.aside) continue;
       await this.deps.push({ key, ...askPush(ask), botId: ask.botId }, ask.pushTo, ask.kind === "flag")
         .catch((error: unknown) => this.deps.log?.(`Needs you: the push for ${key} failed: ${error instanceof Error ? error.message : String(error)}`));
@@ -211,12 +255,13 @@ export class NeedsYouMarks {
       for (const [key, at] of Object.entries(bag)) if (!open.has(key) && now - at > NEEDS_YOU_FORGET_MS) delete bag[key];
     }
     await this.deps.save(state);
+    this.syncHolds(state);
     if (quiet) await this.deps.markSeeded();
   }
 
   /**
-   * The lock screen's Handled on a needs-you push: the conversation's marks
-   * clear. The agent's and the user's go; a waiting question's or an area's
+   * Handled (the lock screen's on a needs-you push, the desktop's row and
+   * header): the conversation's marks clear. The agent's and the user's go; a waiting question's or an area's
    * is set aside while that ask stays open (its question stays in its
    * thread), and an area's thread hears that the user handled its item.
    */
@@ -240,15 +285,22 @@ export class NeedsYouMarks {
     }
     delete state.snoozed[conversationId];
     await this.deps.save(state);
+    this.syncHolds(state);
     return true;
   }
 
-  /** The lock screen's Snooze: the push about this conversation comes again at `until` if it still needs the user. */
+  /**
+   * Snooze (the lock screen's, the desktop's): the conversation leaves the
+   * badge and the sidebar until `until`, then its push comes again if it
+   * still needs the user. Snoozing again moves the time.
+   */
   async snooze(conversationId: string, until: number): Promise<boolean> {
-    if (!this.needs(conversationId)) return false;
+    if (!this.marked(conversationId)) await this.check();
+    if (!this.marked(conversationId)) return false;
     const state = await this.state();
     state.snoozed[conversationId] = until;
     await this.deps.save(state);
+    this.syncHolds(state);
     return true;
   }
 

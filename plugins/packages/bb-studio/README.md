@@ -211,7 +211,12 @@ it again while it's open doesn't push again), an area's item, a plugin's ask.
 A visible thread's ask (BB pushes it), your own mark and a muted thread list
 without a push. Tapping the push opens the conversation. The lock screen
 offers **Handled** (clears the mark, or tells the area's thread) and
-**Snooze** (pushes once more when the time comes, if it still waits). The
+**Snooze** (out of the badge and the sidebar until the time comes, then it
+shows and pushes once more if it still waits; a new ask there ends it early).
+On the desktop, the same two are on the conversation's row (a check on hover
+of its "Needs you" line; Mark handled and Snooze in its right-click menu) and
+in its header (a "Needs you" chip with a small menu). A question you mark
+handled stays in the thread, answerable, without marking the row again. The
 push sets the badge; it is never folded into a conversation's reply pushes,
 and Studio Mobile holds it while you are at the desk and sends it when you
 leave.

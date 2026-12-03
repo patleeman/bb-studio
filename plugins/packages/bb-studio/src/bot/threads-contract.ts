@@ -53,6 +53,8 @@ const conversation = z.object({
   latest: z.string().nullable(),
   running: z.boolean(),
   needsYou: needsYou.nullable(),
+  /** The user marked its waiting question handled ("aside") or snoozed it: the app's live view of BB's question doesn't mark the row. */
+  needsYouHeld: z.enum(["aside", "snoozed"]).nullable().optional(),
   /** Mirrored from bb and not taken over: `running` and `needsYou` are bb's, which the app's live view of the copy here doesn't know. */
   mirrored: z.boolean(),
   /** The agent provider it runs on (BB's provider id, e.g. `claude-code`); null when BB doesn't say. */

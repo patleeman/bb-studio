@@ -9,7 +9,9 @@
 // - Conversations, with "+ New" (BB's ghost button; BB's new-thread composer on
 //   a Studio page, seeded with the Bot's default model): two-line rows, the title and
 //   its time, then the latest reply (a spinner while it works), or, amber
-//   and outlined, why it needs the user. A fork made at a message has no row:
+//   and outlined, why it needs the user, with a check on hover to mark it
+//   handled (Snooze and Mark handled are in its menu too;
+//   src/needs-you/ui/dismiss.tsx). A fork made at a message has no row:
 //   it shows at that message, and its work and needs-you show on its parent's row.
 // - Workers nest under the conversation that started them: a conversation
 //   with workers has a toggle on its second line (a chevron and the count; a
@@ -34,7 +36,7 @@
 import { experimental_ThreadActionsContextMenu as ThreadActionsContextMenu, experimental_useProviders as useProviders, experimental_useSidebarThreads, useBbNavigate, useSdk, type PluginThreadActionTarget, type PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type WheelEvent } from "react";
 import type { BotSpace } from "../../bot/threads-contract";
-import { Icon } from "../../kit/app/index";
+import { Icon, Tooltip } from "../../kit/app/index";
 import { useNow } from "../../kit/app/visible-poll";
 import { noteBotThread } from "./bot-thread-owners";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
@@ -44,6 +46,7 @@ import { buttonVariants } from "../../kit/ui/button";
 import { cn } from "../../kit/ui/utils";
 import { usePathname } from "../../kit/app/route";
 import { BotPresence } from "../../presence/ui/BotPresence";
+import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { resolveTheme } from "../../theme/appearance";
 import { useCall, useLive } from "../live";
 import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, spaceDots, subtree, swipeStep, switchTarget, SWIPE_START, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
@@ -112,8 +115,19 @@ export const WorkersToggle = memo(function WorkersToggle({ nest, open, onToggle,
   );
 });
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, menuTarget, providers = NO_PROVIDERS, toggle = null }: { row: ConversationLine; now: number; onOpen(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode }) {
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null }: { row: ConversationLine; now: number; onOpen(row: ConversationLine): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode }) {
   const line = secondLine(row);
+  // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
+  const dismiss = line.tone === "needs-you" && onHandled ? (
+    <Tooltip label="Mark handled" side="right">
+      <button type="button" data-testid="needs-you-dismiss" aria-label={`Mark handled: ${row.title}`}
+        onClick={(event) => { event.stopPropagation(); onHandled(row); }}
+        className="flex size-[17px] items-center justify-center rounded text-warning opacity-0 outline-none hover:bg-warning/20 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/row:opacity-100 group-focus-within/row:opacity-100">
+        <Icon name="Check" className="size-3" aria-hidden />
+      </button>
+    </Tooltip>
+  ) : null;
+  const reserve = dismiss ? (toggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : toggle ? "pr-12" : "";
   const button = (
     <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-needs-you={row.needsYou ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={() => onOpen(row)}
@@ -127,7 +141,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
         <span data-testid="conversation-time" className={`shrink-0 text-xs tabular-nums ${INK_55}`}>{shortAge(row.updatedAt, now)}</span>
       </span>
       {line.text || line.tone !== "quiet" || toggle ? (
-        <span data-testid="conversation-line" data-tone={line.tone} className={`flex min-h-[17px] min-w-0 items-center gap-1.5 text-xs leading-[17px] ${toggle ? "pr-12" : ""} ${line.tone === "needs-you" ? "text-warning" : line.tone === "failed" ? "text-destructive" : INK_55}`}>
+        <span data-testid="conversation-line" data-tone={line.tone} className={`flex min-h-[17px] min-w-0 items-center gap-1.5 text-xs leading-[17px] ${reserve} ${line.tone === "needs-you" ? "text-warning" : line.tone === "failed" ? "text-destructive" : INK_55}`}>
           {line.tone === "needs-you" ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
           {line.tone === "running" ? <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" /> : null}
           {line.tone === "failed" ? <Icon name="X" className="size-3 shrink-0" aria-hidden /> : null}
@@ -136,7 +150,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
       ) : null}
     </button>
   );
-  const item = toggle ? <div className="relative">{button}<span className="absolute bottom-[5px] right-1.5 flex">{toggle}</span></div> : button;
+  const item = toggle || dismiss ? <div className="group/row relative">{button}<span className="absolute bottom-[5px] right-1.5 flex items-center gap-1">{dismiss}{toggle}</span></div> : button;
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{item}</div></ThreadActionsContextMenu> : item;
 });
 
@@ -290,7 +304,9 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   }])), [sidebar.threads]);
   const data = view.data && bot && view.data.botId === bot.id ? view.data : null;
   useEffect(() => { for (const row of [...(data?.conversations ?? []), ...(data?.workers ?? [])]) noteBotThread(row.threadId, true); }, [data]);
-  const conversations = useMemo(() => conversationLines(data?.conversations ?? [], live, activeThreadId), [data, live, activeThreadId]);
+  const cleared = useNeedsYouHidden();
+  const needsYouActions = useNeedsYouActions();
+  const conversations = useMemo(() => conversationLines(data?.conversations ?? [], live, activeThreadId, cleared), [data, live, activeThreadId, cleared]);
   const workers = useMemo(() => workerLines(data?.workers ?? [], live, activeThreadId), [data, live, activeThreadId]);
   const nested = useMemo(() => workerNests(conversations, workers), [conversations, workers]);
   const rowTargets = useMemo(() => {
@@ -426,6 +442,9 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     });
   }, [bot?.id, workers, conversations]);
   const openConversation = useCallback((row: ConversationLine) => openThread(row.threadId), [openThread]);
+  const markHandled = useCallback((row: ConversationLine) => { void needsYouActions.handled(row.threadId); }, [needsYouActions]);
+  // The shown Bot's dot goes quiet at once when the user just cleared its last conversation that needed them.
+  const shownSpaces = useMemo(() => bots.map((each) => each.id === bot?.id && each.needsYou && data && data.conversations.some((row) => cleared(row.threadId)) && !conversations.some((row) => row.needsYou) ? { ...each, needsYou: false } : each), [bots, bot?.id, data, conversations, cleared]);
   const openWorker = useCallback((row: WorkerLine) => openThread(row.threadId), [openThread]);
   const workerRow = useMemo(() => ({ now, onOpen: openWorker, providers, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, openWorker, providers, rowTargets, slots]);
   const botRow = list.data?.bots.find((each) => each.id === bot?.id);
@@ -482,7 +501,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
           const open = !!nest && nestOpen(row.threadId, nest);
           return (
             <div key={row.threadId} data-testid="conversation-item">
-              <ConversationRowView row={row} now={now} onOpen={openConversation} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers}
+              <ConversationRowView row={row} now={now} onOpen={openConversation} onHandled={markHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers}
                 toggle={nest ? <WorkersToggle nest={nest} open={open} title={row.title} onToggle={() => toggleNest(row.threadId, !open)} /> : null} />
               {nest && open ? (
                 <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
@@ -506,7 +525,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       </div>
       {pickingModel ? <DefaultModelDialog key={pickingModel} botId={pickingModel} onClose={() => setPickingModel(null)} /> : null}
       {editingInSidebar ? null : <footer className={glass ? "-mx-1.5 shrink-0" : "sticky bottom-0 z-10 -mx-1.5 border-t border-border"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }}>
-        <SpaceDots bots={bots} current={bot?.id ?? null} onSwitch={switchTo} onNew={() => toPanel("bot/new")} onEdit={(botId) => { switchTo(botId); setEditing(botId); }} accents={accents} themes={themes} themeOf={themeOf} onTheme={applyTheme} />
+        <SpaceDots bots={shownSpaces} current={bot?.id ?? null} onSwitch={switchTo} onNew={() => toPanel("bot/new")} onEdit={(botId) => { switchTo(botId); setEditing(botId); }} accents={accents} themes={themes} themeOf={themeOf} onTheme={applyTheme} />
       </footer>}
     </nav>
   );
