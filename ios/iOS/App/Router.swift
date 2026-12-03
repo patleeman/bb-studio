@@ -35,7 +35,7 @@ enum ShellTab: String, Hashable, CaseIterable {
     case home, conversations, library, search
 }
 
-/// All of the app's navigation in one place (round 8, as Kensico's
+/// All of the app's navigation in one place (round 8, as Atlas's
 /// Navigator): the tab showing, and one stack per tab. Home's stack holds
 /// the feed's items; Conversations' stack the conversations and everything
 /// opened from them. Beside two Duo pages the conversation is a column of

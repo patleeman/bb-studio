@@ -345,7 +345,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
 
     // MARK: Duo
 
-    /// The folded Duo (Patrick's "more native, as Kensico"): the system puts
+    /// The folded Duo (Patrick's "more native, as Atlas"): the system puts
     /// the bar's buttons and the tab bar in the reserved right column.
     func testFoldedUsesTheNativeBarAndTabBar() throws {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")

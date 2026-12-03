@@ -405,7 +405,7 @@ enum DuoDemo {
 
     /// The simulator's screen is the outer one, whose status column UIKit keeps at the window's
     /// trailing edge (84 pt) however the window is stretched, and lays the system's bars out
-    /// for. The inner screen has none: for its sizes, cancel it (as Kensico's inner-screen demo does).
+    /// for. The inner screen has none: for its sizes, cancel it (as Atlas's inner-screen demo does).
     static func innerScreenInsets(_ window: UIWindow) {
         // The window's own safe area: what the root view controller adds isn't in it.
         window.rootViewController?.additionalSafeAreaInsets.right = screenSize == nil ? 0 : -window.safeAreaInsets.right

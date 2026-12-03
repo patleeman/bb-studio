@@ -15,7 +15,7 @@ enum ShellBotState: Equatable {
     }
 }
 
-/// The app once Studio's Bots answer (round 8, native as Kensico): the
+/// The app once Studio's Bots answer (round 8, native as Atlas): the
 /// system's tab bar (Home, Conversations, Library, Search), one stack per
 /// tab with native bars. Each tab is laid out by the posture: one column on
 /// the iPhone and the folded or vertical Duo; on the open Duo its list and
@@ -121,7 +121,7 @@ enum ShellMemory {
 
 // MARK: Tabs
 
-/// The tabs, as Kensico's: SwiftUI's TabView with the tab bar only. The
+/// The tabs, as Atlas's: SwiftUI's TabView with the tab bar only. The
 /// system draws it (on the folded Duo, as the capsule in the reserved right
 /// column). Home is the feed; Conversations holds the conversations and the
 /// Bot's places pushed over them (Memory among them, as on the desktop),
@@ -440,7 +440,7 @@ enum ShellContext {
 
 // MARK: Side by side
 
-/// Conversations' tab on the open Duo (book or flat), as Kensico's two pages:
+/// Conversations' tab on the open Duo (book or flat), as Atlas's two pages:
 /// the list's column, then the conversation's stack to the window's trailing edge. The
 /// conversation is the stack's root (no Back to an empty page); what it opens
 /// pushes over it. Each screen on the stack lays out as a page and, for a
