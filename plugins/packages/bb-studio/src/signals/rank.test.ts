@@ -172,9 +172,9 @@ describe("ranking an email card's primary", () => {
       },
     });
     const rulings = await rule("mail", config, [event("1"), event("2")], answered.deps, T0);
-    // Email 2's folded call failed: the route alone was asked once more (it failed too).
-    expect(answered.asked).toHaveLength(3);
-    expect(answered.asked.map((input) => Object.keys(input.questions))).toEqual([["route", "primary"], ["route", "primary"], ["route"]]);
+    // Email 2's folded call failed at the provider: no second call, the ask's fallback.
+    expect(answered.asked).toHaveLength(2);
+    expect(answered.asked.map((input) => Object.keys(input.questions))).toEqual([["route", "primary"], ["route", "primary"]]);
     expect(ids(rulings.get("1")?.card?.actions)[0]).toBe("forward");
     expect(rulings.get("1")?.note).toMatch(/^primary: forward \(Jev 80%\); Jev: card/);
     // The ask failed and fell back to the card: Archive, without asking again.
@@ -215,6 +215,28 @@ describe("ranking an email card's primary", () => {
     }
     // Each email: the folded call, then the route alone.
     expect(bodies.map((body) => Object.keys(body.questions).join("+")).sort()).toEqual(["route", "route", "route+primary", "route+primary"]);
+  });
+
+  it("doesn't ask the route again when the provider failed, through the real System One client", async () => {
+    const bodies: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url: string | URL | Request, init?: RequestInit) => { bodies.push(JSON.parse(String(init!.body))); return new Response("down", { status: 503 }); });
+    const realJev: RulesDeps["ask"] = async (input, signal) => {
+      try { return { ok: true, answers: (await askSystemOne({ zenApiKey: "k" }, { state: input.state, questions: input.questions }, signal, {})).answers }; } catch (error) { return { ok: false, error: (error as Error).message }; }
+    };
+    const ask = { id: "1", result: "ask", question: "Needs the user?", options: { card: "Yes", drop: "No" }, card: card(), fallback: "drop", rank: "history+jev" };
+    const ruling = (await rule("mail", config, [event("1")], deps([ask], { ask: realJev }).deps, T0)).get("1")!;
+    expect(bodies).toHaveLength(1);
+    expect(ruling.result).toBe("drop");
+  });
+
+  it("logs once when the sender history can't be read, and ranks as if there were none", async () => {
+    const logs: string[] = [];
+    const broken = (id: string) => deps([cardResult(id, "history")], { log: (text) => logs.push(text), senderHistory: () => { throw new Error("no such index: feed_items_email_domain (test)"); } }).deps;
+    const first = (await rule("mail", config, [event("1"), event("2")], { ...broken("1"), runRules: async () => ({ ok: true, stdout: JSON.stringify({ results: [cardResult("1", "history"), cardResult("2", "history")] }) }) }, T0));
+    await rule("mail", config, [event("3")], broken("3"), T0);
+    expect(ids(first.get("1")?.card?.actions)[0]).toBe("archive");
+    expect(first.get("2")?.note).toMatch(/^primary: archive \(no history\)/);
+    expect(logs.filter((text) => /sender history couldn't be read.*no such index: feed_items_email_domain \(test\)/.test(text))).toHaveLength(1);
   });
 
   it("doesn't ask the route again when the folded call ran out of time", async () => {

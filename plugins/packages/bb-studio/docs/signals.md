@@ -314,12 +314,17 @@ are.
    never the body). For an `ask`, the question rides on the routing
    question (one call per email); asked there, it is never asked again.
    Routing never depends on it: Jev answers every question or none, so
-   when that call fails (other than by running out of time), the routing
-   question is asked again alone and the card gets Archive.
+   when that call fails only because an answer failed its check (the
+   primary missing, of the wrong type or not an option), the routing
+   question is asked again alone and the card gets Archive. A provider
+   failure or a timeout falls back as any ask does.
    Otherwise at most 4 questions at a time, 5 s each, and 8 s for the whole
    batch: once that is spent, the rest go out with Archive. Below 60 %
    confidence, a failure or a timeout falls back.
 5. **Archive**, otherwise.
+
+A history read that fails (a missing index, a failing query) ranks as if
+there were no history and is logged once in the source's log.
 
 Only the cards the source's `cardCap` still takes are ranked (the rest
 aren't published). The event's `note` on the Signals page starts with

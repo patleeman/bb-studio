@@ -98,6 +98,7 @@ export function withPrimary(card: CardTemplate, id: string): CardTemplate {
 
 export interface RankDeps {
   senderHistory?: RulesDeps["senderHistory"];
+  log?: RulesDeps["log"];
   ask?: RulesDeps["ask"];
   rankTimeoutMs?: number;
 }
@@ -132,10 +133,19 @@ export function rankWithoutJev(card: CardTemplate, request: RankRequest, deps: R
     if (history.address.length) return null;
     const byDomain = historyWinner(history.domain, available);
     if (byDomain) return { card: withPrimary(card, byDomain.id), note: `primary: ${byDomain.id} (domain history ${byDomain.n}/${byDomain.of})` };
-  } catch {
-    // The feed couldn't be read: rank as if there were no history.
+  } catch (error) {
+    // The feed couldn't be read (a missing index, a failing query): rank as if there were no history, and say so once.
+    warnOnce(deps, `ranking: the sender history couldn't be read, so cards rank without it: ${(error as Error)?.message ?? error}`.slice(0, 300));
   }
   return null;
+}
+
+/** Warnings already logged in this process: one line per distinct problem, not one per card. */
+const warned = new Set<string>();
+function warnOnce(deps: RankDeps, text: string): void {
+  if (warned.has(text)) return;
+  warned.add(text);
+  deps.log?.(text);
 }
 
 /** The choice question Jev answers for this card's primary. */

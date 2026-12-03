@@ -58,14 +58,19 @@ async function errorDetail(response: Response): Promise<string | null> {
   }
 }
 
+const OMITTED = "omitted a required decision.";
+const UNKNOWN_OPTION = "returned an unknown decision option.";
+/** Whether a failed ask's message says an answer failed checkedAnswers (missing, the wrong type, an unknown option), not the provider. */
+export const failedAnswerCheck = (message: string) => message.includes(OMITTED) || message.includes(UNKNOWN_OPTION);
+
 /** Every question answered with its own type, and every choice one of its options. */
 function checkedAnswers(route: JevRoute, questions: Questions, answers: Answers): Answers {
   const result: Answers = {};
   for (const [id, question] of Object.entries(questions)) {
     const answer = answers[id];
-    if (!answer || answer.type !== question.type) throw new Error(`${route.name} omitted a required decision.`);
+    if (!answer || answer.type !== question.type) throw new Error(`${route.name} ${OMITTED}`);
     if (question.type === "choice" && answer.type === "choice" && !Object.hasOwn(question.criteria, answer.choice))
-      throw new Error(`${route.name} returned an unknown decision option.`);
+      throw new Error(`${route.name} ${UNKNOWN_OPTION}`);
     result[id] = answer;
   }
   return result;

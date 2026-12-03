@@ -4,6 +4,7 @@
 // fields are data: they reach the script on stdin and Jev as JSON state.
 import { z } from "zod";
 import type { SourceConfig } from "./config";
+import { failedAnswerCheck } from "../decisions/server/system-one";
 import { jevView, type SignalEvent } from "./events";
 import { PRIMARY_QUESTION, primaryQuestion, RANK_BUDGET_MS, RANK_MODES, rankCard, rankFallback, rankFromAnswer, rankWithoutJev, type Ranked, type RankRequest } from "./rank";
 import type { Priority } from "./store";
@@ -259,10 +260,10 @@ async function askJev(source: string, config: SourceConfig, event: SignalEvent, 
   };
   try {
     let { answer, timedOut } = await askRoute(folded);
-    // Routing never depends on the primary: a call that carried it and failed (Jev answers every
-    // question or none: a bad primary fails the route too) is asked again with the route alone,
-    // unless it ran out of time.
-    if (folded && !answer.ok && !timedOut) {
+    // Routing never depends on the primary: Jev answers every question or none, so a call that
+    // carried it and failed the answer check (a primary missing, of the wrong type or not an option)
+    // is asked again with the route alone. A provider failure or a timeout falls back as before.
+    if (folded && !answer.ok && !timedOut && failedAnswerCheck(answer.error)) {
       primaryFailed = true;
       ({ answer } = await askRoute(false));
     }
