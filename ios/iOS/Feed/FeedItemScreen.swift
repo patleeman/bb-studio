@@ -40,8 +40,8 @@ enum FeedNav {
 
 /// An item opened whole (12c): its card at full size, its link and 👍/👎,
 /// and Ask about this and the actions at the foot (⋯ and the first two,
-/// the primary on the right): pinned there on an iPhone and the folded
-/// Duo, by the thumb, with the item scrolling above; under the card on the
+/// the primary on the right): pinned there on an iPhone and the Duo in
+/// one column (folded, or open with the hinge across), by the thumb, with the item scrolling above; under the card on the
 /// open Duo's right page. While its draft has the keyboard the foot is Done and the primary,
 /// kept above the keyboard. Open a moment, it's marked read.
 struct FeedItemScreen: View {
@@ -101,10 +101,10 @@ struct FeedItemPage: View {
 
     private var open: Bool { item.state == .new || item.state == .snoozed }
     private var actionsShown: Bool { open && !editing && !askingWhy }
-    /// On an iPhone and the folded Duo the actions stay pinned at the foot,
-    /// by the thumb, however long the item; the open Duo's right page keeps
-    /// them under the card.
-    private var barAtFoot: Bool { posture == .phone || posture == .folded }
+    /// On an iPhone and the Duo in one column (folded, or open with the
+    /// hinge across) the actions stay pinned at the foot, by the thumb,
+    /// however long the item; the open Duo's right page keeps them under the card.
+    private var barAtFoot: Bool { posture == .phone || posture == .folded || posture == .vertical }
 
     var body: some View {
         ScrollView {

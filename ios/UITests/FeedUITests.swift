@@ -618,6 +618,31 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(other.waitForExistence(timeout: 5) && row.exists, "another row replaces the item, the list stays")
     }
 
+    func testOpenDuoInOneColumnPinsTheActionsAtTheFoot() throws {
+        try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
+        // Open with the hinge across: one big column, the inner screen's window (`-qaBotDemo` sizes it).
+        launch(["-qaBotDemo", "chat", "-qaFeedOpen", "fd_email"])
+        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 30), "the item")
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/posture?vertical")!)
+        sleep(2)
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/portrait")!)
+        let window = app.windows.firstMatch
+        let tall = NSPredicate { _, _ in window.frame.height > 900 && window.frame.width > 600 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: tall, object: nil)], timeout: 10), .completed,
+                       "the inner screen, upright")
+        sleep(2)
+        let frame = window.frame
+        let primary = any("feedPrimary"), more = any("feedMore")
+        XCTAssertTrue(primary.waitForExistence(timeout: 10))
+        XCTAssertFalse(any("listColumn").exists, "one column")
+        XCTAssertGreaterThan(primary.frame.minY, frame.height * 0.8, "pinned at the foot")
+        XCTAssertGreaterThan(primary.frame.minY, any("feedAskField").frame.maxY, "under Ask")
+        XCTAssertGreaterThan(primary.frame.midX, frame.midX, "on the right")
+        XCTAssertGreaterThan(primary.frame.minX, more.frame.maxX - 1, "⋯ to its left")
+        XCTAssertGreaterThanOrEqual(primary.frame.height, 54, "a step larger on the Duo")
+        capture("feed-duo-open-onecol-item")
+    }
+
     /// The open Duo's whole window (the screen shot holds only the outer screen's part), into the app's Documents.
     private func capture(_ name: String) {
         guard ProcessInfo.processInfo.environment["FEED_OUT"] != nil else { return }
