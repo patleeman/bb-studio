@@ -285,7 +285,26 @@ final class FeedUITests: ServerIsolatedUITestCase {
         XCTAssertGreaterThanOrEqual(primary.frame.height, isDuo ? 54 : 48, "the row's full height")
         XCTAssertGreaterThanOrEqual(primary.frame.width, isDuo ? 148 : 124, "wide")
         XCTAssertGreaterThanOrEqual(primary.frame.height, second.frame.height, "the biggest target")
+        // Pinned at the foot, under Ask, without scrolling.
+        XCTAssertTrue(primary.isHittable, "in reach as it opens")
+        XCTAssertGreaterThan(primary.frame.minY, window.height * 0.7, "at the foot")
+        XCTAssertGreaterThan(primary.frame.minY, any("feedAskField").frame.maxY, "under Ask")
         shot("item-primary-right")
+
+        // A long item scrolls above the pinned row; the row stays put.
+        app.terminate()
+        launch(["-qaFeedOpen", "fd_brief"])
+        let pinned = any("feedPrimary")
+        XCTAssertTrue(pinned.waitForExistence(timeout: 30))
+        let before = pinned.frame
+        XCTAssertTrue(pinned.isHittable, "in reach before scrolling")
+        XCTAssertGreaterThan(before.minY, window.height * 0.7, "at the foot")
+        shot("item-long-pinned-top")
+        any("feedItemScreen").swipeUp()
+        any("feedItemScreen").swipeUp()
+        XCTAssertEqual(pinned.frame.minY, before.minY, accuracy: 1, "it stays while the item scrolls")
+        XCTAssertTrue(pinned.isHittable)
+        shot("item-long-pinned")
 
         // An OK primary shows alone, still on the right.
         app.terminate()
