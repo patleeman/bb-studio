@@ -1346,6 +1346,25 @@ export class BotThreads {
     return after;
   }
 
+  /** The Bot whose worker this is when it may become a conversation (Make a conversation's menu item), else null. */
+  workerOf(threadId: string): string | null {
+    const rec = this.get(threadId);
+    return rec?.kind === "worker" && !this.staysWorker(threadId) ? rec.botId : null;
+  }
+
+  /**
+   * Why a thread can't become a conversation, or null: a runner, a project's
+   * lead and Studio's own helpers are workers by their job (as a
+   * conversation they'd lose their tools).
+   */
+  staysWorker(threadId: string): string | null {
+    const signals = this.signals();
+    if (signals.runnerBot(threadId)) return "That's a runner; it stays with its bot.";
+    if (signals.leadThreads.has(threadId)) return "That's a project's lead; it stays a worker.";
+    if (signals.internal.has(threadId)) return "That's one of Studio's own helper threads; it stays a worker.";
+    return null;
+  }
+
   /**
    * Makes an existing thread (a worker, or one with no row yet) a
    * conversation of `botId`, listed in the sidebar: the user's or Main's own
@@ -1357,11 +1376,8 @@ export class BotThreads {
   adoptConversation(threadId: string, botId: string, options: { title?: string | null; workers?: readonly string[] } = {}): BotThreadRecord {
     const before = this.get(threadId);
     if (before?.isMain) throw new Error("Main is already a conversation.");
-    // A runner, a project's lead and Studio's own helpers are workers by their job: as a conversation they'd lose their tools.
-    const signals = this.signals();
-    if (signals.runnerBot(threadId)) throw new Error("That's a runner; it stays with its bot.");
-    if (signals.leadThreads.has(threadId)) throw new Error("That's a project's lead; it stays a worker.");
-    if (signals.internal.has(threadId)) throw new Error("That's one of Studio's own helper threads; it stays a worker.");
+    const stays = this.staysWorker(threadId);
+    if (stays) throw new Error(stays);
     const now = this.now();
     const title = options.title === undefined ? undefined : options.title?.trim().slice(0, 200) || null;
     const moved = (options.workers ?? []).map((id) => this.get(id)).filter((rec): rec is BotThreadRecord => !!rec && rec.kind === "worker" && rec.botId === botId && rec.threadId !== threadId && rec.ownerConversationId !== threadId);

@@ -620,3 +620,10 @@ it("won't adopt Studio's own hidden helper fork, which has no row yet", async ()
   threads.set("helper", { id: "helper", title: "Skill review", originKind: "fork", originPluginId: "studio", visibility: "hidden", sourceThreadId: "thr_main", createdAt: 7 });
   await expect(server.rpc.bot_conversation_adopt({ threadId: "helper", botId: "dot" })).rejects.toThrow(/helper/);
 });
+
+it("won't adopt a runner's thread before the runner has saved its id: its metadata says it is one", async () => {
+  const { server, threads } = await setup();
+  threads.set("run_new", { id: "run_new", title: "Prices", createdAt: 7, pluginMetadata: { runner: "run_1", bot: "dot" } } as never);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "run_new", botId: "dot" })).rejects.toThrow("That's a runner; it stays with its bot.");
+  expect(server.store.get("run_new")).toBeNull();
+});

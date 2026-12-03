@@ -343,10 +343,7 @@ export function registerStudioRpc({
     bot_listed_threads: () => ({ threadIds: [...new Set([...ownedThreads.all(), ...sideThreads.threadIds()])] }),
     bot_side_thread_open: async ({ threadId, messageId }) => { const opened = await botThreads.messageThreads.reply({ threadId, messageId }); return { threadId: opened.threadId, created: opened.created }; },
     bot_thread_owner: async ({ threadId }) => ({ botId: ownedThreads.ownerOf(threadId) ?? runners.forThread(threadId)?.bot_id ?? await botThreads.owner(threadId) }),
-    bot_conversation_owner: ({ threadId }) => {
-      const rec = botThreads.store.get(threadId);
-      return { botId: botThreads.store.conversationBot(threadId) ?? bots.list().find((bot) => bot.threadId === threadId)?.id ?? null, workerOf: rec?.kind === "worker" ? rec.botId : null };
-    },
+    bot_conversation_owner: ({ threadId }) => ({ botId: botThreads.store.conversationBot(threadId) ?? bots.list().find((bot) => bot.threadId === threadId)?.id ?? null, workerOf: botThreads.store.workerOf(threadId) }),
     bot_thread_release: ({ threadId }) => ownedThreads.release(threadId),
     bot_welcome: onboarding.bot_welcome,
     bot_welcome_opened: onboarding.bot_welcome_opened,

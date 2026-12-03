@@ -706,4 +706,9 @@ it("won't adopt a Main, a runner, a project's lead or Studio's helper thread as 
   expect(() => store.adoptConversation("thr_lead", "bot_dot")).toThrow(/project's lead/);
   expect(() => store.adoptConversation("thr_review", "bot_dot")).toThrow(/helper/);
   expect(["thr_runner", "thr_lead", "thr_review"].map((id) => store.get(id)?.kind)).toEqual(["worker", "worker", "worker"]);
+  // Make a conversation isn't offered on them; it is on a worker that may become one.
+  expect(["thr_runner", "thr_lead", "thr_review"].map((id) => store.workerOf(id))).toEqual([null, null, null]);
+  await store.classify({ id: "thr_run" });
+  expect(store.workerOf("thr_run")).toBe("bot_scout");
+  expect(store.workerOf("thr_main")).toBeNull();
 });
