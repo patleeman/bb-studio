@@ -1003,6 +1003,10 @@
       "title": "hides the split action for %s"
     },
     {
+      "file": "apps/app/src/components/pickers/ModelReasoningPicker.test.tsx",
+      "title": "exposes the pressed provider while switching (compact=%s)"
+    },
+    {
       "file": "apps/server/test/system/cli-command.test.ts",
       "title": "links the launcher into a PATH folder and removes it again"
     },
