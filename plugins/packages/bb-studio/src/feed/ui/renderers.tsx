@@ -242,7 +242,7 @@ function Inline({ nodes, open }: { nodes: BriefInline[]; open: RendererProps["op
       case "strong": return <strong key={index} className="font-semibold text-foreground"><Inline nodes={node.children} open={open} /></strong>;
       case "em": return <em key={index}><Inline nodes={node.children} open={open} /></em>;
       case "link": return (
-        <a key={index} href={node.href} className="text-primary-color underline decoration-primary-color/40 underline-offset-2 hover:decoration-primary-color"
+        <a key={index} href={node.href} className="font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-2 hover:decoration-foreground"
           onClick={(event) => { event.preventDefault(); open(node.href, node.href); }}>
           <Inline nodes={node.children} open={open} />
         </a>

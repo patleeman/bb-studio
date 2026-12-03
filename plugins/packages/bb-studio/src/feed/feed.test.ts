@@ -404,6 +404,16 @@ describe("feed tools in sessions", () => {
     }
     expect(scopeTools({ kind: "classifier", full, providerId: "codex", lean: false, deferSupported: true }).loaded).toEqual([]);
   });
+  it("registers feed_publish with the brief payload and an example in its text", async () => {
+    const { registerFeedTools } = await import("./tools");
+    const tools: { name: string; description: string }[] = [];
+    registerFeedTools({ agents: { registerTool: (tool: { name: string; description: string }) => { tools.push(tool); } } } as never, () => setup().feed);
+    const publish = tools.find((tool) => tool.name === "feed_publish")!.description;
+    expect(publish).toContain('kind "brief"');
+    expect(publish).toContain("at most 8 sections, 12 items each, 6 links per item");
+    expect(publish).toContain('"label": "AI labs", "accent": "violet"');
+    expect(publish).not.toMatch(/\$\{/);
+  });
 });
 
 describe("👎 goes back to the publisher", () => {
@@ -1604,7 +1614,7 @@ describe("the brief kind", () => {
     expect(checked.resolved.finish).toBe("read");
   });
 
-  it("takes a publisher's own Save as page, Done and Snooze (Kensico's shape)", () => {
+  it("takes a publisher's own Save as page, Done and Snooze (a news publisher's shape)", () => {
     const checked = validatePublish(brief({ actions: [{ id: "save_page", label: "Save as page", type: "script", script: "brief", outcome: "saved" }, { id: "finish", label: "Done", type: "close", outcome: "done" }, "snooze"], finish: "finish" }), T0);
     expect(checked.resolved.actions.map((action) => action.id)).toEqual(["save_page", "finish", "snooze", "wont_do"]);
   });
