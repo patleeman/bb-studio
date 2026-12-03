@@ -307,6 +307,7 @@ describe("Show in Finder in the file tab header", () => {
     render(
       <SecondaryPanelFilePreview
         activePath="/work/shot9.png"
+        contentUpdatedAt={0}
         filePreview={
           {
             kind: "image",
@@ -332,6 +333,7 @@ describe("Show in Finder in the file tab header", () => {
     render(
       <SecondaryPanelFilePreview
         activePath="/work/shot9.png"
+        contentUpdatedAt={0}
         filePreview={undefined}
         isLoading
         localPath={null}
