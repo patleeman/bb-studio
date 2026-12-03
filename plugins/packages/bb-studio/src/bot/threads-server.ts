@@ -598,6 +598,47 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { threadId: thread.id, projectId: thread.projectId ?? projectId };
   };
 
+  /**
+   * Makes an existing thread a conversation of a Bot (a worker the user or
+   * Main wants to keep talking in): listed, theirs (no sweep moves it back).
+   * The workers it started move under it. Refuses a Main, an archived
+   * thread, a thread BB doesn't have, and a conversation already (with only
+   * a title, that renames it). Answers the record and what happened.
+   */
+  const adoptConversation = async ({ threadId, botId, title }: { threadId: string; botId?: string; title?: string | null }): Promise<{ rec: BotThreadRecord; renamed: boolean }> => {
+    const rec = store.get(threadId);
+    const main = deps.bots().find((bot) => bot.threadId === threadId);
+    if (rec?.isMain || main) throw new Error(`That is ${main?.name ?? "the Bot"}'s Main, already a conversation.`);
+    const id = botId ?? rec?.botId ?? botOrCurrent(undefined);
+    if (!id || !deps.bots().some((bot) => bot.id === id)) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first.");
+    if (rec?.kind === "conversation") {
+      if (rec.botId !== id) throw new Error("That thread is another Bot's conversation.");
+      if (title === undefined) throw new Error("That thread is already a conversation.");
+      return { rec: store.update(threadId, { title }), renamed: true };
+    }
+    const thread = (await store.facts([threadId])).get(threadId);
+    if (!thread) throw new Error(`No thread ${threadId}.`);
+    if (thread.archivedAt) throw new Error("That thread is archived; unarchive it first.");
+    // The workers it started (at any depth), by BB's record of who spawned whom: they move under it.
+    const candidates = store.all(id).filter((each) => each.kind === "worker" && each.archivedAt === null && each.threadId !== threadId && each.ownerConversationId !== threadId);
+    const workers: string[] = [];
+    if (candidates.length) {
+      const read = await store.facts(candidates.map((each) => each.threadId));
+      const mine = new Set([threadId]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const each of candidates) {
+          const facts = read.get(each.threadId);
+          const spawner = [facts?.originKind === "fork" ? facts.sourceThreadId : null, facts?.parentThreadId, facts?.lifecycleOwnerThreadId].find((one) => !!one && mine.has(one));
+          if (spawner && !mine.has(each.threadId)) { mine.add(each.threadId); workers.push(each.threadId); grew = true; }
+        }
+      }
+    }
+    const adopted = store.adoptConversation(threadId, id, { ...(title !== undefined ? { title } : {}), workers });
+    deps.log(`Conversations and workers: ${threadId} is a conversation of ${id} now${workers.length ? `, with ${workers.length} worker(s)` : ""}.`);
+    return { rec: adopted, renamed: false };
+  };
+
   const library = async (botId: string | undefined) => {
     const id = botOrCurrent(botId);
     if (!id) return { botId: null, items: [] };
@@ -657,6 +698,10 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     bot_fork_conversation: (input: { threadId: string; messageId: string; turnId: string | null; sourceSeqEnd: number }) => forkConversation(input),
     bot_thread_reply: (input: { threadId: string; messageId: string; turnId?: string | null; sourceSeqEnd?: number | null }) => messageThreads.reply(input),
     bot_conversation_start: (input: { botId: string; request: NewConversationRequest }) => startConversation(input),
+    bot_conversation_adopt: async (input: { threadId: string; botId?: string; title?: string | null }) => {
+      const { rec, renamed } = await adoptConversation(input);
+      return { threadId: rec.threadId, botId: rec.botId, renamed };
+    },
     bot_ask: (input: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null } }) => ask(input),
   };
 
@@ -704,6 +749,30 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       if (rec.kind === "worker") return "A worker doesn't talk to the user. End your turn with the question; your Bot raises it in its conversation.";
       store.setNeedsYou(target, reason, "bot");
       return reason ? "Marked: this conversation shows as needing the user (one push to their phone) until they reply." : "Cleared.";
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "conversation_adopt",
+    description: "From your Main only: make an existing thread (one of your workers, or a thread with no Bot yet) one of your conversations with the user, listed in their sidebar and phone, with an optional title. The workers it started move under it; no later sweep makes it a worker again. On a thread that is already your conversation, only a title is allowed: it renames it.",
+    parameters: z.object({
+      threadId: z.string().min(1).max(200).describe("The thread to make a conversation (thr_…)"),
+      title: z.string().trim().min(1).max(200).optional().describe("Its title in the sidebar; omitted: BB's title"),
+    }),
+    execute: async ({ threadId, title }, ctx) => {
+      const here = ctx.threadId ? store.get(ctx.threadId) : null;
+      const bot = deps.bots().find((each) => each.threadId === ctx.threadId) ?? (here?.isMain ? deps.bots().find((each) => each.id === here.botId) : undefined);
+      if (!bot) return "Only your Main can make a thread a conversation. Ask in Main, or tell the user to use the worker's menu (Make a conversation).";
+      const target = threadId.replace(/^@?thread:/, "").replace(/^\/threads\//, "");
+      if (target === ctx.threadId) return "This is Main, already a conversation.";
+      const rec = store.get(target);
+      if (rec && rec.botId !== bot.id) return "That thread is another Bot's; only that Bot's Main can adopt it.";
+      try {
+        const { rec: done, renamed } = await adoptConversation({ threadId: target, botId: bot.id, ...(title !== undefined ? { title } : {}) });
+        return renamed ? `Renamed: @thread:${done.threadId} is "${done.title}".` : `@thread:${done.threadId} is a conversation now, in the user's sidebar${done.title ? ` as "${done.title}"` : ""}.`;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
     },
   });
 
@@ -759,5 +828,5 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  return { store, text, rpc, botOrCurrent, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you"] as const };
+  return { store, text, rpc, botOrCurrent, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
 }

@@ -300,6 +300,18 @@ export const botThreadsSchemas = {
     input: z.object({ botId, request: newConversationRequest }),
     output: z.object({ threadId: z.string(), projectId: z.string().nullable() }),
   },
+  /**
+   * Makes an existing thread (a worker, or a thread no Bot has) a
+   * conversation of a Bot (`botId`, else the thread's own Bot, else the
+   * current one), listed in the sidebar; no later sweep makes it a worker
+   * again. The workers it started move under it. `title` names it. Refused
+   * on a Main and an archived thread; on a conversation already, only with
+   * a title, which renames it (`renamed`).
+   */
+  bot_conversation_adopt: {
+    input: z.object({ threadId, botId: botId.optional(), title: z.string().trim().min(1).max(200).optional() }),
+    output: z.object({ threadId: z.string(), botId: z.string(), renamed: z.boolean() }),
+  },
   bot_ask: {
     input: z.object({
       text: z.string().trim().min(1).max(20_000),

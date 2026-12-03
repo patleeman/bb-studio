@@ -1347,6 +1347,33 @@ export class BotThreads {
   }
 
   /**
+   * Makes an existing thread (a worker, or one with no row yet) a
+   * conversation of `botId`, listed in the sidebar: the user's or Main's own
+   * call, so no later rule moves it back (source "user"). `title` names it
+   * (omitted: the title stays). `workers` are threads it started: they move
+   * under it. Workers already owned by it stay so. Main can't be adopted.
+   */
+  adoptConversation(threadId: string, botId: string, options: { title?: string | null; workers?: readonly string[] } = {}): BotThreadRecord {
+    const before = this.get(threadId);
+    if (before?.isMain) throw new Error("Main is already a conversation.");
+    const now = this.now();
+    const title = options.title === undefined ? undefined : options.title?.trim().slice(0, 200) || null;
+    const moved = (options.workers ?? []).map((id) => this.get(id)).filter((rec): rec is BotThreadRecord => !!rec && rec.kind === "worker" && rec.botId === botId && rec.threadId !== threadId && rec.ownerConversationId !== threadId);
+    this.deps.db.transaction(() => {
+      this.deps.db.prepare(`INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, owner_conversation_id, title, source, created_at, updated_at, activity_at)
+          VALUES (?, ?, 'conversation', 0, NULL, ?, 'user', ?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET bot_id = excluded.bot_id, kind = 'conversation', is_main = 0, owner_conversation_id = NULL, archived_at = NULL,
+          title = CASE WHEN ? THEN excluded.title ELSE bot_threads.title END, source = 'user', updated_at = excluded.updated_at`)
+        .run(threadId, botId, title ?? null, now, now, now, title === undefined ? 0 : 1);
+      const own = this.deps.db.prepare("UPDATE bot_threads SET owner_conversation_id = ?, updated_at = ? WHERE thread_id = ?");
+      for (const rec of moved) own.run(threadId, now, rec.threadId);
+    })();
+    const after = this.get(threadId)!;
+    this.deps.changed([...rowChanges(before, after), ...(moved.length ? [{ botId, kinds: ["workers" as const] }] : [])]);
+    return after;
+  }
+
+  /**
    * The Bot's Main moved to `threadId` (a new Main, or Make this the Main):
    * that conversation is its Main, in the sidebar, and every other one of
    * the Bot's is not. The old Main stays an ordinary conversation.

@@ -65,6 +65,8 @@ const BOT_OWN_TOOLS = [
  * full tools: the old read-only side-thread rule is gone.
  */
 const CONVERSATION_TOOLS = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", CONTINUE_TOOL] as const;
+/** Only a Bot's Main gets these: making a thread one of its conversations (src/bot/threads-server.ts). */
+const MAIN_TOOLS = ["conversation_adopt"] as const;
 /** Only a runner's thread gets this (src/runners.ts). */
 const RUNNER_TOOLS = ["runner_report"] as const;
 /** The feed's publishing tools (src/feed/tools.ts): every kind of thread may publish. A Signals source's owner adds drafts to its cards (src/server/signals-wiring.ts). */
@@ -259,7 +261,7 @@ export async function setupAgentConfig({
     const which = bot ? conversationNote(context.thread.id) : "";
     // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
     const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
-    const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).

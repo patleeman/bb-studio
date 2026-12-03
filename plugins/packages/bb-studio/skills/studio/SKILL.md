@@ -675,6 +675,14 @@ File not found.
   `[Continued in …](/threads/thr_…)` link under it (the phone shows
   the link; the desktop shows the card). The older **Fork conversation from here** copies
   the whole history; use it only when the user asks for a fork.
+- **Making a worker a conversation**: when the user wants to keep talking
+  in a thread that is one of your workers (or a thread no Bot has), call
+  `conversation_adopt { threadId, title? }` from Main (only Main has it).
+  It becomes one of your conversations, in their sidebar and phone, and
+  stays one; the workers it started move under it. Main can't be adopted,
+  nor an archived thread or another Bot's; on a thread that is already your
+  conversation, only a `title` is taken, and it renames it. The user can do
+  the same with **Make a conversation** on the worker's menu.
 
 ### Runs, findings and areas
 

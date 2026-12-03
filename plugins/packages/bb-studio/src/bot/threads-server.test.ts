@@ -558,3 +558,44 @@ it("debounces the 8-second thread.created reconcile timer across bulk creations 
     vi.useRealTimers();
   }
 });
+
+it("makes a worker a conversation from the sidebar's menu: listed in the Bot's sidebar, with the workers it started under it", async () => {
+  const { server, changed } = await setup();
+  changed.mockClear();
+  expect(await server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar rewrite" })).toEqual({ threadId: "lead", botId: "dot", renamed: false });
+  expect(server.store.get("lead")).toMatchObject({ kind: "conversation", source: "user", title: "Sidebar rewrite", ownerConversationId: null });
+  // The reviewer the lead started is the lead's worker now.
+  expect(server.store.get("review")?.ownerConversationId).toBe("lead");
+  expect(changed).toHaveBeenCalled();
+  const view = await server.rpc.bot_threads_view({});
+  expect(view.conversations.map((each) => each.title)).toContain("Sidebar rewrite");
+  expect(view.workers.map((each) => [each.threadId, each.ownerConversationId])).toEqual([["review", "lead"]]);
+  // A conversation already: only a title renames it.
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "lead" })).rejects.toThrow(/already a conversation/);
+  expect(await server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar" })).toMatchObject({ renamed: true });
+  expect(server.store.get("lead")?.title).toBe("Sidebar");
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "thr_main" })).rejects.toThrow(/Main/);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "redesign", botId: "home", title: "x" })).rejects.toThrow(/another Bot/);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "nope" })).rejects.toThrow(/No thread/);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "review", botId: "gone" })).rejects.toThrow(/No Bot/);
+  // Studio's next sweep leaves it a conversation.
+  server.reconcile();
+  expect(server.store.get("lead")?.kind).toBe("conversation");
+});
+
+it("lets only a Bot's Main adopt a thread as a conversation, never Main itself or another Bot's thread", async () => {
+  // Not from a conversation, a worker, or a thread no Bot has.
+  for (const from of ["redesign", "lead", undefined]) {
+    expect(await (await setup()).harness.callAgentTool("conversation_adopt", { threadId: "review" }, from ? { threadId: from } : {})).toMatch(/Only your Main/);
+  }
+  const x = await setup();
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "thr_main" }, { threadId: "thr_main" })).toMatch(/This is Main/);
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "thr_home" }, { threadId: "thr_main" })).toMatch(/another Bot's/);
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "redesign" }, { threadId: "thr_main" })).toMatch(/already a conversation/);
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "lead", title: "Sidebar rewrite" }, { threadId: "thr_main" })).toBe('@thread:lead is a conversation now, in the user\'s sidebar as "Sidebar rewrite".');
+  expect(x.server.store.get("lead")).toMatchObject({ kind: "conversation", botId: "dot", title: "Sidebar rewrite" });
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "@thread:lead", title: "Sidebar" }, { threadId: "thr_main" })).toBe('Renamed: @thread:lead is "Sidebar".');
+  // An archived thread comes back first.
+  x.threads.set("old", { id: "old", title: "Old", archivedAt: 9 });
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "old" }, { threadId: "thr_main" })).toMatch(/archived/);
+});
