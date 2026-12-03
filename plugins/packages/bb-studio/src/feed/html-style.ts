@@ -94,6 +94,20 @@ export const FEED_HTML_CSS = `
 
 .feed-html .muted { color: var(--fh-muted); }
 
+/* An image that isn't loaded (images are off until the user asks): where it comes from. */
+.feed-html .img-off {
+  display: inline-flex; align-items: center; gap: 0.5em; max-width: 100%; vertical-align: middle;
+  font-size: 0.82em; line-height: 1.4; color: var(--fh-muted);
+  border: 1px dashed var(--fh-border); border-radius: calc(var(--fh-radius) - 2px); background: var(--fh-sunk);
+  padding: 0.4em 0.75em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.feed-html .img-off::before {
+  content: ""; flex: none; width: 1.1em; height: 0.85em; border: 1.5px solid currentColor; border-radius: 2px;
+  background: linear-gradient(135deg, transparent 52%, currentColor 52%, currentColor 64%, transparent 64%);
+  opacity: 0.8;
+}
+.feed-html figure > .img-off { display: flex; }
+
 .feed-html span.blue { --fh-accent: var(--fh-blue); --fh-accent-text: var(--fh-blue-text); }
 .feed-html span.green { --fh-accent: var(--fh-green); --fh-accent-text: var(--fh-green-text); }
 .feed-html span.amber { --fh-accent: var(--fh-amber); --fh-accent-text: var(--fh-amber-text); }

@@ -655,7 +655,7 @@ final class FeedHTMLPageTests: XCTestCase {
 
     func testThePageHasTheStylesheetTheTokensAndANonceOnlyCSP() {
         let page = FeedHTMLPage.document(html: "<h2>Atlas</h2>", tokens: FeedHTMLPage.tokens(look), fontSize: 15, nonce: "n0nce")
-        XCTAssertTrue(page.contains(#"content="default-src 'none'; img-src https:; style-src 'nonce-n0nce'""#), "no script, no other style, https images only")
+        XCTAssertTrue(page.contains(#"content="default-src 'none'; img-src 'none'; style-src 'nonce-n0nce'""#), "no script, no other style, no images")
         XCTAssertEqual(page.components(separatedBy: #"<style nonce="n0nce">"#).count - 1, 2, "only its own two style blocks")
         XCTAssertTrue(page.contains(FeedHTMLStyleSheet.css), "the desktop's stylesheet, as is")
         XCTAssertTrue(page.contains("--foreground:\(look.tokens.ink);"))
@@ -663,6 +663,25 @@ final class FeedHTMLPageTests: XCTestCase {
         XCTAssertTrue(page.contains("color-scheme:dark"))
         XCTAssertTrue(page.contains(".feed-html{--fh-size:15.00px}"))
         XCTAssertTrue(page.contains(#"<body><div class="feed-html"><h2>Atlas</h2></div></body>"#))
+    }
+
+    func testImagesAreOffUntilTheUserLoadsThem() {
+        let html = #"<p>Latency</p><figure><img src="https://cdn.example.org/a.png?x=1&amp;y=2" alt="p95 &quot;week&quot;" loading="lazy" decoding="async" referrerpolicy="no-referrer"><figcaption>Week</figcaption></figure><IMG src="https://example.com/b.png">"#
+        XCTAssertTrue(FeedHTMLPage.hasImages(html))
+        XCTAssertFalse(FeedHTMLPage.hasImages("<p>&lt;img src=x&gt; is text</p>"), "escaped text isn't an image")
+        let off = FeedHTMLPage.document(html: html, tokens: FeedHTMLPage.tokens(look), fontSize: 15, nonce: "n")
+        XCTAssertTrue(off.contains("img-src 'none';"), "the CSP loads no image")
+        XCTAssertFalse(off.lowercased().contains("<img"), "no image tag in the page")
+        XCTAssertTrue(off.contains(#"<figure><span class="img-off">Image from cdn.example.org</span><figcaption>Week</figcaption></figure>"#))
+        XCTAssertTrue(off.contains(#"<span class="img-off">Image from example.com</span>"#))
+        let on = FeedHTMLPage.document(html: html, tokens: FeedHTMLPage.tokens(look), fontSize: 15, images: true, nonce: "n")
+        XCTAssertTrue(on.contains("img-src https:;"), "after Load images: https images")
+        XCTAssertTrue(on.contains(#"<img src="https://cdn.example.org/a.png?x=1&amp;y=2""#))
+        XCTAssertFalse(on.contains("img-off\""))
+        // A placeholder's text is escaped, whatever the source says.
+        XCTAssertEqual(FeedHTMLPage.imageHost("not a url"), "the web")
+        XCTAssertEqual(FeedHTMLPage.imagesOff(#"<img src="https://ex&lt;b&gt;.com/">"#).contains("<b>"), false)
+        XCTAssertTrue(FeedHTMLStyleSheet.css.contains(".img-off"))
     }
 
     func testTheTokensFollowTheLookAndOnlyHexColorsGetIn() {

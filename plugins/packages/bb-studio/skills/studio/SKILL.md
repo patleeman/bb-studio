@@ -516,16 +516,21 @@ with Studio's one stylesheet, in the app's theme, light and dark. `markdown`
 stays required: it is the fallback for an older app, and `summary` is what
 Home's row, the widgets and the lock screen show.
 
-Studio cleans the HTML when you publish (and each app cleans it again), at
-most 64 KB. It keeps only these elements:
+Studio cleans the HTML when you publish (and each app cleans it again).
+What it stores is at most 64 KB: cleaning adds attributes to each link and
+image and writes a bare `&` or `<` as an entity, so HTML near the cap can
+be refused once cleaned. It keeps only these elements:
 
 - `h2`, `h3`, `h4` (`h1` reads as `h2`; the card's title is the top
   heading, so don't repeat it), `p`, `br`, `hr`, `ul`, `ol`, `li`, `strong`, `em`, `b`, `i`,
   `code`, `pre`, `blockquote`
 - `a` with an `https://` `href`: it opens in the browser
 - `table`, `thead`, `tbody`, `tr`, `th`, `td` (`colspan`, `rowspan`)
-- `figure`, `figcaption`, `img` with an `https://` `src` and `alt`: loaded
-  lazily, never wider than the card
+- `figure`, `figcaption`, `img` with an `https://` `src` and `alt`, never
+  wider than the card. Images are off until the user taps Load images on
+  the card (a remote image tells its server the card was read): each shows
+  "Image from <host>" until then, so say what it shows in the text or the
+  `figcaption` too
 - `span` and `div` with Studio's classes:
 
 | Class | On | What it draws |

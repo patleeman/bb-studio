@@ -323,12 +323,22 @@ final class FeedUITests: ServerIsolatedUITestCase {
             XCTAssertTrue(web.staticTexts[text].exists, text)
         }
         XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Risk:'")).firstMatch.exists, "the callout")
+        // Its image is off: a placeholder naming the host, and Load images above the body.
+        XCTAssertTrue(web.staticTexts["Image from example.com"].exists, "the image's placeholder")
+        XCTAssertTrue(web.staticTexts["p95 latency, last 7 days."].exists, "its caption")
+        let load = app.buttons["feedHTMLLoadImages"]
+        XCTAssertTrue(load.exists, "Load images")
         // The whole body is about 860 points tall on an iPhone: taller than the screen, so the screen scrolls it.
         XCTAssertGreaterThan(web.frame.height, 700, "as tall as its content, not a scrolling box")
         let primary = any("feedPrimary")
         XCTAssertEqual(primary.label, "OK")
         XCTAssertFalse(any("feedAction-save_page").exists, "Save as page isn't beside OK")
         shot("update-top")
+        load.tap()
+        XCTAssertTrue(load.waitForNonExistence(timeout: 5), "Load images goes once tapped")
+        XCTAssertTrue(web.staticTexts["Image from example.com"].waitForNonExistence(timeout: 10), "the page loads again with its image")
+        XCTAssertTrue(web.staticTexts["p95 latency, last 7 days."].waitForExistence(timeout: 10))
+        shot("update-images-loaded")
         any("feedMore").tap()
         XCTAssertTrue(menuItem("Save as page").waitForExistence(timeout: 5), "Save as page, in ⋯")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()

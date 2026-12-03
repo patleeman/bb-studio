@@ -14,8 +14,12 @@ import WebKit
 ///
 /// The page runs nothing: content JavaScript is off, and its CSP lets in
 /// only its own two style blocks (by nonce: no `style` attribute, no
-/// `<style>` from the HTML) and https images. It never navigates: a link
-/// opens in the browser.
+/// `<style>` from the HTML). It never navigates: a link opens in the browser.
+///
+/// Images are off until the user taps Load images: a remote image tells its
+/// server the card was read. Until then the CSP is `img-src 'none'` and each
+/// image is a placeholder that names its host; after the tap the page loads
+/// again with `img-src https:` and the images. Nothing is remembered.
 enum FeedHTMLPage {
     /// The stylesheet's tokens from a look: the desktop's names, `#rrggbb` values.
     struct Tokens: Equatable {
@@ -45,18 +49,48 @@ enum FeedHTMLPage {
         return UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize
     }
 
-    /// The whole page: the CSP, the tokens, the stylesheet, and the HTML in a `.feed-html` block.
-    static func document(html: String, tokens: Tokens, fontSize: CGFloat, nonce: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")) -> String {
+    /// The whole page: the CSP, the tokens, the stylesheet, and the HTML in a `.feed-html` block. Its images load only when `images`.
+    static func document(html: String, tokens: Tokens, fontSize: CGFloat, images: Bool = false, nonce: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")) -> String {
         let vars = tokens.values.map { "\($0.0):\($0.1);" }.joined()
         let size = String(format: "%.2f", fontSize)
+        let body = images ? html : imagesOff(html)
         return """
         <!doctype html><html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'nonce-\(nonce)'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(images ? "https:" : "'none'"); style-src 'nonce-\(nonce)'">
         <style nonce="\(nonce)">:root{color-scheme:\(tokens.dark ? "dark" : "light");\(vars)}html,body{margin:0;padding:0;background:transparent;-webkit-touch-callout:default}.feed-html{--fh-size:\(size)px}</style>
         <style nonce="\(nonce)">\(FeedHTMLStyleSheet.css)</style>
-        </head><body><div class="feed-html">\(html)</div></body></html>
+        </head><body><div class="feed-html">\(body)</div></body></html>
         """
+    }
+
+    /// An `<img>` tag in the server's cleaned HTML: there, every `<`, `>` and `"` in a value is an entity.
+    private static let imageTag = /<img\b[^>]*>/.ignoresCase()
+
+    static func hasImages(_ html: String) -> Bool { html.contains(imageTag) }
+
+    /// Each image as its placeholder: "Image from <host>" (the stylesheet's `.img-off`).
+    static func imagesOff(_ html: String) -> String {
+        html.replacing(imageTag) { match in
+            let src = String(match.output).firstMatch(of: /\ssrc="([^"]*)"/).map { String($0.output.1) } ?? ""
+            return #"<span class="img-off">Image from "# + escape(imageHost(entities(src))) + "</span>"
+        }
+    }
+
+    /// The host an image would load from, with its port, as the desktop names it.
+    static func imageHost(_ src: String) -> String {
+        guard let url = URL(string: src), let host = url.host(percentEncoded: false), !host.isEmpty else { return "the web" }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
+
+    private static func entities(_ text: String) -> String {
+        text.replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     enum Decision: Equatable {
@@ -75,20 +109,35 @@ enum FeedHTMLPage {
 }
 
 /// A text card's HTML body, as tall as its content: the screen's own scroll
-/// view scrolls it, and text selects as in Safari.
+/// view scrolls it, and text selects as in Safari. Its images are off until
+/// the user taps Load images (this card, this time).
 struct FeedHTMLView: View {
     let html: String
     @Environment(\.look) private var look
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @State private var height: CGFloat = 0
+    /// The HTML whose images the user loaded: new HTML starts with them off again.
+    @State private var loadedFor: String?
 
     var body: some View {
-        let document = FeedHTMLPage.document(html: html, tokens: FeedHTMLPage.tokens(look), fontSize: FeedHTMLPage.fontSize(typeSize), nonce: Self.nonce)
-        FeedHTMLWebView(document: document, height: $height, open: { openURL($0) })
-            .frame(maxWidth: .infinity)
-            .frame(height: max(height, 1))
-            .opacity(height > 0 ? 1 : 0)
+        let images = loadedFor == html
+        let document = FeedHTMLPage.document(html: html, tokens: FeedHTMLPage.tokens(look), fontSize: FeedHTMLPage.fontSize(typeSize), images: images, nonce: Self.nonce)
+        VStack(alignment: .leading, spacing: 10) {
+            if !images, FeedHTMLPage.hasImages(html) {
+                HStack(spacing: 6) {
+                    Text("Images are off.").foregroundStyle(look.muted)
+                    Button("Load images") { loadedFor = html }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("feedHTMLLoadImages")
+                }
+                .font(.footnote)
+            }
+            FeedHTMLWebView(document: document, height: $height, open: { openURL($0) })
+                .frame(maxWidth: .infinity)
+                .frame(height: max(height, 1))
+                .opacity(height > 0 ? 1 : 0)
+        }
     }
 
     /// One per launch: the page's own style blocks carry it; nothing in the HTML can.

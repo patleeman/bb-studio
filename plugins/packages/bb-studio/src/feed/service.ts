@@ -32,7 +32,7 @@ import {
 import { declarationMatches, digestRows, filterId, homeDay, homeView, todaysDigestRows, zoneOrLocal, type FilterDeclaration, type HandledRow } from "./home";
 import { z } from "zod";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
-import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
+import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish, type PublishChecks } from "./validate";
 import { DECISION_ASKER, FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, PROBATION_ASKER, decisionAsk, decisionAsker, decisionCallback, decisionPlugin, routedItem, type FeedQuestions } from "./questions";
 
 export const FEED_TRIGGER_OWNER = "feed";
@@ -465,9 +465,9 @@ export class FeedService {
     return this.deps.store.openOf(await this.publisherOf(threadId));
   }
 
-  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null, cap: number = FEED_PUBLISHER_CAP): PublishResult & { warnings: string[] } {
+  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null, cap: number = FEED_PUBLISHER_CAP, checks: PublishChecks = {}): PublishResult & { warnings: string[] } {
     if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
-    const spec = validatePublish(input, this.now());
+    const spec = validatePublish(input, this.now(), checks);
     this.checkScripts(publisher, spec);
     const result = this.deps.store.publish(botId, publisher, spec, { cap, callback, threadId, owner, ...(capGroup !== undefined ? { capGroup } : {}) });
     if (result.status !== "capped" && result.status !== "closed") {
@@ -501,8 +501,11 @@ export class FeedService {
       tags: changes.tags ?? given.tags,
       filters: changes.filters ?? given.filters,
     };
+    // HTML an update passes back unchanged (the payload left out, or sent again as is) stays as stored: cleaned and sized at its publish.
+    const storedHtml = item.kind === "text" ? (item.payload as { html?: unknown } | null)?.html : undefined;
+    const checks: PublishChecks = typeof storedHtml === "string" ? { storedHtml } : {};
     // The item's own feed, whatever Bot the thread resolves to now.
-    const result = this.publish(item.botId, { ...publisher, title: item.publisher.title }, spec, null, threadId);
+    const result = this.publish(item.botId, { ...publisher, title: item.publisher.title }, spec, null, threadId, undefined, null, FEED_PUBLISHER_CAP, checks);
     this.deliverPending(publisher, threadId);
     if (result.status === "capped") throw new FeedError("The feed is full for this publisher.", "capped");
     if (result.status === "closed") throw new FeedError(`The user closed ${item.id} (${item.state}); it can't change now.`, "closed");

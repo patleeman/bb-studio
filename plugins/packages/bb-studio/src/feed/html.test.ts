@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FEED_BRIEF_ACCENTS, FEED_HTML_TONES } from "./contract";
-import { cleanFeedHtml, FEED_HTML_CLASSES, FEED_HTML_MAX_DEPTH, FEED_HTML_TAGS, feedHtmlMarkdown, sanitizeFeedHtml } from "./html";
+import { cleanFeedHtml, FEED_HTML_CLASSES, FEED_HTML_MAX_DEPTH, FEED_HTML_TAGS, feedHtmlImageHost, feedHtmlMarkdown, sanitizeFeedHtml } from "./html";
 import { FEED_HTML_CSS } from "./html-style";
 import { STATUS_UPDATE_HTML } from "./test/update";
 
@@ -101,6 +101,14 @@ describe("the feed's HTML allowlist", () => {
     expect(deep.removed).toContain("the rest (too long or too deep)");
     const many = cleanFeedHtml("<b>x</b>".repeat(10_000));
     expect(many.truncated).toBe(true);
+  });
+
+  it("names an image's host for its placeholder", () => {
+    expect(feedHtmlImageHost("https://cdn.example.org/a.png?x=1&y=2")).toBe("cdn.example.org");
+    expect(feedHtmlImageHost("https://example.com/a.png")).toBe("example.com");
+    expect(feedHtmlImageHost("not a url")).toBe("the web");
+    // The placeholder's text is React text on the desktop and escaped on the phone, whatever the host says.
+    expect(feedHtmlImageHost("https://ex<b>ample.com/")).not.toContain("<");
   });
 
   it("reads a large hostile input in linear time", () => {

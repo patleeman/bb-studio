@@ -355,6 +355,7 @@ extension FeedDemo {
               <div class="stat"><span class="label">Open PRs</span><span class="value">7</span></div>
               <div class="stat"><span class="label">p95 latency</span><span class="value">212 ms</span></div>
             </div>
+            <figure><img src="https://example.com/atlas/latency.png" alt="p95 latency over the week" loading="lazy" decoding="async" referrerpolicy="no-referrer"><figcaption>p95 latency, last 7 days.</figcaption></figure>
             <div class="callout warn"><p><strong>Risk:</strong> the payments migration needs a 10-minute write freeze. It is planned for Thursday at 06:00 UTC.</p></div>
             <h3>What changed</h3>
             <ul><li>Search results stream in as they arrive.</li><li>Exports keep the column order you set. <span class="badge blue">UI</span></li><li>Sync retries back off for up to <code>5m</code>.</li></ul>

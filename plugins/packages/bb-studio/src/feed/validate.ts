@@ -4,7 +4,7 @@
 // publisher can fix.
 import { z } from "zod";
 import { isOkPrimary, isStudioAction, LEGACY_DONE_ID, resolveActions, SAFE_HREF } from "./actions";
-import { feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedItemAction, type FeedPublishSpec } from "./contract";
+import { FEED_HTML_MAX_BYTES, feedPayloadSchemas, feedPublishSpec, type FeedItem, type FeedItemAction, type FeedPublishSpec } from "./contract";
 import { sanitizeFeedHtml } from "./html";
 
 export { SAFE_HREF } from "./actions";
@@ -46,21 +46,32 @@ const zodProblems = (error: z.ZodError, prefix: string) => error.issues.map((iss
 /** A publish spec that passed: its payload as the kind parsed it, and the card's actions as resolved (src/feed/actions.ts). */
 export type CheckedPublish = FeedPublishSpec & { resolved: { actions: FeedItemAction[]; finish: string | null; warnings: string[] } };
 
+/**
+ * What an update passes back unchanged. `storedHtml`: the item's stored
+ * `html`, cleaned and sized at its publish. When the update's payload still
+ * carries it as is, it is kept as stored: not cleaned or sized again (the
+ * cleaned HTML may be longer than what the publisher sent).
+ */
+export type PublishChecks = { storedHtml?: string };
+
 /** Checks a publish spec; answers it with its payload parsed and its actions resolved, or throws FeedValidationError. */
-export function validatePublish(input: unknown, now: number): CheckedPublish {
+export function validatePublish(input: unknown, now: number, checks: PublishChecks = {}): CheckedPublish {
   const parsed = feedPublishSpec.safeParse(input);
   if (!parsed.success) throw new FeedValidationError(zodProblems(parsed.error, ""));
   const spec = parsed.data;
   const problems: string[] = [];
 
-  const payload = feedPayloadSchemas[spec.kind].safeParse(spec.payload);
+  const keptHtml = keptHtmlOf(spec, checks.storedHtml);
+  const given = keptHtml === undefined ? spec.payload : withoutHtml(spec.payload);
+  const payload = feedPayloadSchemas[spec.kind].safeParse(given);
   if (!payload.success) problems.push(...zodProblems(payload.error, "payload"));
   const notes: string[] = [];
-  const data = cleanPayload(spec.kind, (payload.success ? payload.data : spec.payload) as Record<string, unknown>, notes);
+  const cleaned = cleanPayload(spec.kind, (payload.success ? payload.data : given) as Record<string, unknown>, notes, problems);
+  const data = keptHtml === undefined ? cleaned : { ...cleaned, html: keptHtml };
 
-  const given = [...(spec.primary ? [spec.primary] : []), ...(spec.secondary ?? []), ...(spec.actions ?? []).map((entry) => (typeof entry === "string" ? { id: entry } : entry))];
-  for (const id of new Set(given.map((action) => action.id))) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
-  if ((spec.primary || spec.secondary) && given.some((action) => isStudioAction(action.id))) problems.push("snooze and wont_do are Studio's: list them in actions, not primary or secondary.");
+  const listed = [...(spec.primary ? [spec.primary] : []), ...(spec.secondary ?? []), ...(spec.actions ?? []).map((entry) => (typeof entry === "string" ? { id: entry } : entry))];
+  for (const id of new Set(listed.map((action) => action.id))) if (RESERVED_IDS.has(id)) problems.push(`"${id}" is a frame action; Studio draws it. Pick another id.`);
+  if ((spec.primary || spec.secondary) && listed.some((action) => isStudioAction(action.id))) problems.push("snooze and wont_do are Studio's: list them in actions, not primary or secondary.");
   for (const action of [spec.primary, ...(spec.secondary ?? [])]) {
     if (action?.href && !SAFE_HREF.test(action.href)) problems.push(`${action.id}: href must be an http(s) URL or an app path.`);
   }
@@ -78,16 +89,37 @@ export function validatePublish(input: unknown, now: number): CheckedPublish {
   return { ...spec, payload: data, resolved: { actions: resolved.actions, finish: resolved.finish, warnings: [...resolved.warnings, ...notes] } };
 }
 
+/** The stored `html` an update passes back unchanged, if it does (a text card's, the same string). */
+function keptHtmlOf(spec: FeedPublishSpec, storedHtml: string | undefined): string | undefined {
+  if (spec.kind !== "text" || storedHtml === undefined) return undefined;
+  const html = (spec.payload as { html?: unknown } | null)?.html;
+  return html === storedHtml ? storedHtml : undefined;
+}
+
+function withoutHtml(payload: unknown): unknown {
+  if (!payload || typeof payload !== "object") return payload;
+  const { html: _kept, ...rest } = payload as Record<string, unknown>;
+  return rest;
+}
+
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
 /**
  * A text card's `html`, cleaned with the feed's allowlist (src/feed/html.ts):
  * what Studio stores and every client draws. What was left out goes back to
  * the publisher as a note; HTML with nothing left to show is dropped, and
- * the card shows its Markdown.
+ * the card shows its Markdown. The cap holds for what is stored: cleaning
+ * adds attributes to links and images and writes a bare & or < as an
+ * entity, so HTML under the cap as sent can be over it once cleaned.
  */
-function cleanPayload(kind: string, payload: Record<string, unknown>, notes: string[]): Record<string, unknown> {
+function cleanPayload(kind: string, payload: Record<string, unknown>, notes: string[], problems: string[]): Record<string, unknown> {
   if (kind !== "text" || typeof payload.html !== "string") return payload;
   const { html, removed } = sanitizeFeedHtml(payload.html);
   if (removed.length) notes.push(`payload.html: removed ${removed.join(", ")}; use only the feed's elements and Studio's classes (studio skill, "HTML bodies").`);
+  const bytes = utf8Bytes(html);
+  if (bytes > FEED_HTML_MAX_BYTES) {
+    problems.push(`payload.html is ${Math.ceil(bytes / 1024)} KB once cleaned (links and images gain attributes; a bare & or < becomes an entity); html is at most ${FEED_HTML_MAX_BYTES / 1024} KB. Send less, or write & as &amp;.`);
+  }
   if (html) return { ...payload, html };
   if (payload.html.trim()) notes.push("payload.html had nothing left to show; the card shows payload.markdown.");
   const { html: _dropped, ...rest } = payload;

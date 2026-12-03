@@ -1091,13 +1091,48 @@ describe("a text card's HTML body", () => {
   it("cleans the HTML again before drawing it: no script, handler, style or other class reaches the page", () => {
     card(update({ markdown: "m", html: "<p onclick=\"alert(1)\" style=\"color:red\">Hi <a href=\"javascript:alert(1)\">x</a></p><img src=\"https://example.com/a.png\" onerror=\"alert(1)\"><script>window.bad = 1</script><div class=\"callout evil\">c</div><svg><a href=\"https://x\">s</a></svg>" }));
     const body = $("[data-testid=feed-html]")!;
-    expect([...body.querySelectorAll("*")].map((element) => [element.tagName.toLowerCase(), element.getAttributeNames().sort().join(" ")])).toEqual([
-      ["p", ""], ["img", "alt decoding loading referrerpolicy src"], ["div", "class"],
-    ]);
+    const shape = () => [...body.querySelectorAll("*")].map((element) => [element.tagName.toLowerCase(), element.getAttributeNames().sort().join(" ")]);
+    // The image is off: its placeholder, and no <img> to load.
+    expect(shape()).toEqual([["p", ""], ["span", "class data-testid"], ["div", "class"]]);
+    expect(body.textContent).toBe("Hi xImage from example.comc");
+    act(() => { $("[data-testid=feed-html-load-images]")!.click(); });
+    expect(shape()).toEqual([["p", ""], ["img", "alt decoding loading referrerpolicy src"], ["div", "class"]]);
     expect(body.textContent).toBe("Hi xc");
     expect(body.querySelector("img")?.getAttribute("src")).toBe("https://example.com/a.png");
     expect(body.querySelector("div")?.className).toBe("callout");
     expect((window as unknown as { bad?: number }).bad).toBeUndefined();
+  });
+
+  it("keeps images off until Load images, for this card only, and never remembers it", () => {
+    card(update());
+    const body = () => $("[data-testid=feed-html]")!;
+    // No <img> in the page, so nothing loads: each image says where it would come from.
+    expect(body().querySelector("img")).toBeNull();
+    expect([...body().querySelectorAll("[data-testid=feed-html-image-off]")].map((off) => [off.textContent, off.getAttribute("title"), off.className])).toEqual([
+      ["Image from example.com", "p95 latency over the week", "img-off"],
+    ]);
+    expect($("[data-testid=feed-html-images]")?.textContent).toBe("Images are off.Load images");
+    // One click loads this card's images, and the bar goes.
+    act(() => { $("[data-testid=feed-html-load-images]")!.click(); });
+    expect([...body().querySelectorAll("img")].map((img) => [img.getAttribute("src"), img.getAttribute("referrerpolicy"), img.getAttribute("loading")])).toEqual([
+      ["https://example.com/atlas/latency.png", "no-referrer", "lazy"],
+    ]);
+    expect(body().querySelector(".img-off")).toBeNull();
+    expect($("[data-testid=feed-html-images]")).toBeNull();
+    // New HTML in the same card starts with its images off again.
+    card(update({ markdown: "m", html: '<p>Next</p><img src="https://cdn.example.org/b.png">' }));
+    expect(body().querySelector("img")).toBeNull();
+    expect(body().querySelector(".img-off")?.textContent).toBe("Image from cdn.example.org");
+    // And the first HTML again: off, as on any new visit.
+    card(update());
+    expect(body().querySelector("img")).toBeNull();
+    act(() => { $("[data-testid=feed-html-load-images]")!.click(); });
+    render(null);
+    card(update());
+    expect(body().querySelector("img")).toBeNull();
+    // HTML without images has no bar.
+    card(update({ markdown: "m", html: "<p>Only text</p>" }));
+    expect($("[data-testid=feed-html-images]")).toBeNull();
   });
 
   it("shows the Markdown without HTML, and the summary on Home's row", () => {

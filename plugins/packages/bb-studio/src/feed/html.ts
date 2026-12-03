@@ -401,6 +401,15 @@ export function feedHtmlHasContent(nodes: FeedHtmlNode[]): boolean {
 const escapeText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const escapeAttr = (text: string) => escapeText(text).replaceAll("\"", "&quot;");
 
+/** The host an image would load from, for its placeholder ("Image from example.com"). */
+export function feedHtmlImageHost(src: string): string {
+  try {
+    return new URL(src).host || "the web";
+  } catch {
+    return "the web";
+  }
+}
+
 /** Cleaned nodes as HTML: only the allowlist, every value escaped. Links open in a new window, images load lazily. */
 export function feedHtmlString(nodes: FeedHtmlNode[]): string {
   return nodes.map((node) => {

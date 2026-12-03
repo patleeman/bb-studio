@@ -4,8 +4,13 @@
 // set. Links open in the browser through the card's `open`. The feed's one
 // stylesheet (src/feed/html-style.ts) is put in the page once and reads the
 // app's theme tokens, so light and dark follow the app.
-import { createElement, useInsertionEffect, useMemo, type MouseEvent, type ReactNode } from "react";
-import { cleanFeedHtml, type FeedHtmlNode } from "../html";
+//
+// Images are off until the user asks: a remote image tells its server the
+// card was read (a tracking pixel). Each shows "Image from <host>" instead,
+// and Load images loads this card's images (this card, this time: nothing
+// is remembered).
+import { createElement, useInsertionEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { cleanFeedHtml, feedHtmlImageHost, type FeedHtmlNode } from "../html";
 import { FEED_HTML_CSS } from "../html-style";
 
 const STYLE_ID = "studio-feed-html";
@@ -23,12 +28,15 @@ function useFeedHtmlStyle() {
   }, []);
 }
 
-/** Cleaned nodes as React elements; links call `open`. */
-export function feedHtmlElements(nodes: FeedHtmlNode[], open: (href: string, title: string) => void, key = ""): ReactNode[] {
+/** Cleaned nodes as React elements; links call `open`. An image is its placeholder unless `images`. */
+export function feedHtmlElements(nodes: FeedHtmlNode[], open: (href: string, title: string) => void, images = false, key = ""): ReactNode[] {
   return nodes.map((node, index) => {
     if (typeof node === "string") return node;
     const id = `${key}${index}`;
     const { tag, attrs } = node;
+    if (tag === "img" && !images) {
+      return <span key={id} className="img-off" data-testid="feed-html-image-off" title={attrs.alt || undefined}>Image from {feedHtmlImageHost(attrs.src ?? "")}</span>;
+    }
     const props: Record<string, unknown> = { key: id };
     if (attrs.class) props.className = attrs.class;
     if (tag === "a" && attrs.href) {
@@ -42,13 +50,30 @@ export function feedHtmlElements(nodes: FeedHtmlNode[], open: (href: string, tit
     if (attrs.colspan) props.colSpan = Number(attrs.colspan);
     if (attrs.rowspan) props.rowSpan = Number(attrs.rowspan);
     if (tag === "img" || tag === "br" || tag === "hr") return createElement(tag, props);
-    return createElement(tag, props, ...feedHtmlElements(node.children, open, `${id}.`));
+    return createElement(tag, props, ...feedHtmlElements(node.children, open, images, `${id}.`));
   });
 }
+
+const hasImage = (nodes: FeedHtmlNode[]): boolean => nodes.some((node) => typeof node !== "string" && (node.tag === "img" || hasImage(node.children)));
 
 export function FeedHtml({ html, open }: { html: string; open(href: string, title: string): void }) {
   useFeedHtmlStyle();
   // Cleaned once per HTML, not on every render of the card.
   const nodes = useMemo(() => cleanFeedHtml(html).nodes, [html]);
-  return <div className="feed-html select-text" data-testid="feed-html">{feedHtmlElements(nodes, open)}</div>;
+  const withImages = useMemo(() => hasImage(nodes), [nodes]);
+  // Whether the user loaded this HTML's images: any new HTML starts with them off again.
+  const [shown, setShown] = useState({ html, images: false });
+  if (shown.html !== html) setShown({ html, images: false });
+  const images = shown.html === html && shown.images;
+  return (
+    <div>
+      {withImages && !images ? (
+        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground" data-testid="feed-html-images">
+          <span>Images are off.</span>
+          <button type="button" className="font-medium text-foreground underline underline-offset-2 hover:text-primary" data-testid="feed-html-load-images" onClick={() => setShown({ html, images: true })}>Load images</button>
+        </div>
+      ) : null}
+      <div className="feed-html select-text" data-testid="feed-html">{feedHtmlElements(nodes, open, images)}</div>
+    </div>
+  );
 }
