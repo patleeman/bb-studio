@@ -2655,6 +2655,30 @@ public enum Studio {
     }
   }
 
+  public enum BotThreadsViewOutputConversationsItemNeedsYouHeld: Sendable, Hashable, Codable {
+    case aside
+    case snoozed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "aside": self = .aside
+      case "snoozed": self = .snoozed
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .aside: try container.encode("aside")
+      case .snoozed: try container.encode("snoozed")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
   public struct BotThreadsViewOutputConversationsItem: Sendable, Hashable, Codable {
     public var threadId: String?
     public var title: String?
@@ -2665,12 +2689,13 @@ public enum Studio {
     public var latest: String?
     public var running: Bool?
     public var needsYou: BotThreadsViewOutputConversationsItemNeedsYou?
+    public var needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld?
     public var mirrored: Bool?
     public var providerId: String?
     public var modelName: String?
     public var tabCount: Int?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsViewOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsViewOutputConversationsItemNeedsYou? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsViewOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsViewOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -2680,6 +2705,7 @@ public enum Studio {
       self.latest = latest
       self.running = running
       self.needsYou = needsYou
+      self.needsYouHeld = needsYouHeld
       self.mirrored = mirrored
       self.providerId = providerId
       self.modelName = modelName
@@ -2807,6 +2833,30 @@ public enum Studio {
     }
   }
 
+  public enum BotThreadsOlderOutputConversationsItemNeedsYouHeld: Sendable, Hashable, Codable {
+    case aside
+    case snoozed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "aside": self = .aside
+      case "snoozed": self = .snoozed
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .aside: try container.encode("aside")
+      case .snoozed: try container.encode("snoozed")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
   public struct BotThreadsOlderOutputConversationsItem: Sendable, Hashable, Codable {
     public var threadId: String?
     public var title: String?
@@ -2817,12 +2867,13 @@ public enum Studio {
     public var latest: String?
     public var running: Bool?
     public var needsYou: BotThreadsOlderOutputConversationsItemNeedsYou?
+    public var needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld?
     public var mirrored: Bool?
     public var providerId: String?
     public var modelName: String?
     public var tabCount: Int?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsOlderOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsOlderOutputConversationsItemNeedsYou? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsOlderOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsOlderOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -2832,6 +2883,7 @@ public enum Studio {
       self.latest = latest
       self.running = running
       self.needsYou = needsYou
+      self.needsYouHeld = needsYouHeld
       self.mirrored = mirrored
       self.providerId = providerId
       self.modelName = modelName

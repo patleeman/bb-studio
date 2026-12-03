@@ -24427,6 +24427,20 @@
                     }
                   ]
                 },
+                "needsYouHeld": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "aside",
+                        "snoozed"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "mirrored": {
                   "type": "boolean"
                 },
@@ -24720,6 +24734,20 @@
                         "at"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "needsYouHeld": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "aside",
+                        "snoozed"
+                      ]
                     },
                     {
                       "type": "null"
@@ -57380,6 +57408,59 @@
         },
         "required": [
           "count"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "needsYou.of": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadIds": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
+        "required": [
+          "threadIds"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "threadId": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "threadId",
+                "reason",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "threads"
         ],
         "additionalProperties": false
       }

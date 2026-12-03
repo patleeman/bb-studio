@@ -4,7 +4,9 @@
 // goes out per ask (src/needs-you/marks.ts). Nothing about it is in the feed.
 //
 // - `needsYouClientContract`: the user's clients (the app, the phone): the
-//   badge count and the lock screen's Handled and Snooze on a needs-you push.
+//   badge count, which conversations need the user (the desktop's thread
+//   menus), and Handled and Snooze (the lock screen's on a needs-you push,
+//   the desktop's sidebar row and thread header).
 // - `needsYouPluginContract`: what other plugins call. `needsYou.ask` puts a
 //   background approval or question into a conversation (a pending
 //   interaction there), marks it, pushes once, and calls the plugin back with
@@ -30,15 +32,25 @@ export const needsYouClientContract = defineRpcContract({
     output: z.object({ count: z.number().int().min(0) }),
   },
   /**
-   * The lock screen's Handled on a needs-you push: the conversation's marks
-   * clear (the agent's and the user's; a waiting question's or an area's is
-   * set aside until it asks again). Its questions stay in the thread.
+   * Which of these threads are conversations that need the user now, and
+   * why, as the sidebar shows them (the desktop's thread menus offer Mark
+   * handled and Snooze on those).
+   */
+  "needsYou.of": {
+    input: z.object({ threadIds: z.array(threadId).max(100) }),
+    output: z.object({ threads: z.array(z.object({ threadId: z.string(), reason: z.string(), at: z.number() })) }),
+  },
+  /**
+   * Handled (the lock screen's on a needs-you push, the desktop's row and
+   * header): the conversation's marks clear (the agent's and the user's; a
+   * waiting question's or an area's is set aside until it asks again). Its
+   * questions stay in the thread.
    */
   "needsYou.handled": {
     input: z.object({ threadId }),
     output: z.object({ ok: z.boolean() }),
   },
-  /** The lock screen's Snooze: the push for this conversation comes again at `until` if it still needs the user. */
+  /** Snooze: the conversation leaves the badge and the sidebar until `until`, then its push comes again if it still needs the user. */
   "needsYou.snooze": {
     input: z.object({ threadId, until: z.number().int().min(0) }),
     output: z.object({ ok: z.boolean() }),
