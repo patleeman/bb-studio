@@ -917,25 +917,32 @@ differs from upstream's `slots.messageAction`, which is an
 inline icon in the main view only, has no availability rule, and also shows in
 the text-selection menu.
 
-**Core callers.** `ConversationRowContent` in `ThreadTimelineRows.tsx` adds
-the items to the row's plugin actions through `withForkMessageMenu`, and
-`MessageActionBar.tsx` takes them out of the inline candidates and puts them
-in the menu (`forkInlineMessageActions`, `forkMenuMessageActions`); the rules
-are in `components/thread/timeline/forkMessageActions.ts`. bb's own Fork item
-is not registered through the slot. A registration with
-`experimental_replaces: "thread.fork"` hides bb's "Fork into new thread" on
-every message its `isAvailable` allows (`forkKeepsThreadFork`, one condition
-in `MessageActionBar.tsx`); Studio sets it on "Fork conversation from here",
-which is available in Bot conversations and workers only, so other threads
-keep bb's item.
+**Core callers.** Since upstream's bb #8091, bb's own actions (Copy link,
+Copy, Edit, Add to chat, Fork) are registrations on upstream's public
+`slots.messageAction`, and `useSurfaceMessageActionSlots`
+(`lib/message-action-surface.tsx`) is the one list every timeline reads. The
+fork's single edit there passes that list through `useForkMessageActionSlots`
+(`components/thread/timeline/forkMessageActions.ts`): each item of this slot
+becomes a menu-placed message action in bb's branch group at order 0 (after
+Add to chat, before Fork), on the thread view and embedded-chat surfaces, in
+plugin-id order. A registration with `experimental_replaces: "thread.fork"`
+wraps bb's Fork registration (core plugin, id `fork`) so it returns no item on
+a message the replacing item's `isAvailable` allows; Studio sets it on "Fork
+conversation from here", which is available in Bot conversations and workers
+only, so other threads keep bb's item. Upstream's message reference carries
+no turn, so `isAvailable` gets `turnId: null` and `run` gets the turn bb
+reads with `threads.message` (the message's seq) when the item runs (null if
+that read fails).
 
 **Audit before stabilizing.**
 
-1. Decide whether this should merge with `slots.messageAction` as a
-   placement (`"inline" | "menu"`) rather than a second slot.
+1. Upstream's `slots.messageAction` now has `experimental_placement: "menu"`,
+   groups and per-message items; a plugin could use it directly. What it
+   lacks is `experimental_replaces` and the message's turn. Decide whether to
+   retire this slot once those exist.
 2. `isAvailable` runs for every registered item on every message render.
 3. The text-selection menu takes no items from this slot.
-4. bb's own Fork item should move onto the same registry if this ships.
+4. bb's own Fork item is on upstream's registry now (#8091).
 
 ## A thread list without bb's sidebar header (`PluginThreadListRegistration.experimental_hideSidebarHeader`)
 

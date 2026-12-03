@@ -113,7 +113,10 @@ export interface ForkThreadListFields {
 export interface ExperimentalMessageActionMessage {
   threadId: string;
   messageId: string;
-  /** The containing turn, or null for a message outside a turn. */
+  /**
+   * The containing turn, or null for a message outside a turn. Always null
+   * in `isAvailable`: bb reads it when the item runs.
+   */
   turnId: string | null;
   role: "user" | "assistant";
   /**
