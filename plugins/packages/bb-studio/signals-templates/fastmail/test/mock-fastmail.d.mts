@@ -30,9 +30,16 @@ export function createEvil(): Promise<{ base: string; hits: { method: string; ur
 
 export function createMock(options?: { token?: string; writeToken?: string; user?: string; password?: string; maxObjectsInGet?: number }): Promise<MockFastmail>;
 
-export function ics(options: {
-  uid: string; summary?: string; start: number; end: number;
+interface IcsEvent {
+  summary?: string; start: number; end: number;
   organizer?: { name: string; address: string };
   attendees?: { name: string; address: string; partstat?: string }[];
   status?: string; sequence?: number; created?: number; location?: string; description?: string; tzid?: string;
+  allDay?: boolean;
+}
+export function ics(options: IcsEvent & {
+  uid: string; rrule?: string; exdates?: number[];
+  overrides?: (Partial<IcsEvent> & { recurrenceId: number; start: number; end: number })[];
 }): string;
+
+export function expandIcs(data: string, from: number, to: number): string | null;

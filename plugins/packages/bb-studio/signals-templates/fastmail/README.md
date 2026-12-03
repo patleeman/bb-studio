@@ -10,5 +10,5 @@ The docs, install steps and the test checklist are in
 
 - `mail/`, `calendar/`: each source's config, scripts and actions (the installer adds `lib/`).
   `mail/actions/mail` sends a reply, forwards, archives and marks read, with its own write token.
-- `lib/`: the shared code (JMAP, CalDAV, iCalendar, rules)
+- `lib/`: the shared code (JMAP, CalDAV, iCalendar, meeting cards, rules)
 - `test/`: unit and end-to-end tests, the fake Fastmail server and the live check

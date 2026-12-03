@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Rules for the Fastmail calendar: changes within 24 h wake Home (urgent within 2 h), invites wake
-// Comms (or become invite cards), "starts in 10 minutes" becomes a template card.
+// Rules for the Fastmail calendar: meetings become meeting cards (kept in step by cal.sync), invites
+// become invite cards (or wake Comms), "starts in 10 minutes" becomes a template card for meetings
+// without a meeting card, and other changes within 24 h wake Home (urgent within 2 h).
 import { runRules } from "./lib/rules-main.mjs";
 
 await runRules();

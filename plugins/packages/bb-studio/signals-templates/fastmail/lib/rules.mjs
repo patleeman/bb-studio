@@ -1,6 +1,8 @@
 // The Fastmail rules: what each mail and calendar event becomes. Pure functions; the `rules`
 // scripts feed them stdin and the source folder's settings and caches.
+import { when } from "./calendar.mjs";
 import { httpsLink } from "./ical.mjs";
+import { meetingWindow } from "./meetings.mjs";
 import { clip, lower, placeHash } from "./util.mjs";
 
 const HOUR = 3600_000;
@@ -259,6 +261,38 @@ export function soonCard(event) {
   };
 }
 
+/** Where "Open in Fastmail" goes when settings.calendarLink is empty or not https. */
+const FASTMAIL_CALENDAR = "https://app.fastmail.com/calendar/";
+
+/**
+ * A meeting's card (a cal.meeting event, or a cal.sync update of one): kind `event`, anchored at
+ * its start in Now & next, with its end, place, attendees and calendar, leaving at its end
+ * (expiresAt). Its actions: Open in Fastmail, then Join (the call link), the feed's Snooze and
+ * Won't go. In its last minutes (data.soon) Join leads and closes the card when tapped (the
+ * "starts soon" card it replaces did the same); the rules raise its priority then.
+ */
+export function meetingCard(event, settings = {}) {
+  const d = event.data;
+  const title = titleOf(event);
+  const payload = eventPayload(d, title);
+  const join = httpsLink(d.conference);
+  const open = { id: "calendar", label: "Open in Fastmail", type: "link", href: httpsLink(settings.calendarLink) ?? FASTMAIL_CALENDAR };
+  const soon = d.soon === true;
+  const actions = soon && join
+    ? [{ id: "join", label: "Join", type: "link", href: join, outcome: "done" }, open, "snooze", "wont_do"]
+    : [open, ...(join ? [{ id: "join", label: "Join", type: "link", href: join }] : []), "snooze", "wont_do"];
+  const shown = { start: d.start, end: Math.max(d.end, d.start), allDay: false };
+  return {
+    kind: "event",
+    title,
+    summary: clip(`${when(shown, settings.timezone || "UTC")}${payload.location ? ` · ${payload.location}` : ""}`, 1000),
+    payload,
+    actions,
+    expiresAt: Math.max(d.end, d.start + 60_000),
+    ref: { ...calendarRef(d, payload), ...(soon ? { soon: true } : {}) },
+  };
+}
+
 /** An invite card whose buttons answer it through CalDAV (actions/answer-invite). */
 export function inviteCard(event) {
   const d = event.data;
@@ -310,10 +344,11 @@ export function decideMailSync(event, { now = Date.now() } = {}) {
  *   payload) and expiry; a soon card whose meeting moved more than 2 h away (or is over), or lost
  *   its call link, closes as moved.
  */
-export function decideCalendarSync(event, { now }) {
+export function decideCalendarSync(event, { now, settings = {} }) {
   const d = event.data ?? {};
   const close = (outcome, note) => ({ id: event.id, result: "drop", note: `${note} ${SYNC_NOTE}`, updates: [{ id: d.card, close: outcome, note: SYNC_NOTE }] });
-  if (typeof d.card !== "string" || !["cal.soon", "cal.invite"].includes(d.cardKind)) return { id: event.id, result: "drop", note: "unknown calendar change" };
+  if (typeof d.card !== "string" || !["cal.soon", "cal.invite", "cal.meeting"].includes(d.cardKind)) return { id: event.id, result: "drop", note: "unknown calendar change" };
+  if (d.cardKind === "cal.meeting") return decideMeetingSync(event, { now, settings, close });
   if (d.change === "cancelled") return close("cancelled", "cancelled");
   if (d.change === "answered" && ["accepted", "declined", "tentative"].includes(d.myStatus)) return close(d.myStatus, `answered ${d.myStatus}`);
   if (d.change === "declined") return close("declined", "declined");
@@ -326,6 +361,23 @@ export function decideCalendarSync(event, { now }) {
     return { id: event.id, result: "drop", note: `${d.change} ${SYNC_NOTE}`, updates: [{ id: d.card, card: soonCard({ ...event, data: { ...d, minutes } }) }] };
   }
   return { id: event.id, result: "drop", note: `${d.change} ${SYNC_NOTE}`, updates: [{ id: d.card, card: inviteCard(event) }] };
+}
+
+/**
+ * A change to a meeting card (lib/meetings.mjs): cancelled, declined and left (moved out of the
+ * window) close it, with a Handled row ("Cancelled in Fastmail: Standup"); moved, edited and soon
+ * publish it again in place, urgent in its last minutes. A meeting moved to before now closes as moved.
+ */
+function decideMeetingSync(event, { now, settings, close }) {
+  const d = event.data;
+  if (d.change === "cancelled") return close("cancelled", "cancelled");
+  if (d.change === "declined") return close("declined", "declined");
+  if (d.change === "left") return close("moved", "moved");
+  if (!["moved", "edited", "soon"].includes(d.change)) return { id: event.id, result: "drop", note: "unknown calendar change" };
+  if (typeof d.start !== "number" || typeof d.end !== "number") return { id: event.id, result: "drop", note: "no time" };
+  if (Math.max(d.end, d.start + 60_000) <= now) return close("moved", "moved");
+  const note = d.change === "soon" ? "starts soon: raised, Join first" : `${d.change} ${SYNC_NOTE}`;
+  return { id: event.id, result: "drop", note, updates: [{ id: d.card, card: meetingCard(event, settings), priority: d.soon === true ? "urgent" : "normal" }] };
 }
 
 /** What Home should do with its own meeting item for a calendar change (Home owns those items; Signals never edits them). */
@@ -341,16 +393,28 @@ function homeNote(event, urgency) {
 
 /**
  * One calendar event's result. ctx: {settings, now}.
+ * - cal.meeting: the meeting card (urgent in its last minutes).
  * - cal.soon: the template card (urgent, so quiet hours don't hold it) when there's a call link;
- *   without one there's nothing to join, and Home was already woken for it.
- * - cal.invite: wake Comms (or an invite card when settings.invites is "card").
- * - cal.new / changed / cancelled within 24 h (either the new or the old time): wake Home,
+ *   without one there's nothing to join. Meetings with a meeting card get none.
+ * - cal.invite: an invite card (Accept, Maybe, Decline); with settings.invites "wake", wake Comms.
+ * - cal.new / changed / cancelled that meeting cards show (data.meetingCards, at the new or the
+ *   old time in the window): drop, the card shows it.
+ * - other cal.new / changed / cancelled within 24 h (either the new or the old time): wake Home,
  *   urgent within 2 h. Later ones go to the digest; events the user declined too.
  */
 export function decideCalendar(event, { settings, now }) {
   const d = event.data ?? {};
   const home = settings.homeOwner || undefined;
   const comms = settings.commsOwner || undefined;
+  if (event.kind === "cal.meeting") {
+    if (typeof d.start !== "number" || typeof d.end !== "number") return { id: event.id, result: "drop", note: "no time" };
+    return { id: event.id, result: "card", priority: d.soon === true ? "urgent" : "normal", card: meetingCard(event, settings) };
+  }
+  if (d.meetingCards === true && ["cal.new", "cal.changed", "cal.cancelled"].includes(event.kind)) {
+    const window = meetingWindow(now, settings.timezone, settings.meetingWindowDays);
+    const shows = (start, end) => typeof start === "number" && start < window.end && Math.max(typeof end === "number" ? end : start, start + 60_000) > now;
+    if (shows(d.start, d.end) || shows(d.previous?.start, d.previous?.end)) return { id: event.id, result: "drop", note: "its meeting card shows it" };
+  }
   if (event.kind === "cal.soon") {
     if (settings.soonCards === false) return { id: event.id, result: "drop", note: "soon cards are off" };
     if (!httpsLink(d.conference)) return { id: event.id, result: "drop", note: "no call link" };
@@ -361,7 +425,7 @@ export function decideCalendar(event, { settings, now }) {
   const soonest = Math.min(...starts.filter((s, i) => (ends[i] ?? s) > now).map((s) => s - now), Infinity);
   const urgent = soonest <= 2 * HOUR;
   if (event.kind === "cal.invite") {
-    if (settings.invites === "card") return { id: event.id, result: "card", priority: urgent ? "urgent" : "normal", card: inviteCard(event) };
+    if (settings.invites !== "wake") return { id: event.id, result: "card", priority: urgent ? "urgent" : "normal", card: inviteCard(event) };
     return { id: event.id, result: "wake", ...(comms ? { owner: comms } : {}), priority: urgent ? "urgent" : "normal", note: "invite" };
   }
   if (d.removed && !d.start) return { id: event.id, result: "drop", note: "removed, time unknown" };
@@ -380,7 +444,7 @@ export function decide(input, { settings, known = new Set(), recent = [] }) {
     try {
       if (event.kind === "mail.new") results.push(decideMail(event, { settings, known, recent }));
       else if (event.kind === "mail.sync") results.push(decideMailSync(event, { now }));
-      else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now }));
+      else if (event.kind === "cal.sync") results.push(decideCalendarSync(event, { now, settings }));
       else if (event.kind?.startsWith("cal.")) results.push(decideCalendar(event, { settings, now }));
     } catch (err) {
       results.push({ id: event.id, result: "digest", note: `rules error: ${String(err.message).slice(0, 150)}` });

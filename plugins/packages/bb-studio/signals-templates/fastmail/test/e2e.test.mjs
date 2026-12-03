@@ -48,7 +48,9 @@ before(async () => {
   writeFileSync(join(root, "api.env"), `FASTMAIL_API_TOKEN=${mock.token}\n`, { mode: 0o600 });
   writeFileSync(join(root, "caldav.env"), `FASTMAIL_USERNAME=${mock.user}\nFASTMAIL_CALDAV_APP_PASSWORD="${mock.password}"\n`, { mode: 0o600 });
   editJson(join(mailDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "api.env"), sessionUrl: mock.sessionUrl, heartbeatSeconds: 1 }));
-  editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: mock.base }));
+  // These tests cover the "starts soon" and invite paths as they work without meeting cards, and
+  // invites that wake Comms; "meeting cards" below runs with the defaults.
+  editJson(join(calDir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(root, "caldav.env"), caldavUrl: mock.base, meetingCards: false, invites: "wake" }));
 });
 
 after(async () => {
@@ -691,5 +693,153 @@ describe("changes made in Fastmail to open cards", () => {
     assert.equal(mock.puts.length, puts);
     rmSync(join(calDir, "cards.json"), { force: true });
     rmSync(join(mailDir, "cards.json"), { force: true });
+  });
+});
+
+describe("meeting cards", () => {
+  // Its own fake Fastmail and Signals folder, with the calendar source's defaults (meetingCards on, invite cards).
+  let fake, home, dir;
+  const link = "https://meet.google.com/aaa-bbbb-ccc";
+  const at = (ms) => Math.floor(ms / 1000) * 1000;
+
+  before(async () => {
+    fake = await createMock();
+    home = mkdtempSync(join(tmpdir(), "signals-meetings-"));
+    const signals = join(home, "signals");
+    execFileSync(join(templates, "install"), ["--signals", signals, "--comms", "run_comms1", "--home", "run_home1", "--timezone", "UTC"]);
+    dir = join(signals, "sources", "fastmail-calendar");
+    writeFileSync(join(home, "caldav.env"), `FASTMAIL_USERNAME=${fake.user}\nFASTMAIL_CALDAV_APP_PASSWORD="${fake.password}"\n`, { mode: 0o600 });
+    editJson(join(dir, "settings.json"), (s) => Object.assign(s, { credentialsFile: join(home, "caldav.env"), caldavUrl: fake.base }));
+  });
+  after(async () => {
+    await fake.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** Signals' part: publish the rules' cards and apply their updates to cards.json, as the core does. */
+  const listed = [];
+  const seen = new Set();
+  async function settle(all) {
+    // A repeated event id is a duplicate: Signals drops it.
+    const events = all.filter((e) => !seen.has(e.id));
+    for (const e of events) seen.add(e.id);
+    if (!events.length) return [];
+    const results = await runRules(dir, events, { id: "fastmail-calendar" });
+    const byId = new Map(events.map((e) => [e.id, e]));
+    for (const r of results) {
+      if (r.result === "card") listed.push({ id: r.id, kind: byId.get(r.id).kind, key: `signals:fastmail-calendar:${r.id}`, state: "open", unread: true, working: false, at: Date.now(), ref: r.card.ref, card: r.card, priority: r.priority });
+      for (const u of r.updates ?? []) {
+        const i = listed.findIndex((c) => c.id === u.id);
+        if (i < 0) continue;
+        if (u.close) listed.splice(i, 1);
+        else if (u.card) listed[i] = { ...listed[i], ref: u.card.ref, card: u.card, priority: u.priority ?? listed[i].priority };
+      }
+    }
+    writeFileSync(join(dir, "cards.json"), JSON.stringify({ v: 1, at: Date.now(), cards: listed.map(({ card: _card, priority: _priority, ...c }) => c) }));
+    return results;
+  }
+
+  test("the first run fills the window; a meeting moves, gets its soon promotion, and is cancelled; no second card, and Home isn't woken", async () => {
+    const now = at(Date.now());
+    const series = ics({ uid: "daily", summary: "Standup", start: now + 2 * HOUR, end: now + 2 * HOUR + 15 * MIN, rrule: "FREQ=DAILY;COUNT=5", description: link });
+    fake.setEvent("work", "daily.ics", series);
+    fake.setEvent("personal", "lunch.ics", ics({ uid: "lunch", summary: "Lunch", start: now + 3 * HOUR, end: now + 4 * HOUR, location: "Cafe" }));
+    fake.setEvent("personal", "far.ics", ics({ uid: "far", summary: "Far", start: now + 5 * 24 * HOUR, end: now + 5 * 24 * HOUR + HOUR }));
+    fake.setEvent("personal", "holiday.ics", ics({ uid: "hol", summary: "Holiday", start: Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1), end: Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 2), allDay: true }));
+
+    // First run: no cursor yet, but the window is read: a card per timed instance through tomorrow.
+    const r1 = await runPoll(dir);
+    assert.equal(r1.code, 0, r1.stderr);
+    const meet = r1.events.filter((e) => e.kind === "cal.meeting");
+    // Standup today, Lunch today, Standup tomorrow (Standup's later days, Far and the all-day Holiday aren't in it).
+    const tomorrowStart = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 2);
+    const expected = [["daily", now + 2 * HOUR], ["lunch", now + 3 * HOUR], ["daily", now + 26 * HOUR]].filter(([, s]) => s < tomorrowStart);
+    assert.deepEqual(meet.map((e) => [e.data.uid, e.data.start]), expected);
+    assert.deepEqual(r1.events.filter((e) => e.kind !== "cal.meeting"), []);
+    const results = await settle(meet);
+    assert.ok(results.every((r) => r.result === "card" && r.priority === "normal"));
+    const lunch = listed.find((c) => c.ref.title === "Lunch");
+    assert.deepEqual(lunch.card.payload, { title: "Lunch", start: now + 3 * HOUR, end: now + 4 * HOUR, location: "Cafe", calendar: "Personal" });
+    assert.equal(lunch.card.expiresAt, now + 4 * HOUR);
+
+    // Nothing changed: nothing printed.
+    const r2 = await runPoll(dir, { cursor: r1.cursor });
+    assert.deepEqual(r2.events, []);
+
+    // Lunch moves an hour later: its card updates in place; the cal.changed doesn't wake Home.
+    fake.setEvent("personal", "lunch.ics", ics({ uid: "lunch", summary: "Lunch", start: now + 4 * HOUR, end: now + 5 * HOUR, location: "Cafe", sequence: 1 }));
+    const r3 = await runPoll(dir, { cursor: r2.cursor });
+    // Seen for the first time by the change feed, it's cal.new to the source; the rules drop it.
+    assert.deepEqual(r3.events.map((e) => [e.kind, e.data.change ?? null]).sort(), [["cal.new", null], ["cal.sync", "moved"]]);
+    const res3 = await settle(r3.events);
+    assert.deepEqual(res3.map((r) => r.result).sort(), ["drop", "drop"]);
+    assert.ok(!res3.some((r) => r.result === "wake"));
+    assert.equal(listed.find((c) => c.ref.title === "Lunch").ref.start, now + 4 * HOUR);
+    assert.equal(listed.length, meet.length);
+
+    // Lunch moves to 7 minutes from now: in its last minutes, so the same card is raised with Join first.
+    fake.setEvent("personal", "lunch.ics", ics({ uid: "lunch", summary: "Lunch", start: now + 7 * MIN, end: now + HOUR, location: "Cafe", description: link, sequence: 2 }));
+    const r4 = await runPoll(dir, { cursor: r3.cursor });
+    // No separate "starts soon" card for it.
+    assert.ok(!r4.events.some((e) => e.kind === "cal.soon"), JSON.stringify(r4.events.map((e) => e.kind)));
+    const sync4 = r4.events.find((e) => e.kind === "cal.sync");
+    assert.deepEqual([sync4.data.change, sync4.data.soon], ["moved", true]);
+    await settle(r4.events);
+    const raised = listed.find((c) => c.ref.title === "Lunch");
+    assert.equal(raised.priority, "urgent");
+    assert.deepEqual(raised.card.actions[0], { id: "join", label: "Join", type: "link", href: link, outcome: "done" });
+    assert.equal(raised.ref.soon, true);
+
+    // One occurrence of the series cancelled in Fastmail, and Lunch deleted: both cards close, "in Fastmail".
+    fake.setEvent("work", "daily.ics", ics({ uid: "daily", summary: "Standup", start: now + 2 * HOUR, end: now + 2 * HOUR + 15 * MIN, rrule: "FREQ=DAILY;COUNT=5", description: link,
+      overrides: [{ recurrenceId: now + 2 * HOUR, start: now + 2 * HOUR, end: now + 2 * HOUR + 15 * MIN, status: "CANCELLED" }] }));
+    fake.deleteEvent("personal", "lunch.ics");
+    const r5 = await runPoll(dir, { cursor: r4.cursor });
+    const closes = r5.events.filter((e) => e.kind === "cal.sync").map((e) => [e.data.title, e.data.change]).sort();
+    assert.deepEqual(closes, [["Lunch", "cancelled"], ["Standup", "cancelled"]]);
+    const res5 = await settle(r5.events);
+    assert.deepEqual(res5.flatMap((r) => r.updates ?? []).map((u) => [u.close, u.note]), [["cancelled", "in Fastmail"], ["cancelled", "in Fastmail"]]);
+    assert.ok(!res5.some((r) => r.result === "wake"));
+    assert.deepEqual(listed.map((c) => [c.ref.title, c.ref.recurrenceId]), expected.length === 3 ? [["Standup", now + 26 * HOUR]] : []);
+    assert.equal(fake.puts.length, 0); // read only
+  });
+
+  test("an invite is an invite card (the default), and its meeting card comes once it's accepted", async () => {
+    const now = at(Date.now());
+    const pitch = (partstat) => ics({ uid: "pitch", summary: "Pitch", start: now + 5 * HOUR, end: now + 6 * HOUR, created: now,
+      organizer: { name: "Org Person", address: "org@example.test" }, attendees: [{ name: "User", address: fake.user, partstat }] });
+    const r0 = await runPoll(dir);
+    fake.setEvent("work", "pitch.ics", pitch("NEEDS-ACTION"));
+    const r1 = await runPoll(dir, { cursor: r0.cursor });
+    assert.deepEqual(r1.events.map((e) => e.kind), ["cal.invite"]);
+    const [inv] = await settle(r1.events);
+    assert.equal(inv.result, "card");
+    assert.equal(inv.card.kind, "invite");
+    assert.deepEqual([inv.card.primary.label, ...inv.card.secondary.map((a) => a.label)], ["Accept", "Maybe", "Decline"]);
+    // Waiting on the invite card: no meeting card.
+    const r2 = await runPoll(dir, { cursor: r1.cursor });
+    assert.deepEqual(r2.events, []);
+    // Accepted in Fastmail: the invite card closes as accepted, and the meeting card comes.
+    fake.setEvent("work", "pitch.ics", pitch("ACCEPTED"));
+    const r3 = await runPoll(dir, { cursor: r2.cursor });
+    // The cal.invite repeats under its id (the user's own answer is no change to it): Signals drops it.
+    assert.deepEqual(r3.events.map((e) => [e.kind, e.data.change ?? null]).sort(), [["cal.invite", null], ["cal.meeting", null], ["cal.sync", "answered"]]);
+    await settle(r3.events);
+    assert.deepEqual(listed.filter((c) => c.ref.title === "Pitch").map((c) => c.kind), ["cal.meeting"]);
+  });
+
+  test("live-check meetings reads the window and cards.json read-only and prints counts only", async () => {
+    const statePath = join(dir, "state", "meetings.json");
+    const before = readFileSync(statePath, "utf8");
+    fake.setEvent("personal", "secret.ics", ics({ uid: "secret", summary: "Secret meeting", start: Date.now() + HOUR, end: Date.now() + 2 * HOUR }));
+    const r = await run(process.execPath, [join(templates, "test", "live-check.mjs"), "meetings", "--signals", join(home, "signals")], { cwd: home });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const lines = r.stdout.trim().split("\n");
+    assert.match(lines[0], /^meetings: on; window: 2 day\(s\), \d+ h left$/);
+    assert.match(lines[1], /^meetings: events in the window: \d+; open meeting cards: \d+$/);
+    assert.match(lines[2], /^meetings: cards it would publish: 1; changes it would make: 0 \(none\)$/);
+    assert.doesNotMatch(r.stdout + r.stderr, /Secret|example\.test|meet\.google/);
+    assert.equal(readFileSync(statePath, "utf8"), before);
+    assert.equal(fake.puts.length, 0);
   });
 });
