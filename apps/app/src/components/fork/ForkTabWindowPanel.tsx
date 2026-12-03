@@ -361,7 +361,7 @@ export function ForkTabWindowPanel({
             inlinePanelToggle="hidden"
             isConversationCollapsed
             isOpen
-            metadataContent={null}
+            threadInfo={null}
             onClose={noop}
             onCollapse={noop}
             onOpenNewTab={noop}
