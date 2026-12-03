@@ -23,10 +23,9 @@ import {
 import { AppLayout } from "./components/layout/AppLayout";
 import { AuthCallbackView } from "./views/AuthCallbackView";
 import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
-import { RouteNavigationProvider } from "./components/ui/app-route-anchor";
 import { RouteNavigationIndicator } from "./components/ui/route-navigation-indicator";
 import { AppNavigationUrlHost } from "./lib/url-open-routing";
-import { NativeShellReporter } from "./lib/native-shell";
+import { NativeShellNavigator, NativeShellReporter } from "./lib/native-shell";
 import { UiPreferencesSync } from "@/lib/ui-preferences/UiPreferencesSync";
 import { AppFileExternalNavigationHost } from "./components/plugin/AppFileExternalNavigationHost";
 import { pluginDetailKeyFromRoute } from "./components/plugin/plugin-detail-key";
@@ -483,38 +482,37 @@ export function App() {
   return (
     <QuickCreateProjectProvider>
       <AppCommandProvider>
-        <RouteNavigationProvider>
-          <RouteNavigationIndicator />
-          <AppNavigationUrlHost>
-            <AppFileExternalNavigationHost>
-              <HashNavigationScroll />
-              <NativeShellReporter />
-              <UiPreferencesSync />
-              <Routes>
-                <Route
-                  path={AUTH_CALLBACK_ROUTE_PATH}
-                  element={<AuthCallbackView />}
-                />
-                <Route path={FORK_WINDOW_ROUTE_PATH} element={<ForkWindowView />} />
-                <Route
-                  path="*"
-                  element={
-                    <OnboardingGate>
-                      <AppRoutes />
-                    </OnboardingGate>
-                  }
-                />
-              </Routes>
-              <WindowFindHost />
-              <DesktopZoomIndicator />
-              <ProviderCliInstallLogDialogHost />
-              <ServerMoveOverlay />
-              <AppUpdateHost />
-              <PluginInstallJobsHost />
-              <PluginUpdateJobsHost />
-            </AppFileExternalNavigationHost>
-          </AppNavigationUrlHost>
-        </RouteNavigationProvider>
+        <RouteNavigationIndicator />
+        <AppNavigationUrlHost>
+          <AppFileExternalNavigationHost>
+            <HashNavigationScroll />
+            <NativeShellReporter />
+            <NativeShellNavigator />
+            <UiPreferencesSync />
+            <Routes>
+              <Route
+                path={AUTH_CALLBACK_ROUTE_PATH}
+                element={<AuthCallbackView />}
+              />
+              <Route path={FORK_WINDOW_ROUTE_PATH} element={<ForkWindowView />} />
+              <Route
+                path="*"
+                element={
+                  <OnboardingGate>
+                    <AppRoutes />
+                  </OnboardingGate>
+                }
+              />
+            </Routes>
+            <WindowFindHost />
+            <DesktopZoomIndicator />
+            <ProviderCliInstallLogDialogHost />
+            <ServerMoveOverlay />
+            <AppUpdateHost />
+            <PluginInstallJobsHost />
+            <PluginUpdateJobsHost />
+          </AppFileExternalNavigationHost>
+        </AppNavigationUrlHost>
       </AppCommandProvider>
     </QuickCreateProjectProvider>
   );

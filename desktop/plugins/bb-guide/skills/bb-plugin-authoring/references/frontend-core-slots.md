@@ -170,7 +170,7 @@ Slot props contracts (versioned, additive-only):
   for example a list of the panel's items. BB renders it in the same section
   sidebar as Settings, Plugins and Skills: it keeps the navigation rail, top
   chrome and resize handle, and in the Top list layout adds a "Back to app"
-  row and the panel title. Back to app (Escape) returns to the last app page,
+  row. Back to app (Escape) returns to the last app page,
   so call `preventDefault()` on Escape your own UI handles. Navigate with
   `useBbNavigate()`; on compact screens BB closes the drawer when the sidebar
   navigates. Other routes keep their usual sidebar. A throw shows a crash
@@ -259,9 +259,10 @@ experimental_Original }` — draws the sidebar navigation. Registration:
 - `experimental_threadList` is covered in frontend-thread-list.md.
 - `experimental_threadRowMetadata`,
   `experimental_threadInfoRow`, `experimental_threadInfoSection`,
-  `experimental_threadContextCardRow`, `experimental_threadContextCardSection`,
   `experimental_threadAction` (menu entries and header buttons), and
   `experimental_browserToolbarAction` are covered in frontend-registration.md;
+  `experimental_threadContextItem`, `experimental_threadContextCardRow` and
+  `experimental_threadContextCardSection` in frontend-thread-context-card.md;
   `experimental_threadHeaderRow` and `experimental_threadHeaderTitle` in
   frontend-thread-header-row.md.
 - `fileOpener` → `{ path: string, source, experimental_lineRange?, Original }` — register as a viewer/editor

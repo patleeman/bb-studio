@@ -67,6 +67,14 @@ export const FEED_BRIEF_LIMITS = {
   lead: 300, label: 60, title: 200, summary: 1200, source: 60, linkLabel: 40, url: 500,
   bytes: 64 * 1024,
 } as const;
+/**
+ * A text card's `html` body: at most this many bytes as sent. Studio cleans it
+ * at publish with the feed's allowlist (src/feed/html.ts) and every client
+ * draws it with the one feed stylesheet (src/feed/html-style.ts).
+ */
+export const FEED_HTML_MAX_BYTES = 64 * 1024;
+/** A callout's tone: info, warn, success or danger. */
+export const FEED_HTML_TONES = ["info", "warn", "success", "danger"] as const;
 const httpsUrl = z.string().trim().max(FEED_BRIEF_LIMITS.url).regex(/^https:\/\/[^\s<>]+$/i, "Use an https URL.");
 const briefItem = z.object({
   title: oneLine(FEED_BRIEF_LIMITS.title),
@@ -190,13 +198,24 @@ export const feedPayloadSchemas = {
     /** The user may write their own answer (edits `{ choice: "other", note }`). */
     allowOther: z.boolean().optional(),
   }),
-  /** Plain Markdown, for anything that has a ready action but no richer shape. */
-  text: z.object({ markdown: text(20_000) }),
+  /**
+   * A note or an update: Markdown (OK closes it read), or anything with a
+   * ready action but no richer shape. `html`, when given, is the body every
+   * client draws, with the feed's one style; publishers send structure and
+   * Studio's classes, never styling. Studio cleans it at publish (the
+   * allowlist in src/feed/html.ts); `markdown` stays the fallback.
+   */
+  text: z.object({
+    markdown: text(20_000),
+    html: z.string().max(FEED_HTML_MAX_BYTES).refine((html) => new TextEncoder().encode(html).length <= FEED_HTML_MAX_BYTES,
+      `html is at most ${FEED_HTML_MAX_BYTES / 1024} KB.`).optional(),
+  }),
   /**
    * A news brief read in the feed: a headline, then sections of items, each
    * a title, an inline-Markdown summary, a source and links that open in the
-   * browser. Save as page is Studio's own: it writes the brief as a page
-   * (src/feed/brief.ts) and closes the item saved, with the page linked.
+   * browser. OK, its primary, closes it read. Save as page (in More) is
+   * Studio's own: it writes the brief as a page (src/feed/brief.ts) and
+   * closes the item saved, with the page linked.
    */
   brief: z.object({
     lead: oneLine(FEED_BRIEF_LIMITS.lead).optional(),

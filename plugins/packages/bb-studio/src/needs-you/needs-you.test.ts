@@ -1,7 +1,7 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Bots } from "../bot/bot";
-import { BotThreads, type BotThreadRecord, type ThreadFacts } from "../bot/threads";
+import { BotThreads, needsYouOf, type BotThreadRecord, type ThreadFacts } from "../bot/threads";
 import { EXAMPLES } from "../feed/test/items";
 import { MIGRATIONS } from "../migrations";
 import { setupFeed } from "../server/feed-wiring";
@@ -87,6 +87,7 @@ function setup() {
     save: async (next) => { state = structuredClone(next); },
     seeded: async () => seeded,
     markSeeded: async () => { seeded = true; },
+    hold: (holds) => threads.setNeedsYouHolds(holds),
     log: (message) => logs.push(message),
     now: () => clock.now,
   });
@@ -362,6 +363,100 @@ describe("the lock screen", () => {
     t.clock.now += 2;
     await t.check();
     expect(t.notified).toHaveLength(2);
+  });
+});
+
+describe("the desktop's Mark handled and Snooze", () => {
+  /** What the sidebar row says: its mark, else BB's waiting question unless the user set it aside or snoozed it. */
+  const row = (t: ReturnType<typeof setup>, threadId: string, waiting = false) => needsYouOf(t.threads.get(threadId)!, { hasPendingInteraction: waiting, updatedAt: 5 });
+
+  it("Handled on a conversation's own waiting question keeps BB's question from marking its row until it is answered", async () => {
+    const t = setup();
+    const own = ask({ threadId: "thr_conv", conversation: "thr_conv", label: "Which hotel?" });
+    t.setAsks([own]);
+    await t.check();
+    expect(row(t, "thr_conv", true)).toEqual({ reason: "Which hotel?", at: 1_000 });
+    expect(await t.needsYou.handled("thr_conv")).toBe(true);
+    expect(t.threads.get("thr_conv")!.needsYouHold).toEqual({ kind: "aside" });
+    expect([row(t, "thr_conv", true), t.needsYou.count()]).toEqual([null, 0]);
+    // Answered: nothing is held; a later question marks the row again.
+    t.setAsks([]);
+    await t.check();
+    expect(t.threads.get("thr_conv")!.needsYouHold).toBeUndefined();
+    t.setAsks([ask({ threadId: "thr_conv", conversation: "thr_conv", interactionId: "int_2", label: "Which flight?" })]);
+    await t.check();
+    expect(row(t, "thr_conv", true)?.reason).toBe("Which flight?");
+  });
+
+  it("Snooze takes the conversation out of the badge and the sidebar until its time, then it shows and pushes again", async () => {
+    const t = setup();
+    t.setAsks([ask()]);
+    await t.check();
+    expect(await t.needsYou.snooze("thr_conv", t.clock.now + 60 * 60_000)).toBe(true);
+    expect([t.needsYou.count(), t.needsYou.needs("thr_conv"), row(t, "thr_conv", true)]).toEqual([0, false, null]);
+    // The mark stays underneath; snoozing again moves the time.
+    expect(t.marked()).toHaveLength(1);
+    expect(await t.needsYou.snooze("thr_conv", t.clock.now + 2 * 60 * 60_000)).toBe(true);
+    t.clock.now += 60 * 60_000;
+    await t.check();
+    expect(t.needsYou.count()).toBe(0);
+    t.clock.now += 60 * 60_000;
+    await t.check();
+    expect([t.needsYou.count(), row(t, "thr_conv")?.reason]).toEqual([1, "Deploy: Staging or prod?"]);
+    expect(t.notified.map((push) => push.conversationId)).toEqual(["thr_conv", "thr_conv"]);
+  });
+
+  it("a new ask in a snoozed conversation ends the snooze at once", async () => {
+    const t = setup();
+    t.setAsks([ask()]);
+    await t.check();
+    await t.needsYou.snooze("thr_conv", t.clock.now + 60 * 60_000);
+    t.setAsks([ask(), ask({ threadId: "thr_w2", interactionId: "int_9", label: "Docs: Keep the page?" })]);
+    await t.check();
+    expect([t.needsYou.count(), t.threads.get("thr_conv")!.needsYouHold]).toEqual([1, undefined]);
+    expect(t.notified).toHaveLength(2);
+  });
+
+  it("a snoozed question in a visible thread (no push when new) pushes when its snooze ends", async () => {
+    const t = setup();
+    t.setAsks([ask({ threadId: "thr_conv", conversation: "thr_conv", label: "Which hotel?", pushTo: null })]);
+    await t.check();
+    expect(t.notified).toEqual([]);
+    expect(await t.needsYou.snooze("thr_conv", t.clock.now + 60 * 60_000)).toBe(true);
+    t.clock.now += 60 * 60_000;
+    await t.check();
+    expect(t.notified.map((push) => [push.conversationId, push.body])).toEqual([["thr_conv", "Which hotel?"]]);
+    await t.check();
+    expect(t.notified).toHaveLength(1);
+  });
+
+  it("checks when the soonest snooze ends, not on the next periodic check, and follows a snooze moved later", async () => {
+    const t = setup();
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    t.setAsks([ask(), ask({ threadId: "thr_main", conversation: "thr_main", interactionId: "int_m", pushTo: "thr_main" })]);
+    await t.check();
+    expect(t.notified).toHaveLength(2);
+    await t.needsYou.snooze("thr_conv", t.clock.now + 40);
+    await t.needsYou.snooze("thr_main", t.clock.now + 40);
+    // thr_main is snoozed again, for longer: only thr_conv's end is due.
+    await t.needsYou.snooze("thr_main", t.clock.now + 60 * 60_000);
+    expect(t.needsYou.count()).toBe(0);
+    t.clock.now += 40;
+    await wait(150);
+    await t.settle();
+    expect([t.needsYou.count(), t.threads.get("thr_conv")!.needsYouHold, t.threads.get("thr_main")!.needsYouHold?.kind]).toEqual([1, undefined, "snoozed"]);
+    expect(t.notified.slice(2).map((push) => push.conversationId)).toEqual(["thr_conv"]);
+    t.needsYou.dispose();
+  });
+
+  it("Handled ends a snooze; neither works on a conversation that doesn't need the user", async () => {
+    const t = setup();
+    t.setAsks([ask()]);
+    await t.check();
+    await t.needsYou.snooze("thr_conv", t.clock.now + 60 * 60_000);
+    expect(await t.needsYou.handled("thr_conv")).toBe(true);
+    expect(t.threads.get("thr_conv")!.needsYouHold).toBeUndefined();
+    expect(await t.needsYou.snooze("thr_b", t.clock.now + 60 * 60_000)).toBe(false);
   });
 });
 

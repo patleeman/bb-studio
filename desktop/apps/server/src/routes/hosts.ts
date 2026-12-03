@@ -34,11 +34,12 @@ import {
   operationInProgress,
 } from "../services/lib/operation-response.js";
 import {
-  getGateAuthKind,
-  type RequestHeaderReader,
-} from "../request-context.js";
+  isMachineRequest,
+  type RequestAccessReader,
+} from "../request-access.js";
 import {
   listPublicHostsWithStatus,
+  getRemovedHost,
   requireNonDestroyedHostWithStatus,
   requirePublicStandardProject,
 } from "../services/lib/entity-lookup.js";
@@ -93,8 +94,8 @@ function requireMutableHost(deps: AppDeps, hostId: string) {
   return host;
 }
 
-function assertHostManagementAllowed(context: RequestHeaderReader): void {
-  if (getGateAuthKind(context) === "machine") {
+function assertHostManagementAllowed(context: RequestAccessReader): void {
+  if (isMachineRequest(context)) {
     throw new ApiError(
       403,
       "machine_host_management_forbidden",
@@ -186,8 +187,17 @@ export function registerHostRoutes(
     ),
   );
 
-  get(routes.get, (context) => {
+  get(routes.get, (context, query) => {
     const hostId = context.req.param("id");
+    const removedHost =
+      query.includeRemoved === "true" ? getRemovedHost(deps, hostId) : null;
+    if (removedHost !== null) {
+      return context.json({
+        ...removedHost,
+        connectMachineId: null,
+        threadStorageRootPath: null,
+      });
+    }
     const host = requireNonDestroyedHostWithStatus(deps, hostId);
     const session = getLatestSessionForHost(deps.db, { hostId });
     return context.json({

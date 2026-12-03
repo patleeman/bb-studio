@@ -80,7 +80,8 @@ struct FeedActionRunner {
 }
 
 /// The actions row (6c): the first two actions (the first is the primary)
-/// and ⋯ with the rest, Studio's Snooze and Won't do last, then 👍/👎. On
+/// and ⋯ with the rest, Studio's Snooze and Won't do last, then 👍/👎. An
+/// OK primary (an information card's) shows alone, the rest in ⋯. On
 /// the open Duo's card, a pushed screen's bar and the folded Duo, the
 /// primary sits last, by the thumb.
 struct FeedActionsRow: View {
@@ -94,11 +95,12 @@ struct FeedActionsRow: View {
 
     var body: some View {
         let actions = item.cardActions
-        let second = actions.dropFirst().first
+        let buttons = item.rowButtons
+        let second = buttons > 1 ? actions.dropFirst().first : nil
         HStack(spacing: 8) {
             if !primaryTrailing { FeedPrimaryButton(item: item, store: store, runner: runner); Spacer(minLength: 4) }
             if let second { FeedSecondButton(item: item, action: second, runner: runner) }
-            FeedMoreMenu(item: item, store: store, actions: Array(actions.dropFirst(2)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
+            FeedMoreMenu(item: item, store: store, actions: Array(actions.dropFirst(buttons)), feedback: feedbackInMenu, runner: runner, askWhy: askWhy)
             if primaryTrailing { Spacer(minLength: 4); FeedPrimaryButton(item: item, store: store, runner: runner) }
         }
     }
@@ -399,7 +401,7 @@ struct FeedSnoozePicker: View {
     }
 }
 
-/// ⋯: the actions after the first two (the publisher's, then Studio's
+/// ⋯: the actions after the row's buttons (the publisher's, then Studio's
 /// Snooze, with its times, and Won't do), then Useful / Not useful.
 struct FeedMoreMenu: View {
     let item: Studio.FeedItem

@@ -93,12 +93,14 @@ export interface ConversationLine extends ConversationRow {
 /**
  * The conversations with BB's live state on top: running now, or its own
  * question. A thread mirrored from bb keeps the server's state: it is bb's,
- * and the live view only knows the idle copy here.
+ * and the live view only knows the idle copy here. `cleared`: the user just
+ * marked it handled or snoozed it here (src/needs-you/ui/dismiss.tsx).
  */
-export function conversationLines(rows: readonly ConversationRow[], live: ReadonlyMap<string, LiveThread>, activeThreadId: string | null): ConversationLine[] {
+export function conversationLines(rows: readonly ConversationRow[], live: ReadonlyMap<string, LiveThread>, activeThreadId: string | null, cleared: (threadId: string) => boolean = () => false): ConversationLine[] {
   return rows.map((row) => {
     const thread = row.mirrored ? undefined : live.get(row.threadId);
-    const needsYou = row.needsYou ?? (thread?.hasPendingInteraction ? { reason: "Asked you a question", at: thread.updatedAt ?? row.updatedAt } : null);
+    // BB's waiting question marks the row at once, unless the user set it aside or snoozed it; one the user just cleared here shows none.
+    const needsYou = cleared(row.threadId) ? null : row.needsYou ?? (thread?.hasPendingInteraction && !row.needsYouHeld ? { reason: "Asked you a question", at: thread.updatedAt ?? row.updatedAt } : null);
     // BB's updatedAt counts only while it works: the importer moves it without any use.
     const failed = !!thread && !isBusy(thread) && (thread.status === "error" || thread.runtimeStatus === "error");
     return { ...row, running: thread ? isBusy(thread) : row.running, needsYou, failed, updatedAt: isBusy(thread) ? Math.max(row.updatedAt, thread?.updatedAt ?? 0) : row.updatedAt, selected: row.threadId === activeThreadId, providerId: row.providerId ?? live.get(row.threadId)?.providerId ?? null };

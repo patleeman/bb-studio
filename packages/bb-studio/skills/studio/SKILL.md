@@ -246,6 +246,13 @@ handled for them. Every publisher follows these rules:
   that item.
 - **Feed items never push.** Only a conversation that needs the user does
   (`bot_needs_you`).
+- **Updates are HTML.** A status update, a report or a summary of work is
+  kind `text` with an `html` body that uses the feed's elements and Studio's
+  classes (a callout, badges, stats, a table, kv, cols; "HTML bodies"
+  below). Send structure only, never styling: no `style`, no `<style>`, no
+  classes of your own, no colors. Studio draws it in one style on every
+  device, light and dark. Keep `summary` to one short line (Home's row and
+  the widgets show it) and put a plain `markdown` version beside the HTML.
 
 ### The flow
 
@@ -382,9 +389,12 @@ may have been restored).
 ### Quality rules
 
 - **Only ready items.** Every item needs a typed payload and a first action
-  you will perform. "Open", "View", "Got it" or a lone link as the first
-  action only flags the item, and the feed refuses it (a link may lead only
-  when an action after it does the work, or as an event's https call link).
+  you will perform, or, for information (a brief, a text note, a digest),
+  the kind's OK, which closes it read. "Open", "View", "Got it" or a lone
+  link as the first action only flags the item, and the feed refuses it (a
+  link may lead only when an action after it does the work, or as an
+  event's https call link). An OK primary shows alone, with the rest in
+  More; leave out actions to get it.
   A `send`, `reply`, `nudge` or `respond` action needs `payload.draft.body`;
   an email's default `send` shows as Draft reply until there is one.
 - **One item per thing.** Use a stable `key`; update instead of publishing
@@ -424,12 +434,12 @@ Snooze and Won't do come on every card):
 | `invite` | the event's fields plus `organizer: { name }`, `response?` | `accept`, `decline`, `maybe` (the phone swipes Accept and Decline) |
 | `task` | `{ text, due?, notes?, checklist?: [{ text, done }] }` | **`complete`** (a close action) |
 | `waiting` | `{ who: { name }, what, since, lastContact?, draft?: { body } }` | `nudge` Send nudge, with a draft |
-| `digest` | The older way to report what was handled; use `feed_handled`. Its entries show as Handled rows: `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | **`keep`** Keep all, `undo` Undo all |
+| `digest` | The older way to report what was handled; use `feed_handled`. Its entries show as Handled rows: `{ period?, entries: [{ id, text, at?, undoable? }] }`; Undo sends `undo` with edits `{ entry }` | **`keep`** OK (keeps all), `undo` Undo all |
 | `github_pr` | `{ repo, number, title, author?, url?, state?, comment?: { author, body, path?, line? }, checks?, draft?: { body } }` | `reply` with a draft, `open` with `url` |
 | `diff` | `{ target: { label, href? }, changes: [{ field, before, after }] }` | `apply`; Won't do reads Reject |
 | `suggested_schedule` | `{ pattern, schedule, prompt, examples? }`; the user may edit `schedule` and `prompt` | `schedule` Schedule it; Won't do reads Not now |
-| `text` | `{ markdown }`, for a ready action with no richer shape | none: give one (`approve` "Approve") |
-| `brief` | A daily brief or news, read in the feed: `{ lead?, sections: [{ label, accent?, items: [{ title, summary, source?, links?: [{ label, url }] }] }] }`. Limits below | `save_page` Save as page (outcome `saved`), **`read`** Done (outcome `read`) |
+| `text` | `{ markdown, html? }`, for a note, an update or anything with no richer shape; `html` is the body when given (HTML bodies, below) | **`read`** OK (outcome `read`), and with `html`, `save_page` Save as page (outcome `saved`, in More); give your own for work (`approve` "Approve") |
+| `brief` | A daily brief or news, read in the feed: `{ lead?, sections: [{ label, accent?, items: [{ title, summary, source?, links?: [{ label, url }] }] }] }`. Limits below | **`read`** OK (outcome `read`), `save_page` Save as page (outcome `saved`, in More) |
 | `custom` | `{ card: { type: "html", html } or { type: "mini", miniId }, data?, height? }` | none: give your own |
 
 An email reply, ready to send:
@@ -492,11 +502,63 @@ A brief's rules:
   only (500), and opens in the browser.
 - Home's row shows the title and "N items across M sections", never the
   Markdown; `summary` is still the plain fallback for the lock screen.
-- Save as page is Studio's own, for any publisher (a thread, a plugin, a
+- OK is the primary: it closes the brief read. Save as page is in More,
+  Studio's own, for any publisher (a thread, a plugin, a
   Signals source with no script): Studio makes the page (the item's title;
   the lead, a `##` heading per section, a `###` heading per item, the
   summary, then the source and links), closes the item `saved` and links the
   page. You get no action message and resolve nothing.
+
+### HTML bodies
+
+A `text` item's `html` is its body on the desktop and the phone, drawn
+with Studio's one stylesheet, in the app's theme, light and dark. `markdown`
+stays required: it is the fallback for an older app, and `summary` is what
+Home's row, the widgets and the lock screen show.
+
+Studio cleans the HTML when you publish (and each app cleans it again).
+What it stores is at most 64 KB: cleaning adds attributes to each link and
+image and writes a bare `&` or `<` as an entity, so HTML near the cap can
+be refused once cleaned. It keeps only these elements:
+
+- `h2`, `h3`, `h4` (`h1` reads as `h2`; the card's title is the top
+  heading, so don't repeat it), `p`, `br`, `hr`, `ul`, `ol`, `li`, `strong`, `em`, `b`, `i`,
+  `code`, `pre`, `blockquote`
+- `a` with an `https://` `href`: it opens in the browser
+- `table`, `thead`, `tbody`, `tr`, `th`, `td` (`colspan`, `rowspan`)
+- `figure`, `figcaption`, `img` with an `https://` `src` and `alt`, never
+  wider than the card. Images are off until the user taps Load images on
+  the card (a remote image tells its server the card was read): each shows
+  "Image from <host>" until then, so say what it shows in the text or the
+  `figcaption` too
+- `span` and `div` with Studio's classes:
+
+| Class | On | What it draws |
+| --- | --- | --- |
+| `callout` + `info` (default), `warn`, `success` or `danger` | `div` | A tinted box; a leading `<strong>` takes its tone |
+| `badge` + `blue`, `green`, `amber`, `violet`, `red` or `gray` (default) | `span` | A small pill, in the brief's accents |
+| `blue` … `gray` alone | `span` | Tinted text (a stat's value, say) |
+| `stats`, holding `stat` divs, each a `label` span and a `value` span | `div` | A row of number tiles that wraps on the phone |
+| `kv` | `div` | A key-value list: its children alternate key, value |
+| `cols` | `div` | Its child divs side by side on a wide screen, stacked on the phone |
+| `muted` | `span`, `div` | Secondary text |
+
+Everything else goes: scripts, styles, `style` attributes, event handlers,
+iframes, forms, svg, other classes, `id`s, links and images that aren't
+https. Plain containers (`section`, `article`, `header`…) read as `div`;
+other elements keep their text. `feed_publish` tells you what it removed.
+Save as page (in More) writes the update as a page: headings, lists,
+tables, links, a callout as a quote, stats and kv as lists.
+
+A status update:
+
+```json
+{ "key": "status:atlas-2.4", "kind": "text", "title": "Atlas 2.4 release: on track",
+  "summary": "1,284 tests passing, 2 failing; one risk: a payments write freeze Thursday.",
+  "payload": {
+    "markdown": "**Atlas 2.4 is on track.** 1,284 tests passing, 2 failing. Risk: a 10-minute payments write freeze on Thursday.",
+    "html": "<h2>Where it stands</h2><p>The release candidate is staged. <span class=\"badge green\">On track</span> <span class=\"badge amber\">1 risk</span></p><div class=\"stats\"><div class=\"stat\"><span class=\"label\">Tests passing</span><span class=\"value green\">1,284</span></div><div class=\"stat\"><span class=\"label\">Failing</span><span class=\"value red\">2</span></div></div><div class=\"callout warn\"><p><strong>Risk:</strong> the payments migration needs a 10-minute write freeze, Thursday 06:00 UTC.</p></div><h3>Checks</h3><table><thead><tr><th>Suite</th><th>Status</th></tr></thead><tbody><tr><td>Unit</td><td><span class=\"badge green\">Passed</span></td></tr><tr><td>Integration</td><td><span class=\"badge red\">2 failed</span></td></tr></tbody></table><p><a href=\"https://example.com/atlas/ci/1842\">CI run 1842</a></p>" } }
+```
 
 A pattern turned into a schedule:
 

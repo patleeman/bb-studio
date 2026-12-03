@@ -6,7 +6,7 @@
 import type { z } from "zod";
 import { feedPayloadSchemas } from "./contract";
 
-/** A brief's Save as page: Studio runs it itself (src/feed/service.ts saveBriefPage). */
+/** A brief's Save as page: Studio runs it itself (src/feed/service.ts saveAsPage). */
 export const BRIEF_SAVE_PAGE = "save_page";
 
 export type FeedBriefPayload = z.output<(typeof feedPayloadSchemas)["brief"]>;
@@ -125,11 +125,13 @@ export function inlinePlain(source: string): string {
 }
 
 /** Text made safe for Markdown: its whitespace one space, its marks (and `<`, so no raw HTML) escaped. */
-const escapeText = (words: string) => words.replace(/\s+/g, " ").replace(/([\\`*_[\]<>#|!~])/g, "\\$1");
+export const markdownText = (words: string) => words.replace(/\s+/g, " ").replace(/([\\`*_[\]<>#|!~])/g, "\\$1");
+const escapeText = markdownText;
 /** Plain words made safe for Markdown, on one line. */
 const escape = (words: string) => escapeText(words.trim());
 /** An https URL as a link target: its parentheses encoded so none ends it early. */
-const target = (url: string) => url.replaceAll("(", "%28").replaceAll(")", "%29");
+export const markdownTarget = (url: string) => url.replaceAll("(", "%28").replaceAll(")", "%29").replaceAll(" ", "%20");
+const target = markdownTarget;
 
 /** Parsed inline Markdown written back: only these nodes, so only https links and escaped text. */
 function writeInline(nodes: BriefInline[]): string {

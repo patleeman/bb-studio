@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { THEME_CSS } from "../../theme/tokens";
-import { act, type ReactNode } from "react";
+import { act, cloneElement, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,6 +29,7 @@ vi.mock("../live", () => ({
 }));
 vi.mock("../../kit/app/index", () => ({
   Icon: () => null,
+  Tooltip: ({ label, children }: { label: string; children: ReactElement }) => cloneElement(children, { "data-tooltip": label } as never),
   DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuContent: ({ children }: { children: ReactNode }) => <div data-testid="menu">{children}</div>,
@@ -62,6 +63,7 @@ import { GRID } from "../../theme/builtin/grid";
 import { resetSceneSignals, sceneSignals } from "../../theme/signals";
 import { forgetSavedAppearance } from "../../theme/ui/state";
 import { canShowBot, hasLanded, rememberConversation, resetSidebarState, showBotNumber, startConversationVia } from "./state";
+import { resetNeedsYouHidden } from "../../needs-you/ui/dismiss";
 
 const space = (id: string, name: string, needsYou: boolean, mainThreadId: string, theme: unknown = null) => ({ id, name, avatar: "🤖", shape: null, color: null, avatarImageUrl: null, primary: id === "cos", mainThreadId, needsYou, theme });
 const NOW = Date.now();
@@ -97,7 +99,7 @@ beforeEach(() => {
     },
   };
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); resetNeedsYouHidden(); });
 
 async function mount(activeThreadId: string | null = "fork") {
   await act(async () => { root.render(<BotSidebarPanel onNavigate={() => {}} activeThreadId={activeThreadId} />); });
@@ -805,5 +807,51 @@ describe("workers under their conversations", () => {
     const nest = nestOf("main")!;
     expect(ids(nest)).toEqual(["lead", "runner"]);
     expect(nest.querySelector('[data-testid="nest-done"]')!.textContent).toBe("3 done");
+  });
+});
+
+describe("Needs you: Mark handled on the row", () => {
+  afterEach(() => { state.call.mockImplementation(async () => ({ ok: true })); });
+  const item = (threadId: string) => $(`[data-testid="conversation-row"][data-thread-id="${threadId}"]`)!.closest<HTMLElement>('[data-testid="conversation-item"]')!;
+
+  it("puts a Mark handled check on the needs-you row only, which clears the row and the shown Bot's dot at once without opening it", async () => {
+    (state.live.bot_spaces as { bots: { needsYou: boolean }[] }).bots[0]!.needsYou = true;
+    let answer: (value: { ok: boolean }) => void = () => {};
+    state.call.mockImplementation(async (method: string) => (method === "needsYou.handled" ? new Promise((resolve) => { answer = resolve; }) : { ok: true }));
+    await mount();
+    expect($$('[data-testid="needs-you-dismiss"]').map((button) => button.closest<HTMLElement>('[data-testid="conversation-item"]')!.querySelector<HTMLElement>('[data-testid="conversation-row"]')!.dataset.threadId)).toEqual(["trunc"]);
+    const check = item("trunc").querySelector<HTMLElement>('[data-testid="needs-you-dismiss"]')!;
+    expect([check.dataset.tooltip, check.getAttribute("aria-label")]).toEqual(["Mark handled", "Mark handled: Tree truncation"]);
+    // Hidden until the row is hovered or focused; the line makes room for it then.
+    expect(check.className).toContain("opacity-0");
+    expect(check.className).toContain("group-hover/row:opacity-100");
+    expect(item("trunc").querySelector('[data-testid="conversation-line"]')!.className).toContain("group-hover/row:pr-5");
+    expect($('[data-testid="space-dot"][data-bot-id="cos"]')!.hasAttribute("data-amber")).toBe(true);
+    await act(async () => { check.click(); });
+    expect(state.call).toHaveBeenCalledWith("needsYou.handled", { threadId: "trunc" });
+    expect(state.navigate.toThread).not.toHaveBeenCalledWith("trunc");
+    // Cleared while the server works: no amber row, no check, a quiet dot.
+    expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
+    expect(item("trunc").querySelector('[data-testid="needs-you-dismiss"]')).toBeNull();
+    expect($('[data-testid="space-dot"][data-bot-id="cos"]')!.hasAttribute("data-amber")).toBe(false);
+    await act(async () => { answer({ ok: true }); });
+    expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
+  });
+
+  it("shows the row again when the server says nothing was cleared", async () => {
+    state.call.mockImplementation(async (method: string) => (method === "needsYou.handled" ? { ok: false } : { ok: true }));
+    await mount();
+    await act(async () => { item("trunc").querySelector<HTMLElement>('[data-testid="needs-you-dismiss"]')!.click(); });
+    expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(true);
+  });
+
+  it("keeps BB's waiting question off a row the user set aside or snoozed", async () => {
+    const view = state.live["bot_threads_view:cos"] as { conversations: Record<string, unknown>[] };
+    view.conversations = view.conversations.map((row) => (row.threadId === "main" ? { ...row, needsYouHeld: "aside" } : row.threadId === "trunc" ? { ...row, needsYou: null } : row));
+    state.sidebarThreads = [...state.sidebarThreads, ...["main", "trunc"].map((id) => ({ id, status: "idle", hasPendingInteraction: true, updatedAt: NOW, projectId: "p", parentThreadId: null, parentNotifications: "auto", archivedAt: null, pinnedAt: null, sectionId: null, isUnread: false, environment: null }))];
+    await mount();
+    expect(item("main").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
+    // Not held: BB's question marks it at once.
+    expect(item("trunc").querySelector('[data-testid="conversation-line"]')!.textContent).toBe("Needs you: Asked you a question");
   });
 });

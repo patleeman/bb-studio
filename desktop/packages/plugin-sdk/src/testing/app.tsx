@@ -120,6 +120,8 @@ import {
   type PluginSidebarThreadSplit,
   type PluginProvidersState,
   type ExperimentalThreadState,
+  type ExperimentalEnvironmentState,
+  type ExperimentalThreadStorageFilesState,
   type PluginSidebarThreadsState,
   type PluginSourceCodeRendererRegistration,
   type ExperimentalThreadContextSegmentRegistration,
@@ -134,11 +136,12 @@ import {
   type ExperimentalTimelineViewport,
   type ExperimentalThreadHeaderTitleRegistration,
   type ExperimentalThreadContextCardRowRegistration,
-  type ExperimentalThreadContextKind,
   type ExperimentalThreadContextCardRowProps,
   type ExperimentalPanelTabIconProps,
   type ExperimentalPanelTabs,
   type ExperimentalInfoSectionProps,
+  type ExperimentalThreadTabProps,
+  type ExperimentalSearchPickerOptionsArgs,
   type ExperimentalDetailRowProps,
   type ExperimentalInfoListProps,
   type ExperimentalInfoListRowProps,
@@ -179,6 +182,7 @@ import {
   type ExperimentalVoiceInputTextareaProps,
   type PluginEnvironmentProviderInputsRegistration,
   type PluginMachineProviderInputsRegistration,
+  type ExperimentalThreadChatMessageAction,
   type ThreadChatProps,
   type DiffProps,
   type SourceCodeProps,
@@ -195,15 +199,23 @@ import { sliceUtf16Head } from "@bb/text-utils";
 import { isComposerDraftEmpty } from "../internal/composer-view.js";
 import {
   appendComposerDraft,
-  composerDraftFromInsertParts,
+  appendQuoteToComposerDraft,
   createComposerHandleBinding,
   reconcileComposerMentions,
   type ComposerHandleTarget,
 } from "../internal/composer-handle.js";
+import { composerDraftFromInsertParts } from "../internal/composer-draft-transforms.js";
 import { normalizePluginThreadRowStatus } from "../internal/composer-customization-validation.js";
 import { normalizeExperimentalFileOpenOptions } from "../internal/file-navigation-validation.js";
 import { experimental_THREAD_ACTION_GROUPS } from "../thread-action-groups.js";
+import { experimental_MESSAGE_ACTION_GROUPS } from "../message-action-groups.js";
 import { experimental_resolveThreadStatus } from "../internal/thread-status.js";
+import { experimental_threadDisplayTitle } from "../thread-display-title.js";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "../internal/mcp-elicitation.js";
+import { makeActionContext } from "./fixtures.js";
 import {
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
@@ -418,8 +430,9 @@ interface SlotEnv extends ForkSlotEnv {
   threadStates: ReadonlyMap<string, ExperimentalThreadState>;
   conversationOutlines: Readonly<Record<string, TestConversationOutlines>>;
   timelineViewport: ExperimentalTimelineViewport | null;
+  environmentStates: ReadonlyMap<string, ExperimentalEnvironmentState>;
+  threadStorageFiles: ReadonlyMap<string, ExperimentalThreadStorageFilesState>;
   experiments: ReadonlySet<string>;
-  threadContextKind: ExperimentalThreadContextKind;
   threadExtensionStates: Readonly<
     Record<string, Readonly<Record<string, unknown>>>
   >;
@@ -907,6 +920,12 @@ const NOT_FOUND_THREAD: ExperimentalThreadState = Object.freeze({
   status: "notFound",
   thread: null,
 });
+const NOT_FOUND_ENVIRONMENT: ExperimentalEnvironmentState = Object.freeze({
+  status: "notFound",
+  environment: null,
+});
+const LOADING_THREAD_STORAGE_FILES: ExperimentalThreadStorageFilesState =
+  Object.freeze({ status: "loading", files: null });
 
 function useSlotEnv(hook: string): SlotEnv {
   const env = useContext(SlotEnvContext);
@@ -943,11 +962,55 @@ function isPluginAppDefinition(value: unknown): value is PluginAppDefinition {
  * Stand-in for the host-owned ThreadChat component: a recognizable stub that
  * records every public prop as a data attribute so plugin tests can assert
  * what their slot component passed without the real chat engine.
- * `leadingContent` renders inside the stub; each `messageActions` entry
- * renders as a button (`data-testid="bb-thread-chat-action-<id>"`) that
- * invokes its `run` with a synthetic assistant message reference, so plugin
- * tests can drive the action without the real timeline.
+ * `leadingContent` renders inside the stub. Every
+ * `experimental_messageActions` id is listed in `data-message-actions`, and
+ * each entry's `experimental_item` is evaluated for one synthetic assistant
+ * message in the chat's thread with a {@link makeActionContext} context, a
+ * null composer, no Edit request and undefined `data`. An action it returns
+ * renders as a button (`data-testid="bb-thread-chat-experimental-action-<id>"`)
+ * labelled with its `label` that runs it as an inline-button invocation, so
+ * plugin tests can drive the action without the real timeline.
  */
+function TestThreadChatMessageAction({
+  threadId,
+  action,
+}: {
+  threadId: string;
+  action: ExperimentalThreadChatMessageAction;
+}) {
+  const item =
+    action.experimental_item?.({
+      ...makeActionContext(),
+      composer: null,
+      message: {
+        id: "test-message",
+        threadId,
+        role: "assistant",
+        text: "test message text",
+        sourceSeqEnd: 1,
+        experimental_messageSeq: 1,
+        experimental_settled: true,
+        experimental_attachments: [],
+        experimental_imageUrls: [],
+      },
+      requestEdit: null,
+      data: undefined,
+    }) ?? null;
+  if (item === null) return null;
+  return (
+    <button
+      type="button"
+      disabled={item.disabled === true}
+      data-testid={`bb-thread-chat-experimental-action-${action.id}`}
+      onClick={() => {
+        void item.run({ invokedFrom: "button", confirm: () => {} });
+      }}
+    >
+      {item.label}
+    </button>
+  );
+}
+
 function TestThreadChat({
   threadId,
   variant = "full",
@@ -956,7 +1019,7 @@ function TestThreadChat({
   permissionPolicy = "inherit",
   className,
   leadingContent,
-  messageActions,
+  experimental_messageActions,
 }: ThreadChatProps) {
   return (
     <div
@@ -966,7 +1029,7 @@ function TestThreadChat({
       data-layout={layout}
       data-focus-request={focusRequest ?? 0}
       data-permission-policy={permissionPolicy}
-      data-message-actions={(messageActions ?? [])
+      data-message-actions={(experimental_messageActions ?? [])
         .map((action) => action.id)
         .join(" ")}
       className={className}
@@ -975,25 +1038,12 @@ function TestThreadChat({
         <div data-testid="bb-thread-chat-leading-content">{leadingContent}</div>
       )}
       ThreadChat stub ({threadId})
-      {(messageActions ?? []).map((action) => (
-        <button
+      {(experimental_messageActions ?? []).map((action) => (
+        <TestThreadChatMessageAction
           key={action.id}
-          type="button"
-          data-testid={`bb-thread-chat-action-${action.id}`}
-          data-roles={action.roles === undefined ? "" : action.roles.join(" ")}
-          onClick={() => {
-            void action.run({
-              id: "test-message",
-              threadId,
-              role: action.roles?.[0] ?? "assistant",
-              text: "test message text",
-              sourceSeqEnd: 1,
-              experimental_messageSeq: 1,
-            });
-          }}
-        >
-          {action.title}
-        </button>
+          threadId={threadId}
+          action={action}
+        />
       ))}
     </div>
   );
@@ -1502,8 +1552,13 @@ function TestPluginIcon({ className }: ExperimentalPluginIconProps) {
 function TestThreadTitleText({
   title,
   className,
+  tooltip = false,
 }: ExperimentalThreadTitleTextProps) {
-  return <span className={className}>{title}</span>;
+  return (
+    <span className={className} title={tooltip ? title : undefined}>
+      {title}
+    </span>
+  );
 }
 
 /**
@@ -1619,6 +1674,30 @@ function TestInfoSection({
       {children}
     </section>
   );
+}
+
+/**
+ * Stand-in for bb's fuzzy picker search: keeps, in order, the options whose
+ * label or an alias contains the query, ignoring case.
+ */
+function testSearchPickerOptions<Option>({
+  options,
+  query,
+  getLabel,
+  getAliases,
+}: ExperimentalSearchPickerOptionsArgs<Option>): readonly Option[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return options;
+  return options.filter((option) =>
+    [getLabel(option), ...(getAliases?.(option) ?? [])].some((text) =>
+      text.toLowerCase().includes(needle),
+    ),
+  );
+}
+
+/** Stand-in for bb's thread Info body; bb renders the registered rows and sections. */
+function TestThreadInfo({ threadId }: ExperimentalThreadTabProps) {
+  return <section aria-label="Thread info" data-thread-id={threadId} />;
 }
 
 /** Stand-in for bb's collapsible stack card; always shows its body. */
@@ -1852,9 +1931,6 @@ const testPluginSdkApp = {
   experimental_useExperiment(key): boolean {
     return useSlotEnv("experimental_useExperiment").experiments.has(key);
   },
-  experimental_useThreadContextKind(): ExperimentalThreadContextKind {
-    return useSlotEnv("experimental_useThreadContextKind").threadContextKind;
-  },
   experimental_useThreadExtensionState(threadId, kind): unknown {
     return (
       useSlotEnv("experimental_useThreadExtensionState").threadExtensionStates[
@@ -1991,6 +2067,7 @@ const testPluginSdkApp = {
   },
   experimental_matchesShortcutKey: matchesAppShortcutKey,
   experimental_sliceUtf16Head: sliceUtf16Head,
+  experimental_searchPickerOptions: testSearchPickerOptions,
   experimental_ImageLightbox: TestImageLightbox,
   experimental_PromptMentionIcon: TestPromptMentionIcon,
   experimental_describePromptMention(
@@ -2023,6 +2100,7 @@ const testPluginSdkApp = {
   experimental_FilePreview: TestFilePreview,
   experimental_Diff: TestDiff,
   experimental_InfoSection: TestInfoSection,
+  experimental_ThreadInfo: TestThreadInfo,
   experimental_CollapsibleStackCard: TestCollapsibleStackCard,
   experimental_DetailRow: TestDetailRow,
   experimental_ThreadContextCardRow: TestThreadContextCardRow,
@@ -2053,6 +2131,23 @@ const testPluginSdkApp = {
   experimental_useTimelineViewport(): ExperimentalTimelineViewport | null {
     return useSlotEnv("experimental_useTimelineViewport").timelineViewport;
   },
+  experimental_useThreadStorageFiles(
+    threadId,
+    options,
+  ): ExperimentalThreadStorageFilesState {
+    const states = useSlotEnv(
+      "experimental_useThreadStorageFiles",
+    ).threadStorageFiles;
+    if (options?.enabled === false) return LOADING_THREAD_STORAGE_FILES;
+    return states.get(threadId) ?? LOADING_THREAD_STORAGE_FILES;
+  },
+  experimental_useEnvironment(environmentId): ExperimentalEnvironmentState {
+    return (
+      useSlotEnv("experimental_useEnvironment").environmentStates.get(
+        environmentId,
+      ) ?? NOT_FOUND_ENVIRONMENT
+    );
+  },
   experimental_useProviders(): PluginProvidersState {
     return useSlotEnv("experimental_useProviders").providers;
   },
@@ -2080,6 +2175,7 @@ const testPluginSdkApp = {
   ): Promise<boolean> {
     return activeClipboard?.(content) ?? Promise.resolve(true);
   },
+  experimental_appendQuoteToDraft: appendQuoteToComposerDraft,
   experimental_showErrorToast(options: TestErrorToast): void {
     activeErrorToasts?.push({ ...options });
   },
@@ -2136,6 +2232,7 @@ const testPluginSdkApp = {
   experimental_ThreadActionsContextMenu: TestThreadActionsContextMenu,
   experimental_PluginRpcCallError,
   experimental_THREAD_ACTION_GROUPS,
+  experimental_MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
@@ -2220,6 +2317,9 @@ const testPluginSdkApp = {
   ThreadTitle: TestThreadTitle,
   experimental_ThreadStatusGlyph: TestThreadStatusGlyph,
   experimental_resolveThreadStatus,
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
+  experimental_threadDisplayTitle,
   experimental_ThreadRowMetadata: TestThreadRowMetadata,
   useEnvironmentProviders(): PluginEnvironmentProvidersState {
     return useSlotEnv("useEnvironmentProviders").environmentProviders;
@@ -2323,6 +2423,8 @@ export interface CapturedPluginApp extends ForkCapturedPluginApp {
   threadLists: PluginThreadListRegistration[];
   experimentalSidebarNavigations: ExperimentalSidebarNavigationRegistration[];
   threadHeaderActions: import("../internal/plugin-app-registration-collector.js").LegacyThreadHeaderActionRegistration[];
+  /** `app.slots.experimental_threadContextItem` registrations, after the host's validation: an absent part is null, and `card` carries its `kind`. */
+  threadContextItems: import("../internal/plugin-app-registration-collector.js").CollectedThreadContextItemRegistration[];
   threadContextSegments: ExperimentalThreadContextSegmentRegistration[];
   threadInfoRows: ExperimentalThreadInfoRowRegistration[];
   threadRowMetadata: ExperimentalThreadRowMetadataRegistration<unknown>[];
@@ -2341,7 +2443,7 @@ export interface CapturedPluginApp extends ForkCapturedPluginApp {
   composers: ExperimentalComposerRegistration[];
   messageDirectives: PluginMessageDirectiveRegistration[];
   codeFenceRenderers: ExperimentalCodeFenceRendererRegistration[];
-  messageActions: PluginMessageActionRegistration[];
+  messageActions: PluginMessageActionRegistration<unknown>[];
   messageMetadata: ExperimentalMessageMetadataRegistration[];
   providerIcons: CollectedPluginProviderIconRegistration[];
   icons: ExperimentalIconRegistration[];
@@ -2677,10 +2779,20 @@ export interface RenderSlotOptions<
   conversationOutlines?: Readonly<Record<string, TestConversationOutlines>>;
   /** What `experimental_useTimelineViewport()` reports. Omitted → null. */
   timelineViewport?: ExperimentalTimelineViewport;
+  /**
+   * What `experimental_useEnvironment(id)` reports per environment id.
+   * Omitted ids report `notFound`.
+   */
+  environments?: Readonly<Record<string, ExperimentalEnvironmentState>>;
+  /**
+   * What `experimental_useThreadStorageFiles(threadId)` reports per thread
+   * id. Omitted ids, and calls with `{ enabled: false }`, stay `loading`.
+   */
+  threadStorageFiles?: Readonly<
+    Record<string, ExperimentalThreadStorageFilesState>
+  >;
   /** Experiment keys `experimental_useExperiment()` reports as on. Omitted → none. */
   experiments?: readonly string[];
-  /** What `experimental_useThreadContextKind()` reports. Omitted → `banner`. */
-  threadContextKind?: ExperimentalThreadContextKind;
   /**
    * What `experimental_useThreadExtensionState(threadId, kind)` reports,
    * keyed by thread id and then by the kind's local name. Omitted → null for
@@ -3273,6 +3385,12 @@ export function renderSlot<
   const threadStates: ReadonlyMap<string, ExperimentalThreadState> = new Map(
     Object.entries(options.threads ?? {}),
   );
+  const environmentStates: ReadonlyMap<string, ExperimentalEnvironmentState> =
+    new Map(Object.entries(options.environments ?? {}));
+  const threadStorageFiles: ReadonlyMap<
+    string,
+    ExperimentalThreadStorageFilesState
+  > = new Map(Object.entries(options.threadStorageFiles ?? {}));
   const sidebarRowStatuses = new Map(
     Object.entries(options.sidebarRowStatuses ?? {}),
   );
@@ -3746,8 +3864,9 @@ export function renderSlot<
     threadStates,
     conversationOutlines: options.conversationOutlines ?? {},
     timelineViewport: options.timelineViewport ?? null,
+    environmentStates,
+    threadStorageFiles,
     experiments: new Set(options.experiments ?? []),
-    threadContextKind: options.threadContextKind ?? "banner",
     threadExtensionStates: options.threadExtensionStates ?? {},
     sidebarRowStatuses,
     sidebarShortcuts,

@@ -66,6 +66,7 @@ import type Database from "better-sqlite3";
 import { overlayMirrorLive, type MirrorLive } from "../mirror-live";
 import { ensureTables, NEEDS_YOU_FLAGS_BACKFILL, NEEDS_YOU_FLAGS_TABLE } from "../schema-columns";
 import { kindOf, type BotChange } from "./signal";
+import type { NeedsYouHold } from "../needs-you/marks";
 import { taskTitle } from "../tasks/store";
 import { compareWorkers, workerDone, type WorkerSchedule } from "../worker-order";
 
@@ -113,6 +114,8 @@ export interface BotThreadRecord {
   archivedAt: number | null;
   finishedSummary: string | null;
   needsYou: { reason: string; at: number; source: string | null } | null;
+  /** The user set its waiting question aside (Handled) or snoozed it (src/needs-you/marks.ts); absent when neither. */
+  needsYouHold?: NeedsYouHold;
   latest: { text: string; at: number } | null;
   /** Its latest real activity (last turn or item event); null until Studio has read it. */
   activityAt: number | null;
@@ -374,6 +377,8 @@ export interface ConversationView {
   running: boolean;
   /** Why it needs the user: a reason the Bot raised, or its own pending question. */
   needsYou: { reason: string; at: number } | null;
+  /** The user set its waiting question aside or snoozed it: BB's live question doesn't mark the row. */
+  needsYouHeld?: "aside" | "snoozed" | null;
   /** Mirrored from bb: its state is bb's (src/mirror-live.ts). */
   mirrored: boolean;
   /** The agent provider it runs on, and its model's display name when included in the loaded facts. */
@@ -438,9 +443,15 @@ export function conversationTitle(rec: Pick<BotThreadRecord, "isMain" | "title">
   return rec.title?.trim() || titleOf(thread) || "New conversation";
 }
 
-export function needsYouOf(rec: Pick<BotThreadRecord, "needsYou">, thread: Pick<ThreadFacts, "hasPendingInteraction" | "updatedAt"> | null | undefined): { reason: string; at: number } | null {
+/**
+ * Why a conversation needs the user: its newest mark, else its own waiting
+ * question (BB knows before Needs you's check marks it). Nothing while the
+ * user has it snoozed, and no waiting question once they set it aside.
+ */
+export function needsYouOf(rec: Pick<BotThreadRecord, "needsYou" | "needsYouHold">, thread: Pick<ThreadFacts, "hasPendingInteraction" | "updatedAt"> | null | undefined): { reason: string; at: number } | null {
+  if (rec.needsYouHold?.kind === "snoozed") return null;
   if (rec.needsYou) return { reason: rec.needsYou.reason, at: rec.needsYou.at };
-  if (thread?.hasPendingInteraction) return { reason: PENDING_REASON, at: thread.updatedAt ?? 0 };
+  if (thread?.hasPendingInteraction && !rec.needsYouHold) return { reason: PENDING_REASON, at: thread.updatedAt ?? 0 };
   return null;
 }
 
@@ -598,7 +609,7 @@ function allRows(botId: string, records: readonly BotThreadRecord[], threads: Re
         threadId: rec.threadId, title: conversationTitle(rec, thread), isMain: rec.isMain,
         forkedFrom: rec.forkedFrom ? { ...rec.forkedFrom, title: name(rec.forkedFrom.threadId) ?? "a conversation" } : null,
         projectId: thread?.projectId ?? null, updatedAt: at(rec), latest: rec.latest?.text ?? null,
-        running: threadRunning(thread), needsYou: needsYouOf(rec, thread), mirrored: !!thread?.mirroredPending,
+        running: threadRunning(thread), needsYou: needsYouOf(rec, thread), needsYouHeld: rec.needsYouHold?.kind ?? null, mirrored: !!thread?.mirroredPending,
         providerId: thread?.providerId ?? null, modelName: thread?.modelName ?? null,
       };
     });
@@ -741,6 +752,8 @@ const MID_TURN_PAGES = 5;
 /** Studio's record of every thread's Bot and kind, and the sidebar's reads of it. */
 export class BotThreads {
   private backfilling: Promise<{ conversations: number; workers: number; archived: number }> | null = null;
+  /** The conversations the user set aside or snoozed, as Needs you's last check left them (src/needs-you/marks.ts). */
+  private holds: ReadonlyMap<string, NeedsYouHold> = new Map();
 
   constructor(private readonly deps: BotThreadsDeps) {
     ensureTables(deps.db, [NEEDS_YOU_FLAGS_TABLE, NEEDS_YOU_FLAGS_BACKFILL]);
@@ -748,9 +761,25 @@ export class BotThreads {
 
   private now(): number { return this.deps.now?.() ?? Date.now(); }
 
+  /** A row as a record, with its Needs you hold. */
+  private readonly record = (row: Row): BotThreadRecord => {
+    const rec = record(row);
+    const hold = this.holds.get(rec.threadId);
+    return hold && rec.kind === "conversation" && !(hold.kind === "snoozed" && hold.until <= this.now()) ? { ...rec, needsYouHold: hold } : rec;
+  };
+
+  /** Needs you's holds changed: the rows they touch show again. */
+  setNeedsYouHolds(next: ReadonlyMap<string, NeedsYouHold>): void {
+    const before = this.holds;
+    this.holds = new Map(next);
+    const touched = [...new Set([...before.keys(), ...next.keys()])].filter((id) => JSON.stringify(before.get(id)) !== JSON.stringify(next.get(id)));
+    const changes = touched.flatMap((id) => { const rec = this.get(id); return rec ? [{ botId: rec.botId, kinds: ["conversations", "needs-you"] as const }] : []; });
+    if (changes.length) this.deps.changed(changes);
+  }
+
   get(threadId: string): BotThreadRecord | null {
     const row = this.deps.db.prepare("SELECT * FROM bot_threads WHERE thread_id = ?").get(threadId) as Row | undefined;
-    return row ? record(row) : null;
+    return row ? this.record(row) : null;
   }
 
   /** Every row of one Bot (archived too), or every Bot's. */
@@ -758,7 +787,7 @@ export class BotThreads {
     const rows = botId
       ? this.deps.db.prepare("SELECT * FROM bot_threads WHERE bot_id = ?").all(botId) as Row[]
       : this.deps.db.prepare("SELECT * FROM bot_threads").all() as Row[];
-    return rows.map(record);
+    return rows.map(this.record);
   }
 
   /** The rows the sidebar lists: one Bot's, not archived. */
@@ -766,17 +795,17 @@ export class BotThreads {
     const rows = botId
       ? this.deps.db.prepare("SELECT * FROM bot_threads WHERE bot_id = ? AND archived_at IS NULL").all(botId) as Row[]
       : this.deps.db.prepare("SELECT * FROM bot_threads WHERE archived_at IS NULL").all() as Row[];
-    return rows.map(record);
+    return rows.map(this.record);
   }
 
   /** Conversations and workers of every Bot that aren't archived, latest activity first (activityOf without BB's live status). */
   recent(limit: number): BotThreadRecord[] {
-    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE archived_at IS NULL ORDER BY CASE WHEN activity_at IS NOT NULL THEN MAX(activity_at, COALESCE(needs_you_at, 0)) ELSE MAX(COALESCE(latest_at, 0), COALESCE(needs_you_at, 0), created_at) END DESC LIMIT ?").all(limit) as Row[]).map(record);
+    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE archived_at IS NULL ORDER BY CASE WHEN activity_at IS NOT NULL THEN MAX(activity_at, COALESCE(needs_you_at, 0)) ELSE MAX(COALESCE(latest_at, 0), COALESCE(needs_you_at, 0), created_at) END DESC LIMIT ?").all(limit) as Row[]).map(this.record);
   }
 
   /** The conversations of a Bot that are not archived. */
   conversations(botId: string): BotThreadRecord[] {
-    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE bot_id = ? AND kind = 'conversation' AND archived_at IS NULL").all(botId) as Row[]).map(record);
+    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE bot_id = ? AND kind = 'conversation' AND archived_at IS NULL").all(botId) as Row[]).map(this.record);
   }
 
   /** The Bot whose conversation this is (Main included), or null. */
@@ -795,7 +824,7 @@ export class BotThreads {
 
   /** The workers a conversation started (the line above its composer). */
   workersOf(conversationId: string): BotThreadRecord[] {
-    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE owner_conversation_id = ? AND kind = 'worker' AND archived_at IS NULL ORDER BY created_at DESC").all(conversationId) as Row[]).map(record);
+    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE owner_conversation_id = ? AND kind = 'worker' AND archived_at IS NULL ORDER BY created_at DESC").all(conversationId) as Row[]).map(this.record);
   }
 
   /** The Bot the sidebar shows, for threads the user starts next. */
@@ -1004,7 +1033,7 @@ export class BotThreads {
 
   /** Conversations forked by BB (not side threads) with no turn yet, for the fork point lookup. */
   forksWithoutTurn(limit: number): BotThreadRecord[] {
-    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE kind = 'conversation' AND forked_from_thread_id IS NOT NULL AND forked_from_turn_id IS NULL AND forked_from_message_id IS NULL ORDER BY created_at DESC LIMIT ?").all(limit) as Row[]).map(record);
+    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE kind = 'conversation' AND forked_from_thread_id IS NOT NULL AND forked_from_turn_id IS NULL AND forked_from_message_id IS NULL ORDER BY created_at DESC LIMIT ?").all(limit) as Row[]).map(this.record);
   }
 
   /** BB archived (or brought back) a thread. */
@@ -1020,7 +1049,7 @@ export class BotThreads {
   deleted(threadId: string): void {
     const db = this.deps.db;
     const before = this.get(threadId);
-    const owned = (db.prepare("SELECT * FROM bot_threads WHERE owner_conversation_id = ?").all(threadId) as Row[]).map(record);
+    const owned = (db.prepare("SELECT * FROM bot_threads WHERE owner_conversation_id = ?").all(threadId) as Row[]).map(this.record);
     const removed = db.prepare("DELETE FROM bot_threads WHERE thread_id = ?").run(threadId).changes;
     // Its workers fall back to their Bot's Main; forks keep their link (the title reads "a conversation").
     const orphans = db.prepare(`UPDATE bot_threads SET owner_conversation_id = (SELECT m.thread_id FROM bot_threads m WHERE m.bot_id = bot_threads.bot_id AND m.is_main = 1 LIMIT 1), updated_at = ?
@@ -1035,7 +1064,7 @@ export class BotThreads {
 
   /** Rows whose latest activity Studio hasn't read yet (listed ones first, newest Studio row first). */
   missingActivity(limit: number): BotThreadRecord[] {
-    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE activity_at IS NULL ORDER BY archived_at IS NOT NULL, created_at DESC LIMIT ?").all(limit) as Row[]).map(record);
+    return (this.deps.db.prepare("SELECT * FROM bot_threads WHERE activity_at IS NULL ORDER BY archived_at IS NOT NULL, created_at DESC LIMIT ?").all(limit) as Row[]).map(this.record);
   }
 
   /** Writes what the thread's events say its latest activity was (no change notice; a fill). */
@@ -1242,7 +1271,7 @@ export class BotThreads {
    */
   forkConversations(): BotThreadRecord[] {
     return (this.deps.db.prepare(`SELECT * FROM bot_threads WHERE source <> 'user' AND is_main = 0 AND (
-        (kind = 'conversation' AND forked_from_thread_id IS NOT NULL AND forked_from_message_id IS NULL) OR (kind = 'worker' AND archived_at IS NULL))`).all() as Row[]).map(record);
+        (kind = 'conversation' AND forked_from_thread_id IS NOT NULL AND forked_from_message_id IS NULL) OR (kind = 'worker' AND archived_at IS NULL))`).all() as Row[]).map(this.record);
   }
 
   /**
@@ -1325,7 +1354,7 @@ export class BotThreads {
   setMain(botId: string, threadId: string): void {
     const now = this.now();
     const before = this.get(threadId);
-    const was = (this.deps.db.prepare("SELECT * FROM bot_threads WHERE bot_id = ? AND is_main = 1 AND thread_id <> ?").all(botId, threadId) as Row[]).map(record);
+    const was = (this.deps.db.prepare("SELECT * FROM bot_threads WHERE bot_id = ? AND is_main = 1 AND thread_id <> ?").all(botId, threadId) as Row[]).map(this.record);
     this.deps.db.transaction(() => {
       this.deps.db.prepare("UPDATE bot_threads SET is_main = 0, updated_at = ? WHERE bot_id = ? AND is_main = 1 AND thread_id <> ?").run(now, botId, threadId);
       this.deps.db.prepare(`INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, owner_conversation_id, source, created_at, updated_at, activity_at)

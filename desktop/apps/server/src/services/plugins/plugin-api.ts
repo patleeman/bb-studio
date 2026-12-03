@@ -193,6 +193,7 @@ export interface PluginHttpRouteRecord {
   method: string;
   path: string;
   auth: PluginHttpAuthMode;
+  oauthScope: string | null;
   handler: PluginHttpHandler;
 }
 
@@ -518,6 +519,7 @@ export function createPluginApi(options: {
   getSdk: () => BbSdk | undefined;
   getMachineEnrollments: () => MachineEnrollments;
   getAppUrl: () => string | null;
+  tunnelMarker: { header: string; value: string } | null;
   getLoopbackBaseUrl: () => string | undefined;
   /**
    * This load's rpc caller token, attached to the plugin's
@@ -594,6 +596,7 @@ export function createPluginApi(options: {
     walCheckpointer,
     getSdk,
     getAppUrl,
+    tunnelMarker,
     getLoopbackBaseUrl,
     rpcCaller,
     publishSignal,
@@ -1095,6 +1098,15 @@ export function createPluginApi(options: {
         );
       }
       return baseUrl;
+    },
+    get experimental_tunnelMarker(): { header: string; value: string } {
+      assertLive();
+      if (tunnelMarker === null) {
+        throw new Error(
+          "bb.server.experimental_tunnelMarker is not available in this plugin host",
+        );
+      }
+      return tunnelMarker;
     },
     get experimental_dataDir(): string {
       assertLive();

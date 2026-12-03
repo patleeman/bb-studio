@@ -16,10 +16,8 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
-import {
-  CORE_THREAD_CONTEXT_CARD_ROWS,
-  CORE_THREAD_CONTEXT_CARD_SECTIONS,
-} from "./ThreadContextCardCore";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CORE_THREAD_CONTEXT_ITEMS } from "@/lib/core-thread-context";
 import { studioCoreCardEntries } from "./threadContextCardCore.fork";
 
 function PluginSection({ threadId }: ExperimentalThreadContextCardProps) {
@@ -30,23 +28,18 @@ function PluginSection({ threadId }: ExperimentalThreadContextCardProps) {
   );
 }
 
-const PARENT_ROWS_WITHOUT_PARENT = CORE_THREAD_CONTEXT_CARD_ROWS.map((row) => ({
-  ...row,
-  component: () => null,
-}));
-
 function renderPane(paneWidth: number) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
     paneWidth,
   );
   render(
+    <QueryClientProvider client={new QueryClient()}>
     <JotaiProvider store={createStore()}>
       <TooltipProvider>
         <MemoryRouter>
           <ThreadContextCardProvider
             enabled
-            coreRows={PARENT_ROWS_WITHOUT_PARENT}
-            coreSections={CORE_THREAD_CONTEXT_CARD_SECTIONS}
+            coreItems={CORE_THREAD_CONTEXT_ITEMS}
             threadId="thr_1"
             projectId="proj_1"
             environment={null}
@@ -60,7 +53,8 @@ function renderPane(paneWidth: number) {
           </ThreadContextCardProvider>
         </MemoryRouter>
       </TooltipProvider>
-    </JotaiProvider>,
+    </JotaiProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -72,9 +66,8 @@ afterEach(() => {
 
 describe("Studio's thread context card entries", () => {
   it("drop core's Child threads section and keep the parent row", () => {
-    expect(CORE_THREAD_CONTEXT_CARD_SECTIONS).toEqual([]);
-    expect(CORE_THREAD_CONTEXT_CARD_ROWS.map((row) => row.id)).toEqual([
-      "parent",
+    expect(CORE_THREAD_CONTEXT_ITEMS.map((item) => item.id)).toEqual([
+      "parent-thread",
     ]);
     expect(
       studioCoreCardEntries([{ id: "childThreads" }, { id: "other" }]),

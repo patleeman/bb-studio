@@ -22,7 +22,9 @@
 // - A finished conversation is read-only too: "Finished on <date>" and
 //   Reopen (finish.tsx).
 // - A conversation's header is its title ("Main" for the Bot's chat), then
-//   "with <Bot>" in muted text (6a; BB's `experimental_threadHeader`).
+//   "with <Bot>" in muted text (6a; BB's `experimental_threadHeader`), then,
+//   while it needs the user, an amber "Needs you: <reason>" chip whose menu
+//   has Mark handled and Snooze (src/needs-you/ui/dismiss.tsx).
 // - A conversation shows its own workers in a compact line above its
 //   composer (6b), each one clickable.
 // The replacement uses BB's `experimental_replace` on a composer
@@ -41,6 +43,7 @@ import { useCall, useLive } from "../live";
 import { isReadOnlyMirror, MirrorBox, useMirrorStatus } from "../mirror-banner";
 import { FinishedBox, isFinished } from "./finish";
 import { ConversationApprovals, ConversationApprovalsBanner } from "./ConversationApprovals";
+import { NeedsYouChip } from "../../needs-you/ui/dismiss";
 
 export type ReadOnlyKind = "worker" | "mirror" | "finished" | null;
 
@@ -202,25 +205,26 @@ export function conversationHeader(info: Pick<BotThreadInfo, "isMain" | "botName
  * BB's thread header (`experimental_threadHeader`), one row: a worker's state
  * after its title, a conversation's Bot after its title, in muted text.
  */
-export interface ThreadHeaderParts { title: string | null; detail: ReactNode; worker: boolean }
+export interface ThreadHeaderParts { title: string | null; detail: ReactNode; worker: boolean; needsYou?: string | null }
 
 export function useThreadHeaderParts({ threadId }: { threadId: string }): ThreadHeaderParts {
   const live = useLive("bot_thread_info", { threadId }, { pollMs: 30_000 });
   const info = live.data?.info ?? null;
   if (info?.kind === "worker") return { title: null, detail: <WorkerState info={info} label={workerShortLabel(info)} />, worker: true };
   const header = info ? conversationHeader(info) : null;
-  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className="truncate text-xs text-muted-foreground">with {header.bot}</span> : null, worker: false };
+  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className="truncate text-xs text-muted-foreground">with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
 }
 
 /** Every thread's header ends with Home's title-bar line (HeadsUp draws nothing when there's nothing to say). */
 export function useStudioThreadHeader({ threadId }: { threadId: string }): ThreadHeaderDecoration {
-  const { title, detail, worker } = useThreadHeaderParts({ threadId });
+  const { title, detail, worker, needsYou } = useThreadHeaderParts({ threadId });
   const end = <HeadsUp />;
   if (worker) return { after: <span className="studio-root">{detail}</span>, end };
-  if (!detail) return { end };
+  if (!detail && !needsYou) return { end };
   const after = (
     <span className="studio-root inline-flex min-w-0 items-center gap-2">
       {detail}
+      {needsYou ? <NeedsYouChip threadId={threadId} reason={needsYou} /> : null}
     </span>
   );
   return title ? { title, after, end } : { after, end };

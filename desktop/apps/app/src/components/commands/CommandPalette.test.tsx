@@ -18,6 +18,7 @@ import { MAX_PANES, type SplitLayout } from "@/lib/split-layout";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultAppSettings,
+  defaultExperiments,
   type AppCommandId,
   type AppDefaultKeybinding,
   type AppKeybinding,
@@ -187,6 +188,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
         ...defaultAppSettings,
         showKeyboardHints: testState.showKeyboardHints,
       },
+      experiments: defaultExperiments,
       keybindingOverrides: testState.overrides,
       keybindings: [PALETTE_BINDING, THREAD_SEARCH_BINDING, THREAD_NEW_BINDING],
       defaultKeybindings: [
@@ -355,7 +357,7 @@ function makeThread(
     environmentName: null,
     environmentBranchName: null,
     environmentWorkspaceDisplayKind: "other",
-    runtime: { displayStatus: "idle" },
+    runtime: { displayStatus: "idle", failure: null },
     queuedWork: "none",
     ...overrides,
   };
@@ -1843,6 +1845,7 @@ describe("CommandPalette", () => {
           lastReadAt: Date.now(),
           runtime: {
             displayStatus: "active",
+            failure: null,
           },
         }),
         makeThread("draft", { lastReadAt: Date.now() }),

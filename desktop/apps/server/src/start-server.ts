@@ -1,6 +1,7 @@
 import { migrateLegacyStudioBbLink } from "./services/system/cli-command.fork.js";
 import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
 import { forkBeforeDatabase } from "./services/fork-import/first-run.js";
+import { isSignInRequired } from "./services/access/require-sign-in.js";
 import {
   AUTO_UPDATE_CHECK_MS,
   createScheduledAppUpdateService,
@@ -92,6 +93,11 @@ import {
 import { createConnectHold } from "./services/server-move/connect-hold.js";
 import { isServerMoveFrozen } from "./services/server-move/freeze-state.js";
 import { reconcileServerMoveRunAtBoot } from "./services/server-move/reconcile.js";
+import {
+  createAccessService,
+  readOrCreateAccessSigningKey,
+  readOrCreateLocalAccessToken,
+} from "./services/access/access-service.js";
 import {
   retireServerProcess as retireProcessWithDeadline,
   SERVER_RETIRE_FORCE_EXIT_MS,
@@ -255,7 +261,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   });
 
   const telemetry = await createTelemetryService({
-    apiKey: serverConfig.BB_POSTHOG_API_KEY,
+    url: serverConfig.BB_TELEMETRY_URL,
     appInstall: appInstallFromServerConfig(serverConfig),
     appSurface: serverConfig.BB_APP_SURFACE,
     appVersion: serverConfig.BB_APP_VERSION,
@@ -382,6 +388,11 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     windowsUserPath: createWindowsUserPath(process.env),
   });
   void migrateLegacyStudioBbLink({ env: process.env, homeDir: homedir(), launcherPath: serverConfig.BB_CLI_LAUNCHER ?? null, log: (message) => logger.info(message), platform: process.platform }).catch((error: unknown) => logger.warn({ err: error }, "bbs link update failed"));
+  const access = createAccessService({
+    db,
+    localToken: await readOrCreateLocalAccessToken(runtimeConfig.dataDir),
+    signingKey: await readOrCreateAccessSigningKey(runtimeConfig.dataDir),
+  });
   const {
     app,
     closeWebSockets,
@@ -391,6 +402,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     serverMove,
   } = createApp(
     {
+      access,
       appUpdate,
       appVersion,
       bbAppManagedConfig,
@@ -512,10 +524,13 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     });
   }
 
-  if (!isLoopbackHostname(serverConfig.BB_SERVER_BIND_HOST)) {
+  if (
+    !isLoopbackHostname(serverConfig.BB_SERVER_BIND_HOST) &&
+    !isSignInRequired(db)
+  ) {
     logger.warn(
       { bindHost: serverConfig.BB_SERVER_BIND_HOST },
-      "SECURITY WARNING: The public API is unauthenticated and permits command execution and file reads. Wildcard server binding must only be used behind a trusted network boundary.",
+      "SECURITY WARNING: Require sign-in is off, so anyone who can reach this address gets full access, including command execution and file reads. Turn it on with `bb access require-sign-in on`, or bind only behind a trusted network boundary.",
     );
   }
 
@@ -585,6 +600,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     }
     pluginCatalogService.startPeriodicRefresh();
     sweepInterval = setInterval(() => {
+      access.sweepExpired();
       if (!isServerMoveFrozen(db)) {
         void runPeriodicSweeps(sweepDeps);
       }
@@ -639,6 +655,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       });
       await closeWebSockets();
       await closeServer;
+      await telemetry.stop();
       await walCheckpointer.stop();
     })();
     return shutdownPromise;

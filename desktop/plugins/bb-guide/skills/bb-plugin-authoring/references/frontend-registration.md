@@ -229,30 +229,40 @@ function Automations({ threadId }: ExperimentalThreadInfoProps) {
 
 Components receive `{ threadId, projectId, environment }` and mount once per
 visible thread; `environment` is `{ id }` taken from the thread, null only when
-the thread has no environment; read its state yourself. Return
-null to show nothing. A row renders `experimental_DetailRow`.
+the thread has no environment. Read state the way bb's rows do:
+`experimental_useThread(threadId)`, `experimental_useEnvironment(environment.id)`
+(the environment plus bb's `label` and its machine `host`) and
+`experimental_useThreadStorageFiles(threadId, { enabled })` (`enabled: false`
+pauses it while hidden); all three share bb's caches and
+return `{ status, ... }` with `loading`/`ready`/`notFound` or `error`. Return
+null to show nothing; the tab says "No thread details available." only when
+no row or section rendered. A row renders `experimental_DetailRow`.
 Entries sort by `group`, then `order` within it (unset last), then registration
 order, bb's first on a tie, as thread actions do. Join one of bb's groups from
 `experimental_THREAD_INFO_ROW_GROUPS` or `experimental_THREAD_INFO_SECTION_GROUPS`
 (bb's entries use orders 10, 20, 30 within a group), or name your own group to
 sort it where its string falls. Inside a section slot `experimental_InfoSection` collapses and bb
 remembers it per registration. A crash removes only that row or section.
+`experimental_ThreadInfo` is the whole Info body (bb's tab registers it as its
+component); register it in a thread tab of your own to show the same rows.
 
 ### Context beside a thread's composer
 
 `app.slots.experimental_threadContextSegment({ id, title, group, order?, summary, action?, details?, useVisible? })`
-adds a segment to the context row above an open thread's composer; bb's parent
-thread and the Git plugin's changed files use it too. `group`/`order` sort as for Info rows; bb's
-groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`, and any other string
-sorts in place (GitHub PR Status uses `"2_pullRequest"`). Each component mounts
+adds a segment to the context row above an open thread's composer, in every
+pane. To show the same thing in the thread context card, register an
+`experimental_threadContextItem` with these components as its `banner` part
+and a `card` part instead; bb's parent thread, the Git plugin's changed files
+and GitHub PR Status do (frontend-thread-context-card.md). `group`/`order` sort as for Info rows; bb's
+groups are `experimental_THREAD_CONTEXT_SEGMENT_GROUPS`, the same values as
+`experimental_THREAD_INFO_ROW_GROUPS`, and any other string sorts in place. Each component mounts
 in its own crash boundary: `summary` in the row, `action` at its end, `details`
-below it. Props carry `threadId`, `projectId`, `environment` (null without a
-usable environment), the visible `segments` as `{ key, pluginId }` in row
+below it. Props carry `threadId`, `projectId`, `environment` (the thread's, null only
+without one or in an embedded `ThreadChat`; check git yourself), the visible `segments` as `{ key, pluginId }` in row
 order (`key` is `<pluginId>/<id>`; bb's own use `bb--core`), `isExpanded`/
 `onToggle` (one segment is expanded at a time) and `toggleRef`/`collapseRef`
 (bb moves focus between them). `useVisible(input)` false leaves it out. Focus
-handoff, related-thread data, and hiding while the pane shows the context card
-(`experimental_useThreadContextKind()`): frontend-thread-context-card.md.
+handoff, related-thread data, and the card: frontend-thread-context-card.md.
 
 ### An action in every thread menu
 

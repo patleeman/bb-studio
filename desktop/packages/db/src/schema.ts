@@ -22,6 +22,7 @@ import {
 } from "@bb/domain/thread-run-state";
 import { startedOnBehalfOfInitiatorValues } from "@bb/domain/started-on-behalf-of";
 import { threadCreateOriginValues } from "@bb/domain/thread-create-origin";
+import { threadFailureKindValues } from "@bb/domain/thread-failure-kind";
 import { threadOriginKindValues } from "@bb/domain/thread-origin-kind";
 import { threadParentNotificationsValues } from "@bb/domain/thread-parent-notifications";
 import { threadVisibilityValues } from "@bb/domain/thread-visibility";
@@ -40,6 +41,7 @@ import type {
   QueuedMessageWaitHolder,
   ReasoningLevel,
   ServerRouteKind,
+  AccessCredentialKind,
   ServiceTier,
   SystemThreadInterruptedReason,
   TerminalSessionCloseReason,
@@ -101,6 +103,34 @@ export const authApiKeys = sqliteTable(
     uniqueIndex("apikey_key_unique").on(table.key),
     index("apikey_reference_id_idx").on(table.referenceId),
     index("apikey_config_id_idx").on(table.configId),
+  ],
+);
+
+export const accessCredentials = sqliteTable(
+  "access_credentials",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").$type<AccessCredentialKind>().notNull(),
+    label: text("label").notNull(),
+    tokenHash: text("token_hash"),
+    dpopJkt: text("dpop_jkt"),
+    parentId: text("parent_id").references(
+      (): AnySQLiteColumn => accessCredentials.id,
+      { onDelete: "cascade" },
+    ),
+    secureOnly: integer("secure_only", { mode: "boolean" }).notNull(),
+    origin: text("origin").notNull(),
+    createdAt: integer("created_at").notNull(),
+    lastUsedAt: integer("last_used_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("access_credentials_token_hash_unique").on(table.tokenHash),
+    index("access_credentials_parent_idx").on(table.parentId),
+    check(
+      "access_credentials_kind_shape_check",
+      sql`(${table.kind} = 'device') = (${table.dpopJkt} IS NOT NULL AND ${table.tokenHash} IS NULL) AND (${table.kind} = 'device-browser') = (${table.parentId} IS NOT NULL)`,
+    ),
   ],
 );
 
@@ -680,6 +710,7 @@ export const threads = sqliteTable(
       .notNull()
       .default("starting"),
     statusChangedAt: integer("status_changed_at").notNull().default(0),
+    failureKind: text("failure_kind", { enum: threadFailureKindValues }),
     startupContext: text("startup_context"),
     parentThreadId: text("parent_thread_id").references(
       (): AnySQLiteColumn => threads.id,

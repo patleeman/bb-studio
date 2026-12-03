@@ -10,6 +10,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
+import { needsYouOf, type ThreadFacts } from "../bot/threads";
 import type { FeedService } from "../feed/service";
 import { errorText } from "../hub";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
@@ -88,6 +89,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
     save: async (state) => { await bb.storage.kv.set(NEEDS_YOU_STATE_KEY, state); },
     seeded: async () => !!(await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)),
     markSeeded: async () => { await bb.storage.kv.set(NEEDS_YOU_MOVED_KEY, { at: Date.now() }); },
+    hold: (holds) => store.setNeedsYouHolds(holds),
     log: (message) => bb.log.warn(message),
   });
   count = () => needsYou.count();
@@ -130,6 +132,12 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
   };
   bb.rpc.register(needsYouClientContract, {
     "needsYou.count": () => ({ count: needsYou.count() }),
+    "needsYou.of": async ({ threadIds }) => {
+      const recs = threadIds.map((threadId) => store.get(threadId)).filter((rec): rec is NonNullable<typeof rec> => rec?.kind === "conversation" && rec.archivedAt === null);
+      if (!recs.length) return { threads: [] };
+      const facts = await store.facts(recs.map((rec) => rec.threadId)).catch(() => new Map<string, ThreadFacts>());
+      return { threads: recs.flatMap((rec) => { const why = needsYouOf(rec, facts.get(rec.threadId)); return why ? [{ threadId: rec.threadId, ...why }] : []; }) };
+    },
     "needsYou.handled": async ({ threadId }, context) => { userClient(context); return { ok: await needsYou.handled(threadId) }; },
     "needsYou.snooze": async ({ threadId, until }, context) => { userClient(context); return { ok: await needsYou.snooze(threadId, until) }; },
   });

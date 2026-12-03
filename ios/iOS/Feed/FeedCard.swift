@@ -101,7 +101,7 @@ struct FeedRenderer: View {
         case .diff(let p): AnyView(FeedDiffBody(context: context, payload: p))
         case .schedule(let p): AnyView(FeedScheduleBody(context: context, payload: p))
         case .decision(let p): AnyView(FeedDecisionBody(context: context, payload: p))
-        case .text(let markdown): AnyView(FeedTextBody(title: context.item.title ?? "", markdown: markdown, full: context.full))
+        case .text(let markdown, let html): AnyView(FeedTextBody(title: context.item.title ?? "", markdown: markdown, html: html, full: context.full))
         case .brief(let p): AnyView(FeedBriefBody(context: context, payload: p))
         case .custom(let key, let html): AnyView(FeedCustomBody(context: context, key: key, html: html))
         case .mini(let id): AnyView(FeedMiniBody(context: context, miniId: id))

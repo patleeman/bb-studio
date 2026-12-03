@@ -22,6 +22,7 @@ import { noteBotThread } from "./conversations/bot-thread-owners";
 import { hasGlobalWorkbench } from "../kit/app/host-sdk";
 import { toast } from "sonner";
 import { errorMessage } from "../kit/format";
+import { markHandledAction, snoozeAction } from "../needs-you/ui/dismiss";
 
 /** Header actions sort among themselves by group. */
 const HEADER_GROUP = "studio";
@@ -181,6 +182,9 @@ export const makeMainAction: PluginThreadActionRegistration<MakeMainData> = {
 export function registerThreadHeader(app: PluginAppBuilder, options: { pages: boolean }): void {
   registerBotAvatarIcons(app);
   app.slots.experimental_threadAction(makeMainAction);
+  // Mark handled and Snooze on a conversation that needs the user (src/needs-you/ui/dismiss.tsx).
+  app.slots.experimental_threadAction(markHandledAction);
+  app.slots.experimental_threadAction(snoozeAction);
   // Bot info is the top of BB's Info tab (src/ui/thread-context.tsx); on a BB with the Global workbench (the fork), its ⓘ tab is the way in, with no header button.
   if (!hasGlobalWorkbench) app.slots.experimental_threadAction(botInfoHeaderAction);
   if (options.pages) app.slots.experimental_threadAction(pageLinkHeaderAction);

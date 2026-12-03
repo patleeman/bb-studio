@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { BotThreadInfo } from "../../bot/threads-contract";
 
 const state = vi.hoisted(() => ({
@@ -38,10 +38,12 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div data-testid="menu">{children}</div>,
   DropdownMenuItem: ({ children, onSelect, ...rest }: { children: React.ReactNode; onSelect?: () => void }) => <div role="menuitem" {...rest} onClick={() => onSelect?.()}>{children}</div>,
+  DropdownMenuSeparator: () => null,
 }));
 vi.mock("../../feed/ui/HeadsUp", () => ({ HeadsUp: () => <span data-testid="heads-up" /> }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
 
+import { resetNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
 
 const worker: BotThreadInfo = {
@@ -72,7 +74,7 @@ beforeEach(() => {
   setWorkerStatusOnTop(false);
   setWorkerStatusInHeader(false);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); resetNeedsYouHidden(); });
 
 async function type(text: string) {
   const area = $('[data-testid="worker-ask"]') as HTMLTextAreaElement;
@@ -238,6 +240,36 @@ it("decorates BB's thread header in one row: a worker's state as a dot and muted
   expect($("h1")?.textContent).toBe("BB title");
   expect($("header")?.textContent).toBe("BB title");
   expect($("nav [data-testid=heads-up]")).not.toBeNull();
+});
+
+it("puts a Needs you chip after a conversation's Bot while it needs the user, with Mark handled and Snooze in its menu", async () => {
+  state.infos = { ...state.infos, conv: { ...conversation, needsYou: { reason: "Pick a hotel", at: 1 } }, w9: { ...worker, threadId: "w9", needsYou: { reason: "Never shown", at: 1 } }, old: { ...conversation, threadId: "old", archivedAt: 5, needsYou: { reason: "Archived", at: 1 } } };
+  const original = state.call.getMockImplementation()!;
+  onTestFinished(() => { state.call.mockImplementation(original); });
+  state.call.mockResolvedValue({ ok: true });
+  await act(async () => { root.render(<Header threadId="conv" />); });
+  const chip = $('[data-testid="needs-you-chip"]')!;
+  expect(chip.textContent).toBe("Needs you: Pick a hotel");
+  expect(chip.className).toContain("text-warning");
+  expect([...host.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toEqual(["Mark handled", "Snooze 1 hour", "Snooze until tomorrow"]);
+  await act(async () => { $('[data-testid="needs-you-handled"]')!.click(); });
+  expect(state.call).toHaveBeenCalledWith("needsYou.handled", { threadId: "conv" });
+  // Gone at once, before the header reads the thread again.
+  expect($('[data-testid="needs-you-chip"]')).toBeNull();
+  resetNeedsYouHidden();
+  await act(async () => { root.render(<Header threadId="conv" />); });
+  const before = Date.now();
+  await act(async () => { $('[data-testid="needs-you-snooze-hour"]')!.click(); });
+  const [, input] = state.call.mock.calls.find(([method]) => method === "needsYou.snooze")! as [string, { threadId: string; until: number }];
+  expect(input.threadId).toBe("conv");
+  expect(input.until - before).toBeGreaterThanOrEqual(60 * 60_000);
+  expect(input.until - before).toBeLessThan(60 * 60_000 + 5_000);
+  expect($('[data-testid="needs-you-chip"]')).toBeNull();
+  // Not on a worker (its state says it) or an archived conversation.
+  for (const threadId of ["w9", "old"]) {
+    await act(async () => { root.render(<Header threadId={threadId} />); });
+    expect($('[data-testid="needs-you-chip"]')).toBeNull();
+  }
 });
 
 it("with the state in the header, draws no row under it; a waiting worker's box says where to answer", async () => {

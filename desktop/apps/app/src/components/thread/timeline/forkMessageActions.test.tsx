@@ -1,35 +1,26 @@
-// @vitest-environment jsdom
-
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ExperimentalMessageActionMessage } from "@get-bb/plugin-sdk";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  ExperimentalMessageActionItemInput,
+  ThreadChatMessageReference,
+} from "@get-bb/plugin-sdk";
+import { CORE_PLUGIN_ID } from "@bb/domain";
 import type { PluginMessageActionMenuSlot } from "@/lib/fork-slots";
-import {
-  forkMessageMenuActions,
-  withForkMessageMenu,
-} from "./forkMessageActions";
-import { MessageActionBar } from "./MessageActionBar";
+import type { PluginMessageActionSlot } from "@/lib/plugin-slots";
+import { withForkMessageActions } from "./forkMessageActions";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
-
-const ROW = {
+const MESSAGE: ThreadChatMessageReference = {
   id: "msg_2",
   threadId: "thr_main",
-  role: "assistant" as const,
-  turnId: "turn_2",
+  role: "assistant",
+  text: "An answer.",
   sourceSeqEnd: 41,
+  experimental_messageSeq: 40,
+  experimental_settled: true,
+  experimental_attachments: [],
+  experimental_imageUrls: [],
 };
 
-function slot(
+function menuSlot(
   pluginId: string,
   id: string,
   extra: Partial<PluginMessageActionMenuSlot> = {},
@@ -44,176 +35,112 @@ function slot(
   };
 }
 
-describe("message menu actions from plugins", () => {
-  it("lists available items in plugin-id order and hands each the message it is on", () => {
-    const ran: ExperimentalMessageActionMessage[] = [];
-    const seen: ExperimentalMessageActionMessage[] = [];
-    const actions = forkMessageMenuActions(
+function actionSlot(
+  pluginId: string,
+  id: string,
+  label: string,
+): PluginMessageActionSlot {
+  return {
+    pluginId,
+    id,
+    generation: 0,
+    title: label,
+    experimental_surfaces: ["thread-view", "embedded-chat"],
+    experimental_placement: "menu",
+    experimental_item: () => ({ label, run: () => {} }),
+  };
+}
+
+function itemInput(): ExperimentalMessageActionItemInput<unknown> {
+  const input: Partial<ExperimentalMessageActionItemInput<unknown>> = {
+    message: MESSAGE,
+    requestEdit: null,
+    data: undefined,
+  };
+  return input as ExperimentalMessageActionItemInput<unknown>;
+}
+
+function labels(slots: readonly PluginMessageActionSlot[]): (string | null)[] {
+  return slots.map(
+    (slot) => slot.experimental_item?.(itemInput())?.label ?? null,
+  );
+}
+
+const CORE_FORK = actionSlot(CORE_PLUGIN_ID, "fork", "Fork into new thread");
+const CORE_COPY_LINK = actionSlot(CORE_PLUGIN_ID, "copyLink", "Copy link");
+const PLUGIN_FORK = actionSlot("demo", "fork", "Demo fork");
+
+describe("withForkMessageActions", () => {
+  it("passes bb's and the plugins' slots through when no plugin has a menu item", () => {
+    expect(
+      withForkMessageActions([CORE_COPY_LINK, CORE_FORK], [PLUGIN_FORK], []),
+    ).toEqual([CORE_COPY_LINK, CORE_FORK, PLUGIN_FORK]);
+  });
+
+  it("adds menu items in plugin-id order, in bb's branch group before Fork, on both surfaces", () => {
+    const slots = withForkMessageActions(
+      [CORE_FORK],
+      [],
       [
-        slot("zeta", "later"),
-        slot("studio", "fork", {
-          isAvailable: (message) => {
-            seen.push(message);
-            return message.role === "assistant";
-          },
-          run: (message) => {
-            ran.push(message);
-          },
-        }),
-        slot("studio", "never", { isAvailable: () => false }),
-        slot("studio", "broken", {
+        menuSlot("zeta", "later", { icon: "Pin" }),
+        menuSlot("studio", "fork"),
+        menuSlot("studio", "never", { isAvailable: () => false }),
+        menuSlot("studio", "broken", {
           isAvailable: () => {
             throw new Error("boom");
           },
         }),
       ],
-      ROW,
     );
-    expect(actions.map((action) => action.label)).toEqual([
+    expect(labels(slots)).toEqual([
+      "Fork into new thread",
+      null,
       "studio fork",
+      null,
       "zeta later",
     ]);
-    actions[0]!.onSelect();
-    const message = {
-      threadId: "thr_main",
-      messageId: "msg_2",
-      turnId: "turn_2",
-      role: "assistant",
-      sourceSeqEnd: 41,
-    };
-    expect(seen).toEqual([message]);
-    expect(ran).toEqual([message]);
-  });
-
-  it("contains a failing run and leaves the row's other actions alone", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const existing = [
-      {
-        key: "demo/summarize/1",
-        pluginId: "demo",
-        icon: "Zap",
-        label: "Summarize",
-        onSelect: () => {},
-      },
-    ];
-    expect(withForkMessageMenu([], ROW, existing)).toBe(existing);
-    const actions = withForkMessageMenu(
-      [
-        slot("studio", "sync", {
-          run: () => {
-            throw new Error("sync");
-          },
-        }),
-        slot("studio", "async", { run: () => Promise.reject(new Error("a")) }),
-      ],
-      ROW,
-      existing,
-    )!;
-    expect(actions.map((action) => action.label)).toEqual([
-      "Summarize",
-      "studio async",
-      "studio sync",
+    const added = slots.slice(1);
+    expect(added.map((slot) => slot.id)).toEqual([
+      "fork-menu/broken",
+      "fork-menu/fork",
+      "fork-menu/never",
+      "fork-menu/later",
     ]);
-    expect(() => actions[1]!.onSelect()).not.toThrow();
-    expect(() => actions[2]!.onSelect()).not.toThrow();
-    await Promise.resolve();
-    expect(warn).toHaveBeenCalledTimes(2);
+    for (const slot of added) {
+      expect(slot).toMatchObject({
+        experimental_placement: "menu",
+        experimental_group: "4_branch",
+        experimental_order: 0,
+        experimental_surfaces: ["thread-view", "embedded-chat"],
+      });
+    }
+    expect(added[3]?.icon).toBe("Pin");
   });
 
-  it("puts plugin menu items in the message's ··· menu, before Fork, and never inline", () => {
-    const run = vi.fn();
-    const pluginActions = withForkMessageMenu(
+  it("hides only bb's own Fork, and only on messages a replacing item is available for", () => {
+    const available = vi.fn((message: { role: string }) => message.role === "assistant");
+    const slots = withForkMessageActions(
+      [CORE_COPY_LINK, CORE_FORK],
+      [PLUGIN_FORK],
       [
-        slot("studio", "fork-conversation", {
-          title: "Fork conversation from here",
-          run,
+        menuSlot("studio", "fork", {
+          experimental_replaces: "thread.fork",
+          isAvailable: available,
         }),
       ],
-      ROW,
-      [
-        {
-          key: "demo/summarize/1",
-          pluginId: null,
-          icon: "Zap",
-          label: "Summarize",
-          onSelect: () => {},
-        },
-      ],
     );
-    render(
-      <MessageActionBar
-        timestamp={Date.UTC(2026, 10, 11)}
-        messageText="An answer."
-        alignment="start"
-        mobileActionDisplay="inline"
-        onAddToChat={vi.fn()}
-        onFork={vi.fn()}
-        pluginActions={pluginActions}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Summarize" })).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Fork conversation from here" }),
-    ).toBeNull();
-    fireEvent.pointerDown(
-      screen.getByRole("button", { name: "Message actions" }),
-    );
-    const menu = screen.getByRole("menu");
-    expect(
-      within(menu)
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent),
-    ).toEqual([
-      "Add to chat",
-      "Fork conversation from here",
+    expect(labels(slots)).toEqual([
+      "Copy link",
+      null,
+      "Demo fork",
+      "studio fork",
+    ]);
+    available.mockReturnValue(false);
+    expect(labels(slots)).toEqual([
+      "Copy link",
       "Fork into new thread",
+      "Demo fork",
+      null,
     ]);
-    fireEvent.click(
-      within(menu).getByRole("menuitem", {
-        name: "Fork conversation from here",
-      }),
-    );
-    expect(run).toHaveBeenCalledWith({
-      threadId: "thr_main",
-      messageId: "msg_2",
-      turnId: "turn_2",
-      role: "assistant",
-      sourceSeqEnd: 41,
-    });
-  });
-  it("hides bb's Fork item on a message where a plugin item replaces it, and keeps it elsewhere", () => {
-    const replacing = slot("studio", "fork-conversation", {
-      title: "Fork conversation from here",
-      isAvailable: (message) => message.threadId === "thr_main",
-      experimental_replaces: "thread.fork",
-    });
-    const labels = (threadId: string) => {
-      cleanup();
-      render(
-        <MessageActionBar
-          timestamp={Date.UTC(2026, 10, 11)}
-          messageText="An answer."
-          alignment="start"
-          mobileActionDisplay="inline"
-          onFork={vi.fn()}
-          pluginActions={withForkMessageMenu(
-            [replacing, slot("zeta", "plain")],
-            { ...ROW, threadId },
-            undefined,
-          )}
-        />,
-      );
-      fireEvent.pointerDown(
-        screen.getByRole("button", { name: "Message actions" }),
-      );
-      return within(screen.getByRole("menu"))
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent);
-    };
-    expect(labels("thr_main")).toEqual([
-      "Fork conversation from here",
-      "zeta plain",
-    ]);
-    expect(labels("thr_other")).toEqual(["zeta plain", "Fork into new thread"]);
   });
 });
