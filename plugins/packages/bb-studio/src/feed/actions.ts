@@ -97,11 +97,15 @@ export function kindDefaults(kind: FeedKind, payload: Payload): KindDefaults {
     case "decision":
       return { known: [agent("answer", "Answer"), wontDo()], list: ["answer", SNOOZE_ID, WONT_DO_ID], finish: null };
     case "brief":
-      // Information: OK closes it read. Save as page is Studio's own (it writes the page; src/feed/service.ts saveBriefPage), in More.
+      // Information: OK closes it read. Save as page is Studio's own (it writes the page; src/feed/service.ts saveAsPage), in More.
       return { known: [ok(), agent(BRIEF_SAVE_PAGE, "Save as page", { outcome: "saved", key: "p" }), wontDo()], list: [OK_ID, BRIEF_SAVE_PAGE, SNOOZE_ID, WONT_DO_ID], finish: OK_ID };
-    case "text":
-      // Information unless the publisher lists its own actions: OK closes it read.
-      return { known: [ok(), wontDo()], list: [OK_ID, SNOOZE_ID, WONT_DO_ID], finish: OK_ID };
+    case "text": {
+      // Information unless the publisher lists its own actions: OK closes it read. An HTML update
+      // can be kept: Save as page (Studio's own, as a brief's; src/feed/service.ts saveAsPage), in More.
+      const html = typeof payload.html === "string" && !!payload.html.trim();
+      const save = agent(BRIEF_SAVE_PAGE, "Save as page", { outcome: "saved", key: "p" });
+      return { known: [ok(), ...(html ? [save] : []), wontDo()], list: [OK_ID, ...(html ? [BRIEF_SAVE_PAGE] : []), SNOOZE_ID, WONT_DO_ID], finish: OK_ID };
+    }
     default:
       return { known: [wontDo()], list: [SNOOZE_ID, WONT_DO_ID], finish: null };
   }

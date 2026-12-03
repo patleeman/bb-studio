@@ -303,16 +303,23 @@ struct FeedDecisionOther: View {
     }
 }
 
-/// Markdown, for anything with a ready action and no richer shape.
+/// Markdown, for anything with a ready action and no richer shape. An
+/// update's HTML is its body when the item shows whole; Home's card keeps
+/// the Markdown's first lines.
 struct FeedTextBody: View {
     let title: String
     let markdown: String
+    var html: String? = nil
     let full: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             FeedTitle(text: title)
-            FeedMarkdown(markdown: markdown, lines: full ? nil : 4).font(.subheadline)
+            if full, let html {
+                FeedHTMLView(html: html)
+            } else {
+                FeedMarkdown(markdown: markdown, lines: full ? nil : 4).font(.subheadline)
+            }
         }
     }
 }

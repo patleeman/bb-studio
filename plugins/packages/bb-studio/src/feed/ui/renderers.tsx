@@ -9,6 +9,7 @@ import { parseInline, type BriefInline } from "../brief";
 import type { feedPayloadSchemas } from "../contract";
 import type { z } from "zod";
 import { CustomCard } from "./CustomCard";
+import { FeedHtml } from "./FeedHtml";
 import { changedSpan } from "./home-format";
 
 type Payload<K extends FeedKind> = z.output<(typeof feedPayloadSchemas)[K]>;
@@ -309,7 +310,10 @@ const RENDERERS: { [K in FeedKind]: (props: RendererProps<K>) => ReactNode } = {
   diff: Diff,
   suggested_schedule: SuggestedSchedule,
   decision: Decision,
-  text: ({ payload }) => <div className="text-[13.5px]"><Markdown content={payload.markdown} /></div>,
+  // An update's HTML, in the feed's one style; else its Markdown.
+  text: ({ payload, open }) => payload.html?.trim()
+    ? <FeedHtml html={payload.html} open={open} />
+    : <div className="text-[13.5px]"><Markdown content={payload.markdown} /></div>,
   brief: Brief,
   custom: ({ item, payload, open }) => <CustomCard payload={payload} summary={item.summary} onOpen={open} />,
 };

@@ -14,7 +14,8 @@ enum FeedBody {
     case diff(Studio.FeedDiffPayload)
     case schedule(Studio.FeedSuggestedSchedulePayload)
     case decision(Studio.FeedDecisionPayload)
-    case text(String)
+    /// A note's Markdown, and an update's cleaned HTML body when it has one.
+    case text(markdown: String, html: String?)
     case brief(Studio.FeedBriefPayload)
     /// A custom HTML card, rebuilt from the allowlist off the main thread; `key` is the item's version.
     case custom(key: String, html: String)
@@ -60,7 +61,7 @@ enum FeedBody {
             return .decision(p)
         case .text:
             guard let p = item.payload(as: Studio.FeedTextPayload.self), let markdown = p.markdown, !markdown.isEmpty else { return nil }
-            return .text(markdown)
+            return .text(markdown: markdown, html: p.html.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
         case .brief:
             guard let p = item.payload(as: Studio.FeedBriefPayload.self), p.sections?.contains(where: { $0.items?.isEmpty == false }) == true else { return nil }
             return .brief(p)

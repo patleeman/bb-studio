@@ -226,7 +226,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
         waitForHome()
         open("fd_email")
         XCTAssertTrue(any("feedEmailMessage").waitForExistence(timeout: 5), "the latest message, whole")
-        let place = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of 18'")).firstMatch
+        let place = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of 19'")).firstMatch
         XCTAssertTrue(place.waitForExistence(timeout: 5), "its place in the list")
         XCTAssertTrue(any("feedLink").exists, "the deep view")
         shot("item-email")
@@ -278,7 +278,7 @@ final class FeedUITests: ServerIsolatedUITestCase {
     func testEveryKindRendersWhole() throws {
         let kinds = ["fd_invite": "feedConflict", "fd_event": "1:1 with Mara Okafor", "fd_pr": "Post reply", "fd_decision": "feedOption-area",
                      "fd_schedule": "feedSchedule", "fd_task": "feedChecklist-1", "fd_waiting": "Send nudge",
-                     "fd_digest": "feedDigestUndo-e2", "fd_diff": "Apply changes", "fd_text": "Publish",
+                     "fd_digest": "feedDigestUndo-e2", "fd_diff": "Apply changes", "fd_text": "Publish", "fd_update": "feedHTML",
                      "fd_custom": "feedCustomCard", "fd_brief": "feedBrief", "fd_broken": "feedFallback"]
         for (id, mark) in kinds.sorted(by: { $0.key < $1.key }) {
             app.terminate()
@@ -307,6 +307,70 @@ final class FeedUITests: ServerIsolatedUITestCase {
                       "a list item, without its marker")
         let marks = NSPredicate(format: "label CONTAINS '## ' OR label CONTAINS '**' OR label BEGINSWITH '- ' OR label CONTAINS '\\n- '")
         XCTAssertEqual(app.staticTexts.matching(marks).count, 0, "no Markdown marks showing")
+    }
+
+    /// An update's HTML body reads in the feed's one style: its headings,
+    /// badges, stats, callout, table and links, as tall as its content, so
+    /// the screen scrolls it; its bar is OK with Save as page in ⋯; a link
+    /// opens in Safari.
+    func testUpdateReadsAsHTMLAndItsLinksOpenInTheBrowser() throws {
+        launch(["-qaFeedOpen", "fd_update"])
+        XCTAssertTrue(any("feedItemScreen").waitForExistence(timeout: 30))
+        let web = app.webViews["feedHTML"]
+        XCTAssertTrue(web.waitForExistence(timeout: 15), "the HTML body")
+        XCTAssertTrue(web.staticTexts["Where it stands"].waitForExistence(timeout: 15), "its heading")
+        for text in ["On track", "1,284", "Tests passing", "What changed", "Suite", "2 failed", "Release team"] {
+            XCTAssertTrue(web.staticTexts[text].exists, text)
+        }
+        XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Risk:'")).firstMatch.exists, "the callout")
+        // Its image is off: a placeholder naming the host, and Load images above the body.
+        XCTAssertTrue(web.staticTexts["Image from example.com"].exists, "the image's placeholder")
+        XCTAssertTrue(web.staticTexts["p95 latency, last 7 days."].exists, "its caption")
+        let load = app.buttons["feedHTMLLoadImages"]
+        XCTAssertTrue(load.exists, "Load images")
+        // The whole body is about 860 points tall on an iPhone: taller than the screen, so the screen scrolls it.
+        XCTAssertGreaterThan(web.frame.height, 700, "as tall as its content, not a scrolling box")
+        let primary = any("feedPrimary")
+        XCTAssertEqual(primary.label, "OK")
+        XCTAssertFalse(any("feedAction-save_page").exists, "Save as page isn't beside OK")
+        shot("update-top")
+        load.tap()
+        XCTAssertTrue(load.waitForNonExistence(timeout: 5), "Load images goes once tapped")
+        XCTAssertTrue(web.staticTexts["Image from example.com"].waitForNonExistence(timeout: 10), "the page loads again with its image")
+        XCTAssertTrue(web.staticTexts["p95 latency, last 7 days."].waitForExistence(timeout: 10))
+        shot("update-images-loaded")
+        any("feedMore").tap()
+        XCTAssertTrue(menuItem("Save as page").waitForExistence(timeout: 5), "Save as page, in ⋯")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        // Swipes on the item screen (not the app: on the Duo that misses the scroll view), until the link clears the Ask bar.
+        let link = web.links["CI run 1842"]
+        let screen = any("feedItemScreen")
+        let ask = any("feedAskField")
+        func visible() -> Bool { link.isHittable && link.frame.maxY < ask.frame.minY }
+        for _ in 0..<10 where !visible() { screen.swipeUp() }
+        XCTAssertTrue(visible(), "the screen scrolls to its end")
+        shot("update-end")
+        link.tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "the link opens in the browser")
+        safari.terminate()
+    }
+
+    /// The body follows a light look (a scene theme's light variant: the shell takes scene themes) and grows with Dynamic Type.
+    func testUpdateFollowsLightModeAndDynamicType() throws {
+        let light = ["-skipPushPrompt", "YES", "-qaSpacesDemo", "list", "-qaFeedDemo", "-qaFeedOpen", "fd_update", "-qaLookTheme", "kyoto-garden", "-qaSceneMode", "light"]
+        app.launchArguments = light
+        app.launchOffline()
+        let web = app.webViews["feedHTML"]
+        XCTAssertTrue(web.staticTexts["Where it stands"].waitForExistence(timeout: 30))
+        let regular = web.frame.height
+        shot("update-light")
+        app.terminate()
+        app.launchArguments = light + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        app.launchOffline()
+        XCTAssertTrue(web.staticTexts["Where it stands"].waitForExistence(timeout: 30))
+        XCTAssertGreaterThan(web.frame.height, regular * 1.15, "larger text makes the body taller")
+        shot("update-light-xxxl")
     }
 
     /// A long brief reads in the feed: the lead as a headline, each section

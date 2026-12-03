@@ -59226,6 +59226,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 20000
+        },
+        "html": {
+          "type": "string",
+          "maxLength": 65536
         }
       },
       "required": [

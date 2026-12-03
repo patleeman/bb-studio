@@ -1372,9 +1372,11 @@ public enum Studio {
 
   public struct FeedTextPayload: Sendable, Hashable, Codable {
     public var markdown: String?
+    public var html: String?
 
-    public init(markdown: String? = nil) {
+    public init(markdown: String? = nil, html: String? = nil) {
       self.markdown = markdown
+      self.html = html
     }
   }
 

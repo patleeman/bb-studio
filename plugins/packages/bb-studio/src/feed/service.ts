@@ -22,6 +22,7 @@
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
 import { BRIEF_SAVE_PAGE, briefPageOf } from "./brief";
+import { feedHtmlMarkdown } from "./html";
 import type { ApprovalAskSpec } from "../needs-you/contract";
 import {
   FEED_HANDLED_RESTORE_MAX, FEED_PUBLISHER_CAP, feedGroupCap, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
@@ -31,7 +32,7 @@ import {
 import { declarationMatches, digestRows, filterId, homeDay, homeView, todaysDigestRows, zoneOrLocal, type FilterDeclaration, type HandledRow } from "./home";
 import { z } from "zod";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
-import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
+import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish, type PublishChecks } from "./validate";
 import { DECISION_ASKER, FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, PROBATION_ASKER, decisionAsk, decisionAsker, decisionCallback, decisionPlugin, routedItem, type FeedQuestions } from "./questions";
 
 export const FEED_TRIGGER_OWNER = "feed";
@@ -464,9 +465,9 @@ export class FeedService {
     return this.deps.store.openOf(await this.publisherOf(threadId));
   }
 
-  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null, cap: number = FEED_PUBLISHER_CAP): PublishResult & { warnings: string[] } {
+  private publish(botId: string, publisher: PublisherRef, input: unknown, callback: string | null, threadId: string | null = null, capGroup?: string | null, owner: string | null = null, cap: number = FEED_PUBLISHER_CAP, checks: PublishChecks = {}): PublishResult & { warnings: string[] } {
     if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
-    const spec = validatePublish(input, this.now());
+    const spec = validatePublish(input, this.now(), checks);
     this.checkScripts(publisher, spec);
     const result = this.deps.store.publish(botId, publisher, spec, { cap, callback, threadId, owner, ...(capGroup !== undefined ? { capGroup } : {}) });
     if (result.status !== "capped" && result.status !== "closed") {
@@ -500,8 +501,11 @@ export class FeedService {
       tags: changes.tags ?? given.tags,
       filters: changes.filters ?? given.filters,
     };
+    // HTML an update passes back unchanged (the payload left out, or sent again as is) stays as stored: cleaned and sized at its publish.
+    const storedHtml = item.kind === "text" ? (item.payload as { html?: unknown } | null)?.html : undefined;
+    const checks: PublishChecks = typeof storedHtml === "string" ? { storedHtml } : {};
     // The item's own feed, whatever Bot the thread resolves to now.
-    const result = this.publish(item.botId, { ...publisher, title: item.publisher.title }, spec, null, threadId);
+    const result = this.publish(item.botId, { ...publisher, title: item.publisher.title }, spec, null, threadId, undefined, null, FEED_PUBLISHER_CAP, checks);
     this.deliverPending(publisher, threadId);
     if (result.status === "capped") throw new FeedError("The feed is full for this publisher.", "capped");
     if (result.status === "closed") throw new FeedError(`The user closed ${item.id} (${item.state}); it can't change now.`, "closed");
@@ -614,7 +618,7 @@ export class FeedService {
     const blocked = primary ? primaryBlocked(item, merged) : null;
     if (blocked) throw new FeedError(blocked);
     if (item.publisher.type === FEED_SYSTEM.type && item.publisher.id === FEED_SYSTEM.id) return this.actOnSystemItem(item, merged);
-    if (item.kind === "brief" && action.id === BRIEF_SAVE_PAGE && action.type === "agent" && this.deps.savePage) return this.saveBriefPage(item);
+    if ((item.kind === "brief" || item.kind === "text") && action.id === BRIEF_SAVE_PAGE && action.type === "agent" && this.deps.savePage) return this.saveAsPage(item);
     const runner = action.type === "script" ? this.scriptRunners.get(item.publisher.id) : undefined;
     if (action.type === "script" && (!runner || item.publisher.type !== "plugin")) throw new FeedError(`${item.publisher.title} can't run ${action.label} now.`);
     // Single flight: a second act (another device, a double click) finds it working and is refused.
@@ -656,17 +660,18 @@ export class FeedService {
   }
 
   /**
-   * A brief's Save as page, Studio's own for any publisher: the brief as a
-   * page (src/feed/brief.ts) titled as the item, then the item closes saved
-   * with an Open page link. The publisher hears only the close, if it asked to.
+   * Save as page, Studio's own for any publisher: a brief (src/feed/brief.ts)
+   * or a text card's HTML (src/feed/html.ts) as page Markdown, titled as the
+   * item, then the item closes saved with an Open page link. The publisher
+   * hears only the close, if it asked to.
    */
-  private async saveBriefPage(item: FeedItem): Promise<FeedItem> {
-    const markdown = briefPageOf(item);
-    if (!markdown) throw new FeedError("This brief has nothing to save.");
-    if (!this.deps.store.startWorking(item.id, BRIEF_SAVE_PAGE)) throw new FeedError("Studio is still saving this brief.", "closed");
+  private async saveAsPage(item: FeedItem): Promise<FeedItem> {
+    const markdown = pageMarkdownOf(item);
+    if (!markdown) throw new FeedError("This item has nothing to save.");
+    if (!this.deps.store.startWorking(item.id, BRIEF_SAVE_PAGE)) throw new FeedError("Studio is still saving this item.", "closed");
     let page: { id: string; href: string };
     try {
-      page = await this.deps.savePage!({ title: item.title || "Brief", markdown });
+      page = await this.deps.savePage!({ title: item.title || (item.kind === "brief" ? "Brief" : "Update"), markdown });
     } catch (error) {
       return this.resolve(item.id, false, `Couldn't save the page: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000))!;
     }
@@ -1292,4 +1297,11 @@ export class FeedService {
     for (const item of items) byBot.set(item.botId, [...(byBot.get(item.botId) ?? []), item.id]);
     for (const [botId, ids] of byBot) this.deps.changed(botId, ids);
   }
+}
+
+/** What Save as page writes for an item: a brief's page, or a text card's HTML as page Markdown; undefined when there is nothing. */
+export function pageMarkdownOf(item: { kind: string; payload: unknown }): string | undefined {
+  if (item.kind === "brief") return briefPageOf(item);
+  const html = item.kind === "text" ? (item.payload as { html?: unknown } | null)?.html : undefined;
+  return typeof html === "string" && html.trim() ? feedHtmlMarkdown(html) || undefined : undefined;
 }
