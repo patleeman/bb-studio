@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createStore, Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,15 +83,17 @@ function renderLayout(preference: string, framed: boolean) {
   store.set(sidebarNavigationProviderAtom, preference);
   render(
     <Provider store={store}>
-      <MemoryRouter initialEntries={["/"]}>
-        <CompactViewportOverrideProvider isCompactViewport={false}>
-          <TooltipProvider>
-            <SidebarProvider framed={framed}>
-              <Harness />
-            </SidebarProvider>
-          </TooltipProvider>
-        </CompactViewportOverrideProvider>
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/"]}>
+          <CompactViewportOverrideProvider isCompactViewport={false}>
+            <TooltipProvider>
+              <SidebarProvider framed={framed}>
+                <Harness />
+              </SidebarProvider>
+            </TooltipProvider>
+          </CompactViewportOverrideProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
     </Provider>,
   );
   root.setAttribute("data-fork-backdrop", "studio/scene");
