@@ -15,7 +15,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { callText, clipLine, nextLine, pageSections, staleCursor } from "../paging";
 import type { ThreadSeeds } from "../thread-seeds";
-import { BotThreads, botOwnThread, forkUndecided, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./threads";
+import { BotThreads, botOwnThread, forkUndecided, studioHelperFork, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./threads";
 import type { WorkerSchedule } from "../worker-order";
 import { ConversationText, plainLine, queryWords, snippetOf, summaryBody, summaryPreview } from "../conversation-text";
 import { isWorkerApproval, viewOf, waitingOn, workerApprovalPush, type Interaction, type WorkerApprovalPush } from "../worker-approvals";
@@ -611,20 +611,23 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (rec?.isMain || main) throw new Error(`That is ${main?.name ?? "the Bot"}'s Main, already a conversation.`);
     const id = botId ?? rec?.botId ?? botOrCurrent(undefined);
     if (!id || !deps.bots().some((bot) => bot.id === id)) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first.");
+    if (rec && rec.botId !== id) throw new Error(`That thread is another Bot's ${rec.kind}.`);
     if (rec?.kind === "conversation") {
-      if (rec.botId !== id) throw new Error("That thread is another Bot's conversation.");
       if (title === undefined) throw new Error("That thread is already a conversation.");
       return { rec: store.update(threadId, { title }), renamed: true };
     }
     const thread = (await store.facts([threadId])).get(threadId);
     if (!thread) throw new Error(`No thread ${threadId}.`);
     if (thread.archivedAt) throw new Error("That thread is archived; unarchive it first.");
-    // The workers it started (at any depth), by BB's record of who spawned whom: they move under it.
-    const candidates = store.all(id).filter((each) => each.kind === "worker" && each.archivedAt === null && each.threadId !== threadId && each.ownerConversationId !== threadId);
+    if (studioHelperFork(thread)) throw new Error("That's one of Studio's own helper threads; it stays a worker.");
+    // The workers it started (at any depth, through archived ones and ones it owns already), by BB's record of who
+    // spawned whom: they move under it. Only threads made after it can be its.
     const workers: string[] = [];
+    const rows = store.all(id).filter((each) => each.kind === "worker" && each.threadId !== threadId && each.createdAt >= (thread.createdAt ?? 0));
+    const mine = new Set([threadId, ...rows.filter((each) => each.ownerConversationId === threadId).map((each) => each.threadId)]);
+    const candidates = rows.filter((each) => !mine.has(each.threadId));
     if (candidates.length) {
       const read = await store.facts(candidates.map((each) => each.threadId));
-      const mine = new Set([threadId]);
       for (let grew = true; grew;) {
         grew = false;
         for (const each of candidates) {

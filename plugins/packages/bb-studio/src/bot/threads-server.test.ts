@@ -79,7 +79,7 @@ async function setup() {
     conversationSummaries: () => saved,
   });
   await server.start();
-  return { bb, harness, server, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
+  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
@@ -578,6 +578,9 @@ it("makes a worker a conversation from the sidebar's menu: listed in the Bot's s
   await expect(server.rpc.bot_conversation_adopt({ threadId: "redesign", botId: "home", title: "x" })).rejects.toThrow(/another Bot/);
   await expect(server.rpc.bot_conversation_adopt({ threadId: "nope" })).rejects.toThrow(/No thread/);
   await expect(server.rpc.bot_conversation_adopt({ threadId: "review", botId: "gone" })).rejects.toThrow(/No Bot/);
+  // A worker of one Bot doesn't move to another (its workers would stay behind).
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "review", botId: "home" })).rejects.toThrow("That thread is another Bot's worker.");
+  expect(server.store.get("review")).toMatchObject({ botId: "dot", kind: "worker" });
   // Studio's next sweep leaves it a conversation.
   server.reconcile();
   expect(server.store.get("lead")?.kind).toBe("conversation");
@@ -598,4 +601,22 @@ it("lets only a Bot's Main adopt a thread as a conversation, never Main itself o
   // An archived thread comes back first.
   x.threads.set("old", { id: "old", title: "Old", archivedAt: 9 });
   expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "old" }, { threadId: "thr_main" })).toMatch(/archived/);
+});
+
+it("moves every worker below the adopted thread under it: below workers it owns already and below archived ones", async () => {
+  const { server, harness, threads, db } = await setup();
+  threads.set("deep", { id: "deep", title: "Deep", projectId: "proj_studio", parentThreadId: "review", createdAt: 6, status: "idle" });
+  await harness.emitThreadEvent("thread.created", { thread: threads.get("deep") as never });
+  expect(server.store.get("deep")?.ownerConversationId).toBe("redesign");
+  // The reviewer is the lead's already, and archived.
+  db.prepare("UPDATE bot_threads SET owner_conversation_id = 'lead', archived_at = 7 WHERE thread_id = 'review'").run();
+  await server.rpc.bot_conversation_adopt({ threadId: "lead" });
+  expect(server.store.get("deep")?.ownerConversationId).toBe("lead");
+  expect(server.store.get("review")?.ownerConversationId).toBe("lead");
+});
+
+it("won't adopt Studio's own hidden helper fork, which has no row yet", async () => {
+  const { server, threads } = await setup();
+  threads.set("helper", { id: "helper", title: "Skill review", originKind: "fork", originPluginId: "studio", visibility: "hidden", sourceThreadId: "thr_main", createdAt: 7 });
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "helper", botId: "dot" })).rejects.toThrow(/helper/);
 });

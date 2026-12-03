@@ -32,6 +32,12 @@ const LOOKUP_POLL_MS = 120_000;
  * One value per thread whose header is on screen, loaded with `load` for ids
  * not loaded yet and refreshed every `pollMs`. A failed load reads as null.
  */
+/** Every mounted lookup's reload, for a change that moves a thread (Make a conversation): menus show the new state at once. */
+const lookupReloads = new Set<() => void>();
+export function reloadThreadLookups(): void {
+  for (const reload of lookupReloads) reload();
+}
+
 export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId: string) => Promise<T | null>, options: { enabled?: boolean; pollMs?: number } = {}): ReadonlyMap<string, T | null> {
   const { enabled = true, pollMs = LOOKUP_POLL_MS } = options;
   const [values, setValues] = useState<ReadonlyMap<string, T | null>>(() => new Map());
@@ -53,7 +59,9 @@ export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId
     };
     fetch(false);
     const stop = visiblePoll(() => fetch(true), pollMs);
-    return () => { stopped = true; stop(); };
+    const reload = () => fetch(true);
+    lookupReloads.add(reload);
+    return () => { stopped = true; stop(); lookupReloads.delete(reload); };
   }, [key, enabled, load, pollMs]);
   return values;
 }
@@ -223,6 +231,7 @@ export const adoptConversationAction: PluginThreadActionRegistration<MakeMainDat
         try {
           await data.call("bot_conversation_adopt", { threadId: thread.id, botId: bot.id });
           ownerCalls.delete(thread.id);
+          reloadThreadLookups();
           toast.success(`This is ${bot.name}'s conversation now.`);
         } catch (error) {
           toast.error(errorMessage(error) || "Couldn't make it a conversation.");

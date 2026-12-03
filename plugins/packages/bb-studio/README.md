@@ -1535,8 +1535,9 @@ once, since signals sent while the socket was down are lost.
   thread (a worker, or one no Bot has) becomes a conversation of `botId`
   (else its own Bot, else the current one), listed in the sidebar, the
   user's own call (no later rule makes it a worker again). The workers it
-  started move under it; `title` names it. Refused on a Main, an archived
-  thread, a thread BB doesn't have, and another Bot's conversation; on a
+  started move under it; `title` names it. Refused on a Main, a runner, a
+  project's lead, Studio's own helper threads, an archived thread, a thread
+  BB doesn't have, and another Bot's thread; on a
   conversation already, only with a `title`, which renames it (`renamed`).
   Main does the same with the `conversation_adopt` tool (Main only).
 - `bot_set_default_model({ botId, providerId, model, reasoning? })` → `{

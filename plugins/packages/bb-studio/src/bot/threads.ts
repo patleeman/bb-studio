@@ -1351,11 +1351,17 @@ export class BotThreads {
    * conversation of `botId`, listed in the sidebar: the user's or Main's own
    * call, so no later rule moves it back (source "user"). `title` names it
    * (omitted: the title stays). `workers` are threads it started: they move
-   * under it. Workers already owned by it stay so. Main can't be adopted.
+   * under it. Workers already owned by it stay so. Main, a runner, a
+   * project's lead and Studio's helper threads can't be adopted.
    */
   adoptConversation(threadId: string, botId: string, options: { title?: string | null; workers?: readonly string[] } = {}): BotThreadRecord {
     const before = this.get(threadId);
     if (before?.isMain) throw new Error("Main is already a conversation.");
+    // A runner, a project's lead and Studio's own helpers are workers by their job: as a conversation they'd lose their tools.
+    const signals = this.signals();
+    if (signals.runnerBot(threadId)) throw new Error("That's a runner; it stays with its bot.");
+    if (signals.leadThreads.has(threadId)) throw new Error("That's a project's lead; it stays a worker.");
+    if (signals.internal.has(threadId)) throw new Error("That's one of Studio's own helper threads; it stays a worker.");
     const now = this.now();
     const title = options.title === undefined ? undefined : options.title?.trim().slice(0, 200) || null;
     const moved = (options.workers ?? []).map((id) => this.get(id)).filter((rec): rec is BotThreadRecord => !!rec && rec.kind === "worker" && rec.botId === botId && rec.threadId !== threadId && rec.ownerConversationId !== threadId);
