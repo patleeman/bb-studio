@@ -30,10 +30,21 @@ public struct PendingInteraction: Codable, Identifiable, Hashable, Sendable {
     /// Which plugin form this is, for `kind: plugin` requests.
     public var rendererId: String? { payload.kind == "plugin" ? origin?.rendererId : nil }
 
-    /// The ask-user-question plugin's questions, which share the core shape.
+    /// The ask-user-question plugin's questions, and Studio's background
+    /// approvals (`approval-ask`, a plugin asking from the background through
+    /// `needsYou.ask`): both share the core shape and its answer.
     public var pluginQuestions: [InteractionQuestion]? {
-        guard rendererId == "ask-user-question", let questions = payload.data?["questions"] else { return nil }
+        guard rendererId == "ask-user-question" || isApprovalAsk, let questions = payload.data?["questions"] else { return nil }
         return questions.decoded()
+    }
+
+    /// Studio's background approval: a plugin's question in the conversation it names.
+    public var isApprovalAsk: Bool { rendererId == "approval-ask" }
+
+    /// What a background approval says to decide by (Markdown), under its question.
+    public var approvalDetail: String? {
+        guard isApprovalAsk, let detail = payload.data?["detail"]?.stringValue, !detail.isEmpty else { return nil }
+        return detail
     }
 
     /// Studio Design's `design_ask` form: what to build, asked before designing.

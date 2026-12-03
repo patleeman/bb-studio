@@ -71,7 +71,7 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
             let workbench = element("workbenchPage")
             XCTAssertTrue(conversation.waitForExistence(timeout: 10), "\(posture): the conversation")
             XCTAssertTrue(workbench.exists, "\(posture): a page tab the phone can show takes the Workbench pane")
-            XCTAssertFalse(element("homeColumn").exists, "\(posture): Home doesn't fit beside both")
+            XCTAssertFalse(element("conversationsColumn").exists, "\(posture): Home doesn't fit beside both")
             // The panes share the inner screen's width (it has no status column; `DuoDemo.innerScreenInsets`).
             let pages = app.pages()
             XCTAssertEqual(pages.home + pages.conversation + pages.side, landscape.width, accuracy: 1, "\(posture): the whole width")
@@ -81,13 +81,13 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
             capture("\(posture)-landscape-default")
         }
         // Home from the conversation's bar comes over it, and goes again.
-        app.press(element("homePane"), id: "homePane")
-        XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "Home over the conversation")
-        XCTAssertLessThan(element("homeColumn").frame.width, landscape.width / 2)
+        app.press(element("listPane"), id: "listPane")
+        XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "Home over the conversation")
+        XCTAssertLessThan(element("conversationsColumn").frame.width, landscape.width / 2)
         capture("flat-landscape-default-home-over")
         // Modal to VoiceOver: its way out is the dimming (Close Home) or escape, not the bar under it.
-        command("activate?homeOverlayScrim")
-        XCTAssertTrue(element("homeColumn").waitForNonExistence(timeout: 10))
+        command("activate?listOverlayScrim")
+        XCTAssertTrue(element("conversationsColumn").waitForNonExistence(timeout: 10))
         portraitAndFolded(.large)
     }
 
@@ -98,7 +98,7 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
             show(posture, "landscape", landscape)
             XCTAssertTrue(element("conversationColumn").waitForExistence(timeout: 10), "\(posture): the conversation")
             XCTAssertFalse(element("workbenchPage").exists, "\(posture): a VS Code tab claims no pane")
-            let home = element("homeColumn")
+            let home = element("conversationsColumn")
             XCTAssertTrue(home.exists, "\(posture): Home fits beside the conversation")
             let pages = app.pages()
             XCTAssertGreaterThanOrEqual(pages.home, 269, "a name and its time on one line")
@@ -108,11 +108,11 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
             capture("\(posture)-landscape-default-mac-tab")
         }
         XCTAssertTrue(element("workbenchTabs").exists, "no Workbench pane: its tab menu in the conversation's bar")
-        app.press(element("homePane"), id: "homePane")
-        XCTAssertTrue(element("homeColumn").waitForNonExistence(timeout: 10), "Home's button hides it")
+        app.press(element("listPane"), id: "listPane")
+        XCTAssertTrue(element("conversationsColumn").waitForNonExistence(timeout: 10), "Home's button hides it")
         capture("flat-landscape-default-mac-tab-home-hidden")
-        app.press(element("homePane"), id: "homePane")
-        XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "and shows it again")
+        app.press(element("listPane"), id: "listPane")
+        XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "and shows it again")
     }
 
     // MARK: Home over the conversation (review SF1-SF4)
@@ -129,25 +129,25 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
         command("activate?composerField")
         XCTAssertTrue(waitFor(message, focused: true), "the composer has the keyboard")
 
-        app.press(element("homePane"), id: "homePane")
-        XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "Home over the conversation")
+        app.press(element("listPane"), id: "listPane")
+        XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "Home over the conversation")
         // Modal (XCUITest reads it as an alert): VoiceOver stays in it, off its siblings, the panes.
         let modal = app.alerts.firstMatch
         XCTAssertTrue(modal.exists, "Home over the conversation is modal")
-        XCTAssertTrue(modal.descendants(matching: .any)["homeColumn"].exists)
+        XCTAssertTrue(modal.descendants(matching: .any)["conversationsColumn"].exists)
         XCTAssertFalse(modal.descendants(matching: .any)["conversationColumn"].exists, "the conversation is outside it")
         XCTAssertFalse(modal.descendants(matching: .any)["workbenchPage"].exists, "the Workbench is outside it")
         XCTAssertEqual(covered("composerField"), "hidden", "the transcript's UIKit host leaves VoiceOver")
         XCTAssertTrue(waitFor(message, focused: false), "opening Home took the composer's keyboard")
-        XCTAssertTrue(element("homeOverlayScrim").exists, "the dimming closes Home")
-        XCTAssertEqual(element("homeOverlayScrim").label, "Close Home")
+        XCTAssertTrue(element("listOverlayScrim").exists, "the dimming closes Home")
+        XCTAssertEqual(element("listOverlayScrim").label, "Close Home")
         capture("book-home-over-modal")
 
         show("flat", "landscape", landscape)
-        XCTAssertTrue(element("homeColumn").exists, "book to flat is the same layout: Home stays over")
+        XCTAssertTrue(element("conversationsColumn").exists, "book to flat is the same layout: Home stays over")
 
-        command("activate?homeOverlayScrim")
-        XCTAssertTrue(element("homeColumn").waitForNonExistence(timeout: 10), "the dimming closed Home")
+        command("activate?listOverlayScrim")
+        XCTAssertTrue(element("conversationsColumn").waitForNonExistence(timeout: 10), "the dimming closed Home")
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertEqual(covered("composerField"), "shown", "the conversation is back for VoiceOver")
         XCTAssertTrue(waitFor(message, focused: false), "the keyboard doesn't come back by itself")
@@ -160,7 +160,7 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
         launch(.large)
         show("book", "landscape", landscape)
-        XCTAssertEqual(element("homeEdge").value as? String, "on")
+        XCTAssertEqual(element("listEdge").value as? String, "on")
 
         // A tap at the edge reaches the composer's + (the old 20 pt strip took it).
         let attach = app.buttons["Attach"]
@@ -168,23 +168,23 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
         let edgeTap = min(attach.frame.minX + 4, attach.frame.midX)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: edgeTap, dy: attach.frame.midY)).tap()
         XCTAssertTrue(app.buttons["Photo Library"].waitForExistence(timeout: 5), "the + menu at x \(edgeTap)")
-        XCTAssertFalse(element("homeColumn").exists, "a tap is no swipe")
+        XCTAssertFalse(element("conversationsColumn").exists, "a tap is no swipe")
         // Away from the menu, on the transcript: the menu closes.
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 120)).tap()
         XCTAssertTrue(app.buttons["Photo Library"].waitForNonExistence(timeout: 5))
 
         swipeFromTheEdge()
-        XCTAssertTrue(element("homeColumn").waitForExistence(timeout: 10), "the edge swipe brings Home over")
-        XCTAssertEqual(element("homeEdge").value as? String, "off", "not again while it is over")
+        XCTAssertTrue(element("conversationsColumn").waitForExistence(timeout: 10), "the edge swipe brings Home over")
+        XCTAssertEqual(element("listEdge").value as? String, "off", "not again while it is over")
         command("activate?homeWorker-thr_demo_w2")
         let worker = element("conversation-thr_demo_w2")
         XCTAssertTrue(worker.waitForExistence(timeout: 10), "a worker, pushed in the column")
-        XCTAssertEqual(element("homeEdge").value as? String, "off", "pushed: the edge belongs to the stack")
+        XCTAssertEqual(element("listEdge").value as? String, "off", "pushed: the edge belongs to the stack")
         swipeFromTheEdge()
-        XCTAssertFalse(element("homeColumn").exists, "the edge swipe over a pushed screen doesn't open Home")
+        XCTAssertFalse(element("conversationsColumn").exists, "the edge swipe over a pushed screen doesn't open Home")
         app.press(element("BackButton"), id: "BackButton")
         XCTAssertTrue(worker.waitForNonExistence(timeout: 10), "the system's Back")
-        XCTAssertEqual(element("homeEdge").value as? String, "on", "the conversation again: the swipe opens Home")
+        XCTAssertEqual(element("listEdge").value as? String, "on", "the conversation again: the swipe opens Home")
     }
 
     /// Review SF4: Home over the conversation closes when the last tab the
@@ -194,15 +194,15 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
         try XCTSkipUnless(isDuo, "an iPhone Duo simulator")
         launch(.large)
         show("book", "landscape", landscape)
-        app.press(element("homePane"), id: "homePane")
-        XCTAssertTrue(element("homeOverlayScrim").waitForExistence(timeout: 10), "Home over the conversation")
+        app.press(element("listPane"), id: "listPane")
+        XCTAssertTrue(element("listOverlayScrim").waitForExistence(timeout: 10), "Home over the conversation")
         for _ in 0..<3 { command("workbench?close") }
         XCTAssertTrue(element("workbenchPage").waitForNonExistence(timeout: 10), "only the Mac-only tab is left: no Workbench pane")
-        XCTAssertTrue(element("homeColumn").exists, "Home fits beside the conversation")
-        XCTAssertFalse(element("homeOverlayScrim").exists, "beside it, not over it")
+        XCTAssertTrue(element("conversationsColumn").exists, "Home fits beside the conversation")
+        XCTAssertFalse(element("listOverlayScrim").exists, "beside it, not over it")
         command("workbench?open")
         XCTAssertTrue(element("workbenchPage").waitForExistence(timeout: 10), "a tab the phone can show takes the pane again")
-        XCTAssertFalse(element("homeColumn").exists, "Home doesn't come back over the conversation unasked")
+        XCTAssertFalse(element("conversationsColumn").exists, "Home doesn't come back over the conversation unasked")
         XCTAssertTrue(app.textViews["Message"].exists)
     }
 
@@ -268,7 +268,7 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
             capture("\(posture)-landscape-\(size.name)")
         }
         app.press(element("BackButton"), id: "BackButton")
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 10), "Back is Home, as in vertical")
+        XCTAssertTrue(app.openConversations(timeout: 10), "Back is Home, as in vertical")
         capture("flat-landscape-\(size.name)-home")
         command("activate?homeConversation-thr_botdemo01")
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 10))
@@ -288,7 +288,7 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(element("workbenchButton").waitForExistence(timeout: 10), "folded: one column")
         capture("folded-\(size.name)")
         app.press(element("BackButton"), id: "BackButton")
-        XCTAssertTrue(app.homeList.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.openConversations(timeout: 10))
         capture("folded-\(size.name)-home")
     }
 }

@@ -27,9 +27,9 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
     }
 
     private func openNewConversation() {
-        app.goHome()
+        app.goToConversations()
         // New: in Home's bar.
-        let row = app.homeNew
+        let row = app.conversationsNew
         XCTAssertTrue(row.waitForExistence(timeout: 10), "New conversation")
         shot("1-list")
         row.tap()
@@ -62,7 +62,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         type("Plan the Lisbon dinner", in: "Message Juniper")
         app.buttons["newConversationStart"].tap()
         XCTAssertTrue(app.staticTexts["Plan the Lisbon dinner"].waitForExistence(timeout: 15), "the new conversation opens")
-        app.goHome()
+        app.goToConversations()
         let started = app.buttons["homeConversation-thr_demo_new1"]
         XCTAssertTrue(started.waitForExistence(timeout: 15), "it's Juniper's conversation")
     }
@@ -95,8 +95,8 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
 
         // Kept with the draft through Back.
         type("Sketch the porch", in: "Message Juniper")
-        app.goHome()
-        app.homeNew.tap()
+        app.goToConversations()
+        app.conversationsNew.tap()
         XCTAssertTrue(app.textViews["Message Juniper"].waitForExistence(timeout: 10))
         XCTAssertTrue(waitFor(agent, label: "Sonnet 5.5 · low"), "the picks came back with the draft: \(agent.label)")
         XCTAssertTrue(waitFor(app.buttons["newThreadProject"], label: "Website"), "and the project: \(app.buttons["newThreadProject"].label)")
@@ -130,7 +130,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         openNewConversation()
         app.buttons["newConversationBot"].tap()
         // The Bot named Home, not Home's pane toggle (round 5).
-        let home = app.buttons.matching(NSPredicate(format: "label == 'Home' AND identifier != 'homePane'")).firstMatch
+        let home = app.buttons.matching(NSPredicate(format: "label == 'Home' AND identifier != 'listPane'")).firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 5), "every Bot, to pick from")
         XCTAssertTrue(app.buttons["No Bot: a thread in a project"].exists, "or a plain thread")
         shot("4-bots")
@@ -141,7 +141,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         type("Water the plants on Friday", in: "Message Home")
         app.buttons["newConversationStart"].tap()
         XCTAssertTrue(app.staticTexts["Water the plants on Friday"].waitForExistence(timeout: 15), "it opens, in Home")
-        app.goHome()
+        app.goToConversations()
         XCTAssertTrue(waitFor(app.buttons["botSwitcher"], label: "Home"), "the list is Home's now")
     }
 
@@ -165,7 +165,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
     func testTheBotsNameSwitchesBots() throws {
         try XCTSkipIf(duo, "the phone's test")
         launch()
-        app.goHome()
+        app.goToConversations()
         let switcher = app.buttons["botSwitcher"]
         XCTAssertTrue(switcher.waitForExistence(timeout: 10), "the Bot's name is a menu")
         switcher.tap()
@@ -183,10 +183,10 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         launch(["-qaPosture", "flat"])
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/landscape")!)
         sleep(3)
-        XCTAssertTrue(any("homeColumn").waitForExistence(timeout: 15), "Home's column on the left screen")
+        XCTAssertTrue(any("conversationsColumn").waitForExistence(timeout: 15), "Home's column on the left screen")
         XCTAssertTrue(app.buttons["botSwitcher"].exists, "with the Bot switcher")
         shot("10-duo")
-        app.press(app.homeNew, id: "homeNew")
+        app.press(app.conversationsNew, id: "conversationsNew")
         XCTAssertTrue(app.textViews["Message Juniper"].waitForExistence(timeout: 10), "New conversation with Juniper, from Home's bar")
         // Pushed in the conversation's column: its Back (Home's column stays, so `goHome` has nothing to do).
         app.press(app.backButton, id: "BackButton")
@@ -229,15 +229,15 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         launch()
         openNewConversation()
         type(draft, in: "Message Juniper")
-        app.goHome()
-        app.homeNew.tap()
+        app.goToConversations()
+        app.conversationsNew.tap()
         let field = app.textViews["Message Juniper"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, draft, "the draft came back after Back")
 
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?library")!)
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), "on Library")
-        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?home")!)
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?conversations")!)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, draft, "and after another tab")
 
@@ -249,8 +249,8 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         app.buttons["newConversationStart"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Plan the garden'")).firstMatch
             .waitForExistence(timeout: 15), "it starts")
-        app.goHome()
-        app.homeNew.tap()
+        app.goToConversations()
+        app.conversationsNew.tap()
         let empty = app.textViews["Message Juniper"]
         XCTAssertTrue(empty.waitForExistence(timeout: 10))
         XCTAssertNotEqual(empty.value as? String, draft, "a sent draft is gone")
@@ -263,7 +263,7 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         type("Book the table", in: "Message Juniper")
         app.buttons["newConversationStart"].doubleTap()
         XCTAssertTrue(app.staticTexts["Book the table"].waitForExistence(timeout: 15), "it starts")
-        app.goHome()
+        app.goToConversations()
         XCTAssertTrue(app.buttons["homeConversation-thr_demo_new1"].waitForExistence(timeout: 15), "the conversation")
         XCTAssertFalse(app.buttons["homeConversation-thr_demo_new2"].waitForExistence(timeout: 3), "and no second one")
     }
@@ -278,8 +278,8 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(research.waitForExistence(timeout: 5))
         research.tap()
         type("For Research", in: "Message Research")
-        app.goHome()
-        app.homeNew.tap()
+        app.goToConversations()
+        app.conversationsNew.tap()
         let juniper = app.textViews["Message Juniper"]
         XCTAssertTrue(juniper.waitForExistence(timeout: 10))
         XCTAssertNotEqual(juniper.value as? String, "For Research", "not left under Juniper")
@@ -298,12 +298,12 @@ final class NewConversationUITests: ServerIsolatedUITestCase {
         let field = app.textViews["Message"]
         field.tap()
         field.typeText("Half a thought")
-        app.goHome()
+        app.goToConversations()
         XCTAssertTrue(app.waitForRoom(), "the conversation again")
         XCTAssertEqual(app.textViews["Message"].value as? String, "Half a thought", "after Back")
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?library")!)
         XCTAssertTrue(app.textViews["Message"].waitForNonExistence(timeout: 10), "on Library")
-        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?home")!)
+        XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/tab?conversations")!)
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.textViews["Message"].value as? String, "Half a thought", "after another tab")
     }

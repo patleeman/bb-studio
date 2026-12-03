@@ -1,4 +1,4 @@
-// Home's ⌘K entries ("Filter: Email", "Next that needs you"…): the open Home
+// Home's ⌘K entries ("Filter: Email", "Home: Search"…): the open Home
 // page sets them and the command palette lists them while it is open. One
 // Home at a time sets them; leaving the page clears its own.
 

@@ -436,9 +436,9 @@ describe("notify with a Bot", () => {
     const host = await configuredHost();
     try {
       await host.bb.storage.kv.set("devices", { ["apns:" + device]: Date.now() });
-      expect(await host.harness.behavior.callRpc("notify", { ...base, kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", feedItemId: "fd_1", badge: 4 })).toEqual({ ok: true, sent: 1 });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", badge: 4 })).toEqual({ ok: true, sent: 1 });
       const payload = JSON.parse(requests[0]!.body);
-      expect(payload).toMatchObject({ kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", feedItemId: "fd_1", aps: { "thread-id": "thr_trip", alert: { title: "Dot · Trip" }, category: "BB_NEEDS_YOU", badge: 4 } });
+      expect(payload).toMatchObject({ kind: "needs-you", threadId: "thr_trip", botId: "dot", conversationId: "thr_trip", workerId: "thr_lead", aps: { "thread-id": "thr_trip", alert: { title: "Dot · Trip" }, category: "BB_NEEDS_YOU", badge: 4 } });
     } finally { await host.harness.lifecycle.dispose(); }
   });
 

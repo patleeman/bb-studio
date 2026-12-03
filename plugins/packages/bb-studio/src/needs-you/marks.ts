@@ -1,0 +1,260 @@
+// "Needs you": what waits on the user in a Bot's threads, shown as a mark on
+// the conversation it belongs to (src/bot/threads.ts setNeedsYou). The
+// sidebar and the phone's Conversations tab show the mark on the row, the app
+// badge counts the conversations, and each ask pushes the phone once. Nothing
+// about it goes to the feed: the feed is for information.
+//
+// The asks (src/needs-you/asks.ts):
+// - a conversation's own mark (bot_needs_you_flags): the agent's
+//   bot_needs_you or the user's own mark; it is the mark already;
+// - a pending BB question or approval in one of the threads the Bot owns
+//   (Main, a conversation, a worker, a runner, or a plugin's background
+//   approval, src/needs-you/plugin-asks.ts): it marks its conversation, with
+//   the waiting thread as the mark's source;
+// - an area's open item that needs the user: it marks the conversation the
+//   area reports into (else Main), with `area:<item>` as the source.
+//
+// Each check reads the open asks, marks what is new, and clears the marks
+// whose ask is gone (answered, the area moved on). When any source can't be
+// read, the check marks and clears nothing; a waiting thread's mark clears
+// only once its thread was read. The user's reply clears the agent's and
+// their own mark (repliedSince); the agent clears its own with
+// bot_needs_you(null).
+//
+// One push per ask, when it is first seen, and only when nothing else tells
+// the phone: `pushTo` names the conversation the push is about, or is null
+// (BB pushes a visible thread's ask, Studio a worker's approval, the user
+// raised it themselves, or the thread is muted). The lock screen's Handled
+// clears the conversation's marks (a waiting question's or an area's is set
+// aside while that ask stays open); Snooze sends the push again later if the
+// conversation still needs the user.
+//
+// The first check after the move from the feed (or on a fresh install) is
+// quiet: what is open then was already pushed.
+import { createHash } from "node:crypto";
+import type { AskRead } from "./asks";
+import { AREA_SOURCE } from "./asks";
+
+export const NEEDS_YOU_STATE_KEY = "needs-you.marks";
+export const NEEDS_YOU_DELAY_MS = 1_000;
+export const NEEDS_YOU_EVERY_MS = 3 * 60_000;
+/** How long the pushed and set-aside keys of asks that are gone are kept: a late read can't push them again. */
+export const NEEDS_YOU_FORGET_MS = 7 * 24 * 60 * 60_000;
+const REASON_MAX = 200;
+
+export type NeedsYouAsk =
+  /** One raiser's mark on a conversation ("bot" or "user"); `at` is when it was first raised (it stays while the mark is set). */
+  | { kind: "flag"; botId: string; threadId: string; source: string; conversation: string; reason: string; at: number; pushTo: string | null }
+  /**
+   * A pending BB question or approval in `threadId` (Main, a conversation or a
+   * worker); `conversation` is the one it marks. `ref`: a plugin ask's own id
+   * (src/needs-you/plugin-asks.ts), kept when its form opens again.
+   */
+  | { kind: "ask"; botId: string; threadId: string; conversation: string | null; interactionId: string; ref?: string; title: string; label: string; pushTo: string | null }
+  | { kind: "area"; botId: string | null; threadId: string; conversation: string | null; area: string; item: string; ref: string; at: number; pushTo: string | null };
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+export function askKey(ask: NeedsYouAsk): string {
+  if (ask.kind === "flag") return `flag:${ask.threadId}:${ask.source}:${ask.at}`;
+  // A plugin ask is keyed on its own id: its form opened again (a restart, a stopped thread) never pushes again.
+  if (ask.kind === "ask") return ask.ref ? `plugin-ask:${ask.ref}` : `ask:${ask.threadId}:${ask.interactionId}`;
+  return `area:${hash(ask.ref)}:${ask.at}`;
+}
+
+/** The conversation an ask marks, the mark's source and its reason; null for none (no conversation, or the mark itself). */
+export function askMark(ask: NeedsYouAsk): { conversation: string; source: string; reason: string } | null {
+  if (ask.kind === "flag") return null;
+  if (!ask.conversation) return null;
+  if (ask.kind === "ask") return { conversation: ask.conversation, source: ask.threadId, reason: clip(ask.label, REASON_MAX) };
+  return { conversation: ask.conversation, source: `${AREA_SOURCE}${hash(ask.ref)}`, reason: clip(`${ask.area}: ${ask.item}`, REASON_MAX) };
+}
+
+/** What a push says: a title and a line. */
+export function askPush(ask: NeedsYouAsk): { title: string; body: string } {
+  if (ask.kind === "flag") return { title: ask.conversation, body: ask.reason };
+  if (ask.kind === "ask") return { title: ask.title, body: ask.label };
+  return { title: ask.area, body: ask.item };
+}
+
+/** What Needs you remembers between checks (plugin kv). */
+export type MarksState = {
+  /** Ask keys already pushed (or seen in a quiet check), with when they were last seen open. */
+  pushed: Record<string, number>;
+  /** Ask keys the user set aside with Handled, with when they were last seen open. */
+  aside: Record<string, number>;
+  /** Conversations whose push comes again at this time (Snooze). */
+  snoozed: Record<string, number>;
+};
+
+export const emptyState = (): MarksState => ({ pushed: {}, aside: {}, snoozed: {} });
+
+export type NeedsYouMark = { threadId: string; source: string; reason: string; at: number };
+
+export interface NeedsYouDeps {
+  /** Every open ask now (src/needs-you/asks.ts); null when any source couldn't be read (nothing is marked or cleared then). */
+  asks(): Promise<AskRead | null>;
+  /** Every mark on the Bots' conversations. */
+  marks(): NeedsYouMark[];
+  /** Sets (`reason`) or clears (null) one source's mark on a conversation; `source` null clears the agent's and the user's. */
+  setMark(conversationId: string, reason: string | null, source: string | null): void;
+  /** Whether this is a live (listed, not archived) conversation. */
+  live(conversationId: string): boolean;
+  /** Pushes the phone once about `conversationId` (src/needs-you/push.ts); `quietsReply`: the agent's own mark. */
+  push(push: { key: string; title: string; body: string; botId: string | null }, conversationId: string, quietsReply: boolean): Promise<void>;
+  /** Tells the thread an area reports into that the user handled one of its items. */
+  tell(threadId: string, text: string): Promise<void>;
+  load(): Promise<MarksState | null>;
+  save(state: MarksState): Promise<void>;
+  /** False until the first check has run on this install (or after the move from the feed): that check is quiet. */
+  seeded(): Promise<boolean>;
+  markSeeded(): Promise<void>;
+  log?(message: string): void;
+  now?(): number;
+  delayMs?: number;
+}
+
+export class NeedsYouMarks {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private running: Promise<void> | null = null;
+  private again = false;
+  private disposed = false;
+  /** The asks the last check read, for Handled and Snooze. */
+  private lastAsks: NeedsYouAsk[] = [];
+
+  constructor(private readonly deps: NeedsYouDeps) {}
+
+  private now(): number { return this.deps.now?.() ?? Date.now(); }
+
+  /** Something may have raised or cleared an ask: check soon. */
+  poke(): void {
+    if (this.disposed || this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; void this.check(); }, this.deps.delayMs ?? NEEDS_YOU_DELAY_MS);
+    (this.timer as { unref?: () => void }).unref?.();
+  }
+
+  /** One check now; one asked for while it runs follows it. */
+  async check(): Promise<void> {
+    if (this.disposed) return;
+    if (this.running) { this.again = true; return this.running; }
+    this.running = this.run().catch((error: unknown) => {
+      if (!this.disposed) this.deps.log?.(`Needs you: ${error instanceof Error ? error.message : String(error)}`);
+    }).finally(() => { this.running = null; });
+    await this.running;
+    if (this.again && !this.disposed) { this.again = false; await this.check(); }
+  }
+
+  /** How many conversations need the user, across all their Bots: the app badge. */
+  count(): number {
+    return new Set(this.deps.marks().map((mark) => mark.threadId).filter((threadId) => this.deps.live(threadId))).size;
+  }
+
+  /** Whether a conversation needs the user now. */
+  needs(conversationId: string): boolean {
+    return this.deps.live(conversationId) && this.deps.marks().some((mark) => mark.threadId === conversationId);
+  }
+
+  private async state(): Promise<MarksState> {
+    const saved = await this.deps.load().catch(() => null);
+    return { ...emptyState(), ...(saved ?? {}) };
+  }
+
+  private async run(): Promise<void> {
+    const read = await this.deps.asks();
+    if (this.disposed || !read) return;
+    const now = this.now();
+    const state = await this.state();
+    const quiet = !(await this.deps.seeded());
+    this.lastAsks = read.asks;
+
+    // Mark what each ask names, unless the user set it aside.
+    const wanted = new Set<string>();
+    const pair = (conversation: string, source: string) => `${conversation}\u0000${source}`;
+    for (const ask of read.asks) {
+      const key = askKey(ask);
+      const mark = askMark(ask);
+      if (key in state.aside) { state.aside[key] = now; continue; }
+      if (!mark) continue;
+      wanted.add(pair(mark.conversation, mark.source));
+      this.deps.setMark(mark.conversation, mark.reason, mark.source);
+    }
+    // Clear the marks whose ask is gone: an area's at once, a waiting thread's once its thread was read.
+    for (const mark of this.deps.marks()) {
+      if (mark.source === "bot" || mark.source === "user" || wanted.has(pair(mark.threadId, mark.source))) continue;
+      if (mark.source.startsWith(AREA_SOURCE) || read.checked.has(mark.source)) this.deps.setMark(mark.threadId, null, mark.source);
+    }
+
+    // One push per ask, when it is first seen.
+    for (const ask of read.asks) {
+      const key = askKey(ask);
+      const seen = key in state.pushed;
+      state.pushed[key] = now;
+      if (seen || quiet || !ask.pushTo || key in state.aside) continue;
+      await this.deps.push({ key, ...askPush(ask), botId: ask.botId }, ask.pushTo, ask.kind === "flag")
+        .catch((error: unknown) => this.deps.log?.(`Needs you: the push for ${key} failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
+
+    // Snoozed conversations push again when their time comes, if they still need the user.
+    for (const [conversation, until] of Object.entries(state.snoozed)) {
+      if (until > now) continue;
+      delete state.snoozed[conversation];
+      const ask = read.asks.find((each) => each.pushTo === conversation && !(askKey(each) in state.aside));
+      if (!ask || !this.needs(conversation)) continue;
+      await this.deps.push({ key: `${askKey(ask)}:snoozed:${until}`, ...askPush(ask), botId: ask.botId }, conversation, false)
+        .catch((error: unknown) => this.deps.log?.(`Needs you: the snoozed push for ${conversation} failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
+
+    // Keys of asks that are gone are forgotten after a while.
+    const open = new Set(read.asks.map(askKey));
+    for (const bag of [state.pushed, state.aside]) {
+      for (const [key, at] of Object.entries(bag)) if (!open.has(key) && now - at > NEEDS_YOU_FORGET_MS) delete bag[key];
+    }
+    await this.deps.save(state);
+    if (quiet) await this.deps.markSeeded();
+  }
+
+  /**
+   * The lock screen's Handled on a needs-you push: the conversation's marks
+   * clear. The agent's and the user's go; a waiting question's or an area's
+   * is set aside while that ask stays open (its question stays in its
+   * thread), and an area's thread hears that the user handled its item.
+   */
+  async handled(conversationId: string): Promise<boolean> {
+    if (!this.deps.live(conversationId)) return false;
+    await this.check();
+    const state = await this.state();
+    const now = this.now();
+    this.deps.setMark(conversationId, null, null);
+    for (const ask of this.lastAsks) {
+      const mark = askMark(ask);
+      if (!mark || mark.conversation !== conversationId) continue;
+      const key = askKey(ask);
+      if (key in state.aside) continue;
+      state.aside[key] = now;
+      this.deps.setMark(conversationId, null, mark.source);
+      if (ask.kind === "area") {
+        await this.deps.tell(ask.threadId, `[bb needs you] The user marked this open item of ${ask.area} handled: ${JSON.stringify(ask.item)}. Update the area to match.`)
+          .catch((error: unknown) => this.deps.log?.(`Needs you: telling ${ask.threadId} failed: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    }
+    delete state.snoozed[conversationId];
+    await this.deps.save(state);
+    return true;
+  }
+
+  /** The lock screen's Snooze: the push about this conversation comes again at `until` if it still needs the user. */
+  async snooze(conversationId: string, until: number): Promise<boolean> {
+    if (!this.needs(conversationId)) return false;
+    const state = await this.state();
+    state.snoozed[conversationId] = until;
+    await this.deps.save(state);
+    return true;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}

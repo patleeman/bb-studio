@@ -8,15 +8,10 @@
 //   (to answer, under today), and snoozed items at their wake time.
 // - A meeting never goes overdue: it leaves when it ends (its default expiry).
 // - Items anchored after today wait under "Tomorrow N ›" (`later`).
-// - The Inbox: everything else, Needs you first, then priority, then newest.
+// - The Inbox: everything else, by priority, then newest.
 // - Handled for you: the publishers' handled entries and the older digest
 //   items' entries, for today only.
 import type { FeedAnchor, FeedFilterSpec, FeedItem, FeedPublisher } from "./contract";
-
-/** Studio's Needs you publisher (src/needs-you/publisher.ts): its items carry the Needs you marker. */
-export const NEEDS_YOU_PUBLISHER_ID = "studio-needs-you";
-
-export const isNeedsYou = (item: Pick<FeedItem, "publisher">) => item.publisher.type === "plugin" && item.publisher.id === NEEDS_YOU_PUBLISHER_ID;
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
@@ -169,7 +164,6 @@ export interface HomeRow {
   snoozed: boolean;
   /** An invite waiting for an answer, shown under today whatever its day. */
   toAnswer: boolean;
-  needsYou: boolean;
   /** The chips it is in. */
   filters: string[];
 }
@@ -211,8 +205,6 @@ export interface HomeView {
   handled: HandledRow[];
   /** The chips with something in them, most first; All is the client's. */
   filters: { id: string; name: string; icon: string | null; count: number }[];
-  /** Needs you items in either group (the pill, the badge). */
-  needsYou: number;
 }
 
 const PRIORITY = { high: 0, normal: 1, low: 2 } as const;
@@ -246,7 +238,7 @@ export function homeView(input: HomeInput): HomeView {
   const inbox: HomeRow[] = [];
   const handled = [...input.handled];
   const row = (item: FeedItem, extra: Partial<HomeRow>): HomeRow => ({
-    item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: isNeedsYou(item), filters: filtersOf(item, merged), ...extra,
+    item, at: null, end: null, overdue: false, snoozed: false, toAnswer: false, filters: filtersOf(item, merged), ...extra,
   });
 
   for (const item of input.items) {
@@ -272,7 +264,7 @@ export function homeView(input: HomeInput): HomeView {
   const byTime = (a: HomeRow, b: HomeRow) => (a.at ?? 0) - (b.at ?? 0);
   next.sort((a, b) => Number(b.overdue) - Number(a.overdue) || byTime(a, b));
   later.sort(byTime);
-  inbox.sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || PRIORITY[a.item.priority] - PRIORITY[b.item.priority] || b.item.surfacedAt - a.item.surfacedAt);
+  inbox.sort((a, b) => PRIORITY[a.item.priority] - PRIORITY[b.item.priority] || b.item.surfacedAt - a.item.surfacedAt);
   handled.sort((a, b) => b.at - a.at);
 
   const listed = [...next, ...later, ...inbox];
@@ -283,16 +275,15 @@ export function homeView(input: HomeInput): HomeView {
   return {
     next, later, inbox, handled, filters,
     tomorrow: later.filter((each) => (each.at ?? 0) < day.tomorrowEnd).length,
-    needsYou: listed.filter((each) => each.needsYou && !each.snoozed).length,
   };
 }
 
 /**
- * The title-bar line outside Home: the next timed row due within the hour
- * (else the first overdue one), and how many need you. Null hides the line.
+ * The title-bar line outside Home: the next timed row due within the hour,
+ * else the first overdue one. Null hides the line.
  */
-export function headsUp(view: Pick<HomeView, "next" | "needsYou">, now: number, withinMs = 60 * 60_000): { next: HomeRow | null; needsYou: number } | null {
+export function headsUp(view: Pick<HomeView, "next">, now: number, withinMs = 60 * 60_000): { next: HomeRow } | null {
   const timed = view.next.filter((each) => !each.snoozed && !each.toAnswer && each.at != null && (each.end == null || each.end > now));
   const next = timed.find((each) => !each.overdue && each.at! - now <= withinMs) ?? timed.find((each) => each.overdue) ?? null;
-  return next || view.needsYou ? { next, needsYou: view.needsYou } : null;
+  return next ? { next } : null;
 }

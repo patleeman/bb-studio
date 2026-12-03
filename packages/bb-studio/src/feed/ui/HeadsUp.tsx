@@ -1,8 +1,9 @@
-// The title-bar line outside Home (11f): "Next: Design sync in 12m · 2 need
-// you" at the right end of a thread's header, hidden when nothing is due
-// within the hour and nothing needs you. Clicking it, or G then N, opens a
-// small popover: the head of Now & next (four rows at most) and the untimed
-// items that need you. ↵ opens a row in Home; T opens it with the cursor in Ask.
+// The title-bar line outside Home (11f): "Next: Design sync in 12m" at the
+// right end of a thread's header, hidden when nothing is due within the
+// hour. Clicking it, or G then N, opens a small popover: the head of Now &
+// next (four rows at most). ↵ opens a row in Home; T opens it with the
+// cursor in Ask. What needs the user is on its conversation in the sidebar,
+// not here.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { openAppPath, studioPath } from "../../kit/app/index";
@@ -21,18 +22,15 @@ const HEAD = 4;
 const CHORD_MS = 1_500;
 const TICK_MS = 30_000;
 
-/** The popover's rows: the head of Now & next, then what needs you that has no time. */
-export function headsUpRows(next: readonly FeedHomeRow[], inbox: readonly FeedHomeRow[]): { timed: FeedHomeRow[]; needing: FeedHomeRow[] } {
-  return { timed: next.slice(0, HEAD), needing: inbox.filter((row) => row.needsYou) };
+/** The popover's rows: the head of Now & next. */
+export function headsUpRows(next: readonly FeedHomeRow[]): FeedHomeRow[] {
+  return next.slice(0, HEAD);
 }
 
-/** "Next: Design sync in 12m" and "2 need you", each null when it doesn't apply. */
-export function headsUpText(next: FeedHomeRow | null, needsYou: number, now: number, timeZone?: string): { next: string | null; needs: string | null } {
-  const when = next ? (next.overdue ? "overdue" : soon(next, now) ?? `at ${clock(next.at!, timeZone)}`) : null;
-  return {
-    next: next ? `Next: ${next.item.title} ${when}` : null,
-    needs: needsYou ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : null,
-  };
+/** "Next: Design sync in 12m". */
+export function headsUpText(next: FeedHomeRow, now: number, timeZone?: string): string {
+  const when = next.overdue ? "overdue" : soon(next, now) ?? `at ${clock(next.at!, timeZone)}`;
+  return `Next: ${next.item.title} ${when}`;
 }
 
 // G then N opens the popover of the header that mounted last (the focused
@@ -73,8 +71,8 @@ export function HeadsUp() {
   const shown = useMemo(() => (data ? headsUp(data, now) : null), [data, now]);
   if (!data || !shown) return null;
   const zone = data.day.timeZone;
-  const text = headsUpText(shown.next, shown.needsYou, now, zone);
-  const { timed, needing } = headsUpRows(data.next, data.inbox);
+  const text = headsUpText(shown.next, now, zone);
+  const timed = headsUpRows(data.next);
   const go = (row: FeedHomeRow, ask: boolean) => {
     setOpen(false);
     requestHomeFocus(row.item.id, ask);
@@ -85,10 +83,9 @@ export function HeadsUp() {
     return (
       <DropdownMenuItem key={row.item.id} data-testid="heads-up-row" data-row={row.item.id} onSelect={() => go(row, false)}
         onKeyDown={(event) => { if (event.key.toLowerCase() === "t") { event.preventDefault(); go(row, true); } }}
-        className="grid grid-cols-[56px_1fr_auto] gap-x-3">
+        className="grid grid-cols-[56px_1fr] gap-x-3">
         <span className={`tabular-nums font-medium ${row.overdue ? "text-destructive" : "text-muted-foreground"}`}>{row.overdue ? "Overdue" : row.at != null ? clock(row.at, zone) : "Inbox"}</span>
         <span className="truncate">{row.item.title}{inMinutes ? <span className="text-muted-foreground"> · {inMinutes}</span> : null}</span>
-        {row.needsYou ? <span className="text-xs font-medium text-primary">Needs you</span> : <span />}
       </DropdownMenuItem>
     );
   };
@@ -97,16 +94,13 @@ export function HeadsUp() {
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
           <button type="button" data-testid="heads-up" className="inline-flex h-7 max-w-[340px] items-center gap-1.5 rounded-md bg-muted/60 px-2.5 text-[12.5px] text-muted-foreground hover:text-foreground">
-            {text.next ? <span className="truncate">{text.next}</span> : null}
-            {text.next && text.needs ? <span aria-hidden>·</span> : null}
-            {text.needs ? <span className="shrink-0 font-medium text-primary">{text.needs}</span> : null}
+            <span className="truncate">{text}</span>
             <Icon name="ChevronDown" className="size-3 shrink-0" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[380px]" data-testid="heads-up-popover">
-          {timed.length ? <DropdownMenuLabel className="text-[11.5px] text-muted-foreground">Now &amp; next</DropdownMenuLabel> : null}
+          <DropdownMenuLabel className="text-[11.5px] text-muted-foreground">Now &amp; next</DropdownMenuLabel>
           {timed.map(item)}
-          {needing.length ? <>{timed.length ? <DropdownMenuSeparator /> : null}<DropdownMenuLabel className="text-[11.5px] text-muted-foreground">Needs you</DropdownMenuLabel>{needing.map(item)}</> : null}
           <DropdownMenuSeparator />
           <div className="flex gap-4 px-2 py-1 text-xs text-muted-foreground"><span>↵ open in Home</span><span>T ask</span></div>
         </DropdownMenuContent>

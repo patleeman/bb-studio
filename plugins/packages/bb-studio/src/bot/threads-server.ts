@@ -694,7 +694,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   conversationsTool("bot_conversations", "List your conversations with the user (Main first) and your workers (status, owner conversation, repo/branch).");
   bb.agents.registerTool({
     name: "bot_needs_you",
-    description: "Only the user can answer or approve: puts this ask in their Feed with your short reason and pushes their phone once. Raising it again while it's open updates the reason and doesn't push again; it clears when they reply. Pass reason null to clear it.",
+    description: "Only the user can answer or approve: ask in the chat, then call this. It marks this conversation as needing them (their sidebar and phone show it, with your short reason) and pushes their phone once. Raising it again while it's open updates the reason and doesn't push again; it clears when they reply. Pass reason null to clear it.",
     parameters: z.object({ reason: z.string().trim().max(200).nullable().describe("Short line; null clears") }),
     execute: async ({ reason }, ctx) => {
       const rec = ctx.threadId ? store.get(ctx.threadId) : null;
@@ -703,7 +703,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       if (!target) return "This worker has no conversation to raise it in; tell the Bot through your result instead.";
       if (rec.kind === "worker") return "A worker doesn't talk to the user. End your turn with the question; your Bot raises it in its conversation.";
       store.setNeedsYou(target, reason, "bot");
-      return reason ? "Marked: it is in the user's Feed (one push to their phone) until they reply." : "Cleared.";
+      return reason ? "Marked: this conversation shows as needing the user (one push to their phone) until they reply." : "Cleared.";
     },
   });
 

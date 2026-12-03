@@ -123,10 +123,10 @@ describe("notificationCategory", () => {
     expect(notificationCategory({ kind: "thread-error" })).toBeUndefined();
   });
 
-  it("gives a needs-you push about a Feed item Handled and Snooze, and carries its badge", () => {
-    const needsYou = { kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "bot_1", feedItemId: "fd_1", badge: 3 };
+  it("gives a needs-you push about a conversation Handled and Snooze, and carries its badge", () => {
+    const needsYou = { kind: "needs-you", threadId: "thr_conv", conversationId: "thr_conv", botId: "bot_1", badge: 3 };
     expect(notificationCategory(needsYou)).toBe("BB_NEEDS_YOU");
-    expect(notificationCategory({ ...needsYou, feedItemId: undefined })).toBeUndefined();
+    expect(notificationCategory({ ...needsYou, conversationId: undefined })).toBeUndefined();
     const aps = JSON.parse(apnsPayload({ to: "apns:x", title: "Pick a hotel", body: "A or B?", data: needsYou })).aps;
     expect(aps).toMatchObject({ category: "BB_NEEDS_YOU", badge: 3 });
     expect(JSON.parse(apnsPayload({ to: "apns:x", title: "Done", body: "", data: { kind: "turn-finished", threadId: "thr_conv" } })).aps.badge).toBeUndefined();

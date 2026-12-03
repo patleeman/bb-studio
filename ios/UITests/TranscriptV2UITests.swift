@@ -509,7 +509,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
 
     /// Home, where conversations and workers open from.
     private func showList() {
-        app.goHome()
+        app.goToConversations()
         Thread.sleep(forTimeInterval: 1)
     }
 

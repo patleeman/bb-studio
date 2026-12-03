@@ -189,6 +189,9 @@ public enum Studio {
     public static let feed_dismiss = "feed.dismiss"
     public static let feed_reopen = "feed.reopen"
     public static let feed_feedback = "feed.feedback"
+    public static let needsYou_count = "needsYou.count"
+    public static let needsYou_handled = "needsYou.handled"
+    public static let needsYou_snooze = "needsYou.snooze"
   }
 
   public enum Channel {
@@ -332,6 +335,12 @@ public enum Studio {
   public typealias FeedReopen = FeedReopenOutput
 
   public typealias FeedFeedback = FeedFeedbackOutput
+
+  public typealias NeedsYouCount = NeedsYouCountOutput
+
+  public typealias NeedsYouHandled = NeedsYouHandledOutput
+
+  public typealias NeedsYouSnooze = NeedsYouSnoozeOutput
 
   public enum FeedPublisherType: Sendable, Hashable, Codable {
     case thread
@@ -5468,17 +5477,15 @@ public enum Studio {
     public var overdue: Bool?
     public var snoozed: Bool?
     public var toAnswer: Bool?
-    public var needsYou: Bool?
     public var filters: [String]?
 
-    public init(item: FeedItem? = nil, at: Int? = nil, end: Int? = nil, overdue: Bool? = nil, snoozed: Bool? = nil, toAnswer: Bool? = nil, needsYou: Bool? = nil, filters: [String]? = nil) {
+    public init(item: FeedItem? = nil, at: Int? = nil, end: Int? = nil, overdue: Bool? = nil, snoozed: Bool? = nil, toAnswer: Bool? = nil, filters: [String]? = nil) {
       self.item = item
       self.at = at
       self.end = end
       self.overdue = overdue
       self.snoozed = snoozed
       self.toAnswer = toAnswer
-      self.needsYou = needsYou
       self.filters = filters
     }
   }
@@ -5550,9 +5557,8 @@ public enum Studio {
     public var handled: [FeedHomeOutputHandledItem]?
     public var held: [FeedHomeOutputHeldItem]?
     public var filters: [FeedHomeOutputFiltersItem]?
-    public var needsYou: Int?
 
-    public init(botId: String? = nil, now: Int? = nil, day: FeedHomeOutputDay? = nil, next: [FeedHomeOutputNextItem]? = nil, later: [FeedHomeOutputNextItem]? = nil, tomorrow: Int? = nil, inbox: [FeedHomeOutputNextItem]? = nil, handled: [FeedHomeOutputHandledItem]? = nil, held: [FeedHomeOutputHeldItem]? = nil, filters: [FeedHomeOutputFiltersItem]? = nil, needsYou: Int? = nil) {
+    public init(botId: String? = nil, now: Int? = nil, day: FeedHomeOutputDay? = nil, next: [FeedHomeOutputNextItem]? = nil, later: [FeedHomeOutputNextItem]? = nil, tomorrow: Int? = nil, inbox: [FeedHomeOutputNextItem]? = nil, handled: [FeedHomeOutputHandledItem]? = nil, held: [FeedHomeOutputHeldItem]? = nil, filters: [FeedHomeOutputFiltersItem]? = nil) {
       self.botId = botId
       self.now = now
       self.day = day
@@ -5563,7 +5569,6 @@ public enum Studio {
       self.handled = handled
       self.held = held
       self.filters = filters
-      self.needsYou = needsYou
     }
   }
 
@@ -6117,6 +6122,30 @@ public enum Studio {
     public init(item: FeedItem? = nil, probation: Bool? = nil) {
       self.item = item
       self.probation = probation
+    }
+  }
+
+  public struct NeedsYouCountOutput: Sendable, Hashable, Codable {
+    public var count: Int?
+
+    public init(count: Int? = nil) {
+      self.count = count
+    }
+  }
+
+  public struct NeedsYouHandledOutput: Sendable, Hashable, Codable {
+    public var ok: Bool?
+
+    public init(ok: Bool? = nil) {
+      self.ok = ok
+    }
+  }
+
+  public struct NeedsYouSnoozeOutput: Sendable, Hashable, Codable {
+    public var ok: Bool?
+
+    public init(ok: Bool? = nil) {
+      self.ok = ok
     }
   }
 

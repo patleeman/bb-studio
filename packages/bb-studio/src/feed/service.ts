@@ -21,6 +21,7 @@
 // deleted nothing is sent (that would wake it): an action says "Publisher is
 // gone." and Try again checks again (the user may have restored the thread).
 import { WONT_DO_ID } from "./actions";
+import type { ApprovalAskSpec } from "../needs-you/contract";
 import {
   FEED_HANDLED_RESTORE_MAX, FEED_PUBLISHER_CAP, feedGroupCap, FEED_RECIPIENTS_MAX, FEED_RECIPIENTS_QUERY_MAX, FEED_WONT_DO_REASON_MAX, feedFilterList, feedHandledSpec, feedOutcomeName, feedRecipient,
   type FeedActionInput, type FeedAskScope, type FeedAskTarget, type FeedCallbackInput, type FeedFilterSpec, type FeedHandledSpec, type FeedItem, type FeedItemAction,
@@ -30,6 +31,7 @@ import { declarationMatches, digestRows, filterId, homeDay, homeView, todaysDige
 import { z } from "zod";
 import type { FeedStore, PublishResult, PublisherRef } from "./store";
 import { defaultEdits, primaryBlocked, typedByUser, validateEdits, validatePublish, type CheckedPublish } from "./validate";
+import { DECISION_ASKER, FEED_DECISION_DEPRECATED, FEED_DECISION_REFUSAL, PROBATION_ASKER, decisionAsk, decisionAsker, decisionCallback, decisionPlugin, routedItem, type FeedQuestions } from "./questions";
 
 export const FEED_TRIGGER_OWNER = "feed";
 export const FEED_ACTION_MARKER = "[bb feed action]";
@@ -118,6 +120,11 @@ export class FeedPublisherGone extends Error {
 
 /** What a publish answers: the store's result, the Bot, and what publishing dropped (a key Studio keeps). */
 export type Published = PublishResult & { botId: string; warnings: string[] };
+
+/** An agent's decision, approval or question stays in its conversation (src/feed/questions.ts). */
+function refuseDecision(input: unknown): void {
+  if ((input as { kind?: unknown } | null)?.kind === "decision") throw new FeedError(`Not published: ${FEED_DECISION_REFUSAL}.`);
+}
 
 const scheduled = (publisher: Pick<PublisherRef, "type">) => publisher.type === "runner" || publisher.type === "automation";
 /** How an item left the feed without an action. */
@@ -266,21 +273,15 @@ export function offMessage(): string {
   return `${FEED_OFF_MARKER} The user turned off your feed items. feed_publish will refuse them; tell the user in chat only when they ask.`;
 }
 
-/** The decision item that asks whether to turn a publisher off after a week on probation. */
-export function probationQuestion(publisher: Omit<PublisherRef, "title">, title: string): FeedPublishSpec {
+/** The question, asked in the Bot's Main (src/feed/questions.ts), whether to turn a publisher off after a week on probation. */
+export function probationQuestion(publisher: Omit<PublisherRef, "title">, title: string, botId: string): ApprovalAskSpec {
   return {
-    key: `probation:${publisher.type}:${publisher.id}`,
-    kind: "decision",
+    key: `probation:${botId}:${publisher.type}:${publisher.id}`,
+    botId,
     title: `Turn off ${title}?`,
-    summary: `${title} has been on probation for a week: its feed items are held at the bottom.`,
-    reason: "On probation for a week",
-    payload: {
-      question: `Keep ${title}'s feed items, or turn them off?`,
-      options: [{ id: "keep", label: "Keep", detail: "Its items stay held until it earns its way back." }, { id: "off", label: "Turn off", detail: "Its open items go, and it can't publish again." }],
-      recommended: "keep",
-    },
-    actions: ["answer"],
-    priority: "low",
+    question: `${title} has been on probation for a week: its feed items are held at the bottom. Keep its feed items, or turn them off?`,
+    options: [{ id: "keep", label: "Keep", description: "Recommended. Its items stay held until it earns its way back." }, { id: "off", label: "Turn off", description: "Its open items go, and it can't publish again." }],
+    callback: "probation",
   };
 }
 
@@ -290,6 +291,7 @@ export class FeedService {
   private readonly chains = new Map<string, Promise<void>>();
   /** Plugin publishers whose script actions Studio runs in process (Signals), by plugin id. */
   private readonly scriptRunners = new Map<string, FeedScriptRunner>();
+  private questions: FeedQuestions | null = null;
   /** The same publishers' recipients lookups (Forward's contacts), by plugin id. */
   private readonly lookupRunners = new Map<string, FeedLookupRunner>();
 
@@ -355,6 +357,7 @@ export class FeedService {
 
   /** A thread publishes to its Bot's feed. */
   async publishFromThread(threadId: string, input: unknown): Promise<Published> {
+    refuseDecision(input);
     const botId = this.deps.botForThread(threadId);
     if (!botId) throw new FeedError("This thread has no Bot, so it has no feed.");
     const publisher = await this.publisherOf(threadId);
@@ -368,7 +371,57 @@ export class FeedService {
     const target = botId ?? this.deps.defaultBot();
     if (!target || !this.deps.botExists(target)) throw new FeedError(botId ? `No Bot ${botId}.` : "There is no Bot to publish to.");
     const publisher: PublisherRef = { type: "plugin", id: pluginId, title: await this.deps.pluginTitle(pluginId) };
+    const spec = validatePublish(input, this.now());
+    if (spec.kind === "decision" && this.questions) return this.askDecision(target, publisher, spec, callback);
     return { ...this.publish(target, publisher, input, callback), botId: target };
+  }
+
+  /**
+   * A plugin's decision (the grace path, src/feed/questions.ts): asked in the
+   * conversation the item links to (else the Bot's Main) instead of the
+   * feed, with a deprecation warning. Its answer comes back through the
+   * plugin's callback as the decision's primary action.
+   */
+  private askDecision(botId: string, publisher: PublisherRef, spec: CheckedPublish, callback: string): Published {
+    if (this.deps.store.isOff(botId, publisher)) throw new FeedError("The user turned off feed items from this publisher.");
+    const { ask, actionId } = decisionAsk(spec, botId, callback, this.now());
+    this.deps.warn?.(`${publisher.id} published a decision to the feed (${spec.key}); it was asked in a conversation instead. ${FEED_DECISION_DEPRECATED}`);
+    const asked = this.questions!.ask(decisionAsker(botId, publisher.id), ask, { actionId, notifyOnClose: spec.notifyOnClose === true });
+    const item = routedItem(spec, publisher, botId, asked, this.now());
+    // Answered, dismissed or resolved: closed for good, as a closed feed item was (nothing is asked).
+    if (asked.closed) return { status: "closed", item, botId, warnings: [...spec.resolved.warnings, FEED_DECISION_DEPRECATED] };
+    return { status: asked.created ? "created" : "updated", item, botId, warnings: [...spec.resolved.warnings, FEED_DECISION_DEPRECATED] };
+  }
+
+  /**
+   * Where questions go instead of the feed (src/needs-you/plugin-asks.ts):
+   * a plugin's routed decision, and the probation question. Set once at
+   * start, before asks still open are asked again.
+   */
+  routeQuestions(questions: FeedQuestions): void {
+    this.questions = questions;
+    questions.answers(DECISION_ASKER, async (askerId, spec, meta, answer) => {
+      const input = decisionCallback(answer, meta);
+      if (input) await this.deps.callPlugin(decisionPlugin(askerId), spec.callback, input);
+    }, { final: true });
+    questions.answers(PROBATION_ASKER, async (_askerId, _spec, meta, answer) => {
+      const botId = typeof meta.botId === "string" ? meta.botId : null;
+      const type = meta.type as PublisherRef["type"] | undefined;
+      const id = typeof meta.id === "string" ? meta.id : null;
+      if (answer.outcome === "answered" && answer.optionId === "off" && botId && type && id) await this.turnOff(botId, { type, id });
+    });
+  }
+
+  /**
+   * Closes a publisher's open items quietly: no Handled rows, nothing told,
+   * not counted as done (closed as "moved"). Needs you's items when it left
+   * the feed. Answers how many closed.
+   */
+  retirePublisher(publisher: Omit<PublisherRef, "title">): number {
+    const closed = this.deps.store.retire(publisher);
+    for (const item of closed) this.deps.triggers.remove(FEED_TRIGGER_OWNER, item.id);
+    this.announce(closed);
+    return closed.length;
   }
 
   /**
@@ -430,6 +483,7 @@ export class FeedService {
 
   /** feed_update: changes some fields of a thread's own item (by id or key); the rest stay. */
   async updateFromThread(threadId: string, ref: { id?: string; key?: string }, changes: Partial<FeedPublishSpec>): Promise<FeedItem> {
+    refuseDecision(changes);
     const { item, publisher } = await this.ownItem(threadId, ref);
     const given = this.deps.store.givenHome(item.id);
     const spec: FeedPublishSpec = {
@@ -479,6 +533,8 @@ export class FeedService {
   /** feed.resolve from a plugin, by key. `outcome`: what it closes as (Studio's own publishers: Signals' rule updates). */
   resolveFromPlugin(pluginId: string, key: string, ok: boolean, note: string | null, botId?: string, keepOpen = false, outcome?: string): FeedItem | null {
     const target = botId ?? this.deps.defaultBot();
+    // A decision routed to a conversation: resolving it withdraws the question there (its form and mark go; the plugin isn't called back).
+    if (target && this.questions && ok && !keepOpen) void this.questions.withdraw(decisionAsker(target, pluginId), key);
     const item = target ? this.deps.store.byKey(target, { type: "plugin", id: pluginId }, key) : null;
     const closeAs = outcome && feedOutcomeName.safeParse(outcome).success ? outcome : null;
     return item ? this.resolve(item.id, ok, note, { keepOpen, ...(closeAs ? { outcome: closeAs } : {}) }) : null;
@@ -690,22 +746,26 @@ export class FeedService {
     });
   }
 
-  /** Studio's own items: the probation question (Keep / Turn off). */
+  /** Studio's own items: a probation question from before questions left the feed (Keep / Turn off). */
   private async actOnSystemItem(item: FeedItem, edits: Record<string, unknown>): Promise<FeedItem> {
     const match = /^probation:(thread|plugin|runner|automation):(.+)$/.exec(item.key);
     if (!match) return this.resolve(item.id, true, null)!;
-    const publisher = { type: match[1] as PublisherRef["type"], id: match[2]! };
     if (edits.choice !== "off") return this.resolve(item.id, true, "Kept")!;
-    this.deps.store.setOff(item.botId, publisher, true);
-    const open = this.deps.store.list(item.botId, ["new", "snoozed"]).filter((each) => each.publisher.type === publisher.type && each.publisher.id === publisher.id);
+    await this.turnOff(item.botId, { type: match[1] as PublisherRef["type"], id: match[2]! });
+    return this.resolve(item.id, true, "Turned off")!;
+  }
+
+  /** The user turned a publisher off: its open items go, and it hears it. */
+  private async turnOff(botId: string, publisher: Omit<PublisherRef, "title">): Promise<void> {
+    this.deps.store.setOff(botId, publisher, true);
+    const open = this.deps.store.list(botId, ["new", "snoozed"]).filter((each) => each.publisher.type === publisher.type && each.publisher.id === publisher.id);
     for (const each of open) { this.deps.store.setState(each.id, "dismissed"); this.deps.triggers.remove(FEED_TRIGGER_OWNER, each.id); }
     // Told through its latest item, open or not: a thread by message, a plugin by that item's callback.
-    const last = open[0] ?? this.deps.store.latestOf(item.botId, publisher);
+    const last = open[0] ?? this.deps.store.latestOf(botId, publisher);
     // Informational: a runner or automation with no live thread isn't told (feed_publish says it when it tries).
     if (last) await this.tell(last, offMessage, [{ actionId: "turned-off", edits: {} }], false);
     else if (publisher.type === "thread") await this.deps.sendToThread(publisher.id, offMessage()).catch(() => {});
-    this.deps.changed(item.botId, open.map((each) => each.id));
-    return this.resolve(item.id, true, "Turned off")!;
+    this.deps.changed(botId, open.map((each) => each.id));
   }
 
   /** Saves edits in place. A failed outcome's note is about the last try: once the user changes the answer, it goes. */
@@ -1107,11 +1167,6 @@ export class FeedService {
     return { botId: target, now, day, held, ...view };
   }
 
-  /** How many items need the user across all their Bots: the phone's badge. */
-  needsYouTotal(): number {
-    return this.allBots().reduce((sum, botId) => sum + this.home(botId).needsYou, 0);
-  }
-
   // Reads ---------------------------------------------------------------------
 
   overview(botId?: string) {
@@ -1188,17 +1243,22 @@ export class FeedService {
     return stuck;
   }
 
-  /** After a week on probation, one decision item asks whether to turn the publisher off. Asked once. */
-  askAboutProbation(): FeedItem[] {
-    const asked: FeedItem[] = [];
+  /** After a week on probation, Studio asks once, in the Bot's Main, whether to turn the publisher off. Answers how many it asked. */
+  askAboutProbation(): number {
+    if (!this.questions) return 0;
+    let asked = 0;
     for (const due of this.deps.store.probationDue(this.now() - FEED_PROBATION_ASK_MS)) {
       if (due.publisher.type === FEED_SYSTEM.type && due.publisher.id === FEED_SYSTEM.id) continue;
       const title = this.deps.store.publisherTitle(due.botId, due.publisher) ?? due.publisher.id;
-      const result = this.deps.store.publish(due.botId, FEED_SYSTEM, validatePublish(probationQuestion(due.publisher, title), this.now()), { cap: Number.MAX_SAFE_INTEGER });
+      try {
+        this.questions.ask(`${PROBATION_ASKER}studio`, probationQuestion(due.publisher, title, due.botId), { botId: due.botId, type: due.publisher.type, id: due.publisher.id });
+      } catch (error) {
+        this.deps.warn?.(`Asking whether to turn off ${title} failed: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
       this.deps.store.markAsked(due.botId, due.publisher);
-      if (result.status !== "capped") asked.push(result.item);
+      asked += 1;
     }
-    this.announce(asked);
     return asked;
   }
 

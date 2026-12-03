@@ -11,7 +11,7 @@ final class SpacesLoadingUITests: ServerIsolatedUITestCase {
 
     private var loading: XCUIElement { app.descendants(matching: .any)["spacesLoading"].firstMatch }
     private var unreachable: XCUIElement { app.descendants(matching: .any)["studioUnreachable"].firstMatch }
-    private var home: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "home")).firstMatch }
+    private var home: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "feedHome")).firstMatch }
 
     private func launch(late: String, fallback: Int, extra: [String] = []) {
         app.launchArguments += ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list", "-qaReduceMotion",
@@ -73,7 +73,7 @@ final class SpacesLoadingUITests: ServerIsolatedUITestCase {
         app.launchOffline()
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 30), "the link opens the Bot's Main over Home")
         app.goBack()
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 10), "in the room: Back is Home")
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 10), "in the room: Back is Home")
         XCTAssertTrue(app.tab("Home").exists, "with its tabs")
     }
 }

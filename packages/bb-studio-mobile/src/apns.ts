@@ -95,7 +95,7 @@ export class ProviderToken {
  * Approve/Deny for approvals, Approve plan/Keep planning for plans, and an
  * answer box for questions, and a Reply box on finished turns (the Bot's
  * messages among them) so the user can answer from the lock screen, and
- * Handled and Snooze on a Feed item that needs the user. Errors are plain
+ * Handled and Snooze on a conversation that needs the user. Errors are plain
  * alerts.
  * `BB_CHOICE` questions and `BB_LOOP` loops also get `mutable-content`, so the
  * app's notification extension can add a button per option. Interaction details come from
@@ -117,8 +117,8 @@ export function notificationCategory(data: Record<string, unknown>): string | un
     case "turn-finished":
       return typeof data.threadId === "string" ? "BB_REPLY" : undefined;
     case "needs-you":
-      // A Feed item that needs the user: Handled and Snooze on the lock screen; a tap opens it.
-      return typeof data.feedItemId === "string" ? "BB_NEEDS_YOU" : undefined;
+      // A conversation that needs the user: Handled (clears its mark) and Snooze on the lock screen; a tap opens it.
+      return typeof data.conversationId === "string" ? "BB_NEEDS_YOU" : undefined;
     default:
       return undefined;
   }
@@ -160,7 +160,7 @@ function renderPayload(message: ExpoMessage, body: string): string {
       sound: message.sound ?? "default",
       ...(threadId ? { "thread-id": threadId } : {}),
       ...(category ? { category } : {}),
-      // The Needs-you count a needs-you push carries: the app icon shows it.
+      // How many conversations need the user, which a needs-you push carries: the app icon shows it.
       ...(typeof data.badge === "number" ? { badge: data.badge } : {}),
       // The app's extension gives loops per-kind buttons (and one per decision option).
       ...(category === "BB_CHOICE" || category === "BB_LOOP" ? { "mutable-content": 1 } : {}),

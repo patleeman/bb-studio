@@ -475,7 +475,6 @@ export const feedHomeRow = z.object({
   snoozed: z.boolean(),
   /** An invite waiting for an answer, under today whatever its day. */
   toAnswer: z.boolean(),
-  needsYou: z.boolean(),
   /** The filter chips it is in. */
   filters: z.array(z.string()),
 }).meta({ id: "FeedHomeRow" });
@@ -542,8 +541,8 @@ export const feedClientContract = defineRpcContract({
   /**
    * Home's one list (the approved V1): Now & next (today's timed rows,
    * overdue first; `later` after today, `tomorrow` of them tomorrow), the
-   * Inbox (Needs you, then priority, then newest), Handled for you (today
-   * only), the filter chips and the Needs you count. `timeZone`: the user's,
+   * Inbox (by priority, then newest), Handled for you (today only) and the
+   * filter chips. `timeZone`: the user's,
    * for what "today" is (the server's without it).
    */
   "feed.home": {
@@ -559,10 +558,9 @@ export const feedClientContract = defineRpcContract({
       handled: z.array(feedHandledRow),
       held: z.array(feedHeld),
       filters: z.array(feedHomeFilter),
-      needsYou: z.number().int().min(0),
     }),
   },
-  /** The app's badge: how many items need the user across all their Bots. */
+  /** The app's badge for older phones: how many conversations need the user across all their Bots (needsYou.count). */
   "feed.badge": { input: z.object({}), output: z.object({ count: z.number().int().min(0) }) },
   /** Marks an item read (the user opened it) or unread. */
   "feed.read": { input: z.object({ id, unread: z.boolean().optional() }), output: itemOutput },

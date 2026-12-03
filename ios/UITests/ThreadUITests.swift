@@ -15,8 +15,8 @@ final class ThreadUITests: ServerIsolatedUITestCase {
     func testHome() throws {
         try requireQAServer()
         app.launchStaged(server: qaServer)
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 10)
-            || app.staticTexts["Home"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Conversations"].waitForExistence(timeout: 10)
+            || app.staticTexts["Conversations"].waitForExistence(timeout: 5))
         shot("home-top")
         app.swipeUp()
         app.swipeUp()
@@ -241,8 +241,8 @@ final class ThreadUITests: ServerIsolatedUITestCase {
             || app.staticTexts["Settings"].waitForExistence(timeout: 5))
         shot("tools-settings")
         app.open(URL(string: "bbstudio://home")!)
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 10)
-            || app.staticTexts["Home"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Conversations"].waitForExistence(timeout: 10)
+            || app.staticTexts["Conversations"].waitForExistence(timeout: 5))
         shot("tools-home")
     }
 
@@ -544,8 +544,8 @@ final class ThreadUITests: ServerIsolatedUITestCase {
     func testResumeReconnects() throws {
         try requireQAServer()
         app.launchStaged(server: qaServer)
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 10)
-            || app.staticTexts["Home"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Conversations"].waitForExistence(timeout: 10)
+            || app.staticTexts["Conversations"].waitForExistence(timeout: 5))
         let tag = String(UUID().uuidString.prefix(6))
         XCUIDevice.shared.press(.home)
         sleep(3)

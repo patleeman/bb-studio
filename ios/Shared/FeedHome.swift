@@ -13,18 +13,17 @@ public struct FeedHomeRow: Identifiable, Hashable, Sendable {
     public var snoozed: Bool
     /// An invite still to answer.
     public var toAnswer: Bool
-    public var needsYou: Bool
     /// The chips it shows under.
     public var filters: [String]
 
     public init?(_ row: Studio.FeedHomeOutputNextItem) {
         guard let item = row.item, let id = item.id else { return nil }
         self.init(item: item, id: id, at: row.at, end: row.end, overdue: row.overdue ?? false, snoozed: row.snoozed ?? false,
-                  toAnswer: row.toAnswer ?? false, needsYou: row.needsYou ?? false, filters: row.filters ?? [])
+                  toAnswer: row.toAnswer ?? false, filters: row.filters ?? [])
     }
 
     public init(item: Studio.FeedItem, id: String, at: Int? = nil, end: Int? = nil, overdue: Bool = false, snoozed: Bool = false,
-                toAnswer: Bool = false, needsYou: Bool = false, filters: [String] = []) {
+                toAnswer: Bool = false, filters: [String] = []) {
         self.item = item
         self.id = id
         self.at = at
@@ -32,7 +31,6 @@ public struct FeedHomeRow: Identifiable, Hashable, Sendable {
         self.overdue = overdue
         self.snoozed = snoozed
         self.toAnswer = toAnswer
-        self.needsYou = needsYou
         self.filters = filters
     }
 
@@ -42,7 +40,7 @@ public struct FeedHomeRow: Identifiable, Hashable, Sendable {
             botId: overview.botId, next: [], later: [], tomorrow: 0,
             inbox: (overview.items ?? []).map { Studio.FeedHomeOutputNextItem(item: $0, filters: $0.filters ?? []) },
             handled: [], held: (overview.held ?? []).map { Studio.FeedHomeOutputHeldItem(publisher: $0.publisher, items: $0.items) },
-            filters: [], needsYou: 0)
+            filters: [])
     }
 }
 
@@ -158,7 +156,7 @@ public enum FeedHomeFormat {
         return item.kind == .waiting ? "Nudge drafted" : "Reply drafted"
     }
 
-    /// An action on its way, or one that failed: shown on every row, over Needs you.
+    /// An action on its way, or one that failed: shown on every row, over what's ready.
     public static func progress(_ item: Studio.FeedItem) -> String? {
         if item.working != nil { return "Working…" }
         if item.outcome?.ok == false { return "Didn't go through" }
@@ -174,11 +172,6 @@ public enum FeedHomeFormat {
     public static func headsUp(_ next: [FeedHomeRow], now: Int, withinMs: Int = 60 * 60_000) -> FeedHomeRow? {
         let timed = next.filter { !$0.snoozed && !$0.toAnswer && $0.at != nil && ($0.end == nil || $0.end! > now) }
         return timed.first { !$0.overdue && $0.at! - now <= withinMs } ?? timed.first(where: \.overdue)
-    }
-
-    /// "1 needs you", "3 need you".
-    public static func needsYouText(_ count: Int) -> String {
-        "\(count) need\(count == 1 ? "s" : "") you"
     }
 
     /// Markdown as a row's plain line: no heading, list or quote marks, no

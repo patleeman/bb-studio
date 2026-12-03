@@ -41,10 +41,11 @@ settings, see [`skills/mobile-push/SKILL.md`](skills/mobile-push/SKILL.md).
   running when it came in (for 3 minutes at most). A turn that starts after
   it (the user's answer) pushes its reply (`needs-you-quiet.ts`).
 - **Needs-you always goes out.** It carries its own collapse key (one per
-  Feed item), so it is never folded into a conversation's reply window. At
+  ask), so it is never folded into a conversation's reply window. At
   the desk it is held like the rest and sent as itself when the user leaves,
   unless its ask is over by then (the thread was read after it was held, or
-  Studio says its Feed item is closed, `needsYou.open`); it never expires.
+  Studio says the conversation no longer needs the user, `needsYou.open`);
+  it never expires.
   Its badge is counted again as it goes out (`needsYou.count`), so it says
   how many items need the user then, not when it was held.
 - **One push per conversation per 3 minutes.** A plain reply push
@@ -106,12 +107,13 @@ hands-free voice).
 - **Grouping.** A push with a `conversationId` is grouped by it
   (`aps.thread-id`), so a conversation and its workers stack together.
 - **`needs-you`.** A conversation that needs the user: Studio's Needs you
-  sends it once for a new ask in the Feed. It needs `botId` and `conversationId`, and
-  `threadId` must be the conversation; `feedItemId` names the Feed item, which
-  the app opens on a tap, and gives it the `BB_NEEDS_YOU` category: Handled
-  and Snooze 1 hour on the lock screen. `badge`, when sent, becomes
-  `aps.badge`: Studio sends how many items need the user across all their
-  Bots.
+  sends it once for a new ask (the conversation shows a mark in the sidebar
+  and the phone's Conversations tab). It needs `botId` and `conversationId`,
+  and `threadId` must be the conversation, which the app opens on a tap. It
+  has the `BB_NEEDS_YOU` category: Handled (clears the mark,
+  `needsYou.handled`) and Snooze 1 hour (`needsYou.snooze`) on the lock
+  screen. `badge`, when sent, becomes `aps.badge`: Studio sends how many
+  conversations need the user across all their Bots.
 - **Worker approvals.** Studio sends one push per approval a Bot's worker
   waits on: kind `pending-interaction`, `threadId` and `conversationId` the
   conversation that shows its card, `workerId` the worker, `interactionId` the

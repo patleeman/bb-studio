@@ -533,22 +533,23 @@ describe("FeedPage (Home)", () => {
     click($("[data-testid=home-chip-email]"));
     expect(rows()).toEqual(["fd_m1"]);
     const commands = homeCommands();
-    expect(commands.map((command) => command.title)).toEqual(expect.arrayContaining(["Filter: All", "Filter: Email", "Home: Next that needs you", "Home: Keyboard shortcuts"]));
+    expect(commands.map((command) => command.title)).toEqual(expect.arrayContaining(["Filter: All", "Filter: Email", "Home: Search", "Home: Keyboard shortcuts"]));
     act(() => commands.find((command) => command.title === "Filter: All")!.run());
     expect(rows()).toEqual(["fd_a", "fd_m1"]);
   });
 
-  it("/ searches the list; N goes to what needs you; ? shows the keys and Esc closes them", () => {
-    const needs = mail("fd_need", "Trip planning", { publisher: { type: "plugin", id: "studio-needs-you", title: "Trip planning" } });
-    state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa"), needs]);
+  it("/ searches the list; N goes to Now & next; ? shows the keys and Esc closes them; no Needs you pill", () => {
+    state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa"), at("fd_soon", 0.2)]);
     render(<FeedPage />);
-    expect(rows()[0]).toBe("fd_need");
-    expect($("[data-testid=home-needs-you]")?.textContent).toBe("1 needs you");
+    expect($("[data-testid=home-needs-you]")).toBeNull();
+    expect(container.textContent).not.toMatch(/needs? you/i);
+    key({ key: "j" });
     key({ key: "j" });
     key({ key: "n" });
-    expect(open()).toBe("fd_need");
+    expect(open()).toBe("fd_soon");
     key({ key: "?" });
-    expect($("[data-testid=home-keys]")?.textContent).toContain("Next that needs you");
+    expect($("[data-testid=home-keys]")?.textContent).toContain("Now & next");
+    expect($("[data-testid=home-keys]")?.textContent).not.toContain("needs you");
     key({ key: "Escape" });
     expect($("[data-testid=home-keys]")).toBeNull();
     key({ key: "/" });
@@ -707,10 +708,10 @@ describe("FeedPage (Home)", () => {
     expect($("[data-testid=feed-held]")?.textContent).toContain("Inbox sweep · 1 held");
   });
 
-  it("says nothing needs you when the list is empty", () => {
+  it("says the Inbox is clear when the list is empty", () => {
     state.overview = home([]);
     render(<FeedPage />);
-    expect($("[data-testid=feed-empty]")?.textContent).toContain("Nothing needs you.");
+    expect($("[data-testid=feed-empty]")?.textContent).toContain("Inbox clear.");
   });
 
   describe("review fixes", () => {
@@ -923,25 +924,25 @@ describe("FeedPage (Home)", () => {
   });
 
   describe("the title-bar line outside Home", () => {
-    const needs = () => mail("fd_need", "Trip planning", { publisher: { type: "plugin", id: "studio-needs-you", title: "Trip planning" } });
     const popoverRows = () => [...container.querySelectorAll("[data-testid=heads-up-row]")].map((row) => row.getAttribute("data-row"));
     const popoverOpen = () => $("[data-testid=heads-up]")!.closest("[data-open]") !== null;
 
-    it("says what's next within the hour and how many need you, and nothing when neither applies", () => {
-      state.overview = home([at("fd_soon", 0.2), at("fd_later", 3), needs(), mail("fd_m1", "Ines Varga")]);
+    it("says what's next within the hour, and nothing when nothing is", () => {
+      state.overview = home([at("fd_soon", 0.2), at("fd_later", 3), mail("fd_m1", "Ines Varga")]);
       render(<HeadsUp />);
-      expect($("[data-testid=heads-up]")?.textContent).toBe("Next: fd_soon in 12m·1 needs you");
-      expect(popoverRows()).toEqual(["fd_soon", "fd_later", "fd_need"]);
+      expect($("[data-testid=heads-up]")?.textContent).toBe("Next: fd_soon in 12m");
+      expect(popoverRows()).toEqual(["fd_soon", "fd_later"]);
+      expect($("[data-testid=heads-up-popover]")?.textContent ?? "").not.toMatch(/needs? you/i);
       state.overview = home([at("fd_later", 3), mail("fd_m1", "Ines Varga")]);
       render(<><HeadsUp /></>);
       expect(container.innerHTML).toBe("");
-      const row = (hours: number, overrides = {}) => ({ item: at("fd_x", hours), at: NOW + hours * HOUR, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [], ...overrides });
-      expect(headsUpText(row(0.75), 2, NOW, "UTC")).toEqual({ next: "Next: fd_x at 2:33", needs: "2 need you" });
-      expect(headsUpText(row(-1, { overdue: true }), 0, NOW, "UTC")).toEqual({ next: "Next: fd_x overdue", needs: null });
+      const row = (hours: number, overrides = {}) => ({ item: at("fd_x", hours), at: NOW + hours * HOUR, end: null, overdue: false, snoozed: false, toAnswer: false, filters: [], ...overrides });
+      expect(headsUpText(row(0.75), NOW, "UTC")).toBe("Next: fd_x at 2:33");
+      expect(headsUpText(row(-1, { overdue: true }), NOW, "UTC")).toBe("Next: fd_x overdue");
     });
 
     it("opens with G then N; ↵ on a row opens it in Home, T opens it with the cursor in Ask", async () => {
-      state.overview = home([at("fd_soon", 0.2), at("fd_later", 3), needs()]);
+      state.overview = home([at("fd_soon", 0.2), at("fd_later", 3)]);
       render(<HeadsUp />);
       expect(popoverOpen()).toBe(false);
       key({ key: "g" });
@@ -952,10 +953,10 @@ describe("FeedPage (Home)", () => {
       render(<FeedPage />);
       expect(open()).toBe("fd_later");
       render(<HeadsUp />);
-      key({ key: "t" }, $("[data-row=fd_need]")!);
+      key({ key: "t" }, $("[data-row=fd_soon]")!);
       render(<FeedPage />);
       await flush();
-      expect(open()).toBe("fd_need");
+      expect(open()).toBe("fd_soon");
       expect(document.activeElement).toBe($("[data-testid=home-ask-input]"));
     });
 

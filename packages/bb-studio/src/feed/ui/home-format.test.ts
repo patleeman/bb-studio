@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FeedHomeRow, FeedItem } from "../contract";
 import { EXAMPLES, feedItem } from "../test/items";
 import { actionHint } from "./actions";
-import { ago, changedSpan, detail, homeSections, initials, marker, navOrder, nextNeedingYou, nowLineIndex, sender, soon } from "./home-format";
+import { ago, changedSpan, detail, homeSections, initials, marker, navOrder, nowLineIndex, sender, soon } from "./home-format";
 import { homeKey } from "./keys";
 import { stripWindow } from "./MeetingBody";
 
@@ -12,7 +12,7 @@ const MIN = 60_000, HOUR = 60 * MIN;
 const DAY_START = Date.UTC(2026, 11, 1);
 
 const row = (id: string, overrides: Partial<FeedHomeRow> = {}, item: Partial<FeedItem> = {}): FeedHomeRow =>
-  ({ item: feedItem("task", { id, ...item }), at: null, end: null, overdue: false, snoozed: false, toAnswer: false, needsYou: false, filters: [], ...overrides });
+  ({ item: feedItem("task", { id, ...item }), at: null, end: null, overdue: false, snoozed: false, toAnswer: false, filters: [], ...overrides });
 
 describe("Home rows", () => {
   it("says in 12m inside 30 minutes and now while a meeting runs", () => {
@@ -55,7 +55,7 @@ describe("Home's list", () => {
   const data = {
     next: ["a", "b", "c", "d", "e"].map((id, index) => row(id, { at: NOW + (index + 1) * HOUR, filters: index % 2 ? ["mail"] : [] })),
     later: [row("t", { at: DAY_START + 30 * HOUR }), row("w", { at: DAY_START + 100 * HOUR })],
-    inbox: [row("m", { filters: ["mail"], needsYou: true }, { title: "Renewal questions" }), row("x")],
+    inbox: [row("m", { filters: ["mail"] }, { title: "Renewal questions" }), row("x")],
     day: { tomorrowEnd: DAY_START + 48 * HOUR },
   };
 
@@ -71,12 +71,9 @@ describe("Home's list", () => {
     expect(homeSections(data, { filter: null, query: "renewal", nextOpen: false, tomorrowOpen: false }).inbox.map((each) => each.item.id)).toEqual(["m"]);
   });
 
-  it("moves through Now & next, the Inbox, then Handled; N finds the next that needs you", () => {
+  it("moves through Now & next, the Inbox, then Handled", () => {
     const view = homeSections(data, { filter: null, query: "", nextOpen: false, tomorrowOpen: false });
     expect(navOrder(view, [{ id: "fh_1" }])).toEqual(["a", "b", "c", "d", "m", "x", "fh_1"]);
-    expect(nextNeedingYou([...view.next, ...view.inbox], "a")).toBe("m");
-    expect(nextNeedingYou([...view.next, ...view.inbox], "x")).toBe("m");
-    expect(nextNeedingYou(view.next, null)).toBeNull();
   });
 
   it("marks only what an edit changed", () => {
@@ -90,7 +87,7 @@ describe("Home's keys", () => {
   it("maps Home's keys over the feed's, and leaves typing alone but for Esc and ⌘↵", () => {
     expect(press("Enter")).toBe("open");
     expect(press("Enter", { metaKey: true })).toBe("primary");
-    expect(press("n")).toBe("needsYou");
+    expect(press("n")).toBe("nowNext");
     expect(press("t")).toBe("ask");
     expect(press(".")).toBe("more");
     expect(press("/")).toBe("search");

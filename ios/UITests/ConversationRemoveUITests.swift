@@ -13,10 +13,11 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         // A longer pause than the app's 2 s, so "Delete waits" isn't a race on a busy machine.
         app.launchArguments += ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list", "-qaNoDemoApprovals", "-qaDeleteArmSeconds", "6"] + extra
         app.launchOffline()
-        XCTAssertTrue(home.waitForExistence(timeout: 60), "the app opens on Home")
+        XCTAssertTrue(app.tab("Conversations").waitForExistence(timeout: 60), "the app opens")
+        app.goToConversations()
     }
 
-    private var home: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "home")).firstMatch }
+    private var home: XCUIElement { app.conversationsList }
 
     private func shot(_ name: String) {
         guard let folder = ProcessInfo.processInfo.environment["REMOVE_OUT"] else { return }
@@ -32,7 +33,7 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
     private func row(_ id: String) -> XCUIElement {
         let row = app.buttons["homeConversation-\(id)"]
         guard home.exists else { return row }
-        if !row.exists { app.scrollHome(to: row) }
+        if !row.exists { app.scrollConversations(to: row) }
         for _ in 0..<4 where row.exists && !clearOfTabBar(row) {
             // A slow drag, no fling: just far enough to lift the row above the bar.
             let lift = max(60, row.frame.maxY - bottomEdge + 24)
@@ -56,7 +57,7 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
 
     private func openConversations() {
         app.openRoomPlace("conversations")
-        XCTAssertTrue(app.homeNew.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.conversationsNew.waitForExistence(timeout: 15))
     }
 
     private func openArchive() {
@@ -102,7 +103,7 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         shot("2-archive-swipe")
         restore.tap()
         XCTAssertTrue(finished.waitForNonExistence(timeout: 10), "restored, it leaves the archive")
-        app.goHome()
+        app.goToConversations()
         openConversations()
         XCTAssertTrue(interview.waitForExistence(timeout: 15), "and is back in Conversations")
     }
@@ -204,7 +205,7 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         shot("7-recently-deleted")
         app.buttons["deletedRestore-thr_demo_interview"].tap()
         XCTAssertTrue(app.staticTexts["archive-deleted-thr_demo_interview"].waitForNonExistence(timeout: 10), "Restore takes it out")
-        app.goHome()
+        app.goToConversations()
         openConversations()
         XCTAssertTrue(row("thr_demo_interview").waitForExistence(timeout: 15), "and back in Conversations")
     }
@@ -277,7 +278,7 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         kitchen.tap()
         openMore()
         XCTAssertTrue(app.menuItem("Delete conversation…").exists, "an older conversation's ⋯ has Delete")
-        app.goHome()
+        app.goToConversations()
         openConversations()
         openArchive()
 

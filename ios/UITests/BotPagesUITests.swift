@@ -10,7 +10,7 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
     private func launch(_ extra: [String] = []) {
         app.launchArguments += ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list"] + extra
         app.launchOffline()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "home")).firstMatch.waitForExistence(timeout: 30), "the app opens on Home")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "feedHome")).firstMatch.waitForExistence(timeout: 30), "the app opens on Home")
     }
 
     private func openPage(_ page: String) {
@@ -26,7 +26,7 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
 
     /// Back to Home.
     private func closeMemory() {
-        app.goHome()
+        app.goToConversations()
     }
 
     private func counts() -> [String: Int] {
@@ -61,7 +61,7 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
         shot("archive-finished")
         app.buttons["archiveReopen"].tap()
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 15), "the reopened conversation")
-        app.goHome()
+        app.goToConversations()
         let reopened = app.buttons["homeConversation-thr_demo_lisbon"]
         for _ in 0..<3 where !reopened.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(reopened.waitForExistence(timeout: 15), "back in Conversations")

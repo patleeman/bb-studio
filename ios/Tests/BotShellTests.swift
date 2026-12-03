@@ -153,15 +153,15 @@ final class BotShellTests: XCTestCase {
         shell.follow(.bot("bot_b"), store: store)
         XCTAssertEqual(shell.path, [.conversation(id: "thr_b_main")])
         shell.follow(.list, store: store)
-        XCTAssertEqual(shell.path, [], "the list is Home")
+        XCTAssertEqual(shell.path, [], "the list is Conversations")
         shell.follow(.settings, store: store)
         XCTAssertEqual(shell.path, [.settings], "Settings is pushed, not a sheet")
         shell.follow(.place(.memory, botId: nil), store: store)
-        XCTAssertEqual(shell.tab, .home, "Memory is inside Home")
+        XCTAssertEqual(shell.tab, .conversations, "Memory is inside Conversations")
         XCTAssertEqual(shell.path, [.place(.memory)])
         shell.follow(.place(.archive, botId: nil), store: store)
-        XCTAssertEqual(shell.tab, .home)
-        XCTAssertEqual(shell.path, [.place(.archive)], "Archive is pushed on Home")
+        XCTAssertEqual(shell.tab, .conversations)
+        XCTAssertEqual(shell.path, [.place(.archive)], "Archive is pushed on Conversations")
     }
 
     func testShortAge() {

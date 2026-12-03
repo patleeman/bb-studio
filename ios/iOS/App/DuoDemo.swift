@@ -175,10 +175,11 @@ enum DuoDemo {
             screenSize = size
         case "tab":
             switch url.query() {
-            case "bot": Router.shared.home([])
-            case "studio": Router.shared.home([.studio])
-            case "settings": Router.shared.home([.settings])
+            case "bot": Router.shared.conversations([])
+            case "studio": Router.shared.conversations([.studio])
+            case "settings": Router.shared.conversations([.settings])
             case "home": Router.shared.tab = .home
+            case "conversations": Router.shared.tab = .conversations
             case "library": Router.shared.tab = .library
             case "search": Router.shared.tab = .search
             default: return false

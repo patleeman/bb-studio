@@ -140,13 +140,6 @@ export function navOrder(view: HomeListView, handled: readonly { id: string }[] 
   return [...view.next, ...view.tomorrow, ...view.inbox].map((row) => row.item.id).concat(handled.map((row) => row.id));
 }
 
-/** The next row that needs you after `from`, wrapping; null when none does. */
-export function nextNeedingYou(rows: readonly FeedHomeRow[], from: string | null): string | null {
-  const needing = rows.filter((row) => row.needsYou);
-  if (!needing.length) return null;
-  const index = from ? rows.findIndex((row) => row.item.id === from) : -1;
-  return (rows.slice(index + 1).find((row) => row.needsYou) ?? needing[0]!).item.id;
-}
 
 /** An edit as the text around it and what changed: the common start and end stay plain, the middle is marked. */
 export function changedSpan(before: string, after: string): { head: string; changed: string; tail: string } {

@@ -189,30 +189,39 @@ content, each showing the matching text with the match in bold.
 
 ### Needs you
 
-What waits on you in a Bot's threads goes to the Bot's Feed (Home) as one
-item each, from Studio's own "Needs you" publisher (`src/needs-you`): a BB
-question or approval pending in a thread the Bot owns (Main, a conversation,
-a worker, a runner or a thread one started); a conversation marked with
-`bot_needs_you` (the agent's) or by you, each raiser's mark its own
-(`bot_needs_you_flags`); and an area's open item that needs you. An item
-closes itself when its ask is gone (answered, cleared, the area moved on); a
-BB ask only once its thread was read and the interaction is gone.
-**Handled** clears the mark, or tells the area's thread. While any of these
-can't be read (the areas at start, a Bot with no Main, BB offline), nothing
-is published or closed.
+A conversation that waits on you is marked, not put in the Feed: the Feed is
+for information. The mark (`bot_needs_you_flags`, each raiser's its own) shows
+on the conversation's row in the sidebar and in the phone's Conversations tab,
+and the app's badge counts the conversations marked across all your Bots
+(`needsYou.count`). Studio's Needs you (`src/needs-you`) marks a conversation
+for: a BB question or approval pending in a thread the Bot owns (Main, a
+conversation, or a worker, a runner or a thread one started: its owning
+conversation is marked); `bot_needs_you` (the agent's) or your own mark; an
+area's open item that needs you; and a background ask from another plugin
+(`needsYou.ask`, [docs/needs-you.md](../../docs/needs-you.md)). A mark clears
+itself when its ask is gone (answered, cleared, the area moved on); a BB ask
+only once its thread was read and the interaction is gone. You replying clears
+the agent's mark, as before. While any of these can't be read (the areas at
+start, a Bot with no Main, BB offline), nothing is marked or cleared.
 
-Needs you is the only thing in Studio that pushes a Feed item: no other item
-pushes, whatever its priority. An ask pushes once, when its item is new, and
-only when nothing else tells the phone: a hidden thread's question or
-approval (Main, a hidden worker or runner; a worker's approval has Studio's
-own push), the agent's mark (raising it again while it's open doesn't push
-again), an area's item. A visible thread's ask (BB pushes it), your own mark
-and a muted thread list without a push. The push opens the item, offers
-Handled and Snooze on the lock screen, and sets the app's badge to how many
-items need you across all your Bots (`src/needs-you/push.ts`; the app reads
-the same count with `feed.badge`); it is never folded into a conversation's reply
-pushes, and Studio Mobile holds it while you are at the desk and sends it
-when you leave.
+An ask pushes once, when it is new, and only when nothing else tells the
+phone: a hidden thread's question or approval (Main, a hidden worker or
+runner; a worker's approval has Studio's own push), the agent's mark (raising
+it again while it's open doesn't push again), an area's item, a plugin's ask.
+A visible thread's ask (BB pushes it), your own mark and a muted thread list
+without a push. Tapping the push opens the conversation. The lock screen
+offers **Handled** (clears the mark, or tells the area's thread) and
+**Snooze** (pushes once more when the time comes, if it still waits). The
+push sets the badge; it is never folded into a conversation's reply pushes,
+and Studio Mobile holds it while you are at the desk and sends it when you
+leave.
+
+Approvals and decisions stay in the conversation. `feed_publish` refuses
+kind `decision`; a plugin's `feed.publish` of a decision is still accepted
+for now, with a deprecation warning, and asked in the conversation it links to
+(else the Bot's Main) instead of the Feed. The first start after the move
+closes the open Needs you Feed items quietly (no Handled rows, nothing told)
+and marks their conversations instead, without pushing again.
 
 Replies push only when you started the turn (you sent a message and are
 waiting): Main's through Studio, other conversations' through BB, checked by
