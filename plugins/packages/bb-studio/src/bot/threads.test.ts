@@ -669,3 +669,46 @@ it("keeps a worker a schedule wakes in the sidebar between runs, with its badge,
   // Without its schedule the same worker is done, and old.
   expect(threadsView("bot_dot", records, threads, now).workers.map((row) => row.threadId)).toEqual(["fresh"]);
 });
+
+it("adopts a worker as a conversation the user keeps: listed, theirs, its workers under it, and no sweep makes it a worker again", async () => {
+  // A thread Scout owns by Studio's sweep (an automation's run) is a worker by a firm rule (the sweep applies it over guesses).
+  const { store, db, changes } = setup([{ id: "thr_run" }, { id: "thr_sub", parentThreadId: "thr_run" }, { id: "thr_kept" }]);
+  await store.classify({ id: "thr_run" });
+  await store.classify({ id: "thr_sub", parentThreadId: "thr_run" });
+  db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, owner_conversation_id, source, created_at, updated_at) VALUES ('thr_kept', 'bot_scout', 'worker', 0, 'thr_run', 'reconciled', 7, 7)").run();
+  db.prepare("UPDATE bot_threads SET archived_at = 5 WHERE thread_id = 'thr_run'").run();
+  expect(store.get("thr_run")).toMatchObject({ botId: "bot_scout", kind: "worker", ownerConversationId: "thr_scout" });
+  expect(store.get("thr_sub")).toMatchObject({ kind: "worker", ownerConversationId: "thr_scout" });
+  const before = changes();
+  const rec = store.adoptConversation("thr_run", "bot_scout", { title: "  Weekly prices  ", workers: ["thr_sub", "thr_main"] });
+  expect(rec).toMatchObject({ botId: "bot_scout", kind: "conversation", isMain: false, ownerConversationId: null, archivedAt: null, source: "user", title: "Weekly prices" });
+  expect(changes()).toBeGreaterThan(before);
+  // The worker it started moves under it; one it already owned stays; another Bot's Main is no worker of its.
+  expect(store.get("thr_sub")?.ownerConversationId).toBe("thr_run");
+  expect(store.get("thr_kept")?.ownerConversationId).toBe("thr_run");
+  expect(store.get("thr_main")).toBeNull();
+  expect(store.conversations("bot_scout").map((each) => each.threadId)).toContain("thr_run");
+  // The sweep's firm rule says worker; the user's call wins.
+  store.reconcile([{ id: "thr_run" }, { id: "thr_sub", parentThreadId: "thr_run" }]);
+  expect(store.get("thr_run")).toMatchObject({ kind: "conversation", source: "user", title: "Weekly prices" });
+  expect(store.get("thr_sub")?.ownerConversationId).toBe("thr_run");
+  // Without a title, the title stays; a thread with no row yet is recorded.
+  expect(store.adoptConversation("thr_run", "bot_scout").title).toBe("Weekly prices");
+  expect(store.adoptConversation("thr_new", "bot_dot")).toMatchObject({ botId: "bot_dot", kind: "conversation", title: null, source: "user" });
+});
+
+it("won't adopt a Main, a runner, a project's lead or Studio's helper thread as a conversation: each would lose what it runs with", async () => {
+  const { store } = setup([{ id: "thr_runner" }, { id: "thr_lead" }, { id: "thr_review" }]);
+  store.setMain("bot_dot", "thr_main");
+  for (const id of ["thr_runner", "thr_lead", "thr_review"]) await store.classify({ id });
+  expect(() => store.adoptConversation("thr_main", "bot_dot")).toThrow(/Main/);
+  expect(() => store.adoptConversation("thr_runner", "bot_scout")).toThrow("That's a runner; it stays with its bot.");
+  expect(() => store.adoptConversation("thr_lead", "bot_dot")).toThrow(/project's lead/);
+  expect(() => store.adoptConversation("thr_review", "bot_dot")).toThrow(/helper/);
+  expect(["thr_runner", "thr_lead", "thr_review"].map((id) => store.get(id)?.kind)).toEqual(["worker", "worker", "worker"]);
+  // Make a conversation isn't offered on them; it is on a worker that may become one.
+  expect(["thr_runner", "thr_lead", "thr_review"].map((id) => store.workerOf(id))).toEqual([null, null, null]);
+  await store.classify({ id: "thr_run" });
+  expect(store.workerOf("thr_run")).toBe("bot_scout");
+  expect(store.workerOf("thr_main")).toBeNull();
+});

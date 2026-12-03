@@ -30,13 +30,17 @@ async function setup() {
     return { id, projectId: "proj_studio", providerId: "claude" };
   });
   // + New's threads, and what each thread runs on (threads.update changes the model in place).
-  const spawn = vi.fn(async (args: { projectId: string; providerId: string; model: string }) => {
+  const spawn = vi.fn(async (args: { projectId: string; providerId: string; model: string; pluginMetadata?: Record<string, unknown> }) => {
     const id = `new_${threads.size}`;
     threads.set(id, { id, title: null, projectId: args.projectId, createdAt: 10, status: "active" });
+    // BB keeps a spawn's metadata seed in the spawning plugin's namespace.
+    if (args.pluginMetadata) metadata.set(id, args.pluginMetadata);
     models.set(id, args.model);
     return { id, projectId: args.projectId };
   });
   const models = new Map<string, string>();
+  /** Studio's metadata on each thread (threads.getPluginMetadata reads it). */
+  const metadata = new Map<string, Record<string, unknown>>();
   const update = vi.fn(async ({ threadId, model }: { threadId: string; model?: string }) => { if (model) models.set(threadId, model); return {}; });
   /** Each Bot's default model (src/bot.ts). */
   const defaults = new Map<string, { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null }>();
@@ -54,6 +58,7 @@ async function setup() {
       send: send as never,
       fork: fork as never,
       spawn: spawn as never,
+      getPluginMetadata: (async ({ threadId, pluginId }: { threadId: string; pluginId: string }) => (pluginId === "studio" ? metadata.get(threadId) : undefined) ?? {}) as never,
       update: update as never,
       interactions: { list: (async ({ threadId }: { threadId: string }) => interactions.get(threadId) ?? []) as never } as never,
       // Each thread's latest real event: now, unless a test says otherwise.
@@ -79,7 +84,7 @@ async function setup() {
     conversationSummaries: () => saved,
   });
   await server.start();
-  return { bb, harness, server, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
+  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
@@ -557,4 +562,78 @@ it("debounces the 8-second thread.created reconcile timer across bulk creations 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("makes a worker a conversation from the sidebar's menu: listed in the Bot's sidebar, with the workers it started under it", async () => {
+  const { server, changed } = await setup();
+  changed.mockClear();
+  expect(await server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar rewrite" })).toEqual({ threadId: "lead", botId: "dot", renamed: false });
+  expect(server.store.get("lead")).toMatchObject({ kind: "conversation", source: "user", title: "Sidebar rewrite", ownerConversationId: null });
+  // The reviewer the lead started is the lead's worker now.
+  expect(server.store.get("review")?.ownerConversationId).toBe("lead");
+  expect(changed).toHaveBeenCalled();
+  const view = await server.rpc.bot_threads_view({});
+  expect(view.conversations.map((each) => each.title)).toContain("Sidebar rewrite");
+  expect(view.workers.map((each) => [each.threadId, each.ownerConversationId])).toEqual([["review", "lead"]]);
+  // A conversation already: only a title renames it.
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "lead" })).rejects.toThrow(/already a conversation/);
+  expect(await server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar" })).toMatchObject({ renamed: true });
+  expect(server.store.get("lead")?.title).toBe("Sidebar");
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "thr_main" })).rejects.toThrow(/Main/);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "redesign", botId: "home", title: "x" })).rejects.toThrow(/another Bot/);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "nope" })).rejects.toThrow(/No thread/);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "review", botId: "gone" })).rejects.toThrow(/No Bot/);
+  // A worker of one Bot doesn't move to another (its workers would stay behind).
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "review", botId: "home" })).rejects.toThrow("That thread is another Bot's worker.");
+  expect(server.store.get("review")).toMatchObject({ botId: "dot", kind: "worker" });
+  // Studio's next sweep leaves it a conversation.
+  server.reconcile();
+  expect(server.store.get("lead")?.kind).toBe("conversation");
+});
+
+it("lets only a Bot's Main adopt a thread as a conversation, never Main itself or another Bot's thread", async () => {
+  // Not from a conversation, a worker, or a thread no Bot has.
+  for (const from of ["redesign", "lead", undefined]) {
+    expect(await (await setup()).harness.callAgentTool("conversation_adopt", { threadId: "review" }, from ? { threadId: from } : {})).toMatch(/Only your Main/);
+  }
+  const x = await setup();
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "thr_main" }, { threadId: "thr_main" })).toMatch(/This is Main/);
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "thr_home" }, { threadId: "thr_main" })).toMatch(/another Bot's/);
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "redesign" }, { threadId: "thr_main" })).toMatch(/already a conversation/);
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "lead", title: "Sidebar rewrite" }, { threadId: "thr_main" })).toBe('@thread:lead is a conversation now, in the user\'s sidebar as "Sidebar rewrite".');
+  expect(x.server.store.get("lead")).toMatchObject({ kind: "conversation", botId: "dot", title: "Sidebar rewrite" });
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "@thread:lead", title: "Sidebar" }, { threadId: "thr_main" })).toBe('Renamed: @thread:lead is "Sidebar".');
+  // An archived thread comes back first.
+  x.threads.set("old", { id: "old", title: "Old", archivedAt: 9 });
+  expect(await x.harness.callAgentTool("conversation_adopt", { threadId: "old" }, { threadId: "thr_main" })).toMatch(/archived/);
+});
+
+it("moves every worker below the adopted thread under it: below workers it owns already and below archived ones", async () => {
+  const { server, harness, threads, db } = await setup();
+  threads.set("deep", { id: "deep", title: "Deep", projectId: "proj_studio", parentThreadId: "review", createdAt: 6, status: "idle" });
+  await harness.emitThreadEvent("thread.created", { thread: threads.get("deep") as never });
+  expect(server.store.get("deep")?.ownerConversationId).toBe("redesign");
+  // The reviewer is the lead's already, and archived.
+  db.prepare("UPDATE bot_threads SET owner_conversation_id = 'lead', archived_at = 7 WHERE thread_id = 'review'").run();
+  await server.rpc.bot_conversation_adopt({ threadId: "lead" });
+  expect(server.store.get("deep")?.ownerConversationId).toBe("lead");
+  expect(server.store.get("review")?.ownerConversationId).toBe("lead");
+});
+
+it("won't adopt Studio's own hidden helper fork, which has no row yet", async () => {
+  const { server, threads } = await setup();
+  threads.set("helper", { id: "helper", title: "Skill review", originKind: "fork", originPluginId: "studio", visibility: "hidden", sourceThreadId: "thr_main", createdAt: 7 });
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "helper", botId: "dot" })).rejects.toThrow(/helper/);
+});
+
+it("won't adopt a runner's thread before the runner has saved its id: Studio's metadata on it says it is one", async () => {
+  const { bb, server } = await setup();
+  // As src/runners.ts starts a runner's thread: its metadata seed names the runner.
+  const made = await bb.sdk.threads.spawn({ projectId: "proj_personal", providerId: "claude", model: "m", input: [], pluginMetadata: { runner: "run_1", bot: "dot" } } as never) as { id: string };
+  expect(await bb.sdk.threads.getPluginMetadata({ threadId: made.id })).toEqual({ runner: "run_1", bot: "dot" });
+  await expect(server.rpc.bot_conversation_adopt({ threadId: made.id, botId: "dot" })).rejects.toThrow("That's a runner; it stays with its bot.");
+  expect(server.store.get(made.id)?.kind ?? null).not.toBe("conversation");
+  // A thread with no runner in its metadata is adopted.
+  const plain = await bb.sdk.threads.spawn({ projectId: "proj_personal", providerId: "claude", model: "m", input: [], pluginMetadata: { botConversation: "dot" } } as never) as { id: string };
+  expect(await server.rpc.bot_conversation_adopt({ threadId: plain.id, botId: "dot" })).toMatchObject({ threadId: plain.id, renamed: false });
 });

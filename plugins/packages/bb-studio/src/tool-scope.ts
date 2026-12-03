@@ -36,7 +36,7 @@ const FEED = ["feed_publish", "feed_update", "feed_resolve", "feed_handled", "fe
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {
   // Main: design 114 calls and code_show 34 in a week, so they load here.
-  main: [...PAGES, ...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", ...FEED],
+  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", ...FEED],
   conversation: [...PAGES, ...CONVERSATION, ...FEED],
   lead: [...PAGES],
   worker: ["pages_read", "pages_create", "pages_edit", ...FEED],
