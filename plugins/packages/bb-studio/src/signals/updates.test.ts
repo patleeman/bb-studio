@@ -35,7 +35,7 @@ process.stdout.write(JSON.stringify({ results: events.map((e) =>
   : e.kind === "t.wake" ? { id: e.id, result: "wake", priority: "urgent", note: "moved: update your item" }
   : { id: e.id, result: "drop", updates: (e.data?.updates ?? []).map((u) => u.card ? { ...u, card: card({ summary: u.card, data: u.data }) } : u) }) }));`;
 
-interface FakeItem { key: string; state: string; snoozeUntil?: number; unread: boolean; working: { actionId: string; at: number } | null; title: string; payload: Record<string, unknown>; closedAs: string | null; note: string | null }
+interface FakeItem { key: string; state: string; priority?: string; snoozeUntil?: number; unread: boolean; working: { actionId: string; at: number } | null; title: string; payload: Record<string, unknown>; closedAs: string | null; note: string | null }
 
 function stage(config: Record<string, unknown> = {}, opts: { clock?: { now: number }; gated?: Set<string> } = {}) {
   const root = scratchRoot();
@@ -58,7 +58,7 @@ function stage(config: Record<string, unknown> = {}, opts: { clock?: { now: numb
       if (opts.gated?.has(key)) { const done = deferred<void>(); gates.push({ key, done }); await done.promise; }
       const before = items.get(key);
       if (before && before.state !== "new" && before.state !== "snoozed") return { status: "closed" };
-      items.set(key, { key, state: before?.state ?? "new", unread: true, working: before?.working ?? null, title: String(spec.title), payload: spec.payload as Record<string, unknown>, closedAs: null, note: null });
+      items.set(key, { key, state: before?.state ?? "new", priority: String(spec.priority), unread: true, working: before?.working ?? null, title: String(spec.title), payload: spec.payload as Record<string, unknown>, closedAs: null, note: null });
       return { status: before ? "updated" : "created" };
     },
     resolve: (key, ok, note, _bot, keepOpen, outcome) => {
@@ -112,6 +112,26 @@ describe("rule updates to earlier cards", () => {
     expect(cardsJson().cards.map((c) => c.id).sort()).toEqual(["b", "c"]);
     expect(cardsJson().cards.find((c) => c.id === "b")).toMatchObject({ unread: false });
     expect(cardsJson().cards.find((c) => c.id === "c")).toMatchObject({ ref: { at: 10 } }); // the new card's ref
+  });
+
+  it("a card update with a priority changes the card's priority, and later updates keep it (a meeting raised as it starts)", async () => {
+    const { signals, dir, add, items, row } = stage();
+    await signals.start();
+    add(dir, { kind: "t.card", id: "m", summary: "Meeting" });
+    await until(() => items.size === 1, 8000, "card");
+    expect(items.get("signals:s:m")!.priority).toBe("normal");
+    add(dir, { kind: "t.update", id: "u1", summary: "raise", data: { updates: [{ id: "m", card: "Meeting soon", priority: "urgent" }] } });
+    await until(() => row("u1")?.status === "done", 8000, "raised");
+    expect(items.get("signals:s:m")).toMatchObject({ title: "Meeting soon", priority: "high" });
+    expect(row("m")!.priority).toBe("urgent");
+    add(dir, { kind: "t.update", id: "u2", summary: "edit", data: { updates: [{ id: "m", card: "Meeting soon, new room" }] } });
+    await until(() => row("u2")?.status === "done", 8000, "edited");
+    expect(items.get("signals:s:m")).toMatchObject({ title: "Meeting soon, new room", priority: "high" });
+    // A priority needs a card: the whole result is refused, and the default applies.
+    add(dir, { kind: "t.update", id: "u3", summary: "bad", data: { updates: [{ id: "m", read: true, priority: "normal" }] } });
+    await until(() => row("u3")?.status === "done" || row("u3")?.status === "queued", 8000, "ruled");
+    expect(row("u3")!.result).not.toBe("drop");
+    expect(items.get("signals:s:m")).toMatchObject({ priority: "high", unread: true });
   });
 
   it("snoozes an open card until the given time, and leaves it listed as snoozed", async () => {

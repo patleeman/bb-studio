@@ -478,7 +478,7 @@ export class SignalsService {
       if (claim) { if (update.close) { claim.cleared = true; claim.close = { close: update.close, note: update.note ?? null }; } continue; }
       if (row.status === "held") {
         if (update.close) this.store.finish(entry.id, update.id, "done", short(`${closeWords(update)} before it went out`, 200), this.now(), ["held"]);
-        else if (update.card) this.store.setCard(entry.id, update.id, update.card);
+        else if (update.card) this.store.setCard(entry.id, update.id, update.card, update.priority);
         else if (update.snooze !== undefined && update.snooze > this.now()) this.store.requeue(entry.id, update.id, "held", update.snooze, ["held"]);
         continue;
       }
@@ -495,8 +495,8 @@ export class SignalsService {
           continue;
         }
         if (update.card) {
-          const result = await this.deps.feed.publish(this.cardSpec(entry, key, update.card, row.priority), bot, cardGroup(entry.id), undefined, sourceCardCap(entry));
-          if (result.status === "updated") this.store.setCard(entry.id, update.id, update.card);
+          const result = await this.deps.feed.publish(this.cardSpec(entry, key, update.card, update.priority ?? row.priority), bot, cardGroup(entry.id), undefined, sourceCardCap(entry));
+          if (result.status === "updated") this.store.setCard(entry.id, update.id, update.card, update.priority);
         }
         if (update.read) this.deps.feed.read?.(key, bot);
       } catch (error) {
