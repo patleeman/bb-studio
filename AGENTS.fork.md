@@ -14,7 +14,7 @@ The fork is kept in sync with upstream by an agent, every day. Everything below 
 6. **Generated changes are scripted.** Removing plugins, the app identity and the rebrand are produced by `scripts/fork/strip-plugins.mjs`, `identity.mjs` and `rebrand.mjs`. Their output is committed at the tip with a `Fork-Generated:` trailer. Never edit that output by hand and never rebase those commits: drop them and run the scripts again. A build or test run can rewrite the tracked file `apps/web/src/routeTree.gen.ts`; restore it (`git checkout -- apps/web/src/routeTree.gen.ts`) before committing, and never stage with `git add -A` without reading `git status` first.
 7. **Tests the fork breaks on purpose are skipped by list.** Add them to `scripts/fork/skipped-tests.json`. Do not edit the test source.
 8. **Push only to `origin`, the BB Studio repository (`scripts/git-hooks/pre-push` on `main` names it). Nothing goes upstream.** The pushed refs are `main`, `desktop` (with `--force-with-lease`) and `v*` tags. Never push to `get-bb/bb` or `patleeman/bb`; no pull requests or issues upstream; nothing is prepared for upstream.
-9. **`desktop/` on `main` is generated.** `scripts/import-desktop.mjs` on `main` writes it from the tree of the `desktop` branch; never edit it there. Work on the fork in the worktree that has `desktop` checked out (`~/workingdir/bb-studio-public-desktop`), then import.
+9. **`desktop/` on `main` is generated.** `scripts/import-desktop.mjs` on `main` writes it from the tree of the `desktop` branch; never edit it there. Work on the fork in the worktree that has `desktop` checked out (`git worktree list` shows it), then import. Machine-specific paths and hosts are in `AGENTS.local.md` at the root of the main checkout, if present; it is never committed.
 
 ## UI text
 
@@ -22,7 +22,7 @@ UI text names things and states facts: titles, counts, status, dates, actions, e
 
 ## Screenshots and evidence
 
-Never commit screenshots, captures or review evidence; they go in `~/workingdir/.bb-studio-plan/`. Only intentional product images are committed, under an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog. The pre-commit hook in bb-studio-public's `scripts/git-hooks` refuses any other new image.
+Never commit screenshots, captures or review evidence; they go in a folder outside the repository (`AGENTS.local.md` in the main checkout names it, if present). Only intentional product images are committed, under an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog. The pre-commit hook in bb-studio-public's `scripts/git-hooks` refuses any other new image.
 
 ## Building the Studio plugin bundles
 
