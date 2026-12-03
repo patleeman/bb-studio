@@ -370,7 +370,7 @@ const replacements = [
     "        Continue in a new conversation\n      </span>",
   ],
   [
-    "apps/app/src/components/secondary-panel/thread-info-registration.tsx",
+    "apps/app/src/core-contributions/thread-info.tsx",
     'tooltip: "Thread info",',
     'tooltip: "Conversation info",',
   ],
@@ -1112,11 +1112,6 @@ const replacements = [
     "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx",
     "`Restart into bb ${bb.version} now`",
     `\`Restart into ${NAME} \${bb.version} now\``,
-  ],
-  [
-    "apps/app/src/components/settings/MachineAccessSettings.tsx",
-    "\"Anyone on this network can use bb; only add it on a network you trust.\"",
-    `\`Anyone on this network can use ${NAME}; only add it on a network you trust.\``,
   ],
   [
     "apps/app/src/components/settings/MachineAccessSettings.tsx",
