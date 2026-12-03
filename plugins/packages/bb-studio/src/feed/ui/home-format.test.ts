@@ -104,7 +104,11 @@ describe("Home's keys", () => {
   it("shows each action's key on the pane's buttons", () => {
     const mail = feedItem("email", {}, { ...EXAMPLES.email, primary: undefined, secondary: undefined });
     const hints = Object.fromEntries(mail.actions.map((action, index) => [action.id, actionHint(mail, action, index)]));
-    expect(hints).toMatchObject({ [mail.actions[0]!.id]: "⌘↵", archive: "E", snooze: "S", wont_do: "W" });
+    // With its draft, Send reply leads (⌘↵) and Archive is the finish (E).
+    expect(hints).toMatchObject({ send: "⌘↵", archive: "E", snooze: "S", wont_do: "W" });
+    // Without a draft, Archive leads and is the finish: its button shows ⌘↵ (E runs it too).
+    const plain = feedItem("email", {}, { ...EXAMPLES.email, payload: { ...EXAMPLES.email.payload, draft: undefined }, primary: undefined, secondary: undefined });
+    expect(Object.fromEntries(plain.actions.map((action, index) => [action.id, actionHint(plain, action, index)]))).toMatchObject({ archive: "⌘↵", draft: null, snooze: "S", wont_do: "W" });
   });
 });
 
