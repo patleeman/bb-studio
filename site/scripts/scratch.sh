@@ -8,7 +8,9 @@
 # Env: DESKTOP (a built checkout of the desktop branch), SCRATCH (default /tmp/bbsite),
 # BB_CLI (the bb CLI to call, default $DESKTOP/apps/cli/dist/index.js).
 set -eu
-DESKTOP="${DESKTOP:-$HOME/workingdir/bb-studio-public-desktop}"
+# Default: the worktree of this repository that has the desktop branch checked out.
+DESKTOP="${DESKTOP:-$(git -C "$(dirname "$0")" worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\/desktop$/{print w; exit}')}"
+[ -n "$DESKTOP" ] || { echo "set DESKTOP to a built checkout of the desktop branch" >&2; exit 1; }
 SCRATCH="${SCRATCH:-/tmp/bbsite}"
 BB_CLI="${BB_CLI:-$DESKTOP/apps/cli/dist/index.js}"
 DATA="$SCRATCH/data"

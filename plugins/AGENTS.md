@@ -20,7 +20,7 @@ Work directly on `main`. Don't create branches or pull requests.
 
 ## Screenshots and evidence
 
-Never commit screenshots, captures or review evidence; they go in `~/workingdir/.bb-studio-plan/`. Only intentional product images are committed, under an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog. The repository's `pre-commit` hook refuses any other new image or video file.
+Never commit screenshots, captures or review evidence; they go in a folder outside the repository (the root `AGENTS.local.md` names it, if present). Only intentional product images are committed, under an `assets/`, `public/`, `brand/`, `icons/`, `textures/` or `fonts/` folder or an `.xcassets` catalog. The repository's `pre-commit` hook refuses any other new image or video file.
 
 ## UI text
 

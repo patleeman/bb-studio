@@ -674,7 +674,7 @@ enum BotSpacesDemo {
 
         private func approvalView(_ state: String) -> [String: Any] {
             ["id": Self.approvalId, "state": state, "title": "Push to origin", "short": "git push origin bb-studio-native",
-             "lines": ["Command: git push origin bb-studio-native", "Cwd: ~/workingdir/bb-studio-native"], "decisions": ["deny", "allow_once"]]
+             "lines": ["Command: git push origin bb-studio-native", "Cwd: ~/code/bb-studio-native"], "decisions": ["deny", "allow_once"]]
         }
 
         private func source(_ threadId: String, _ messageId: String, id: String) -> [String: Any] {
