@@ -76,12 +76,15 @@ export function sendsAsQueuedMessage(
 /**
  * Studio's own automated input (no sender) was the user's turn before it was
  * drawn as a quiet row, and may still ask for approvals as one. Another
- * thread's input stays the agent's (deny). Every other system turn keeps
- * upstream's.
+ * thread's input stays the agent's (deny). An agent's message to its own
+ * thread (`ownThread`) is the agent's turn but may still ask, as it did when
+ * it was recorded as the user's. Every other system turn keeps upstream's.
  */
 export function escalationInitiator(
   initiator: ThreadTurnInitiator,
   notice: QueuedMessageSystemNotice | undefined,
+  ownThread = false,
 ): ThreadTurnInitiator {
+  if (ownThread && initiator === "agent") return "user";
   return initiator === "system" && isAutomation(notice) ? "user" : initiator;
 }
