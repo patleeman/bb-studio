@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CHECKOUT_TTL_MS, checkoutLabel, createThreadFooter } from "./thread-footer";
+import { CATALOG_RETRY_MS, CHECKOUT_TTL_MS, checkoutLabel, createThreadFooter } from "./thread-footer";
 
 type Over = Partial<Record<"thread" | "options" | "project" | "git" | "models", unknown>>;
 
@@ -31,7 +31,7 @@ describe("thread footer", () => {
     const api = fake();
     expect(await createThreadFooter(api as never)("thr_1")).toEqual({
       projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null },
-      checkout: { label: "bb/live-branch", title: "Copy branch name: bb/live-branch", rowLabel: "Branch" },
+      checkout: { label: "bb/live-branch", title: "Branch: bb/live-branch", rowLabel: "Branch" },
       environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", modelName: "Opus 5.5", reasoningLevel: "medium", permissionMode: "full",
     });
     expect(api.threads.get).toHaveBeenCalledWith({ threadId: "thr_1", include: "environment,host" });
@@ -54,12 +54,47 @@ describe("thread footer", () => {
   });
 
   it("falls back to the environment's branch only when git can't be read; none for a folder that isn't a git checkout", async () => {
-    expect((await createThreadFooter(fake({ git: new Error("plugin off") }) as never)("thr_1"))?.checkout).toEqual({ label: "bb/set-up-branch", title: "Copy branch name: bb/set-up-branch", rowLabel: "Branch" });
+    expect((await createThreadFooter(fake({ git: new Error("plugin off") }) as never)("thr_1"))?.checkout).toEqual({ label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" });
     expect((await createThreadFooter(fake({ git: { outcome: "unavailable" } }) as never)("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
     expect((await createThreadFooter(fake({ git: { outcome: "not_applicable" } }) as never)("thr_1"))?.checkout).toBeNull();
   });
 
+  it("shows the stored branch when git doesn't answer in time, and shares one git read between requests at the same time", async () => {
+    let answer: (value: unknown) => void = () => {};
+    const api = fake();
+    api.plugins.callRpc.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const footer = createThreadFooter(api as never, Date.now, 20);
+    const [first, second] = await Promise.all([footer("thr_1"), footer("thr_1")]);
+    expect(api.plugins.callRpc).toHaveBeenCalledTimes(1);
+    expect(first?.checkout).toEqual({ label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" });
+    expect(second?.checkout?.label).toBe("bb/set-up-branch");
+    answer(branch("bb/late"));
+  });
+
+  it("never waits on the model catalog, and doesn't ask a provider whose catalog failed again for a while", async () => {
+    let now = 1_000;
+    let release: () => void = () => {};
+    const api = fake();
+    api.providers.models.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ models: [{ model: "claude-opus-5-5", displayName: "Opus Prime" }] }); }));
+    const footer = createThreadFooter(api as never, () => now);
+    // The catalog is still loading: BB's fallback name, at once.
+    expect((await footer("thr_1"))?.modelName).toBe("Opus 5.5");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await footer("thr_1"))?.modelName).toBe("Opus Prime");
+    const failing = fake({ models: new Error("offline") });
+    const other = createThreadFooter(failing as never, () => now);
+    await other("thr_1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await other("thr_1");
+    expect(failing.providers.models).toHaveBeenCalledTimes(1);
+    now += CATALOG_RETRY_MS + 1;
+    await other("thr_1");
+    expect(failing.providers.models).toHaveBeenCalledTimes(2);
+  });
+
   it("labels a detached or empty checkout as BB does", () => {
+    expect(checkoutLabel({ kind: "branch", branchName: "main" })).toEqual({ label: "main", title: "Branch: main", rowLabel: "Branch" });
     expect(checkoutLabel({ kind: "detached", headSha: "abc1234def5678" })).toEqual({ label: "detached abc1234", title: "Detached HEAD: abc1234def5678", rowLabel: "Checkout" });
     expect(checkoutLabel({ kind: "detached", headSha: null })).toEqual({ label: "detached HEAD", title: "Detached HEAD", rowLabel: "Checkout" });
     expect(checkoutLabel({ kind: "unborn", branchName: "main" }).label).toBe("main (empty)");

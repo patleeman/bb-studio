@@ -311,7 +311,7 @@ it("puts the conversation a worker works for in BB's Info tab as From, which ope
 
 const footer = {
   projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null },
-  checkout: { label: "bb/worker-branch", title: "Copy branch name: bb/worker-branch", rowLabel: "Branch" as const },
+  checkout: { label: "bb/worker-branch", title: "Branch: bb/worker-branch", rowLabel: "Branch" as const },
   environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", modelName: "Opus 5.5", reasoningLevel: "medium", permissionMode: "full",
 };
 

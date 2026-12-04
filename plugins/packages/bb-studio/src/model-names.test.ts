@@ -34,3 +34,19 @@ describe("a model's display name", () => {
     expect(load).toHaveBeenCalledTimes(3);
   });
 });
+
+it("remembers a failed catalog read for retryMs, then asks again; without it, asks at the next warm", async () => {
+  let now = 0;
+  const load = vi.fn(async () => { throw new Error("offline"); });
+  const names = new ModelNames(load, 1000, () => now, 500);
+  await names.warm("p");
+  await names.warm("p");
+  expect(load).toHaveBeenCalledTimes(1);
+  now = 501;
+  await names.warm("p");
+  expect(load).toHaveBeenCalledTimes(2);
+  const eager = new ModelNames(load, 1000, () => now);
+  await eager.warm("q");
+  await eager.warm("q");
+  expect(load).toHaveBeenCalledTimes(4);
+});

@@ -8,8 +8,13 @@
 // - The checkout: live, from BB's Git plugin (bb--git's workspaceStatus), as
 //   BB's footer reads it: the branch, "detached abc1234", "main (empty)". The
 //   environment's branchName is only what BB set it up on, so it is the
-//   fallback when Git can't be read. Git reads are cached per environment
-//   for a minute, so Studio's frequent refreshes don't each run git.
+//   fallback when Git can't be read or takes over a few seconds. Git reads
+//   are cached per environment for a minute, and requests at the same time
+//   share one read, so Studio's frequent refreshes don't each run git. The
+//   chip isn't a button, so its tooltip names the branch ("Branch: main")
+//   rather than offering a copy.
+// - The model's display name: from its provider's catalog when it has been
+//   read, else BB's fallback name; the footer never waits on the catalog.
 // Each part is null when BB doesn't say; a failed read leaves that part out
 // rather than failing the rest.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -49,12 +54,14 @@ const statusSchema = z.discriminatedUnion("outcome", [
 ]);
 type Checkout = z.infer<typeof checkoutSchema>;
 
-/** BB's labels for a checkout (shared-ui formatWorkspaceCheckoutDisplay). */
+const branchLabel = (branch: string): CheckoutLabel => ({ label: branch, title: `Branch: ${branch}`, rowLabel: "Branch" });
+
+/** BB's labels for a checkout (shared-ui formatWorkspaceCheckoutDisplay); a branch's tooltip just names it. */
 export function checkoutLabel(checkout: Checkout): CheckoutLabel {
   const branch = checkout.branchName ?? null;
   switch (checkout.kind) {
     case "branch":
-      return branch ? { label: branch, title: `Copy branch name: ${branch}`, rowLabel: "Branch" } : { label: "unknown checkout", title: "Unknown checkout", rowLabel: "Checkout" };
+      return branch ? branchLabel(branch) : { label: "unknown checkout", title: "Unknown checkout", rowLabel: "Checkout" };
     case "detached":
       return checkout.headSha
         ? { label: `detached ${checkout.headSha.slice(0, 7)}`, title: `Detached HEAD: ${checkout.headSha}`, rowLabel: "Checkout" }
@@ -79,21 +86,32 @@ type ThreadRead = {
 
 /** How long one environment's Git read is reused. */
 export const CHECKOUT_TTL_MS = 60_000;
+/** How long the footer waits on Git before showing the stored branch. */
+export const GIT_TIMEOUT_MS = 4_000;
+/** How long a provider whose catalog failed to load isn't asked again. */
+export const CATALOG_RETRY_MS = 60_000;
 
 /**
  * Reads a thread's footer facts; one per server, so the Git cache is shared.
- * `now` is for tests.
+ * `now` and `gitTimeoutMs` are for tests.
  */
-export function createThreadFooter(sdk: Sdk, now: () => number = Date.now): (threadId: string) => Promise<ThreadFooter | null> {
-  const cache = new Map<string, { at: number; live: Live }>();
-  const names = new ModelNames(async (providerId) => (await sdk.providers.models({ providerId })).models as readonly { model?: string | null; displayName?: string | null }[]);
-  // The live checkout: a label, "none" when it isn't a git checkout, null when Git can't be read.
-  const liveCheckout = async (environmentId: string): Promise<Live> => {
+export function createThreadFooter(sdk: Sdk, now: () => number = Date.now, gitTimeoutMs = GIT_TIMEOUT_MS): (threadId: string) => Promise<ThreadFooter | null> {
+  const cache = new Map<string, { at: number; live: Promise<Live> }>();
+  const names = new ModelNames(async (providerId) => (await sdk.providers.models({ providerId })).models as readonly { model?: string | null; displayName?: string | null }[], undefined, now, CATALOG_RETRY_MS);
+  const readGit = async (environmentId: string): Promise<Live> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), gitTimeoutMs); });
+    const read = settle(() => sdk.plugins.callRpc({ pluginId: GIT_PLUGIN_ID, method: "workspaceStatus", input: { environmentId }, outputSchema: statusSchema }) as Promise<unknown>)
+      .then((value) => { const parsed = statusSchema.safeParse(value); return parsed.success ? parsed.data : null; });
+    const status = await Promise.race([read, timeout]).finally(() => clearTimeout(timer));
+    return status?.outcome === "available" ? { checkout: checkoutLabel(status.workspace.checkout) } : status?.outcome === "not_applicable" ? "none" : null;
+  };
+  // The live checkout: a label, "none" when it isn't a git checkout, null when Git can't be read in time.
+  // The pending read is kept, so requests at the same time share it.
+  const liveCheckout = (environmentId: string): Promise<Live> => {
     const hit = cache.get(environmentId);
     if (hit && now() - hit.at < CHECKOUT_TTL_MS) return hit.live;
-    const status = await settle(() => sdk.plugins.callRpc({ pluginId: GIT_PLUGIN_ID, method: "workspaceStatus", input: { environmentId }, outputSchema: statusSchema }) as Promise<unknown>)
-      .then((value) => { const parsed = statusSchema.safeParse(value); return parsed.success ? parsed.data : null; });
-    const live: Live = status?.outcome === "available" ? { checkout: checkoutLabel(status.workspace.checkout) } : status?.outcome === "not_applicable" ? "none" : null;
+    const live = readGit(environmentId);
     cache.set(environmentId, { at: now(), live });
     if (cache.size > 200) cache.delete(cache.keys().next().value!);
     return live;
@@ -115,12 +133,12 @@ export function createThreadFooter(sdk: Sdk, now: () => number = Date.now): (thr
     const hostName = text(thread.host?.name) ?? text(thread.environmentHostName);
     const providerId = text(thread.providerId);
     const model = text(options?.model);
-    if (providerId && model) await names.warm(providerId);
+    if (providerId && model) void names.warm(providerId);
     const stored = environment?.isGitRepo === false ? null : text(environment?.branchName);
     return {
       projectName: text(project?.name),
       machine: hostId && hostName ? { id: hostId, name: hostName, type: text(thread.host?.type), machineProviderId: text(thread.host?.machineProviderId) } : null,
-      checkout: live === "none" ? null : live ? live.checkout : stored ? { label: stored, title: `Copy branch name: ${stored}`, rowLabel: "Branch" } : null,
+      checkout: live === "none" ? null : live ? live.checkout : stored ? branchLabel(stored) : null,
       environmentId,
       providerId,
       model,
