@@ -76,7 +76,7 @@ export function listedSkills<T extends { name: string; pinned?: boolean; usedAt?
 
 /** The slot for one Bot's list: it names the Bot, so the list fills even when the session's role isn't known. */
 export const skillsSlotFor = (botId: string) => `\u0000studio-skills:${botId}\u0000`;
-/** A skill-list slot in instructions, and the Bot it names (empty for the bare SKILLS_SLOT). */
+/** A skill-list slot in instructions, and the Bot it names (null for a slot without one). */
 export function findSkillsSlot(text: string): { slot: string; botId: string | null } | null {
   const match = /\u0000studio-skills(?::([^\u0000]*))?\u0000/.exec(text);
   return match ? { slot: match[0], botId: match[1] || null } : null;

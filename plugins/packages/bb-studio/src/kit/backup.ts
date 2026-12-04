@@ -66,7 +66,7 @@ export function studioBackupSchemas(z: typeof Zod) {
   });
   return {
     report,
-    /** Register with `registerStudioBackup` from the kit's server module. */
+    /** The add-on registers these as its own RPC methods. */
     provider: {
       /** Writes the add-on's items into `<session>/<pluginId>/`. */
       studio_backup: {
