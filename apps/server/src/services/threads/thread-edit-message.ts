@@ -1,3 +1,4 @@
+import { withoutSelfSender } from "./agent-sender.fork.js";
 import { assertEditTargetAfterProviderMove } from "./provider-move-state.fork.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -425,6 +426,7 @@ export async function editThreadMessage(
     thread: Thread;
   },
 ): Promise<EditMessageResponse> {
+  args = { ...args, payload: withoutSelfSender(args.payload, args.thread) };
   const fingerprint = requestFingerprint(args.payload);
   const committed = findCommittedOperation(deps.db, {
     operationId: args.payload.operationId,
