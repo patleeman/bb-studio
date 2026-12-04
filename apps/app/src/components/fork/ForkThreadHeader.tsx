@@ -199,7 +199,7 @@ export function useForkThreadHeader(
           >
             <span
               data-fork-thread-header-after={`${winner.pluginId}/${winner.id}`}
-              className={`flex min-w-0 shrink-0 items-center gap-1.5 ${MACOS_WINDOW_NO_DRAG_CLASS}`}
+              className={`flex min-w-0 shrink items-center gap-1.5 ${MACOS_WINDOW_NO_DRAG_CLASS}`}
             >
               {afterNode}
             </span>
