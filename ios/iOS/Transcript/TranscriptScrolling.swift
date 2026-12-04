@@ -16,7 +16,7 @@ extension TranscriptController {
         log?("v2 jumpToLatest animated=\(animated)")
         if let spotKey { TranscriptReadingSpots.save(nil, for: spotKey) }
         let height = collectionView.bounds.height
-        if !animated || collectionView.window == nil {
+        if !animated || collectionView.window == nil || UIAccessibility.isReduceMotionEnabled {
             write(maxOffset, "jump")
             updatePill()
             return
@@ -46,16 +46,23 @@ extension TranscriptController {
         atEnd = false
         log?("v2 scrollTo \(describe(id)) \(position)")
         layout.readerRow = id
-        // Animated, toward the row's offset as it is each frame, as "↓" does:
-        // the rows on the way measure themselves as they show, so `target`,
-        // from estimated heights, lands off (Find on the Duo's two pages:
-        // 220 pt, the match under the composer over the keyboard).
-        if animated, collectionView.window != nil {
+        // `target` is from estimated heights; the rows there measure
+        // themselves once they show, and it lands off (Find on the Duo's two
+        // pages: 220 pt, the match under the composer over the keyboard).
+        // Animated, toward the row's offset as it is each frame, as "↓" does.
+        if animated, collectionView.window != nil, !UIAccessibility.isReduceMotionEnabled {
             animate { [weak self] in self?.offset(showing: id, position: position) }
             updatePill()
             return
         }
+        // At once: there, then again as the rows shown measure themselves.
         write(target, "scrollTo")
+        for _ in 0..<3 {
+            collectionView.layoutIfNeeded()
+            guard let measured = offset(showing: id, position: position),
+                  abs(measured - collectionView.contentOffset.y) > 0.5 else { break }
+            write(measured, "scrollTo measured")
+        }
         updatePill()
         saveSpot()
     }
@@ -205,18 +212,28 @@ extension TranscriptController {
     }
 
     private func animationFrame() {
-        guard animating, let end = animationTarget() else { return stopAnimation() }
+        guard animating else { return stopAnimation() }
+        // A finger down, even one that doesn't drag (a drag ends it in
+        // `scrollViewWillBeginDragging`): the reader has the view, where it is.
+        if collectionView.isTracking {
+            atEnd = distanceToEnd <= Self.atEndSlack
+            return endAnimation("touched")
+        }
+        // Its row gone (removed, or replaced under a new id): where it is.
+        guard let end = animationTarget() else { return endAnimation("lost its target") }
         let progress = min(1, (CACurrentMediaTime() - animationStart) / Self.animationDuration)
         let eased = 1 - pow(1 - progress, 3)
         counters.offsetWrites += 1
         collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: clamp(end - animationDistance * (1 - eased)))
-        if progress >= 1 {
-            stopAnimation()
-            log?("v2 animation ended")
-            keepInRange("after animation")
-            updatePill()
-            saveSpot()
-        }
+        if progress >= 1 { endAnimation("ended") }
+    }
+
+    private func endAnimation(_ why: String) {
+        stopAnimation()
+        log?("v2 animation \(why)")
+        keepInRange("after animation")
+        updatePill()
+        saveSpot()
     }
 
     func stopAnimation() {
