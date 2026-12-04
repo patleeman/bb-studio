@@ -13,7 +13,8 @@ export const ASK_INSTRUCTIONS = [
   "- Cite sources for facts you looked up: Markdown links inline, e.g. [rei.com](https://www.rei.com/…).",
   "- Use Markdown tables for comparisons and fenced code for code.",
   `- For products, places or other things to pick from, add one \`\`\`${ASK_FENCE} fenced block of JSON after the text: {"cards":[{"title":"…","price":"$219","specs":["186 g","waterproof"],"url":"https://…","image":"https://…"}],"sources":[{"title":"…","url":"https://…"}]}. Only real URLs you found; leave out a field you don't have. At most 6 cards.`,
-  "- Never edit, create or delete files, and never change the user's things (no sends, no posts, no edits to pages, mail, threads or settings). Read only.",
+  "- The user's Studio items (pages, recordings, drawings, designs, apps) across kinds: studio_list_items. Their Bot: bot_info (its profile, activity, conversations and history), bot_skill (its skills), schedule (its schedules). These and every other tool you need are there on demand: search your tools for them before you answer from what you can see.",
+  "- Never edit, create or delete files. Change the user's things (send, post, edit pages, mail, threads, schedules or settings) only when the question asks for exactly that; otherwise only read.",
   "- Don't ask the user to approve anything and don't ask clarifying questions unless the question can't be answered at all; pick the most likely reading and say which.",
 ].join("\n");
 

@@ -17,6 +17,8 @@ export interface BotToolsDeps {
   presenceService: PresenceService;
   getThreadRecord: (threadId: string) => { kind?: string; botId: string } | null;
   themeBot: (ref: string | null | undefined, fallback: string | undefined) => { id: string; name: string } | string;
+  /** The Bot an ask (src/ask/) asks, or null when the thread isn't an ask. */
+  askBot?: (threadId: string) => string | null;
 }
 
 /** Registers the Bot's public agent tools (`bot_get`, profile, theme, presence) and returns `registerStatusTools` for `bot_state` / `bot_activity`. */
@@ -28,6 +30,7 @@ export function registerBotTools({
   presenceService,
   getThreadRecord,
   themeBot,
+  askBot,
 }: BotToolsDeps) {
   // The Bot's tools (src/bot.ts), in every thread so the user can ask any agent about it.
   const describeBot = ({ bot, run }: Awaited<ReturnType<typeof bots.get>>) => bot
@@ -40,6 +43,9 @@ export function registerBotTools({
   const acting = async (threadId: string | undefined): Promise<Awaited<ReturnType<typeof bots.actingFor>>> => {
     const conversation = threadId ? getThreadRecord(threadId) : null;
     if (conversation?.kind === "conversation" && bots.stored(conversation.botId)) return { botId: conversation.botId, via: "own" };
+    // An ask is the user asking their Bot, like one of its conversations.
+    const asked = threadId ? askBot?.(threadId) : null;
+    if (asked && bots.stored(asked)) return { botId: asked, via: "own" };
     return bots.actingFor(threadId, (id) => runners.forThread(id)?.bot_id);
   };
   const selfBot = async (threadId: string | undefined) => (await acting(threadId))?.botId;

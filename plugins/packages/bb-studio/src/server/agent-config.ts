@@ -224,14 +224,21 @@ export async function setupAgentConfig({
     const title = (id: string) => botThreads.store.get(id)?.title ?? null;
     return conversationInstructions(rec, rec.title ?? "this conversation", rec.forkedFrom ? title(rec.forkedFrom.threadId) : null);
   };
+  /** Every Studio tool a Bot's conversation may have (Main's and a runner's own aside), with the kinds turned off in Setup left out. */
+  const conversationTools = (off: ReadonlySet<string>): string[] => {
+    const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
+    const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+  };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
     if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
-    // An ask (src/ask/): no persona, no skills, its own short instructions; Studio's tools in the "ask" scope (read and look up, nothing of a Bot's).
+    // An ask (src/ask/): no persona, no skills, its own short instructions; a Bot conversation's tools in the "ask" scope
+    // (tool-scope.ts leaves out file edits and a conversation's own tools).
     if (isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined)) {
-      const askTools = [...tools, ...(ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : []), ...BOT_TOOLS, ...AREA_TOOLS];
+      const askTools = conversationTools(off);
       const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
       const build = (extra: readonly string[]) => {
         const scope = scopeTools({ kind: "ask", full: [...askTools, ...extra], providerId: context.provider.id, lean, deferSupported, extras: ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
@@ -305,12 +312,7 @@ export async function setupAgentConfig({
   );
   bb.agents.configure(configureSession);
   // Settings › Agent context (src/context-lean.ts): Auto / Lean / Full per provider.
-  const conversationFull = (): string[] => {
-    const off = new Set(kindSettings.current.off);
-    const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
-    const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
-  };
+  const conversationFull = (): string[] => conversationTools(new Set(kindSettings.current.off));
   const leanRows = async () => {
     let catalog: { id: string; displayName?: string; enabled?: boolean; info?: { family?: string | null } | null }[] = [];
     try { catalog = await bb.sdk.providers.catalog() as typeof catalog; noteCatalog(catalog); } catch { /* Stored rows only. */ }

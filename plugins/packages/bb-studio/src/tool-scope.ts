@@ -15,7 +15,10 @@
 // - Lean (Settings › Agent context) keeps only what a turn can't work without
 //   (LEAN_LOADED) and puts everything else behind the trio.
 // A Decisions classifier thread gets nothing of Studio's.
-// An ask (src/ask/) loads only pages_read and reaches the rest on demand: a quick answer starts sooner with a small prompt.
+// An ask (src/ask/) loads only pages_read and studio_list_items and reaches the rest on demand (a quick answer starts
+// sooner with a small prompt): every tool a Bot's conversation has, but file edits and a conversation's own tools.
+// The items tools (studio_list_items and the rest, src/server/collection-tools.ts) are on demand for every kind; the
+// workspace tabs not for a worker or a runner, which never drive the user's screen.
 
 export type ScopeKind = "main" | "conversation" | "lead" | "worker" | "runner" | "classifier" | "ask";
 
@@ -33,6 +36,9 @@ const WORKBENCH = ["workbench_list", "workbench_open", "workbench_tab", "workben
 const LOOKS = ["theme", "presence"];
 /** Publishing to the feed: Main, conversations, workers and runners prepare items for the user. */
 const FEED = ["feed_publish", "feed_update", "feed_resolve", "feed_handled", "feed_filters"];
+/** The user's Studio items across kinds: list, tag, move, delete; and the tabs of their Studio workspace. */
+const ITEMS = ["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items"];
+const ITEM_TABS = ["studio_workspace", "studio_open_items", "studio_close_tabs"];
 
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {
@@ -43,7 +49,7 @@ export const LOADED: Record<ScopeKind, readonly string[]> = {
   worker: ["pages_read", "pages_create", "pages_edit", ...FEED],
   runner: ["runner_report", "pages_read", "pages_edit", ...FEED],
   classifier: [],
-  ask: ["pages_read"],
+  ask: ["pages_read", "studio_list_items"],
 };
 
 /** Lean mode: what stays loaded; everything else is on demand through the trio. */
@@ -62,16 +68,17 @@ const NEVER: Record<ScopeKind, readonly string[] | "all"> = {
   main: [],
   conversation: [],
   lead: [...BOT_OWN, ...LOOKS],
-  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...LOOKS],
+  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...LOOKS],
   // A runner's job is free text: it reaches pages, designs, apps, recordings and memory on demand, never the user's screen or the Bot's own tools.
-  runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...LOOKS],
+  runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...LOOKS],
   classifier: "all",
-  // An ask reads and looks up; it never acts as the Bot, publishes to the feed or drives the user's screen.
-  ask: [...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...FEED, ...CODE, ...WORKBENCH, ...LOOKS],
+  // An ask has a conversation's tools but file edits (code_edit) and what only a conversation does: it isn't one
+  // (a hidden thread can't need the user, finish, continue in a new conversation or adopt one).
+  ask: ["bot_needs_you", "bot_finish_done", "conversation_continue_new", "conversation_adopt", "code_edit"],
 };
 
 /** Studio tools no session loads, offered on demand (descriptions point to them). */
-export const ON_DEMAND_EXTRAS = ["studio_tag_items"] as const;
+export const ON_DEMAND_EXTRAS: readonly string[] = [...ITEMS, ...ITEM_TABS];
 
 export const DEFER_LOADING_KEY = "x-bb-defer-loading";
 /** The Codex namespace Studio's deferred tools go in (Codex takes deferred tools only inside one). */

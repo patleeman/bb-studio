@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFER_LOADING_KEY, DEFER_NAMESPACE, LEAN_LOADED, LOADED, scopeEntries, scopeTools, searchScoped, TRIO_TOOLS, trioInstructions, type ScopeKind } from "./tool-scope";
+import { DEFER_LOADING_KEY, DEFER_NAMESPACE, LEAN_LOADED, LOADED, ON_DEMAND_EXTRAS, scopeEntries, scopeTools, searchScoped, TRIO_TOOLS, trioInstructions, type ScopeKind } from "./tool-scope";
 
 // A conversation's full list, as Studio's configure() builds it.
 const CONVERSATION_FULL = [
@@ -43,11 +43,35 @@ describe("tool scope by thread kind", () => {
     for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
   });
 
-  it("gives an ask the user's read tools on demand, and none of the Bot's, workbench or editing tools", () => {
-    const ask = scope("ask", "acp-opencode");
-    expect(ask.loaded).toEqual(["pages_read"]);
-    expect(ask.onDemand).toEqual(expect.arrayContaining(["pages_list", "talk_search", "apps_read", "area_get"]));
-    for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "bot_finish_done", "automation_create", "code_edit", "code_show", "workbench_open", "theme", "presence"]) expect(ask.onDemand).not.toContain(name);
+  it("gives an ask every tool a Bot's conversation has, but file edits and a conversation's own", () => {
+    const full = [...CONVERSATION_FULL, "feed_publish", "feed_update", "feed_resolve", "signals_card_draft"];
+    const reach = (each: ReturnType<typeof scopeTools>) => new Set([...each.loaded, ...each.onDemand]);
+    const conversation = reach(scopeTools({ kind: "conversation", full, providerId: "codex", lean: false, deferSupported: true, extras: ON_DEMAND_EXTRAS }));
+    const ask = scopeTools({ kind: "ask", full: [...full, "conversation_adopt"], providerId: "codex", lean: false, deferSupported: true, extras: ON_DEMAND_EXTRAS });
+    // Loaded: a page and the user's items, so "list my Studio items" needs no search.
+    expect(ask.loaded).toEqual(["pages_read", "studio_list_items"]);
+    const left = ["code_edit", "bot_needs_you", "bot_finish_done", "conversation_continue_new"];
+    expect([...reach(ask)].sort()).toEqual([...conversation].filter((name) => !left.includes(name)).sort());
+    for (const name of [...left, "conversation_adopt"]) expect(reach(ask).has(name)).toBe(false);
+    expect(ask.onDemand).toEqual(expect.arrayContaining(["bot_history_search", "bot_skill_view", "automation_create", "feed_publish", "code_show", "workbench_open", "studio_move_items", "studio_open_items", "theme"]));
+    // On Codex the rest are deferred: its own tool search finds them.
+    expect(ask.delivery).toBe("defer");
+    const entries = scopeEntries(ask, NONE);
+    expect(names(entries).slice(0, 2)).toEqual(["pages_read", "studio_list_items"]);
+    expect(entries.find((entry) => typeof entry !== "string" && entry.name === "studio_move_items")).toMatchObject({ parameters: { [DEFER_LOADING_KEY]: DEFER_NAMESPACE } });
+  });
+
+  it("offers the items tools on demand to every kind, and the workspace tabs not to a worker or a runner", () => {
+    const withExtras = (kind: ScopeKind) => scopeTools({ kind, full: CONVERSATION_FULL, providerId: "acp-opencode", lean: false, deferSupported: false, extras: ON_DEMAND_EXTRAS });
+    expect(withExtras("conversation").onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items", "studio_workspace", "studio_open_items", "studio_close_tabs"]));
+    const worker = withExtras("worker");
+    expect(worker.onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_move_items"]));
+    const runner = withExtras("runner");
+    expect(runner.onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_move_items"]));
+    for (const name of ["studio_workspace", "studio_open_items", "studio_close_tabs"]) {
+      expect(worker.onDemand).not.toContain(name);
+      expect(runner.onDemand).not.toContain(name);
+    }
   });
 
   it("gives a classifier nothing", () => {

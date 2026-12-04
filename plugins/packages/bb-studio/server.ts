@@ -117,13 +117,19 @@ export default async function plugin(bb: BbPluginApi) {
     getMaintenance: () => botCare.maintenance,
   });
 
+  // An ask (src/ask/) is the user's quick question to their Bot: for the Bot's
+  // own tools (schedules, skills, history, profile, feed, areas) it counts as
+  // one of the Bot's conversations, as a normal conversation would.
+  const askBot = (threadId: string | null | undefined): string | null => (threadId && asks.hidden(threadId) ? botThreadsWiring.botThreads.botOrCurrent(undefined) : null);
+  const conversationBot = (threadId: string | null | undefined): string | null => botThreadsWiring.botThreads.store.conversationBot(threadId) ?? askBot(threadId);
+
   const areasWiring = setupAreas({
     bb, db, bots: botsCore.bots, runners: runnersWiring.runners, automations: runnersWiring.automations,
     studioSettings: builtins.studioSettings, triggers,
     automationTasks: tasksWiring.automationTasks, taskStep: tasksWiring.taskStep,
     syncAutomationTasks: tasksWiring.syncAutomationTasks, linkStore: tasksWiring.linkStore,
     taskThreads: tasksWiring.taskThreads, threadFacts: tasksWiring.threadFacts,
-    getBotThreads: () => botThreadsWiring.botThreads,
+    getBotThreads: () => botThreadsWiring.botThreads, conversationBot,
     getAutomationTableFor: (botId) => views.automationTableFor(botId),
   });
 
@@ -200,7 +206,7 @@ export default async function plugin(bb: BbPluginApi) {
   // 8. Agent tools & hands-free voice -----------------------------------------
   const { listItems, formatList } = registerListTools({
     bb, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
-    conversationBot: (threadId) => botThreadsWiring.botThreads.store.conversationBot(threadId),
+    conversationBot,
     overview: hubWiring.overview, contentSearch: hubWiring.contentSearch,
   });
 
@@ -208,7 +214,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb, bots: botsCore.bots, runners: runnersWiring.runners,
     themeService: botsCore.themeService, presenceService: botsCore.presenceService,
     getThreadRecord: (threadId) => botThreadsWiring.botThreads.store.get(threadId),
-    themeBot: botsCore.themeBot,
+    themeBot: botsCore.themeBot, askBot,
   });
 
   ({ voiceSearch } = setupVoiceLive({
@@ -231,8 +237,8 @@ export default async function plugin(bb: BbPluginApi) {
     if (review) return review.bot_id;
     const bot = botsCore.bots.forThread(threadId);
     if (bot) return bot.id;
-    // Any conversation of a Bot is the Bot: its skills, history and schedules work there too.
-    const conversation = botThreadsWiring.botThreads.store.conversationBot(threadId);
+    // Any conversation of a Bot (or an ask) is the Bot: its skills, history and schedules work there too.
+    const conversation = conversationBot(threadId);
     if (conversation && botsCore.bots.stored(conversation)) return conversation;
     throw new Error("Only the user's Bot has its own skills and history.");
   };
