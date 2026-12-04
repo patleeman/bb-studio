@@ -25,6 +25,8 @@ export interface ExchangeState {
   seq: number;
   turns: {
     question: string; messages: Message[]; tools: string[]; toolCount: number;
+    /** Tool items counted (a provider may send one only as completed: Codex's web search). */
+    seen: Set<string>;
     running: Map<string, string>; done: boolean; failed: string | null;
   }[];
 }
@@ -32,6 +34,16 @@ export interface ExchangeState {
 export function emptyState(): ExchangeState { return { seq: 0, turns: [] }; }
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? value as Record<string, unknown> : {});
+
+/** Counts a tool item once, by its id (an item without one counts each time). */
+function counted(turn: ExchangeState["turns"][number], item: Record<string, unknown>, label: string): void {
+  if (typeof item.id === "string") {
+    if (turn.seen.has(item.id)) return;
+    turn.seen.add(item.id);
+  }
+  turn.toolCount += 1;
+  if (!turn.tools.includes(label)) turn.tools.push(label);
+}
 
 /** The question a turn request carries: its user-visible text parts (agent-only notes left out). */
 export function requestText(data: unknown): string {
@@ -59,7 +71,7 @@ export function foldEvents(state: ExchangeState, events: readonly AskEvent[]): E
         if (data.senderThreadId) break;
         const question = requestText(data);
         if (!question) break;
-        state.turns.push({ question, messages: [], tools: [], toolCount: 0, running: new Map(), done: false, failed: null });
+        state.turns.push({ question, messages: [], tools: [], toolCount: 0, seen: new Set(), running: new Map(), done: false, failed: null });
         break;
       }
       case "item/started": {
@@ -71,8 +83,7 @@ export function foldEvents(state: ExchangeState, events: readonly AskEvent[]): E
         }
         const label = toolLabel({ type: item.type as string, tool: item.tool as string, server: item.server as string });
         if (label) {
-          turn.toolCount += 1;
-          if (!turn.tools.includes(label)) turn.tools.push(label);
+          counted(turn, item, label);
           if (typeof item.id === "string") turn.running.set(item.id, label);
         }
         break;
@@ -88,6 +99,9 @@ export function foldEvents(state: ExchangeState, events: readonly AskEvent[]): E
         if (!turn) break;
         const item = record(data.item);
         if (typeof item.id === "string") turn.running.delete(item.id);
+        // A tool that only completes (never started) still counts.
+        const label = item.type === "agentMessage" ? null : toolLabel({ type: item.type as string, tool: item.tool as string, server: item.server as string });
+        if (label) counted(turn, item, label);
         if (item.type === "agentMessage" && typeof item.id === "string" && typeof item.text === "string") {
           const message = turn.messages.find((each) => each.id === item.id);
           if (message) message.text = item.text;

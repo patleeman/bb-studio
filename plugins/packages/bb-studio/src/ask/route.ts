@@ -5,11 +5,10 @@
 // that an installed, enabled provider offers. The ask's composer (BB's own
 // model picker) changes the model for its follow-ups.
 //
-// The defaults follow the measured time to first word on the staged BB
-// (Dec 2026): Claude Sonnet 5.5 through Antigravity answered first (about 1 s
-// on a warm session, 2.2 s cold), ahead of Gemini 4 Hydrogen (1.5–2.8 s warm,
-// 2.8–3.4 s cold) and Gemini 4 Neon (about 4.8 s cold). Claude Code and Codex
-// follow as fallbacks for machines without Antigravity.
+// The defaults are Codex's GPT-6-Luna, in auto mode: at its lowest reasoning
+// level (low; it has no minimal) for fast, at max for strong. Antigravity's
+// Claude and Gemini models follow, then Claude Code: Antigravity has no auto
+// mode, so its asks stop for approval at every web or tool call.
 //
 // The frontend imports this file: keep it free of server imports.
 
@@ -26,16 +25,16 @@ export interface AskModel {
 /** Preference lists per tier: the first one an installed provider offers wins. */
 export const ASK_MODEL_PREFERENCES: Record<AskTier, readonly AskModel[]> = {
   fast: [
+    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" },
     { providerId: "antigravity", model: "claude-sonnet-5-5", reasoningLevel: null },
     { providerId: "antigravity", model: "gemini-4-hydrogen", reasoningLevel: null },
     { providerId: "claude-code", model: "claude-haiku-5-5", reasoningLevel: "low" },
-    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" },
   ],
   strong: [
+    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "max" },
     { providerId: "antigravity", model: "claude-opus-5-5", reasoningLevel: null },
     { providerId: "antigravity", model: "gemini-4-neon", reasoningLevel: null },
     { providerId: "claude-code", model: "claude-sonnet-5-5", reasoningLevel: "medium" },
-    { providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "medium" },
   ],
 };
 

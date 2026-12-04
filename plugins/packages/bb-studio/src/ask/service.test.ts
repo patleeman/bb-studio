@@ -219,10 +219,11 @@ describe("Ask's service", () => {
     fake.sdk.providers.list.mockResolvedValue([{ id: "antigravity", available: true, capabilities: { permissionModes: ["auto"] } }, { id: "codex", available: true, capabilities: { permissionModes: ["auto"] } }]);
     fake.sdk.providers.models.mockImplementation(async ({ providerId }: { providerId: string }) => providerId === "codex" ? { models: [{ model: "gpt-6-luna", displayName: "Luna" }] } : { models: [{ model: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5" }] });
     await service.catalog(true);
+    // Codex answers first by default; the follow-up picks Antigravity.
     const { threadId } = await service.start({ text: "18 oz in grams?" });
     fake.answer(threadId, "510 g.");
     await service.idle(threadId);
-    const { ask } = await service.send({ id: threadId, text: "And 2 lb?", pick: { providerId: "codex", model: "gpt-6-luna" } });
+    const { ask } = await service.send({ id: threadId, text: "And 2 lb?", pick: { providerId: "antigravity", model: "claude-sonnet-5-5" } });
     expect(ask.id).not.toBe(threadId);
     const input = fake.sdk.threads.spawn.mock.calls.at(-1)![0].input as { text: string; visibility?: string }[];
     expect(input[0]).toEqual({ type: "text", text: "And 2 lb?", mentions: [] });

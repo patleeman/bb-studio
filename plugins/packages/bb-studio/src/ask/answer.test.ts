@@ -107,6 +107,19 @@ describe("an ask's exchanges, from its thread's events", () => {
     expect(state.seq).toBe(8);
   });
 
+  it("counts a tool that arrives only completed, once (Codex's web search)", () => {
+    const state = foldEvents(emptyState(), [
+      turn(1, "Current Node LTS?"),
+      { seq: 2, type: "item/completed", data: { item: { id: "w1", type: "webSearch", queries: ["node lts"] } } },
+      { seq: 3, type: "item/started", data: { item: { id: "t1", type: "toolCall", tool: "memex_search" } } },
+      { seq: 4, type: "item/completed", data: { item: { id: "t1", type: "toolCall", tool: "memex_search" } } },
+      { seq: 5, type: "item/completed", data: { item: { id: "m1", type: "agentMessage", text: "Node 26." } } },
+      { seq: 6, type: "turn/completed", data: { status: "completed" } },
+    ]);
+    expect(exchangesOf(state)[0]).toMatchObject({ tools: ["web", "Memex"], answer: "Node 26.", done: true });
+    expect(state.turns[0]!.toolCount).toBe(2);
+  });
+
   it("keeps follow-ups apart, skips relayed messages, and reports a failed turn", () => {
     const state = foldEvents(emptyState(), [
       turn(1, "First?"),

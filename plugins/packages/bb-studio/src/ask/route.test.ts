@@ -23,14 +23,14 @@ describe("Ask's model routing", () => {
     expect(parseModelSetting("trailing/")).toBeNull();
   });
 
-  it("defaults each tier to the first installed preference", () => {
-    const models = installed({ antigravity: ["claude-sonnet-5-5", "claude-opus-5-5", "gemini-4-hydrogen"], codex: ["gpt-6-luna"] });
-    expect(modelForTier("fast", "", models)).toMatchObject({ providerId: "antigravity", model: "claude-sonnet-5-5" });
-    expect(modelForTier("strong", "", models)).toMatchObject({ providerId: "antigravity", model: "claude-opus-5-5" });
-    // Only Codex here: its models, with their reasoning levels.
-    const codex = installed({ codex: ["gpt-6-luna", "gpt-6.2-sol"] });
-    expect(modelForTier("fast", null, codex)).toEqual({ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" });
-    expect(modelForTier("strong", null, codex)).toEqual({ providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "medium" });
+  it("defaults each tier to the first installed preference: Codex's GPT-6-Luna, low for fast and max for strong", () => {
+    const models = installed({ antigravity: ["claude-sonnet-5-5", "claude-opus-5-5", "gemini-4-hydrogen"], codex: ["gpt-6-luna", "gpt-6.2-sol"] });
+    expect(modelForTier("fast", "", models)).toEqual({ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" });
+    expect(modelForTier("strong", "", models)).toEqual({ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "max" });
+    // Without Codex: Antigravity's.
+    const antigravity = installed({ antigravity: ["claude-sonnet-5-5", "claude-opus-5-5", "gemini-4-hydrogen"] });
+    expect(modelForTier("fast", null, antigravity)).toMatchObject({ providerId: "antigravity", model: "claude-sonnet-5-5" });
+    expect(modelForTier("strong", null, antigravity)).toMatchObject({ providerId: "antigravity", model: "claude-opus-5-5" });
   });
 
   it("uses the setting when it names an installed model, and ignores it otherwise", () => {
