@@ -188,6 +188,16 @@ describe("Main's pushes", () => {
     expect(userStarted({ ...typed, initiator: "agent", senderThreadId: "thr_x" }, true)).toBe(false);
   });
 
+  it("pushes a reply to a message Main's own agent sent it (a reminder it set with bb thread tell), but not another thread's", async () => {
+    const own = main({ request: { initiator: "agent", senderThreadId: "thr_main", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Check whether the deploy finished." }] } });
+    await own.idle("The deploy finished at 09:12.");
+    expect(own.sent.map((push) => push.threadId)).toEqual(["thr_main"]);
+    const other = main({ request: { initiator: "agent", senderThreadId: "thr_worker", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Check whether the deploy finished." }] } });
+    await other.idle("The deploy finished at 09:12.");
+    expect(other.sent).toEqual([]);
+    expect(userStarted({ initiator: "agent", senderThreadId: "thr_main", input: [{ type: "text", text: "[bb studio] From runner Disk: 99% full" }] }, false, "thr_main")).toBe(false);
+  });
+
   it("pushes nothing for a cache keepalive, even when the reply isn't [PASS]", async () => {
     const { sent, idle } = main({ request: { initiator: "user", input: [{ type: "text", text: PING_TEXT, visibility: "agent-only" }] } });
     await idle("Okay.");
