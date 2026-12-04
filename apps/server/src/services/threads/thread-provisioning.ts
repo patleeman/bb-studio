@@ -1,4 +1,3 @@
-import { firstTurnEscalationInitiator } from "./agent-sender.fork.js";
 import {
   getLatestThreadSequence,
   getNonDestroyedHostByLaunchKey,
@@ -66,6 +65,7 @@ import { recordAcceptedPromptHistoryEntry } from "../prompt-history.js";
 
 interface RequestThreadProvisionArgs {
   author: DispatchAuthor;
+  escalationInitiator?: ThreadTurnInitiator;
   environmentIntent: ThreadProvisionEnvironmentIntent;
   execution: ResolvedThreadExecutionOptions;
   fork: ThreadForkDescriptor | null;
@@ -290,7 +290,7 @@ async function startThreadIfEnvironmentReady(
     requestId: args.context.request.clientRequestId,
     execution,
     permissionEscalation: resolvePermissionEscalation({
-      initiator: firstTurnEscalationInitiator(args.context.request.initiator),
+      initiator: args.context.request.initiator,
     }),
     projectId: args.thread.projectId,
     providerId: args.thread.providerId,
@@ -346,7 +346,7 @@ export function requestThreadProvision(
       execution: args.execution,
       fork: args.fork,
       input: args.providerInput ?? args.input,
-      initiator,
+      initiator: args.escalationInitiator ?? initiator,
       seedWithoutRun: args.startedOnBehalfOf !== null,
       titleProvided: args.titleProvided,
     });
