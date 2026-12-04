@@ -1,5 +1,6 @@
 import { forkGroupDeferredCodexTools } from "./defer-loading.fork.js";
 import { applyForkCodexConfig } from "./computer-use.fork.js";
+import { forkReadOnlyPermissionSettings, forkReadOnlyThreadPermissionSettings } from "./ask-sandbox.fork.js";
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
 import {
   jsonValueSchema,
@@ -30,6 +31,7 @@ export type CodexSessionOptions = {
   memoryEnabled?: boolean;
   providerSubagentsEnabled?: boolean;
   computerUseEnabled?: boolean;
+  readOnlySandbox?: boolean;
   instructions?: string;
   envVars?: Record<string, string>;
 } & RuntimePermissionPolicy;
@@ -525,6 +527,7 @@ function toCodexApprovalsReviewer(
 export function toCodexThreadPermissionSettings(
   options: CodexSessionOptions,
 ): CodexThreadPermissionSettings {
+  if (options.readOnlySandbox === true) return forkReadOnlyThreadPermissionSettings(options);
   const permissionPolicy = options;
   switch (permissionPolicy.permissionScope) {
     case "workspace":
@@ -545,6 +548,7 @@ export function toCodexThreadPermissionSettings(
 export function toCodexPermissionSettings(
   args: ToCodexPermissionSettingsArgs,
 ): CodexPermissionSettings {
+  if (args.options.readOnlySandbox === true) return forkReadOnlyPermissionSettings(args.options);
   return {
     ...toCodexThreadPermissionSettings(args.options),
     sandboxPolicy:
