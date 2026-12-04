@@ -79,7 +79,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getRunners: () => runnersWiring.runners,
     getMemoryService: () => botCare.memoryService,
-    isAskSession: (threadId, pluginMetadata) => isAskSession(asks, threadId, pluginMetadata),
+    isAskSession: (threadId, pluginMetadata, thread) => isAskSession(asks, threadId, pluginMetadata, thread),
   });
 
   // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------

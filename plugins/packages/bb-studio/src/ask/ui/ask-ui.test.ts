@@ -179,6 +179,15 @@ describe("an ask's session and spawn", () => {
     expect(isAskSession(asks, "thr_a_fork", { studioAsk: true })).toBe(false);
   });
 
+  it("never takes a fork for an ask, though it copied the flag and Keep hasn't recorded it yet", () => {
+    const asks = store();
+    asks.insert({ threadId: "thr_b", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "field" });
+    // BB sets up the fork's session while threads.fork runs: before Keep records the fork or clears the flag.
+    expect(isAskSession(asks, "thr_b_fork", { studioAsk: true }, { sourceThreadId: "thr_b", originKind: "fork" })).toBe(false);
+    expect(isAskSession(asks, "thr_b_fork", { studioAsk: true }, { sourceThreadId: null, originKind: "fork" })).toBe(false);
+    expect(isAskSession(asks, "thr_new", { studioAsk: true }, { sourceThreadId: null, originKind: null })).toBe(true);
+  });
+
   it("recognizes an ask's hidden spawn by its title and provider, not a fork, a child, another plugin's or a runner's", () => {
     const spawns = [{ title: "18 oz in grams", providerId: "antigravity" }];
     const ask = { visibility: "hidden", originPluginId: "studio", title: "18 oz in grams", providerId: "antigravity" };

@@ -15,8 +15,13 @@ export interface AskWiringDeps {
   getSettingValues: () => Record<string, unknown>;
 }
 
-/** Whether a session is an ask's: a stored ask not kept as a thread, or (before its row exists) one spawned with the ask flag. The conversation an ask was kept as never is, whatever metadata its fork copied. */
-export function isAskSession(asks: AskStore, threadId: string, pluginMetadata: Record<string, unknown> | null | undefined): boolean {
+/**
+ * Whether a session is an ask's: a stored ask not kept as a thread, or (before its row exists) one spawned with the ask
+ * flag. A fork never is (an ask is spawned, never forked): Keep as thread's fork copies the ask's metadata and BB sets
+ * its session up before Keep records it, and it must get a conversation's tools, not an ask's reads.
+ */
+export function isAskSession(asks: AskStore, threadId: string, pluginMetadata: Record<string, unknown> | null | undefined, thread?: { sourceThreadId?: string | null; originKind?: string | null }): boolean {
+  if (thread?.sourceThreadId || thread?.originKind === "fork") return false;
   if (asks.ofThread(threadId)?.keptThreadId === threadId) return false;
   const row = asks.get(threadId);
   if (row) return row.keptAt == null;

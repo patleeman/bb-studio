@@ -136,7 +136,7 @@ export interface AgentConfigDeps {
   getRunners: () => Runners;
   getMemoryService: () => MemoryService;
   /** Ask v1 (src/ask/): whether a session is a quick question's (its own instructions and tools; no persona, skills or Memory block). */
-  isAskSession: (threadId: string, pluginMetadata: Record<string, unknown> | null | undefined) => boolean;
+  isAskSession: (threadId: string, pluginMetadata: Record<string, unknown> | null | undefined, thread?: { sourceThreadId?: string | null; originKind?: string | null }) => boolean;
 }
 
 /**
@@ -235,9 +235,9 @@ export async function setupAgentConfig({
     if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
-    // An ask (src/ask/): no persona, no skills, its own short instructions; a Bot conversation's tools in the "ask" scope
-    // (tool-scope.ts leaves out file edits and a conversation's own tools).
-    if (isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined)) {
+    // An ask (src/ask/): no persona, no skills, its own short instructions; of a Bot conversation's tools, only the
+    // reads the "ask" scope allows (tool-scope.ts ASK_READS).
+    if (isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined, { sourceThreadId: context.thread.sourceThreadId, originKind: context.origin.kind })) {
       const askTools = conversationTools(off);
       const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
       const build = (extra: readonly string[]) => {

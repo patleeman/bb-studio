@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFER_LOADING_KEY, DEFER_NAMESPACE, LEAN_LOADED, LOADED, ON_DEMAND_EXTRAS, scopeEntries, scopeTools, searchScoped, TRIO_TOOLS, trioInstructions, type ScopeKind } from "./tool-scope";
+import { DEFER_LOADING_KEY, DEFER_NAMESPACE, LEAN_LOADED, LOADED, ON_DEMAND_EXTRAS, ASK_READS, scopeEntries, scopeTools, searchScoped, TRIO_TOOLS, trioInstructions, type ScopeKind } from "./tool-scope";
 
 // A conversation's full list, as Studio's configure() builds it.
 const CONVERSATION_FULL = [
@@ -43,34 +43,38 @@ describe("tool scope by thread kind", () => {
     for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
   });
 
-  it("gives an ask every tool a Bot's conversation has, but file edits and a conversation's own", () => {
-    const full = [...CONVERSATION_FULL, "feed_publish", "feed_update", "feed_resolve", "signals_card_draft"];
-    const reach = (each: ReturnType<typeof scopeTools>) => new Set([...each.loaded, ...each.onDemand]);
-    const conversation = reach(scopeTools({ kind: "conversation", full, providerId: "codex", lean: false, deferSupported: true, extras: ON_DEMAND_EXTRAS }));
-    const ask = scopeTools({ kind: "ask", full: [...full, "conversation_adopt"], providerId: "codex", lean: false, deferSupported: true, extras: ON_DEMAND_EXTRAS });
+  it("gives an ask exactly its reads, on Codex and in lean mode, and no tool Studio adds later", () => {
+    const full = [...CONVERSATION_FULL, "feed_publish", "feed_update", "feed_resolve", "signals_card_draft", "conversation_adopt"];
+    const reach = (each: ReturnType<typeof scopeTools>) => [...each.loaded, ...each.onDemand].sort();
+    const ask = scopeTools({ kind: "ask", full, providerId: "codex", lean: false, deferSupported: true, extras: ON_DEMAND_EXTRAS });
     // Loaded: a page and the user's items, so "list my Studio items" needs no search.
     expect(ask.loaded).toEqual(["pages_read", "studio_list_items"]);
-    const left = ["code_edit", "bot_needs_you", "bot_finish_done", "conversation_continue_new"];
-    expect([...reach(ask)].sort()).toEqual([...conversation].filter((name) => !left.includes(name)).sort());
-    for (const name of [...left, "conversation_adopt"]) expect(reach(ask).has(name)).toBe(false);
-    expect(ask.onDemand).toEqual(expect.arrayContaining(["bot_history_search", "bot_skill_view", "automation_create", "feed_publish", "code_show", "workbench_open", "studio_move_items", "studio_open_items", "theme"]));
+    expect(reach(ask)).toEqual([...ASK_READS].sort());
+    // Every write a conversation has stays out.
+    const writes = ["automation_create", "automation_update", "automation_run_now", "automation_delete", "automation_pause", "automation_resume", "runner_migrate",
+      "bot_skill_edit", "bot_profile_update", "bot_state", "feed_publish", "feed_update", "feed_resolve", "studio_delete_items", "studio_move_items", "studio_tag_items",
+      "pages_create", "pages_edit", "pages_comments", "design_write_screen", "design_edit_screen", "whiteboard_update", "apps_create", "apps_live", "minis_update", "minis_data",
+      "area_update", "theme", "presence", "workbench_open", "studio_workspace", "studio_open_items", "studio_close_tabs", "code_show", "code_edit",
+      "bot_needs_you", "bot_finish_done", "conversation_continue_new", "conversation_adopt"];
+    for (const name of writes) expect(reach(ask), name).not.toContain(name);
+    // A tool Studio registers later reaches a conversation, not an ask, until it's added to ASK_READS.
+    const later = [...full, "studio_new_write"];
+    expect(scopeTools({ kind: "conversation", full: later, providerId: "codex", lean: false, deferSupported: true }).onDemand).toContain("studio_new_write");
+    for (const lean of [false, true]) expect(reach(scopeTools({ kind: "ask", full: later, providerId: "acp-opencode", lean, deferSupported: false, extras: ON_DEMAND_EXTRAS }))).toEqual([...ASK_READS].sort());
     // On Codex the rest are deferred: its own tool search finds them.
     expect(ask.delivery).toBe("defer");
     const entries = scopeEntries(ask, NONE);
     expect(names(entries).slice(0, 2)).toEqual(["pages_read", "studio_list_items"]);
-    expect(entries.find((entry) => typeof entry !== "string" && entry.name === "studio_move_items")).toMatchObject({ parameters: { [DEFER_LOADING_KEY]: DEFER_NAMESPACE } });
+    expect(entries.find((entry) => typeof entry !== "string" && entry.name === "automation_list")).toMatchObject({ parameters: { [DEFER_LOADING_KEY]: DEFER_NAMESPACE } });
   });
 
-  it("offers the items tools on demand to every kind, and the workspace tabs not to a worker or a runner", () => {
+  it("offers the items tools on demand; a worker or a runner lists and tags but never deletes, moves or opens tabs", () => {
     const withExtras = (kind: ScopeKind) => scopeTools({ kind, full: CONVERSATION_FULL, providerId: "acp-opencode", lean: false, deferSupported: false, extras: ON_DEMAND_EXTRAS });
     expect(withExtras("conversation").onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items", "studio_workspace", "studio_open_items", "studio_close_tabs"]));
-    const worker = withExtras("worker");
-    expect(worker.onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_move_items"]));
-    const runner = withExtras("runner");
-    expect(runner.onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_move_items"]));
-    for (const name of ["studio_workspace", "studio_open_items", "studio_close_tabs"]) {
-      expect(worker.onDemand).not.toContain(name);
-      expect(runner.onDemand).not.toContain(name);
+    for (const kind of ["worker", "runner"] as const) {
+      const each = withExtras(kind);
+      expect(each.onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_tag_items"]));
+      for (const name of ["studio_delete_items", "studio_move_items", "studio_workspace", "studio_open_items", "studio_close_tabs"]) expect(each.onDemand, `${kind} ${name}`).not.toContain(name);
     }
   });
 
