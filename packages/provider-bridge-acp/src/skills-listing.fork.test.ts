@@ -8,6 +8,7 @@ const PREAMBLE =
 
 function instructionsFor(options: Partial<AcpSessionExecutionOptions>): string | undefined {
   const params = buildAcpSessionParams({
+    additionalDirectories: [],
     additionalWorkspaceWriteRoots: [],
     cwd: "/workspace",
     options: { permissionMode: "full", ...options },
