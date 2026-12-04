@@ -172,9 +172,9 @@
       "budget": 24
     },
     "apps/server/src/services/threads/dispatch-attempt.ts": {
-      "seam": "import-sync, system-compaction, thread-notices",
-      "intent": "When startsNoTurn(thread, input) (services/threads/turnless-dispatch.fork.ts) says the attempt is the first dispatch of a pending fork with an empty input, runDispatchAttempt skips the message.dispatch hook pass and waitOn returns dispatched without writing a queued row. An empty-input fork (Reply in thread) then starts as an idle fork even when the concurrency limit is full, and never stores an empty queued message. compactThreadContext takes an optional reason; with one it dispatches with systemCompactionNotice(reason) (system-compaction.fork.ts, imported at the top of the file), so the compaction turn is the system's and its request carries { kind: \"compaction\", reason }, and runOperationDispatch passes the attempt's systemNotice on to sendThreadMessage. Without a reason the compaction is the user's, as upstream. resolveDispatchAuthor is told systemAuthored(systemNotice, senderThreadId) (automation-notice.fork.ts, imported at the top of the file): an automated input another thread sent stays that thread's turn; every other notice is the system's, as upstream.",
-      "budget": 12
+      "seam": "import-sync, system-compaction, thread-notices, agent-sender",
+      "intent": "When startsNoTurn(thread, input) (services/threads/turnless-dispatch.fork.ts) says the attempt is the first dispatch of a pending fork with an empty input, runDispatchAttempt skips the message.dispatch hook pass and waitOn returns dispatched without writing a queued row. An empty-input fork (Reply in thread) then starts as an idle fork even when the concurrency limit is full, and never stores an empty queued message. compactThreadContext takes an optional reason; with one it dispatches with systemCompactionNotice(reason) (system-compaction.fork.ts, imported at the top of the file), so the compaction turn is the system's and its request carries { kind: \"compaction\", reason }, and runOperationDispatch passes the attempt's systemNotice on to sendThreadMessage. Without a reason the compaction is the user's, as upstream. resolveDispatchAuthor is told systemAuthored(systemNotice, senderThreadId) (automation-notice.fork.ts, imported at the top of the file): an automated input another thread sent stays that thread's turn; every other notice is the system's, as upstream. admitPendingThread passes requestThreadProvision ...spawnFirstTurnEscalation(args.author, args.payload, startContext) (agent-sender.fork.ts, imported at the top of the file): a pending thread's first turn that is the agent's only through the dispatch's startedOnBehalfOf (no sender in the message, none in the start context: a spawn from an agent) starts with the user's escalation (ask); another thread's message and a fork's seed keep upstream's.",
+      "budget": 14
     },
     "apps/server/src/services/threads/thread-lifecycle.ts": {
       "seam": "fork-transcript",
@@ -182,14 +182,19 @@
       "budget": 4
     },
     "apps/server/src/services/threads/thread-send.ts": {
-      "seam": "import-sync, thread-successor, thread-notices",
-      "intent": "ensureThreadIsWritable ends with ensureForkThreadWritable(thread) (services/threads/thread-write-guards.fork.ts), which throws a 409 thread_read_only for the first registered fork guard that refuses; fork-import registers the mirrored-thread guard. This one call also covers the queue path. The archived check calls throwArchivedThread(thread) (services/threads/thread-successor.fork.ts), the same 409 thread_not_writable that also names the live thread a handoff left (details.successorThreadId). Permission escalation is resolved for escalationInitiator(initiator, systemNotice) (automation-notice.fork.ts, imported at the top of the file): an automated input keeps the user's escalation (ask), every other system turn keeps upstream's. The author is resolved with systemAuthored(systemNotice, senderThreadId), the same rule as at dispatch.",
-      "budget": 10
+      "seam": "import-sync, thread-successor, thread-notices, agent-sender",
+      "intent": "ensureThreadIsWritable ends with ensureForkThreadWritable(thread) (services/threads/thread-write-guards.fork.ts), which throws a 409 thread_read_only for the first registered fork guard that refuses; fork-import registers the mirrored-thread guard. This one call also covers the queue path. The archived check calls throwArchivedThread(thread) (services/threads/thread-successor.fork.ts), the same 409 thread_not_writable that also names the live thread a handoff left (details.successorThreadId). Permission escalation is resolved for escalationInitiator(initiator, systemNotice) (automation-notice.fork.ts, imported at the top of the file): an automated input keeps the user's escalation (ask), every other system turn keeps upstream's. The author is resolved with systemAuthored(systemNotice, senderThreadId), the same rule as at dispatch. resolveMessageSenderThreadId accepts the target thread itself as sender (an agent's message to its own thread is its turn, recorded with that sender); both agentThreadMessage wrappings skip a sender that is the target thread, so the agent never reads its own message as another agent's to answer; escalationInitiator gets senderThreadId === thread.id, which keeps such a turn's escalation ask.",
+      "budget": 16
     },
     "apps/server/src/services/threads/thread-create.ts": {
-      "seam": "import-sync, idle-thread",
-      "intent": "assertForkSourceHost returns early when forkHostStandsIn(sourceThread, sourceHostId, childHostId) (services/threads/thread-fork-hosts.fork.ts) says yes; fork-import registers one that lets a mirrored thread, whose environment is on the bb machine it was imported from, be forked onto this machine. A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message.",
-      "budget": 6
+      "seam": "import-sync, idle-thread, agent-sender",
+      "intent": "assertForkSourceHost returns early when forkHostStandsIn(sourceThread, sourceHostId, childHostId) (services/threads/thread-fork-hosts.fork.ts) says yes; fork-import registers one that lets a mirrored thread, whose environment is on the bb machine it was imported from, be forked onto this machine. A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message. createPendingThreadAndAttemptFirstDispatch passes attemptDispatch startedOnBehalfOf: spawnedOnBehalfOf(deps.db, args.request) (agent-sender.fork.ts, imported at the top of the file): a create with a live senderThreadId (bb thread spawn from an agent) dispatches its first turn as that thread's agent turn; the start context keeps the request's own startedOnBehalfOf, so the thread still runs (only a fork seeds without running).",
+      "budget": 9
+    },
+    "apps/server/src/services/threads/thread-provisioning.ts": {
+      "seam": "agent-sender",
+      "intent": "RequestThreadProvisionArgs takes an optional escalationInitiator, and requestThreadProvision stores it (else the author's initiator) as the provision context's initiator, which only the thread start's permission escalation reads; the turn request event keeps the author's initiator. dispatch-attempt passes it for a spawn's first turn (agent-sender seam).",
+      "budget": 3
     },
     "apps/server/src/start-server.ts": {
       "seam": "import-sync, cli-name",
@@ -652,9 +657,9 @@
       "budget": 1
     },
     "apps/server/src/routes/threads/actions.ts": {
-      "seam": "system-compaction",
-      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext.",
-      "budget": 4
+      "seam": "system-compaction, agent-sender",
+      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext. POST /threads/:id/send passes acceptThreadSendRequest withCallerSender(payload, thread, resolveRequestSource(...)) (agent-sender.fork.ts, imported at the top of the file): a CLI send with no senderThreadId whose caller header names the target thread records that thread as sender.",
+      "budget": 7
     },
     "packages/domain/src/system-message.ts": {
       "seam": "system-compaction, thread-notices",
@@ -792,9 +797,9 @@
       "budget": 3
     },
     "apps/server/src/services/threads/thread-edit-message.ts": {
-      "seam": "provider-move",
-      "intent": "editThreadMessage calls assertEditTargetAfterProviderMove (provider-move-state.fork.ts, imported at the top) on the request resolveEditableTurn chose, and again on the target it resolves after stopping the thread (a move may commit in between), so an edit of a request at or before the thread's newest provider move, or one whose rewind would return to a turn at or before it, is refused with 409 crosses_provider_move: it would rewind the old provider's session on the new one and cut the move record away.",
-      "budget": 3
+      "seam": "provider-move, agent-sender",
+      "intent": "editThreadMessage calls assertEditTargetAfterProviderMove (provider-move-state.fork.ts, imported at the top) on the request resolveEditableTurn chose, and again on the target it resolves after stopping the thread (a move may commit in between), so an edit of a request at or before the thread's newest provider move, or one whose rewind would return to a turn at or before it, is refused with 409 crosses_provider_move: it would rewind the old provider's session on the new one and cut the move record away. editThreadMessage first replaces args.payload with withoutSelfSender(args.payload, args.thread) (agent-sender.fork.ts, imported at the top of the file): an edit naming its own thread as sender is the user's edit, as before the target could be its own sender.",
+      "budget": 5
     },
     "apps/server/src/services/threads/thread-fork.ts": {
       "seam": "provider-move",
