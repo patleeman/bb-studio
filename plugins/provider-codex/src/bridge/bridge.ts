@@ -613,6 +613,7 @@ function constructionSignature(
     memoryEnabled: sessionOptions.memoryEnabled ?? null,
     providerSubagentsEnabled: sessionOptions.providerSubagentsEnabled ?? null,
     computerUseEnabled: sessionOptions.computerUseEnabled ?? null,
+    readOnlySandbox: sessionOptions.readOnlySandbox ?? null,
     envHash,
   });
 }
