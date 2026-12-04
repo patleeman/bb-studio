@@ -5,7 +5,7 @@ import { z } from "zod";
 import { FEED_GROUP_CAP_MAX, FEED_PUBLISHER_CAP, FEED_WONT_DO_REASON_MAX, feedGroupCap, feedHandledSpec, feedRpcContract, type FeedCallbackInput, type FeedItem, type FeedPublishSpec } from "./contract";
 import { FEED_ACTION_MARKER, FEED_CLOSED_MARKER, wontDoReason, FEED_REOPENED_MARKER, FEED_FEEDBACK_MARKER, FEED_GONE_NOTE, FEED_OFF_MARKER, FEED_SYSTEM, FEED_TRIGGER_OWNER, FEED_WORKING_TIMEOUT_MS, FeedError, FeedPublisherGone, FeedService, type FeedDeps } from "./service";
 import { FeedStore } from "./store";
-import { FeedValidationError, defaultEdits, primaryBlocked, validatePublish } from "./validate";
+import { FeedValidationError, FLAG_ONLY_PRIMARY, defaultEdits, primaryBlocked, refusedOnlyAsFlag, validatePublish } from "./validate";
 import { EXAMPLES } from "./test/items";
 import { LONG_BRIEF } from "./test/brief";
 import { STATUS_UPDATE, STATUS_UPDATE_HTML } from "./test/update";
@@ -130,6 +130,19 @@ describe("validatePublish", () => {
     // An "OK" the publisher performs is still flag-only; an OK that closes the card read is an information card's own.
     expect(() => validatePublish({ ...flag, primary: { id: "ok", label: "OK" } }, T0)).toThrow(/only flags the item/);
     expect(() => validatePublish({ ...flag, primary: undefined, secondary: undefined, doneLabel: undefined, actions: [{ id: "ok", label: "OK", type: "close", outcome: "read" }] }, T0)).not.toThrow();
+  });
+
+  it("codes a flag-only primary, so a publisher can tell it from any other refusal", () => {
+    const refusal = (spec: unknown) => { try { validatePublish(spec, T0); } catch (error) { return error; } throw new Error("accepted"); };
+    const flag = refusal(email({ kind: "text", payload: { markdown: "Dana wrote." }, primary: { id: "open", label: "Open" }, secondary: [] }));
+    expect((flag as FeedValidationError).codes).toEqual([{ code: FLAG_ONLY_PRIMARY, actionId: "open" }]);
+    expect(refusedOnlyAsFlag(flag, "open")).toBe(true);
+    expect(refusedOnlyAsFlag(flag, "archive")).toBe(false);
+    // With another problem too, or only another problem, it isn't the flag-only refusal alone.
+    expect(refusedOnlyAsFlag(refusal(email({ kind: "text", payload: { markdown: "Dana wrote." }, primary: { id: "open", label: "Open" }, secondary: [], expiresAt: T0 - 1 })), "open")).toBe(false);
+    const expired = refusal(email({ expiresAt: T0 - 1 }));
+    expect((expired as FeedValidationError).codes).toEqual([]);
+    expect(refusedOnlyAsFlag(new Error("A primary action like"), "open")).toBe(false);
   });
 
   it("refuses a payload that doesn't match the kind", () => {

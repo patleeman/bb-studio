@@ -5,7 +5,7 @@ import { FeedStore } from "../feed/store";
 import { validatePublish } from "../feed/validate";
 import { migratedSqlDb } from "../test/migrated-db";
 import { sourceConfigSchema } from "./config";
-import { COUNTED_OUTCOMES, historyWinner, RANK_DEFAULT, rankCard, senderKeys } from "./rank";
+import { COUNTED_OUTCOMES, historyWinner, RANK_DEFAULT, RANKABLE, rankCard, senderKeys } from "./rank";
 import { ASK_CONCURRENCY, rule, type RulesDeps } from "./rules";
 
 const T0 = Date.UTC(2026, 11, 1, 15, 0);
@@ -132,13 +132,42 @@ describe("ranking an email card's primary", () => {
     expect(run.asked).toEqual([]);
   });
 
+  it("never puts Mark read first: a sender the user marks read still gets a card the feed takes, Archive first", async () => {
+    // The user usually marks this sender's mail read (an Informed Delivery digest): history and Jev both favour Mark read.
+    const history = { "ines@northwind.example": ["read", "read", "read", "already_read", "archived"] };
+    const byHistory = deps([cardResult("1", "history")], { history });
+    const withJev = deps([cardResult("2", "history+jev")], { history, ask: async (input) => { withJev.asked.push(input); return pick("read", 0.95); } });
+    const rulings = new Map([...await rule("mail", config, [event("1")], byHistory.deps, T0), ...await rule("mail", config, [event("2")], withJev.deps, T0)]);
+    for (const id of ["1", "2"]) {
+      const ranked = rulings.get(id)!;
+      expect(ids(ranked.card?.actions)).toEqual(["archive", "send", "forward", "snooze", "read", "wont_do"]);
+      expect(ranked.note).toMatch(/^primary: archive /);
+      // The feed's own check takes the ranked card.
+      expect(() => validatePublish({ key: `k${id}`, ...ranked.card }, T0)).not.toThrow();
+    }
+    // Jev was asked (Mark read can't win the history), but Mark read wasn't an option, and its pick of it isn't taken.
+    expect(Object.keys(withJev.asked[0]!.questions.primary!.criteria)).not.toContain("read");
+    expect(rulings.get("2")!.note).toMatch(/^primary: archive \(Jev unsure\)/);
+  });
+
+  it("only ranks actions the feed takes as a primary", () => {
+    for (const id of Object.keys(RANKABLE)) {
+      const first = card(undefined, id === "send" ? { draft: { body: "Sure" } } : {});
+      const actions = [first.actions.find((entry) => typeof entry !== "string" && entry.id === id)!, ...first.actions.filter((entry) => typeof entry === "string" || entry.id !== id)];
+      expect(() => validatePublish({ key: id, ...first, actions }, T0), id).not.toThrow();
+    }
+    // Mark read first is what the feed refuses.
+    expect(() => validatePublish({ key: "read", ...card(), actions: [script("read"), script("archive"), "snooze", "wont_do"] }, T0)).toThrow(/only flags the item/);
+  });
+
   it("asks Jev once among the card's rankable actions when there is no history, showing it no body", async () => {
-    const run = deps([cardResult("1", "history+jev")], { ask: async (input) => { run.asked.push(input); return pick("read", 0.8); } });
+    const run = deps([cardResult("1", "history+jev")], { ask: async (input) => { run.asked.push(input); return pick("forward", 0.8); } });
     const ruling = (await rule("mail", config, [event("1")], run.deps, T0)).get("1")!;
-    expect(ids(ruling.card?.actions)).toEqual(["read", "archive", "send", "forward", "snooze", "wont_do"]);
-    expect(ruling.note).toMatch(/^primary: read \(Jev 80%\)/);
+    expect(ids(ruling.card?.actions)).toEqual(["forward", "archive", "send", "snooze", "read", "wont_do"]);
+    expect(ruling.note).toMatch(/^primary: forward \(Jev 80%\)/);
     expect(run.asked).toHaveLength(1);
-    expect(Object.keys(run.asked[0]!.questions.primary!.criteria)).toEqual(["archive", "send", "forward", "read"]);
+    // Mark read is no option: it only flags the email, and the feed refuses it as a primary.
+    expect(Object.keys(run.asked[0]!.questions.primary!.criteria)).toEqual(["archive", "send", "forward"]);
     expect(JSON.stringify(run.asked[0]!.state)).toMatch(/Renewal 1/);
     expect(JSON.stringify(run.asked)).not.toMatch(/secret/);
   });
@@ -183,12 +212,12 @@ describe("ranking an email card's primary", () => {
 
     // History decides: the routing ask carries no primary question.
     const known = deps([{ ...ask("history+jev"), id: "1" }], {
-      history: { "ines@northwind.example": ["read", "read", "read"] },
+      history: { "ines@northwind.example": ["forwarded", "forwarded", "forwarded"] },
       ask: async (input) => { known.asked.push(input); return { ok: true, answers: { route: { type: "choice", choice: "card", confidence: 0.9 } } }; },
     });
     const byHistory = (await rule("mail", config, [event("1")], known.deps, T0)).get("1")!;
     expect(known.asked.map((input) => Object.keys(input.questions))).toEqual([["route"]]);
-    expect(ids(byHistory.card?.actions)[0]).toBe("read");
+    expect(ids(byHistory.card?.actions)[0]).toBe("forward");
   });
 
   it("routes with Jev even when its answer to the folded primary is bad: the real checks refuse it, the route is asked alone", async () => {
