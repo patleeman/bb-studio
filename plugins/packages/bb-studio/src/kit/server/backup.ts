@@ -4,9 +4,7 @@
 import { createHash } from "node:crypto";
 import { constants, copyFile, link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import type { z as Zod } from "zod";
-import { BACKUP_SESSION_PATTERN, RestoreTally, studioBackupSchemas, type RestoreReport } from "../backup";
+import { BACKUP_SESSION_PATTERN, RestoreTally, type RestoreReport } from "../backup";
 import { STUDIO_PLUGIN_ID } from "../contract";
 
 /** A JSON file larger than this is refused rather than read into memory. */
@@ -178,18 +176,3 @@ export async function runRestore(
   return tally.result();
 }
 
-/**
- * Registers `studio_backup` and `studio_restore` for this add-on. They're
- * published for discovery: an add-on without them is reported as skipped.
- */
-export function registerStudioBackup(bb: Pick<BbPluginApi, "rpc" | "server" | "pluginId">, z: typeof Zod, handlers: BackupHandlers): void {
-  const schemas = studioBackupSchemas(z);
-  const dir = (session: string) => backupSectionDir(bb.server.experimental_dataDir, session, bb.pluginId);
-  bb.rpc.register(schemas.provider, {
-    studio_backup: ({ session }) => runBackup(dir(session), handlers),
-    studio_restore: ({ session, ...input }) => runRestore(dir(session), handlers, input),
-  }, {
-    experimental_discoverable: true,
-    experimental_description: "BB Studio backup: saves and restores this plugin's items for `bb studio backup` and `bb studio restore`.",
-  });
-}

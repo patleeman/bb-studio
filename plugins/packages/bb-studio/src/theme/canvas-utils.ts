@@ -13,10 +13,6 @@ export interface AtlasBox {
 
 export const TAU = Math.PI * 2;
 
-export function clamp(value: number, low: number, high: number): number {
-  return Math.min(high, Math.max(low, value));
-}
-
 /** Deterministic Mulberry32 PRNG returning values in [0, 1). */
 export function seeded(seed: number): Random {
   let state = seed >>> 0;

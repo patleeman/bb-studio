@@ -14,10 +14,10 @@
 //   which that thread's agent doesn't answer.
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { splitUsed, summaryOf, titleOf } from "./answer";
-import type { AskDetail, AskModelOption, AskView } from "./contract";
+import type { AskDetail, AskView } from "./contract";
 import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
-import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, keptNote, threadContextNote } from "./instructions";
-import { ASK_MODEL_PREFERENCES, ASK_TIERS, canRunAsks, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
+import { aboutNote, ADDED_TO_THREAD_NOTE, keptNote, threadContextNote } from "./instructions";
+import { chooseAskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
 
@@ -54,7 +54,6 @@ export interface AskSdk {
     update(args: Record<string, unknown>): Promise<unknown>;
     archive(args: { threadId: string }): Promise<unknown>;
     updatePluginMetadata?(args: { threadId: string; set: Record<string, unknown> }): Promise<unknown>;
-    stop(args: { threadId: string }): Promise<unknown>;
     interactions: { list(args: { threadId: string }): Promise<unknown> };
     timeline(args: Record<string, unknown>): Promise<unknown>;
     events: { list(args: Record<string, unknown>): Promise<unknown> };
@@ -219,21 +218,6 @@ export class AskService {
     return sealed;
   }
 
-  async models(): Promise<{ fast: AskModelOption | null; strong: AskModelOption | null; options: AskModelOption[] }> {
-    const catalog = await this.catalog();
-    const { models } = catalog;
-    const usable = usableIn(catalog);
-    const settings = this.deps.settings();
-    const option = (model: AskModel | null, tier: AskTier | null): AskModelOption | null => model ? { providerId: model.providerId, model: model.model, label: this.label(model.providerId, model.model), tier } : null;
-    const fast = option(modelForTier("fast", settings.fast, models, usable), "fast");
-    const strong = option(modelForTier("strong", settings.strong, models, usable), "strong");
-    const options: AskModelOption[] = [];
-    const add = (each: AskModelOption | null) => { if (each && !options.some((known) => known.providerId === each.providerId && known.model === each.model)) options.push(each); };
-    add(fast); add(strong);
-    for (const tier of ASK_TIERS) for (const each of ASK_MODEL_PREFERENCES[tier]) if (usable(each.providerId) && models.get(each.providerId)?.has(each.model)) add(option(each, null));
-    return { fast, strong, options };
-  }
-
   /**
    * Whether ⌘J (Ctrl+J) reaches the Ask field: BB lists each command's live
    * binding, and on a BB where another command (the side panel) holds Mod+J
@@ -268,14 +252,12 @@ export class AskService {
     return lines.join("\n\n");
   }
 
-  /** `followUpOf` is internal: a follow-up on another provider starts a new ask that's told about the earlier one. */
-  async start(input: { text: string; tier?: AskTier; pick?: { providerId: string; model: string }; contextThreadId?: string; about?: string; origin?: AskOrigin; asThread?: boolean; followUpOf?: { question: string; summary: string | null } }): Promise<{ ask: AskView | null; threadId: string }> {
+  async start(input: { text: string; contextThreadId?: string; about?: string; origin?: AskOrigin; asThread?: boolean }): Promise<{ ask: AskView | null; threadId: string }> {
     const text = input.text.trim();
     if (!text) throw new AskError("Type a question.");
     if (input.asThread) return { ask: null, threadId: await this.deps.startConversation(text) };
     const catalog = await this.catalog();
-    const route = { text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models };
-    const chosen = chooseAskModel({ ...route, usable: usableIn(catalog) });
+    const chosen = chooseAskModel({ text, settings: this.deps.settings(), installed: catalog.models, usable: usableIn(catalog) });
     if (!chosen) throw new AskError(NO_ASK_PROVIDER, "unavailable");
     // An ask beside another ask reads nothing: only a real thread is context.
     const contextThreadId = input.contextThreadId && !this.deps.store.hidden(input.contextThreadId) ? input.contextThreadId : null;
@@ -297,7 +279,6 @@ export class AskService {
       { type: "text", text, mentions: [] },
       ...(contextThreadId ? [{ type: "text", text: threadContextNote({ threadId: contextThreadId, title: contextTitle ?? "this thread", transcript }), mentions: [], visibility: "agent-only" }] : []),
       ...(input.about?.trim() ? [{ type: "text", text: aboutNote(input.about), mentions: [], visibility: "agent-only" }] : []),
-      ...(input.followUpOf ? [{ type: "text", text: followUpNote(input.followUpOf), mentions: [], visibility: "agent-only" }] : []),
     ];
     const spawned = this.deps.store.beginSpawn({ title, providerId: model.providerId });
     let made: Record<string, unknown>;
@@ -331,34 +312,6 @@ export class AskService {
     const row = this.deps.store.get(id);
     if (!row) throw new AskError(`No ask ${id}.`, "not_found");
     return row;
-  }
-
-  async send(input: { id: string; text: string; tier?: AskTier; pick?: { providerId: string; model: string } }): Promise<{ ask: AskView }> {
-    const row = this.need(input.id);
-    const text = input.text.trim();
-    if (!text) throw new AskError("Type a question.");
-    let model = { providerId: row.providerId, model: row.model, tier: row.tier };
-    // An ask from before Ask ran only on Codex moves its follow-up to Codex.
-    const sandboxed = canRunAsks(row.providerId);
-    if (input.tier || input.pick || !sandboxed) {
-      const catalog = await this.catalog();
-      const chosen = chooseAskModel({ text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models, usable: usableIn(catalog) });
-      if (!chosen && !sandboxed) throw new AskError(NO_ASK_PROVIDER, "unavailable");
-      if (chosen && chosen.model.providerId !== row.providerId) {
-        // A thread can't change provider: the follow-up starts a new ask that reads this one.
-        const started = await this.start({ text, pick: chosen.model, origin: row.origin, followUpOf: { question: row.question, summary: row.summary }, ...(row.contextThreadId ? { contextThreadId: row.contextThreadId } : {}) });
-        return { ask: started.ask! };
-      }
-      if (chosen) model = { providerId: chosen.model.providerId, model: chosen.model.model, tier: chosen.tier };
-    }
-    await this.deps.sdk.threads.send({
-      threadId: row.threadId, mode: "queue-if-active",
-      input: [{ type: "text", text, mentions: [] }],
-      ...(model.model !== row.model ? { model: model.model, executionInputSources: { model: "explicit" } } : {}),
-    });
-    this.deps.store.followUp(row.threadId, model);
-    this.deps.changed(row.threadId);
-    return { ask: this.view(this.need(row.threadId)) };
   }
 
   async list(input: { query?: string; limit?: number; before?: number }): Promise<{ asks: AskView[] }> {
@@ -529,12 +482,6 @@ export class AskService {
     });
     this.deps.store.addedTo(row.threadId, threadId);
     this.deps.changed(row.threadId);
-    return { ok: true };
-  }
-
-  async stop(id: string): Promise<{ ok: true }> {
-    const row = this.need(id);
-    await this.deps.sdk.threads.stop({ threadId: row.threadId }).catch(() => undefined);
     return { ok: true };
   }
 }

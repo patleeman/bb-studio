@@ -17,8 +17,8 @@ export interface AskWiringDeps {
 
 /**
  * Whether a session is an ask's: a stored ask not kept as a thread, or (before its row exists) one spawned with the ask
- * flag. A fork never is (an ask is spawned, never forked): Keep as thread's fork copies the ask's metadata and BB sets
- * its session up before Keep records it, and it must get a conversation's tools, not an ask's reads.
+ * flag. A fork never is (an ask is spawned, never forked): a fork of an ask (BB's Fork conversation) copies the ask's
+ * metadata, and it must get a conversation's tools, not an ask's reads.
  */
 export function isAskSession(asks: AskStore, threadId: string, pluginMetadata: Record<string, unknown> | null | undefined, thread?: { sourceThreadId?: string | null; originKind?: string | null }): boolean {
   if (thread?.sourceThreadId || thread?.originKind === "fork") return false;
@@ -55,14 +55,11 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
 
   bb.rpc.register(askRpcContract, {
     "ask.start": (input, context) => run(context, () => service.start(input)),
-    "ask.send": (input, context) => run(context, () => service.send(input)),
     "ask.list": (input, context) => run(context, () => service.list(input)),
     "ask.get": (input, context) => run(context, () => service.get(input)),
     "ask.keep": ({ id }, context) => run(context, () => service.keep(id)),
     "ask.addToThread": ({ id, threadId }, context) => run(context, () => service.addToThread(id, threadId)),
     "ask.isAsk": ({ threadId }, context) => run(context, () => ({ ask: asks.ofThread(threadId) != null })),
-    "ask.stop": ({ id }, context) => run(context, () => service.stop(id)),
-    "ask.models": (_input, context) => run(context, () => service.models()),
     "ask.shortcut": (_input, context) => run(context, () => service.shortcut()),
   });
 

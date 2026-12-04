@@ -175,14 +175,13 @@ describe("an ask's session and spawn", () => {
     expect(isAskSession(asks, "thr_a", null)).toBe(true);
     asks.kept("thr_a", "thr_a_fork");
     expect(isAskSession(asks, "thr_a", { studioAsk: true })).toBe(false);
-    // The conversation it was kept as gets the Bot's setup, whatever metadata its fork copied.
+    // The conversation it was kept as gets the Bot's setup.
     expect(isAskSession(asks, "thr_a_fork", { studioAsk: true })).toBe(false);
   });
 
-  it("never takes a fork for an ask, though it copied the flag and Keep hasn't recorded it yet", () => {
+  it("never takes a fork of an ask for an ask, though it copied the flag", () => {
     const asks = store();
     asks.insert({ threadId: "thr_b", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "field" });
-    // BB sets up the fork's session while threads.fork runs: before Keep records the fork or clears the flag.
     expect(isAskSession(asks, "thr_b_fork", { studioAsk: true }, { sourceThreadId: "thr_b", originKind: "fork" })).toBe(false);
     expect(isAskSession(asks, "thr_b_fork", { studioAsk: true }, { sourceThreadId: null, originKind: "fork" })).toBe(false);
     expect(isAskSession(asks, "thr_new", { studioAsk: true }, { sourceThreadId: null, originKind: null })).toBe(true);

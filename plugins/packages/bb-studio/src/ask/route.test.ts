@@ -45,16 +45,12 @@ describe("Ask's model routing", () => {
     expect(modelForTier("fast", "", installed({}))).toBeNull();
   });
 
-  it("chooses per ask: a Codex pick, else the picked tier, else the question's", () => {
+  it("chooses per ask: the tier the question needs, on Codex", () => {
     const models = installed({ antigravity: ["claude-sonnet-5-5", "claude-opus-5-5"], codex: ["gpt-6-luna", "gpt-6.2-sol"] });
     const settings = {};
     expect(chooseAskModel({ text: "18 oz in grams", settings, installed: models })).toMatchObject({ tier: "fast", model: { model: "gpt-6-luna", reasoningLevel: "low" } });
     expect(chooseAskModel({ text: "Why is the sky blue?", settings, installed: models })).toMatchObject({ tier: "strong", model: { model: "gpt-6-luna", reasoningLevel: "max" } });
-    expect(chooseAskModel({ text: "18 oz in grams", tier: "strong", settings, installed: models })?.model.reasoningLevel).toBe("max");
-    expect(chooseAskModel({ text: "18 oz in grams", pick: { providerId: "codex", model: "gpt-6.2-sol" }, settings, installed: models })?.model.model).toBe("gpt-6.2-sol");
-    // A pick that isn't installed, or isn't Codex, falls back to the tier's model.
-    expect(chooseAskModel({ text: "18 oz in grams", pick: { providerId: "codex", model: "gpt-9" }, settings, installed: models })?.model.model).toBe("gpt-6-luna");
-    expect(chooseAskModel({ text: "18 oz in grams", pick: { providerId: "antigravity", model: "claude-opus-5-5" }, settings, installed: models })?.model).toMatchObject({ providerId: "codex", model: "gpt-6-luna" });
+    expect(chooseAskModel({ text: "Why is the sky blue?", settings: { strong: "codex/gpt-6.2-sol" }, installed: models })?.model.model).toBe("gpt-6.2-sol");
     expect(chooseAskModel({ text: "hi", settings, installed: installed({ antigravity: ["claude-sonnet-5-5"] }) })).toBeNull();
   });
 });

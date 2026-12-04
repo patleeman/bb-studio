@@ -12,9 +12,6 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 type Sdk = BbPluginApi["sdk"];
 
-/** What a schedule says when a thread has no model and nothing to fall back on: plain words with the action. */
-export const NO_MODEL = "has no model yet. Choose a model for it (open it and pick one in the composer, or set the Bot's default model in Bot settings).";
-
 /** A model to fall back on: the Bot's default model, when it has one. */
 export type PreferredModel = { providerId: string; model: string; reasoning?: string | null } | null | undefined;
 

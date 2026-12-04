@@ -97,23 +97,6 @@ export function hostOf(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }
 
-/** Every link in the answer (Markdown links and blocks' sources), once each, in order. */
-export function sourcesOf(body: string): AskSource[] {
-  const seen = new Set<string>();
-  const out: AskSource[] = [];
-  const add = (title: string, url: string) => {
-    const clean = httpUrl(url);
-    if (!clean || seen.has(clean)) return;
-    seen.add(clean);
-    out.push({ title: title.trim() || hostOf(clean), url: clean });
-  };
-  for (const segment of segmentsOf(body)) {
-    if (segment.kind === "block") { for (const source of segment.block?.sources ?? []) add(source.title, source.url); continue; }
-    for (const match of segment.text.matchAll(/\[([^\]]{1,200})\]\((https?:\/\/[^\s)]+)\)/g)) add(match[1]!, match[2]!);
-  }
-  return out;
-}
-
 /** Markdown reduced to plain text for one line. */
 export function plainText(markdown: string): string {
   return markdown
@@ -160,16 +143,6 @@ export function toolLabel(item: { type?: string | null; tool?: string | null; se
   if (/page|design|draw|library|item|artifact|mini/.test(name)) return "Studio";
   if (/browser/.test(name)) return "browser";
   return "tools";
-}
-
-/** The labels once each, in first-use order. */
-export function toolLabels(items: readonly { type?: string | null; tool?: string | null; server?: string | null }[]): string[] {
-  const out: string[] = [];
-  for (const item of items) {
-    const label = toolLabel(item);
-    if (label && !out.includes(label)) out.push(label);
-  }
-  return out;
 }
 
 /**

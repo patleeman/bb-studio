@@ -13,7 +13,6 @@ export type Severity = (typeof SEVERITIES)[number];
 export type AutomationKind = (typeof AUTOMATION_KINDS)[number];
 export const PRIORITIES = ["urgent", "normal", "low"] as const;
 export const USER_OWNER = "patrick";
-export const TASK_ID = /^task_[A-Za-z0-9-]{1,80}$/;
 export const TODO_ID = /^(loop|task)_[A-Za-z0-9_-]{1,120}$/;
 export const TASKS_UNAVAILABLE = "Tasks could not be loaded";
 export const unavailableMessage = (reason?: string) => `${TASKS_UNAVAILABLE}${reason ? `: ${reason}` : ""}. Nothing was lost. Restart BB Studio to try again.`;
@@ -59,13 +58,11 @@ export const automationLink = z.object({
 });
 export type AutomationLink = z.infer<typeof automationLink>;
 export const WAITING_ON = ["user", "ci", "task", "outside"] as const;
-export type WaitingOnKind = (typeof WAITING_ON)[number];
 export const waitingOn = z.object({
   kind: z.enum(WAITING_ON),
   ref: z.string().max(500).nullable().default(null),
   text: z.string().trim().max(200).nullable().default(null),
 }).describe('Wait target: user, ci (ref run/PR), task (ref id) or outside (text)');
-export type WaitingOn = z.infer<typeof waitingOn>;
 export const card = z.object({
   kind: z.enum(WORK_KINDS),
   messageId: z.string().nullable().default(null),

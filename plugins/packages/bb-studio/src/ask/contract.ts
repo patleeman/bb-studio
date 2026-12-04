@@ -14,7 +14,6 @@ export const ASK_CHANGED_CHANNEL = "studio-ask";
 
 const id = z.string().min(1).max(200);
 const tier = z.enum(["fast", "strong"]);
-const pick = z.object({ providerId: z.string().min(1).max(200), model: z.string().min(1).max(200) });
 const origin = z.enum(["field", "btw", "home", "item"]);
 
 /** One ask in the history list and at the top of its view. */
@@ -62,9 +61,6 @@ export const askExchange = z.object({
 });
 export type AskExchangeView = z.infer<typeof askExchange>;
 
-const askModelOption = z.object({ providerId: z.string(), model: z.string(), label: z.string(), tier: tier.nullable() });
-export type AskModelOption = z.infer<typeof askModelOption>;
-
 const detail = z.object({
   ask: askView.nullable(),
   exchanges: z.array(askExchange),
@@ -75,8 +71,8 @@ export type AskDetail = z.infer<typeof detail>;
 
 export const askRpcContract = defineRpcContract({
   /**
-   * Asks a question. The model comes from `pick`, else the `tier`'s model,
-   * else the tier the question needs (src/ask/route.ts). `contextThreadId`
+   * Asks a question, on the model of the tier the question needs
+   * (src/ask/route.ts). `contextThreadId`
    * is the thread it's asked beside: the ask reads it. `asThread` starts a
    * normal conversation of the current Bot instead (⌘↵ in the field);
    * then `ask` is null and `threadId` is that conversation.
@@ -84,8 +80,6 @@ export const askRpcContract = defineRpcContract({
   "ask.start": {
     input: z.object({
       text: z.string().trim().min(1).max(20_000),
-      tier: tier.optional(),
-      pick: pick.optional(),
       contextThreadId: id.optional(),
       /** What it's asked about when that isn't a thread (a Home item): the ask's agent reads it, the user doesn't see it. */
       about: z.string().max(8_000).optional(),
@@ -93,11 +87,6 @@ export const askRpcContract = defineRpcContract({
       asThread: z.boolean().optional(),
     }),
     output: z.object({ ask: askView.nullable(), threadId: z.string() }),
-  },
-  /** A follow-up in the same ask; `tier` or `pick` change the model from this turn on (the same provider only; another starts a new ask). */
-  "ask.send": {
-    input: z.object({ id, text: z.string().trim().min(1).max(20_000), tier: tier.optional(), pick: pick.optional() }),
-    output: z.object({ ask: askView }),
   },
   /** Every ask, newest first; `query` matches every word in titles, questions, answers and Used lines. */
   "ask.list": {
@@ -114,11 +103,4 @@ export const askRpcContract = defineRpcContract({
   "ask.isAsk": { input: z.object({ threadId: id }), output: z.object({ ask: z.boolean() }) },
   /** Whether ⌘J (Ctrl+J) focuses the Ask field here (the field shows its hint only then). */
   "ask.shortcut": { input: z.object({}), output: z.object({ modJ: z.boolean() }) },
-  /** Stops an ask's answer. */
-  "ask.stop": { input: z.object({ id }), output: z.object({ ok: z.literal(true) }) },
-  /** The models Ask uses now (each tier's, from Settings › Ask or the defaults) and the installed preferences (for clients that pick one per ask). */
-  "ask.models": {
-    input: z.object({}),
-    output: z.object({ fast: askModelOption.nullable(), strong: askModelOption.nullable(), options: z.array(askModelOption) }),
-  },
 });

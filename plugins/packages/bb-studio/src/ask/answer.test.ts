@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBtwDraft, parseAskBlock, parseBtw, segmentsOf, sourcesOf, splitUsed, summaryOf, titleOf, toolLabel, toolLabels } from "./answer";
+import { isBtwDraft, parseAskBlock, parseBtw, segmentsOf, splitUsed, summaryOf, titleOf, toolLabel } from "./answer";
 import { emptyState, exchangesOf, foldEvents, requestText } from "./exchanges";
 
 describe("an ask's answer", () => {
@@ -40,12 +40,6 @@ describe("an ask's answer", () => {
     expect(parseAskBlock("{}")).toBeNull();
   });
 
-  it("collects cited links once each", () => {
-    expect(sourcesOf("See [REI](https://rei.com/a) and [REI again](https://rei.com/a), and [Gear](https://example.org/g).")).toEqual([
-      { title: "REI", url: "https://rei.com/a" }, { title: "Gear", url: "https://example.org/g" },
-    ]);
-  });
-
   it("labels the tools it called", () => {
     expect(toolLabel({ type: "webSearch" })).toBe("web");
     expect(toolLabel({ type: "search" })).toBe("web");
@@ -53,7 +47,6 @@ describe("an ask's answer", () => {
     expect(toolLabel({ type: "mcpToolCall", server: "bb-bridge", tool: "pages_read" })).toBe("Studio");
     expect(toolLabel({ type: "toolCall", tool: "ToolSearch" })).toBeNull();
     expect(toolLabel({ type: "agentMessage" })).toBeNull();
-    expect(toolLabels([{ type: "webSearch" }, { type: "toolCall", tool: "web_fetch" }, { type: "toolCall", tool: "mail_search" }])).toEqual(["web", "mail"]);
   });
 });
 

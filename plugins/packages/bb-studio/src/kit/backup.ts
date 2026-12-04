@@ -100,8 +100,6 @@ export function studioBackupSchemas(z: typeof Zod) {
   };
 }
 
-export type StudioBackupSchemas = ReturnType<typeof studioBackupSchemas>;
-
 /**
  * What to do with a backed-up item, given the `updatedAt` of the copy here
  * (null when there isn't one). Equal times are a re-run; a newer copy here is

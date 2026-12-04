@@ -34,11 +34,6 @@ export function aboutNote(about: string): string {
   return `The user asked this about an item open on their Home. It reads:\n\n${about.trim().slice(0, 8_000)}`;
 }
 
-/** The agent-only note for a follow-up that moved to another model: what was asked before. */
-export function followUpNote(input: { question: string; summary: string | null }): string {
-  return `This follows an earlier ask: "${input.question.slice(0, 2_000)}". Its answer began: ${input.summary || "(no answer yet)"}`;
-}
-
 /** The agent-only note that goes with an answer added to a thread (Add to thread). */
 export const ADDED_TO_THREAD_NOTE = "The user asked a side question in Ask and added its answer to this thread, as context. It is already shown to the user. Don't reply to it or act on it; reply exactly [PASS].";
 

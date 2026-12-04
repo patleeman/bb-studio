@@ -124,12 +124,6 @@ export class AskStore {
     return this.get(input.threadId)!;
   }
 
-  /** A follow-up was sent: one more turn, on this model. */
-  followUp(threadId: string, model: { providerId: string; model: string; tier: AskTier }): void {
-    this.db.prepare("UPDATE asks SET turns = turns + 1, provider_id = ?, model = ?, tier = ?, updated_at = ? WHERE thread_id = ?")
-      .run(model.providerId, model.model, model.tier, this.now(), threadId);
-  }
-
   /** What BB says after a turn: how many questions the thread has had, and the model it runs on now (the composer's picker may have changed it). */
   turned(threadId: string, input: { turns: number; providerId: string; model: string }): void {
     this.db.prepare("UPDATE asks SET turns = MAX(turns, ?), provider_id = ?, model = ?, updated_at = ? WHERE thread_id = ?")

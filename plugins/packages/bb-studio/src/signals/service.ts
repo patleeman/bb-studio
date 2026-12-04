@@ -21,7 +21,6 @@ import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type 
 import { idempotencyKey, LOOKUP_TIMEOUT_MS, LOOKUPS_PER_CARD, readAnswer, readLookup, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
 import { rowEvent, SignalsStore, type EventRow } from "./store";
 
-export const SIGNALS_PUBLISHER = { id: "signals", title: "Signals" } as const;
 export const SIGNALS_CALLBACK = "signals.feed.callback";
 export const WAKE_MARKER = "[bb signals]";
 export const WAKE_BATCH_MS = 30_000;

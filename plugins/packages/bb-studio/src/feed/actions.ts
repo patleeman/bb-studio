@@ -21,8 +21,6 @@ export const SNOOZE_ID = "snooze";
 export const WONT_DO_ID = "wont_do";
 /** The older Done, as an action of an item published with primary / secondary / doneLabel. */
 export const LEGACY_DONE_ID = "done";
-/** Most actions a publisher lists; Studio's two may come on top. */
-export const FEED_ACTIONS_MAX = 8;
 
 export const isStudioAction = (id: string) => id === SNOOZE_ID || id === WONT_DO_ID;
 /** An information card's primary (brief, text): it closes the card read. */

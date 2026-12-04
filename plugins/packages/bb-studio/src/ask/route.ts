@@ -7,15 +7,12 @@
 //
 // Only Codex runs asks: it is the one provider that honours the ask sandbox
 // (BB Studio's codex-ask-sandbox seam: the ask's shell runs read-only, with no
-// network). A setting or a pick of another provider is passed over, and with
-// no Codex model there is no ask. The defaults are Codex's GPT-6-Luna, in auto
+// network). A setting naming another provider is passed over, and with no
+// Codex model there is no ask. The defaults are Codex's GPT-6-Luna, in auto
 // mode: at its lowest reasoning level (low; it has no minimal) for fast, at
 // max for strong.
-//
-// The frontend imports this file: keep it free of server imports.
 
 export type AskTier = "fast" | "strong";
-export const ASK_TIERS: readonly AskTier[] = ["fast", "strong"];
 
 export interface AskModel {
   providerId: string;
@@ -61,10 +58,6 @@ export function parseModelSetting(value: string | null | undefined): AskModel | 
   return { providerId: text.slice(0, slash).trim(), model: text.slice(slash + 1).trim(), reasoningLevel: null };
 }
 
-export function modelSetting(model: Pick<AskModel, "providerId" | "model">): string {
-  return `${model.providerId}/${model.model}`;
-}
-
 /** What is installed: each enabled provider's model ids. */
 export type InstalledModels = ReadonlyMap<string, ReadonlySet<string>>;
 
@@ -90,20 +83,14 @@ export function modelForTier(tier: AskTier, setting: string | null | undefined, 
   return null;
 }
 
-/** The model for one ask: an explicit pick, else the tier's (the tier from the picker, else from the question). */
+/** The model for one ask: its tier's, the tier from the question. */
 export function chooseAskModel(input: {
   text: string;
-  tier?: AskTier | null;
-  pick?: Pick<AskModel, "providerId" | "model"> | null;
   settings: Partial<Record<AskTier, string>>;
   installed: InstalledModels;
   usable?: (providerId: string) => boolean;
 }): { tier: AskTier; model: AskModel } | null {
-  const tier = input.tier ?? routeQuestion(input.text);
-  if (input.pick && canRunAsks(input.pick.providerId) && input.installed.get(input.pick.providerId)?.has(input.pick.model)) {
-    const known = ASK_TIERS.flatMap((each) => ASK_MODEL_PREFERENCES[each]).find((each) => each.providerId === input.pick!.providerId && each.model === input.pick!.model);
-    return { tier, model: known ?? { ...input.pick, reasoningLevel: null } };
-  }
+  const tier = routeQuestion(input.text);
   const model = modelForTier(tier, input.settings[tier], input.installed, input.usable);
   return model ? { tier, model } : null;
 }
