@@ -99,7 +99,7 @@ index 105c0bc6af..e4003065c4 100644
    title: "promptbox/banner/Machine Status",
  };
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index 1fc0a25966..a085a86eb3 100644
+index 6a5073747e..1b1a003e9b 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
 @@ -35,11 +35,6 @@ export function accountPoolDefaultEnabled(
@@ -175,7 +175,7 @@ index 1fc0a25966..a085a86eb3 100644
    {
      name: "provider-retry",
      pluginId: "provider-retry",
-@@ -190,51 +145,21 @@ export const BUILTIN_PLUGINS = [
+@@ -190,16 +145,6 @@ export const BUILTIN_PLUGINS = [
      pluginId: "navigation",
      defaultEnabled: true,
    },
@@ -192,6 +192,8 @@ index 1fc0a25966..a085a86eb3 100644
    {
      name: "scheduled-send",
      pluginId: "scheduled-send",
+@@ -210,36 +155,16 @@ export const BUILTIN_PLUGINS = [
+     pluginId: "bulk-reply",
      defaultEnabled: true,
    },
 -  {
@@ -227,7 +229,7 @@ index 1fc0a25966..a085a86eb3 100644
    {
      name: "server-switcher",
      pluginId: "bb--server-switcher",
-@@ -246,41 +171,11 @@ export const BUILTIN_PLUGINS = [
+@@ -251,41 +176,11 @@ export const BUILTIN_PLUGINS = [
  }));
  
  export const OFFICIAL_PLUGINS = [
@@ -270,10 +272,10 @@ index 1fc0a25966..a085a86eb3 100644
      name: "tailscale",
      pluginId: "bb--tailscale",
 diff --git a/apps/server/test/services/plugins/builtin-registry.test.ts b/apps/server/test/services/plugins/builtin-registry.test.ts
-index 8fed7050ef..3200acc709 100644
+index c528645c78..fce2ab8fee 100644
 --- a/apps/server/test/services/plugins/builtin-registry.test.ts
 +++ b/apps/server/test/services/plugins/builtin-registry.test.ts
-@@ -11,30 +11,18 @@ import { resolveBundledMarketplaceDirectory } from "../../../src/services/plugin
+@@ -11,31 +11,19 @@ import { resolveBundledMarketplaceDirectory } from "../../../src/services/plugin
  
  const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
    "account-pool",
@@ -284,6 +286,7 @@ index 8fed7050ef..3200acc709 100644
 -  "bb-ai",
    "bb-guide",
    "browser-automation",
+   "bulk-reply",
    "concurrency-limit",
 -  "connect",
 -  "custom-instructions",
@@ -304,7 +307,7 @@ index 8fed7050ef..3200acc709 100644
    "provider-acp",
    "provider-claude-code",
    "provider-codex",
-@@ -44,11 +32,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
+@@ -45,11 +33,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
    "scheduled-send",
    "secrets",
    "side-chat",
@@ -1187,7 +1190,7 @@ index 7235cf3c04..e49334a61f 100644
    changes. Unsent queued messages remain in the queue and dispatch after the
    replacement turn when their waits clear. An already-sending queued message
 diff --git a/plugins/plugin-api-docs/src/surfaces.ts b/plugins/plugin-api-docs/src/surfaces.ts
-index a42c24ed30..3328540ba3 100644
+index f6f0cb2a78..f414d0c4d6 100644
 --- a/plugins/plugin-api-docs/src/surfaces.ts
 +++ b/plugins/plugin-api-docs/src/surfaces.ts
 @@ -115,7 +115,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
@@ -1569,7 +1572,7 @@ index a42c24ed30..3328540ba3 100644
          experimental: true,
        },
        {
-@@ -2026,15 +1921,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2029,15 +1924,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1585,7 +1588,7 @@ index a42c24ed30..3328540ba3 100644
            "Thread list",
          ],
        },
-@@ -2059,7 +1946,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2062,7 +1949,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1593,7 +1596,7 @@ index a42c24ed30..3328540ba3 100644
            "Git",
          ],
          experimental: true,
-@@ -2103,26 +1989,15 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2107,26 +1993,15 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1620,7 +1623,7 @@ index a42c24ed30..3328540ba3 100644
            "PDF preview",
            "Personal workspace",
            "Pi provider",
-@@ -2132,11 +2007,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2136,11 +2011,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Push notifications",
            "Secrets",
            "Send later",
