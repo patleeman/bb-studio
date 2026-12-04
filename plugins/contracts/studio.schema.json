@@ -8013,10 +8013,35 @@
                       }
                     ]
                   },
-                  "branch": {
-                    "type": [
-                      "string",
-                      "null"
+                  "checkout": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "rowLabel": {
+                            "type": "string",
+                            "enum": [
+                              "Branch",
+                              "Checkout"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "title",
+                          "rowLabel"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "environmentId": {
@@ -8032,6 +8057,12 @@
                     ]
                   },
                   "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "modelName": {
                     "type": [
                       "string",
                       "null"
@@ -8053,10 +8084,11 @@
                 "required": [
                   "projectName",
                   "machine",
-                  "branch",
+                  "checkout",
                   "environmentId",
                   "providerId",
                   "model",
+                  "modelName",
                   "reasoningLevel",
                   "permissionMode"
                 ],

@@ -1,39 +1,87 @@
 import { describe, expect, it, vi } from "vitest";
-import { threadFooter } from "./thread-footer";
+import { CHECKOUT_TTL_MS, checkoutLabel, createThreadFooter } from "./thread-footer";
 
-function sdk(over: Partial<Record<"thread" | "options" | "project" | "environment" | "host", unknown>> = {}) {
-  const pick = <T>(key: keyof typeof over, fallback: T) => vi.fn(async () => {
+type Over = Partial<Record<"thread" | "options" | "project" | "git" | "models", unknown>>;
+
+const THREAD = {
+  id: "thr_1", providerId: "claude-code", projectId: "proj_1", environmentId: "env_1",
+  environment: { id: "env_1", hostId: "host_1", branchName: "bb/set-up-branch", isGitRepo: true },
+  host: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null },
+  environmentHostName: "build-box",
+};
+const branch = (name: string) => ({ outcome: "available", workspace: { checkout: { kind: "branch", branchName: name, headSha: "abc1234def" } } });
+
+function fake(over: Over = {}) {
+  const pick = (key: keyof Over, fallback: unknown) => vi.fn(async () => {
     const value = key in over ? over[key] : fallback;
     if (value instanceof Error) throw value;
     return value;
   });
-  return {
-    threads: {
-      get: pick("thread", { id: "thr_1", providerId: "claude-code", projectId: "proj_1", environmentId: "env_1" }),
-      defaultExecutionOptions: pick("options", { model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "full" }),
-    },
+  const api = {
+    threads: { get: pick("thread", THREAD), defaultExecutionOptions: pick("options", { model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "full" }) },
     projects: { get: pick("project", { id: "proj_1", name: "bb-studio" }) },
-    environments: { get: pick("environment", { id: "env_1", hostId: "host_1", branchName: "bb/worker-branch", isGitRepo: true }) },
-    hosts: { get: pick("host", { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null }) },
-  } as never;
+    plugins: { callRpc: pick("git", branch("bb/live-branch")) },
+    providers: { models: pick("models", { models: [{ model: "claude-opus-5-5", displayName: "Opus 5.5" }] }) },
+  };
+  return api;
 }
 
-describe("threadFooter", () => {
-  it("reads a thread's project, machine, branch, model and permission mode off BB", async () => {
-    expect(await threadFooter(sdk(), "thr_1")).toEqual({
-      projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null }, branch: "bb/worker-branch",
-      environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "full",
+describe("thread footer", () => {
+  it("reads a thread's project, machine, live checkout, model and permission mode off BB", async () => {
+    const api = fake();
+    expect(await createThreadFooter(api as never)("thr_1")).toEqual({
+      projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null },
+      checkout: { label: "bb/live-branch", title: "Copy branch name: bb/live-branch", rowLabel: "Branch" },
+      environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", modelName: "Opus 5.5", reasoningLevel: "medium", permissionMode: "full",
     });
+    expect(api.threads.get).toHaveBeenCalledWith({ threadId: "thr_1", include: "environment,host" });
+    expect(api.plugins.callRpc).toHaveBeenCalledWith(expect.objectContaining({ pluginId: "bb--git", method: "workspaceStatus", input: { environmentId: "env_1" } }));
   });
 
-  it("leaves out a part BB doesn't say, or fails to read, and keeps the rest", async () => {
-    const footer = await threadFooter(sdk({ host: new Error("gone"), options: null, environment: { hostId: "host_1", branchName: "main", isGitRepo: false } }), "thr_1");
-    expect(footer).toMatchObject({ projectName: "bb-studio", machine: null, branch: null, model: null, permissionMode: null, providerId: "claude-code" });
-    expect(await threadFooter(sdk({ thread: { id: "thr_1", providerId: "codex", projectId: null, environmentId: null } }), "thr_1"))
-      .toMatchObject({ projectName: null, machine: null, branch: null, environmentId: null, model: "claude-opus-5-5" });
+  it("shows the branch checked out now, not the one BB set the environment up on, and reads git at most once a minute", async () => {
+    let now = 1_000;
+    const api = fake();
+    const footer = createThreadFooter(api as never, () => now);
+    expect((await footer("thr_1"))?.checkout?.label).toBe("bb/live-branch");
+    // The worker switches branch; within the minute the kept read answers, after it git is read again.
+    api.plugins.callRpc.mockResolvedValue(branch("bb/switched"));
+    now += CHECKOUT_TTL_MS - 1;
+    expect((await footer("thr_1"))?.checkout?.label).toBe("bb/live-branch");
+    expect(api.plugins.callRpc).toHaveBeenCalledTimes(1);
+    now += 2;
+    expect((await footer("thr_1"))?.checkout?.label).toBe("bb/switched");
+    expect(api.plugins.callRpc).toHaveBeenCalledTimes(2);
   });
 
-  it("is null for a thread BB doesn't have", async () => {
-    expect(await threadFooter(sdk({ thread: new Error("404") }), "thr_x")).toBeNull();
+  it("falls back to the environment's branch only when git can't be read; none for a folder that isn't a git checkout", async () => {
+    expect((await createThreadFooter(fake({ git: new Error("plugin off") }) as never)("thr_1"))?.checkout).toEqual({ label: "bb/set-up-branch", title: "Copy branch name: bb/set-up-branch", rowLabel: "Branch" });
+    expect((await createThreadFooter(fake({ git: { outcome: "unavailable" } }) as never)("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
+    expect((await createThreadFooter(fake({ git: { outcome: "not_applicable" } }) as never)("thr_1"))?.checkout).toBeNull();
+  });
+
+  it("labels a detached or empty checkout as BB does", () => {
+    expect(checkoutLabel({ kind: "detached", headSha: "abc1234def5678" })).toEqual({ label: "detached abc1234", title: "Detached HEAD: abc1234def5678", rowLabel: "Checkout" });
+    expect(checkoutLabel({ kind: "detached", headSha: null })).toEqual({ label: "detached HEAD", title: "Detached HEAD", rowLabel: "Checkout" });
+    expect(checkoutLabel({ kind: "unborn", branchName: "main" }).label).toBe("main (empty)");
+    expect(checkoutLabel({ kind: "unknown", reason: "busy" }).title).toBe("Unknown checkout: busy");
+  });
+
+  it("names no project for the personal project, as BB's footer doesn't", async () => {
+    const api = fake({ thread: { ...THREAD, projectId: "proj_personal" } });
+    expect((await createThreadFooter(api as never)("thr_1"))?.projectName).toBeNull();
+    expect(api.projects.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps the machine's stored name when its host can't be read (a removed machine)", async () => {
+    const footer = await createThreadFooter(fake({ thread: { ...THREAD, host: null, environmentHostName: "old-box" } }) as never)("thr_1");
+    expect(footer?.machine).toEqual({ id: "host_1", name: "old-box", type: null, machineProviderId: null });
+  });
+
+  it("leaves out what BB doesn't say and keeps the rest; null for a thread BB doesn't have", async () => {
+    const footer = await createThreadFooter(fake({ options: null, models: new Error("offline"), thread: { ...THREAD, environmentId: null, environment: null, host: null, environmentHostName: null } }) as never)("thr_1");
+    expect(footer).toMatchObject({ projectName: "bb-studio", machine: null, checkout: null, model: null, modelName: null, reasoningLevel: null, permissionMode: null });
+    // No catalog: BB's fallback name for the model.
+    expect((await createThreadFooter(fake({ models: new Error("offline") }) as never)("thr_1"))?.modelName).toBe("Opus 5.5");
+    expect(await createThreadFooter(fake({ thread: new Error("404") }) as never)("thr_x")).toBeNull();
   });
 });

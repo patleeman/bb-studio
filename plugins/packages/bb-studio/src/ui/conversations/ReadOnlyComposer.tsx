@@ -3,16 +3,16 @@
 //   title, then a small status dot and its state in muted text ("Running"),
 //   after it (BB's `experimental_threadHeader`). Where it runs is BB's Info
 //   tab's (its Environment and Directory rows), and the conversation it works
-//   for is a "From" row there. On a BB without the header slot, the same
-//   one muted row ("Running · for Main") sits under the header (BB's
-//   `experimental_threadBanner`), or above the box without banners. Its composer is
-//   replaced by an active composer, "Ask <Bot> about this worker…", with
-//   "Sends to <Bot> in <conversation>" on the right by its send button: it
-//   sends the
-//   text to the Bot in that conversation, with a link to the worker first,
-//   and goes there. The box keeps what BB's composer shows around its own:
-//   the worker's model, read-only, bottom left in the box, and the project,
-//   machine, branch and permission mode in a row under it (WorkerFooter.tsx). A worker waiting on a question also offers "Answer it
+//   for is a "From" row there. On a BB without the header slot, the same one
+//   muted row ("Running · for Main") sits under the header (BB's
+//   `experimental_threadBanner`), or above the box without banners. Its
+//   composer is replaced by an active composer, "Ask <Bot> about this worker…",
+//   with "Sends to <Bot> in <conversation>" on the right by its send button: it
+//   sends the text to the Bot in that conversation, with a link to the worker
+//   first, and goes there. The box keeps what BB's composer shows around its
+//   own: the worker's model, read-only, bottom left in the box, and the
+//   project, machine, checkout and permission mode in a row under it
+//   (WorkerFooter.tsx). A worker waiting on a question also offers "Answer it
 //   here", which shows BB's composer (and that question) in this window. A
 //   worker waiting on an approval doesn't: the approval is a card in its
 //   conversation (src/worker-approvals.ts, ApprovalCard.tsx).

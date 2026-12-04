@@ -50,6 +50,7 @@ vi.mock("../../feed/ui/HeadsUp", () => ({ HeadsUp: () => <span data-testid="head
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
 
 import { resetNeedsYouHidden } from "../../needs-you/ui/dismiss";
+import { modelSpoken } from "./WorkerFooter";
 import { ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
 
 const worker: BotThreadInfo = {
@@ -309,8 +310,9 @@ it("puts the conversation a worker works for in BB's Info tab as From, which ope
 });
 
 const footer = {
-  projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null }, branch: "bb/worker-branch",
-  environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium", permissionMode: "full",
+  projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null },
+  checkout: { label: "bb/worker-branch", title: "Copy branch name: bb/worker-branch", rowLabel: "Branch" as const },
+  environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", modelName: "Opus 5.5", reasoningLevel: "medium", permissionMode: "full",
 };
 
 it("keeps what BB's composer shows around a worker's box: its model read-only in the box, and project, machine, branch and permission mode under it", async () => {
@@ -320,6 +322,9 @@ it("keeps what BB's composer shows around a worker's box: its model read-only in
   expect(model?.textContent).toBe("claude-code/claude-opus-5-5/medium");
   expect(model?.dataset.disabled).toBe("true");
   expect(JSON.parse(model!.dataset.routing!)).toEqual({ kind: "environment", environmentId: "env_1" });
+  // The disabled picker's own label hides the model: a screen reader hears it from a hidden line.
+  expect($('[data-testid="worker-model-spoken"]')?.textContent).toBe("Model: Opus 5.5 · Medium");
+  expect($('[data-testid="worker-model-spoken"]')?.className).toContain("sr-only");
   // The row sits under the box, not in it.
   const row = $('[data-testid="worker-footer"]');
   expect(row?.parentElement?.contains($('[data-testid="worker-ask-box"]'))).toBe(true);
@@ -335,7 +340,7 @@ it("keeps what BB's composer shows around a worker's box: its model read-only in
 });
 
 it("draws a cloud machine with its provider's icon, and leaves out what BB doesn't say", async () => {
-  state.footer = { ...footer, machine: { id: "host_2", name: "sandbox", type: "ephemeral", machineProviderId: "cloud-co" }, branch: null, permissionMode: null, model: null };
+  state.footer = { ...footer, machine: { id: "host_2", name: "sandbox", type: "ephemeral", machineProviderId: "cloud-co" }, checkout: null, permissionMode: null, model: null };
   await act(async () => { root.render(<ReadOnlyComposer threadId="w1" />); });
   expect($('[data-testid="worker-footer-machine"] [data-machine-provider]')?.dataset.machineProvider).toBe("cloud-co");
   expect($('[data-testid="worker-footer-branch"]')).toBeNull();
@@ -361,4 +366,20 @@ it("keeps the footer on a worker waiting on a question and on a mirrored worker;
   await act(async () => { root.render(<ReadOnlyComposer threadId="conv" />); });
   expect($('[data-studio-readonly="mirror"]')).not.toBeNull();
   expect($('[data-testid="worker-footer"]')).toBeNull();
+});
+
+it("shows a checkout that isn't a branch as BB labels it, with the label BB reads it by", async () => {
+  state.footer = { ...footer, checkout: { label: "detached abc1234", title: "Detached HEAD: abc1234def", rowLabel: "Checkout" } };
+  await act(async () => { root.render(<ReadOnlyComposer threadId="w1" />); });
+  expect($('[data-testid="worker-footer-branch"]')?.textContent).toBe("Checkout: detached abc1234");
+  expect($('[data-testid="worker-footer-branch"]')?.title).toBe("Detached HEAD: abc1234def");
+});
+
+it("invents no reasoning level: a model BB gives none for shows by name alone, not in BB's picker", async () => {
+  state.footer = { ...footer, reasoningLevel: null };
+  await act(async () => { root.render(<ReadOnlyComposer threadId="w1" />); });
+  expect($('[data-testid="bb-model-picker"]')).toBeNull();
+  expect($('[data-testid="worker-model-name"]')?.textContent).toBe("Opus 5.5");
+  expect($('[data-testid="worker-model-spoken"]')?.textContent).toBe("Model: Opus 5.5");
+  expect(modelSpoken({ model: "gpt-6", modelName: null, reasoningLevel: "xhigh" })).toBe("Model: gpt-6 · Extra High");
 });

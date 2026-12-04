@@ -539,17 +539,19 @@ export const rpcContract = defineRpcContract({
   bot_set_default_model: { input: z.object({ botId: z.string().min(1).max(200), providerId: z.string().min(1).max(100), model: z.string().min(1).max(200), reasoning: reasoningLevel.optional() }), output: botView },
   /** What a thread runs on now (its own model, read off BB), with the display name; null when BB doesn't say. */
   thread_model: { input: z.object({ threadId: z.string().min(1).max(200) }), output: z.object({ model: threadModel.nullable() }) },
-  /** What BB's composer shows for a thread, read off BB (src/thread-footer.ts): its project, machine, branch, model and permission mode; each null when BB doesn't say. For a thread whose composer Studio replaces. */
+  /** What BB's composer shows for a thread, read off BB (src/thread-footer.ts): its project, machine, checkout, model and permission mode; each null when BB doesn't say. For a thread whose composer Studio replaces. */
   thread_footer: {
     input: z.object({ threadId: z.string().min(1).max(200) }),
     output: z.object({
       footer: z.object({
         projectName: z.string().nullable(),
         machine: z.object({ id: z.string(), name: z.string(), type: z.string().nullable(), machineProviderId: z.string().nullable() }).nullable(),
-        branch: z.string().nullable(),
+        /** Its checkout as BB's footer labels it, read live from BB's Git plugin: the branch, "detached abc1234", "main (empty)". */
+        checkout: z.object({ label: z.string(), title: z.string(), rowLabel: z.enum(["Branch", "Checkout"]) }).nullable(),
         environmentId: z.string().nullable(),
         providerId: z.string().nullable(),
         model: z.string().nullable(),
+        modelName: z.string().nullable(),
         reasoningLevel: z.string().nullable(),
         permissionMode: z.string().nullable(),
       }).nullable(),

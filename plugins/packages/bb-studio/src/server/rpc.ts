@@ -43,7 +43,7 @@ import type { ThemeGpuRouter } from "../theme/gpu-server";
 import type { ThemeService } from "../theme/service";
 import type { ThemeStore } from "../theme/store";
 import { workerApprovalRpc } from "../worker-approvals";
-import { threadFooter } from "../thread-footer";
+import { createThreadFooter } from "../thread-footer";
 import type { WorkspacePresence } from "../workspace-presence";
 
 const ORDER_KEY = "sidebar.pluginPanelOrder";
@@ -167,6 +167,7 @@ export function registerStudioRpc({
   addonPanels,
   recordActivity,
 }: StudioRpcDeps): void {
+  const threadFooter = createThreadFooter(bb.sdk);
   bb.rpc.register(rpcContract, {
     overview: () => overview(),
     search: ({ query }) => contentSearch(query),
@@ -302,7 +303,7 @@ export function registerStudioRpc({
     theme_gpu_reply: ({ requestId, results }) => ({ ok: themeGpu.reply(requestId, results) }),
     bot_set_default_model: ({ botId, providerId, model, reasoning }) => bots.setDefaultModel({ botId, providerId, model, ...(reasoning ? { reasoning } : {}) }),
     thread_model: async ({ threadId }) => ({ model: await bots.threadModel(threadId) }),
-    thread_footer: async ({ threadId }) => ({ footer: await threadFooter(bb.sdk, threadId) }),
+    thread_footer: async ({ threadId }) => ({ footer: await threadFooter(threadId) }),
     // Every automation of one Bot as one table (src/automation-table.ts): Studio's rows with the bb automations behind them, and bb's own attributed to a Bot.
     bot_automation_table: ({ botId }) => automationTableFor(botId),
     bot_profile_changes: ({ botId }) => ({ changes: bots.profileChanges(botId) }),
