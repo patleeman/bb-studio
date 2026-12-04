@@ -51,7 +51,7 @@ vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, C
 
 import { resetNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { modelSpoken } from "./WorkerFooter";
-import { ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
+import { CONVERSATION_BOT, ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
 
 const worker: BotThreadInfo = {
   threadId: "w1", botId: "dot", botName: "Chief of Staff", kind: "worker", isMain: false, title: "Fable lead: sidebar rewrite", forkedFrom: null,
@@ -382,4 +382,13 @@ it("invents no reasoning level: a model BB gives none for shows by name alone, n
   expect($('[data-testid="worker-model-name"]')?.textContent).toBe("Opus 5.5");
   expect($('[data-testid="worker-model-spoken"]')?.textContent).toBe("Model: Opus 5.5");
   expect(modelSpoken({ model: "gpt-6", modelName: null, reasoningLevel: "xhigh" })).toBe("Model: gpt-6 · Extra High");
+});
+
+it("lets a conversation's Bot name give way in a narrow window: it shrinks and truncates within a share of the width, then is left out", async () => {
+  await act(async () => { root.render(<Header threadId="conv" />); });
+  const bot = $('[data-testid="conversation-bot"]')!;
+  expect(bot.className).toBe(CONVERSATION_BOT);
+  for (const part of ["min-w-0", "shrink", "truncate", "max-w-[min(12rem,20vw)]", "max-[440px]:hidden"]) expect(bot.classList).toContain(part);
+  // Its row can shrink too, so the cap holds inside BB's header.
+  expect(bot.parentElement?.classList).toContain("min-w-0");
 });

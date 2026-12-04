@@ -205,6 +205,17 @@ export function conversationHeader(info: Pick<BotThreadInfo, "isMain" | "botName
 }
 
 /**
+ * BB Studio wraps the header's `after` node in a span that doesn't shrink
+ * (ForkThreadHeader.tsx, `shrink-0`), so the Bot's name bounds itself by the
+ * window, as the Needs you chip does: it truncates past a fifth of the
+ * window's width (12rem at most, more than a Bot's name needs in a wide
+ * window), and below 440 px (a browser sidebar) it is left out, so the row
+ * keeps clear of the header's icons. Measured against BB's header classes
+ * with eight icons: no overlap from 300 px up, unchanged from 480 px up.
+ */
+export const CONVERSATION_BOT = "min-w-0 max-w-[min(12rem,20vw)] shrink truncate text-xs text-muted-foreground max-[440px]:hidden";
+
+/**
  * BB's thread header (`experimental_threadHeader`), one row: a worker's state
  * after its title, a conversation's Bot after its title, in muted text.
  */
@@ -215,7 +226,7 @@ export function useThreadHeaderParts({ threadId }: { threadId: string }): Thread
   const info = live.data?.info ?? null;
   if (info?.kind === "worker") return { title: null, detail: <WorkerState info={info} label={workerShortLabel(info)} />, worker: true };
   const header = info ? conversationHeader(info) : null;
-  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className="truncate text-xs text-muted-foreground">with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
+  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className={CONVERSATION_BOT}>with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
 }
 
 /** Every thread's header ends with Home's title-bar line (HeadsUp draws nothing when there's nothing to say). */
