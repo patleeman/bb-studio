@@ -1,6 +1,6 @@
 // One ask, opened (Ask v1), in Home's item pane (design 6a) or a workbench
 // tab (6c). Its header is Studio's: the source line (model · tools), the
-// title, the Used line, "↳ reads: <thread>" and the actions (Add to thread
+// title, "↳ reads: <thread>" and the actions (Add to thread
 // beside a thread, Keep as thread, Copy, Close). Under it is BB's own chat
 // for the ask's thread (ThreadChat): the messages, streamed by BB, and the
 // thread's real composer, whose model picker shows the routed model and
@@ -13,7 +13,7 @@ import { isTypingTarget } from "../../ui/typing-target";
 import { useCall } from "../../ui/live";
 import { splitUsed } from "../answer";
 import type { AskExchangeView } from "../contract";
-import { sourceLine, UsedLine } from "./AskAnswer";
+import { sourceLine } from "./AskAnswer";
 import { useAsk } from "./use-ask";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -109,7 +109,6 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const used = ask?.used ?? (exchanges[0] ? splitUsed(exchanges[0].answer).used : null);
   const failed = loadError && !detail ? loadError : null;
 
   return (
@@ -127,7 +126,6 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
           {working ? <Icon name="Loading" className="ml-auto size-3 animate-spin motion-reduce:animate-none" /> : null}
         </div>
         <h1 data-testid="ask-title" className="mt-2 text-lg font-semibold leading-snug text-foreground">{ask?.title ?? ""}</h1>
-        <UsedLine used={used} />
         {failed ? <p role="alert" className="mt-2 text-[13px] text-destructive">{failed}</p> : null}
         <footer data-testid="ask-actions" className="-ml-2.5 flex flex-wrap items-center gap-0.5 py-2">
           {canAdd ? (

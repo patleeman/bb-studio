@@ -76,7 +76,8 @@ describe("an ask's view", () => {
     await render(createElement(AskView, { id: "thr_ask", layout: "tab", besideThreadId: "thr_work", onOpenThread: open }));
     expect($('[data-testid="ask-source"]')?.textContent).toBe("Ask · Sonnet 5.5 · Memex");
     expect($('[data-testid="ask-title"]')?.textContent).toBe("What's on Friday?");
-    expect($('[data-testid="ask-used"]')?.textContent).toContain("your calendar");
+    // The Used line is the answer's own first line, in BB's message: the header doesn't repeat it.
+    expect($('[data-testid="ask-used"]')).toBeNull();
     expect($('[data-testid="thread-chat"]')?.dataset).toMatchObject({ thread: "thr_ask", variant: "compact" });
     await act(async () => { $('[data-testid="ask-reads"]')!.click(); });
     expect(open).toHaveBeenCalledWith("thr_work", "BB Studio");

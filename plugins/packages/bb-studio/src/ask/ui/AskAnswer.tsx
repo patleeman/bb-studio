@@ -1,4 +1,4 @@
-// An ask's header pieces (Ask v1): the source line and the "Used:" line; and
+// An ask's source line for its header (Ask v1); and
 // the ```ask blocks its answers write, drawn as product cards and source
 // chips by the code-fence renderer in the ask's own thread (BB draws the
 // rest of the answer).
@@ -13,15 +13,6 @@ export function sourceLine(ask: Pick<AskView, "modelLabel" | "tools">, extraTool
   const tools = [...ask.tools];
   for (const tool of extraTools) if (!tools.includes(tool)) tools.push(tool);
   return ["Ask", ask.modelLabel, tools.join(", ")].filter(Boolean).join(" · ");
-}
-
-export function UsedLine({ used }: { used: string | null }) {
-  if (!used) return null;
-  return (
-    <p data-testid="ask-used" className="mt-1.5 text-[12.5px] leading-snug text-muted-foreground">
-      <span className="font-medium text-primary">Used:</span> {used}
-    </p>
-  );
 }
 
 /** A card's picture: a model-written URL, so it loads only when asked (loading it tells that server the answer was read). */
