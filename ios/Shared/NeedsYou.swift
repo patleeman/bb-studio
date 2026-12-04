@@ -19,8 +19,11 @@ extension BBClient {
     }
 
     /// The lock screen's Handled: the conversation's mark clears; its questions stay in the thread.
-    public func needsYouHandled(threadId: String) async throws {
-        let _: Studio.NeedsYouHandledOutput = try await rpc("studio", Studio.Method.needsYou_handled, ["threadId": .string(threadId)])
+    /// `askRef` (the push's data) names the area item the push was about: only that one is handled.
+    public func needsYouHandled(threadId: String, askRef: String? = nil) async throws {
+        var input: [String: JSONValue] = ["threadId": .string(threadId)]
+        if let askRef, !askRef.isEmpty { input["askRef"] = .string(askRef) }
+        let _: Studio.NeedsYouHandledOutput = try await rpc("studio", Studio.Method.needsYou_handled, .object(input))
     }
 
     /// The lock screen's Snooze: the push about the conversation comes again at `until` if it still needs the user.

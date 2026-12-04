@@ -9,21 +9,22 @@ import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 import { readAsks, type AreaAsk, type AskRead, type AskSources, type NeedsYouMark } from "./asks";
-import { askKey, emptyState, NeedsYouMarks, type MarksState, type NeedsYouAsk } from "./marks";
+import { askKey, askRef, emptyState, NeedsYouMarks, type MarksState, type NeedsYouAsk, type NeedsYouDeps } from "./marks";
 import { linkedThread, NeedsYouPushes } from "./push";
 import { MainPushes, turnRequest } from "../main-push";
+import { setupNeedsYou } from "../server/needs-you-wiring";
 
 const hosts: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
 afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); });
 
-type Notify = { kind: string; threadId: string; conversationId: string; botId: string; title: string; body: string; projectId: string; coalesceKey: string; quietsReply: boolean; badge?: number; feedItemId?: string };
+type Notify = { kind: string; threadId: string; conversationId: string; botId: string; title: string; body: string; projectId: string; coalesceKey: string; askRef?: string; quietsReply: boolean; badge?: number; feedItemId?: string };
 
 /**
  * Needs you on a real BotThreads store (the marks) and the real feed (to show
  * nothing reaches it), with the phone as the mobile plugin's notify. `setAsks`
  * is what the read finds; null: a source couldn't be read.
  */
-function setup() {
+function setup(over: Partial<Pick<NeedsYouDeps, "handleAreaItem" | "handleAreaTask">> = {}) {
   const notified: Notify[] = [];
   const order: string[] = [];
   const told: { threadId: string; text: string }[] = [];
@@ -90,6 +91,7 @@ function setup() {
     hold: (holds) => threads.setNeedsYouHolds(holds),
     log: (message) => logs.push(message),
     now: () => clock.now,
+    ...over,
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const check = async () => { await marks!.check(); await settle(); };
@@ -344,6 +346,105 @@ describe("the lock screen", () => {
     expect(await t.needsYou.handled("thr_gone")).toBe(false);
   });
 
+  type AreaItem = Extract<NeedsYouAsk, { kind: "area" }>;
+  const item = (title: string, over: Partial<AreaItem> = {}): AreaItem => ({ ...(area as AreaItem), item: title, ref: `area_1:${title.toLowerCase()}`, areaId: "area_1", taskId: `task_${title.split(" ")[0]!.toLowerCase()}`, ...over });
+  const handledBy = () => {
+    const calls: { areaId: string; title: string; taskId: string | null }[] = [];
+    return { calls, handleAreaItem: (each: { areaId: string; title: string; taskId: string | null }) => { calls.push(each); return { task: "closed" as const }; } };
+  };
+
+  it("the desk's Handled handles the area items marked when the user acted, across areas; one a check finds new stays marked", async () => {
+    const h = handledBy();
+    const t = setup({ handleAreaItem: h.handleAreaItem });
+    const lease = item("Lease signing");
+    const vet = item("Vet visit", { areaId: "area_2", area: "Pets", ref: "area_2:vet visit" });
+    t.setAsks([lease, vet]);
+    await t.check();
+    expect(t.marked()).toHaveLength(2);
+    // A new item arrives before the check inside Handled runs.
+    const movers = item("Movers booking");
+    t.setAsks([lease, vet, movers]);
+    expect(await t.needsYou.handled("thr_main")).toBe(true);
+    expect(h.calls).toEqual([{ areaId: "area_1", title: "Lease signing", taskId: "task_lease" }, { areaId: "area_2", title: "Vet visit", taskId: "task_vet" }]);
+    expect(t.told.map((each) => each.text)).toEqual([expect.stringContaining("of Home handled: \"Lease signing\". Its task is closed."), expect.stringContaining("of Pets handled: \"Vet visit\". Its task is closed.")]);
+    expect(t.marked().map(([, , reason]) => reason)).toEqual(["Home: Movers booking"]);
+    expect(Object.keys(t.state().aside).sort()).toEqual([askKey(lease), askKey(vet)].sort());
+  });
+
+  it("the lock screen's Handled handles only the item its push was about; the conversation's other area items stay marked", async () => {
+    const h = handledBy();
+    const t = setup({ handleAreaItem: h.handleAreaItem });
+    const lease = item("Lease signing");
+    const permit = item("Permit renewal");
+    t.setAsks([lease, permit]);
+    await t.check();
+    // Each push carries its ask's ref for the lock screen to send back.
+    expect(t.notified.map((push) => push.askRef)).toEqual([askRef(lease), askRef(permit)]);
+    expect(await t.needsYou.handled("thr_main", askRef(permit))).toBe(true);
+    expect(h.calls).toEqual([{ areaId: "area_1", title: "Permit renewal", taskId: "task_permit" }]);
+    expect(t.told).toEqual([{ threadId: "thr_lead", text: expect.stringContaining("\"Permit renewal\". Its task is closed.") }]);
+    // The conversation's other area item stays marked: not handled, not set aside.
+    expect(t.marked().map(([, , reason]) => reason)).toEqual(["Home: Lease signing"]);
+    expect(Object.keys(t.state().aside)).toEqual([askKey(permit)]);
+  });
+
+  it("Handled succeeds whatever becomes of the task, says so, and tells the thread that keeps the area", async () => {
+    const outcomes = [{ task: "already-closed" as const }, { task: "missing" as const }, { task: "refused" as const }, { task: null }, null];
+    for (const outcome of [...outcomes, "throws" as const]) {
+      const t = setup({ handleAreaItem: () => { if (outcome === "throws") throw new Error("database is locked"); return outcome; } });
+      t.setAsks([item("Lease signing", { tellThread: "thr_runner" })]);
+      await t.check();
+      expect(await t.needsYou.handled("thr_main")).toBe(true);
+      expect(t.marked()).toEqual([]);
+      const said = outcome === "throws" || outcome === null || outcome.task === null || outcome.task === "missing" ? "Update the area" : outcome.task === "refused" ? "Its task was left open" : "Its task is closed.";
+      expect(t.told).toEqual([{ threadId: "thr_runner", text: expect.stringContaining(said) }]);
+    }
+  });
+
+  it("an item set aside before isn't handled again by the desk's Handled; its task closes by id", async () => {
+    const h = handledBy();
+    const t = setup({ handleAreaItem: h.handleAreaItem, handleAreaTask: () => ({ task: "closed", items: [{ areaId: "area_1", title: "Lease signing" }] }) });
+    const lease = item("Lease signing");
+    t.setAsks([lease]);
+    await t.check();
+    await t.needsYou.handled("thr_main");
+    h.calls.length = 0;
+    t.told.length = 0;
+    expect(await t.needsYou.handled("thr_main")).toBe(true);
+    expect(h.calls).toEqual([]);
+    expect(await t.needsYou.itemHandled("task_lease")).toEqual({ ok: true, task: "closed" });
+    expect(t.told).toEqual([{ threadId: "thr_lead", text: expect.stringContaining("Its task is closed.") }]);
+  });
+
+  it("a task behind items in two conversations: Handled in one closes it, and both threads hear", async () => {
+    const t = setup({ handleAreaItem: () => ({ task: "closed" }) });
+    const lease = item("Lease signing", { tellThread: "thr_lead" });
+    const elsewhere = item("Lease signing", { areaId: "area_2", area: "Office", ref: "area_2:lease signing", conversation: "thr_conv", threadId: "thr_conv", tellThread: "thr_office", pushTo: "thr_conv" });
+    t.setAsks([lease, elsewhere]);
+    await t.check();
+    expect(await t.needsYou.handled("thr_main")).toBe(true);
+    expect(t.told.map((each) => each.threadId)).toEqual(["thr_lead", "thr_office"]);
+    expect(t.told[1]!.text).toContain("of Office handled");
+  });
+
+  it("needsYou.itemHandled handles the items behind one task: aside, unmarked, told; refused changes nothing", async () => {
+    const t = setup({ handleAreaTask: (taskId) => (taskId === "task_lease" ? { task: "closed", items: [{ areaId: "area_1", title: "Lease signing" }] } : { task: "refused", items: [] }) });
+    const lease = item("Lease signing");
+    const permit = item("Permit renewal");
+    t.setAsks([lease, permit]);
+    await t.check();
+    expect(await t.needsYou.itemHandled("task_other")).toEqual({ ok: false, task: "refused" });
+    expect(t.marked()).toHaveLength(2);
+    expect(t.told).toEqual([]);
+    expect(await t.needsYou.itemHandled("task_lease")).toEqual({ ok: true, task: "closed" });
+    expect(t.marked().map(([, , reason]) => reason)).toEqual(["Home: Permit renewal"]);
+    expect(Object.keys(t.state().aside)).toEqual([askKey(lease)]);
+    expect(t.told).toEqual([{ threadId: "thr_lead", text: expect.stringContaining("\"Lease signing\". Its task is closed.") }]);
+    // The areas can't be read: not ok, nothing changes.
+    const down = setup({ handleAreaTask: () => null });
+    expect(await down.needsYou.itemHandled("task_lease")).toEqual({ ok: false, task: null });
+  });
+
   it("Snooze pushes again when its time comes if the conversation still needs the user, once", async () => {
     const t = setup();
     t.setAsks([ask()]);
@@ -585,5 +686,61 @@ describe("a reply typed into a Feed item", () => {
     expect(await replyPush(stored(101, actionText(decision.id)))).toBe(0);
     // Text that looks like a typed Feed reply, with no record from Studio (an outside message, say): no push.
     expect(await replyPush(stored(150, actionText("fd_fake")))).toBe(0);
+  });
+});
+
+describe("Handled's RPCs through the wiring", () => {
+  function wired() {
+    const host = createFakePluginHost({
+      pluginId: "studio",
+      sdk: {
+        plugins: { list: async () => ({ plugins: [] }), callRpc: async () => ({ ok: true, sent: 1 }) },
+        threads: {
+          get: async ({ threadId }: { threadId: string }) => ({ id: threadId, title: "A thread", projectId: "proj_1" }),
+          list: async () => [{ id: "thr_main", visibility: "visible", hasPendingInteraction: false }],
+          send: async () => ({ ok: true }), interactions: { list: async () => [] },
+        },
+      },
+    } as never);
+    hosts.push(host);
+    const db = migratedSqlDb();
+    const threads = new BotThreads({ db, sdk: host.bb.sdk, signals: () => ({}) as never, changed: () => {}, now: () => 1_000 });
+    db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES ('thr_main', 'bot_a', 'conversation', 1, 'created', 1, 1, NULL)").run();
+    const bots = { list: () => [{ id: "bot_a", threadId: "thr_main", primary: true }], forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: () => ({ id: "bot_a", threadId: "thr_main" }) } as unknown as Bots;
+    const triggers = new TriggerEngine(db);
+    const { feed } = setupFeed({ bb: host.bb, db, triggers, getBots: () => bots, getThreadStore: () => threads, runnerBot: () => null, sideThreadBot: () => null });
+    const byTask: string[] = [];
+    const byItem: unknown[] = [];
+    const lease = { threadId: "thr_main", ref: "area_1:lease signing", area: "Home", item: "Lease signing", at: 3_000, areaId: "area_1", taskId: "task_lease", tellThread: "thr_lead" };
+    const { needsYou } = setupNeedsYou({
+      bb: host.bb, db, bots, botThreads: { store: threads } as never, feed, onNeedsYouChanged: () => () => {}, areaAsks: () => [lease],
+      handleAreaItem: (each) => { byItem.push(each); return { task: "closed" }; },
+      handleAreaTask: (taskId) => { byTask.push(taskId); return taskId === "task_lease" ? { task: "closed", items: [{ areaId: "area_1", title: "Lease signing" }] } : { task: "refused", items: [] }; },
+      pushRpc: async () => ({}) as never, triggers, pushing: () => {}, onAreasRead: () => {},
+    });
+    const call = host.harness.behavior.callRpc.bind(host.harness.behavior) as (method: string, input: unknown, context?: unknown) => Promise<unknown>;
+    return { call, byTask, byItem, lease, needsYou, threads };
+  }
+  const plugin = { experimental_caller: { kind: "plugin" as const, pluginId: "evil" } };
+
+  it("needsYou.itemHandled closes by task id for a client call, refuses another plugin's, and answers what became of the task", async () => {
+    const w = wired();
+    await expect(w.call("needsYou.itemHandled", { taskId: "task_lease" }, plugin)).rejects.toThrow();
+    expect(w.byTask).toEqual([]);
+    expect(await w.call("needsYou.itemHandled", { taskId: "task_lease" })).toEqual({ ok: true, task: "closed" });
+    expect(await w.call("needsYou.itemHandled", { taskId: "task_other" })).toEqual({ ok: false, task: "refused" });
+    expect(w.byTask).toEqual(["task_lease", "task_other"]);
+  });
+
+  it("needsYou.handled takes the push's askRef: another item's ref handles nothing; a plugin's call is refused", async () => {
+    const w = wired();
+    await expect(w.call("needsYou.handled", { threadId: "thr_main", askRef: "0".repeat(24) }, plugin)).rejects.toThrow();
+    expect(await w.call("needsYou.handled", { threadId: "thr_main", askRef: "0".repeat(24) })).toEqual({ ok: true });
+    expect(w.byItem).toEqual([]);
+    const ref = askRef({ kind: "area", botId: "bot_a", conversation: "thr_main", pushTo: null, ...w.lease });
+    await w.needsYou.check();
+    expect(w.threads.needsYouFlags()).toHaveLength(1);
+    expect(await w.call("needsYou.handled", { threadId: "thr_main", askRef: ref })).toEqual({ ok: true });
+    expect(w.byItem).toEqual([{ areaId: "area_1", title: "Lease signing", taskId: "task_lease" }]);
   });
 });
