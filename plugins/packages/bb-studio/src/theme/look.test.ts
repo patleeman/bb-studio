@@ -9,7 +9,7 @@ import { contrastChecks } from "./checks";
 import { MIAMI } from "./builtin/miami";
 import { SCENE_THEMES } from "./registry";
 import { chosenAlpha, contrastReport, haloCoverage, HALO, HALO_LAYERS, mixLooks, openAreaMeasure, resolveLook, surfaceBackgrounds, backdropRange, TEXT_MIN, UI_MIN } from "./look";
-import { STUDIO_CARD, STUDIO_CARD_CSS, HEADER_CSS, PAGE_HEADER, CHROME_CSS, GUTTER_CSS, TABLE_CSS, BACKING_SELECTORS, PAGE_ROOTS, HALO_SELECTORS, lookTokens, PILL_SELECTOR, SCROLLER_SELECTORS, WORKBENCH, WORKBENCH_BODY, WORKBENCH_STRIP, SHADOW_CLIP_SELECTORS, THEME_CSS, HEADER_ROW, LIST_PAGE, RULES, RULE_CLASSES, TITLE_BOX, PAGE_BAR_BOX, PROMPT_CARDS, PROMPT_CARD_LINES, TOAST_CARD, GLASS_CHIPS, CLASSIC_FOOTER, STUDIO_RULE, GLASS_DIFF_CARD, GLASS_EDGE, GLASS_COMPOSER, diffBody } from "./tokens";
+import { COMPACT_ROW, DRAWER, DRAWER_CSS, STUDIO_CARD, STUDIO_CARD_CSS, HEADER_CSS, PAGE_HEADER, CHROME_CSS, GUTTER_CSS, TABLE_CSS, BACKING_SELECTORS, PAGE_ROOTS, HALO_SELECTORS, lookTokens, PILL_SELECTOR, SCROLLER_SELECTORS, WORKBENCH, WORKBENCH_BODY, WORKBENCH_STRIP, SHADOW_CLIP_SELECTORS, THEME_CSS, HEADER_ROW, LIST_PAGE, RULES, RULE_CLASSES, TITLE_BOX, PAGE_BAR_BOX, PROMPT_CARDS, PROMPT_CARD_LINES, TOAST_CARD, GLASS_CHIPS, CLASSIC_FOOTER, STUDIO_RULE, GLASS_DIFF_CARD, GLASS_EDGE, GLASS_COMPOSER, diffBody } from "./tokens";
 import { themeModes } from "./schema";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -341,6 +341,16 @@ describe("the title row under glass", () => {
     expect(rule(`${reserved} ${boxes}`)).toBe(` padding-left: max(var(--studio-title-inset), calc(${controlsEnd} - max(0px, (100cqw - var(--studio-title-width)) / 2))); `);
   });
 
+  it("keeps bb's room for the floating sidebar toggle where the sidebar is a drawer: bb's own reserve less the card's gap, with the title after the history buttons", () => {
+    expect(COMPACT_ROW).toBe(`${HEADER_ROW}[class~="pl-[32px]"]`);
+    expect(rule(COMPACT_ROW)).toBe(" padding-left: calc(48px - var(--fork-cards-gap, 10px)); ");
+    expect(HEADER_CSS).toContain(`@media (width < 48rem) and (pointer: coarse) { ${COMPACT_ROW} { padding-left: calc(56px - var(--fork-cards-gap, 10px)); } }`);
+    const box = rule(`${COMPACT_ROW} :is(${TITLE_BOX})`);
+    expect(box).toContain("position: static; flex: 1; min-width: 0;");
+    expect(box).toContain("margin-inline: 0; padding-inline: 0;");
+    expect(HEADER_CSS.indexOf(`${COMPACT_ROW} :is(${TITLE_BOX})`)).toBeGreaterThan(HEADER_CSS.indexOf(`\n${boxes} {`));
+  });
+
   it("lays bb's own title group out in the box: the title, the Bot's words and the thread menu together on the left as without a theme, with no pill, and the row's actions stay at the window's edge", () => {
     const group = rule(`${TITLE_BOX} [data-fork-header-group="title"]`);
     expect(group).toContain("flex: 1;");
@@ -356,7 +366,7 @@ describe("the title row under glass", () => {
     expect(HEADER_CSS).not.toMatch(/(?:^|[\s;{])(?:top|left|right|bottom):/m);
     const lengths = [...HEADER_CSS.matchAll(/(?<![\w-])(?:max-width|width|padding-left|padding-inline|inset):\s*([^;]+);/g)].map((each) => each[1]!);
     expect(lengths.length).toBeGreaterThan(6);
-    for (const value of lengths) expect(value).toMatch(/^(0|none|100%|16px|var\(--studio-title-(?:width|inset)\)|calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\)|max\(var\(--studio-title-inset\), calc\(calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\) - max\(0px, \(100cqw - var\(--studio-title-width\)\) \/ 2\)\)\))$/);
+    for (const value of lengths) expect(value).toMatch(/^(0|none|auto|100%|16px|calc\((?:48|56)px - var\(--fork-cards-gap, 10px\)\)|var\(--studio-title-(?:width|inset)\)|calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\)|max\(var\(--studio-title-inset\), calc\(calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\) - max\(0px, \(100cqw - var\(--studio-title-width\)\) \/ 2\)\)\))$/);
     const thread = rule('html[data-studio-glass] [data-sidebar="inset"] header:has(+ [data-thread-window])');
     expect(thread).toContain("--studio-title-width: 760px; --studio-title-inset: 24px;");
   });
@@ -456,5 +466,26 @@ describe("chat cards under a scene theme", () => {
 
   it("draws no card edge or composer edge outside a glass theme", () => {
     for (const line of THEME_CSS.split("\n").filter((each) => each.includes(GLASS_EDGE))) expect(line).toMatch(/^html\[data-studio-glass\] /);
+  });
+});
+
+describe("the left sidebar as a narrow drawer under glass", () => {
+  it("is one solid surface across the window, like the right panel there: the theme's own sidebar colour, no blur, no glass card, only below bb's narrow breakpoint with a fine pointer", () => {
+    expect(DRAWER).toBe('html[data-studio-glass] [data-sidebar="panel"][data-vaul-drawer-direction="left"][data-side="left"]');
+    const body = DRAWER_CSS.split("@media (width < 48rem) and (pointer: fine) {")[1]!;
+    const panel = body.split(`\n${DRAWER} {`)[1]!.split("}")[0]!;
+    expect(panel).toContain("--sidebar-width-mobile: 100vw !important;");
+    expect(panel).toContain("background: var(--studio-sidebar-solid);");
+    expect(panel).toContain("backdrop-filter: none;");
+    const card = body.split(`\n${DRAWER} [data-sidebar="sidebar"] > :has(> [data-sidebar="collapsible-body"])::before {`)[1]!.split("}")[0]!;
+    expect(card).toContain("background: none;");
+    expect(card).toContain("backdrop-filter: none;");
+    expect(THEME_CSS).toContain(DRAWER_CSS);
+  });
+
+  it("paints that surface with the theme's opaque sidebar colour, not the translucent glass one", () => {
+    const tokens = lookTokens(resolveLook(MIAMI, defaults(MIAMI), "dark"));
+    expect(tokens["--studio-sidebar-solid"]).toMatch(/^oklch\([^/]*\)$/);
+    expect(tokens["--sidebar"]).not.toBe(tokens["--studio-sidebar-solid"]);
   });
 });
