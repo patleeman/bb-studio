@@ -646,6 +646,11 @@
       "intent": "The default keymap binds panel.closeAll to Mod+Alt+W (⌥⌘W on a Mac), desktop only, in the main surface without a modal, right after panel.close. panel.toggle (the side panel) is Mod+Alt+J (⌥⌘J) instead of Mod+J, so Mod+J is free for Studio's Ask field, a plugin command whose default would otherwise be dropped as a conflict.",
       "budget": 3
     },
+    "apps/demo-server/src/fixtures/system-config.json": {
+      "seam": "ask-shortcut",
+      "intent": "The demo server's keybindings match the fork's keymap: panel.toggle is Mod+Alt+J (alt true) in both lists, so Mod+J is free for Studio's Ask field there too.",
+      "budget": 4
+    },
     "apps/app/src/lib/app-command-metadata.ts": {
       "seam": "close-all",
       "intent": "panel.closeAll has a label (\"Close all panel tabs\") and a description for the shortcuts settings and the palette, right after panel.close.",
