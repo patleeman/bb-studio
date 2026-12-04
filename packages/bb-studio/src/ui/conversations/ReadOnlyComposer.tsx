@@ -3,14 +3,16 @@
 //   title, then a small status dot and its state in muted text ("Running"),
 //   after it (BB's `experimental_threadHeader`). Where it runs is BB's Info
 //   tab's (its Environment and Directory rows), and the conversation it works
-//   for is a "From" row there. On a BB without the header slot, the same
-//   one muted row ("Running · for Main") sits under the header (BB's
-//   `experimental_threadBanner`), or above the box without banners. Its composer is
-//   replaced by an active composer, "Ask <Bot> about this worker…", with
-//   "Sends to <Bot> in <conversation>" on the right by its send button: it
-//   sends the
-//   text to the Bot in that conversation, with a link to the worker first,
-//   and goes there. A worker waiting on a question also offers "Answer it
+//   for is a "From" row there. On a BB without the header slot, the same one
+//   muted row ("Running · for Main") sits under the header (BB's
+//   `experimental_threadBanner`), or above the box without banners. Its
+//   composer is replaced by an active composer, "Ask <Bot> about this worker…",
+//   with "Sends to <Bot> in <conversation>" on the right by its send button: it
+//   sends the text to the Bot in that conversation, with a link to the worker
+//   first, and goes there. The box keeps what BB's composer shows around its
+//   own: the worker's model, read-only, bottom left in the box, and the
+//   project, machine, checkout and permission mode in a row under it
+//   (WorkerFooter.tsx). A worker waiting on a question also offers "Answer it
 //   here", which shows BB's composer (and that question) in this window. A
 //   worker waiting on an approval doesn't: the approval is a card in its
 //   conversation (src/worker-approvals.ts, ApprovalCard.tsx).
@@ -43,6 +45,7 @@ import { useCall, useLive } from "../live";
 import { isReadOnlyMirror, MirrorBox, useMirrorStatus } from "../mirror-banner";
 import { FinishedBox, isFinished } from "./finish";
 import { ConversationApprovals, ConversationApprovalsBanner } from "./ConversationApprovals";
+import { useThreadFooter, WorkerFooter, WorkerModel } from "./WorkerFooter";
 import { NeedsYouChip } from "../../needs-you/ui/dismiss";
 
 export type ReadOnlyKind = "worker" | "mirror" | "finished" | null;
@@ -202,6 +205,17 @@ export function conversationHeader(info: Pick<BotThreadInfo, "isMain" | "botName
 }
 
 /**
+ * BB Studio wraps the header's `after` node in a span that doesn't shrink
+ * (ForkThreadHeader.tsx, `shrink-0`), so the Bot's name bounds itself by the
+ * window, as the Needs you chip does: it truncates past a fifth of the
+ * window's width (12rem at most, more than a Bot's name needs in a wide
+ * window), and below 440 px (a browser sidebar) it is left out, so the row
+ * keeps clear of the header's icons. Measured against BB's header classes
+ * with eight icons: no overlap from 300 px up, unchanged from 480 px up.
+ */
+export const CONVERSATION_BOT = "min-w-0 max-w-[min(12rem,20vw)] shrink truncate text-xs text-muted-foreground max-[440px]:hidden";
+
+/**
  * BB's thread header (`experimental_threadHeader`), one row: a worker's state
  * after its title, a conversation's Bot after its title, in muted text.
  */
@@ -212,7 +226,7 @@ export function useThreadHeaderParts({ threadId }: { threadId: string }): Thread
   const info = live.data?.info ?? null;
   if (info?.kind === "worker") return { title: null, detail: <WorkerState info={info} label={workerShortLabel(info)} />, worker: true };
   const header = info ? conversationHeader(info) : null;
-  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className="truncate text-xs text-muted-foreground">with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
+  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className={CONVERSATION_BOT}>with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
 }
 
 /** Every thread's header ends with Home's title-bar line (HeadsUp draws nothing when there's nothing to say). */
@@ -245,6 +259,7 @@ export function WorkerAskBox({ info, onSent }: { info: BotThreadInfo; onSent?(co
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const where = info.owner?.title ?? "Main";
+  const footer = useThreadFooter(info.threadId);
   const send = async () => {
     const message = text.trim();
     if (!message || busy) return;
@@ -269,19 +284,24 @@ export function WorkerAskBox({ info, onSent }: { info: BotThreadInfo; onSent?(co
     <div className="flex flex-col gap-2">
       {statusOnTop || statusInHeader ? null : <WorkerStatusLine info={info} onOpen={(threadId) => navigate.toThread(threadId)} />}
       {statusInHeader && info.status === "needs-you" ? <WorkerNeeds info={info} onOpen={(threadId) => navigate.toThread(threadId)} /> : null}
-      {/* An active composer (6c): the box is live, the send button always readable; the helper sits on the right beside it. */}
-      <div data-testid="worker-ask-box" className="cursor-text rounded-[10px] border border-border bg-background px-3 pb-2 pt-2.5 shadow-sm focus-within:border-ring"
-        onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.querySelector("textarea")?.focus(); }}>
-        <textarea data-testid="worker-ask" aria-label={`Ask ${info.botName} about this worker`} placeholder={`Ask ${info.botName} about this worker…`} rows={2} value={text} disabled={busy}
-          onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown}
-          className="block w-full resize-none bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground" />
-        <div className="flex items-center justify-end gap-2.5 text-xs text-muted-foreground">
-          <span className="min-w-0 truncate text-right" data-testid="worker-ask-where">{error ? <span role="alert" className="text-destructive">{error}</span> : `Sends to ${info.botName} in ${where}`}</span>
-          <button type="button" data-testid="worker-ask-send" aria-label={`Send to ${info.botName} in ${where}`} disabled={!ready} onClick={() => void send()}
-            className={`flex h-6 w-7 shrink-0 items-center justify-center rounded-md text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${ready ? "bg-foreground/15 hover:bg-foreground/20" : "bg-foreground/[0.08]"}`}>
-            <Icon name="CornerDownLeft" className="size-3.5" />
-          </button>
+      {/* An active composer (6c): the box is live, the send button always readable; the helper sits on the right beside it.
+          The worker's model sits bottom left in the box, and BB's footer facts in a row under it, as BB's composer has them (WorkerFooter.tsx). */}
+      <div>
+        <div data-testid="worker-ask-box" className="cursor-text rounded-[10px] border border-border bg-background px-3 pb-2 pt-2.5 shadow-sm focus-within:border-ring"
+          onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.querySelector("textarea")?.focus(); }}>
+          <textarea data-testid="worker-ask" aria-label={`Ask ${info.botName} about this worker`} placeholder={`Ask ${info.botName} about this worker…`} rows={2} value={text} disabled={busy}
+            onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown}
+            className="block w-full resize-none bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground" />
+          <div className="flex items-center justify-end gap-2.5 text-xs text-muted-foreground">
+            <span className="mr-auto flex min-w-0 shrink"><WorkerModel footer={footer} /></span>
+            <span className="min-w-0 truncate text-right" data-testid="worker-ask-where">{error ? <span role="alert" className="text-destructive">{error}</span> : `Sends to ${info.botName} in ${where}`}</span>
+            <button type="button" data-testid="worker-ask-send" aria-label={`Send to ${info.botName} in ${where}`} disabled={!ready} onClick={() => void send()}
+              className={`flex h-6 w-7 shrink-0 items-center justify-center rounded-md text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${ready ? "bg-foreground/15 hover:bg-foreground/20" : "bg-foreground/[0.08]"}`}>
+              <Icon name="CornerDownLeft" className="size-3.5" />
+            </button>
+          </div>
         </div>
+        <WorkerFooter footer={footer} />
       </div>
     </div>
   );

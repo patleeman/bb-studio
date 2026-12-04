@@ -66,6 +66,7 @@ export function lookTokens(look: ResolvedLook): ThemeTokens {
     "--studio-finished": oklchCss(look.finished),
     "--studio-error": oklchCss(look.ripple),
     "--studio-hud-glass": pct(look.alpha.hud),
+    "--studio-sidebar-solid": sidebar,
     "--studio-glass-saturate": String(Math.round(look.saturate * 100) / 100),
     "--studio-card-radius": `${CARD_RADIUS}px`,
     "--studio-halo": look.halo > 0 ? haloShadow("var(--canvas)") : "none",
@@ -143,6 +144,8 @@ export const PAGE_BAR_BOX = `${HEADER_ROW} [data-studio-page-bar="column"]`;
 const TITLE_BOXES = `:is(${TITLE_BOX}, ${PAGE_BAR_BOX})`;
 const CONTROLS_END = `calc(var(--bb-window-title-bar-controls-end) + 12px - var(--bb-window-card-collapsed-left))`;
 const RESERVED_ROW = `${HEADER_ROW}[class*="bb-window-title-bar-controls-end"]`;
+/** bb's header row where the sidebar is hidden with no rail (a narrow drawer, or a wide window's hidden sidebar): bb pads it (`pl-[32px]`) to clear the floating sidebar toggle. Studio keeps that room at every width, measured from the card's edge; only a narrow row lets the title follow the history buttons, a wide one keeps its centered title column. */
+export const COMPACT_ROW = `${HEADER_ROW}[class~="pl-[32px]"]`;
 
 const FRAMED = `${GLASS} [data-testid="app-layout-root"][data-framed]`;
 const EDGE_GAP = `calc(var(--fork-cards-gap, 10px) - var(--bb-frame-window-lip, 0px))`;
@@ -198,6 +201,11 @@ ${RESERVED_ROW} ${TITLE_BOXES} { padding-left: max(var(--studio-title-inset), ca
 ${TITLE_BOX} [data-fork-header-group="title"] { flex: 1; min-width: 0; max-width: none; padding: 0; align-items: center; ${BARE} }
 ${GLASS} [data-testid="edit-space-title-row"] { ${BAR_HALO} }
 ${GLASS} [data-testid="edit-space-pane"] [data-testid="theme-picker-actions"] { background: var(--studio-title-row-glass); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top-color: transparent; }
+${COMPACT_ROW} { padding-left: 48px; }
+@media (width < 48rem) {
+${COMPACT_ROW} :is(${TITLE_BOX}) { position: static; flex: 1; min-width: 0; width: auto; max-width: none; margin-inline: 0; padding-inline: 0; }
+}
+@media (width < 48rem) and (pointer: coarse) { ${COMPACT_ROW} { padding-left: calc(56px - var(--fork-cards-gap, 10px)); } }
 ${GLASS} :is([data-fork-header-group], [data-sidebar="trigger"]) { ${BARE} }
 ${GLASS} :is([data-fork-header-group="history"], [data-fork-header-group="actions"], [data-sidebar="trigger"]) { ${BAR_HALO} }
 `;
@@ -238,7 +246,16 @@ ${TOAST_CARD} { border-color: transparent; border-radius: var(--studio-card-radi
 ${GLASS} :is(nav[data-sidebar-navigation-placement="rail"], [data-fork-header-group="history"], [data-fork-header-group="actions"], [data-sidebar="trigger"], ${TITLE_BOX}, ${WORKBENCH_STRIP}) :is(button, [data-tab-pill]), ${GLASS} [data-sidebar="trigger"] { color: color-mix(in oklab, var(--ink) 88%, transparent); }
 `;
 
-export const THEME_CSS = `${CHROME_CSS}${HEADER_CSS}${GUTTER_CSS}${TABLE_CSS}
+/** The left sidebar as a narrow drawer (bb's fine-pointer layout below 48rem): one solid surface over the whole window, like the right panel there. */
+export const DRAWER = `${GLASS} [data-sidebar="panel"][data-vaul-drawer-direction="left"][data-side="left"]`;
+export const DRAWER_CSS = `
+@media (width < 48rem) and (pointer: fine) {
+${DRAWER} { --sidebar-width-mobile: 100vw !important; background: var(--studio-sidebar-solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border-right-color: transparent; }
+${DRAWER} [data-sidebar="sidebar"] > :has(> [data-sidebar="collapsible-body"])::before { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+}
+`;
+
+export const THEME_CSS = `${CHROME_CSS}${HEADER_CSS}${GUTTER_CSS}${TABLE_CSS}${DRAWER_CSS}
 ${ON} ${HEADINGS} { font-family: var(--studio-font-heading); }
 html[${HEADING_WEIGHT_ATTRIBUTE}] ${HEADINGS} { font-weight: var(--studio-font-heading-weight); }
 ${ON} ::selection { background: var(--studio-selection); }

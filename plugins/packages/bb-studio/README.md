@@ -518,8 +518,10 @@ Finish item. Studio (`src/bot-finish.ts`):
    once the turn is over), and Main gets an agent-only note with the summary
    that has the Bot reply with the card `::finished{thread="thr_…"}`:
    "✓ Archived: <title>", its dates, the summary's sections and **Open
-   conversation**. The conversation's one skill review pass is queued.
-   Neither turn shows a user message. Main's row reads "Archived “<title>”".
+   conversation**. When the turn is over, the conversation's one skill
+   review pass forks it, then BB archives it (BB can't fork an archived
+   thread). The archive waits at most 10 seconds for that fork and happens
+   whether or not it started. Neither turn shows a user message. Main's row reads "Archived “<title>”".
    Older `::finished` cards in transcripts render the same card.
 3. If the conversation can't take the turn, the turn ends or fails without
    `bot_finish_done`, or nothing happens for 10 minutes, Studio writes a
@@ -3379,14 +3381,25 @@ of Staff", with the same thread and check-ins; rename it from its page.
   background and keeps its skills current. External bots learn on their own
   provider, so none of this runs or shows for them.
   - **When.** Never by turn count. A review runs when a conversation is
-    archived (one pass over it), and once a day after 3 AM local: a sweep
+    finished (one pass over it), and once a day after 3 AM local: a sweep
     queues Main and each unarchived conversation with events since its last
     review (`bot_skill_review_marks`). Queued reviews
     (`bot_skill_review_queue`) survive a restart and run one at a time per
-    bot from the minute tick. Run now sweeps at once.
+    bot from the minute tick; one whose thread was archived since is
+    dropped. Run now sweeps at once.
+  - **Archive pass.** BB refuses to fork an archived thread, and its
+    archive takes a thread's hidden forks with it. So Finish starts the
+    pass just before BB archives the conversation, once its turn is over
+    (`reviewBeforeArchive`), and the fork is visible only for the moment of
+    the archive call, then hidden again (`keepThroughArchive`); the review
+    gets its prompt after the archive. The archive waits at most 10 seconds
+    for the fork and never fails because of it. The pass may run beside a
+    daily or manual review, but not beside another archive pass; when it
+    can't start (another archive pass running, the day's cap of 6), it's
+    skipped with a log line, not queued. When it ends, Studio archives its
+    fork, which holds the conversation's workspace.
   - **Review.** Studio forks the thread under review (`threads.fork`,
-    hidden, so no notice reaches the bot; an archived conversation can be
-    forked for its archive pass), switches the fork to the cheapest model
+    hidden, so no notice reaches the bot), switches the fork to the cheapest model
     of the same provider (a price in the model's description, else a name
     like haiku or luna; or the model you pick) and sends it a review
     prompt: what goes where and what never to save (the studio skill's

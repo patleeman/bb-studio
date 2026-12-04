@@ -310,7 +310,8 @@ export function setupBotThreadExtras({
     isBotThread: (threadId) => bots.list().some((bot) => bots.chain(bot.id).includes(threadId)),
     changed: botThreadsChanged,
     log: (message) => bb.log.warn(message),
-    reviewArchived: (botId, threadId) => { learning.archived(botId, threadId); },
+    reviewBeforeArchive: (botId, threadId) => learning.reviewBeforeArchive(botId, threadId),
+    keepThroughArchive: (forkId, archive) => learning.keepThroughArchive(forkId, archive),
     providerReady: async (providerId) => {
       const { primaryHostId } = await bb.sdk.system.config();
       const state = (await bb.sdk.system.providerStates(primaryHostId ? { hostId: primaryHostId } : undefined)).providers.find((each) => each.providerId === providerId);

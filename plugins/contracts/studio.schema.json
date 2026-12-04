@@ -7946,6 +7946,166 @@
         "additionalProperties": false
       }
     },
+    "thread_footer": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "footer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "projectName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "machine": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "machineProviderId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "type",
+                          "machineProviderId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "checkout": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "rowLabel": {
+                            "type": "string",
+                            "enum": [
+                              "Branch",
+                              "Checkout"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "title",
+                          "rowLabel"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "environmentId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "providerId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "modelName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reasoningLevel": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "permissionMode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "projectName",
+                  "machine",
+                  "checkout",
+                  "environmentId",
+                  "providerId",
+                  "model",
+                  "modelName",
+                  "reasoningLevel",
+                  "permissionMode"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "footer"
+        ],
+        "additionalProperties": false
+      }
+    },
     "bot_automation_table": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

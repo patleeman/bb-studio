@@ -118,22 +118,34 @@ async function setup() {
   let events: { seq: number; type: string; data: Record<string, unknown> }[] = [];
   const tips = new Map<string, number>();
   const forkEvents = new Map<string, { seq: number; type: string; data: Record<string, unknown> }[]>();
+  const provisioning = new Set<string>();
   let forks = 0;
-  const fork = vi.fn(async ({ sourceThreadId }: { sourceThreadId: string }) => {
-    const thread = makeThreadResponse({ id: `fork${++forks}`, projectId: "proj_personal", providerId: "claude-code", status: "idle", sourceThreadId });
+  // Like BB: an archived source can't be forked (thread-fork.ts), and archiving a thread archives its hidden forks too.
+  const fork = vi.fn(async ({ sourceThreadId, visibility }: { sourceThreadId: string; visibility?: "visible" | "hidden" }) => {
+    if (threads.get(sourceThreadId)?.archivedAt) throw Object.assign(new Error("HTTP 400: Cannot fork an archived source thread"), { status: 400 });
+    const thread = { ...makeThreadResponse({ id: `fork${++forks}`, projectId: "proj_personal", providerId: "claude-code", status: "idle", sourceThreadId }), visibility: visibility ?? "visible" };
     threads.set(thread.id, thread);
     return thread;
   });
-  const update = vi.fn(async () => ({}));
+  const update = vi.fn(async ({ threadId, visibility }: { threadId: string; visibility?: "visible" | "hidden" }) => {
+    if (visibility) threads.set(threadId, { ...threads.get(threadId)!, visibility });
+    return {};
+  });
   const send = vi.fn(async (_args: unknown) => ({ ok: true }));
   const stop = vi.fn(async (_args: unknown) => ({}));
-  const archive = vi.fn(async ({ threadId }: { threadId: string }) => { threads.set(threadId, { ...threads.get(threadId)!, archivedAt: 5 }); return { ok: true }; });
+  const archive = vi.fn(async ({ threadId }: { threadId: string }) => {
+    for (const [id, thread] of threads) {
+      const hiddenFork = thread.sourceThreadId === threadId && thread.visibility === "hidden";
+      if (id === threadId || hiddenFork) threads.set(id, { ...thread, archivedAt: 5 });
+    }
+    return { ok: true };
+  });
   const list = vi.fn(async ({ threadId, afterSeq, order, limit }: { threadId: string; afterSeq?: string; order?: string; limit?: string }) => {
     // BB refuses pages over 100.
     if (Number(limit) > 100) throw Object.assign(new Error("Thread event limit cannot exceed 100"), { status: 400 });
     // A fork's workspace is ready at once.
     // A fork's workspace is ready at once; another conversation's last event is its tip in `tips`.
-    if (threadId.startsWith("fork")) return [{ seq: 1, type: "system/thread-provisioning", data: { status: "completed" } }, ...(forkEvents.get(threadId) ?? [])];
+    if (threadId.startsWith("fork")) return [{ seq: 1, type: "system/thread-provisioning", data: { status: provisioning.has(threadId) ? "running" : "completed" } }, ...(forkEvents.get(threadId) ?? [])];
     if (threadId !== "bot1") return [{ seq: tips.get(threadId) ?? 1, type: "turn/completed", data: {} }];
     const after = events.filter((event) => event.seq > Number(afterSeq ?? 0));
     return (order === "desc" ? [...after].reverse() : after).slice(0, Number(limit ?? 100));
@@ -163,10 +175,15 @@ async function setup() {
     db, sdk: bb.sdk, changed: () => {}, bots: () => [bot], bot: (id) => id === bot.id ? bot : null, conversations: () => conversations,
     skills: () => skills(),
     setState: (_botId, name, state) => { db.prepare("UPDATE bot_skills SET state = ? WHERE name = ?").run(state, name); },
+    pollMs: 5,
   });
   const work = (n: number, user = false) => { for (let i = 0; i < n; i++) events.push(...turn((events.at(-1)?.seq ?? 0) + 1, ["commandExecution"], { user })); };
-  return { db, bot, bb, threads, learning, conversations, tips, forkEvents, fork, update, send, stop, archive, work, skills, writeSkill, setEvents: (next: typeof events) => { events = next; } };
+  return { db, bot, bb, threads, learning, conversations, tips, forkEvents, provisioning, fork, update, send, stop, archive, work, skills, writeSkill, setEvents: (next: typeof events) => { events = next; } };
 }
+
+const queue = (x: { db: import("better-sqlite3").Database }, threadId: string, reason: "archive" | "daily" | "manual", at = Date.now()) =>
+  x.db.prepare("INSERT INTO bot_skill_review_queue (thread_id, bot_id, reason, queued_at) VALUES (?, 'bot_main', ?, ?)").run(threadId, reason, at);
+const conversation = (id: string, fields: Record<string, unknown> = {}) => ({ ...makeThreadResponse({ id, projectId: "proj_personal", providerId: "claude-code", status: "idle", updatedAt: 0 }), ...fields });
 
 const markOf = (x: { db: import("better-sqlite3").Database }, threadId: string) => (x.db.prepare("SELECT seq FROM bot_skill_review_marks WHERE thread_id = ?").get(threadId) as { seq: number } | undefined)?.seq ?? null;
 
@@ -195,7 +212,7 @@ it("sweeps once a day: a baseline first, then forks a review of each thread with
   await x.learning.tick(at(next));
   expect(x.fork).toHaveBeenCalledTimes(1);
   expect(x.fork).toHaveBeenCalledWith(expect.objectContaining({ sourceThreadId: "bot1", visibility: "hidden", pluginMetadata: { botReview: "bot_main" } }));
-  expect(x.update).toHaveBeenCalledWith({ threadId: "fork1", model: "claude-haiku", reasoningLevel: "low" });
+  expect(x.update).toHaveBeenCalledWith({ threadId: "fork1", visibility: "hidden", model: "claude-haiku", reasoningLevel: "low" });
   expect(x.send).toHaveBeenCalledWith(expect.objectContaining({ threadId: "fork1", input: [expect.objectContaining({ text: expect.stringMatching(/Background skill review for "Dot"\. This is the daily review.*since the last review/) })] }));
   expect(await x.learning.view("bot_main")).toMatchObject({ reviewing: true, queued: 1, cadence: "daily-and-archive", lastSweepAt: next, defaultModel: "claude-haiku", modelNames: { "claude-opus": "Opus", "claude-haiku": "Haiku Fast" } });
   expect(x.learning.reviewThreads()).toEqual(new Set(["fork1"]));
@@ -250,7 +267,7 @@ it("moves a thread's mark only when its review finishes: a stopped or failed rev
   expect(await x.learning.sweep("bot_main")).toBe(1);
 });
 
-it("keeps a queued review when it can't start yet, and caps daily and archive passes per day", async () => {
+it("keeps a queued review when it can't start yet, and caps daily passes per day", async () => {
   const x = await setup();
   const now = new Date(2026, 10, 26, 9).getTime();
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -258,8 +275,8 @@ it("keeps a queued review when it can't start yet, and caps daily and archive pa
   await x.learning.baseline("bot_main", now);
   for (let n = 1; n <= 9; n++) {
     const id = `conv${n}`;
-    x.threads.set(id, { ...makeThreadResponse({ id, projectId: "proj_personal", providerId: "claude-code", status: "idle", updatedAt: 0 }), archivedAt: 5 });
-    x.learning.archived("bot_main", id, now);
+    x.threads.set(id, conversation(id));
+    queue(x, id, "daily", now + n);
   }
   // The Bot is paused: nothing starts, nothing leaves the queue.
   x.bot.state = "paused";
@@ -267,7 +284,7 @@ it("keeps a queued review when it can't start yet, and caps daily and archive pa
   expect((await x.learning.view("bot_main")).queued).toBe(9);
   x.bot.state = "active";
   // A thread that is busy waits in the queue; the next one starts.
-  x.threads.set("conv1", { ...x.threads.get("conv1")!, status: "active", archivedAt: null } as never);
+  x.threads.set("conv1", { ...x.threads.get("conv1")!, status: "active" } as never);
   expect(await x.learning.next("bot_main", now)).toBe(true);
   expect(x.fork).toHaveBeenLastCalledWith(expect.objectContaining({ sourceThreadId: "conv2" }));
   expect((await x.learning.view("bot_main")).queued).toBe(8);
@@ -305,8 +322,8 @@ it("drops a daily entry whose thread was archived since, instead of jamming the 
 
 it("retries a review that failed before its fork existed, a few times; one that failed after is dropped and isn't counted", async () => {
   const x = await setup();
-  x.threads.set("conv1", { ...makeThreadResponse({ id: "conv1", projectId: "proj_personal", providerId: "claude-code", status: "idle", updatedAt: 0 }), archivedAt: 5 });
-  x.learning.archived("bot_main", "conv1");
+  x.threads.set("conv1", conversation("conv1"));
+  queue(x, "conv1", "daily");
   x.fork.mockRejectedValueOnce(new Error("network"));
   expect(await x.learning.next("bot_main")).toBe(false);
   expect((await x.learning.view("bot_main")).queued).toBe(1);
@@ -316,7 +333,7 @@ it("retries a review that failed before its fork existed, a few times; one that 
   await x.learning.next("bot_main");
   expect((await x.learning.view("bot_main")).queued).toBe(0);
   // After the fork: closed as Couldn't start, dropped, not counted toward the day's cap.
-  x.learning.archived("bot_main", "conv1");
+  queue(x, "conv1", "daily");
   x.send.mockRejectedValueOnce(new Error("offline"));
   expect(await x.learning.next("bot_main")).toBe(false);
   expect((await x.learning.view("bot_main")).queued).toBe(0);
@@ -374,30 +391,162 @@ it("runs the daily sweep after 3 AM local, once per day", () => {
   expect(sweepDue(at(20, 9), at(26, 1))).toBe(true);
 });
 
-it("reviews an archived conversation once, first in the queue, and stays off when turned off, paused or external", async () => {
+it("drops a queued archived thread at once, with one log line and no fork; BB's refusal is dropped without retries too", async () => {
   const x = await setup();
-  x.threads.set("conv2", { ...makeThreadResponse({ id: "conv2", projectId: "proj_personal", providerId: "claude-code", status: "idle", updatedAt: 0 }), archivedAt: 9 });
+  const log = vi.fn();
+  (x.learning as unknown as { deps: { log: unknown } }).deps.log = log;
+  // An archive pass queued before this fix: its thread is archived now.
+  x.threads.set("conv1", conversation("conv1", { archivedAt: 5 }));
+  queue(x, "conv1", "archive", 0);
+  expect(await x.learning.next("bot_main")).toBe(false);
+  expect(x.fork).not.toHaveBeenCalled();
+  expect((await x.learning.view("bot_main")).queued).toBe(0);
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/conv1: dropped, the thread is archived/)]]);
+  // Archived between the look and the fork: BB says no; dropped at once, not tried again.
+  log.mockClear();
+  x.threads.set("conv2", conversation("conv2"));
+  queue(x, "conv2", "daily");
+  x.fork.mockRejectedValueOnce(Object.assign(new Error("HTTP 400: Cannot fork an archived source thread"), { status: 400 }));
+  expect(await x.learning.next("bot_main")).toBe(false);
+  expect((await x.learning.view("bot_main")).queued).toBe(0);
+  expect(log).toHaveBeenCalledTimes(1);
+  // start() refuses an archived thread outright.
+  expect(await x.learning.start("bot_main", "review", "manual", "conv1")).toBe(false);
+});
+
+it("forks the archive pass before BB archives the conversation, launches it after, and archives its fork when it ends", async () => {
+  const x = await setup();
+  x.threads.set("conv2", conversation("conv2"));
   await x.learning.sweep("bot_main", Date.now());
-  expect(x.learning.archived("bot_main", "conv2")).toBe(true);
-  await x.learning.next("bot_main");
-  expect(x.fork).toHaveBeenCalledWith(expect.objectContaining({ sourceThreadId: "conv2" }));
-  expect(x.send.mock.calls[0]![0]).toMatchObject({ input: [{ text: expect.stringMatching(/just archived this conversation/) }] });
+  queue(x, "conv2", "daily", 0);
+  const opened = await x.learning.reviewBeforeArchive("bot_main", "conv2");
+  expect(opened?.forkId).toBe("fork1");
+  expect(x.fork).toHaveBeenCalledWith(expect.objectContaining({ sourceThreadId: "conv2", visibility: "hidden" }));
+  // Its daily entry is gone: the archive pass covers it. No prompt before the archive.
+  expect((await x.learning.view("bot_main")).queued).toBe(1);
+  expect(x.send).not.toHaveBeenCalled();
+  await x.learning.keepThroughArchive(opened!.forkId, async () => { await x.archive({ threadId: "conv2" }); });
+  expect(x.threads.get("conv2")!.archivedAt).toBe(5);
+  // BB's archive took no review with it; the fork is hidden again.
+  expect(x.threads.get("fork1")).toMatchObject({ archivedAt: null, visibility: "hidden" });
+  expect(x.update.mock.calls.map((call) => (call[0] as { visibility?: string }).visibility).filter(Boolean)).toEqual(["visible", "hidden"]);
+  await opened!.launch();
+  // Launch hides it again on its way (the model update), then sends the prompt.
+  expect(x.update).toHaveBeenLastCalledWith({ threadId: "fork1", visibility: "hidden", model: "claude-haiku", reasoningLevel: "low" });
+  expect(x.send).toHaveBeenCalledWith(expect.objectContaining({ threadId: "fork1", input: [expect.objectContaining({ text: expect.stringMatching(/just archived this conversation/) })] }));
   await x.learning.active("fork1");
   await x.learning.idle(x.threads.get("fork1")!, "[PASS]");
-  // The archived thread isn't reviewed again by a sweep or Run now's day pass unless it moves.
+  expect((await x.learning.view("bot_main")).lastReview).toMatchObject({ result: "Nothing to save" });
+  // Done: its fork is archived, so the conversation's workspace can go.
+  expect(x.archive).toHaveBeenCalledWith({ threadId: "fork1" });
+  expect(x.threads.get("fork1")!.archivedAt).toBe(5);
+  // Next up is Main's daily pass; nothing tries the archived conversation again. A daily fork isn't archived by Studio.
   expect(x.fork).toHaveBeenCalledTimes(2);
   expect(x.fork).toHaveBeenLastCalledWith(expect.objectContaining({ sourceThreadId: "bot1" }));
+  await x.learning.active("fork2");
+  await x.learning.idle(x.threads.get("fork2")!, "[PASS]");
+  expect(x.archive).not.toHaveBeenCalledWith({ threadId: "fork2" });
+});
 
+it("closes an archive pass the archive took with it at once, and archives its fork", async () => {
+  const x = await setup();
+  x.threads.set("conv2", conversation("conv2"));
+  // Its workspace never gets ready: the close doesn't wait for it.
+  x.provisioning.add("fork1");
+  const opened = await x.learning.reviewBeforeArchive("bot_main", "conv2");
+  await x.archive({ threadId: "conv2" });
+  expect(x.threads.get("fork1")!.archivedAt).toBe(5);
+  await expect(opened!.launch()).rejects.toThrow(/archived with its conversation/);
+  expect((await x.learning.view("bot_main")).lastReview?.result).toMatch(/Couldn't start: It was archived with its conversation/);
+  expect(x.send).not.toHaveBeenCalled();
+  expect(x.archive).toHaveBeenLastCalledWith({ threadId: "fork1" });
+});
+
+it("runs an archive pass beside a daily review, one archive pass at a time", async () => {
+  const x = await setup();
+  x.threads.set("conv2", conversation("conv2"));
+  x.threads.set("conv3", conversation("conv3"));
+  const log = vi.fn();
+  (x.learning as unknown as { deps: { log: unknown } }).deps.log = log;
+  // A daily review of Main is running: the archive pass runs anyway.
+  expect(await x.learning.start("bot_main", "review", "daily", "bot1")).toBe(true);
+  const first = await x.learning.reviewBeforeArchive("bot_main", "conv2");
+  expect(first?.forkId).toBe("fork2");
+  // Another archive pass, before the first launched and while it runs: skipped with a log line.
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv3")).toBeNull();
+  await first!.launch();
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv3")).toBeNull();
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/conv3 at archive: skipped, another archive pass is running/)], [expect.stringMatching(/conv3 at archive: skipped, another archive pass is running/)]]);
+  // No queued review starts beside them.
+  x.conversations.push("conv3");
+  await x.learning.sweep("bot_main");
+  expect(await x.learning.next("bot_main")).toBe(false);
+  expect(x.fork).toHaveBeenCalledTimes(2);
+  // The archive pass ends: the next one may start.
+  await x.learning.active("fork2");
+  await x.learning.idle(x.threads.get("fork2")!, "[PASS]");
+  expect((await x.learning.reviewBeforeArchive("bot_main", "conv3"))?.forkId).toBe("fork3");
+});
+
+it("skips the archive pass while the curator merges skills", async () => {
+  const x = await setup();
+  const log = vi.fn();
+  (x.learning as unknown as { deps: { log: unknown } }).deps.log = log;
+  x.threads.set("conv2", conversation("conv2"));
+  expect(await x.learning.start("bot_main", "consolidate")).toBe(true);
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/conv2 at archive: skipped, the skill curator is merging skills/)]]);
+  expect(x.fork).toHaveBeenCalledTimes(1);
+  // The merge done: the pass may run.
+  await x.learning.active("fork1");
+  await x.learning.idle(x.threads.get("fork1")!, "[PASS]");
+  expect((await x.learning.reviewBeforeArchive("bot_main", "conv2"))?.forkId).toBe("fork2");
+});
+
+it("hides a review fork left visible when it settles it", async () => {
+  const x = await setup();
+  x.threads.set("conv2", conversation("conv2"));
+  const opened = await x.learning.reviewBeforeArchive("bot_main", "conv2");
+  await opened!.launch();
+  // The second visibility update never happened (the process died between the two).
+  x.threads.set("fork1", { ...x.threads.get("fork1")!, visibility: "visible" });
+  const reloaded = new SkillLearning({ ...(x.learning as unknown as { deps: ConstructorParameters<typeof SkillLearning>[0] }).deps });
+  await reloaded.tick();
+  expect(x.threads.get("fork1")!.visibility).toBe("hidden");
+});
+
+it("keeps the archive pass off when learning is off, paused or external, and skips it with a log line at the cap or when the thread isn't idle", async () => {
+  const x = await setup();
+  const log = vi.fn();
+  (x.learning as unknown as { deps: { log: unknown } }).deps.log = log;
+  x.threads.set("conv2", conversation("conv2"));
+  // At the day's cap: skipped, said once, nothing queued.
+  const insert = x.db.prepare("INSERT INTO bot_skill_reviews (thread_id, bot_id, kind, status, started_at, reason) VALUES (?, 'bot_main', 'review', 'done', ?, 'daily')");
+  for (let n = 0; n < DAILY_REVIEW_CAP; n++) insert.run(`old${n}`, Date.now());
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/skipped, the day's 6 reviews are done/)]]);
+  expect((await x.learning.view("bot_main")).queued).toBe(0);
+  x.db.prepare("DELETE FROM bot_skill_reviews WHERE thread_id LIKE 'old%'").run();
+  // Not idle: says which status.
+  log.mockClear();
+  x.threads.set("conv2", conversation("conv2", { status: "error" }));
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/skipped, the thread isn't idle \(error\)/)]]);
+  x.threads.set("conv2", conversation("conv2"));
+  // Off, paused, external: nothing, silently.
+  log.mockClear();
   await x.learning.set("bot_main", { enabled: false });
-  expect(x.learning.archived("bot_main", "conv2")).toBe(false);
-  await x.learning.tick(Date.now() + 3 * 86_400_000);
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
   await x.learning.set("bot_main", { enabled: true });
   x.bot.state = "paused";
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
   expect(await x.learning.runNow("bot_main")).toBe(false);
   x.bot.kind = "external";
   x.bot.state = "active";
+  expect(await x.learning.reviewBeforeArchive("bot_main", "conv2")).toBeNull();
   expect(await x.learning.start("bot_main", "review")).toBe(false);
-  expect(x.fork).toHaveBeenCalledTimes(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(x.fork).not.toHaveBeenCalled();
 });
 
 it("stops the review when the user starts a turn, when the bot pauses, or after 20 minutes", async () => {

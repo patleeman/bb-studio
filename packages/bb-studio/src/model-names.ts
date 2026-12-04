@@ -26,8 +26,10 @@ type CatalogModel = { id?: string | null; model?: string | null; displayName?: s
 export class ModelNames {
   private readonly catalogs = new Map<string, { names: Map<string, string>; at: number }>();
   private readonly loading = new Set<string>();
+  private readonly failed = new Map<string, number>();
 
-  constructor(private readonly load: (providerId: string) => Promise<readonly CatalogModel[]>, private readonly ttlMs = 10 * 60_000, private readonly now = () => Date.now()) {}
+  /** `retryMs`: how long a provider whose catalog failed to load isn't asked again (0: at the next warm). */
+  constructor(private readonly load: (providerId: string) => Promise<readonly CatalogModel[]>, private readonly ttlMs = 10 * 60_000, private readonly now = () => Date.now(), private readonly retryMs = 0) {}
 
   /** The model's display name: its provider's catalog name when known, else BB's fallback. */
   name(providerId: string | null | undefined, model: string): string {
@@ -40,6 +42,8 @@ export class ModelNames {
     if (!providerId || this.loading.has(providerId)) return Promise.resolve();
     const kept = this.catalogs.get(providerId);
     if (kept && this.now() - kept.at < this.ttlMs) return Promise.resolve();
+    const failedAt = this.failed.get(providerId);
+    if (failedAt !== undefined && this.now() - failedAt < this.retryMs) return Promise.resolve();
     this.loading.add(providerId);
     let pending: Promise<readonly CatalogModel[]>;
     try { pending = this.load(providerId); } catch (error) { pending = Promise.reject(error); }
@@ -51,8 +55,10 @@ export class ModelNames {
         for (const key of [each.model, each.id]) if (key && !names.has(key)) names.set(key, label);
       }
       this.catalogs.set(providerId, { names, at: this.now() });
+      this.failed.delete(providerId);
     }, () => {
       // No catalog (the provider is offline or unknown): the fallback names it.
+      this.failed.set(providerId, this.now());
     }).finally(() => { this.loading.delete(providerId); });
   }
 }

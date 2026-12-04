@@ -1442,4 +1442,7 @@ export const MIGRATIONS: string[] = [
        lower(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.from.address')),
        closed_at
      ) WHERE kind = 'email' AND state = 'done';`,
+  // A finished conversation still owed its skill review (src/bot/finish.ts): the review forks it just
+  // before BB archives it, since BB can't fork an archived thread.
+  `ALTER TABLE bot_finishes ADD COLUMN review_pending INTEGER NOT NULL DEFAULT 0;`,
 ];
