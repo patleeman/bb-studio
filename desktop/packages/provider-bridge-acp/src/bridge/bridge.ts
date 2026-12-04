@@ -210,6 +210,7 @@ interface AcpPendingTurnInput {
   input: PromptInput[];
   requestId: AcpBridgeRequestId | null;
   options: BridgeExecutionOptions;
+  source: "turn" | "steer";
 }
 
 interface AcpNativeConfigState {
@@ -296,7 +297,11 @@ function createBridgeAgentConnection(
 const bbThreadIdByProviderThreadId = new Map<string, string>();
 const unrestoredThreads = new Map<
   string,
-  { construction: AcpSessionParams; providerThreadId: string }
+  {
+    construction: AcpSessionParams;
+    providerThreadId: string;
+    instructionsPending: boolean;
+  }
 >();
 const pendingRuntimeRequests = new Map<
   number,
@@ -2352,7 +2357,6 @@ function acceptsWorkspaceEdit(
 ): boolean {
   if (
     session.policy.permissionMode !== "accept-edits" ||
-    session.dialect.asksBeforeWorkspaceEdits !== true ||
     payload.kind !== "approval" ||
     payload.subject.kind !== "file_change"
   ) {
@@ -2497,6 +2501,7 @@ type AcpSessionStartRequest =
       params: AcpSessionParams;
       resumeProviderThreadId: string;
       continuesTurn: boolean;
+      instructionsPending: boolean;
     }
   | {
       kind: "fork";
@@ -2543,7 +2548,7 @@ function additionalSessionDirectories(
   params: AcpSessionParams,
   capabilities: AcpAgentCapabilities,
 ): { additionalDirectories?: string[] } {
-  const directories = params.workspaceWriteRoots.filter(
+  const directories = params.additionalDirectories.filter(
     (root) => root !== params.cwd,
   );
   return directories.length > 0 && capabilities.session.additionalDirectories
@@ -2876,7 +2881,15 @@ async function startAgentSession(
         configOptions: loadedConfigOptions,
         models: loadedModels,
       };
-      session.pendingInstructions = undefined;
+      const instructionsStillPending =
+        request.kind === "resume" &&
+        request.instructionsPending &&
+        params.instructions !== undefined &&
+        dialect.systemPromptParams?.(params.instructions, capabilities) ===
+          undefined;
+      if (!instructionsStillPending) {
+        session.pendingInstructions = undefined;
+      }
       await selectAcpNativeModel({
         session,
         sessionId,
@@ -3459,7 +3472,11 @@ function runTurn(
       session.cancelRequested = false;
       try {
         const previousSession = session;
-        const reconciled = reconcileExecutionSettings(session, pending.options);
+        const reconciled = reconcileExecutionSettings(
+          session,
+          pending.options,
+          pending.source,
+        );
         session = reconciled instanceof Promise ? await reconciled : reconciled;
         if (session.stopping) {
           dropTurnInput(pending, "ACP session is stopping");
@@ -3574,6 +3591,7 @@ function runTurn(
 function reconcileExecutionSettings(
   session: AcpThreadSession,
   options: BridgeExecutionOptions,
+  source: AcpPendingTurnInput["source"],
 ): AcpThreadSession | Promise<AcpThreadSession> {
   if (options.permissionMode === "auto") {
     throw new Error('ACP does not support permission mode "auto".');
@@ -3593,6 +3611,10 @@ function reconcileExecutionSettings(
           ...decodeAdditionalWorkspaceWriteRoots(options.providerOptions),
         ]
       : session.policy.workspaceWriteRoots;
+  const additionalDirectories =
+    options.providerOptions === undefined
+      ? session.construction.additionalDirectories
+      : decodeAdditionalDirectories(options.providerOptions);
   const modelParams =
     launchSpec === null
       ? session.construction
@@ -3604,6 +3626,7 @@ function reconcileExecutionSettings(
     envVars,
     permissionMode: options.permissionMode,
     workspaceWriteRoots,
+    additionalDirectories,
   };
   const launchModelChanged = !isDeepStrictEqual(
     launchModelSelection(session.construction),
@@ -3637,12 +3660,16 @@ function reconcileExecutionSettings(
       additionalSessionDirectories(session.construction, session.capabilities),
       additionalSessionDirectories(construction, session.capabilities),
     );
+  const envChanged = !isDeepStrictEqual(
+    envVars ?? {},
+    session.construction.envVars ?? {},
+  );
   const restart =
     session.connection.exited ||
     session.rebuildBeforeNextPrompt !== null ||
     launchArgsChanged ||
     additionalDirectoriesChanged ||
-    !isDeepStrictEqual(envVars ?? {}, session.construction.envVars ?? {});
+    (envChanged && source === "turn");
   withdrawPendingQuestions(session, "a new prompt started before you answered");
   session.policy = {
     permissionMode: options.permissionMode,
@@ -3651,17 +3678,24 @@ function reconcileExecutionSettings(
   if (restart) {
     return rebuildAgentSession(session, construction);
   }
+  const liveConstruction: AcpSessionParams = {
+    ...construction,
+    envVars: session.construction.envVars,
+  };
   if (
     isDeepStrictEqual(
-      construction.modelSelection,
+      liveConstruction.modelSelection,
       session.construction.modelSelection,
     ) &&
-    !acpNativeModelDrifted(session.nativeConfig, construction.modelSelection)
+    !acpNativeModelDrifted(
+      session.nativeConfig,
+      liveConstruction.modelSelection,
+    )
   ) {
-    session.construction = construction;
+    session.construction = liveConstruction;
     return session;
   }
-  return applyNativeModelSelection(session, construction);
+  return applyNativeModelSelection(session, liveConstruction);
 }
 
 function launchModelSelection(params: AcpSessionParams): {
@@ -3714,6 +3748,7 @@ async function rebuildAgentSession(
     session.promptRequestPending = false;
     session.cancelRequested = false;
   }
+  const instructionsPending = session.pendingInstructions !== undefined;
   let replacement: AcpThreadSession;
   try {
     replacement = await startAgentSession({
@@ -3721,11 +3756,13 @@ async function rebuildAgentSession(
       params: construction,
       resumeProviderThreadId: previousProviderThreadId,
       continuesTurn: continuingTurn,
+      instructionsPending,
     });
   } catch (error) {
     unrestoredThreads.set(session.bbThreadId, {
       construction,
       providerThreadId: previousProviderThreadId,
+      instructionsPending,
     });
     if (continuingTurn) {
       const message = error instanceof Error ? error.message : String(error);
@@ -3762,6 +3799,7 @@ async function restoreUnrestoredThread(
     params: unrestored.construction,
     resumeProviderThreadId: unrestored.providerThreadId,
     continuesTurn: false,
+    instructionsPending: unrestored.instructionsPending,
   });
   sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
     threadId: bbThreadId,
@@ -4222,6 +4260,7 @@ function decodeLaunchSpec(
 const acpProviderOptionsSchema = z
   .object({
     additionalWorkspaceWriteRoots: z.array(z.string()).optional(),
+    additionalDirectories: z.array(z.string()).optional(),
     acpDialect: z.string().min(1).optional(),
   })
   .passthrough();
@@ -4232,6 +4271,15 @@ function decodeAdditionalWorkspaceWriteRoots(
   return (
     acpProviderOptionsSchema.parse(providerOptions ?? {})
       .additionalWorkspaceWriteRoots ?? []
+  );
+}
+
+function decodeAdditionalDirectories(
+  providerOptions: Record<string, unknown> | undefined,
+): string[] {
+  const parsed = acpProviderOptionsSchema.parse(providerOptions ?? {});
+  return (
+    parsed.additionalDirectories ?? parsed.additionalWorkspaceWriteRoots ?? []
   );
 }
 
@@ -4377,6 +4425,9 @@ async function handleRequest(
         return;
       }
       const sessionParams = buildAcpSessionParams({
+        additionalDirectories: decodeAdditionalDirectories(
+          params.options.providerOptions,
+        ),
         additionalWorkspaceWriteRoots: decodeAdditionalWorkspaceWriteRoots(
           params.options.providerOptions,
         ),
@@ -4398,6 +4449,8 @@ async function handleRequest(
               params: sessionParams,
               resumeProviderThreadId: request.params.providerThreadId,
               continuesTurn: false,
+              instructionsPending:
+                request.params.providerThreadPrompted === false,
             }
           : request.method === "thread/fork"
             ? {
@@ -4433,7 +4486,11 @@ async function handleRequest(
         sendError(request.id, -32000, "A turn is already active");
         return;
       }
-      const reconciled = reconcileExecutionSettings(session, params.options);
+      const reconciled = reconcileExecutionSettings(
+        session,
+        params.options,
+        "turn",
+      );
       session = reconciled instanceof Promise ? await reconciled : reconciled;
       if (params.options.sessionOptions !== undefined) {
         try {
@@ -4451,6 +4508,7 @@ async function handleRequest(
         input: params.input,
         requestId: request.id,
         options: params.options,
+        source: "turn",
       };
       if (isStandaloneBuiltinCompactCommand(params.input)) {
         startCompaction(session, pending);
@@ -4476,6 +4534,7 @@ async function handleRequest(
             input: params.input,
             requestId: null,
             options: params.options,
+            source: "steer",
           },
           true,
         );
@@ -4493,6 +4552,7 @@ async function handleRequest(
         input: params.input,
         requestId: null,
         options: params.options,
+        source: "steer",
       });
       requestSteerCancel(session);
       sendResult(request.id, { threadId: params.threadId });

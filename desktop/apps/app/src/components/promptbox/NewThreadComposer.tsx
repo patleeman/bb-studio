@@ -9,6 +9,11 @@ import {
   type InitialPromptSeed,
 } from "./mentions/initial-prompt-draft";
 import { ProviderRequirementBanner } from "./banner/ProviderRequirementBanner";
+import {
+  findServerPlacedProvider,
+  resolveServerPlacedSignInPrompt,
+  SERVER_PLACED_THREAD_ENVIRONMENT,
+} from "./server-placed-provider";
 import { Button } from "@bb/shared-ui/button";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
 import { operationFailureReason } from "@/components/onboarding/onboarding-model";
@@ -119,6 +124,7 @@ import {
   type PromptMentionSource,
 } from "@/hooks/usePromptMentions";
 import { usePromptBoxMachinePreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
+import type { ProviderRouting } from "@/hooks/thread-creation-options/selection-state";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 import { useComposerTextEffects } from "@/lib/composer-text-effects";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
@@ -346,6 +352,7 @@ export interface ResolveNewThreadSubmitDisabledReasonArgs {
   isSubmitting: boolean;
   isUploading: boolean;
   modelLoadError: SystemExecutionOptionsModelLoadError | null;
+  signInRequiredMessage?: string | null;
   projectDefaultsStatus: ProjectDefaultsState["status"];
   projectDefaultsUnavailable: boolean;
   promptInputEmpty: boolean;
@@ -379,6 +386,7 @@ export function resolveNewThreadBlocker({
   isSubmitting,
   isUploading,
   modelLoadError,
+  signInRequiredMessage = null,
   projectDefaultsStatus,
   projectDefaultsUnavailable,
   promptInputEmpty,
@@ -425,6 +433,9 @@ export function resolveNewThreadBlocker({
             ? "sign_in"
             : "model_unavailable",
     };
+  }
+  if (signInRequiredMessage !== null) {
+    return { message: signInRequiredMessage, reason: "sign_in" };
   }
   if (!selectedThreadModel) {
     return { message: "Select a model.", reason: "model_selection" };
@@ -1081,7 +1092,7 @@ export function NewThreadComposer({
   );
 
   const resolveProviderRouting = useCallback(
-    (environmentSelectionValue: string) => {
+    (environmentSelectionValue: string): ProviderRouting => {
       const effectiveValue = resolveRootComposeEffectiveEnvironmentValue({
         environmentSelectionValue,
         environmentProviders,
@@ -1095,14 +1106,24 @@ export function NewThreadComposer({
       });
       const providerSelection = resolveProviderSelection(effectiveValue);
       if (providerSelection !== null) {
-        return providerSelection.machine?.type !== "existing"
-          ? {}
-          : { hostId: providerSelection.machine.hostId };
+        const { machine, provider } = providerSelection;
+        if (machine?.type === "existing") {
+          return { query: { hostId: machine.hostId }, newMachine: false };
+        }
+        return {
+          query: {},
+          newMachine:
+            provider.machineProviderId !== null || machine?.type === "new",
+        };
       }
       const parsed = parseEnvironmentValue(effectiveValue);
-      return parsed?.type === "reuse" && parsed.environmentId !== null
-        ? { environmentId: parsed.environmentId }
-        : {};
+      return {
+        query:
+          parsed?.type === "reuse" && parsed.environmentId !== null
+            ? { environmentId: parsed.environmentId }
+            : {},
+        newMachine: false,
+      };
     },
     [
       environmentProviders,
@@ -1198,6 +1219,22 @@ export function NewThreadComposer({
     sessionOptionSelections,
     setSessionOption,
   } = creationOptions;
+  const serverPlacedProvider = useMemo(
+    () =>
+      findServerPlacedProvider(creationOptions.providers, selectedProviderId),
+    [creationOptions.providers, selectedProviderId],
+  );
+  const offeredModelCount = modelOptions.length + moreModelOptions.length;
+  const serverPlacedSignInPrompt = useMemo(
+    () =>
+      resolveServerPlacedSignInPrompt({
+        provider: serverPlacedProvider,
+        isLoadingModels,
+        modelLoadFailed,
+        modelCount: offeredModelCount,
+      }),
+    [isLoadingModels, modelLoadFailed, offeredModelCount, serverPlacedProvider],
+  );
   const parsedEnvironmentSelection = parseEnvironmentValue(
     environmentSelectionValue,
   );
@@ -1857,16 +1894,25 @@ export function NewThreadComposer({
       supportsServiceTier,
     ],
   );
-  const submissionEnvironment = selectedProviderMachineUnavailable
-    ? null
-    : (selectedEnvironment ??
-      (selectionScope === "new-thread" ? seed?.environment : undefined) ??
-      null);
+  const submissionEnvironment =
+    serverPlacedProvider !== null
+      ? SERVER_PLACED_THREAD_ENVIRONMENT
+      : selectedProviderMachineUnavailable
+        ? null
+        : (selectedEnvironment ??
+          (selectionScope === "new-thread" ? seed?.environment : undefined) ??
+          null);
   const submissionBlocker = resolveNewThreadBlocker({
     environmentProviderInputsBlocker:
-      machineProviderInputs.blockedReason ?? environmentProviderInputsBlocker,
+      serverPlacedProvider !== null
+        ? null
+        : (machineProviderInputs.blockedReason ??
+          environmentProviderInputsBlocker),
     environmentSetupRequiredReason:
-      environmentSetupRequiredReason ?? machineServerAccessReason,
+      serverPlacedProvider !== null
+        ? null
+        : (environmentSetupRequiredReason ?? machineServerAccessReason),
+    signInRequiredMessage: serverPlacedSignInPrompt?.description ?? null,
     isCopyingAttachments,
     isLoadingModels,
     isSubmitting,
@@ -2170,6 +2216,7 @@ export function NewThreadComposer({
           promptActions={promptActions}
           modeConfig={{
             environment: {
+              hidden: serverPlacedProvider !== null,
               value: effectiveEnvironmentValue,
               sources: projectSources,
               disabled: locks.environment,
@@ -2209,7 +2256,29 @@ export function NewThreadComposer({
             machineProviderInputsSlot: machineProviderInputs.control,
             banner:
               options.banner ??
-              (machineServerAccessReason !== null ? (
+              (serverPlacedSignInPrompt !== null ? (
+                <ProviderRequirementBanner
+                  title={serverPlacedSignInPrompt.title}
+                  description={serverPlacedSignInPrompt.description}
+                  action={
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-8 shrink-0 px-3"
+                      onClick={() =>
+                        void navigate(
+                          getSettingsTargetPath({
+                            pluginId: serverPlacedSignInPrompt.pluginId,
+                          }),
+                        )
+                      }
+                    >
+                      Sign in
+                    </Button>
+                  }
+                />
+              ) : serverPlacedProvider !==
+                null ? null : machineServerAccessReason !== null ? (
                 <ProviderRequirementBanner
                   title={MACHINE_SERVER_ACCESS_TITLE}
                   description={machineServerAccessReason}
@@ -2371,6 +2440,8 @@ export function NewThreadComposer({
       submitDisabledReason,
       submissionBlockerReason,
       machineServerAccessReason,
+      serverPlacedProvider,
+      serverPlacedSignInPrompt,
       setupRequiredProvider,
       environmentSetupRequiredReason,
       navigate,

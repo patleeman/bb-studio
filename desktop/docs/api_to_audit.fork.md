@@ -1619,6 +1619,18 @@ and the middleware; `server.ts` mounts it before the registry routes.
 2. It takes effect when the session is built; provider-codex puts the flag in its session signature, so a change rebuilds the session on the next turn, not mid-turn.
 3. The Codex side depends on the bundled plugin name `unified-computer-use@openai-bundled` and the server name `cua_repl`; check both on Codex updates.
 
+## `PluginProviderOptionsContext.experimental_originPluginMetadata`
+
+**Behavior.** Beside `experimental_pluginMetadata`, the context `deriveProviderOptions` receives carries the thread's metadata under the id of the plugin that started it (`originPluginId`; `{}` when it has none or no origin plugin). That plugin seeds it with `pluginMetadata` in `threads.spawn`, so it is there when the first turn's session is built; writing the provider's own namespace after the spawn would race the first turn. provider-codex reads `experimental_sandbox === "read-only"` and `experimental_computerUse === false` from either place: a read-only session runs in Codex's `read-only` sandbox with `networkAccess: false` and approval policy `never`, whatever the thread's permission mode. Studio's Ask seeds both on its hidden threads.
+
+**Core callers.** The same as `experimental_pluginMetadata`: `toRuntimeExecutionOptions` in `apps/server/src/services/threads/thread-commands.ts`, through `forkProviderOptionsContext` (`services/providers/provider-options-context.fork.ts`). On the Codex side `toCodexThreadPermissionSettings` and `toCodexPermissionSettings` in `plugins/provider-codex/src/session-params.ts` return `forkReadOnly*PermissionSettings` (`src/ask-sandbox.fork.ts`) first when the session option `readOnlySandbox` is set. The same option makes `applyForkCodexConfig` turn off Codex apps, plugins, plugin install, goals and image generation, and makes the bridge turn off each configured MCP server (`forkReadOnlyCodexConfig`, `src/ask-tools.fork.ts`).
+
+**Audit before stabilizing.**
+
+1. Only tightening may come from it: a provider must never widen a session (more sandbox, more network, a feature on) from another plugin's metadata. provider-codex accepts only the exact value `"read-only"` and `false`.
+2. Like the provider's own namespace, the origin plugin's metadata is writable by any plugin, API client or the thread's agent. In a read-only session the agent's shell has no network, so it can't reach the BB server to remove the flag, but a plugin tool that writes thread metadata could.
+3. Codex's own hosted tools (web search) aren't run in the sandbox; check on Codex updates that web search still works in a read-only session with no network.
+
 ## Automated inputs (`experimental_notice`, `experimental_features`)
 
 **What it does.** `threads.send` takes `experimental_notice: { source, label }`
@@ -1656,3 +1668,15 @@ sessions (plugins/packages/bb-studio/src/tool-scope.ts). Before promoting:
 decide whether this should be a first-class `defer` field on configure()'s
 tool entries (it would touch the SDK normalizer, the plugin service and
 `dynamicToolSchema`) rather than a schema key.
+
+## Thread metadata `experimental_foreignToolAllowlist`
+
+**Behavior.** When the plugin that started a thread (`originPluginId`) has `experimental_foreignToolAllowlist: string[]` in its thread metadata, the thread is offered that plugin's own agent tools plus only the listed tools of other plugins and of BB itself (`update_environment_directory`); the dropped tools' instructions go too, and a call by name to a dropped tool gets Unsupported tool. Without the key nothing changes; a listed tool the thread wouldn't otherwise get stays out; a value that isn't an array leaves only the starting plugin's tools. Studio's Ask seeds it when it spawns its hidden threads.
+
+**Core callers.** `resolveServerPlacedRuntimeConfig` and `resolveThreadRuntimeCommandConfig` in `apps/server/src/services/threads/thread-runtime-config.ts`, `runThreadPluginToolCall` in `services/plugins/thread-tool-call.ts`, and the session tool-call route in `internal/tool-calls.ts`, all through `services/threads/foreign-tool-allowlist.fork.ts`.
+
+**Audit before stabilizing.**
+
+1. Plugin-level instructions (`listPluginInstructionContributions`, `dynamicInstructions`) still reach the thread; a plugin whose tools were all dropped may describe tools the thread doesn't have.
+2. Like any thread metadata, the key is writable by any plugin, API client or the thread's agent through a tool that writes thread metadata; the starting plugin should not offer such a tool to the thread it scopes.
+3. Provider-native tools (Codex web search, its sub-agents, MCP servers in the provider's own config) are not BB agent tools and are not filtered here.

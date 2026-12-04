@@ -47,6 +47,10 @@ import type {
 } from "@bb/server-contract";
 import type { JsonValue, ReadonlyJsonValue } from "./json-value.js";
 import type {
+  PluginProviderPlacement,
+  PluginServerBridgeFactory,
+} from "./server-bridge-contract.js";
+import type {
   ExperimentalPluginRpcHandlersWithContext,
   PluginRpcContract,
   StandardSchemaV1,
@@ -1351,6 +1355,11 @@ export interface PluginAgentConfigurationContext {
     name: string;
     gitRemoteUrl: string | null;
   };
+  /**
+   * `null` for a thread of a provider whose agent runs in the bb server
+   * (`experimental_placement: "server"`): such a thread has no environment.
+   * Experimental: `null` appears only with those providers.
+   */
   environment: {
     id: string;
     name: string | null;
@@ -1358,11 +1367,15 @@ export interface PluginAgentConfigurationContext {
     branchName: string | null;
     /** @deprecated Use environment provider identity and capabilities instead. */
     workspaceProvisionType: WorkspaceProvisionType | null;
-  };
+  } | null;
+  /**
+   * `null` for a thread of a provider whose agent runs in the bb server: it
+   * runs on no host. Experimental, as for `environment`.
+   */
   host: {
     id: string;
     name: string;
-  };
+  } | null;
   provider: {
     id: string;
     model: string;
@@ -1687,6 +1700,23 @@ export interface PluginProviderDeclaration {
    * bridge reports it installed. Defaults to `"always"`.
    */
   experimental_visibility?: "always" | "installed";
+  /**
+   * Where the provider's agent runs. `"host"` (the default) is the plugin's
+   * `bb.host` provider bridge on the machine of the thread's environment.
+   * `"server"` runs `experimental_serverBridge` in the bb server process: a
+   * thread on the provider is created with no environment, needs no machine
+   * to start, and keeps working with no daemon connected. A server-placed
+   * provider needs no `bb.host` entry.
+   */
+  experimental_placement?: PluginProviderPlacement;
+  /**
+   * The in-process bridge of a `"server"`-placed provider. Core calls the
+   * factory once per registration with the host object the bridge emits
+   * `thread/delta` batches through, and routes the provider's thread
+   * commands to the returned handlers. Required when
+   * `experimental_placement` is `"server"`, refused otherwise.
+   */
+  experimental_serverBridge?: PluginServerBridgeFactory;
   /**
    * The sessionless maintenance requests the provider's bridge implements
    * (docs/provider-plugin-api.md §1). Each defaults to false when omitted.
@@ -2388,6 +2418,15 @@ export interface BbPluginApi {
    * commit messages, and voice input.
    */
   readonly experimental_aiServices: PluginAiServices;
+  /**
+   * Whether the bb experiment `key` is on (Settings → Experiments,
+   * `bb settings experiment <key>`). False for a key this bb does not know.
+   * Read it in the factory to decide what to register: bb reloads the plugin
+   * when the value of a key its factory read changes, so a plugin that
+   * registers nothing while its experiment is off needs no listener.
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_experiment(key: string): boolean;
   /**
    * The full BB SDK, bound to this server over loopback.
    * Bind-gated: reading this before the host binds the SDK throws. The real
