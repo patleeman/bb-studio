@@ -296,7 +296,7 @@ export function resolveMessageSenderThreadId(
   deps: Pick<AppDeps, "db">,
   args: ResolveMessageSenderArgs,
 ): string | null {
-  if (!args.senderThreadId || args.senderThreadId === args.targetThread.id) {
+  if (!args.senderThreadId) {
     return null;
   }
 
@@ -547,7 +547,7 @@ async function sendThreadMessageWithoutContextClear(
   });
   let inputGroups = payload.inputGroups
     ? payload.inputGroups.map((inputGroup) =>
-        senderThreadId
+        senderThreadId && senderThreadId !== thread.id
           ? formatAgentThreadInput({
               input: inputGroup,
               senderThreadId,
@@ -558,7 +558,7 @@ async function sendThreadMessageWithoutContextClear(
   let input =
     inputGroups !== undefined
       ? flattenPromptInputGroups(inputGroups)
-      : senderThreadId
+      : senderThreadId && senderThreadId !== thread.id
         ? formatAgentThreadInput({
             input: payload.input,
             senderThreadId,
@@ -640,7 +640,7 @@ async function sendThreadMessageWithoutContextClear(
   });
 
   const permissionEscalation = resolvePermissionEscalation({
-    initiator: escalationInitiator(initiator, args.systemNotice),
+    initiator: escalationInitiator(initiator, args.systemNotice, senderThreadId === thread.id),
   });
 
   const countUserMessageSent = () => {
