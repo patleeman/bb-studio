@@ -2,6 +2,7 @@
 import { forkNoteCodexVersion } from "../defer-loading.fork.js";
 import { failFastOnAuthError } from "./auth-fail-fast.fork.js";
 import { forkCodexSessionOptions } from "../computer-use.fork.js";
+import { forkReadOnlyCodexConfig } from "../ask-tools.fork.js";
 
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
 import { createHash } from "node:crypto";
@@ -613,6 +614,7 @@ function constructionSignature(
     memoryEnabled: sessionOptions.memoryEnabled ?? null,
     providerSubagentsEnabled: sessionOptions.providerSubagentsEnabled ?? null,
     computerUseEnabled: sessionOptions.computerUseEnabled ?? null,
+    readOnlySandbox: sessionOptions.readOnlySandbox ?? null,
     envHash,
   });
 }
@@ -1496,7 +1498,7 @@ async function constructThreadSession(
       ...instructionOverrides,
       model: decoded.sessionOptions.model ?? undefined,
       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      config: preparedGitRoots.config ?? undefined,
+      config: await forkReadOnlyCodexConfig(connection, args.cwd, decoded.sessionOptions, preparedGitRoots.config),
       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
     };
 

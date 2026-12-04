@@ -26,6 +26,7 @@ import {
   usePluginCheckoutState,
 } from "@/components/plugin/usePluginBranchPickerState";
 import { PluginNewThreadComposer } from "@/components/plugin/PluginNewThreadComposer";
+import { PluginFollowUpComposer } from "@/components/plugin/PluginFollowUpComposer";
 import { useComposerRendererApi } from "@/components/promptbox/ComposerBox";
 import {
   ComposerRoot,
@@ -234,6 +235,7 @@ export const pluginSdkAppImplementation = {
   experimental_FileLink: ExperimentalFileLink,
   UrlLink: PluginUrlLink,
   experimental_NewThreadComposer: PluginNewThreadComposer,
+  experimental_FollowUpComposer: PluginFollowUpComposer,
   experimental_VoiceInputTextarea: VoiceInputTextarea,
   experimental_ProviderModelPicker: PluginProviderModelPicker,
   experimental_PermissionModePicker: PluginPermissionModePicker,

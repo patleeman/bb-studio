@@ -108,11 +108,6 @@ export function requestThreadTab(threadId: string, open: ThreadTabOpen): Promise
   });
 }
 
-/** True while thread `threadId` has a tab request waiting. */
-export function hasThreadTabRequest(threadId: string): boolean {
-  return pending.has(threadId);
-}
-
 /** Whether the side panel is showing a plugin's tab (one the user or a request opened). */
 function showingPluginTab(panel: Partial<Pick<ExperimentalPanelController, "getTabs">>): boolean {
   try {

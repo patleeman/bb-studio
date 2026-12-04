@@ -32,11 +32,6 @@ export function composerFor(threadId: string): PluginComposerApi | null {
   return pickComposer(mounted, threadId);
 }
 
-/** The mounted composer of the thread `threadId` itself, never a new-thread or queued-message one, or null. */
-export function threadComposer(threadId: string): PluginComposerApi | null {
-  return pickThreadComposer(mounted, threadId);
-}
-
 export function useComposerThread(): string | null {
   return scopeThread(useComposer().scope);
 }

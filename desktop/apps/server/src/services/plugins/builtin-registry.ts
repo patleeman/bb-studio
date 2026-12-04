@@ -151,6 +151,11 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
+    name: "bulk-reply",
+    pluginId: "bulk-reply",
+    defaultEnabled: true,
+  },
+  {
     name: "concurrency-limit",
     pluginId: "concurrency-limit",
     defaultEnabled: true,

@@ -1408,7 +1408,7 @@ function FilePreviewCode({
     <SourceCodeHost
       content={file.contents}
       path={path}
-      cacheKey={file.cacheKey ?? file.name}
+      cacheKey={file.cacheKey}
       overflow={lineOverflowMode}
       highlightedLines={highlightedLines}
       scrollToHighlightedLines

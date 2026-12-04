@@ -714,6 +714,19 @@ describe("Studio's own threads", () => {
   });
 });
 
+describe("asks", () => {
+  it("are never moved, even by id: they run only on Codex", async () => {
+    const w = world([thread("a"), thread("ask")]);
+    w.deps.isAsk = (id) => id === "ask";
+    w.deps.internal = (each) => each.id === "ask";
+    expect((await w.service.select({ ids: [], from: "claude-code", includeArchived: false, runners: false })).threads.map((each) => each.id)).toEqual(["a"]);
+    await expect(w.service.select({ ids: ["a", "ask"], includeArchived: false, runners: false })).rejects.toThrow("ask is an ask: asks run only on Codex and can't move");
+    const before = { ...w.store.get("ask")! };
+    await w.cli(["ask", "--to", TO, "--json"]).catch(() => null);
+    expect(w.store.get("ask")).toMatchObject({ providerId: before.providerId, model: before.model });
+  });
+});
+
 describe("final review fixes", () => {
   it("a second move deferred while busy (rollback) is carried out, not failed changed-since-deferred", async () => {
     const w = world([thread("a")]);

@@ -12,10 +12,8 @@ import {
   useState,
   type KeyboardEventHandler,
 } from "react";
-import type {
-  SystemExecutionOptionsModelLoadError,
-  SystemProvidersQuery,
-} from "@bb/server-contract";
+import type { SystemExecutionOptionsModelLoadError } from "@bb/server-contract";
+import type { ExecutionOptionsRouting } from "@/hooks/thread-creation-options/selection-state";
 import {
   resolveServiceTierOptions,
   type ProviderOptionDescriptor,
@@ -94,6 +92,7 @@ import type {
 import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 const NO_AGENT_SECTIONS: readonly SessionOptionMenuSection[] = [];
+const NO_SERVICE_TIER_OPTIONS: readonly ProviderOptionDescriptor[] = [];
 function ignoreAgentOptionChange(): void {}
 
 interface ResolvedProviderPreview {
@@ -186,7 +185,7 @@ export function buildModelNavRows({
 }
 
 interface ModelReasoningPickerProps {
-  providerRouting?: SystemProvidersQuery;
+  providerRouting?: ExecutionOptionsRouting;
   providerOptions: readonly ProviderPickerOption[];
   selectedProviderId: string;
   onSelectedProviderChange?: (value: string) => void;
@@ -219,6 +218,7 @@ interface ModelReasoningPickerProps {
   align?: "start" | "center" | "end";
   disabled?: boolean;
   handoff?: ModelReasoningPickerHandoff;
+  mixed?: boolean;
 }
 
 export function ModelReasoningPicker({
@@ -255,6 +255,7 @@ export function ModelReasoningPicker({
   align = "start",
   disabled,
   handoff,
+  mixed = false,
 }: ModelReasoningPickerProps) {
   const isCompactViewport = useIsCompactViewport();
   const [open, setOpen] = useState(false);
@@ -346,17 +347,22 @@ export function ModelReasoningPicker({
       : "Could not load models.";
   const triggerModelLabel = showLoadingTrigger
     ? "Loading models..."
-    : hasSelectedModel
-      ? stripModelBrandPrefix(selectedModelLabel, selectedProvider?.brandPrefix)
-      : selectedModelLoadFailed
-        ? hasAlternateSelectionPath
-          ? "Select model"
-          : FAILED_TO_LOAD_MODELS_LABEL
-        : modelOptions.length === 0
-          ? canSwitchProviders
+    : mixed
+      ? "Mixed"
+      : hasSelectedModel
+        ? stripModelBrandPrefix(
+            selectedModelLabel,
+            selectedProvider?.brandPrefix,
+          )
+        : selectedModelLoadFailed
+          ? hasAlternateSelectionPath
             ? "Select model"
-            : "No models available"
-          : "Select model";
+            : FAILED_TO_LOAD_MODELS_LABEL
+          : modelOptions.length === 0
+            ? canSwitchProviders
+              ? "Select model"
+              : "No models available"
+            : "Select model";
   const triggerModelValueIsDestructive =
     triggerModelLabel === FAILED_TO_LOAD_MODELS_LABEL;
   const { base: triggerModelBase, tag: triggerModelTag } =
@@ -365,7 +371,7 @@ export function ModelReasoningPicker({
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel = forkTriggerReasoningLabel({ hasSelectedModel, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
+  const triggerReasoningLabel = forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
 
   const isPreviewing =
     previewProviderId !== null && previewProviderId !== selectedProviderId;
@@ -563,10 +569,11 @@ export function ModelReasoningPicker({
         ? previewServiceTierOptions
         : serviceTierOptions;
   const selectedServiceTierOption =
-    hasSelectedModel && modelOptions.length > 0
+    hasSelectedModel && modelOptions.length > 0 && !mixed
       ? serviceTierOptions.find((option) => option.id === serviceTierValue)
       : undefined;
   const showReasoningSection =
+    !(mixed && !isPreviewing && !handoffMode) &&
     !isShowingModelError &&
     activeReasoningOptions.length > 0 &&
     (isPreviewing
@@ -1206,7 +1213,7 @@ export function ModelReasoningPicker({
           moreModelsOpenedBy={moreModelsOpenedBy}
           onMoreModelsOpenedByChange={setMoreModelsOpenedBy}
           isPreviewing={isPreviewing}
-          modelValue={modelValue}
+          modelValue={mixed ? "" : modelValue}
           selectionBlocked={previewSelectionBlocked}
           onModelSelect={handleModelSelect}
           showReasoningSection={showReasoningSection}
@@ -1214,7 +1221,11 @@ export function ModelReasoningPicker({
           reasoningValue={activeReasoningValue}
           reasoningOptions={activeReasoningOptions}
           onReasoningSelect={(level) => { handleReasoningSelect(level); if (!handoffMode && !previewSelectionBlocked) setOpen(false); }}
-          serviceTierOptions={activeServiceTierOptions}
+          serviceTierOptions={
+            mixed && !isPreviewing
+              ? NO_SERVICE_TIER_OPTIONS
+              : activeServiceTierOptions
+          }
           serviceTierValue={serviceTierValue}
           onServiceTierChange={onServiceTierChange}
           agentSections={isPreviewing ? NO_AGENT_SECTIONS : agentSections}

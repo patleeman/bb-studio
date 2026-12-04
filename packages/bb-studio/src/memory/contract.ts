@@ -20,7 +20,6 @@ export const memorySource = z.object({
   /** The page section a record was split from; null elsewhere. */
   section: z.string().nullable(),
 });
-export type MemorySource = z.infer<typeof memorySource>;
 
 /** A source as given by a caller: the id is required except for "manual", the title is looked up when left out. */
 export const memorySourceInput = z.object({
@@ -29,7 +28,6 @@ export const memorySourceInput = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   section: z.string().trim().min(1).max(200).optional(),
 }).refine((source) => source.kind === "manual" || !!source.id, { message: "A conversation, worker, thread or page source needs its id." });
-export type MemorySourceInput = z.infer<typeof memorySourceInput>;
 
 export const memoryRecordView = z.object({
   id: z.string(),
@@ -50,7 +48,6 @@ export const memoryRecordView = z.object({
   replacedAt: z.number().nullable(),
   archived: z.boolean(),
 });
-export type MemoryRecordView = z.infer<typeof memoryRecordView>;
 
 export const MEMORY_SORTS = ["relevance", "newest", "oldest", "topic"] as const;
 export const memoryListInput = z.object({
@@ -115,4 +112,3 @@ export const memoryRpcContract = defineRpcContract({
   /** The core profile's text as the Bot gets it, for clients without the page editor. Null before there is one. */
   "memory.profile": { input: z.object({ botId }), output: z.object({ profile: profileView.extend({ markdown: z.string() }).nullable() }) },
 });
-export type MemoryRpcContract = typeof memoryRpcContract;

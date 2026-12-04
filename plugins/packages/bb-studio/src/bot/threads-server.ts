@@ -77,6 +77,8 @@ export interface BotThreadsServerDeps {
   defaultModel(botId: string): { providerId: string; model: string; reasoning: ReasoningLevel | null } | null;
   /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
   workerSchedules?(): ReadonlyMap<string, WorkerSchedule>;
+  /** An ask's hidden thread (src/ask/): never a worker to push about, nudge for or list. */
+  isAsk?(threadId: string): boolean;
   /** Older summaries of a Bot's conversations kept elsewhere, by thread id (none now: memory records are retired; a conversation keeps its own). */
   conversationSummaries?(botId: string): ReadonlyMap<string, string>;
 }
@@ -419,6 +421,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   };
   const owner = async (threadId: string): Promise<string | null> => (await placed(threadId))?.botId ?? null;
   const info = async (threadId: string): Promise<BotThreadInfo | null> => {
+    // An ask's thread is nobody's worker to the UI: its view keeps BB's own composer and header.
+    if (deps.isAsk?.(threadId)) return null;
     const rec = await placed(threadId);
     if (!rec) return null;
     const bot = deps.bots().find((each) => each.id === rec!.botId);
@@ -467,9 +471,10 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * workers active in the last week are asked (a pending interaction marks
    * the worker active when it arrives), and only those BB says wait.
    */
+  const isAsk = (threadId: string): boolean => !!deps.isAsk?.(threadId);
   const pushIds = (threadId: string): { botId?: string; conversationId?: string; workerId?: string } => {
     const rec = store.get(threadId);
-    if (!rec) return {};
+    if (!rec || isAsk(threadId)) return {};
     if (rec.kind === "conversation") return { botId: rec.botId, conversationId: rec.threadId };
     const owner = rec.ownerConversationId ? store.get(rec.ownerConversationId) : null;
     const conversationId = owner && owner.archivedAt === null ? owner.threadId : deps.bots().find((bot) => bot.id === rec.botId)?.threadId ?? null;
@@ -561,7 +566,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { threadId: thread.id, projectId: thread.projectId ?? null };
   };
 
-  const ask = async ({ text, to }: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null } }) => {
+  /** `context`: for a new conversation, agent-only text its first turn reads beside the visible message (an ask kept as a thread). */
+  const ask = async ({ text, to, context }: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null }; context?: string }) => {
     if (to.kind === "thread") {
       if (store.get(to.threadId)?.kind === "worker") {
         const asked = await askAboutWorker(to.threadId, text);
@@ -582,7 +588,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       executionInputSources: { providerId: "explicit", model: "explicit", ...(preset.reasoning ? { reasoningLevel: "explicit" } : {}) },
     } : {};
     store.setFocus(bot.id);
-    const request = { projectId, environment: { type: "project-default" }, input: [{ type: "text", text, mentions: [] }], pluginMetadata: { botConversation: bot.id } };
+    const input = [{ type: "text", text, mentions: [] }, ...(context ? [{ type: "text", text: context, mentions: [], visibility: "agent-only" }] : [])];
+    const request = { projectId, environment: { type: "project-default" }, input, pluginMetadata: { botConversation: bot.id } };
     let thread: { id: string; projectId?: string | null };
     try {
       thread = await bb.sdk.threads.spawn({ ...request, ...model } as never) as typeof thread;
@@ -835,5 +842,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  return { store, text, rpc, botOrCurrent, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
+  /** A new conversation of the current Bot (⌘↵ in Ask, or an ask kept as a thread with its answers as `context`); its thread id. */
+  const newConversation = async (text: string, context?: string): Promise<string> => (await ask({ text, to: { kind: "new", botId: null }, ...(context ? { context } : {}) })).threadId;
+
+  return { store, text, rpc, newConversation, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
 }

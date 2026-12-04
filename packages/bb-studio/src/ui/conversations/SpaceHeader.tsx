@@ -79,7 +79,9 @@ export interface SpaceMenu {
   newBot(): void;
 }
 
-export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0 }: {
+export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0, top = null }: {
+  /** Above the Bot: the Ask field (src/ask/ui/AskField.tsx). */
+  top?: ReactNode;
   /** Open items in the Bot's feed: the count on its Home row. */
   feedCount?: number;
   /** Its new Main can't start for want of a model: Choose a model after the line opens its Default model. */
@@ -105,6 +107,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
   );
   return (
     <header data-studio-no-drag="all" data-testid="bot-sidebar-header" className={glass ? "-mx-1.5 flex shrink-0 flex-col px-2 pb-2 pt-1.5" : "sticky top-0 z-10 -mx-1.5 flex shrink-0 flex-col border-b border-border px-2 pb-2 pt-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }}>
+      {top}
       <div className="flex items-center gap-2.5 px-1">
         {bot ? <BotPresence bot={bot} size={36} /> : <span className="size-9" />}
         <div className="flex min-w-0 flex-1 flex-col">

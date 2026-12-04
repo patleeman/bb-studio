@@ -7,7 +7,7 @@ import { errorMessage } from "../../kit/format";
 import { DANGER_BUTTON, GHOST_BUTTON, ICON_BUTTON, OUTLINE_BUTTON, PRIMARY_BUTTON } from "../../kit/app/index";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Icon, Input } from "../../kit/ui/index";
 import { useState } from "react";
-import type { RunnerAdoptableView, RunnerView } from "../../contract";
+import type { RunnerView } from "../../contract";
 import { describeCron } from "../../schedule";
 import { useCall, useLive, type Method, type RpcInput, type Cadence } from "../live";
 import { HeartbeatFields, useHeartbeatForm } from "../ProjectLeads";
@@ -16,7 +16,6 @@ import { Elapsed, ProviderStatusMark, runnerStatusTone, runningLabel, type Provi
 import { botItemName, runnerLastRun, sidebarTime, type RunnerOutcome } from "./sidebarAgenda";
 import { runnerState } from "./pageModel";
 
-export type RunnersData = { runners: RunnerView[]; adoptable: RunnerAdoptableView[] };
 export const useRunners = (botId: string) => useLive("bot_runners", { botId }, { pollMs: 15_000 });
 
 const CADENCE: Record<Cadence, string> = {
@@ -301,7 +300,6 @@ function RunnerDialog({ botId, moving, runner, busy, error, onClose, onSave }: {
     {confirming ? <Confirm title={`Check ${check.data?.machineName ?? "the machine"} first`} text={`Studio found ${check.data?.warnings.length === 1 ? "something" : "a few things"} that may not work there:`} points={check.data?.warnings ?? []} action={moving ? "Move anyway" : "Continue"} busy={busy} error={error} onClose={() => setConfirming(false)} onConfirm={() => save(true)} /> : null}
   </>);
 }
-
 
 type PreflightView = { machineName: string | null; warnings: string[]; blocked: string | null; install: boolean; providerName: string; signInHint: string | null };
 

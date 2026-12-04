@@ -74,11 +74,9 @@ export function listedSkills<T extends { name: string; pinned?: boolean; usedAt?
   return [...skills].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.usedAt ?? 0) - (a.usedAt ?? 0) || a.name.localeCompare(b.name)).slice(0, SKILLS_LISTED).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Where a session's on-demand skill list goes; src/memory/service.ts fills it with what's left of the host's limit. */
-export const SKILLS_SLOT = "\u0000studio-skills\u0000";
 /** The slot for one Bot's list: it names the Bot, so the list fills even when the session's role isn't known. */
 export const skillsSlotFor = (botId: string) => `\u0000studio-skills:${botId}\u0000`;
-/** A skill-list slot in instructions, and the Bot it names (empty for the bare SKILLS_SLOT). */
+/** A skill-list slot in instructions, and the Bot it names (null for a slot without one). */
 export function findSkillsSlot(text: string): { slot: string; botId: string | null } | null {
   const match = /\u0000studio-skills(?::([^\u0000]*))?\u0000/.exec(text);
   return match ? { slot: match[0], botId: match[1] || null } : null;

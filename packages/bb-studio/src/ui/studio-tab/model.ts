@@ -7,7 +7,7 @@ import { MINI_ICON, PLUGIN_ID as MINIS_PLUGIN, REALTIME_CHANNEL as MINIS_CHANNEL
 import { PLUGIN_ID as PAGES_PLUGIN, REALTIME_CHANNEL as PAGES_CHANNEL, isPageId } from "../../pages/constants";
 import { PLUGIN_ID as TALK_PLUGIN, RECORDING_CHANGED, TALK_ICON, isRecordingId } from "../../talk/shared/format";
 import { BUILTIN_PLUGIN_IDS } from "../../builtins";
-import { familyNamed, ITEM_FAMILIES as MODEL_FAMILIES, itemType, typeNamed, typeOfKind, type ItemFamily } from "../../item-model";
+import { familyNamed, typeNamed, typeOfKind, type ItemFamily } from "../../item-model";
 
 /** The Studio tab's action id. */
 export const STUDIO_TAB = "studio";
@@ -22,8 +22,6 @@ export type TabKind = "page" | "drawing" | "design" | "mini" | "artifact" | "rec
  * report.
  */
 export type { ItemFamily };
-export const ITEM_FAMILIES: readonly { id: ItemFamily; label: string; types: readonly string[]; kinds: readonly string[] }[] =
-  MODEL_FAMILIES.map((family) => ({ id: family.id, label: family.plural, types: family.types, kinds: family.types.map((type) => itemType(type)!.kind) }));
 
 export interface TabKindInfo {
   kind: TabKind;

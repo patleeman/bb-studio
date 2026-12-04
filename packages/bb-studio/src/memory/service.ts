@@ -37,7 +37,7 @@ export interface MemoryDeps {
   bots: { list(): MemoryBot[] };
   /** The Bot's always-on skills, core first (made on first need). */
   alwaysOn(botId: string): AlwaysOnSkill[];
-  /** The Bot's on-demand skills, for the list in its conversations' instructions (SKILLS_SLOT). */
+  /** The Bot's on-demand skills, for the list in its conversations' instructions (the skill-list slot, `skillsSlotFor`). */
   onDemand?(botId: string): { name: string; description: string; pinned?: boolean; usedAt?: number | null }[];
   /**
    * Where Studio placed a thread (one Bot, many conversations): the first
@@ -163,7 +163,7 @@ type ConfigureContext = Parameters<MemoryService["threadRole"]>[0];
  */
 export const MEMORY_SLOT = "\u0000studio-memory\u0000";
 
-/** The instructions with the slot replaced by `block`, or dropped. A slot inside a paragraph (SKILLS_SLOT in the Bot's lines) is joined by one line break. */
+/** The instructions with the slot replaced by `block`, or dropped. A slot inside a paragraph (the skill-list slot in the Bot's lines) is joined by one line break. */
 export function fillSlot(instructions: string, block: string | null, slot = MEMORY_SLOT): string {
   const at = instructions.indexOf(slot);
   if (at < 0) return [instructions, block].filter(Boolean).join("\n\n");
@@ -194,7 +194,7 @@ const dropSlot = (text: string, slot: string) => fillSlot(text, null, slot);
  * The budget (INSTRUCTIONS_LIMIT): everything but the two slots is fixed and
  * kept whole, the pointers after the memory slot included. The always-on
  * skills get what that leaves, less a reserve for the shortest skill-list
- * line; the on-demand skill list (SKILLS_SLOT) then gets what is left after
+ * line; the on-demand skill list (its slot) then gets what is left after
  * them, at the most detail that fits (descriptions, names, or a count).
  */
 export function withMemory<Context extends ConfigureContext, Result extends { tools: readonly unknown[]; instructions?: string }>(memory: () => MemoryService, skip: (context: Context) => boolean, inner: (context: Context) => Result): (context: Context) => Result {

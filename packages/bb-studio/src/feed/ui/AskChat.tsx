@@ -14,6 +14,20 @@ import {
 import { useCall } from "../../ui/live";
 import type { FeedAskTarget, FeedItem } from "../contract";
 import { editValue } from "./renderers";
+import { markAskOpened, showHomeAsk } from "../../ask/ui/state";
+
+/** "Quick" in the picker: a quick ask about the item (src/ask), its answer in the pane, not a thread's. */
+const QUICK = "quick";
+
+/** What a quick ask reads about the item: its kind, publisher, title and payload (clipped). */
+/** ask.start takes at most 8,000 characters about the item. */
+const ABOUT_MAX = 8_000;
+
+export function aboutItem(item: FeedItem): string {
+  const payload = JSON.stringify(item.payload ?? {});
+  const text = [`${KIND_NOUN[item.kind] ?? item.kind} from ${item.publisher.title}: ${item.title}`, payload.length > 6_000 ? `${payload.slice(0, 6_000)}…` : payload].join("\n\n");
+  return text.length > ABOUT_MAX ? `${text.slice(0, ABOUT_MAX - 1)}…` : text;
+}
 
 const POLL_MS = 1_000;
 /** After the answer is done, how long its turn's change to the draft may take to arrive here. */
@@ -131,6 +145,15 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
     setError(null);
     if (edit) settle();
     setWatching(null);
+    if (picked === QUICK) {
+      try {
+        const sent = await call("ask.start", { text, about: aboutItem(item), origin: "item" });
+        setQuestion("");
+        markAskOpened(sent.threadId);
+        showHomeAsk(sent.threadId);
+      } catch (caught) { setError(errorMessage(caught)); }
+      return;
+    }
     asked.current = draft != null && published != null ? { shown: draft, published } : null;
     try {
       const sent = await call("feed.ask", { id: item.id, question: text, ...(picked && picked !== target?.threadId ? { threadId: picked } : {}) });
@@ -148,7 +171,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
       .then(() => load(), (caught: unknown) => setError(errorMessage(caught)));
   };
 
-  const name = (threadId: string | null) => threadId === "new" ? "New conversation" : threads.find((each) => each.threadId === threadId)?.title ?? (threadId === target?.threadId ? target?.title : null) ?? "Main";
+  const name = (threadId: string | null) => threadId === QUICK ? "Quick" : threadId === "new" ? "New conversation" : threads.find((each) => each.threadId === threadId)?.title ?? (threadId === target?.threadId ? target?.title : null) ?? "Main";
   const talking = exchange ? exchange.title : name(picked);
   const noun = KIND_NOUN[item.kind] ?? "item";
   const owner = threads.find((each) => each.role === "owner");
@@ -204,7 +227,8 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
             {recent.map((each) => <DropdownMenuItem key={each.threadId} onSelect={() => setPicked(each.threadId)}>{each.title}</DropdownMenuItem>)}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setPicked("new")} data-testid="home-ask-new">New conversation</DropdownMenuItem>
-            {picked && picked !== "new" ? (
+            <DropdownMenuItem onSelect={() => setPicked(QUICK)} data-testid="home-ask-quick">Quick</DropdownMenuItem>
+            {picked && picked !== "new" && picked !== QUICK ? (
               <DropdownMenuItem onSelect={() => setDefault(picked)} data-testid="home-ask-default">Always ask {name(picked)} about {item.publisher.title}</DropdownMenuItem>
             ) : null}
             {target?.via === "publisher" ? <DropdownMenuItem onSelect={() => setDefault(null)}>Forget the default for {item.publisher.title}</DropdownMenuItem> : null}

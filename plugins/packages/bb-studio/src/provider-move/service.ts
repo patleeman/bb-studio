@@ -90,6 +90,8 @@ export interface MoveDeps {
   runnerThreads(botId?: string): { id: string; threadId: string; name: string; botId: string }[];
   /** Threads Studio runs for itself (classifier sessions, skill reviews): never selected by --from, --project or --bot. */
   internal?(thread: ThreadInfo): boolean;
+  /** Asks run only on Codex, read-only (src/ask/route.ts): never moved, even by id. */
+  isAsk?(threadId: string): boolean;
   /** Project leads' threads, for the role column. */
   leadThreads(): Promise<string[]>;
   target(providerId: string): Promise<TargetCheck>;
@@ -206,6 +208,8 @@ export class MoveProviderService {
     if (missingIds.length) pool = [...pool, ...await this.deps.getThreads(missingIds)];
     const unknown = [...explicit].filter((id) => !pool.some((thread) => thread.id === id));
     if (unknown.length) throw new MoveInputError(`No thread ${unknown.join(", ")}.`);
+    const asks = [...explicit].filter((id) => this.deps.isAsk?.(id));
+    if (asks.length) throw new MoveInputError(`${asks.join(", ")} ${asks.length === 1 ? "is an ask" : "are asks"}: asks run only on Codex and can't move. Keep it as a thread first, then move that.`);
     // Archived threads only when asked for, or by id.
     const seen = new Set<string>();
     const threads = pool.filter((thread) => {

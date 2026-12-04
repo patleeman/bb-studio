@@ -15,6 +15,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "automations",
   "bb-guide",
   "browser-automation",
+  "bulk-reply",
   "concurrency-limit",
   "drafts",
   "environment-git-worktree",

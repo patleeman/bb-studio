@@ -25,11 +25,6 @@ export function canOpenInWindow(href: string | null | undefined): boolean {
   return !!href && !!opener?.canOpen(href);
 }
 
-/** Opens the item at `href` in a window of its own. False when it has none (no opener, not such an item) or the window didn't open. */
-export function openInWindow(windows: HostWindows, item: { href: string; title?: string }): Promise<boolean> {
-  return opener && opener.canOpen(item.href) ? opener.open(windows, item) : Promise.resolve(false);
-}
-
 export function OpenInWindowMenuItem({ href, title }: { href: string | null | undefined; title?: string }) {
   const windows = useHostWindows();
   if (!href || !canOpenInWindow(href)) return null;

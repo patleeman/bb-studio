@@ -312,9 +312,3 @@ export async function extractEntries(file: string, entries: readonly ZipEntry[],
   }
 }
 
-/** The total size of the files under `dir`. */
-export async function directorySize(dir: string): Promise<number> {
-  let total = 0;
-  for (const name of await listFiles(dir)) total += (await stat(join(dir, ...name.split("/")))).size;
-  return total;
-}

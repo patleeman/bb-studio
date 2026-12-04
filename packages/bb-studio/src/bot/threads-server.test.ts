@@ -14,7 +14,7 @@ afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
  * Dot (primary, Main thr_main) and Home (Main thr_home). The user's
  * conversation "redesign" started the worker "lead", which started "review".
  */
-async function setup() {
+async function setup(options: { isAsk?: (threadId: string) => boolean } = {}) {
   const threads = new Map<string, ThreadFacts>([
     ["thr_main", { id: "thr_main", title: "Chief of Staff", projectId: "proj_personal", createdAt: 1, status: "idle" }],
     ["thr_home", { id: "thr_home", title: "Home", projectId: "proj_personal", createdAt: 2, status: "idle" }],
@@ -82,6 +82,7 @@ async function setup() {
     actingBot: async () => null,
     defaultModel: (botId) => defaults.get(botId) ?? null,
     conversationSummaries: () => saved,
+    ...(options.isAsk ? { isAsk: options.isAsk } : {}),
   });
   await server.start();
   return { bb, harness, server, db: mem, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
@@ -101,6 +102,12 @@ it("answers a Bot's sidebar and one thread's place for the main view", async () 
   // The line above its composer: what is going on first.
   expect(conversation.workers.map((each) => [each.threadId, each.status])).toEqual([["lead", "running"], ["review", "done"]]);
   expect((await server.rpc.bot_thread_info({ threadId: "nope" })).info).toBeNull();
+});
+
+it("gives an ask's thread no place for the main view, so its view keeps BB's own composer", async () => {
+  const { server } = await setup({ isAsk: (threadId) => threadId === "review" });
+  expect((await server.rpc.bot_thread_info({ threadId: "review" })).info).toBeNull();
+  expect((await server.rpc.bot_thread_info({ threadId: "redesign" })).info).toMatchObject({ kind: "conversation" });
 });
 
 it("follows the Bot the sidebar shows: the user's next thread is its conversation, and its dot turns amber when it needs them", async () => {
@@ -345,6 +352,13 @@ it("lists the approvals a conversation's workers wait on, for its live cards; a 
   expect((await server.rpc.bot_conversation_approvals({ threadId: "thr_main" })).approvals).toEqual([]);
 }, 10_000);
 
+it("sends no phone push ids for an ask's thread", async () => {
+  const { server } = await setup({ isAsk: (threadId) => threadId === "redesign" });
+  expect(server.rpc.bot_push_ids({ threadId: "redesign" })).toEqual({});
+  expect(server.isAsk("redesign")).toBe(true);
+  expect(server.isAsk("lead")).toBe(false);
+});
+
 it("builds a worker approval's phone push for its conversation, with the ids Studio Mobile matches BB's own push against", async () => {
   const { server } = await setup();
   const approval = (id: string, subject = "command") => ({ id, status: "pending", payload: { kind: "approval", reason: null, availableDecisions: ["allow_once", "deny"], subject: { kind: subject, itemId: "i", command: `git push ${id}` } } });
@@ -422,6 +436,19 @@ it("Ask from the omnibar sends to a conversation (a worker's goes to its convers
   expect(spawn.mock.lastCall?.[0]).not.toHaveProperty("model");
   expect(server.store.get(plain.threadId)).toMatchObject({ botId: "home", kind: "conversation" });
   await expect(server.rpc.bot_ask({ text: "Hi", to: { kind: "new", botId: "nope" } })).rejects.toThrow(/No Bot/);
+});
+
+it("starts an ask kept as a thread as a conversation of the current Bot, its answers for the agent only", async () => {
+  const { server, spawn } = await setup();
+  const threadId = await server.newConversation("Remind me at 5pm to call the bank.", "Q: Remind me at 5pm to call the bank.\nA: I'd set a reminder.");
+  expect(spawn).toHaveBeenLastCalledWith(expect.objectContaining({
+    projectId: "proj_personal",
+    input: [{ type: "text", text: "Remind me at 5pm to call the bank.", mentions: [] }, { type: "text", text: "Q: Remind me at 5pm to call the bank.\nA: I'd set a reminder.", mentions: [], visibility: "agent-only" }],
+  }));
+  expect(server.store.get(threadId)).toMatchObject({ kind: "conversation", isMain: false });
+  // ⌘↵: no context, one visible message.
+  await server.newConversation("Plan the trip");
+  expect(spawn.mock.lastCall?.[0]).toMatchObject({ input: [{ type: "text", text: "Plan the trip", mentions: [] }] });
 });
 
 it("FM: + New seeded with a default model that can't start (provider signed out) starts on BB's default; a model the user picked fails as BB says", async () => {

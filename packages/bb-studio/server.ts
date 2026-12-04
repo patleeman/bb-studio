@@ -15,6 +15,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerGroupTool } from "./src/bot/page-state";
 import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";
+import { AskStore } from "./src/ask/store";
+import { isAskSession, setupAsk } from "./src/server/ask-wiring";
 import { setupBotCare } from "./src/server/bot-care";
 import { setupBotThreadExtras, setupBotThreads } from "./src/server/bot-threads-wiring";
 import { registerBotTools } from "./src/server/bot-tools";
@@ -45,6 +47,8 @@ export default async function plugin(bb: BbPluginApi) {
     db, changes, notifyBuiltin, onStudioChangedReady, itemIndex,
     triggers, scheduler, services, recordActivity, isDisposed, markDisposed,
   } = await bootstrapStorage(bb);
+  // Ask v1 (src/ask/): quick questions in hidden threads. Made first so every list below leaves asks out from the first event.
+  const asks = new AskStore(db);
 
   // 2. ToolBook wrapper, built-in kinds, and agent configuration --------------
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
@@ -75,6 +79,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getRunners: () => runnersWiring.runners,
     getMemoryService: () => botCare.memoryService,
+    isAskSession: (threadId, pluginMetadata, thread) => isAskSession(asks, threadId, pluginMetadata, thread),
   });
 
   // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------
@@ -112,13 +117,19 @@ export default async function plugin(bb: BbPluginApi) {
     getMaintenance: () => botCare.maintenance,
   });
 
+  // An ask (src/ask/) is the user's quick question to their Bot: for the Bot's
+  // own tools (schedules, skills, history, profile, feed, areas) it counts as
+  // one of the Bot's conversations, as a normal conversation would.
+  const askBot = (threadId: string | null | undefined): string | null => (threadId && asks.hidden(threadId) ? botThreadsWiring.botThreads.botOrCurrent(undefined) : null);
+  const conversationBot = (threadId: string | null | undefined): string | null => botThreadsWiring.botThreads.store.conversationBot(threadId) ?? askBot(threadId);
+
   const areasWiring = setupAreas({
     bb, db, bots: botsCore.bots, runners: runnersWiring.runners, automations: runnersWiring.automations,
     studioSettings: builtins.studioSettings, triggers,
     automationTasks: tasksWiring.automationTasks, taskStep: tasksWiring.taskStep,
     syncAutomationTasks: tasksWiring.syncAutomationTasks, linkStore: tasksWiring.linkStore,
     taskThreads: tasksWiring.taskThreads, threadFacts: tasksWiring.threadFacts,
-    getBotThreads: () => botThreadsWiring.botThreads,
+    getBotThreads: () => botThreadsWiring.botThreads, conversationBot,
     getAutomationTableFor: (botId) => views.automationTableFor(botId),
   });
 
@@ -139,6 +150,7 @@ export default async function plugin(bb: BbPluginApi) {
     threadWorkspace: builtins.threadWorkspace, itemIndex, kindSettings: builtins.kindSettings,
     recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
     isDisposed, getActing: () => acting,
+    asks,
   });
 
   // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
@@ -158,6 +170,7 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners, automations: runnersWiring.automations,
     maintenance: botCare.maintenance, learning: botCare.learning, warmer: botCare.warmer,
     triggers, hostEvents: hubWiring.hostEvents, isDisposed, getActing: () => acting,
+    asks,
   });
 
   // 6. Collection, sidebar, and New Tab view helpers --------------------------
@@ -193,7 +206,7 @@ export default async function plugin(bb: BbPluginApi) {
   // 8. Agent tools & hands-free voice -----------------------------------------
   const { listItems, formatList } = registerListTools({
     bb, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
-    conversationBot: (threadId) => botThreadsWiring.botThreads.store.conversationBot(threadId),
+    conversationBot,
     overview: hubWiring.overview, contentSearch: hubWiring.contentSearch,
   });
 
@@ -201,7 +214,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb, bots: botsCore.bots, runners: runnersWiring.runners,
     themeService: botsCore.themeService, presenceService: botsCore.presenceService,
     getThreadRecord: (threadId) => botThreadsWiring.botThreads.store.get(threadId),
-    themeBot: botsCore.themeBot,
+    themeBot: botsCore.themeBot, askBot,
   });
 
   ({ voiceSearch } = setupVoiceLive({
@@ -224,8 +237,8 @@ export default async function plugin(bb: BbPluginApi) {
     if (review) return review.bot_id;
     const bot = botsCore.bots.forThread(threadId);
     if (bot) return bot.id;
-    // Any conversation of a Bot is the Bot: its skills, history and schedules work there too.
-    const conversation = botThreadsWiring.botThreads.store.conversationBot(threadId);
+    // Any conversation of a Bot (or an ask) is the Bot: its skills, history and schedules work there too.
+    const conversation = conversationBot(threadId);
     if (conversation && botsCore.bots.stored(conversation)) return conversation;
     throw new Error("Only the user's Bot has its own skills and history.");
   };
@@ -249,7 +262,7 @@ export default async function plugin(bb: BbPluginApi) {
     recordings: builtins.recordings, minis: builtins.minis,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
-    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier,
+    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier, isAsk: (threadId) => asks.hidden(threadId),
     tagsChanged: hubWiring.tagsChanged, leadsReady: botThreadExtras.leadsReady, isDisposed,
   });
 
@@ -294,6 +307,8 @@ export default async function plugin(bb: BbPluginApi) {
     defaultBot: () => botsCore.bots.stored()?.id ?? null, isDisposed,
   });
   botThreadsWiring.attachSignals(signalsWiring.signals);
+
+  setupAsk({ bb, asks, getBotThreads: () => botThreadsWiring.botThreads, getSettingValues: builtins.getSettingValues });
 
   agentConfig.registerMergedTools();
 

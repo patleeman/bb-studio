@@ -15,6 +15,7 @@
     "bb-plugin-bb--composer": "workspace:*",
     "bb-plugin-concurrency-limit": "workspace:*",
     "bb-plugin-drafts": "workspace:*",
+    "bb-plugin-bulk-reply": "workspace:*",
     "bb-plugin-environment-git-worktree": "workspace:*",
     "bb-plugin-environment-personal-workspace": "workspace:*",
     "bb-plugin-environment-project-checkout": "workspace:*",

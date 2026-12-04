@@ -123,7 +123,9 @@ function toObjectSchema(schema) {
     shape[key] = required.has(key) ? propertySchema : Type.Optional(propertySchema);
   }
   const options = annotations(schema);
-  if (schema.additionalProperties === false) options.additionalProperties = false;
+  const extra = schema.additionalProperties;
+  if (typeof extra === "boolean") options.additionalProperties = extra;
+  else if (toJsonSchemaObject(extra)) options.additionalProperties = toTypeBoxSchema(extra);
   return Type.Object(shape, options);
 }
 

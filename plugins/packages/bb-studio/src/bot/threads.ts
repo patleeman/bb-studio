@@ -213,6 +213,8 @@ export interface Signals {
   leadThreads: ReadonlySet<string>;
   /** Studio's own helper threads (skill reviews). */
   internal: ReadonlySet<string>;
+  /** An ask's hidden thread (src/ask/), or one whose spawn is under way: a helper thread like `internal`, out of every list. */
+  ask?(thread: ThreadFacts): boolean;
   /** The Bot that owns a thread by Studio's sweep (automation runs, handed threads). */
   managedBot(threadId: string): string | null;
 }
@@ -272,7 +274,7 @@ export function classifyThread(thread: ThreadFacts, signals: Signals, known: Kno
   const primary = signals.bots[0]!.id;
   if (signals.leadThreads.has(thread.id)) return worker(primary, null);
   const fallback = currentBot(signals) ?? primary;
-  if (signals.internal.has(thread.id) || studioHelperFork(thread)) {
+  if (signals.internal.has(thread.id) || studioHelperFork(thread) || signals.ask?.(thread)) {
     const from = thread.sourceThreadId ? known(thread.sourceThreadId) : null;
     return worker(from?.botId ?? fallback, from ? ownerFrom(from, thread.sourceThreadId!) : null, true);
   }

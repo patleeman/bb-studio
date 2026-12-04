@@ -7,7 +7,6 @@ import { bbThemeSchema } from "./code-theme";
 // doesn't serve the bare SDK to frontends.
 const defineRpcContract = <const Contract extends PluginRpcContract>(contract: Contract): Contract => contract;
 
-export const PLUGIN_ID = "studio-code";
 export const CODE_ICON = "Code";
 /** Realtime channel; payload `{ id }` when a workspace or its server changed. */
 export const CHANNEL = "studio-code-changed";
@@ -203,4 +202,3 @@ export const codeContract = defineRpcContract({
     output: z.object({ changed: z.boolean(), reload: z.boolean() }),
   },
 });
-export type CodeContract = typeof codeContract;
