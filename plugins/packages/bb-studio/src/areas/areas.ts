@@ -9,7 +9,7 @@ import { nextRun } from "../triggers/next-run";
 import { parentIdOf } from "../tasks/automations";
 import { isClosed, USER_OWNER, type Task } from "../tasks/contract";
 import type { TaskStore } from "../tasks/store";
-import { areaUpdateInput, STATUS_FILE, type Area, type AreaOwner, type AreaRun, type AreaUpdateInput, type AreaView, type OpenItem } from "./contract";
+import { areaUpdateInput, STATUS_FILE, type Area, type AreaOwner, type AreaRun, type AreaTaskClose, type AreaUpdateInput, type AreaView, type OpenItem } from "./contract";
 import { addRuns, areaFolder, clip, coversFromAreaMd, coversFromJob, deriveStatus, FRESH_SLACK_MS, fileItems, MISSED_GRACE_MS, MAX_FILE_BYTES, nameWords, readStatusFile, readStatusNotes, reportOutcome, runOutcome, sinceAt, sortAreas, type ReportLevel } from "./derive";
 import type { AreaStore } from "./store";
 
@@ -345,20 +345,42 @@ export class Areas {
   /**
    * The area's open items, each with the task Studio made for it when the
    * item names none (the runner's next status.json doesn't know it). An item
-   * whose task the user closed after the area's last report is left out
-   * until a newer report still lists it.
+   * that names its task is left out once that task is closed (Handled closes
+   * it): the task is the item. An item matched to its task by title is left
+   * out when the task was closed after the area's last report, until a newer
+   * report still lists it.
    */
   private linkItems(area: Area): OpenItem[] {
-    if (!area.open.some((o) => !o.taskId)) return [...area.open];
-    const made = this.itemTasks(area.id);
+    const made = area.open.some((o) => !o.taskId) ? this.itemTasks(area.id) : new Map<string, Task>();
     const reportedAt = area.stated?.at ?? 0;
     return area.open.flatMap((item) => {
-      if (item.taskId) return [item];
+      if (item.taskId) {
+        const named = this.tasks.find(item.taskId);
+        return named && isClosed(named) ? [] : [item];
+      }
       const task = made.get(areaItemRef(area.id, item.title));
       if (!task) return [item];
       if (isClosed(task) && (task.closedAt ?? 0) > reportedAt) return [];
       return [{ ...item, taskId: task.id }];
     });
+  }
+
+  /**
+   * Handled on an area's open item (src/needs-you/marks.ts): closes the task
+   * behind it the way the user closes a task: state "done", closed by the
+   * user, with its "closed" event. A task closed by the user stays closed
+   * (KEPT_CLOSED); nothing reopens it. A task that is closed already or gone
+   * is fine. A schedule is never closed here. `byId`: asked for one task by
+   * its id (needsYou.itemHandled), which must be behind an area's open item.
+   */
+  closeItemTask(taskId: string, byId = false): AreaTaskClose {
+    const task = this.tasks.find(taskId);
+    if (!task) return "missing";
+    if (isClosed(task)) return "already-closed";
+    if (task.automation?.role === "schedule") return "refused";
+    if (byId && !this.list().some((area) => area.open.some((item) => item.taskId === taskId))) return "refused";
+    this.tasks.change(taskId, (t) => { t.state = "done"; }, USER_OWNER);
+    return "closed";
   }
 
   list(): AreaView[] {

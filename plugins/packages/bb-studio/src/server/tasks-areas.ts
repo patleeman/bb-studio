@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { areaItemRef, Areas, leadsFrom, ownNameWords, runnersFrom, type AreaLead } from "../areas/areas";
+import type { AreaTaskClose } from "../areas/contract";
 import { registerAreas } from "../areas/register";
 import { AreaStore } from "../areas/store";
 import type { AutomationTableRow } from "../automation-table-contract";
@@ -7,6 +8,7 @@ import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
 import { errorText } from "../hub";
+import type { AreaAsk } from "../needs-you/asks";
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { rpcErrorStatus } from "../kit/server/index";
 import { registerLoops } from "../loops/register";
@@ -162,7 +164,8 @@ export function setupAreas({
   let areaLeadsRead = false;
   // Told once, when the areas are first read at start (Needs you checks then instead of minutes later).
   const areasReadListeners = new Set<() => void>();
-  const areas = new Areas(areaStore, new TaskStore(db), {
+  // Publishes like the other task stores: Handled closes an area item's task through it (closeItemTask).
+  const areas = new Areas(areaStore, new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); }), {
     bot: () => { const bot = bots.stored(); return bot ? { id: bot.id, name: bot.name } : null; },
     runners: () => runnersFrom(db),
     caller: (threadId) => {
@@ -219,27 +222,31 @@ export function setupAreas({
   // conversation; a runner's, or the Bot's, the Main (the Needs you feed publisher, src/needs-you).
   // Null while they can't be read (the leads not read yet at start, the task tables unavailable):
   // unknown, not "none", so nothing that is open closes.
-  const areaAsks = (): { threadId: string; ref: string; area: string; item: string; at: number }[] | null => {
+  const areaAsks = (): AreaAsk[] | null => {
     if (!areaLeadsRead) return null;
     const list = taskStep("areas that need the user", () => areas.list());
     if (!list) return null;
     const primaryMain = (bots.list().find((bot) => bot.primary) ?? bots.list()[0])?.threadId ?? null;
-    const asks: { threadId: string; ref: string; area: string; item: string; at: number }[] = [];
+    const asks: AreaAsk[] = [];
     for (const area of list) {
       const open = area.open.filter((item) => item.needsUser);
       if (!open.length) continue;
       const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
       // No Main to report into (none yet, or mid-handoff): unknown, so the area's open items don't close.
       if (!home) return null;
-      for (const item of open) asks.push({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0 });
+      for (const item of open) asks.push({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0, taskId: item.taskId });
     }
     return asks;
   };
+
+  // Handled on an area item (src/needs-you/marks.ts) closes its task here, as the user. Null while the task tables are unavailable.
+  const closeAreaTask = (taskId: string, byId: boolean): AreaTaskClose | null => taskStep("close an area item's task", () => areas.closeItemTask(taskId, byId));
 
   return {
     areas,
     areaStep,
     areaAsks,
+    closeAreaTask,
     onAreasRead: (listener: () => void) => { if (areaLeadsRead) listener(); else areasReadListeners.add(listener); },
   };
 }

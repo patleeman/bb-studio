@@ -8,6 +8,7 @@
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import type { AreaTaskClose } from "../areas/contract";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
 import { needsYouOf, type ThreadFacts } from "../bot/threads";
@@ -37,6 +38,8 @@ export interface NeedsYouWiringDeps {
   feed: FeedService;
   onNeedsYouChanged(listener: () => void): () => void;
   areaAsks(): AreaAsk[] | null;
+  /** Closes the task behind an area's open item, as the user (src/server/tasks-areas.ts). */
+  closeAreaTask(taskId: string, byId: boolean): AreaTaskClose | null;
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   triggers: TriggerEngine;
   /** Before a push that quiets the running turn's reply goes out about a conversation (src/main-push.ts). */
@@ -47,7 +50,7 @@ export interface NeedsYouWiringDeps {
 
 type Caller = { experimental_caller?: { kind: string; pluginId?: string } } | undefined;
 
-export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChanged, areaAsks, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
+export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChanged, areaAsks, closeAreaTask, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
   const store = botThreads.store;
   const live = (threadId: string) => {
     const rec = store.get(threadId);
@@ -85,6 +88,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
     tell: async (threadId, text) => {
       await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
+    closeAreaTask,
     load: async () => ((await bb.storage.kv.get(NEEDS_YOU_STATE_KEY)) as MarksState | undefined) ?? null,
     save: async (state) => { await bb.storage.kv.set(NEEDS_YOU_STATE_KEY, state); },
     seeded: async () => !!(await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)),
@@ -139,6 +143,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
       return { threads: recs.flatMap((rec) => { const why = needsYouOf(rec, facts.get(rec.threadId)); return why ? [{ threadId: rec.threadId, ...why }] : []; }) };
     },
     "needsYou.handled": async ({ threadId }, context) => { userClient(context); return { ok: await needsYou.handled(threadId) }; },
+    "needsYou.itemHandled": async ({ taskId }, context) => { userClient(context); return await needsYou.itemHandled(taskId); },
     "needsYou.snooze": async ({ threadId, until }, context) => { userClient(context); return { ok: await needsYou.snooze(threadId, until) }; },
   });
   bb.rpc.register(needsYouPluginContract, {

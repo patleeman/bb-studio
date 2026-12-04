@@ -21,7 +21,8 @@ import { nudgeReason } from "../bot/nudge";
 import { isWorkerApproval, type Interaction } from "../worker-approvals";
 import type { NeedsYouAsk } from "./marks";
 
-export type AreaAsk = { threadId: string; ref: string; area: string; item: string; at: number };
+/** An area's open item that needs the user; `taskId`: the task behind it, which Handled closes. */
+export type AreaAsk = { threadId: string; ref: string; area: string; item: string; at: number; taskId: string | null };
 export type NeedsYouMark = { threadId: string; source: string; reason: string; at: number };
 export type AskRead = { asks: NeedsYouAsk[]; checked: Set<string> };
 

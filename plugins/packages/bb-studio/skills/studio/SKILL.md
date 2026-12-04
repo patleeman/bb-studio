@@ -697,7 +697,8 @@ File not found.
   (ok, flagged, broken), where it stands, open items and recent runs. A runner writes `status.json` beside its
   STATUS.md each run (`status`, `now`, `open` [{title, since, needsUser}],
   `updatedAt`); Studio reads it when the run ends. An open item with
-  `needsUser` marks the conversation the area reports into (else Main) as needing the user and pushes once. A lead or the Bot updates its own with
+  `needsUser` marks the conversation the area reports into (else Main) as needing the user and pushes once. When the user marks it handled,
+  Studio closes the item's task (`taskId`) as theirs and the item leaves the list; drop it from your next update. A lead or the Bot updates its own with
   `area (op: update)` (name it the first time); each status it sets counts as a
   run. Read them with `area (op: list)` and `area (op: get)`.
 - A watcher's finding is one finding: its repeats update it quietly (no new

@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migratedSqlDb } from "../test/migrated-db";
 import { AutomationTasks, parentIdOf, readSources, type AutomationBotInfo } from "../tasks/automations";
 import { TaskStore } from "../tasks/store";
-import { Areas, fileStat, leadsFrom, ownNameWords, readText, runnersFrom, type AreaCaller, type AreaDeps, type AreaLead } from "./areas";
+import { task as taskSchema, USER_OWNER } from "../tasks/contract";
+import { NeedsYouMarks, type MarksState } from "../needs-you/marks";
+import { areaItemRef, Areas, fileStat, leadsFrom, ownNameWords, readText, runnersFrom, type AreaCaller, type AreaDeps, type AreaLead } from "./areas";
 import { area as areaSchema, KEEP_AREA_RUNS } from "./contract";
 import { addressesUser, areaFolder, coversFromAreaMd, deriveStatus, nameWords, readStatusFile, readStatusNotes, runOutcome, sinceAt, sortAreas } from "./derive";
 import { registerAreas } from "./register";
@@ -466,5 +468,101 @@ describe("an area's item that needs the user", () => {
     const { rpcContract } = await import("../public-contract");
     expect(Object.keys(rpcContract)).not.toContain("areas.itemTask");
     expect("itemTask" in Areas.prototype).toBe(false);
+  });
+});
+
+describe("Handled on an area's open item closes the task behind it", () => {
+  const waitingTask = (tasks: TaskStore, id: string, title: string) => tasks.save(taskSchema.parse({ id, title, owner: USER_OWNER, state: "waiting", origin: "task", createdAt: NOW, updatedAt: NOW }));
+
+  /** Needs you on these areas, as server.ts wires it: their items that need the user are its asks, and Handled closes their tasks here. */
+  function needsYouOn(areas: Areas) {
+    const marks: { threadId: string; source: string; reason: string; at: number }[] = [];
+    let state: MarksState | null = null;
+    const needsYou = new NeedsYouMarks({
+      asks: async () => ({
+        asks: areas.list().flatMap((view) => view.open.filter((item) => item.needsUser).map((item) => ({
+          kind: "area" as const, botId: "bot_main", threadId: "thr_lead", conversation: "thr_main", area: view.name, item: item.title,
+          ref: areaItemRef(view.id, item.title), at: item.sinceAt ?? 0, pushTo: null, taskId: item.taskId,
+        }))),
+        checked: new Set<string>(),
+      }),
+      marks: () => marks,
+      setMark: (threadId, reason, source) => {
+        for (let i = marks.length - 1; i >= 0; i--) if (marks[i]!.threadId === threadId && (source === null ? ["bot", "user"].includes(marks[i]!.source) : marks[i]!.source === source)) marks.splice(i, 1);
+        if (reason !== null && source !== null) marks.push({ threadId, source, reason, at: NOW });
+      },
+      live: (threadId) => threadId === "thr_main",
+      push: async () => {},
+      tell: async () => {},
+      closeAreaTask: (taskId, byId) => areas.closeItemTask(taskId, byId),
+      load: async () => state,
+      save: async (next) => { state = structuredClone(next); },
+      seeded: async () => true,
+      markSeeded: async () => {},
+    });
+    return { needsYou, marks };
+  }
+
+  it("closes it as the user (done, closed by the user, its closed event), and the item leaves the open list", async () => {
+    runner("run_home", "Home", "thr_home", "Look after the home.");
+    const { areas, run, report, tasks } = setup();
+    at(NOW + HOUR);
+    run("run_home", "thr_home", () => report("run_home", "thr_home", "urgent", "URGENT: the boiler needs a part ordered."));
+    const item = areas.get("Home").open[0]!;
+    expect(item).toMatchObject({ needsUser: true, taskId: expect.stringMatching(/^task_/) });
+    expect(tasks.get(item.taskId!)).toMatchObject({ owner: USER_OWNER, state: "waiting" });
+
+    const { needsYou, marks } = needsYouOn(areas);
+    await needsYou.check();
+    expect(marks).toHaveLength(1);
+    expect(await needsYou.handled("thr_main")).toBe(true);
+
+    expect(tasks.get(item.taskId!)).toMatchObject({ state: "done", closedBy: USER_OWNER, closedAt: NOW + HOUR });
+    expect(tasks.history(item.taskId!).at(-1)).toMatchObject({ type: "closed", data: JSON.stringify({ action: "done", by: USER_OWNER }) });
+    expect(areas.get("Home").open).toEqual([]);
+    await needsYou.check();
+    expect(marks).toEqual([]);
+  });
+
+  it("hides an item that names its task once that task is closed; one closed already or gone is fine", async () => {
+    const { areas, tasks } = setup();
+    waitingTask(tasks, "task_lease", "Sign the lease");
+    waitingTask(tasks, "task_done", "Pay the deposit");
+    tasks.change("task_done", (t) => { t.state = "done"; }, USER_OWNER);
+    areas.update({ name: "Household", status: "flagged", open: [
+      { title: "Sign the lease", needsUser: true, taskId: "task_lease" },
+      { title: "Book the movers", needsUser: true, taskId: "task_gone" },
+      { title: "Pay the deposit", needsUser: true, taskId: "task_done" },
+    ] }, null);
+    expect(areas.get("Household").open.map((item) => item.title)).toEqual(["Sign the lease", "Book the movers"]);
+
+    const { needsYou } = needsYouOn(areas);
+    await needsYou.check();
+    expect(await needsYou.handled("thr_main")).toBe(true);
+    expect(tasks.get("task_lease")).toMatchObject({ state: "done", closedBy: USER_OWNER });
+    expect(areas.get("Household").open.map((item) => item.title)).toEqual(["Book the movers"]);
+    expect(areas.closeItemTask("task_lease")).toBe("already-closed");
+    expect(areas.closeItemTask("task_gone")).toBe("missing");
+  });
+
+  it("closes one by its task id only when it is behind an area's open item; never a schedule", async () => {
+    runner("run_home", "Home", "thr_home", "Look after the home.");
+    const { areas, tasks } = setup();
+    areas.sync();
+    waitingTask(tasks, "task_listed", "Renew the permit");
+    waitingTask(tasks, "task_loose", "Something else");
+    areas.update({ name: "Household", open: [{ title: "Renew the permit", needsUser: true, taskId: "task_listed" }] }, null);
+    expect(areas.closeItemTask("task_loose", true)).toBe("refused");
+    expect(tasks.get("task_loose").state).toBe("waiting");
+    expect(areas.closeItemTask(parentIdOf("run_home"))).toBe("refused");
+    expect(tasks.get(parentIdOf("run_home")).state).not.toBe("done");
+
+    const { needsYou } = needsYouOn(areas);
+    expect(await needsYou.itemHandled("task_loose")).toEqual({ ok: false, task: "refused" });
+    expect(await needsYou.itemHandled("task_listed")).toEqual({ ok: true, task: "closed" });
+    expect(tasks.get("task_listed")).toMatchObject({ state: "done", closedBy: USER_OWNER });
+    expect(areas.get("Household").open).toEqual([]);
+    expect(await needsYou.itemHandled("task_listed")).toEqual({ ok: true, task: "already-closed" });
+    expect(await needsYou.itemHandled("task_never")).toEqual({ ok: true, task: "missing" });
   });
 });

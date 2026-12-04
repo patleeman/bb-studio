@@ -9,7 +9,7 @@ import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 import { readAsks, type AreaAsk, type AskRead, type AskSources, type NeedsYouMark } from "./asks";
-import { askKey, emptyState, NeedsYouMarks, type MarksState, type NeedsYouAsk } from "./marks";
+import { askKey, emptyState, NeedsYouMarks, type MarksState, type NeedsYouAsk, type NeedsYouDeps } from "./marks";
 import { linkedThread, NeedsYouPushes } from "./push";
 import { MainPushes, turnRequest } from "../main-push";
 
@@ -23,7 +23,7 @@ type Notify = { kind: string; threadId: string; conversationId: string; botId: s
  * nothing reaches it), with the phone as the mobile plugin's notify. `setAsks`
  * is what the read finds; null: a source couldn't be read.
  */
-function setup() {
+function setup(over: Partial<Pick<NeedsYouDeps, "closeAreaTask">> = {}) {
   const notified: Notify[] = [];
   const order: string[] = [];
   const told: { threadId: string; text: string }[] = [];
@@ -90,6 +90,7 @@ function setup() {
     hold: (holds) => threads.setNeedsYouHolds(holds),
     log: (message) => logs.push(message),
     now: () => clock.now,
+    ...over,
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const check = async () => { await marks!.check(); await settle(); };
@@ -342,6 +343,61 @@ describe("the lock screen", () => {
     expect(t.marked()).toHaveLength(1);
     expect(t.notified).toHaveLength(4);
     expect(await t.needsYou.handled("thr_gone")).toBe(false);
+  });
+
+  it("Handled closes the task behind each area item it marks, as the user, and says so to the area's thread", async () => {
+    const closes: [string, boolean][] = [];
+    const t = setup({ closeAreaTask: (taskId, byId) => { closes.push([taskId, byId]); return "closed"; } });
+    const other = { ...area, item: "Renew the permit", ref: "area_1:renew the permit", taskId: "task_permit" };
+    t.setAsks([{ ...area, taskId: "task_lease" }, other, { ...area, conversation: "thr_conv", item: "Elsewhere", ref: "area_2:elsewhere", taskId: "task_else" }]);
+    await t.check();
+    expect(await t.needsYou.handled("thr_main")).toBe(true);
+    expect(closes).toEqual([["task_lease", false], ["task_permit", false]]);
+    expect(t.told.map((each) => each.text)).toEqual([expect.stringContaining("Its task is closed."), expect.stringContaining("Its task is closed.")]);
+    expect(t.marked().map(([conversation]) => conversation)).toEqual(["thr_conv"]);
+  });
+
+  it("Handled succeeds when the task is closed already, gone, can't be closed, or there is none", async () => {
+    for (const close of [() => "already-closed" as const, () => "missing" as const, () => null, () => { throw new Error("database is locked"); }]) {
+      const t = setup({ closeAreaTask: close });
+      t.setAsks([{ ...area, taskId: "task_lease" }, { ...area, item: "No task", ref: "area_1:no task", taskId: null }]);
+      await t.check();
+      expect(await t.needsYou.handled("thr_main")).toBe(true);
+      expect(t.marked()).toEqual([]);
+      expect(t.told).toHaveLength(2);
+    }
+  });
+
+  it("Handled closes the task of an area item set aside before tasks closed with it, without telling its thread again", async () => {
+    const closes: string[] = [];
+    const t = setup({ closeAreaTask: (taskId) => { closes.push(taskId); return "closed"; } });
+    t.setAsks([{ ...area, taskId: "task_lease" }]);
+    await t.check();
+    // Set aside by an earlier Handled that didn't close tasks.
+    await t.needsYou.handled("thr_main");
+    closes.length = 0;
+    t.told.length = 0;
+    expect(await t.needsYou.handled("thr_main")).toBe(true);
+    expect(closes).toEqual(["task_lease"]);
+    expect(t.told).toEqual([]);
+  });
+
+  it("needsYou.itemHandled closes one area item's task by id, sets its ask aside and tells its thread; it refuses a task behind no area item", async () => {
+    const closes: [string, boolean][] = [];
+    const t = setup({ closeAreaTask: (taskId, byId) => { closes.push([taskId, byId]); return byId ? "refused" : "closed"; } });
+    t.setAsks([{ ...area, taskId: "task_lease" }, { ...area, item: "Renew the permit", ref: "area_1:renew the permit", taskId: "task_permit" }]);
+    await t.check();
+    expect(t.marked()).toHaveLength(2);
+    expect(await t.needsYou.itemHandled("task_lease")).toEqual({ ok: true, task: "closed" });
+    expect(closes).toEqual([["task_lease", false]]);
+    expect(t.marked().map(([, , reason]) => reason)).toEqual(["Home: Renew the permit"]);
+    expect(t.told).toEqual([{ threadId: "thr_lead", text: expect.stringContaining("\"Sign the lease\". Its task is closed.") }]);
+    expect(Object.keys(t.state().aside)).toEqual([askKey({ ...area, taskId: "task_lease" })]);
+    // Not an area item's task (or one already gone from the list): asked strictly, and refused here with nothing changed.
+    expect(await t.needsYou.itemHandled("task_other")).toEqual({ ok: false, task: "refused" });
+    expect(closes.at(-1)).toEqual(["task_other", true]);
+    expect(t.marked()).toHaveLength(1);
+    expect(t.told).toHaveLength(1);
   });
 
   it("Snooze pushes again when its time comes if the conversation still needs the user, once", async () => {

@@ -20,6 +20,15 @@ export const openItem = z.object({
 });
 export type OpenItem = z.infer<typeof openItem>;
 
+/**
+ * What Handled did to the task behind an area's open item
+ * (Areas.closeItemTask): closed it now, found it closed already, found it
+ * gone, or refused (a schedule, or, asked by id, a task that is behind no
+ * area's open item).
+ */
+export const AREA_TASK_CLOSE = ["closed", "already-closed", "missing", "refused"] as const;
+export type AreaTaskClose = (typeof AREA_TASK_CLOSE)[number];
+
 export const areaRun = z.object({
   at: z.number(),
   outcome: z.enum(AREA_OUTCOMES),

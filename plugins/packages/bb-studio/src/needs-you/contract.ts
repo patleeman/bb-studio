@@ -15,6 +15,7 @@
 //   needs-you push it held at the desk.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { AREA_TASK_CLOSE } from "../areas/contract";
 
 const threadId = z.string().min(1).max(200);
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -44,11 +45,26 @@ export const needsYouClientContract = defineRpcContract({
    * Handled (the lock screen's on a needs-you push, the desktop's row and
    * header): the conversation's marks clear (the agent's and the user's; a
    * waiting question's or an area's is set aside until it asks again). Its
-   * questions stay in the thread.
+   * questions stay in the thread. The task behind each of its area items
+   * closes, as the user, so the item leaves the area's open list; there is no
+   * un-handle.
    */
   "needsYou.handled": {
     input: z.object({ threadId }),
     output: z.object({ ok: z.boolean() }),
+  },
+  /**
+   * Handled on one area item, named by the task behind it: the task closes
+   * as the user closes a task ("done", closed by the user), the item leaves
+   * the area's open list, its mark clears and its area's thread hears of it.
+   * `task` says what happened to the task; a task closed already or gone is
+   * ok. Refused (ok false, nothing changed) when the open task is behind no
+   * area item. needsYou.handled does the same for every area item marking a
+   * conversation.
+   */
+  "needsYou.itemHandled": {
+    input: z.object({ taskId: z.string().min(1).max(200) }),
+    output: z.object({ ok: z.boolean(), task: z.enum(AREA_TASK_CLOSE).nullable() }),
   },
   /** Snooze: the conversation leaves the badge and the sidebar until `until`, then its push comes again if it still needs the user. */
   "needsYou.snooze": {
