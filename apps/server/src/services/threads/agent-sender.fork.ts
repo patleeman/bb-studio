@@ -4,8 +4,12 @@ import type {
   Thread,
   ThreadTurnInitiator,
 } from "@bb/domain";
-import type { SendMessageRequest } from "@bb/server-contract";
+import type {
+  EditMessageRequest,
+  SendMessageRequest,
+} from "@bb/server-contract";
 import type { RequestSource } from "../../request-context.js";
+import type { DispatchAuthor } from "./dispatch-author.js";
 
 /**
  * bb's CLI leaves `senderThreadId` out when an agent tells its own thread, so
@@ -50,11 +54,33 @@ export function spawnedOnBehalfOf(
 }
 
 /**
- * A thread's first turn asks the user for approvals and questions whoever
- * sent it, as it did when a spawned thread's first turn was the user's.
+ * The escalation a pending thread's first turn starts with. A spawn's first
+ * turn, the agent's only because the dispatch was told whose behalf it runs on
+ * (no sender in the message, none in the start context), still asks the user,
+ * as when it was recorded as the user's. Another thread's message (its sender
+ * in the message) and a fork's seed (its start context's) keep upstream's.
  */
-export function firstTurnEscalationInitiator(
-  initiator: ThreadTurnInitiator,
-): ThreadTurnInitiator {
-  return initiator === "agent" ? "user" : initiator;
+export function spawnFirstTurnEscalation(
+  author: DispatchAuthor,
+  payload: { senderThreadId?: string },
+  startContext: { startedOnBehalfOf: StartedOnBehalfOf | null },
+): { escalationInitiator?: ThreadTurnInitiator } {
+  return author.initiator === "agent" &&
+    payload.senderThreadId === undefined &&
+    startContext.startedOnBehalfOf === null
+    ? { escalationInitiator: "user" }
+    : {};
+}
+
+/**
+ * An edit that names its own thread as sender is the user's edit, as before
+ * the target thread could be its own sender.
+ */
+export function withoutSelfSender(
+  payload: EditMessageRequest,
+  thread: Pick<Thread, "id">,
+): EditMessageRequest {
+  if (payload.senderThreadId !== thread.id) return payload;
+  const { senderThreadId: _self, ...rest } = payload;
+  return rest;
 }
