@@ -15,12 +15,15 @@ final class ThreadUITests: ServerIsolatedUITestCase {
     func testHome() throws {
         try requireQAServer()
         app.launchStaged(server: qaServer)
-        XCTAssertTrue(app.navigationBars["Conversations"].waitForExistence(timeout: 10)
-            || app.staticTexts["Conversations"].waitForExistence(timeout: 5))
+        // The app opens on Home, the feed; the conversations are a tab of their own.
+        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 10)
+            || app.staticTexts["Home"].waitForExistence(timeout: 5), "the app opens on Home")
         shot("home-top")
         app.swipeUp()
         app.swipeUp()
         shot("home-bottom")
+        XCTAssertTrue(app.openConversations(timeout: 10), "Conversations' tab")
+        shot("conversations")
     }
 
     /// The split view and keyboard shortcuts; run on an iPad simulator. Nothing is sent.
@@ -538,14 +541,13 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         return navField
     }
 
-    /// The socket closes in the background: on return the inbox catches up on what
-    /// changed meanwhile, then stays live. Creates two scratch threads, held
-    /// with a far-off send, and deletes them.
+    /// The socket closes in the background: on return Conversations catches up on
+    /// what changed meanwhile, then stays live. Creates two scratch threads, held
+    /// with a far-off send (the staged Bot's conversations), and deletes them.
     func testResumeReconnects() throws {
         try requireQAServer()
         app.launchStaged(server: qaServer)
-        XCTAssertTrue(app.navigationBars["Conversations"].waitForExistence(timeout: 10)
-            || app.staticTexts["Conversations"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.openConversations(timeout: 30), "Conversations")
         let tag = String(UUID().uuidString.prefix(6))
         XCUIDevice.shared.press(.home)
         sleep(3)
