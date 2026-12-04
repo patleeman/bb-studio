@@ -10,12 +10,12 @@ import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "nod
 import { join } from "node:path";
 import type Database from "better-sqlite3";
 import { feedGroupCap, type FeedCallbackInput, type FeedHandledSpec, type FeedItem } from "../feed/contract";
-import { FeedValidationError } from "../feed/validate";
+import { refusedOnlyAsFlag } from "../feed/validate";
 import { actionPath, logsDir, readSources, scriptPath, setEnabled, setOwner, silentAfterMs, sourcesDir, writeCursor, type SourceEntry } from "./config";
 import { RESERVED_ID_PREFIX, type SignalEvent } from "./events";
 import { lastLine, runToEnd, scriptEnv, type ScriptHandle } from "./process";
 import { quietUntil } from "./quiet";
-import { COUNTED_OUTCOMES, primaryId, RANK_HISTORY_LIMIT, RANK_HISTORY_MS, rankFallback, SEND_ID, withPrimary } from "./rank";
+import { COUNTED_OUTCOMES, primaryId, RANK_HISTORY_LIMIT, RANK_HISTORY_MS, rankableIds, rankFallback, SEND_ID, withPrimary } from "./rank";
 import { RULES_MAX_STDOUT, RULES_TIMEOUT_MS, rule, type CardTemplate, type CardUpdate, type RulesDeps, type Ruling } from "./rules";
 import { DEFAULT_TIMING, POLL_DOWN_AFTER, SourceSupervisor, type RunState, type Timing } from "./supervisor";
 import { idempotencyKey, LOOKUP_TIMEOUT_MS, LOOKUPS_PER_CARD, readAnswer, readLookup, SCRIPT_NAME, SIGNALS_PUBLISHER_ID, type FeedLookupCall, type FeedLookupResult, type FeedScriptCall, type FeedScriptResult } from "./script-actions";
@@ -441,7 +441,7 @@ export class SignalsService {
         this.store.insertWake(event, wakeRowId(event.id), { priority: ruling.priority, owner: ruling.wake.owner, botId, note: slot.status === "held" ? ruling.wake.note ?? "Quiet hours" : ruling.wake.note, ...slot }, now);
       }
       this.store.decide(entry.id, event.id, { ...base, status: "pending" }, now);
-      await this.publishCard(entry, event, ruling.card!, ruling.priority, botId);
+      await this.publishCard(entry, event, ruling.card!, ruling.priority, botId, ruling.ranked === true);
       return;
     }
     const slot = this.wakeSlot(config, ruling.owner, ruling.priority, now);
@@ -516,8 +516,13 @@ export class SignalsService {
           continue;
         }
         if (update.card) {
-          const result = await this.deps.feed.publish(this.cardSpec(entry, key, update.card, update.priority ?? row.priority), bot, cardGroup(entry.id), undefined, sourceCardCap(entry));
-          if (result.status === "updated") this.store.setCard(entry.id, update.id, update.card, update.priority);
+          // An open email card's update the feed refuses for a flag-only primary keeps the card's primary as it went out (its ranked one), else Archive.
+          const stored = JSON.parse(row.card ?? "null") as CardTemplate | null;
+          const keep = stored ? primaryId(stored) : null;
+          const retry = (template: CardTemplate) => (keep && rankableIds(template).includes(keep) ? withPrimary(template, keep) : rankFallback(template, "").card);
+          const sent = await this.publishPrimaryFallback(entry, update.id, update.card, retry,
+            (template) => this.deps.feed.publish(this.cardSpec(entry, key, template, update.priority ?? row.priority), bot, cardGroup(entry.id), undefined, sourceCardCap(entry)));
+          if (sent.result.status === "updated") this.store.setCard(entry.id, update.id, sent.card, update.priority);
         }
         if (update.read) this.deps.feed.read?.(key, bot);
       } catch (error) {
@@ -714,14 +719,25 @@ export class SignalsService {
 
   // Cards -------------------------------------------------------------------------
 
-  private async publishCard(entry: SourceEntry, event: SignalEvent, card: CardTemplate, priority: string, botId: string | null): Promise<void> {
+  /** `ranked`: ranking put the card's primary first, so a refused primary falls back to Archive first (publishPrimaryFallback). */
+  private async publishCard(entry: SourceEntry, event: SignalEvent, card: CardTemplate, priority: string, botId: string | null, ranked = false): Promise<void> {
     const key = cardKey(entry.id, event.id);
     // Claimed while publishing: a `resolves` that comes meanwhile is carried out once the card is out.
     const flight = flightKey(entry.id, event.id);
     const claim: Claim = { cleared: false };
     this.inFlight.set(flight, claim);
     try {
-      const { result, note: fellBack } = await this.publishOrFallback(entry, event, key, card, priority, botId);
+      const sent = await this.publishPrimaryFallback(entry, event.id, card, ranked ? (template) => rankFallback(template, "").card : null,
+        (template) => this.deps.feed.publish(this.cardSpec(entry, key, template, priority), botId, cardGroup(entry.id), entry.config?.owner ?? null, sourceCardCap(entry)));
+      const { result } = sent;
+      // The stored template is the one that went out (a draft, an update and a held release start from it); the rule's note stays, with the fallback after it.
+      let fellBack: string | null = null;
+      if (sent.refused) {
+        this.store.setCard(entry.id, event.id, sent.card);
+        const suffix = `the feed refused primary ${sent.refused} (it only flags the item), so ${primaryId(sent.card)} leads`;
+        const before = this.store.get(entry.id, event.id)?.note;
+        fellBack = before ? `${short(before, 300 - suffix.length - 2)}; ${suffix}` : suffix;
+      }
       const note = result.status === "capped" ? `The feed has ${sourceCardCap(entry)} open cards from this source` : result.status === "closed" ? "The user closed this card" : null;
       // Its wake: a closed card's isn't sent; a capped card's goes without the card (deliverWake looks for the card when it sends).
       if (result.status === "closed") this.clearWake(entry, event.id, CLOSED_ON_HOME);
@@ -746,25 +762,22 @@ export class SignalsService {
   }
 
   /**
-   * Publishes a card. A ranked email card the feed refuses (its validation: a primary it won't take)
-   * goes out once more in the default order (rankFallback: Archive first), so ranking never costs
-   * the card; the refusal goes to the source's log and the event's note. Any other error, or a card
-   * whose default order is the one refused, throws as before. `note`: the event's note after a fallback.
+   * Publishes an email card, and once more with `retry(card)` (its primary changed) when the feed
+   * refused it only because its primary only flags the item (the feed's FLAG_ONLY_PRIMARY, for
+   * this card's primary). Logged once the second publish is out. Any other refusal or error,
+   * another kind, no `retry` or one with the same primary throws as before. Answers what went
+   * out, and the primary refused (null when the first publish went out).
    */
-  private async publishOrFallback(entry: SourceEntry, event: SignalEvent, key: string, card: CardTemplate, priority: string, botId: string | null): Promise<{ result: { status: PublishStatus }; note: string | null }> {
-    const publish = (template: CardTemplate) => this.deps.feed.publish(this.cardSpec(entry, key, template, priority), botId, cardGroup(entry.id), entry.config?.owner ?? null, sourceCardCap(entry));
+  private async publishPrimaryFallback<R>(entry: SourceEntry, eventId: string, card: CardTemplate, retry: ((card: CardTemplate) => CardTemplate) | null, publish: (card: CardTemplate) => Promise<R>): Promise<{ result: R; card: CardTemplate; refused: string | null }> {
     try {
-      return { result: await publish(card), note: null };
+      return { result: await publish(card), card, refused: null };
     } catch (error) {
-      if (!(error instanceof FeedValidationError) || card.kind !== "email") throw error;
-      const fallback = rankFallback(card, "the feed refused the ranked primary");
       const refused = primaryId(card);
-      if (primaryId(fallback.card) === refused) throw error;
-      this.supervisors.get(entry.id)?.log.note(`card ${event.id}: the feed refused primary ${refused}, published with ${primaryId(fallback.card)} first: ${error.message}`.slice(0, 300), this.now());
-      const result = await publish(fallback.card);
-      // The stored template is the one that went out (a draft, an update and a held release start from it), and the note says why.
-      this.store.setCard(entry.id, event.id, fallback.card);
-      return { result, note: short(`${fallback.note}; the feed refused ${refused}`, 200) };
+      const next = retry && refused && card.kind === "email" && refusedOnlyAsFlag(error, refused) ? retry(card) : null;
+      if (!next || primaryId(next) === refused) throw error;
+      const result = await publish(next);
+      this.supervisors.get(entry.id)?.log.note(`card ${eventId}: the feed refused primary ${refused} (it only flags the item), published with ${primaryId(next)} first`.slice(0, 300), this.now());
+      return { result, card: next, refused };
     }
   }
 

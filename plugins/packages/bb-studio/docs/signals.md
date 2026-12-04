@@ -334,12 +334,17 @@ aren't published). The event's `note` on the Signals page starts with
 which, such as `primary: send (sender history 4/5)` or
 `primary: archive (Jev unsure)`.
 
-If the feed still refuses an email card for its primary (a rule's own
-order, say), Signals publishes it once more in the default order, Archive
-first, so the card isn't lost. The refusal goes to the source's log, and
-the note reads `primary: archive (the feed refused the ranked primary);
-the feed refused read`. Any other refusal, or a card whose default order
-is the one refused, fails as before.
+If the feed still refuses a ranked email card, and only because its
+primary only flags the item (a rule's action under a label like "Look",
+say), Signals publishes it once more in the default order, Archive first,
+so the card isn't lost. Once that is out, the source's log says so, and
+the event's note keeps the rule's note with `the feed refused primary
+forward (it only flags the item), so archive leads` after it. A rule's
+update of an open email card refused the same way goes out with the
+primary the card went out with (else Archive). Any other refusal, a
+refusal for that and something else, a card that wasn't ranked (its
+rule's own order), or a card whose default order is the one refused fails
+as before.
 
 ## The action script
 
