@@ -252,7 +252,8 @@ describe("Ask's service", () => {
     await expect(service.keep(threadId)).rejects.toThrow("Wait for the answer");
     fake.answer(threadId, "Used: the web\nA dedicated fridge with a fan.");
     const { threadId: kept } = await service.keep(threadId);
-    expect(fake.sdk.threads.fork).toHaveBeenCalledWith({ sourceThreadId: threadId, visibility: "visible", title: "Best way to dry-age at home?" });
+    // It runs as the Bot's conversations do: accept-edits where the provider has it, else its first mode (this one has auto and full).
+    expect(fake.sdk.threads.fork).toHaveBeenCalledWith({ sourceThreadId: threadId, visibility: "visible", title: "Best way to dry-age at home?", permissionMode: "auto" });
     expect(kept).not.toBe(threadId);
     expect(fake.threads.get(kept)).toMatchObject({ visibility: "visible", sourceThreadId: threadId });
     expect(adopted).toEqual([kept]);
@@ -304,6 +305,21 @@ describe("Ask's service", () => {
     expect(store.hidden(threadId)).toBe(false);
     expect((await service.list({})).asks[0]).toMatchObject({ kept: true, keptThreadId: threadId });
     expect(unadopted).toEqual([threadId]);
+  });
+
+  it("keeps in place without trying a fork when the provider declares none, and surfaces any other fork error", async () => {
+    const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
+    fake.answer(threadId, "A fridge.");
+    fake.sdk.threads.fork.mockRejectedValueOnce(new Error("HTTP 500: boom"));
+    await expect(service.keep(threadId)).rejects.toThrow("Couldn't keep it as a thread");
+    expect(adopted).toEqual([]);
+    expect(store.get(threadId)?.keptAt).toBeNull();
+    fake.sdk.providers.list.mockResolvedValue([{ id: "antigravity", available: true, capabilities: { permissionModes: ["accept-edits", "full"], fork: "none" } as { permissionModes: string[] } }]);
+    await service.catalog(true);
+    expect(await service.keep(threadId)).toEqual({ threadId });
+    expect(fake.sdk.threads.fork).toHaveBeenCalledTimes(1);
+    expect(adopted).toEqual([threadId]);
+    expect(fake.threads.get(threadId)?.visibility).toBe("visible");
   });
 
   it("says it's working from the thread's status, not the event log", async () => {

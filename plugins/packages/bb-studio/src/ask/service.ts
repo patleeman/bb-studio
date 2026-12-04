@@ -17,6 +17,7 @@ import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState 
 import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, threadContextNote } from "./instructions";
 import { ASK_MODEL_PREFERENCES, ASK_TIERS, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
+import { pickPermission } from "../bot/model";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
 
 /** The pluginMetadata flag an ask's thread starts with, so its session is set up as an ask before any row exists. */
@@ -107,13 +108,17 @@ export function askPermissionMode(modes: readonly string[]): "auto" | "accept-ed
   return "none";
 }
 
-type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> };
+type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]>; noForks: Set<string> };
+
+/** BB's refusal to fork a thread whose provider has no forks. */
+const NO_FORKS = /does not support (thread )?forks?/i;
 type Waiting = "approval" | "question";
 
 /** Keeping in place failed and said why: passed through keep's own catch unchanged. */
 class KeepFailed extends Error {
   constructor(override readonly cause: AskError) { super(cause.message); }
 }
+const unwrap = (error: unknown): never => { throw error instanceof KeepFailed ? error.cause : error; };
 
 /** A provider an ask may fall back to: not one that runs only with full access. */
 const usableIn = (catalog: Pick<Catalog, "modes">) => (providerId: string): boolean => askPermissionMode(catalog.modes.get(providerId) ?? []) !== "none";
@@ -144,11 +149,12 @@ export class AskService {
   private async load(): Promise<Catalog> {
     const config = asRecord(await this.deps.sdk.system.config().catch(() => null));
     const hostId = typeof config.primaryHostId === "string" ? config.primaryHostId : undefined;
-    const providers = await this.deps.sdk.providers.list(hostId ? { hostId } : undefined).catch(() => []) as { id: string; available?: boolean; capabilities?: { permissionModes?: string[] }; reasoningLevels?: { id: string }[] }[];
+    const providers = await this.deps.sdk.providers.list(hostId ? { hostId } : undefined).catch(() => []) as { id: string; available?: boolean; capabilities?: { permissionModes?: string[]; fork?: string }; reasoningLevels?: { id: string }[] }[];
     const models = new Map<string, Set<string>>();
     const names = new Map<string, string>();
     const modes = new Map<string, readonly string[]>();
     const levels = new Map<string, readonly string[]>();
+    const noForks = new Set<string>();
     for (const provider of Array.isArray(providers) ? providers : []) {
       if (!provider?.id || provider.available === false) continue;
       const listed = asRecord(await this.deps.sdk.providers.models({ providerId: provider.id }).catch(() => null)).models;
@@ -163,8 +169,9 @@ export class AskService {
       models.set(provider.id, ids);
       modes.set(provider.id, provider.capabilities?.permissionModes ?? []);
       levels.set(provider.id, (provider.reasoningLevels ?? []).map((level) => level.id));
+      if (provider.capabilities?.fork === "none") noForks.add(provider.id);
     }
-    this.installed = { models, names, modes, levels };
+    this.installed = { models, names, modes, levels, noForks };
     this.installedAt = this.now();
     return this.installed;
   }
@@ -444,10 +451,16 @@ export class AskService {
     // A fork mid-turn would miss that turn.
     if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then keep it.");
     const message = (error: unknown) => String((error as Error)?.message ?? error);
+    const catalog = await this.catalog().catch(() => null);
+    // A provider without forks keeps the ask in place; any other refusal to fork says so.
+    if (catalog?.noForks.has(row.providerId)) return await this.keepInPlace(row).catch(unwrap);
+    // The conversation runs as the Bot's do: accept-edits where the provider has it.
+    const permissionMode = pickPermission(catalog?.modes.get(row.providerId) ?? []);
     let forkId: string | null = null;
     try {
-      const fork = asRecord(await this.deps.sdk.threads.fork({ sourceThreadId: row.threadId, visibility: "visible", title: row.title }).catch((error: unknown) => {
-        this.deps.log?.(`Ask: BB didn't fork ${row.threadId} (${message(error)}); keeping it in place.`);
+      const fork = asRecord(await this.deps.sdk.threads.fork({ sourceThreadId: row.threadId, visibility: "visible", title: row.title, permissionMode }).catch((error: unknown) => {
+        if (!NO_FORKS.test(message(error))) throw error;
+        this.deps.log?.(`Ask: BB can't fork ${row.threadId} (${message(error)}); keeping it in place.`);
         return null;
       }));
       if (!fork.id) return await this.keepInPlace(row);

@@ -64,6 +64,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
   const canAdd = layout === "tab" && !!besideThreadId && besideThreadId !== id && !ask?.kept;
   const added = !!besideThreadId && !!ask?.addedTo.includes(besideThreadId);
   const copyable = copyText(exchanges);
+  const chatId = ask?.kept ? ask.keptThreadId ?? id : id;
 
   useEffect(() => { setError(null); setNote(null); }, [id]);
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(null), 2_000); return () => clearTimeout(timer); }, [note]);
@@ -151,7 +152,8 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
         </footer>
       </header>
       <div data-testid="ask-chat" className="relative min-h-0 flex-1">
-        <ThreadChat threadId={id} variant="compact" />
+        {/* Kept: the conversation it became (a fork, or the ask itself kept in place), never the archived ask. */}
+        <ThreadChat key={chatId} threadId={chatId} variant="compact" />
       </div>
     </div>
   );

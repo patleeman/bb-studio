@@ -145,6 +145,8 @@ describe("an ask's view", () => {
     const base = detail();
     state.detail = { ...base, ask: { ...base.ask!, kept: true, keptThreadId: "thr_fork" } };
     await render(createElement(AskView, { id: "thr_other", layout: "pane", onOpenThread: open }));
+    // Its chat is the conversation it became, never the archived ask.
+    expect($('[data-testid="thread-chat"]')?.dataset.thread).toBe("thr_fork");
     await act(async () => { $('[data-testid="ask-open-kept"]')!.click(); });
     expect(open).toHaveBeenCalledWith("thr_fork", "What's on Friday?");
   });
