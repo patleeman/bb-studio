@@ -14,12 +14,15 @@ export type RankMode = (typeof RANK_MODES)[number];
 /** A card's ranking still to do: its mode, and whether the sender's domain may stand in for the sender. */
 export interface RankRequest { mode: Exclude<RankMode, "off">; domain: boolean }
 
-/** The actions ranking may put first, and what they say to Jev. Snooze and Won't do stay where the card put them. */
+/**
+ * The actions ranking may put first, and what they say to Jev. Snooze and Won't do stay where the card put them.
+ * Not Mark read: it only flags the email (it stays in the inbox), and the feed refuses a flag-only primary
+ * (src/feed/validate.ts). Its closes still count in a sender's history, as votes that can't win.
+ */
 export const RANKABLE: Record<string, string> = {
   archive: "Archive: nothing to do, or done already; it leaves the inbox",
   send: "Reply: the sender asks something or expects an answer from the user",
   forward: "Forward: someone else should handle it",
-  read: "Mark read: worth keeping in the inbox for later, no reply",
 };
 export const RANK_DEFAULT = "archive";
 export const SEND_ID = "send";
@@ -62,6 +65,9 @@ export function senderKeys(card: CardTemplate): { address: string | null; domain
 }
 
 const actionId = (entry: string | Record<string, unknown>) => (typeof entry === "string" ? entry : typeof entry.id === "string" ? entry.id : "");
+
+/** The id of the card's first action (its primary), or null. */
+export const primaryId = (card: CardTemplate) => (card.actions?.length ? actionId(card.actions[0]!) : null);
 
 /** The card's actions ranking may put first. */
 export const rankableIds = (card: CardTemplate) => (card.actions ?? []).map(actionId).filter((id) => id in RANKABLE);

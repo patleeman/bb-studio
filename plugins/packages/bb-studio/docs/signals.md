@@ -291,10 +291,11 @@ when a draft is added). A `card` result (or an `ask` whose card may win)
 of kind `email` with actions may carry `rank`: `"history"` or
 `"history+jev"` (`"off"` or none: the card goes out as published), and
 `rankDomain: false` to keep the sender's domain from standing in for the
-sender. Signals then moves one of the card's own Archive, Send reply,
-Forward or Mark read to the front (src/signals/rank.ts). Nothing runs:
-only the buttons' order changes, and Snooze and Won't do stay where they
-are.
+sender. Signals then moves one of the card's own Archive, Send reply or
+Forward to the front (src/signals/rank.ts). Nothing runs: only the
+buttons' order changes, and Snooze and Won't do stay where they are.
+Mark read never leads: it only flags the email (it stays in the inbox),
+and the feed refuses a primary that only flags the item.
 
 1. **A draft on the card:** Send reply, nothing else asked.
 2. **The sender's history:** how the user closed this Bot's Signals email
@@ -304,6 +305,8 @@ are.
    count as Archive; sent or replied as Send reply; forwarded as Forward;
    read as Mark read (done in Fastmail counts too). With 3 or more such
    closes and one action at 60 % or more of them, that action goes first.
+   A sender whose winner is Mark read has no winner that can lead: Jev
+   decides, or Archive leads.
 3. **The domain's history**, the same way, only for a sender with no
    counted closes of their own. Shared mail services (gmail.com,
    outlook.com, icloud.com…) and, with `rankDomain: false`, the user's own
@@ -330,6 +333,13 @@ Only the cards the source's `cardCap` still takes are ranked (the rest
 aren't published). The event's `note` on the Signals page starts with
 which, such as `primary: send (sender history 4/5)` or
 `primary: archive (Jev unsure)`.
+
+If the feed still refuses an email card for its primary (a rule's own
+order, say), Signals publishes it once more in the default order, Archive
+first, so the card isn't lost. The refusal goes to the source's log, and
+the note reads `primary: archive (the feed refused the ranked primary);
+the feed refused read`. Any other refusal, or a card whose default order
+is the one refused, fails as before.
 
 ## The action script
 
