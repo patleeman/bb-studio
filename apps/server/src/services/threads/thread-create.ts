@@ -1,3 +1,4 @@
+import { spawnedOnBehalfOf } from "./agent-sender.fork.js";
 import { createsIdleThread, startsIdleThread } from "./idle-thread.fork.js";
 import { forkHostStandsIn } from "./thread-fork-hosts.fork.js";
 import { requestThreadStorageDeletion } from "./thread-lifecycle.js";
@@ -699,7 +700,7 @@ async function createPendingThreadAndAttemptFirstDispatch(
       executionDefaults: executionPlanArgs,
       origin: args.request.origin,
       originPluginId: args.request.originPluginId ?? null,
-      startedOnBehalfOf: args.request.startedOnBehalfOf,
+      startedOnBehalfOf: spawnedOnBehalfOf(deps.db, args.request),
       trigger: "user",
     });
   } catch (error) {
