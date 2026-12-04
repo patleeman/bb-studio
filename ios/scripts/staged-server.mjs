@@ -4,13 +4,17 @@
  * empty CODEX_HOME and CLAUDE_CONFIG_DIR of its own; never touches ~/.bb-studio,
  * ~/.bb, /Applications/BB Studio.app, or port 38986).
  *
- *   BB_STAGED_DIR=<tmp> BB_STAGED_PORT=<free port> node ios/scripts/staged-server.mjs start
+ *   BB_STAGED_DIR=<tmp> [BB_STAGED_PORT=<free port>] node ios/scripts/staged-server.mjs start
  *   BB_STAGED_DIR=<tmp> node ios/scripts/staged-server.mjs stop
+ *
+ * Several can start at once, each with its own BB_STAGED_DIR: the steps that
+ * share something (the port pair, the bb-app cache, the checkout's plugin
+ * install and build) run one start at a time under a lock in the temp folder.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, open, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdir, open, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { connect, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +73,14 @@ function run(cmd, args, { cwd = stagedDir, envExtra = {}, quiet = false } = {}) 
   });
 }
 
+function listening(candidate) {
+  return new Promise((r) => {
+    const socket = connect(candidate, "127.0.0.1");
+    socket.once("connect", () => { socket.destroy(); r(true); });
+    socket.once("error", () => r(false));
+  });
+}
+
 function portFree(candidate) {
   return new Promise((r) => {
     const s = createServer();
@@ -90,6 +102,87 @@ async function pickPortPair(requested) {
     if ((await portFree(p)) && (await portFree(p + 1))) return p;
   }
   throw new Error("Could not find a free consecutive loopback port pair");
+}
+
+// One start at a time through the shared steps: a lock folder in the temp
+// folder holding the starter's pid. A lock whose pid is gone, or that still
+// has no pid 60 s after it was made (its starter died before writing it), is
+// taken over: by one waiter at a time (it makes `takeover` inside the lock),
+// and only if the lock is still the one it judged dead (same inode).
+const lockDir = join(tmpdir(), "bb-ios-staged-start.lock");
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+function lockPid() {
+  try {
+    return Number(readFileSync(join(lockDir, "pid"), "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+const statOrNull = (path) => stat(path).catch(() => null);
+
+// Moves a dead lock aside; false when it isn't ours to take.
+async function takeOver(seen) {
+  const claim = join(lockDir, "takeover");
+  try {
+    await mkdir(claim);
+  } catch (err) {
+    if (err.code !== "EEXIST") return false;
+    // Another waiter is taking over; one that died doing it leaves its claim.
+    const old = await statOrNull(claim);
+    if (old && Date.now() - old.birthtimeMs > 60_000) await rmdir(claim).catch(() => {});
+    return false;
+  }
+  const now = await statOrNull(lockDir);
+  const holder = lockPid();
+  if (!now || now.ino !== seen.ino || (holder && alive(holder))) {
+    await rmdir(claim).catch(() => {});
+    return false;
+  }
+  const stale = `${lockDir}.stale-${process.pid}-${Date.now()}`;
+  await rename(lockDir, stale);
+  await rm(stale, { recursive: true, force: true });
+  return true;
+}
+
+async function withStartLock(fn) {
+  const deadline = Date.now() + 15 * 60_000;
+  let waiting = false;
+  for (;;) {
+    try {
+      await mkdir(lockDir);
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+    const seen = await statOrNull(lockDir);
+    if (!seen) continue;
+    const holder = lockPid();
+    if (holder ? !alive(holder) : Date.now() - seen.birthtimeMs > 60_000) {
+      if (await takeOver(seen)) continue;
+    }
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${lockDir} (held by pid ${holder || "?"})`);
+    if (!waiting) process.stdout.write(`Waiting for another staged start (pid ${holder || "?"})...\n`);
+    waiting = true;
+    await sleep(500);
+  }
+  await writeFile(join(lockDir, "pid"), String(process.pid));
+  try {
+    return await fn();
+  } finally {
+    // Only our own lock: a waiter may have taken it over had we looked dead.
+    if (lockPid() === process.pid) {
+      const done = `${lockDir}.done-${process.pid}-${Date.now()}`;
+      await rename(lockDir, done).catch(() => {});
+      await rm(done, { recursive: true, force: true });
+    }
+  }
 }
 
 async function ensureBbApp() {
@@ -143,6 +236,13 @@ async function stop() {
 }
 
 async function start() {
+  const serverUrl = await withStartLock(boot);
+  await seed(serverUrl);
+}
+
+// The shared steps, under the lock: until the server listens on both ports
+// no other start may pick them, and the plugins build into the checkout.
+async function boot() {
   const chosenPort = await pickPortPair(port || 0);
   const serverUrl = `http://127.0.0.1:${chosenPort}`;
   await mkdir(stagedDir, { recursive: true });
@@ -174,6 +274,13 @@ async function start() {
     }
     await sleep(500);
   }
+  // The host daemon's port too: the lock holds until both are taken.
+  while (!(await listening(chosenPort + 1))) {
+    if (Date.now() - startedAt > 90_000) {
+      throw new Error(`Staged BB's host daemon did not listen on ${chosenPort + 1}; see ${join(stagedDir, "launcher.log")}`);
+    }
+    await sleep(500);
+  }
 
   const bbEnv = { BB_DATA_DIR: dataDir, BB_SERVER_URL: serverUrl };
   const bb = async (...args) => JSON.parse(await run(join(binDir, "bb"), [...args, "--json"], { envExtra: bbEnv, quiet: true }));
@@ -191,6 +298,13 @@ async function start() {
     process.stdout.write(`Installing local ${pkg}...\n`);
     await run(join(binDir, "bb"), ["plugin", "install", pkgDir, "--yes"], { envExtra: bbEnv, quiet: true });
   }
+  return serverUrl;
+}
+
+// This server's own fixtures: no lock.
+async function seed(serverUrl) {
+  const bbEnv = { BB_DATA_DIR: dataDir, BB_SERVER_URL: serverUrl };
+  const bb = async (...args) => JSON.parse(await run(join(binDir, "bb"), [...args, "--json"], { envExtra: bbEnv, quiet: true }));
 
   // Wait for Studio RPC to be ready after plugin install.
   const rpcStart = Date.now();

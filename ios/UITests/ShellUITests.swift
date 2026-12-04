@@ -48,6 +48,17 @@ final class ShellUITests: ServerIsolatedUITestCase {
 
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
+    /// Memory's Search: in the bar, or in the system's More where the bar's buttons overflow.
+    private func openMemorySearch(file: StaticString = #filePath, line: UInt = #line) {
+        if element("memorySearch").waitForExistence(timeout: 3) { return activate("memorySearch") }
+        let more = app.buttons["BottomOverflowBarButtonItem"].firstMatch
+        XCTAssertTrue(more.exists, "Search in the bar or in its More", file: file, line: line)
+        more.tap()
+        let item = app.buttons["Search memory"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Search memory in More", file: file, line: line)
+        item.tap()
+    }
+
     // MARK: Idle
 
     /// A conversation at rest runs no animation forever (phone heat; XCUITest
@@ -58,7 +69,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
     /// While the Bot works (its turn, a running worker on Home, background
     /// work): still marks, not spinners that would run for hours.
     func testAWorkingBotGoesIdle() { expectIdle(["-qaShelfDemo", "-openURL", "bbstudio://bot"], bot: "working") }
-    func testHomeWithARunningWorkerGoesIdle() { expectIdle([], home: true) }
+    func testHomeWithARunningWorkerGoesIdle() { expectIdle([], list: true) }
     /// A long chat with a question waiting (TranscriptHang's): settles too.
     func testALongChatWithAQuestionGoesIdle() {
         expectIdle(["-qaDemoQuestion", "-qaDemoMessages", "1000", "-qaDark", "-openURL", "bbstudio://bot"])
@@ -115,10 +126,12 @@ final class ShellUITests: ServerIsolatedUITestCase {
         }
     }
 
-    private func expectIdle(_ variant: [String], bot: String = "chat", home: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+    /// `list`: the Conversations tab (the app opens on Home, the feed), where the running worker shows.
+    private func expectIdle(_ variant: [String], bot: String = "chat", list: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         launch(variant, bot: bot)
-        let shown = home ? app.buttons["homeWorker-thr_demo_w2"] : app.textViews["Message"]
-        XCTAssertTrue(shown.waitForExistence(timeout: 30), home ? "Home with its running worker" : "the conversation", file: file, line: line)
+        if list { XCTAssertTrue(app.openConversations(timeout: 30), "Conversations", file: file, line: line) }
+        let shown = list ? app.buttons["homeWorker-thr_demo_w2"] : app.textViews["Message"]
+        XCTAssertTrue(shown.waitForExistence(timeout: 30), list ? "Conversations with its running worker" : "the conversation", file: file, line: line)
         sleep(8)
         command("animations")
         let running = (app.windows.firstMatch.value as? String ?? "").split(separator: "\n").map(String.init)
@@ -249,6 +262,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
     func testConversationHasNativeBarWithTheWorkbenchButton() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launch()
+        XCTAssertTrue(app.openConversations(timeout: 30), "the app opens on Home: Conversations is a tab")
         XCTAssertTrue(element("homeConversation-thr_botdemo01").waitForExistence(timeout: 30))
         element("homeConversation-thr_botdemo01").tap()
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 20), "the conversation is pushed")
@@ -469,8 +483,10 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertGreaterThan(pages.conversation, pages.side, "Core is page one, the larger")
         XCTAssertTrue(app.buttons["memorySkill-weekly-review"].waitForExistence(timeout: 15), "Skills first")
         XCTAssertFalse(app.segmentedControls["memoryLayer"].buttons["Core"].exists, "no Core in page two's switch")
-        // Review: Search across the layers on two pages too, in page two's bar.
-        app.press(element("memorySearch"), id: "memorySearch")
+        // Review: Search across the layers on two pages too, in page two's bar. With
+        // four tabs the system's right column has room for fewer bar buttons: Search
+        // can sit in its More (the system's overflow), one tap further.
+        openMemorySearch()
         XCTAssertTrue(element("memorySearchField").waitForExistence(timeout: 10), "Memory's search")
         capture("duo-flat-memory")
         app.goBack()
