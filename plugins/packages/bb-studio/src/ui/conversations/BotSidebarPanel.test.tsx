@@ -36,6 +36,8 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuItem: ({ children, onSelect }: { children: ReactNode; onSelect?: () => void }) => <div role="menuitem" onClick={() => onSelect?.()}>{children}</div>,
   DropdownMenuSeparator: () => null,
 }));
+// The Ask field has its own tests (src/ask/ui); here only its place above the Bot.
+vi.mock("../../ask/ui/AskField", () => ({ AskField: () => <label data-testid="ask-field" /> }));
 vi.mock("./EditSpace", () => ({ EditSpace: ({ bot, onClose, stage }: { bot: { id: string; name: string }; onClose(): void; stage?: { left: number } | null }) => (
   <section data-testid="edit-space" data-bot-id={bot.id} data-stage={stage ? String(stage.left) : ""}>
     <button type="button" data-testid="edit-space-cancel" onClick={onClose}>Cancel</button>
@@ -108,6 +110,8 @@ async function mount(activeThreadId: string | null = "fork") {
 it("draws the current Bot: its name, conversations in two lines with the needs-you one outlined, its workers, and a dot per Bot", async () => {
   await mount();
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
+  // The Ask field is the sidebar's first row, above the Bot.
+  expect($('[data-testid="bot-sidebar-header"]')?.firstElementChild?.getAttribute("data-testid")).toBe("ask-field");
   const rows = $$('[data-testid="conversation-row"]');
   expect(rows.map((row) => row.dataset.threadId)).toEqual(["main", "fork", "trunc"]);
   // BB's live state: the fork is working right now, and it's the one on screen.

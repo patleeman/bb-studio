@@ -15,8 +15,9 @@
 // - Lean (Settings › Agent context) keeps only what a turn can't work without
 //   (LEAN_LOADED) and puts everything else behind the trio.
 // A Decisions classifier thread gets nothing of Studio's.
+// An ask (src/ask/) loads only pages_read and reaches the rest on demand: a quick answer starts sooner with a small prompt.
 
-export type ScopeKind = "main" | "conversation" | "lead" | "worker" | "runner" | "classifier";
+export type ScopeKind = "main" | "conversation" | "lead" | "worker" | "runner" | "classifier" | "ask";
 
 export const TRIO_TOOLS = ["studio_tool_search", "studio_tool_describe", "studio_tool_call"] as const;
 const TRIO = new Set<string>(TRIO_TOOLS);
@@ -42,6 +43,7 @@ export const LOADED: Record<ScopeKind, readonly string[]> = {
   worker: ["pages_read", "pages_create", "pages_edit", ...FEED],
   runner: ["runner_report", "pages_read", "pages_edit", ...FEED],
   classifier: [],
+  ask: ["pages_read"],
 };
 
 /** Lean mode: what stays loaded; everything else is on demand through the trio. */
@@ -52,6 +54,7 @@ export const LEAN_LOADED: Record<ScopeKind, readonly string[]> = {
   worker: [],
   runner: ["runner_report"],
   classifier: [],
+  ask: [],
 };
 
 /** Tools a kind never gets, not even on demand. */
@@ -63,6 +66,8 @@ const NEVER: Record<ScopeKind, readonly string[] | "all"> = {
   // A runner's job is free text: it reaches pages, designs, apps, recordings and memory on demand, never the user's screen or the Bot's own tools.
   runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...LOOKS],
   classifier: "all",
+  // An ask reads and looks up; it never acts as the Bot, publishes to the feed or drives the user's screen.
+  ask: [...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...FEED, ...CODE, ...WORKBENCH, ...LOOKS],
 };
 
 /** Studio tools no session loads, offered on demand (descriptions point to them). */

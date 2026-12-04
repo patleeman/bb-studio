@@ -43,6 +43,13 @@ describe("tool scope by thread kind", () => {
     for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
   });
 
+  it("gives an ask the user's read tools on demand, and none of the Bot's, workbench or editing tools", () => {
+    const ask = scope("ask", "acp-opencode");
+    expect(ask.loaded).toEqual(["pages_read"]);
+    expect(ask.onDemand).toEqual(expect.arrayContaining(["pages_list", "talk_search", "apps_read", "area_get"]));
+    for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "bot_finish_done", "automation_create", "code_edit", "code_show", "workbench_open", "theme", "presence"]) expect(ask.onDemand).not.toContain(name);
+  });
+
   it("gives a classifier nothing", () => {
     const classifier = scope("classifier", "codex");
     expect(classifier).toMatchObject({ loaded: [], onDemand: [], delivery: "none" });

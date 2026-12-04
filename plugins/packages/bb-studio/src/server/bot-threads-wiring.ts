@@ -1,3 +1,5 @@
+import type { AskStore } from "../ask/store";
+import { askSpawn } from "../ask/hidden";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -66,6 +68,8 @@ export interface BotThreadsDeps {
   artifacts: ReturnType<typeof registerArtifacts>;
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
+  /** Ask v1 (src/ask/store.ts): asks' hidden threads, out of every list of the Bot's. */
+  asks: AskStore;
 }
 
 /**
@@ -94,6 +98,7 @@ export function setupBotThreads({
   artifacts,
   isDisposed,
   getActing,
+  asks,
 }: BotThreadsDeps) {
   // One Bot, many conversations (src/bot-threads.ts): every thread's Bot and
   // kind, filled once from what exists, kept current from BB's events, and
@@ -201,8 +206,10 @@ export function setupBotThreads({
       runnerBot: (threadId) => runners.forThread(threadId)?.bot_id ?? null,
       leadThreads: new Set(projectLeads.list().flatMap((lead) => (lead.projectId !== PERSONAL_PROJECT_ID && lead.leadThreadId ? [lead.leadThreadId] : []))),
       internal: learning.reviewThreads(),
+      ask: (thread) => asks.hidden(thread.id) || (asks.spawning() && askSpawn(thread)),
       managedBot: (threadId) => ownedThreads.ownerOf(threadId),
     }),
+    isAsk: (threadId) => asks.hidden(threadId),
     items: () => [...itemIndex.list({ limit: 2000 }), ...(builtinOn(kindSettings.current, "talk") ? recordingFiles(recordings.store.list({ limit: 500 })) : [])],
     originThreads: () => services.originThreads(),
     creatorThreads: () => services.creatorThreads(),
@@ -256,6 +263,8 @@ export interface BotThreadExtrasDeps {
   hostEvents: { listening: boolean };
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
+  /** Ask v1 (src/ask/store.ts): an ask's turns get no digest. */
+  asks: AskStore;
 }
 
 /**
@@ -281,6 +290,7 @@ export function setupBotThreadExtras({
   hostEvents,
   isDisposed,
   getActing,
+  asks,
 }: BotThreadExtrasDeps) {
   registerContinueNew(bb, {
     conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain, title: rec.title } : null; },
@@ -296,6 +306,7 @@ export function setupBotThreadExtras({
   // Awareness (src/live-activity.ts): what each conversation and worker is
   // doing now, the per-turn digest of the others, and bot_activity_lookup.
   const liveActivity = registerLiveActivity(bb, db, {
+    isAsk: (threadId) => asks.hidden(threadId),
     threads: botThreads.store,
     actingBot: async (threadId) => (await getActing()(threadId))?.botId ?? null,
     log: (message) => bb.log.warn(message),

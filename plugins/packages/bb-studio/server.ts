@@ -15,6 +15,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerGroupTool } from "./src/bot/page-state";
 import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";
+import { AskStore } from "./src/ask/store";
+import { isAskSession, setupAsk } from "./src/server/ask-wiring";
 import { setupBotCare } from "./src/server/bot-care";
 import { setupBotThreadExtras, setupBotThreads } from "./src/server/bot-threads-wiring";
 import { registerBotTools } from "./src/server/bot-tools";
@@ -45,6 +47,8 @@ export default async function plugin(bb: BbPluginApi) {
     db, changes, notifyBuiltin, onStudioChangedReady, itemIndex,
     triggers, scheduler, services, recordActivity, isDisposed, markDisposed,
   } = await bootstrapStorage(bb);
+  // Ask v1 (src/ask/): quick questions in hidden threads. Made first so every list below leaves asks out from the first event.
+  const asks = new AskStore(db);
 
   // 2. ToolBook wrapper, built-in kinds, and agent configuration --------------
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
@@ -75,6 +79,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getRunners: () => runnersWiring.runners,
     getMemoryService: () => botCare.memoryService,
+    isAskSession: (threadId, pluginMetadata) => isAskSession(asks, threadId, pluginMetadata),
   });
 
   // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------
@@ -139,6 +144,7 @@ export default async function plugin(bb: BbPluginApi) {
     threadWorkspace: builtins.threadWorkspace, itemIndex, kindSettings: builtins.kindSettings,
     recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
     isDisposed, getActing: () => acting,
+    asks,
   });
 
   // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
@@ -158,6 +164,7 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners, automations: runnersWiring.automations,
     maintenance: botCare.maintenance, learning: botCare.learning, warmer: botCare.warmer,
     triggers, hostEvents: hubWiring.hostEvents, isDisposed, getActing: () => acting,
+    asks,
   });
 
   // 6. Collection, sidebar, and New Tab view helpers --------------------------
@@ -249,7 +256,7 @@ export default async function plugin(bb: BbPluginApi) {
     recordings: builtins.recordings, minis: builtins.minis,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
-    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier,
+    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier, isAsk: (threadId) => asks.hidden(threadId),
     tagsChanged: hubWiring.tagsChanged, leadsReady: botThreadExtras.leadsReady, isDisposed,
   });
 
@@ -294,6 +301,8 @@ export default async function plugin(bb: BbPluginApi) {
     defaultBot: () => botsCore.bots.stored()?.id ?? null, isDisposed,
   });
   botThreadsWiring.attachSignals(signalsWiring.signals);
+
+  setupAsk({ bb, asks, getBotThreads: () => botThreadsWiring.botThreads, getSettingValues: builtins.getSettingValues });
 
   agentConfig.registerMergedTools();
 

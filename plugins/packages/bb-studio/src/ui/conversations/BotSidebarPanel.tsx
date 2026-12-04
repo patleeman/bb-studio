@@ -61,6 +61,7 @@ import { DefaultModelDialog } from "../bot/DefaultModel";
 import { newConversationPath } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { resumeWord, SpaceHeader, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
+import { AskField } from "../../ask/ui/AskField";
 import { FEED_SUBPATH } from "../../feed/ui/route";
 import { useFeedCount } from "../../feed/ui/use-feed-count";
 import { useAppMode } from "./app-mode";
@@ -477,7 +478,8 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     <nav aria-label={bot ? bot.name : "Bot"} data-testid="bot-sidebar" ref={navRef} onWheel={onWheel} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
-      <SpaceHeader feedCount={feedCount} bot={bot} line={welcome.data?.pending && welcome.data.problem ? welcome.data.problem : botRow?.mainProblem ?? spaceLine(botRow, running)} resume={resumeWord(botRow)} chooseModel={!!botRow?.mainNeedsModel} glass={glass} page={page} onPage={openPage}
+      <SpaceHeader top={<AskField activeThreadId={activeThreadId ?? null} goHome={() => toPanel(bot ? `${FEED_SUBPATH}/${encodeURIComponent(bot.id)}` : FEED_SUBPATH)} openThread={openThread} />}
+        feedCount={feedCount} bot={bot} line={welcome.data?.pending && welcome.data.problem ? welcome.data.problem : botRow?.mainProblem ?? spaceLine(botRow, running)} resume={resumeWord(botRow)} chooseModel={!!botRow?.mainNeedsModel} glass={glass} page={page} onPage={openPage}
         menu={{
           resume: () => {
             if (!bot) return;

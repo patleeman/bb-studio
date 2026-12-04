@@ -185,6 +185,18 @@ function JevSection() {
   );
 }
 
+/** Ask (src/ask/route.ts): the model for quick facts and the one for reasoning. */
+function AskSection() {
+  return (
+    <SectionState>
+      <Card>
+        <SettingRow k="askFastModel" />
+        <SettingRow k="askStrongModel" />
+      </Card>
+    </SectionState>
+  );
+}
+
 function AdvancedSection() {
   return (
     <SectionState>
@@ -197,7 +209,7 @@ function AdvancedSection() {
   );
 }
 
-const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, windows: WindowsSection, jev: JevSection, advanced: AdvancedSection };
+const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, ask: AskSection, windows: WindowsSection, jev: JevSection, advanced: AdvancedSection };
 
 /**
  * Studio's settings sections, in order; then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb.

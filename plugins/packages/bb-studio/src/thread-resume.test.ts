@@ -11,7 +11,7 @@ type Event = { id: string; seq: number; type: string; data: Record<string, unkno
 const RESTART = { reason: "host-daemon-restarted" };
 const LOST = { reason: "host-daemon-restarted", cause: "host-connection-lost" };
 
-async function setup(options: { enabled?: boolean; graceMs?: number } = {}) {
+async function setup(options: { enabled?: boolean; graceMs?: number; skip?: (threadId: string) => boolean } = {}) {
   const threads = new Map<string, ReturnType<typeof makeThreadResponse>>();
   const events = new Map<string, Event[]>();
   let seq = 0;
@@ -49,7 +49,7 @@ async function setup(options: { enabled?: boolean; graceMs?: number } = {}) {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   const exhausted = vi.fn(async () => {});
-  const resume = new ThreadResume({ db, sdk: bb.sdk, enabled: () => enabled, owner: (id) => owners.get(id) ?? null, exhausted, debounceMs: 30_000, staggerMs: 15_000, graceMs: options.graceMs ?? 0 });
+  const resume = new ThreadResume({ db, sdk: bb.sdk, enabled: () => enabled, owner: (id) => owners.get(id) ?? null, exhausted, debounceMs: 30_000, staggerMs: 15_000, graceMs: options.graceMs ?? 0, ...(options.skip ? { skip: options.skip } : {}) });
   dispose.push(async () => resume.dispose());
   /** The thread's resumed turn ends (BB's thread.idle). */
   const finish = (id: string) => { threads.set(id, { ...threads.get(id)!, status: "idle" } as never); resume.idle(id); };
@@ -64,6 +64,13 @@ it("matches only a host restart or a lost host connection, not stalls, stops or 
   expect(restartReason({ type: "system/thread/interrupted", data: { reason: "host-removed" } })).toBeNull();
   expect(restartReason({ type: "system/error", data: { message: "Thread interrupted because the host daemon disconnected" } })).toBeNull();
   expect(restartReason(null)).toBeNull();
+});
+
+it("leaves an ask a restart cut off alone", async () => {
+  const x = await setup({ skip: (id) => id === "thr_a" });
+  x.cut("thr_a");
+  expect(await x.resume.attempt("thr_a")).toBe("skipped");
+  expect(x.send).not.toHaveBeenCalled();
 });
 
 it("resumes a thread a restart cut off, with the marker and an agent-only note", async () => {

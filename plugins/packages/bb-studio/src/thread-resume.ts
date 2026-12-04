@@ -86,6 +86,8 @@ export interface ThreadResumeDeps {
   /** The Studio setting. */
   enabled(): boolean;
   owner(threadId: string): ThreadOwner | null;
+  /** A thread never resumed (an ask's hidden thread, src/ask/: its view shows the failure and the user asks again). */
+  skip?(threadId: string): boolean;
   /** Past the cap, once per interrupt. */
   exhausted(thread: { id: string; title: string; projectId: string | null }, owner: ThreadOwner | null, line: string): Promise<void>;
   log?(message: string): void;
@@ -268,7 +270,7 @@ export class ThreadResume {
 
   /** Checks one thread and resumes it when it qualifies. */
   async attempt(threadId: string): Promise<"resumed" | "exhausted" | "skipped"> {
-    if (!this.deps.enabled()) return "skipped";
+    if (!this.deps.enabled() || this.deps.skip?.(threadId)) return "skipped";
     const thread = await this.deps.sdk.threads.get({ threadId }).catch(() => null) as ThreadLike | null;
     if (!thread || thread.archivedAt || thread.deletedAt || thread.status !== "error") return "skipped";
     const owner = this.deps.owner(threadId);

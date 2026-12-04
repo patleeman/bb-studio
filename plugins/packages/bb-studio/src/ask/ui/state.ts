@@ -1,0 +1,48 @@
+// Ask v1's window state, outside React: which ask Home's item pane shows,
+// and the sidebar field ⌘J focuses. A ⌘J while the sidebar is folded (or
+// the field not yet mounted) waits here until the field mounts.
+import { useSyncExternalStore } from "react";
+
+type Listener = () => void;
+
+function store<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<Listener>();
+  return {
+    get: () => value,
+    set(next: T) { if (next === value) return; value = next; for (const listener of listeners) listener(); },
+    subscribe(listener: Listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+}
+
+const homeAsk = store<string | null>(null);
+
+/** Home's item pane shows this ask (the field on Home, Home's Quick option). */
+export function showHomeAsk(id: string): void { homeAsk.set(id); }
+export function closeHomeAsk(): void { homeAsk.set(null); }
+export function homeAskId(): string | null { return homeAsk.get(); }
+export function useHomeAsk(): string | null { return useSyncExternalStore(homeAsk.subscribe, homeAsk.get, homeAsk.get); }
+
+let field: { focus(): boolean } | null = null;
+let focusWaiting = false;
+
+/** The sidebar field, while mounted. Takes a ⌘J that came before it. */
+export function attachAskField(next: { focus(): boolean }): () => void {
+  field = next;
+  if (focusWaiting) { focusWaiting = false; queueMicrotask(() => next.focus()); }
+  return () => { if (field === next) field = null; };
+}
+
+/** ⌘J: focuses the field; where it isn't on screen, unfolds the sidebar (`expand`) and focuses it once it mounts. */
+export function focusAskField(expand: () => boolean): void {
+  if (field?.focus()) return;
+  focusWaiting = true;
+  expand();
+  // Nothing mounts (no Bot sidebar in this window): the request lapses.
+  setTimeout(() => { focusWaiting = false; }, 3_000);
+  // The sidebar may already be open with the field re-rendering: try again once it settles.
+  requestAnimationFrame(() => { if (focusWaiting && field?.focus()) focusWaiting = false; });
+}
+
+/** For tests. */
+export function resetAskState(): void { homeAsk.set(null); field = null; focusWaiting = false; }

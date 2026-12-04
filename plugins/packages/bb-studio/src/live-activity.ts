@@ -323,6 +323,8 @@ export interface LiveActivityDeps {
   seeds?: ThreadSeeds;
   /** The catch-up for the first turn after a provider move (src/provider-move/handoff.ts). */
   moves?: { forTurn(threadId: string, move: ProviderMoveInput): Promise<string | null>; settled(threadId: string): Promise<void> };
+  /** An ask's hidden thread (src/ask/): its turns get no digest, and it isn't recorded as activity. */
+  isAsk?(threadId: string): boolean;
 }
 
 /** A thread's details for the lookup tool. */
@@ -401,7 +403,7 @@ export function registerLiveActivity(bb: Bb, db: Database.Database, deps: LiveAc
   bb.events.on("interaction.pending", ({ thread }) => safe("pending", () => activity.pending(thread as ThreadFacts)));
   bb.events.on("thread.deleted", ({ thread }) => safe("deleted", () => { activity.deleted(thread.id); deps.seeds?.forget(thread.id); }));
 
-  const hooked = registerTurnContext(bb, (threadId, context) => turnText(threadId, context, () => turnContext(deps.seeds?.take(threadId) ?? null, digestFor(db, threadId, now())), deps.moves), { providerMove: !!deps.moves });
+  const hooked = registerTurnContext(bb, (threadId, context) => turnText(threadId, context, () => turnContext(deps.seeds?.take(threadId) ?? null, deps.isAsk?.(threadId) ? null : digestFor(db, threadId, now())), deps.moves), { providerMove: !!deps.moves });
   if (hooked) deps.seeds?.enable();
 
   bb.agents.registerTool({

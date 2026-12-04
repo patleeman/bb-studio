@@ -77,6 +77,8 @@ export interface BotThreadsServerDeps {
   defaultModel(botId: string): { providerId: string; model: string; reasoning: ReasoningLevel | null } | null;
   /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
   workerSchedules?(): ReadonlyMap<string, WorkerSchedule>;
+  /** An ask's hidden thread (src/ask/): never a worker to push about, nudge for or list. */
+  isAsk?(threadId: string): boolean;
   /** Older summaries of a Bot's conversations kept elsewhere, by thread id (none now: memory records are retired; a conversation keeps its own). */
   conversationSummaries?(botId: string): ReadonlyMap<string, string>;
 }
@@ -467,9 +469,10 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * workers active in the last week are asked (a pending interaction marks
    * the worker active when it arrives), and only those BB says wait.
    */
+  const isAsk = (threadId: string): boolean => !!deps.isAsk?.(threadId);
   const pushIds = (threadId: string): { botId?: string; conversationId?: string; workerId?: string } => {
     const rec = store.get(threadId);
-    if (!rec) return {};
+    if (!rec || isAsk(threadId)) return {};
     if (rec.kind === "conversation") return { botId: rec.botId, conversationId: rec.threadId };
     const owner = rec.ownerConversationId ? store.get(rec.ownerConversationId) : null;
     const conversationId = owner && owner.archivedAt === null ? owner.threadId : deps.bots().find((bot) => bot.id === rec.botId)?.threadId ?? null;
@@ -835,5 +838,5 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  return { store, text, rpc, botOrCurrent, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
+  return { store, text, rpc, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
 }

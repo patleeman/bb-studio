@@ -1445,4 +1445,26 @@ export const MIGRATIONS: string[] = [
   // A finished conversation still owed its skill review (src/bot/finish.ts): the review forks it just
   // before BB archives it, since BB can't fork an archived thread.
   `ALTER TABLE bot_finishes ADD COLUMN review_pending INTEGER NOT NULL DEFAULT 0;`,
+  // Ask v1 (src/ask/store.ts): one row per ask, keyed by its hidden thread; kept forever, searched by the sidebar field.
+  `CREATE TABLE IF NOT EXISTS asks (
+       thread_id TEXT PRIMARY KEY,
+       title TEXT NOT NULL,
+       question TEXT NOT NULL,
+       summary TEXT NOT NULL DEFAULT '',
+       answer TEXT NOT NULL DEFAULT '',
+       used TEXT,
+       tier TEXT NOT NULL,
+       provider_id TEXT NOT NULL,
+       model TEXT NOT NULL,
+       tools TEXT NOT NULL DEFAULT '[]',
+       context_thread_id TEXT,
+       context_title TEXT,
+       origin TEXT NOT NULL DEFAULT 'field',
+       turns INTEGER NOT NULL DEFAULT 1,
+       kept_at INTEGER,
+       added_to TEXT NOT NULL DEFAULT '[]',
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE INDEX IF NOT EXISTS asks_updated ON asks (updated_at);`,
 ];

@@ -17,7 +17,7 @@ import { ALL_VOICES, BACKEND_MODELS, DEFAULT_BACKEND_MODEL, DEFAULT_CAP_USD, DEF
 export const SETTINGS_CHANNEL = "studio-settings";
 
 /** Where a setting shows. `attention` is on the Bot page (Controls ▸ Attention), not the settings page. */
-export type SettingGroup = "voice" | "recordings" | "replies" | "threads" | "windows" | "jev" | "advanced" | "attention";
+export type SettingGroup = "voice" | "recordings" | "replies" | "threads" | "ask" | "windows" | "jev" | "advanced" | "attention";
 
 interface Base { label: string; description?: string; group: SettingGroup }
 export type StudioSetting = Base & (
@@ -33,6 +33,7 @@ export const SETTINGS_GROUPS: readonly { id: Exclude<SettingGroup, "attention">;
   { id: "recordings", title: "Recordings" },
   { id: "replies", title: "Agent replies" },
   { id: "threads", title: "Threads" },
+  { id: "ask", title: "Ask" },
   { id: "windows", title: "Windows" },
   { id: "jev", title: "Smart Queue model" },
   { id: "advanced", title: "Advanced" },
@@ -51,6 +52,10 @@ export const STUDIO_SETTINGS = {
   autoTitle: { group: "recordings", type: "boolean", label: "Name recordings", default: true },
   autoMeetingNotes: { group: "recordings", type: "boolean", label: "Summarize recordings", default: false },
   dictationAudioDays: { group: "recordings", type: "number", label: "Keep dictation audio (days)", description: "0 keeps it forever.", default: 1, min: 0, max: 3650, integer: true },
+
+  // Ask (src/ask/route.ts): each tier's model as "provider/model"; empty uses the first installed default.
+  askFastModel: { group: "ask", type: "string", label: "Quick facts model", description: "provider/model, such as antigravity/claude-sonnet-5-5. Empty picks the fastest installed one.", default: "", maxLength: 200 },
+  askStrongModel: { group: "ask", type: "string", label: "Reasoning model", description: "provider/model, such as antigravity/claude-opus-5-5. Empty picks the strongest installed one.", default: "", maxLength: 200 },
 
   // Agent replies
   explore_next: { group: "replies", type: "boolean", label: "Next row", description: "Applies to sessions started after the change.", default: true },
