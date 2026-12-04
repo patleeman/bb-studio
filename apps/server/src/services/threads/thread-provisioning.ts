@@ -1,3 +1,4 @@
+import { firstTurnEscalationInitiator } from "./agent-sender.fork.js";
 import {
   getLatestThreadSequence,
   getNonDestroyedHostByLaunchKey,
@@ -289,7 +290,7 @@ async function startThreadIfEnvironmentReady(
     requestId: args.context.request.clientRequestId,
     execution,
     permissionEscalation: resolvePermissionEscalation({
-      initiator: args.context.request.initiator,
+      initiator: firstTurnEscalationInitiator(args.context.request.initiator),
     }),
     projectId: args.thread.projectId,
     providerId: args.thread.providerId,
