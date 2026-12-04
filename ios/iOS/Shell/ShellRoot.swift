@@ -36,6 +36,13 @@ struct ShellRoot: View {
     var body: some View {
         Group {
             switch ShellBotState.resolve(spaces: store.spaces, bot: bot, error: store.error) {
+            // Not before the window's geometry has settled: until then the
+            // posture is a guess, and the tabs laid out for it first (a
+            // conversation pushed on Conversations' one stack, then two pages)
+            // left the open Duo's control strip with only a dead Back, until a
+            // fold laid it out anew.
+            case .ready where !geometry.settled:
+                Color.clear
             case .ready(let bot):
                 ShellTabs(bot: bot, store: store, width: geometry.paneWidth)
             case .empty:

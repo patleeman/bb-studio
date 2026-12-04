@@ -191,7 +191,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
     func testFind() throws {
         guard layout == "split" else { throw XCTSkip("The Duo demo's long conversation, on the inner screen") }
         open(cold: false)
-        settleTheStrip()
+        expectStrip("find: launched wide")
         showList()
         // Main from Home, as any conversation opens.
         let conversation = app.buttons["homeConversation-thr_botdemo01"]
@@ -209,9 +209,8 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         // 29, the one before it 28, both far up from the end.
         let start = record("find: before")
         field.typeText("Duo message 2")
-        // Known app issue, not a test quirk: the transcript's inset doesn't
-        // count the keyboard, so Find centers a match under it. Keyboard down.
-        command("dismiss")
+        // With the keyboard still up: the match shows between the find bar and the composer over it.
+        expectKeyboard(true, "find: typing")
         let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Duo message 29.'")).firstMatch
         expectation(for: NSPredicate { _, _ in self.inView(newest) }, evaluatedWith: nil)
         waitForExpectations(timeout: 8) { _ in }
@@ -276,7 +275,8 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
             "-qaDemoUnread", "8", "-qaDark", "-qaConversation", "thr_demo_interview"]
         app.launchOffline()
         XCTAssertTrue(composerField.waitForExistence(timeout: 30))
-        settleTheStrip()
+        bringConversationOnScreen()
+        expectStrip("parity: launched wide")
         showList()
         // Main from Home, as any conversation opens.
         let conversation = app.buttons["homeConversation-thr_botdemo01"]
@@ -593,16 +593,25 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// Launched straight into the wide window (`-qaDuoColdWide`), the
-    /// simulator's control strip keeps only a Back, not the conversation's
-    /// bar; folded and unfolded once, it has it (⋯ among them).
-    /// Known app issue, not a test quirk: the fold works around it.
-    private func settleTheStrip() {
-        command("outer")
-        Thread.sleep(forTimeInterval: 2)
-        command("landscape")
-        Thread.sleep(forTimeInterval: 2)
-        bringConversationOnScreen()
+    /// Launched straight into the wide window: the conversation's stack's
+    /// buttons in the control strip. Its first layout was once a phone's,
+    /// which left only a Back there that did nothing, until a fold.
+    /// The strip is the simulator's (outer) screen's trailing column, 84 pt,
+    /// whatever the window: there, one button above another.
+    private func expectStrip(_ step: String) {
+        let list = app.descendants(matching: .any)["listPane"].firstMatch
+        guard list.waitForExistence(timeout: 10) else { return failures.append("\(step): no Conversations button in the control strip") }
+        let column = list.frame.midX
+        if !(466 - 84..<466).contains(column) { failures.append("\(step): Conversations' button isn't in the control strip (\(list.frame))") }
+        for id in ["conversationsNew", "conversationMore"] {
+            let button = app.descendants(matching: .any)[id].firstMatch
+            if !button.waitForExistence(timeout: 5) { failures.append("\(step): no \(id) in the control strip"); continue }
+            if abs(button.frame.midX - column) > 1 { failures.append("\(step): \(id) isn't in the control strip (\(button.frame))") }
+        }
+        // The conversation is its stack's root: no Back anywhere, let alone a dead one in the strip.
+        let back = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'BackButton' OR (elementType == %d AND label == 'Back')",
+                                                                     XCUIElement.ElementType.button.rawValue))
+        if back.count > 0 { failures.append("\(step): a Back in the control strip (\(back.firstMatch.frame))") }
     }
 
     /// `split`: the window shifted 476 points left (`qa-duo/split-right`), so
