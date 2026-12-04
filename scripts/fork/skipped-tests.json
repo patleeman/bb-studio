@@ -949,6 +949,27 @@
       "file": "packages/plugin-sdk/src/__tests__/api-audit-registry.test.ts",
       "title": "lists every @get-bb/plugin-sdk/app value export on a Plugin Guide surface",
       "reason": "The fork keeps its SDK audit notes in docs/api_to_audit.fork.md and its Plugin Guide symbols in surfaces.fork.ts (withForkApiSymbols); this upstream test reads only docs/api_to_audit.md and the literal apiSymbols lists in surfaces.ts, so the fork's experimental_ app exports always fail it."
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-plugin-tools.test.ts",
+      "title": "G1: the real ask-user-question and workflows plugins load beside bb harness and their tools are offered, as their configure selects them",
+      "reason": "The fork strips the workflows plugin (strip-plugins.mjs), so installing the builtin fails with unknown builtin plugin \"workflows\"."
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-sign-in.test.ts",
+      "title": "D1: a turn with no sign-in ends saying where to sign in, and the next message works once signed in",
+      "reason": "Fork seam: sign-in-error-display.fork.ts shows every sign-in failure as \"<provider> isn't signed in\" with one generic detail, so bb harness's own \"Not signed in to <service>. Sign in under ...\" text is not in the timeline."
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-sign-in.test.ts",
+      "title": "D1: signing out removes the credential and takes effect on the next message, with no restart",
+      "reason": "Fork seam: sign-in-error-display.fork.ts shows every sign-in failure as \"<provider> isn't signed in\" with one generic detail, so bb harness's own \"Not signed in to <service>. Sign in under ...\" text is not in the timeline."
+    },
+    {
+      "file": "apps/server/test/providers/bb-harness-one-harness.test.ts",
+      "title": "C1: 50 threads' turns run at the same time and none waits for another",
+      "localOnly": true,
+      "reason": "Timing: passes alone, but in the full local server suite the 50 thread starts spread past the 3 s wait, so early threads finish before the last one is running. CI still runs it."
     }
   ],
   "removeLines": [
