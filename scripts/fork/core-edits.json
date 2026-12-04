@@ -737,9 +737,9 @@
       "budget": 3
     },
     "apps/server/src/services/threads/thread-runtime-config.ts": {
-      "seam": "agents-md-once",
-      "intent": "The <dataDir>/AGENTS.md section is added unless forkProviderReadsDataDirAgentsMd({ providerId, workspacePath, dataDir }) (agents-md-dedupe.fork.ts, imported at the top) says the provider reads that same file itself: Pi walks every parent folder for AGENTS.md, and the personal workspace sits inside the data dir.",
-      "budget": 3
+      "seam": "agents-md-once, foreign-tool-allowlist",
+      "intent": "The <dataDir>/AGENTS.md section is added unless forkProviderReadsDataDirAgentsMd({ providerId, workspacePath, dataDir }) (agents-md-dedupe.fork.ts, imported at the top) says the provider reads that same file itself: Pi walks every parent folder for AGENTS.md, and the personal workspace sits inside the data dir. resolveServerPlacedRuntimeConfig wraps resolvePluginAgentConfiguration in forkScopeAgentConfiguration, and resolveThreadRuntimeCommandConfig wraps resolveDynamicTools in forkScopeThreadTools (foreign-tool-allowlist.fork.ts, imported at the top): when the metadata of the plugin that started the thread has experimental_foreignToolAllowlist, the thread gets that plugin's own tools plus only the listed tools of other plugins and of BB itself (update_environment_directory), with only their instructions. Without the key the list is unchanged; the filter never adds a tool.",
+      "budget": 12
     },
     "apps/server/src/services/plugins/plugin-settings.ts": {
       "seam": "secret-redaction",
@@ -870,6 +870,16 @@
       "seam": "no-child-threads-card",
       "intent": "CORE_THREAD_CONTEXT_ITEMS goes through studioCoreCardEntries (views/thread-detail/threadContextCardCore.fork.ts, imported at the top of the file), which drops core's \"childThreads\" item: the thread context card shows no Child threads list; the parent item and plugin items are untouched.",
       "budget": 5
+    },
+    "apps/server/src/services/plugins/thread-tool-call.ts": {
+      "seam": "foreign-tool-allowlist",
+      "intent": "runThreadPluginToolCall returns null (Unsupported tool) when forkToolCallOutOfScope (../threads/foreign-tool-allowlist.fork.ts, imported at the top) says the thread's foreign tool allowlist leaves the tool out, so a tool the thread was not offered can't be called by name. Without an allowlist every call runs as upstream.",
+      "budget": 3
+    },
+    "apps/server/src/internal/tool-calls.ts": {
+      "seam": "foreign-tool-allowlist",
+      "intent": "The session tool-call route runs update_environment_directory only when forkToolCallOutOfScope (services/threads/foreign-tool-allowlist.fork.ts, imported at the top) allows it; a thread whose allowlist leaves it out gets Unsupported tool, as for any unknown tool. Without an allowlist the route is unchanged.",
+      "budget": 3
     }
   }
 }
