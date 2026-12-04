@@ -31,12 +31,21 @@ const outward = (action: FeedItemAction) => {
   return OUTWARD_VERBS.some((verb) => id.startsWith(verb)) || OUTWARD_OUTCOMES.has((action.outcome ?? "").replace(/^already_/, ""));
 };
 
+/** A refusal a publisher can act on by code: the primary (`actionId`) only flags the item. */
+export const FLAG_ONLY_PRIMARY = "flag_only_primary";
+export interface FeedProblemCode { code: typeof FLAG_ONLY_PRIMARY; actionId: string }
+
 export class FeedValidationError extends Error {
-  constructor(readonly problems: string[]) {
+  /** `codes`: the problems a publisher may recognise (not every problem has one). */
+  constructor(readonly problems: string[], readonly codes: readonly FeedProblemCode[] = []) {
     super(`The feed refused this item: ${problems.join(" ")}`);
     this.name = "FeedValidationError";
   }
 }
+
+/** The feed refused an item for one thing only: its primary `actionId` only flags the item. */
+export const refusedOnlyAsFlag = (error: unknown, actionId: string): boolean =>
+  error instanceof FeedValidationError && error.problems.length === 1 && error.codes.some((entry) => entry.code === FLAG_ONLY_PRIMARY && entry.actionId === actionId);
 
 const zodProblems = (error: z.ZodError, prefix: string) => error.issues.map((issue) => {
   const path = [prefix, ...issue.path.map(String)].filter(Boolean).join(".");
@@ -60,6 +69,7 @@ export function validatePublish(input: unknown, now: number, checks: PublishChec
   if (!parsed.success) throw new FeedValidationError(zodProblems(parsed.error, ""));
   const spec = parsed.data;
   const problems: string[] = [];
+  const codes: FeedProblemCode[] = [];
 
   const keptHtml = keptHtmlOf(spec, checks.storedHtml);
   const given = keptHtml === undefined ? spec.payload : withoutHtml(spec.payload);
@@ -77,7 +87,7 @@ export function validatePublish(input: unknown, now: number, checks: PublishChec
   }
   const resolved = resolveActions({ kind: spec.kind, payload: data, actions: spec.actions, finish: spec.finish, primary: spec.primary, secondary: spec.secondary, doneLabel: spec.doneLabel });
   problems.push(...resolved.problems);
-  if (!resolved.problems.length) problems.push(...primaryProblems(spec.kind, resolved.actions));
+  if (!resolved.problems.length) problems.push(...primaryProblems(spec.kind, resolved.actions, codes));
   if (spec.link && !SAFE_HREF.test(spec.link.href)) problems.push("link.href must be an http(s) URL or an app path.");
   if (spec.expiresAt !== undefined && spec.expiresAt <= now) problems.push("expiresAt is in the past.");
   if (spec.anchor?.end !== undefined && spec.anchor.end < spec.anchor.at) problems.push("anchor.end is before anchor.at.");
@@ -85,7 +95,7 @@ export function validatePublish(input: unknown, now: number, checks: PublishChec
 
   if (payload.success) problems.push(...kindProblems(spec, data, resolved.actions));
   if (!resolved.problems.length) problems.push(...confirmProblems(spec, data, resolved.actions));
-  if (problems.length) throw new FeedValidationError(problems);
+  if (problems.length) throw new FeedValidationError(problems, codes);
   return { ...spec, payload: data, resolved: { actions: resolved.actions, finish: resolved.finish, warnings: [...resolved.warnings, ...notes] } };
 }
 
@@ -134,7 +144,7 @@ function cleanPayload(kind: string, payload: Record<string, unknown>, notes: str
  * that closes it read: a brief's, a text's, a digest's) is the exception:
  * it is how the user says they've read it.
  */
-function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
+function primaryProblems(kind: string, actions: FeedItemAction[], codes: FeedProblemCode[]): string[] {
   const primary = actions[0];
   if (!primary || isStudioAction(primary.id) || primary.type === "snooze") {
     return ["The card needs an action you perform for the user first (a send, an answer, a change); Snooze and Won't do can't be the only ones."];
@@ -147,6 +157,7 @@ function primaryProblems(kind: string, actions: FeedItemAction[]): string[] {
   }
   if (!isOkPrimary(primary) && (FLAG_ONLY.test(primary.label) || FLAG_ONLY.test(primary.id))) {
     problems.push(`A primary action like "${primary.label}" only flags the item. Prepare the work (a draft, an answer, a change) and make the primary action do it.`);
+    codes.push({ code: FLAG_ONLY_PRIMARY, actionId: primary.id });
   }
   return problems;
 }

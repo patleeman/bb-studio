@@ -113,6 +113,8 @@ export interface Ruling {
   wake: { owner: string; note: string | null } | null;
   /** An email card's primary ranking still to do (rank.ts); null when it is published as it is, or ranked already. */
   rank: RankRequest | null;
+  /** Ranking put its card's primary first (rank.ts). */
+  ranked?: true;
 }
 
 export interface RulesDeps {
@@ -213,7 +215,7 @@ export async function rule(source: string, config: SourceConfig, events: SignalE
 }
 
 /** A ruling with its card ranked: the primary's note first, so it is never cut. */
-const ranked = (ruling: Ruling, rank: Ranked): Ruling => ({ ...ruling, card: rank.card, rank: null, note: [rank.note, ruling.note].filter(Boolean).join("; ").slice(0, 200) });
+const ranked = (ruling: Ruling, rank: Ranked): Ruling => ({ ...ruling, card: rank.card, rank: null, ranked: true, note: [rank.note, ruling.note].filter(Boolean).join("; ").slice(0, 200) });
 
 /** Runs `work` over `items`, at most ASK_CONCURRENCY at a time. */
 async function pool<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
