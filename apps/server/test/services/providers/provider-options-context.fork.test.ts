@@ -9,7 +9,7 @@ import {
 import { createMigratedConnection } from "@bb/db/testing";
 import { forkProviderOptionsContext } from "../../../src/services/providers/provider-options-context.fork.js";
 
-function setup() {
+function setup(originPluginId?: string) {
   const db = createMigratedConnection();
   const host = upsertHost(db, noopNotifier, { name: "test-host" });
   const { project } = createProject(db, noopNotifier, {
@@ -19,6 +19,7 @@ function setup() {
   const thread = createThread(db, noopNotifier, {
     projectId: project.id,
     providerId: "codex",
+    ...(originPluginId ? { originPluginId } : {}),
   });
   const providerRegistry = {
     get: (providerId: string) =>
@@ -44,6 +45,7 @@ describe("the provider options context (BB Studio)", () => {
     });
     expect(forkProviderOptionsContext(deps, "codex", thread.id)).toEqual({
       experimental_pluginMetadata: { experimental_computerUse: false },
+      experimental_originPluginMetadata: {},
     });
   });
 
@@ -51,7 +53,31 @@ describe("the provider options context (BB Studio)", () => {
     const { thread, deps } = setup();
     expect(forkProviderOptionsContext(deps, "codex", thread.id)).toEqual({
       experimental_pluginMetadata: {},
+      experimental_originPluginMetadata: {},
     });
     expect(forkProviderOptionsContext(deps, "unknown", thread.id)).toEqual({});
+  });
+
+  it("carries the metadata of the plugin that started the thread, which it seeds before the first turn", () => {
+    const { db, thread, deps } = setup("studio");
+    patchThreadPluginMetadata(db, {
+      threadId: thread.id,
+      pluginId: "studio",
+      set: { studioAsk: true, experimental_sandbox: "read-only" },
+      remove: [],
+    });
+    patchThreadPluginMetadata(db, {
+      threadId: thread.id,
+      pluginId: "another-plugin",
+      set: { experimental_sandbox: "read-only" },
+      remove: [],
+    });
+    expect(forkProviderOptionsContext(deps, "codex", thread.id)).toEqual({
+      experimental_pluginMetadata: {},
+      experimental_originPluginMetadata: {
+        studioAsk: true,
+        experimental_sandbox: "read-only",
+      },
+    });
   });
 });
