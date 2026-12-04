@@ -37,15 +37,7 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
       const values = getSettingValues() as Partial<Record<string, unknown>>;
       return { fast: String(values.askFastModel ?? ""), strong: String(values.askStrongModel ?? "") };
     },
-    startConversation: async (text) => (await getBotThreads().rpc.bot_ask({ text, to: { kind: "new", botId: null } })).threadId,
-    adopt: async (threadId, title) => {
-      const botThreads = getBotThreads();
-      const botId = botThreads.botOrCurrent(undefined);
-      if (!botId) throw new AskError("There's no Bot to keep it with.", "unavailable");
-      botThreads.store.adoptConversation(threadId, botId, { title });
-      await bb.sdk.threads.updatePluginMetadata({ threadId, pluginId: bb.pluginId, remove: [ASK_METADATA_KEY] }).catch(() => undefined);
-    },
-    unadopt: (threadId) => getBotThreads().store.archived(threadId, true),
+    startConversation: (text, context) => getBotThreads().newConversation(text, context),
     changed,
     log: (message) => bb.log.warn(message),
   });

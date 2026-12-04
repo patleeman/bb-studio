@@ -566,7 +566,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { threadId: thread.id, projectId: thread.projectId ?? null };
   };
 
-  const ask = async ({ text, to }: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null } }) => {
+  /** `context`: for a new conversation, agent-only text its first turn reads beside the visible message (an ask kept as a thread). */
+  const ask = async ({ text, to, context }: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null }; context?: string }) => {
     if (to.kind === "thread") {
       if (store.get(to.threadId)?.kind === "worker") {
         const asked = await askAboutWorker(to.threadId, text);
@@ -587,7 +588,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       executionInputSources: { providerId: "explicit", model: "explicit", ...(preset.reasoning ? { reasoningLevel: "explicit" } : {}) },
     } : {};
     store.setFocus(bot.id);
-    const request = { projectId, environment: { type: "project-default" }, input: [{ type: "text", text, mentions: [] }], pluginMetadata: { botConversation: bot.id } };
+    const input = [{ type: "text", text, mentions: [] }, ...(context ? [{ type: "text", text: context, mentions: [], visibility: "agent-only" }] : [])];
+    const request = { projectId, environment: { type: "project-default" }, input, pluginMetadata: { botConversation: bot.id } };
     let thread: { id: string; projectId?: string | null };
     try {
       thread = await bb.sdk.threads.spawn({ ...request, ...model } as never) as typeof thread;
@@ -840,5 +842,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  return { store, text, rpc, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
+  /** A new conversation of the current Bot (⌘↵ in Ask, or an ask kept as a thread with its answers as `context`); its thread id. */
+  const newConversation = async (text: string, context?: string): Promise<string> => (await ask({ text, to: { kind: "new", botId: null }, ...(context ? { context } : {}) })).threadId;
+
+  return { store, text, rpc, newConversation, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
 }

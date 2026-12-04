@@ -7,17 +7,18 @@
 // - Hidden: `visibility: "hidden"` keeps it out of BB's sidebar, search and
 //   notifications; AskStore.hidden() keeps it out of Studio's own lists.
 // - Kept forever in the asks table; the sidebar field lists and searches it.
-// - Keep as thread forks it into a visible conversation of the current Bot
-//   (a fresh session with the Bot's full setup) and archives the ask; Add to thread relays the answer into another thread as a message
-//   from the ask, which that thread's agent doesn't answer.
+// - Keep as thread starts a normal conversation of the current Bot (the Bot's
+//   full setup and tools, on any provider) with the ask's first question and,
+//   for its agent only, what was asked and answered; the ask is archived. Add
+//   to thread relays the answer into another thread as a message from the ask,
+//   which that thread's agent doesn't answer.
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskModelOption, AskView } from "./contract";
 import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
-import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, threadContextNote } from "./instructions";
+import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, keptNote, threadContextNote } from "./instructions";
 import { ASK_MODEL_PREFERENCES, ASK_TIERS, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
-import { pickPermission } from "../bot/model";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
 
 /** The pluginMetadata flag an ask's thread starts with, so its session is set up as an ask before any row exists. */
@@ -37,7 +38,6 @@ export interface AskSdk {
     send(args: Record<string, unknown>): Promise<unknown>;
     get(args: { threadId: string }): Promise<unknown>;
     update(args: Record<string, unknown>): Promise<unknown>;
-    fork(args: Record<string, unknown>): Promise<unknown>;
     archive(args: { threadId: string }): Promise<unknown>;
     stop(args: { threadId: string }): Promise<unknown>;
     interactions: { list(args: { threadId: string }): Promise<unknown> };
@@ -56,12 +56,11 @@ export interface AskServiceDeps {
   store: AskStore;
   /** Settings › Ask: each tier's "provider/model" ("" for the default). */
   settings(): Partial<Record<AskTier, string>>;
-  /** ⌘↵ in the field: a normal conversation of the current Bot with this first message; its thread id. */
-  startConversation(text: string): Promise<string>;
-  /** Keep as thread: the ask's fork (or, where the provider can't fork, the ask itself) becomes a conversation of the current Bot. */
-  adopt(threadId: string, title: string): Promise<void>;
-  /** Undoes `adopt` when keeping in place fails after it: the Bot's row is archived again. */
-  unadopt(threadId: string): void;
+  /**
+   * A normal conversation of the current Bot with this first message; its thread id. ⌘↵ in the field, and Keep as
+   * thread, which adds what the ask asked and answered as agent-only `context`.
+   */
+  startConversation(text: string, context?: string): Promise<string>;
   /** Tell open views an ask changed. */
   changed(id: string): void;
   log?(message: string): void;
@@ -108,17 +107,9 @@ export function askPermissionMode(modes: readonly string[]): "auto" | "accept-ed
   return "none";
 }
 
-type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]>; noForks: Set<string> };
+type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> };
 
-/** BB's refusal to fork a thread whose provider has no forks. */
-const NO_FORKS = /does not support (thread )?forks?/i;
 type Waiting = "approval" | "question";
-
-/** Keeping in place failed and said why: passed through keep's own catch unchanged. */
-class KeepFailed extends Error {
-  constructor(override readonly cause: AskError) { super(cause.message); }
-}
-const unwrap = (error: unknown): never => { throw error instanceof KeepFailed ? error.cause : error; };
 
 /** A provider an ask may fall back to: not one that runs only with full access. */
 const usableIn = (catalog: Pick<Catalog, "modes">) => (providerId: string): boolean => askPermissionMode(catalog.modes.get(providerId) ?? []) !== "none";
@@ -149,12 +140,11 @@ export class AskService {
   private async load(): Promise<Catalog> {
     const config = asRecord(await this.deps.sdk.system.config().catch(() => null));
     const hostId = typeof config.primaryHostId === "string" ? config.primaryHostId : undefined;
-    const providers = await this.deps.sdk.providers.list(hostId ? { hostId } : undefined).catch(() => []) as { id: string; available?: boolean; capabilities?: { permissionModes?: string[]; fork?: string }; reasoningLevels?: { id: string }[] }[];
+    const providers = await this.deps.sdk.providers.list(hostId ? { hostId } : undefined).catch(() => []) as { id: string; available?: boolean; capabilities?: { permissionModes?: string[] }; reasoningLevels?: { id: string }[] }[];
     const models = new Map<string, Set<string>>();
     const names = new Map<string, string>();
     const modes = new Map<string, readonly string[]>();
     const levels = new Map<string, readonly string[]>();
-    const noForks = new Set<string>();
     for (const provider of Array.isArray(providers) ? providers : []) {
       if (!provider?.id || provider.available === false) continue;
       const listed = asRecord(await this.deps.sdk.providers.models({ providerId: provider.id }).catch(() => null)).models;
@@ -169,9 +159,8 @@ export class AskService {
       models.set(provider.id, ids);
       modes.set(provider.id, provider.capabilities?.permissionModes ?? []);
       levels.set(provider.id, (provider.reasoningLevels ?? []).map((level) => level.id));
-      if (provider.capabilities?.fork === "none") noForks.add(provider.id);
     }
-    this.installed = { models, names, modes, levels, noForks };
+    this.installed = { models, names, modes, levels };
     this.installedAt = this.now();
     return this.installed;
   }
@@ -437,72 +426,38 @@ export class AskService {
   }
 
   /**
-   * Keep as thread: BB forks the ask into a visible thread, which the Bot
-   * adopts as a conversation; its first turn starts a fresh session with the
-   * Bot's full setup (an ask's own session keeps the ask's). The ask is
-   * archived and its row points at the fork. Where BB can't fork (a provider
-   * without forks, such as Antigravity), the ask itself is kept in place:
-   * adopted, then made visible. A failure leaves it an ask, with no stray
-   * fork or half-kept row, and says so.
+   * Keep as thread: a normal conversation of the current Bot, so it has the
+   * Bot's full setup and tools on every provider (a fork would keep the ask's:
+   * Codex keeps a fork's source tools). Its visible first message is the ask's
+   * first question; its agent also reads what was asked and answered, and makes
+   * the change the latest question asked for. The ask is archived and its row
+   * points at the conversation. A failure leaves it an ask, with no stray
+   * conversation, and says so.
    */
   async keep(id: string): Promise<{ threadId: string }> {
     const row = this.need(id);
     if (row.keptAt != null) return { threadId: row.keptThreadId ?? row.threadId };
-    // A fork mid-turn would miss that turn.
+    // Mid-turn, the conversation would miss the answer.
     if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then keep it.");
-    const message = (error: unknown) => String((error as Error)?.message ?? error);
-    const catalog = await this.catalog().catch(() => null);
-    // A provider without forks keeps the ask in place; any other refusal to fork says so.
-    if (catalog?.noForks.has(row.providerId)) return await this.keepInPlace(row).catch(unwrap);
-    // The conversation runs as the Bot's do: accept-edits where the provider has it.
-    const permissionMode = pickPermission(catalog?.modes.get(row.providerId) ?? []);
-    let forkId: string | null = null;
+    const exchanges = exchangesOf(await this.read(row.threadId)).filter((each) => each.question.trim());
+    let keptId: string | null = null;
     try {
-      const fork = asRecord(await this.deps.sdk.threads.fork({ sourceThreadId: row.threadId, visibility: "visible", title: row.title, permissionMode }).catch((error: unknown) => {
-        if (!NO_FORKS.test(message(error))) throw error;
-        this.deps.log?.(`Ask: BB can't fork ${row.threadId} (${message(error)}); keeping it in place.`);
-        return null;
-      }));
-      if (!fork.id) return await this.keepInPlace(row);
-      forkId = typeof fork.id === "string" ? fork.id : null;
-      if (!forkId) throw new Error("BB didn't fork the ask.");
-      await this.deps.adopt(forkId, row.title);
+      keptId = await this.deps.startConversation(exchanges[0]?.question.trim() || row.question, keptNote(exchanges.map((each) => ({ question: each.question, answer: splitUsed(each.answer).body }))));
+      this.deps.store.kept(row.threadId, keptId);
     } catch (error) {
-      if (error instanceof KeepFailed) throw error.cause;
       this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`);
-      if (forkId) {
-        const stray = forkId;
-        await this.deps.sdk.threads.archive({ threadId: stray }).catch((archiveError: unknown) => this.deps.log?.(`Ask: couldn't archive the unused fork ${stray}: ${String((archiveError as Error)?.message ?? archiveError)}`));
+      if (keptId) {
+        const stray = keptId;
+        await this.deps.sdk.threads.archive({ threadId: stray }).catch((archiveError: unknown) => this.deps.log?.(`Ask: couldn't archive the unused conversation ${stray}: ${String((archiveError as Error)?.message ?? archiveError)}`));
       }
       throw new AskError(error instanceof AskError ? error.message : "Couldn't keep it as a thread. Try again.", "unavailable");
     }
-    this.deps.store.kept(row.threadId, forkId);
     this.states.delete(row.threadId);
     this.waits.delete(row.threadId);
     // The ask itself is done; it stays hidden and listed in the field.
     await this.deps.sdk.threads.archive({ threadId: row.threadId }).catch((error: unknown) => this.deps.log?.(`Ask: kept ${row.threadId}, but couldn't archive it: ${String((error as Error)?.message ?? error)}`));
     this.deps.changed(row.threadId);
-    return { threadId: forkId };
-  }
-
-  /** Keeps the ask's own thread: the Bot adopts it, then it's made visible; if that fails, the Bot's row is archived again. */
-  private async keepInPlace(row: AskRow): Promise<{ threadId: string }> {
-    const fail = (error: unknown): never => {
-      this.deps.log?.(`Ask: keeping ${row.threadId} in place failed: ${String((error as Error)?.message ?? error)}`);
-      throw new KeepFailed(new AskError(error instanceof AskError ? error.message : "Couldn't keep it as a thread. Try again.", "unavailable"));
-    };
-    try { await this.deps.adopt(row.threadId, row.title); } catch (error) { return fail(error); }
-    try {
-      await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible", title: row.title });
-    } catch (error) {
-      try { this.deps.unadopt(row.threadId); } catch (undo) { this.deps.log?.(`Ask: couldn't archive ${row.threadId}'s row again: ${String((undo as Error)?.message ?? undo)}`); }
-      return fail(error);
-    }
-    this.deps.store.kept(row.threadId, null);
-    this.states.delete(row.threadId);
-    this.waits.delete(row.threadId);
-    this.deps.changed(row.threadId);
-    return { threadId: row.threadId };
+    return { threadId: keptId };
   }
 
   async addToThread(id: string, threadId: string): Promise<{ ok: true }> {

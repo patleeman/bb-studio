@@ -78,7 +78,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
   }, []);
   const keep = useCallback(() => act(async () => {
     const kept = await call("ask.keep", { id });
-    // The kept conversation is a fork of the ask.
+    // The kept conversation: a new conversation of the Bot, seeded with the ask.
     onOpenThread(kept.threadId, ask?.title ?? "Ask");
     onClose?.();
   }), [act, call, id, ask?.title, onOpenThread, onClose]);
@@ -100,7 +100,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
       if (event.defaultPrevented || isTypingTarget(event) || !viewHasKeys(rootRef.current)) return;
       const now = latest.current;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
-        // Mid-turn there's nothing to add yet, and a fork would miss the turn.
+        // Mid-turn there's nothing to add yet, and a kept conversation would miss the turn.
         if (now.busy || now.working || (now.kept && !now.canAdd)) return;
         event.preventDefault();
         void (now.canAdd ? now.addToThread() : now.keep());
@@ -152,7 +152,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
         </footer>
       </header>
       <div data-testid="ask-chat" className="relative min-h-0 flex-1">
-        {/* Kept: the conversation it became (a fork, or the ask itself kept in place), never the archived ask. */}
+        {/* Kept: the conversation it became (or, kept by an earlier version, the ask itself), never the archived ask. */}
         <ThreadChat key={chatId} threadId={chatId} variant="compact" />
       </div>
     </div>

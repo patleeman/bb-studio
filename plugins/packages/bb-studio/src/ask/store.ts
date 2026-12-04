@@ -2,9 +2,9 @@
 // thread. Kept forever; the sidebar field's dropdown lists and searches it.
 // `hidden(threadId)` is the one predicate the rest of Studio uses to leave
 // asks out (the Bot's lists, the feed, needs-you, nudges, digests, the cache
-// warmer, skill review). Keep as thread forks the ask into a conversation of
-// the Bot: the row points at the fork, and the ask's own thread stays hidden.
-// (Asks kept before forking were un-hidden in place and aren't hidden.)
+// warmer, skill review). Keep as thread starts a new conversation of
+// the Bot: the row points at it, and the ask's own thread stays hidden.
+// (Asks kept in place by an earlier version were un-hidden and aren't hidden.)
 import type Database from "better-sqlite3";
 import type { AskTier } from "./route";
 
@@ -29,7 +29,7 @@ export interface AskRow {
   origin: AskOrigin;
   turns: number;
   keptAt: number | null;
-  /** The conversation it was kept as (a fork of the ask); null for one kept in place before forking. */
+  /** The conversation it was kept as; null for one an earlier version kept in place. */
   keptThreadId: string | null;
   /** Threads its answer was added to. */
   addedTo: string[];
@@ -74,7 +74,7 @@ export class AskStore {
     return this.hiddenIds;
   }
 
-  /** An ask's own thread (one kept in place before forking aside): every list of Studio's leaves it out. */
+  /** An ask's own thread (but one an earlier version kept in place): every list of Studio's leaves it out. */
   hidden(threadId: string | null | undefined): boolean {
     return !!threadId && this.ids().has(threadId);
   }
@@ -141,7 +141,7 @@ export class AskStore {
       .run(input.answer.slice(0, ANSWER_CAP), input.summary, input.used, JSON.stringify(tools), threadId);
   }
 
-  /** Kept as `keptThreadId`, the ask's fork: the ask's own thread stays hidden. Null: kept in place (a provider that can't fork), so it isn't hidden any more. */
+  /** Kept as `keptThreadId`, a new conversation: the ask's own thread stays hidden. Null: kept in place (an earlier version), so it isn't hidden any more. */
   kept(threadId: string, keptThreadId: string | null): void {
     this.db.prepare("UPDATE asks SET kept_at = COALESCE(kept_at, ?), kept_thread_id = COALESCE(kept_thread_id, ?), updated_at = ? WHERE thread_id = ?").run(this.now(), keptThreadId, this.now(), threadId);
     if (!keptThreadId) this.ids().delete(threadId);

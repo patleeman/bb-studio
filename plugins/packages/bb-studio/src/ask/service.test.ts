@@ -77,21 +77,17 @@ describe("Ask's service", () => {
   let fake: ReturnType<typeof fakeSdk>;
   let service: AskService;
   let changed: string[];
-  let adopted: string[];
-  let unadopted: string[];
-  let conversations: string[];
+  let conversations: { text: string; context?: string }[];
   let clock: number;
 
   beforeEach(() => {
     clock = 1_000;
     store = new AskStore(db(), () => clock);
     fake = fakeSdk();
-    changed = []; adopted = []; unadopted = []; conversations = [];
+    changed = []; conversations = [];
     service = new AskService({
       sdk: fake.sdk, store, settings: () => ({}), now: () => clock,
-      startConversation: async (text) => { conversations.push(text); return "thr_conversation"; },
-      adopt: async (threadId) => { adopted.push(threadId); },
-      unadopt: (threadId) => { unadopted.push(threadId); },
+      startConversation: async (text, context) => { conversations.push({ text, ...(context ? { context } : {}) }); return `thr_conversation${conversations.length}`; },
       changed: (id) => changed.push(id),
     });
   });
@@ -159,8 +155,8 @@ describe("Ask's service", () => {
   });
 
   it("starts a full conversation for ⌘↵", async () => {
-    expect(await service.start({ text: "Plan the trip", asThread: true })).toEqual({ ask: null, threadId: "thr_conversation" });
-    expect(conversations).toEqual(["Plan the trip"]);
+    expect(await service.start({ text: "Plan the trip", asThread: true })).toEqual({ ask: null, threadId: "thr_conversation1" });
+    expect(conversations).toEqual([{ text: "Plan the trip" }]);
     expect(fake.sdk.threads.spawn).not.toHaveBeenCalled();
   });
 
@@ -247,80 +243,58 @@ describe("Ask's service", () => {
     expect((await service.list({ query: "paris grams" })).asks).toEqual([]);
   });
 
-  it("keeps an ask as a fork the Bot adopts: the ask is archived and its row points at the fork", async () => {
+  it("keeps an ask as a new Bot conversation: its first question shows, its answers go to the agent, the ask is archived", async () => {
     const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
-    // Mid-turn a fork would miss the turn.
+    // Mid-turn the conversation would miss the answer.
     await expect(service.keep(threadId)).rejects.toThrow("Wait for the answer");
     fake.answer(threadId, "Used: the web\nA dedicated fridge with a fan.");
+    await service.send({ id: threadId, text: "Remind me at 5pm to buy one." });
+    fake.answer(threadId, "I'd set a reminder for 5pm. To do it, press Keep as thread.");
     const { threadId: kept } = await service.keep(threadId);
-    // It runs as the Bot's conversations do: accept-edits where the provider has it, else its first mode (this one has auto and full).
-    expect(fake.sdk.threads.fork).toHaveBeenCalledWith({ sourceThreadId: threadId, visibility: "visible", title: "Best way to dry-age at home?", permissionMode: "auto" });
-    expect(kept).not.toBe(threadId);
-    expect(fake.threads.get(kept)).toMatchObject({ visibility: "visible", sourceThreadId: threadId });
-    expect(adopted).toEqual([kept]);
+    expect(kept).toBe("thr_conversation1");
+    expect(fake.sdk.threads.fork).not.toHaveBeenCalled();
+    const [started] = conversations;
+    expect(started!.text).toBe("Best way to dry-age at home?");
+    // The agent reads both turns, oldest first, without the Used line, and makes the change the latest asked for.
+    expect(started!.context).toMatch(/Q: Best way to dry-age at home\?\nA: A dedicated fridge with a fan\.\n\nQ: Remind me at 5pm to buy one\.\nA: I'd set a reminder/);
+    expect(started!.context).not.toContain("Used:");
+    expect(started!.context).toMatch(/make it now/);
     expect(fake.threads.get(threadId)).toMatchObject({ visibility: "hidden", archived: true });
-    // The ask's own thread stays out of Studio's lists; the fork is a conversation.
+    // The ask's own thread stays out of Studio's lists; the conversation is the Bot's.
     expect(store.hidden(threadId)).toBe(true);
     expect(store.hidden(kept)).toBe(false);
     expect(store.ofThread(kept)?.threadId).toBe(threadId);
     expect((await service.list({})).asks[0]).toMatchObject({ id: threadId, kept: true, keptThreadId: kept });
     // Twice is once.
     expect(await service.keep(threadId)).toEqual({ threadId: kept });
-    expect(fake.sdk.threads.fork).toHaveBeenCalledTimes(1);
+    expect(conversations).toHaveLength(1);
   });
 
-  it("leaves an ask an ask, with no stray fork, when keeping it fails", async () => {
-    let failing = true;
+  it("leaves an ask an ask, with no stray conversation, when keeping it fails", async () => {
+    let failing: "start" | "record" | null = "start";
+    const archived: string[] = [];
     service = new AskService({
       sdk: fake.sdk, store, settings: () => ({}), now: () => clock,
-      startConversation: async () => "thr_conversation",
-      adopt: async (threadId) => { adopted.push(threadId); if (failing) throw new Error("no Bot"); },
-      unadopt: (threadId) => { unadopted.push(threadId); },
+      startConversation: async () => { if (failing === "start") throw new Error("Make your Bot first."); return "thr_conversation"; },
       changed: () => {},
     });
+    fake.sdk.threads.archive.mockImplementation(async ({ threadId }: { threadId: string }) => { archived.push(threadId); return {}; });
     const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
     fake.answer(threadId, "A fridge.");
+    await expect(service.keep(threadId)).rejects.toThrow("Couldn't keep it as a thread");
+    expect(archived).toEqual([]);
+    // Started, then recording it failed: the conversation is archived, the ask stays an ask.
+    failing = "record";
+    const kept = vi.spyOn(store, "kept").mockImplementationOnce(() => { throw new Error("disk full"); });
     await expect(service.keep(threadId)).rejects.toBeInstanceOf(AskError);
-    const stray = adopted[0]!;
-    expect(fake.threads.get(stray)?.archived).toBe(true);
-    expect(fake.threads.get(threadId)?.archived).toBeUndefined();
+    expect(archived).toEqual(["thr_conversation"]);
     expect(store.get(threadId)).toMatchObject({ keptAt: null, keptThreadId: null });
-    failing = false;
-    const { threadId: kept } = await service.keep(threadId);
-    expect(store.get(threadId)?.keptThreadId).toBe(kept);
-  });
-
-  it("keeps an ask in place where BB can't fork it, and archives the Bot's row again when un-hiding fails", async () => {
-    fake.sdk.threads.fork.mockRejectedValue(new Error("HTTP 400: Provider antigravity does not support thread forks"));
-    const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
-    fake.answer(threadId, "A fridge.");
-    fake.sdk.threads.update.mockRejectedValueOnce(new Error("offline"));
-    await expect(service.keep(threadId)).rejects.toThrow("Couldn't keep it as a thread");
-    expect(adopted).toEqual([threadId]);
-    expect(unadopted).toEqual([threadId]);
     expect(store.hidden(threadId)).toBe(true);
-    expect(store.get(threadId)?.keptAt).toBeNull();
-    expect(await service.keep(threadId)).toEqual({ threadId });
-    expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
-    expect(fake.threads.get(threadId)?.archived).toBeUndefined();
-    expect(store.hidden(threadId)).toBe(false);
-    expect((await service.list({})).asks[0]).toMatchObject({ kept: true, keptThreadId: threadId });
-    expect(unadopted).toEqual([threadId]);
-  });
-
-  it("keeps in place without trying a fork when the provider declares none, and surfaces any other fork error", async () => {
-    const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
-    fake.answer(threadId, "A fridge.");
-    fake.sdk.threads.fork.mockRejectedValueOnce(new Error("HTTP 500: boom"));
-    await expect(service.keep(threadId)).rejects.toThrow("Couldn't keep it as a thread");
-    expect(adopted).toEqual([]);
-    expect(store.get(threadId)?.keptAt).toBeNull();
-    fake.sdk.providers.list.mockResolvedValue([{ id: "antigravity", available: true, capabilities: { permissionModes: ["accept-edits", "full"], fork: "none" } as { permissionModes: string[] } }]);
-    await service.catalog(true);
-    expect(await service.keep(threadId)).toEqual({ threadId });
-    expect(fake.sdk.threads.fork).toHaveBeenCalledTimes(1);
-    expect(adopted).toEqual([threadId]);
-    expect(fake.threads.get(threadId)?.visibility).toBe("visible");
+    kept.mockRestore();
+    failing = null;
+    expect(await service.keep(threadId)).toEqual({ threadId: "thr_conversation" });
+    expect(store.get(threadId)?.keptThreadId).toBe("thr_conversation");
+    expect(archived).toEqual(["thr_conversation", threadId]);
   });
 
   it("says it's working from the thread's status, not the event log", async () => {

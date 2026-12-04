@@ -18,7 +18,7 @@
 // An ask (src/ask/) runs hidden, without approvals and with the web, so a page it reads could try to act through
 // Studio: it gets only the reads in ASK_READS (an allowlist, so a new Studio tool stays out of asks until it's added).
 // It loads pages_read and studio_list_items and reaches the other reads on demand (a quick answer starts sooner with a
-// small prompt). A change waits for a normal thread (⌘↵), where the user watches.
+// small prompt). A change waits for Keep as thread (a normal Bot conversation), where the user watches.
 // The items tools (studio_list_items and the rest, src/server/collection-tools.ts) are on demand for Main, conversations
 // and leads; a worker or a runner lists and tags items but never deletes or moves them, nor drives the user's screen.
 
