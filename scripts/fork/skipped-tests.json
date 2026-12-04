@@ -939,6 +939,16 @@
       "title": "isolates failed cache restores while preserving healthy caches through a real frozen install",
       "localOnly": true,
       "reason": "Local only: the pnpm 9.15.0 frozen-install fixture exits 2 instead of 1 on the owner's Mac, on the desktop branch too; not a fork break."
+    },
+    {
+      "file": "packages/plugin-sdk/src/__tests__/api-audit-registry.test.ts",
+      "title": "documents every prefixed member in docs/api_to_audit.md",
+      "reason": "The fork keeps its SDK audit notes in docs/api_to_audit.fork.md and its Plugin Guide symbols in surfaces.fork.ts (withForkApiSymbols); this upstream test reads only docs/api_to_audit.md and the literal apiSymbols lists in surfaces.ts, so the fork's experimental_ app exports always fail it."
+    },
+    {
+      "file": "packages/plugin-sdk/src/__tests__/api-audit-registry.test.ts",
+      "title": "lists every @get-bb/plugin-sdk/app value export on a Plugin Guide surface",
+      "reason": "The fork keeps its SDK audit notes in docs/api_to_audit.fork.md and its Plugin Guide symbols in surfaces.fork.ts (withForkApiSymbols); this upstream test reads only docs/api_to_audit.md and the literal apiSymbols lists in surfaces.ts, so the fork's experimental_ app exports always fail it."
     }
   ],
   "removeLines": [
