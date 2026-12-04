@@ -9,6 +9,7 @@ import {
   toCodexThreadPermissionSettings,
   type CodexSessionOptions,
 } from "./session-params.js";
+import { CODEX_READ_ONLY_TOOLS_OFF_CONFIG } from "./ask-tools.fork.js";
 
 const AUTO: CodexSessionOptions = {
   permissionMode: "auto",
@@ -70,7 +71,7 @@ describe("Codex read-only sandbox per thread (BB Studio)", () => {
     });
   });
 
-  it("keeps the session config the same: the sandbox goes with the thread and each turn", () => {
+  it("adds only the tool switches to the session config: the sandbox goes with the thread and each turn", () => {
     const config = (options: CodexSessionOptions) =>
       buildCodexConfig({
         threadId: "bb-thread-1",
@@ -79,7 +80,10 @@ describe("Codex read-only sandbox per thread (BB Studio)", () => {
         options,
         supportsAgentsEnabled: true,
       });
-    expect(config({ ...AUTO, readOnlySandbox: true })).toEqual(config(AUTO));
+    expect(config({ ...AUTO, readOnlySandbox: true })).toEqual({
+      ...config(AUTO),
+      ...CODEX_READ_ONLY_TOOLS_OFF_CONFIG,
+    });
   });
 
   it("reads the flag from the provider's own metadata or from the plugin that started the thread, and only 'read-only' counts", () => {

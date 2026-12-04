@@ -2,6 +2,7 @@ import type { PluginProviderOptionsContext } from "@get-bb/plugin-sdk";
 import type { JsonValue } from "./generated/codex-app-server/schema/serde_json/JsonValue.js";
 import { CODEX_COMPUTER_USE_SERVER_NAME } from "./mcp-elicitation-permission.js";
 import { forkReadOnlySandboxRequested } from "./ask-sandbox.fork.js";
+import { CODEX_READ_ONLY_TOOLS_OFF_CONFIG } from "./ask-tools.fork.js";
 
 export const COMPUTER_USE_METADATA_KEY = "experimental_computerUse";
 
@@ -52,9 +53,14 @@ export function forkCodexSessionOptions(providerOptions: unknown): {
 
 export function applyForkCodexConfig(
   config: { [key in string]?: JsonValue },
-  options: { computerUseEnabled?: boolean } | undefined,
+  options:
+    | { computerUseEnabled?: boolean; readOnlySandbox?: boolean | null }
+    | undefined,
 ): void {
   if (options?.computerUseEnabled === false) {
     Object.assign(config, CODEX_COMPUTER_USE_OFF_CONFIG);
+  }
+  if (options?.readOnlySandbox === true) {
+    Object.assign(config, CODEX_READ_ONLY_TOOLS_OFF_CONFIG);
   }
 }
