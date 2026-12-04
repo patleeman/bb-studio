@@ -7946,6 +7946,134 @@
         "additionalProperties": false
       }
     },
+    "thread_footer": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "footer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "projectName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "machine": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "machineProviderId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "type",
+                          "machineProviderId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "branch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "environmentId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "providerId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reasoningLevel": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "permissionMode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "projectName",
+                  "machine",
+                  "branch",
+                  "environmentId",
+                  "providerId",
+                  "model",
+                  "reasoningLevel",
+                  "permissionMode"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "footer"
+        ],
+        "additionalProperties": false
+      }
+    },
     "bot_automation_table": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -539,6 +539,22 @@ export const rpcContract = defineRpcContract({
   bot_set_default_model: { input: z.object({ botId: z.string().min(1).max(200), providerId: z.string().min(1).max(100), model: z.string().min(1).max(200), reasoning: reasoningLevel.optional() }), output: botView },
   /** What a thread runs on now (its own model, read off BB), with the display name; null when BB doesn't say. */
   thread_model: { input: z.object({ threadId: z.string().min(1).max(200) }), output: z.object({ model: threadModel.nullable() }) },
+  /** What BB's composer shows for a thread, read off BB (src/thread-footer.ts): its project, machine, branch, model and permission mode; each null when BB doesn't say. For a thread whose composer Studio replaces. */
+  thread_footer: {
+    input: z.object({ threadId: z.string().min(1).max(200) }),
+    output: z.object({
+      footer: z.object({
+        projectName: z.string().nullable(),
+        machine: z.object({ id: z.string(), name: z.string(), type: z.string().nullable(), machineProviderId: z.string().nullable() }).nullable(),
+        branch: z.string().nullable(),
+        environmentId: z.string().nullable(),
+        providerId: z.string().nullable(),
+        model: z.string().nullable(),
+        reasoningLevel: z.string().nullable(),
+        permissionMode: z.string().nullable(),
+      }).nullable(),
+    }),
+  },
   /** Renames the Bot or changes its avatar. */
   /** Every automation of a Bot (the primary without botId) as one table (src/automation-table.ts): Studio's watchers, check-ins, reminders, runners, heartbeat and maintenance, with the bb automations behind them merged in, plus bb's own automations attributed to the Bot. Paused, disabled and finished ones included. */
   bot_automation_table: { input: forBot, output: automationTable },
