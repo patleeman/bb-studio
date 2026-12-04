@@ -9,6 +9,40 @@
   }
 }
 
+html[data-fork-cards]
+  [data-testid="app-layout-root"]:not([data-framed])
+  > [data-testid="app-sidebar-trigger-overlay"] {
+  translate: 0 var(--fork-cards-gap);
+}
+
+@media not ((width < 48rem) and (pointer: coarse)) {
+  html[data-fork-cards]
+    [data-testid="app-layout-root"]:not([data-framed])
+    > [data-variant="sidebar"][data-side="left"][data-state="collapsed"][data-collapsible="offcanvas"]
+    ~ [data-testid="app-sidebar-trigger-overlay"] {
+    translate: var(--fork-cards-gap)
+      calc(var(--fork-cards-gap) + (3rem - 38px) / 2);
+  }
+}
+
+@media (width < 48rem) and (pointer: fine) {
+  html[data-fork-cards]
+    [data-testid="app-layout-root"]:not([data-framed])
+    > [data-sidebar="panel"][data-side="left"][data-state="closed"]
+    ~ [data-testid="app-sidebar-trigger-overlay"] {
+    translate: var(--fork-cards-gap)
+      calc(var(--fork-cards-gap) + (3rem - 38px) / 2);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-fork-cards]
+    [data-testid="app-layout-root"]:not([data-framed])
+    > [data-testid="app-sidebar-trigger-overlay"] {
+    transition: translate 220ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
 :focus-visible:not(
   input,
   textarea,
