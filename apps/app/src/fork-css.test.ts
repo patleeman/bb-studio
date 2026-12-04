@@ -61,6 +61,100 @@ describe("fork.css", () => {
     );
   });
 
+  describe("the browser sidebar toggle under cards", () => {
+    // Whitespace-insensitive: every run of whitespace is one space.
+    const flat = css.replace(/\s+/gu, " ");
+    const root =
+      'html[data-fork-cards] [data-testid="app-layout-root"]:not([data-framed])';
+    const overlay = '[data-testid="app-sidebar-trigger-overlay"]';
+    const headerRow = "calc(var(--fork-cards-gap) + (3rem - 38px) / 2)";
+    const rules = [...flat.matchAll(/([^{}]*)\{([^{}]*)\}/gu)].map(
+      (match) => {
+        let depth = 0;
+        let media = "";
+        for (let i = (match.index ?? 0) - 1; i >= 0; i -= 1) {
+          if (flat[i] === "}") depth += 1;
+          if (flat[i] === "{") {
+            if (depth === 0) {
+              media = flat.slice(flat.lastIndexOf("@media", i), i).trim();
+              break;
+            }
+            depth -= 1;
+          }
+        }
+        return { selector: match[1]!.trim(), body: match[2]!.trim(), media };
+      },
+    );
+    const rule = (selector: string) => {
+      const found = rules.find((each) => each.selector === selector);
+      if (found === undefined) throw new Error(`no rule ${selector}`);
+      return found;
+    };
+
+    it("sits one card gap down everywhere, phones included: the rail's slot and the header row are both there", () => {
+      const base = rule(`${root} > ${overlay}`);
+      expect(base.media).toBe("");
+      expect(base.body).toBe("translate: 0 var(--fork-cards-gap);");
+    });
+
+    it("moves onto the header row, inside the card, when the sidebar is hidden with no rail: a wide window's offcanvas sidebar or the narrow drawer closed", () => {
+      const hidden = rule(
+        `${root} > [data-variant="sidebar"][data-side="left"][data-state="collapsed"][data-collapsible="offcanvas"] ~ ${overlay}`,
+      );
+      expect(hidden.media).toBe(
+        "@media not ((width < 48rem) and (pointer: coarse))",
+      );
+      expect(hidden.body).toBe(
+        `translate: var(--fork-cards-gap) ${headerRow};`,
+      );
+      const closed = rule(
+        `${root} > [data-sidebar="panel"][data-side="left"][data-state="closed"] ~ ${overlay}`,
+      );
+      expect(closed.media).toBe("@media (width < 48rem) and (pointer: fine)");
+      expect(closed.body).toBe(hidden.body);
+    });
+
+    it("stays in the rail's slot when the sidebar collapses to its rail", () => {
+      const movers = rules.filter(
+        (each) =>
+          each.selector.includes(overlay) && each.body.startsWith("translate:"),
+      );
+      expect(movers).toHaveLength(3);
+      for (const each of movers) {
+        if (each.selector.includes('[data-state="collapsed"]')) {
+          expect(each.selector).toContain('[data-collapsible="offcanvas"]');
+        }
+        expect(each.selector).not.toContain('[data-collapsible="rail"]');
+      }
+    });
+
+    it("leaves the framed desktop window's own title bar toggle alone, and phones' drawer states", () => {
+      for (const each of rules.filter((rule) =>
+        rule.selector.includes(overlay),
+      )) {
+        if (!each.selector.startsWith("html[data-fork-cards]")) continue;
+        expect(each.selector).toContain(':not([data-framed])');
+        expect(each.media).not.toBe(
+          "@media (width < 48rem) and (pointer: coarse)",
+        );
+      }
+    });
+
+    it("animates its move only when motion is welcome", () => {
+      const moves = rules.filter(
+        (each) =>
+          each.selector.includes(overlay) && each.body.includes("transition"),
+      );
+      expect(moves).toHaveLength(1);
+      expect(moves[0]!.media).toBe(
+        "@media (prefers-reduced-motion: no-preference)",
+      );
+      expect(moves[0]!.body).toBe(
+        "transition: translate 220ms cubic-bezier(0.32, 0.72, 0, 1);",
+      );
+    });
+  });
+
   it("uses no achromatic color literals", () => {
     expect(css).not.toMatch(/oklch\([^)]*\s0\s+0\)/u);
   });
