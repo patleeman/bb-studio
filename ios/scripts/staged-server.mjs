@@ -13,8 +13,8 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, open, rm, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdir, open, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { connect, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +73,14 @@ function run(cmd, args, { cwd = stagedDir, envExtra = {}, quiet = false } = {}) 
   });
 }
 
+function listening(candidate) {
+  return new Promise((r) => {
+    const socket = connect(candidate, "127.0.0.1");
+    socket.once("connect", () => { socket.destroy(); r(true); });
+    socket.once("error", () => r(false));
+  });
+}
+
 function portFree(candidate) {
   return new Promise((r) => {
     const s = createServer();
@@ -96,8 +104,11 @@ async function pickPortPair(requested) {
   throw new Error("Could not find a free consecutive loopback port pair");
 }
 
-// One start at a time through the shared steps. A lock left by a start that
-// died (its pid gone, or no pid an hour after it was taken) is taken over.
+// One start at a time through the shared steps: a lock folder in the temp
+// folder holding the starter's pid. A lock whose pid is gone, or that still
+// has no pid 60 s after it was made (its starter died before writing it), is
+// taken over: by one waiter at a time (it makes `takeover` inside the lock),
+// and only if the lock is still the one it judged dead (same inode).
 const lockDir = join(tmpdir(), "bb-ios-staged-start.lock");
 function alive(pid) {
   try {
@@ -107,6 +118,39 @@ function alive(pid) {
     return err.code === "EPERM";
   }
 }
+function lockPid() {
+  try {
+    return Number(readFileSync(join(lockDir, "pid"), "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+const statOrNull = (path) => stat(path).catch(() => null);
+
+// Moves a dead lock aside; false when it isn't ours to take.
+async function takeOver(seen) {
+  const claim = join(lockDir, "takeover");
+  try {
+    await mkdir(claim);
+  } catch (err) {
+    if (err.code !== "EEXIST") return false;
+    // Another waiter is taking over; one that died doing it leaves its claim.
+    const old = await statOrNull(claim);
+    if (old && Date.now() - old.birthtimeMs > 60_000) await rmdir(claim).catch(() => {});
+    return false;
+  }
+  const now = await statOrNull(lockDir);
+  const holder = lockPid();
+  if (!now || now.ino !== seen.ino || (holder && alive(holder))) {
+    await rmdir(claim).catch(() => {});
+    return false;
+  }
+  const stale = `${lockDir}.stale-${process.pid}-${Date.now()}`;
+  await rename(lockDir, stale);
+  await rm(stale, { recursive: true, force: true });
+  return true;
+}
+
 async function withStartLock(fn) {
   const deadline = Date.now() + 15 * 60_000;
   let waiting = false;
@@ -117,11 +161,11 @@ async function withStartLock(fn) {
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
     }
-    const holder = Number((() => { try { return readFileSync(join(lockDir, "pid"), "utf8"); } catch { return "0"; } })());
-    const age = await stat(lockDir).then((s) => Date.now() - s.mtimeMs, () => 0);
-    if ((holder && !alive(holder)) || (!holder && age > 60_000)) {
-      await rm(lockDir, { recursive: true, force: true });
-      continue;
+    const seen = await statOrNull(lockDir);
+    if (!seen) continue;
+    const holder = lockPid();
+    if (holder ? !alive(holder) : Date.now() - seen.birthtimeMs > 60_000) {
+      if (await takeOver(seen)) continue;
     }
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${lockDir} (held by pid ${holder || "?"})`);
     if (!waiting) process.stdout.write(`Waiting for another staged start (pid ${holder || "?"})...\n`);
@@ -132,7 +176,12 @@ async function withStartLock(fn) {
   try {
     return await fn();
   } finally {
-    await rm(lockDir, { recursive: true, force: true });
+    // Only our own lock: a waiter may have taken it over had we looked dead.
+    if (lockPid() === process.pid) {
+      const done = `${lockDir}.done-${process.pid}-${Date.now()}`;
+      await rename(lockDir, done).catch(() => {});
+      await rm(done, { recursive: true, force: true });
+    }
   }
 }
 
@@ -222,6 +271,13 @@ async function boot() {
   while (!(await healthy(serverUrl))) {
     if (Date.now() - startedAt > 90_000) {
       throw new Error(`Staged BB did not become healthy; see ${join(stagedDir, "launcher.log")}`);
+    }
+    await sleep(500);
+  }
+  // The host daemon's port too: the lock holds until both are taken.
+  while (!(await listening(chosenPort + 1))) {
+    if (Date.now() - startedAt > 90_000) {
+      throw new Error(`Staged BB's host daemon did not listen on ${chosenPort + 1}; see ${join(stagedDir, "launcher.log")}`);
     }
     await sleep(500);
   }
