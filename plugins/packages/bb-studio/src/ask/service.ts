@@ -23,6 +23,13 @@ import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approva
 
 /** The pluginMetadata flag an ask's thread starts with, so its session is set up as an ask before any row exists. */
 export const ASK_METADATA_KEY = "studioAsk";
+/**
+ * What an ask's thread is spawned with: the ask flag, and two the provider reads from the plugin that started the
+ * thread (BB Studio's codex-ask-sandbox and codex-computer-use seams; others ignore them). Codex runs the ask's shell
+ * in its read-only sandbox with no network and no escalation, and without Computer Use: a page the ask reads can't
+ * act through the shell (Studio's own tools are reads only: tool-scope.ts ASK_READS). Codex's web search still works.
+ */
+export const ASK_THREAD_METADATA = { [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false } as const;
 
 export class AskError extends Error {
   constructor(message: string, readonly code: "not_found" | "invalid" | "unavailable" = "invalid") { super(message); }
@@ -273,7 +280,7 @@ export class AskService {
       ...(reasoningLevel ? { reasoningLevel } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       executionInputSources: { providerId: "explicit", model: "explicit", ...(reasoningLevel ? { reasoningLevel: "explicit" } : {}), ...(permissionMode ? { permissionMode: "explicit" } : {}) },
-      pluginMetadata: { [ASK_METADATA_KEY]: true },
+      pluginMetadata: ASK_THREAD_METADATA,
     }));
     } catch (error) { spawned(); throw error; }
     const threadId = typeof made.id === "string" ? made.id : null;

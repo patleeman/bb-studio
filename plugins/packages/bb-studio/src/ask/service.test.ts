@@ -98,8 +98,10 @@ describe("Ask's service", () => {
     const spawn = fake.sdk.threads.spawn.mock.calls[0]![0];
     expect(spawn).toMatchObject({
       projectId: PERSONAL_PROJECT_ID, visibility: "hidden", providerId: "antigravity", model: "claude-sonnet-5-5", permissionMode: "auto",
-      environment: { type: "host", hostId: "host_1", workspace: { type: "personal" } }, pluginMetadata: { [ASK_METADATA_KEY]: true },
+      environment: { type: "host", hostId: "host_1", workspace: { type: "personal" } },
     });
+    // Seeded at the spawn, so Codex's first turn already runs read-only, with no network and no Computer Use.
+    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false });
     expect(store.hidden(threadId)).toBe(true);
     expect(store.spawning()).toEqual([]);
     expect(changed).toEqual([threadId]);
