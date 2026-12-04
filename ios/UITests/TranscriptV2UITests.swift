@@ -209,8 +209,8 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         // 29, the one before it 28, both far up from the end.
         let start = record("find: before")
         field.typeText("Duo message 2")
-        // The keyboard down: the transcript's inset doesn't count it, so a
-        // match centered in the transcript can sit under the keyboard.
+        // Known app issue, not a test quirk: the transcript's inset doesn't
+        // count the keyboard, so Find centers a match under it. Keyboard down.
         command("dismiss")
         let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Duo message 29.'")).firstMatch
         expectation(for: NSPredicate { _, _ in self.inView(newest) }, evaluatedWith: nil)
@@ -443,7 +443,8 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
     }
 
     /// On the screen: hittable, or in `split` (the conversation's page is
-    /// wider than the simulator's screen) between the bar and the composer.
+    /// wider than the simulator's screen) between the bar and the composer,
+    /// its middle across the screen's width.
     private func inView(_ element: XCUIElement) -> Bool {
         guard element.exists else { return false }
         if element.isHittable { return true }
@@ -451,7 +452,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         let frame = element.frame
         // Over the composer, or the find bar where it stands in for it.
         let bottom = composer.exists ? composer.frame.minY : app.frame.height - 60
-        return frame.minY >= 60 && frame.maxY <= bottom
+        return frame.minY >= 60 && frame.maxY <= bottom && (0..<466).contains(frame.midX)
     }
 
     /// Edit put the message back in the composer: in a Bot conversation a chip
@@ -595,6 +596,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
     /// Launched straight into the wide window (`-qaDuoColdWide`), the
     /// simulator's control strip keeps only a Back, not the conversation's
     /// bar; folded and unfolded once, it has it (⋯ among them).
+    /// Known app issue, not a test quirk: the fold works around it.
     private func settleTheStrip() {
         command("outer")
         Thread.sleep(forTimeInterval: 2)

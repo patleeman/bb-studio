@@ -50,7 +50,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
 
     /// Memory's Search: in the bar, or in the system's More where the bar's buttons overflow.
     private func openMemorySearch(file: StaticString = #filePath, line: UInt = #line) {
-        if element("memorySearch").exists { return activate("memorySearch") }
+        if element("memorySearch").waitForExistence(timeout: 3) { return activate("memorySearch") }
         let more = app.buttons["BottomOverflowBarButtonItem"].firstMatch
         XCTAssertTrue(more.exists, "Search in the bar or in its More", file: file, line: line)
         more.tap()
