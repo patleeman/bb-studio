@@ -642,9 +642,9 @@
       "budget": 12
     },
     "apps/server/src/services/system/app-keybindings.ts": {
-      "seam": "close-all",
-      "intent": "The default keymap binds panel.closeAll to Mod+Alt+W (⌥⌘W on a Mac), desktop only, in the main surface without a modal, right after panel.close.",
-      "budget": 1
+      "seam": "close-all, ask-shortcut",
+      "intent": "The default keymap binds panel.closeAll to Mod+Alt+W (⌥⌘W on a Mac), desktop only, in the main surface without a modal, right after panel.close. panel.toggle (the side panel) is Mod+Alt+J (⌥⌘J) instead of Mod+J, so Mod+J is free for Studio's Ask field, a plugin command whose default would otherwise be dropped as a conflict.",
+      "budget": 3
     },
     "apps/app/src/lib/app-command-metadata.ts": {
       "seam": "close-all",
