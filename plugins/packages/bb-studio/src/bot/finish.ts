@@ -12,9 +12,11 @@
 //    the conversation in Studio (bot_threads.archived_at, finished_summary),
 //    sends Main an agent-only note with the summary that has the Bot answer
 //    with the `::finished{thread="…"}` card, and sets Main's row to
-//    "Archived “<title>”", and queues the conversation's one skill review
-//    pass (src/skill-learning.ts). BB's own archive follows once the
-//    conversation's turn is over.
+//    "Archived “<title>”". BB's own archive follows once the conversation's
+//    turn is over; just before it, the conversation's one skill review pass
+//    forks it (BB can't fork an archived thread; src/skill-learning.ts).
+//    That start waits at most REVIEW_START_WAIT_MS, and the archive happens
+//    whether or not it started; the review gets its prompt after the archive.
 // 3. If the turn ends (or fails) without bot_finish_done, or nothing happens
 //    for FINISH_TIMEOUT_MS, Studio finishes it with a summary built from the
 //    conversation's last replies (or a summary model's).
@@ -36,17 +38,24 @@ import { memoryPath } from "../memory/shared";
 
 type Sdk = BbPluginApi["sdk"];
 
+/** A skill review fork that exists and hasn't had its prompt (src/skill-learning.ts OpenedReview). */
+export interface OpenedReview { forkId: string; launch(): Promise<void> }
+
+const missing = (error: unknown) => (error as { status?: number })?.status === 404 || /not found/i.test(String((error as Error)?.message ?? ""));
+
 /** How long a finish waits for bot_finish_done before Studio writes the summary itself. */
 export const FINISH_TIMEOUT_MS = 10 * 60_000;
 /** An idle within this of the request is the turn before the finish, not its own. */
 const IDLE_GRACE_MS = 1_500;
 const BUSY = new Set(["starting", "active", "stopping", "pending", "provisioning"]);
+/** How long BB's archive waits for the skill review's fork; past it, the archive goes ahead without it. */
+export const REVIEW_START_WAIT_MS = 10_000;
 
 export type FinishState = "finishing" | "finished" | "reopened";
 
 interface Row {
   thread_id: string; bot_id: string; title: string; state: string; requested_at: number; deadline_at: number;
-  finished_at: number | null; via: string | null; bb_archive_pending: number;
+  finished_at: number | null; via: string | null; bb_archive_pending: number; review_pending: number;
 }
 
 const quietArchives = new Set<string>();
@@ -144,11 +153,20 @@ export interface FinishDeps {
   now?(): number;
   providerReady?(providerId: string): Promise<boolean>;
   summarize?(input: { threadId: string; title: string; prompt: string }): Promise<string | null>;
-  /** The conversation is archived with its summary: its one skill review pass (src/skill-learning.ts). */
-  reviewArchived?(botId: string, threadId: string): void;
+  /**
+   * The conversation's one skill review pass (src/skill-learning.ts), called
+   * just before BB archives it: its fork, launched after the archive, or null
+   * when it didn't start.
+   */
+  reviewBeforeArchive?(botId: string, threadId: string): Promise<OpenedReview | null>;
+  /** Runs BB's archive so that it doesn't take the review fork with it. */
+  keepThroughArchive?(forkId: string, archive: () => Promise<void>): Promise<void>;
 }
 
 export class BotFinish {
+  /** Conversations whose BB archive is under way: an idle and the sweep don't both archive (and review) one. */
+  private readonly archiving = new Set<string>();
+
   constructor(private readonly deps: FinishDeps) {}
 
   private now(): number { return this.deps.now?.() ?? Date.now(); }
@@ -281,7 +299,7 @@ export class BotFinish {
     const text = summary.trim();
     this.deps.db.transaction(() => {
       this.deps.threads.finish(threadId, text);
-      this.deps.db.prepare("UPDATE bot_finishes SET state = 'finished', finished_at = ?, via = ?, bb_archive_pending = 1 WHERE thread_id = ?").run(now, via, threadId);
+      this.deps.db.prepare("UPDATE bot_finishes SET state = 'finished', finished_at = ?, via = ?, bb_archive_pending = 1, review_pending = ? WHERE thread_id = ?").run(now, via, options.quiet ? 0 : 1, threadId);
     })();
     const main = options.quiet ? null : this.deps.mainOf(rec.botId);
     if (main) {
@@ -293,21 +311,51 @@ export class BotFinish {
       } as never).catch((error: unknown) => this.deps.log(`Finish: posting to Main failed: ${error instanceof Error ? error.message : String(error)}`));
     }
     await this.archiveIfIdle(threadId);
-    if (!options.quiet) {
-      try { this.deps.reviewArchived?.(rec.botId, threadId); } catch (error) { this.deps.log(`Finish: queuing the skill review failed: ${error instanceof Error ? error.message : String(error)}`); }
-    }
     this.deps.changed([{ botId: rec.botId, kinds: ["conversations"] }]);
     return this.view(threadId)!;
   }
 
-  /** BB archives the conversation once it isn't in a turn (a tool call is mid-turn). */
+  /**
+   * BB archives the conversation once it isn't in a turn (a tool call is
+   * mid-turn). Its skill review forks it first, from the idle conversation.
+   */
   private async archiveIfIdle(threadId: string): Promise<void> {
-    const row = this.row(threadId);
-    if (!row?.bb_archive_pending || row.state !== "finished") return;
-    const thread = await this.deps.sdk.threads.get({ threadId }).catch(() => null) as ThreadFacts | null;
-    if (thread && BUSY.has(thread.status ?? "")) return;
-    if (thread && !thread.archivedAt) await this.deps.sdk.threads.archive({ threadId }).catch((error: unknown) => this.deps.log(`Finish: archiving ${threadId} in BB failed: ${error instanceof Error ? error.message : String(error)}`));
-    this.deps.db.prepare("UPDATE bot_finishes SET bb_archive_pending = 0 WHERE thread_id = ?").run(threadId);
+    if (this.archiving.has(threadId)) return;
+    this.archiving.add(threadId);
+    try {
+      const row = this.row(threadId);
+      if (!row?.bb_archive_pending || row.state !== "finished") return;
+      // Unreadable for now: the sweep tries again. Gone: nothing to archive.
+      let thread: ThreadFacts | null;
+      try { thread = await this.deps.sdk.threads.get({ threadId }) as ThreadFacts; } catch (error) { if (!missing(error)) return; thread = null; }
+      if (thread && BUSY.has(thread.status ?? "")) return;
+      if (thread && !thread.archivedAt) {
+        const archive = () => this.deps.sdk.threads.archive({ threadId }).then(() => {}, (error: unknown) => this.deps.log(`Finish: archiving ${threadId} in BB failed: ${error instanceof Error ? error.message : String(error)}`));
+        const pending = row.review_pending ? this.startReview(row.bot_id, threadId) : null;
+        const review = pending ? await this.inTime(pending, threadId) : null;
+        if (review && this.deps.keepThroughArchive) await this.deps.keepThroughArchive(review.forkId, archive).catch((error: unknown) => this.deps.log(`Finish: ${error instanceof Error ? error.message : String(error)}`));
+        else await archive();
+        // The review's prompt goes after the archive, even when its fork came too late for it: a fork the
+        // archive took with it closes as "Couldn't start" at once.
+        if (pending) void pending.then((late) => late?.launch()).catch((error: unknown) => this.deps.log(`Finish: the skill review of ${threadId}: ${error instanceof Error ? error.message : String(error)}`));
+      }
+      this.deps.db.prepare("UPDATE bot_finishes SET bb_archive_pending = 0, review_pending = 0 WHERE thread_id = ?").run(threadId);
+    } finally {
+      this.archiving.delete(threadId);
+    }
+  }
+
+  /** Starts the skill review's fork; null on any failure. Never rejects. */
+  private startReview(botId: string, threadId: string): Promise<OpenedReview | null> {
+    const failed = (error: unknown) => { this.deps.log(`Finish: the skill review of ${threadId} didn't start (${error instanceof Error ? error.message : String(error)}); archiving without it.`); return null; };
+    return Promise.resolve().then(() => this.deps.reviewBeforeArchive?.(botId, threadId) ?? null).catch(failed);
+  }
+
+  /** The review's fork if it exists within REVIEW_START_WAIT_MS, else null. */
+  private async inTime(pending: Promise<OpenedReview | null>, threadId: string): Promise<OpenedReview | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => { timer = setTimeout(() => { this.deps.log(`Finish: the skill review of ${threadId} is slow to start; archiving without waiting.`); done(null); }, REVIEW_START_WAIT_MS); });
+    try { return await Promise.race([pending, late]); } finally { clearTimeout(timer); }
   }
 
   /** Step 3: Studio's summary from the last replies. */
@@ -359,7 +407,7 @@ export class BotFinish {
     const rec = this.deps.threads.get(threadId);
     if (!rec || rec.kind !== "conversation") throw new Error("That thread isn't a conversation.");
     this.deps.threads.reopen(threadId);
-    this.deps.db.prepare("UPDATE bot_finishes SET state = 'reopened', bb_archive_pending = 0 WHERE thread_id = ?").run(threadId);
+    this.deps.db.prepare("UPDATE bot_finishes SET state = 'reopened', bb_archive_pending = 0, review_pending = 0 WHERE thread_id = ?").run(threadId);
     const thread = await this.deps.sdk.threads.get({ threadId }).catch(() => null) as ThreadFacts | null;
     if (thread?.archivedAt) await this.deps.sdk.threads.unarchive({ threadId }).catch((error: unknown) => this.deps.log(`Reopen: unarchiving ${threadId} in BB failed: ${error instanceof Error ? error.message : String(error)}`));
     this.deps.changed([{ botId: rec.botId, kinds: ["conversations"] }]);
