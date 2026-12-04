@@ -20,9 +20,13 @@ import { showHomeAsk } from "../../ask/ui/state";
 const QUICK = "quick";
 
 /** What a quick ask reads about the item: its kind, publisher, title and payload (clipped). */
+/** ask.start takes at most 8,000 characters about the item. */
+const ABOUT_MAX = 8_000;
+
 export function aboutItem(item: FeedItem): string {
   const payload = JSON.stringify(item.payload ?? {});
-  return [`${KIND_NOUN[item.kind] ?? item.kind} from ${item.publisher.title}: ${item.title}`, payload.length > 6_000 ? `${payload.slice(0, 6_000)}…` : payload].join("\n\n");
+  const text = [`${KIND_NOUN[item.kind] ?? item.kind} from ${item.publisher.title}: ${item.title}`, payload.length > 6_000 ? `${payload.slice(0, 6_000)}…` : payload].join("\n\n");
+  return text.length > ABOUT_MAX ? `${text.slice(0, ABOUT_MAX - 1)}…` : text;
 }
 
 const POLL_MS = 1_000;
@@ -222,7 +226,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
             {recent.map((each) => <DropdownMenuItem key={each.threadId} onSelect={() => setPicked(each.threadId)}>{each.title}</DropdownMenuItem>)}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setPicked("new")} data-testid="home-ask-new">New conversation</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setPicked(QUICK)} data-testid="home-ask-quick">Quick<span className="ml-3 text-[11px] text-muted-foreground">answer here, no thread</span></DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPicked(QUICK)} data-testid="home-ask-quick">Quick</DropdownMenuItem>
             {picked && picked !== "new" && picked !== QUICK ? (
               <DropdownMenuItem onSelect={() => setDefault(picked)} data-testid="home-ask-default">Always ask {name(picked)} about {item.publisher.title}</DropdownMenuItem>
             ) : null}

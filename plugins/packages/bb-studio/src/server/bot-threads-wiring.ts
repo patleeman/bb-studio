@@ -206,7 +206,7 @@ export function setupBotThreads({
       runnerBot: (threadId) => runners.forThread(threadId)?.bot_id ?? null,
       leadThreads: new Set(projectLeads.list().flatMap((lead) => (lead.projectId !== PERSONAL_PROJECT_ID && lead.leadThreadId ? [lead.leadThreadId] : []))),
       internal: learning.reviewThreads(),
-      ask: (thread) => asks.hidden(thread.id) || (asks.spawning() && askSpawn(thread)),
+      ask: (thread) => asks.hidden(thread.id) || askSpawn(thread, asks.spawning()),
       managedBot: (threadId) => ownedThreads.ownerOf(threadId),
     }),
     isAsk: (threadId) => asks.hidden(threadId),

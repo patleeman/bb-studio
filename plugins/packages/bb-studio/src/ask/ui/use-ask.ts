@@ -11,7 +11,7 @@ import { ASK_CHANGED_CHANNEL, type AskDetail } from "../contract";
 const WAIT_MS = 12_000;
 const RETRY_MS = 1_500;
 
-export function useAskDetail(id: string | null): { detail: AskDetail | null; error: string | null } {
+export function useAskDetail(id: string | null): { detail: AskDetail | null; error: string | null; refresh(): void } {
   const call = useCall();
   const [detail, setDetail] = useState<AskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,12 +37,15 @@ export function useAskDetail(id: string | null): { detail: AskDetail | null; err
     })();
     return () => { live = false; };
   }, [call, id]);
-  // Kept, added to a thread, a follow-up sent: the record changed without a new event yet.
+  // Kept, added to a thread, a follow-up sent, an approval answered: the record changed without a new event yet.
+  const refresh = useCallback(() => {
+    if (!id) return;
+    void call("ask.get", { id }).then((next) => setDetail((current) => (current && current.seq > next.seq ? { ...current, ask: next.ask, waiting: next.waiting } : next)), () => {});
+  }, [call, id]);
   useRealtime(ASK_CHANGED_CHANNEL, useCallback((event: unknown) => {
-    if (!id || (event as { id?: string } | null)?.id !== id) return;
-    void call("ask.get", { id }).then((next) => setDetail((current) => (current && current.seq > next.seq ? { ...current, ask: next.ask } : next)), () => {});
-  }, [call, id]));
-  return { detail, error };
+    if ((event as { id?: string } | null)?.id === id) refresh();
+  }, [id, refresh]));
+  return { detail, error, refresh };
 }
 
 /** The ask history, newest first; `query` searches every ask. Reloads when any ask changes. */
@@ -67,6 +70,36 @@ export function useAskList(query: string, enabled: boolean) {
   return asks?.filter((ask): ask is NonNullable<typeof ask> => !!ask) ?? null;
 }
 
+/** Whether ⌘J is the field's here (read once a view). */
+export function useAskShortcut(): boolean {
+  return useLive("ask.shortcut", {}, { pollMs: 0 }).data?.modJ ?? false;
+}
+
 export function useAskModels() {
   return useLive("ask.models", {}, { pollMs: 0 }).data;
 }
+
+/** Whether threads are asks' (kept or not), per thread; asked once each. */
+const askThreads = new Map<string, boolean | Promise<boolean>>();
+
+export function useIsAskThread(threadId: string): boolean {
+  const call = useCall();
+  const known = askThreads.get(threadId);
+  const [isAsk, setIsAsk] = useState(known === true);
+  useEffect(() => {
+    let live = true;
+    const cached = askThreads.get(threadId);
+    if (typeof cached === "boolean") { setIsAsk(cached); return; }
+    const pending = cached ?? call("ask.isAsk", { threadId }).then((result) => result.ask, () => false);
+    if (!cached) {
+      askThreads.set(threadId, pending);
+      void pending.then((value) => { askThreads.set(threadId, value); });
+    }
+    void pending.then((value) => { if (live) setIsAsk(value); });
+    return () => { live = false; };
+  }, [call, threadId]);
+  return isAsk;
+}
+
+/** Forgets what useIsAskThread learned (tests). */
+export function resetAskThreads(): void { askThreads.clear(); }

@@ -12,6 +12,8 @@ import { isTypingTarget, keyInScope } from "../../ui/typing-target";
 import { useCall } from "../../ui/live";
 import { splitUsed } from "../answer";
 import type { AskExchangeView } from "../contract";
+import type { ApprovalView } from "../../worker-approvals";
+import { ApprovalPanel, useResolve } from "../../ui/conversations/ApprovalCard";
 import { AskFollowUp, choiceInput, type AskChoice } from "./AskFollowUp";
 import { ExchangeAnswer, sourceLine, UsedLine } from "./AskAnswer";
 import { useAskDetail } from "./use-ask";
@@ -27,6 +29,17 @@ export function copyText(exchanges: readonly AskExchangeView[]): string {
 
 function Key({ children }: { children: string }) {
   return <kbd className="ml-1.5 rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{children}</kbd>;
+}
+
+/** An approval the ask's agent waits on: BB's own Approve / Deny, here, since nobody else sees the ask's thread. */
+function AskApproval({ askId, title, approval, after }: { askId: string; title: string; approval: ApprovalView; after(): void }) {
+  const resolve = useResolve(askId, approval.id, after);
+  return (
+    <div className="mt-3">
+      <ApprovalPanel worker={{ threadId: askId, title }} approval={approval} state={resolve.decided ?? approval.state} busy={resolve.busy} error={resolve.error}
+        onDecide={(decision) => void resolve.decide(decision)} testId="ask-approval" />
+    </div>
+  );
 }
 
 const ACTION = "inline-flex h-[30px] items-center rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-state-hover disabled:opacity-50";
@@ -46,7 +59,7 @@ export interface AskViewProps {
 
 export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThread, onReplaced }: AskViewProps) {
   const call = useCall();
-  const { detail, error: loadError } = useAskDetail(id);
+  const { detail, error: loadError, refresh } = useAskDetail(id);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -178,6 +191,13 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
               <ExchangeAnswer exchange={exchange} />
             </div>
           ))}
+          {working ? detail?.waiting.approvals.map((approval) => <AskApproval key={approval.id} askId={id} title={ask?.title ?? "Ask"} approval={approval} after={refresh} />) : null}
+          {working && detail?.waiting.question ? (
+            <p data-testid="ask-question-waiting" className="mt-3 flex items-center gap-2 text-[13px] text-muted-foreground">
+              Waiting for your answer
+              <button type="button" className={ACTION} onClick={() => onOpenThread(id, ask?.title ?? "Ask")}>Open thread</button>
+            </p>
+          ) : null}
         </div>
       </div>
       {/* Pinned under the answer, so a long one keeps them in reach. */}

@@ -4,6 +4,7 @@
 // ASK_CHANGED_CHANNEL so open views reload.
 import type { defineRpcContract as sdkDefineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { approvalView } from "../worker-approvals";
 
 // The desktop imports this contract, and a plugin frontend bundle can't
 // resolve the root SDK. The SDK helper only returns its argument.
@@ -67,6 +68,8 @@ const detail = z.object({
   exchanges: z.array(askExchange),
   /** The ask's thread is answering. */
   working: z.boolean(),
+  /** What it waits on the user for while answering: approvals (Approve / Deny in the view) and whether a question waits. */
+  waiting: z.object({ approvals: z.array(approvalView), question: z.boolean() }),
   /** Pass back as `afterSeq` to wait for the next change. */
   seq: z.number(),
 });
@@ -116,6 +119,10 @@ export const askRpcContract = defineRpcContract({
   "ask.keep": { input: z.object({ id }), output: z.object({ threadId: z.string() }) },
   /** Add to thread: the latest answer goes into `threadId` as a message from the ask (not the user's), which that thread's agent doesn't answer. */
   "ask.addToThread": { input: z.object({ id, threadId: id }), output: z.object({ ok: z.literal(true) }) },
+  /** Whether a thread is an ask's, kept or not (its ```ask blocks draw as cards only there). */
+  "ask.isAsk": { input: z.object({ threadId: id }), output: z.object({ ask: z.boolean() }) },
+  /** Whether ⌘J (Ctrl+J) focuses the Ask field here (the field shows its hint only then). */
+  "ask.shortcut": { input: z.object({}), output: z.object({ modJ: z.boolean() }) },
   /** Stops an ask's answer. */
   "ask.stop": { input: z.object({ id }), output: z.object({ ok: z.literal(true) }) },
   /** The models Ask uses now (each tier's, from Settings › Ask or the defaults) and the ones the Quick picker offers. */

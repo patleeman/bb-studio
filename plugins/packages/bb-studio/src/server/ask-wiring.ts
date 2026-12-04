@@ -35,7 +35,7 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
     adopt: async (threadId, title) => {
       const botThreads = getBotThreads();
       const botId = botThreads.botOrCurrent(undefined);
-      if (!botId) return;
+      if (!botId) throw new AskError("There's no Bot to keep it with.", "unavailable");
       botThreads.store.adoptConversation(threadId, botId, { title });
       await bb.sdk.threads.updatePluginMetadata({ threadId, pluginId: bb.pluginId, remove: [ASK_METADATA_KEY] }).catch(() => undefined);
     },
@@ -61,12 +61,14 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
     "ask.get": (input, context) => run(context, () => service.get(input)),
     "ask.keep": ({ id }, context) => run(context, () => service.keep(id)),
     "ask.addToThread": ({ id, threadId }, context) => run(context, () => service.addToThread(id, threadId)),
+    "ask.isAsk": ({ threadId }, context) => run(context, () => ({ ask: asks.get(threadId) != null })),
     "ask.stop": ({ id }, context) => run(context, () => service.stop(id)),
     "ask.models": (_input, context) => run(context, () => service.models()),
+    "ask.shortcut": (_input, context) => run(context, () => service.shortcut()),
   });
 
   bb.events.on("thread.idle", ({ thread }) => {
-    if (!asks.get(thread.id)) return;
+    if (!asks.hidden(thread.id)) return;
     void service.idle(thread.id).catch((error) => bb.log.warn(`Ask: recording ${thread.id}'s answer failed: ${String((error as Error)?.message ?? error)}`));
   });
 

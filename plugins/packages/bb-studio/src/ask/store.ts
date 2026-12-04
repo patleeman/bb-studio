@@ -54,9 +54,12 @@ function row(raw: Raw): AskRow {
   };
 }
 
+/** What an ask's spawn asked BB for, to know its thread before the row is written. */
+export interface AskSpawn { title: string; providerId: string }
+
 export class AskStore {
   private hiddenIds: Set<string> | null = null;
-  private spawns = 0;
+  private readonly spawns: AskSpawn[] = [];
 
   constructor(private readonly db: Database.Database, private readonly now: () => number = Date.now) {}
 
@@ -72,14 +75,25 @@ export class AskStore {
     return !!threadId && this.ids().has(threadId);
   }
 
-  /** An ask's thread is being spawned: BB's thread.created can come before its row, so the classifier treats a matching new thread as an ask. Call the result when done. */
-  beginSpawn(): () => void {
-    this.spawns += 1;
+  /**
+   * An ask's thread is being spawned: BB's thread.created can come before its
+   * row, so the classifier takes a new thread with this spawn's title and
+   * provider for the ask. Call the result when done.
+   */
+  beginSpawn(spawn: AskSpawn): () => void {
+    const entry = { ...spawn };
+    this.spawns.push(entry);
     let done = false;
-    return () => { if (!done) { done = true; this.spawns -= 1; } };
+    return () => {
+      if (done) return;
+      done = true;
+      const at = this.spawns.indexOf(entry);
+      if (at >= 0) this.spawns.splice(at, 1);
+    };
   }
 
-  spawning(): boolean { return this.spawns > 0; }
+  /** The ask spawns under way, for the classifier (src/ask/hidden.ts). */
+  spawning(): readonly AskSpawn[] { return this.spawns; }
 
   get(threadId: string): AskRow | null {
     const raw = this.db.prepare("SELECT * FROM asks WHERE thread_id = ?").get(threadId) as Raw | undefined;

@@ -323,7 +323,7 @@ export interface LiveActivityDeps {
   seeds?: ThreadSeeds;
   /** The catch-up for the first turn after a provider move (src/provider-move/handoff.ts). */
   moves?: { forTurn(threadId: string, move: ProviderMoveInput): Promise<string | null>; settled(threadId: string): Promise<void> };
-  /** An ask's hidden thread (src/ask/): its turns get no digest, and it isn't recorded as activity. */
+  /** An ask's hidden thread (src/ask/): its turns get no Elsewhere digest. */
   isAsk?(threadId: string): boolean;
 }
 

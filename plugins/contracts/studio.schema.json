@@ -58477,6 +58477,73 @@
           "working": {
             "type": "boolean"
           },
+          "waiting": {
+            "type": "object",
+            "properties": {
+              "approvals": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "resolving",
+                        "approved",
+                        "approved-session",
+                        "denied",
+                        "gone"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "short": {
+                      "type": "string"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "decisions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "allow_once",
+                          "allow_for_session",
+                          "deny"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "title",
+                    "short",
+                    "lines",
+                    "decisions"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "question": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "approvals",
+              "question"
+            ],
+            "additionalProperties": false
+          },
           "seq": {
             "type": "number"
           }
@@ -58485,6 +58552,7 @@
           "ask",
           "exchanges",
           "working",
+          "waiting",
           "seq"
         ],
         "additionalProperties": false
@@ -58551,6 +58619,55 @@
         },
         "required": [
           "ok"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ask.isAsk": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ask": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ask"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ask.shortcut": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {}
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "modJ": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "modJ"
         ],
         "additionalProperties": false
       }

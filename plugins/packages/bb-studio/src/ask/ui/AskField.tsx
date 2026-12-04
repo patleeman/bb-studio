@@ -15,7 +15,7 @@ import { useCall } from "../../ui/live";
 import type { AskView } from "../contract";
 import { askPlace, openAsk } from "./open";
 import { attachAskField } from "./state";
-import { useAskList } from "./use-ask";
+import { useAskList, useAskShortcut } from "./use-ask";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -49,6 +49,7 @@ export function AskField({ activeThreadId = null, goHome, openThread }: AskField
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const asks = useAskList(text, open);
+  const modJ = useAskShortcut();
   const rows = useMemo(() => asks ?? [], [asks]);
   const searching = !!text.trim();
 
@@ -112,7 +113,7 @@ export function AskField({ activeThreadId = null, goHome, openThread }: AskField
             onKeyDown={onKeyDown}
             data-testid="ask-field-input"
             className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
-          <kbd className="shrink-0 rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{open ? "esc" : isMac ? "⌘J" : "Ctrl+J"}</kbd>
+          {open || modJ ? <kbd data-testid="ask-field-key" className="shrink-0 rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{open ? "esc" : isMac ? "⌘J" : "Ctrl+J"}</kbd> : null}
         </label>
       </PopoverAnchor>
       <PopoverContent side="bottom" align="start" sideOffset={6} data-testid="ask-dropdown" className="w-[360px] p-1.5"

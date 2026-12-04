@@ -6,9 +6,9 @@ import { isAskSession } from "../../server/ask-wiring";
 import { askSpawn } from "../hidden";
 import { AskStore } from "../store";
 import { rowLine, rowTitle } from "./AskField";
-import { askOnTheSide, btwMatch, composerOf } from "./Btw";
+import { askOnTheSide, btwMatch, composerMenuOpen, composerOf } from "./Btw";
 import { askPlace, askTabParams, isHomePath, openAsk, ASK_TAB, type OpenAskDeps } from "./open";
-import { closeHomeAsk, homeAskId, resetAskState, showHomeAsk } from "./state";
+import { askFocusWaiting, attachAskField, closeHomeAsk, focusAskField, homeAskId, resetAskState, showHomeAsk } from "./state";
 import { copyText } from "./AskView";
 import { choiceInput } from "./AskFollowUp";
 
@@ -53,6 +53,29 @@ describe("where an ask opens", () => {
     expect(d.calls).toEqual(["thread:thr_ask"]);
   });
 
+  it("keeps a newer ⌘J waiting when an older one's time runs out", () => {
+    vi.useFakeTimers();
+    try {
+      resetAskState();
+      vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+      focusAskField(() => true);
+      vi.advanceTimersByTime(2_500);
+      focusAskField(() => true);
+      // The first request's 3 s would have ended here.
+      vi.advanceTimersByTime(1_000);
+      expect(askFocusWaiting()).toBe(true);
+      const focus = vi.fn(() => true);
+      attachAskField({ focus });
+      expect(askFocusWaiting()).toBe(false);
+      vi.advanceTimersByTime(5_000);
+      expect(askFocusWaiting()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      resetAskState();
+    }
+  });
+
   it("keeps Home's ask until it is closed", () => {
     resetAskState();
     showHomeAsk("thr_ask");
@@ -88,6 +111,17 @@ describe("/btw in a composer", () => {
     expect(root?.contains(document.getElementById("editor-a"))).toBe(true);
     expect(root?.contains(document.getElementById("editor-b"))).toBe(false);
     expect(composerOf(null)).toBeNull();
+  });
+
+  it("leaves Enter to the composer while its menu is open", () => {
+    document.body.innerHTML = `<div id="a"><div contenteditable="true"></div></div>`;
+    const root = document.getElementById("a");
+    expect(composerMenuOpen(root)).toBe(false);
+    root!.insertAdjacentHTML("beforeend", `<div data-promptbox-typeahead-menu=""></div>`);
+    expect(composerMenuOpen(root)).toBe(true);
+    // On a small screen the menu is a drawer outside the composer.
+    document.body.innerHTML = `<div id="b"><div contenteditable="true"></div></div><div role="dialog"><div data-promptbox-typeahead-menu=""></div></div>`;
+    expect(composerMenuOpen(document.getElementById("b"))).toBe(true);
   });
 
   it("asks beside the thread and opens the tab there", async () => {
@@ -130,11 +164,17 @@ describe("an ask's session and spawn", () => {
     expect(isAskSession(asks, "thr_a", { studioAsk: true })).toBe(false);
   });
 
-  it("recognizes an ask's hidden spawn from Studio, not a fork, a child or another plugin's", () => {
-    expect(askSpawn({ visibility: "hidden", originPluginId: "studio" })).toBe(true);
-    expect(askSpawn({ visibility: "visible", originPluginId: "studio" })).toBe(false);
-    expect(askSpawn({ visibility: "hidden", originPluginId: "studio", originKind: "fork" })).toBe(false);
-    expect(askSpawn({ visibility: "hidden", originPluginId: "studio", parentThreadId: "p" })).toBe(false);
-    expect(askSpawn({ visibility: "hidden", originPluginId: "automations" })).toBe(false);
+  it("recognizes an ask's hidden spawn by its title and provider, not a fork, a child, another plugin's or a runner's", () => {
+    const spawns = [{ title: "18 oz in grams", providerId: "antigravity" }];
+    const ask = { visibility: "hidden", originPluginId: "studio", title: "18 oz in grams", providerId: "antigravity" };
+    expect(askSpawn(ask, spawns)).toBe(true);
+    expect(askSpawn(ask, [])).toBe(false);
+    expect(askSpawn({ ...ask, visibility: "visible" }, spawns)).toBe(false);
+    expect(askSpawn({ ...ask, originKind: "fork" }, spawns)).toBe(false);
+    expect(askSpawn({ ...ask, parentThreadId: "p" }, spawns)).toBe(false);
+    expect(askSpawn({ ...ask, originPluginId: "automations" }, spawns)).toBe(false);
+    expect(askSpawn({ ...ask, title: "Inbox sweep" }, spawns)).toBe(false);
+    expect(askSpawn({ ...ask, providerId: "codex" }, spawns)).toBe(false);
   });
+;
 });

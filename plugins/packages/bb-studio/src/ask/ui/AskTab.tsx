@@ -11,7 +11,7 @@ export function AskTab({ threadId = null, params }: { threadId?: string | null; 
   const opened = askTabParams(params)?.id ?? null;
   const [id, setId] = useState(opened);
   useEffect(() => setId(opened), [opened]);
-  if (!id) return <p className="p-5 text-[13px] text-muted-foreground">Ask from the sidebar's Ask field (⌘J), or type /btw and a question in a thread.</p>;
+  if (!id) return <p className="p-5 text-[13px] text-muted-foreground">No ask</p>;
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <AskView id={id} layout="tab" besideThreadId={threadId} onOpenThread={openThread} onReplaced={setId} />

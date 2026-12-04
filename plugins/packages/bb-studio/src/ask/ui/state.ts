@@ -25,24 +25,35 @@ export function useHomeAsk(): string | null { return useSyncExternalStore(homeAs
 
 let field: { focus(): boolean } | null = null;
 let focusWaiting = false;
+let lapse: ReturnType<typeof setTimeout> | null = null;
+
+function settleFocus(): void {
+  focusWaiting = false;
+  if (lapse) { clearTimeout(lapse); lapse = null; }
+}
 
 /** The sidebar field, while mounted. Takes a ⌘J that came before it. */
 export function attachAskField(next: { focus(): boolean }): () => void {
   field = next;
-  if (focusWaiting) { focusWaiting = false; queueMicrotask(() => next.focus()); }
+  if (focusWaiting) { settleFocus(); queueMicrotask(() => next.focus()); }
   return () => { if (field === next) field = null; };
 }
 
 /** ⌘J: focuses the field; where it isn't on screen, unfolds the sidebar (`expand`) and focuses it once it mounts. */
 export function focusAskField(expand: () => boolean): void {
-  if (field?.focus()) return;
+  if (field?.focus()) { settleFocus(); return; }
+  // A newer ⌘J restarts the wait: an older request's timer can't end it early.
+  settleFocus();
   focusWaiting = true;
   expand();
   // Nothing mounts (no Bot sidebar in this window): the request lapses.
-  setTimeout(() => { focusWaiting = false; }, 3_000);
+  lapse = setTimeout(() => { lapse = null; focusWaiting = false; }, 3_000);
   // The sidebar may already be open with the field re-rendering: try again once it settles.
-  requestAnimationFrame(() => { if (focusWaiting && field?.focus()) focusWaiting = false; });
+  requestAnimationFrame(() => { if (focusWaiting && field?.focus()) settleFocus(); });
 }
 
 /** For tests. */
-export function resetAskState(): void { homeAsk.set(null); field = null; focusWaiting = false; }
+export function resetAskState(): void { homeAsk.set(null); field = null; settleFocus(); }
+
+/** For tests: whether a ⌘J waits for the field to mount. */
+export function askFocusWaiting(): boolean { return focusWaiting; }

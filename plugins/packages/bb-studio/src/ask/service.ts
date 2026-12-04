@@ -14,7 +14,8 @@ import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskModelOption, AskView } from "./contract";
 import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
-import { aboutNote, ADDED_TO_THREAD_NOTE, threadContextNote } from "./instructions";
+import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, threadContextNote } from "./instructions";
+import { isWorkerApproval, viewOf, type Interaction } from "../worker-approvals";
 import { ASK_MODEL_PREFERENCES, ASK_TIERS, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
 
@@ -38,6 +39,7 @@ export interface AskSdk {
     stop(args: { threadId: string }): Promise<unknown>;
     timeline(args: Record<string, unknown>): Promise<unknown>;
     events: { list(args: Record<string, unknown>): Promise<unknown> };
+    interactions: { list(args: { threadId: string }): Promise<unknown> };
   };
   providers: {
     list(args?: Record<string, unknown>): Promise<unknown>;
@@ -69,14 +71,49 @@ const MAX_EVENT_PAGES = 50;
 const CONTEXT_MESSAGES = 10;
 const CONTEXT_CHARS = 8_000;
 const POLL_MS = 100;
-const STREAM_TYPES = ["client/turn/requested", "item/started", "item/agentMessage/delta", "item/completed", "turn/completed", "system/error"] as const;
+/** Parsed answers kept in memory; a settled one is read again from its events when it's opened. */
+const MAX_STATES = 24;
+/** The interaction events wake a waiting view too: an approval or a question shows at once. */
+const STREAM_TYPES = ["client/turn/requested", "item/started", "item/agentMessage/delta", "item/completed", "turn/completed", "system/error", "system/interaction/lifecycle", "system/userQuestion/lifecycle"] as const;
+
+/** The field's command, as BB lists it among the keybindings. */
+export const ASK_COMMAND = "plugin:studio/ask";
+
+type Binding = { command?: unknown; shortcut?: { key?: unknown; mod?: unknown; alt?: unknown; shift?: unknown; control?: unknown; meta?: unknown } | null };
+const isModJ = (shortcut: Binding["shortcut"]): boolean =>
+  !!shortcut && typeof shortcut.key === "string" && shortcut.key.toLowerCase() === "j" && shortcut.mod === true && !shortcut.alt && !shortcut.shift && !shortcut.control && !shortcut.meta;
+
+/** Whether Mod+J is the Ask field's: no other command holds it, and the field's own binding (when BB lists it) is still Mod+J. */
+export function askOwnsModJ(bindings: readonly unknown[]): boolean {
+  const list = bindings.filter((each): each is Binding => !!each && typeof each === "object");
+  if (list.some((each) => each.command !== ASK_COMMAND && isModJ(each.shortcut))) return false;
+  const ours = list.filter((each) => each.command === ASK_COMMAND);
+  return !ours.length || ours.some((each) => isModJ(each.shortcut));
+}
+
+/**
+ * The permission mode an ask runs in. Never "full": an ask runs where nobody
+ * watches, and a page it reads could try to steer it. "auto" where the
+ * provider has it, else "accept-edits" (its approvals show in the ask's
+ * view); null when the provider names no modes (BB's default); "none" when
+ * it offers only "full".
+ */
+export function askPermissionMode(modes: readonly string[]): "auto" | "accept-edits" | "none" | null {
+  if (!modes.length) return null;
+  if (modes.includes("auto")) return "auto";
+  if (modes.includes("accept-edits")) return "accept-edits";
+  return "none";
+}
+
+type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> };
 
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? value as Record<string, unknown> : {});
 
 export class AskService {
   private installedAt = 0;
-  private installed: { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> } | null = null;
+  private installed: Catalog | null = null;
   private readonly states = new Map<string, ExchangeState>();
+  private loading: Promise<Catalog> | null = null;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -88,6 +125,12 @@ export class AskService {
   /** Installed, available providers and their models (kept a minute). */
   async catalog(force = false) {
     if (this.installed && !force && this.now() - this.installedAt < INSTALLED_TTL_MS) return this.installed;
+    // One load at a time: views opening together share it.
+    this.loading ??= this.load().finally(() => { this.loading = null; });
+    return this.loading;
+  }
+
+  private async load(): Promise<Catalog> {
     const config = asRecord(await this.deps.sdk.system.config().catch(() => null));
     const hostId = typeof config.primaryHostId === "string" ? config.primaryHostId : undefined;
     const providers = await this.deps.sdk.providers.list(hostId ? { hostId } : undefined).catch(() => []) as { id: string; available?: boolean; capabilities?: { permissionModes?: string[] }; reasoningLevels?: { id: string }[] }[];
@@ -141,6 +184,16 @@ export class AskService {
     return { fast, strong, options };
   }
 
+  /**
+   * Whether ⌘J (Ctrl+J) reaches the Ask field: BB lists each command's live
+   * binding, and on a BB where another command (the side panel) holds Mod+J
+   * the field's default was dropped, so the field shows no hint.
+   */
+  async shortcut(): Promise<{ modJ: boolean }> {
+    const config = asRecord(await this.deps.sdk.system.config().catch(() => null));
+    return { modJ: askOwnsModJ(Array.isArray(config.keybindings) ? config.keybindings : []) };
+  }
+
   private async threadTitle(threadId: string): Promise<string | null> {
     const thread = asRecord(await this.deps.sdk.threads.get({ threadId }).catch(() => null)) as ThreadFacts;
     return thread.title || thread.titleFallback || null;
@@ -165,7 +218,8 @@ export class AskService {
     return lines.join("\n\n");
   }
 
-  async start(input: { text: string; tier?: AskTier; pick?: { providerId: string; model: string }; contextThreadId?: string; about?: string; origin?: AskOrigin; asThread?: boolean }): Promise<{ ask: AskView | null; threadId: string }> {
+  /** `followUpOf` is internal: a follow-up on another provider starts a new ask that's told about the earlier one. */
+  async start(input: { text: string; tier?: AskTier; pick?: { providerId: string; model: string }; contextThreadId?: string; about?: string; origin?: AskOrigin; asThread?: boolean; followUpOf?: { question: string; summary: string | null } }): Promise<{ ask: AskView | null; threadId: string }> {
     const text = input.text.trim();
     if (!text) throw new AskError("Type a question.");
     if (input.asThread) return { ask: null, threadId: await this.deps.startConversation(text) };
@@ -183,16 +237,18 @@ export class AskService {
     const { model } = chosen;
     const modes = catalog.modes.get(model.providerId) ?? [];
     const levels = catalog.levels.get(model.providerId) ?? [];
-    // An ask can't stop for an approval nobody sees: it runs with full permissions where the provider has them; its instructions keep it read-only.
-    const permissionMode = modes.includes("full") ? "full" : modes.includes("auto") ? "auto" : undefined;
+    const mode = askPermissionMode(modes);
+    if (mode === "none") throw new AskError(`${this.label(model.providerId, model.model)} runs only with full access, which Ask doesn't use. Pick another model in Settings › Ask.`, "unavailable");
+    const permissionMode = mode ?? undefined;
     const reasoningLevel = model.reasoningLevel && levels.includes(model.reasoningLevel) ? model.reasoningLevel : undefined;
     const title = titleOf(text);
     const input2 = [
       { type: "text", text, mentions: [] },
       ...(contextThreadId ? [{ type: "text", text: threadContextNote({ threadId: contextThreadId, title: contextTitle ?? "this thread", transcript }), mentions: [], visibility: "agent-only" }] : []),
       ...(input.about?.trim() ? [{ type: "text", text: aboutNote(input.about), mentions: [], visibility: "agent-only" }] : []),
+      ...(input.followUpOf ? [{ type: "text", text: followUpNote(input.followUpOf), mentions: [], visibility: "agent-only" }] : []),
     ];
-    const spawned = this.deps.store.beginSpawn();
+    const spawned = this.deps.store.beginSpawn({ title, providerId: model.providerId });
     let made: Record<string, unknown>;
     try {
     made = asRecord(await this.deps.sdk.threads.spawn({
@@ -236,7 +292,7 @@ export class AskService {
       const chosen = chooseAskModel({ text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models });
       if (chosen && chosen.model.providerId !== row.providerId) {
         // A thread can't change provider: the follow-up starts a new ask that reads this one.
-        const started = await this.start({ text: `${text}\n\n(Follow-up to an earlier ask: "${row.question}". Its answer: ${row.summary || "none yet"})`, pick: chosen.model, origin: row.origin, ...(row.contextThreadId ? { contextThreadId: row.contextThreadId } : {}) });
+        const started = await this.start({ text, pick: chosen.model, origin: row.origin, followUpOf: { question: row.question, summary: row.summary }, ...(row.contextThreadId ? { contextThreadId: row.contextThreadId } : {}) });
         return { ask: started.ask! };
       }
       if (chosen) model = { providerId: chosen.model.providerId, model: chosen.model.model, tier: chosen.tier };
@@ -264,8 +320,24 @@ export class AskService {
       foldEvents(state, events);
       if (events.length < EVENT_PAGE) break;
     }
-    this.states.set(id, state);
+    this.remember(id, state);
     return state;
+  }
+
+  /** Keeps the newest parses; a settled answer is the first to go. */
+  private remember(id: string, state: ExchangeState): void {
+    this.states.delete(id);
+    this.states.set(id, state);
+    if (this.states.size <= MAX_STATES) return;
+    const settled = [...this.states].find(([key, each]) => key !== id && exchangesOf(each).every((exchange) => exchange.done));
+    this.states.delete(settled ? settled[0] : this.states.keys().next().value!);
+  }
+
+  /** What the ask waits on the user for: BB's approvals (answered in the view) and whether a question waits too. */
+  private async waiting(id: string): Promise<AskDetail["waiting"]> {
+    const listed = await this.deps.sdk.threads.interactions.list({ threadId: id }).catch(() => []) as Interaction[];
+    const pending = (Array.isArray(listed) ? listed : []).filter((each) => each.status === "pending");
+    return { approvals: pending.filter(isWorkerApproval).map(viewOf), question: pending.some((each) => !isWorkerApproval(each)) };
   }
 
   private async working(id: string): Promise<boolean> {
@@ -286,7 +358,8 @@ export class AskService {
     const latest = exchanges.at(-1);
     if (latest?.done) this.settle(row, exchanges);
     const working = latest ? !latest.done : await this.working(row.threadId);
-    return { ask: this.view(this.need(row.threadId)), exchanges, working, seq: state.seq };
+    const waiting = working ? await this.waiting(row.threadId) : { approvals: [], question: false };
+    return { ask: this.view(this.need(row.threadId)), exchanges, working, waiting, seq: state.seq };
   }
 
   /** Records a finished answer: the summary and Used line the list shows, the tools, and the answers' text for search. */
@@ -305,16 +378,23 @@ export class AskService {
   /** A thread went idle: an ask's answer is recorded even when no view is open. */
   async idle(threadId: string): Promise<void> {
     const row = this.deps.store.get(threadId);
-    if (!row) return;
+    if (!row || row.keptAt != null) return;
     this.settle(row, exchangesOf(await this.read(threadId)));
   }
 
   async keep(id: string): Promise<{ threadId: string }> {
     const row = this.need(id);
     if (row.keptAt == null) {
-      await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible", title: row.title });
+      // The Bot takes it first, so it never shows as nobody's thread; a failure leaves it an ask and says so.
+      try {
+        await this.deps.adopt(row.threadId, row.title);
+        await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible", title: row.title });
+      } catch (error) {
+        this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`);
+        throw new AskError(error instanceof AskError ? error.message : "Couldn't keep it as a thread. Try again.", "unavailable");
+      }
       this.deps.store.kept(row.threadId);
-      await this.deps.adopt(row.threadId, row.title).catch((error) => this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`));
+      this.states.delete(row.threadId);
       this.deps.changed(row.threadId);
     }
     return { threadId: row.threadId };

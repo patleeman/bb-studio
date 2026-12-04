@@ -1,5 +1,6 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it } from "vitest";
+import { askSpawn } from "../ask/hidden";
 import { migratedPluginDb } from "../test/migrated-db";
 import { ADOPT_RECENT, agentFork, BotThreads, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./threads";
 
@@ -80,6 +81,10 @@ it("classifies a thread by the first rule that fits", () => {
   const asks = signals({ ask: (thread) => thread.id === "ask1" });
   expect(classifyThread({ id: "ask1", visibility: "hidden", originPluginId: "studio" }, asks, none)).toMatchObject({ kind: "worker", archived: true });
   expect(classifyThread({ id: "r9" }, asks, none)).toMatchObject({ kind: "conversation", archived: false });
+  // While an ask spawns, only the thread with its title and provider is taken for it: a runner Studio spawns meanwhile (hidden, no row yet) is not.
+  const spawning = signals({ ask: (thread) => askSpawn(thread, [{ title: "18 oz in grams", providerId: "antigravity" }]) });
+  expect(classifyThread({ id: "thr_ask", visibility: "hidden", originPluginId: "studio", title: "18 oz in grams", providerId: "antigravity" }, spawning, none)).toMatchObject({ kind: "worker", archived: true });
+  expect(classifyThread({ id: "thr_runner", visibility: "hidden", originPluginId: "studio", title: "Inbox sweep", providerId: "antigravity" }, spawning, none)).toMatchObject({ kind: "worker", archived: false });
   // A thread the user starts: a conversation of the current Bot, else the primary.
   expect(classifyThread({ id: "r1" }, s, none)).toMatchObject({ botId: "bot_dot", kind: "conversation", forkedFrom: null, authoritative: false });
   expect(classifyThread({ id: "r2" }, signals({ focusedBotId: "bot_scout" }), none)).toMatchObject({ botId: "bot_scout", kind: "conversation" });

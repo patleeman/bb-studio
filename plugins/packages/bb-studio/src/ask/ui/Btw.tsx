@@ -28,6 +28,14 @@ export function composerOf(banner: Element | null): Element | null {
   return null;
 }
 
+/** BB's composer marks its open @-mention, / command or plugin popup this way (in the composer, or in a drawer on a small screen). */
+const COMPOSER_MENU = "[data-promptbox-typeahead-menu]";
+
+/** Whether the composer's menu is open: Enter then picks from it, not /btw. */
+export function composerMenuOpen(root: Element | null, doc: Document = document): boolean {
+  return !!root?.querySelector(COMPOSER_MENU) || !!doc.querySelector(`[role="dialog"] ${COMPOSER_MENU}`);
+}
+
 /** The ranges the composer paints for a /btw draft: the "/btw" itself. */
 export function btwMatch(text: string): { from: number; to: number }[] {
   const match = /^(\s*)(\/btw)(?=\s|$)/i.exec(text);
@@ -73,6 +81,7 @@ export function BtwBanner() {
       if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229) return;
       const root = composerOf(ref.current);
       if (!root || !(event.target instanceof Node) || !root.contains(event.target)) return;
+      if (composerMenuOpen(root)) return;
       // A /btw draft never goes to the thread: with no question yet, Enter does nothing.
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -88,7 +97,7 @@ export function BtwBanner() {
       {btw ? (
         <span data-testid="btw-banner" className="mb-1.5 flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground">
           <span aria-hidden>↳</span>
-          <span className="min-w-0 flex-1 truncate">{error ?? (question ? "Asks on the side, in a tab beside this thread. The thread doesn't get it." : "Type a question after /btw.")}</span>
+          <span className="min-w-0 flex-1 truncate">{error ?? (question ? "Not sent to this thread" : "No question yet")}</span>
           {busy ? <Icon name="Loading" className="size-3 animate-spin motion-reduce:animate-none" /> : null}
           <button type="button" data-testid="btw-ask" disabled={!question || busy} onClick={() => void send.current()}
             className="inline-flex h-6 items-center gap-1 rounded-[5px] bg-muted px-2 font-medium text-foreground disabled:opacity-50">

@@ -222,11 +222,9 @@ export default function FeedPage({ botId }: { botId?: string }) {
       const doing = actions.current;
       const key = homeKey(event);
       if (!key || !keyInScope(event.target, scopeRef.current)) return;
-      // An open ask has the pane's keys (⌘↵, C, Esc: src/ask/ui/AskView.tsx); the list's arrows close it and move on.
-      if (state.homeAsk) {
-        if (key === "next" || key === "previous") { event.preventDefault(); doing.select(state.current); }
-        return;
-      }
+      // An open ask has the pane's keys (⌘↵, C, Esc: src/ask/ui/AskView.tsx) and the item's; the list's own keys still work, and its arrows close the ask.
+      const askOpen = !!state.homeAsk;
+      if (key === "escape" && askOpen) return;
       if (key === "escape") {
         if (state.help) { event.preventDefault(); setHelp(false); }
         else if (askRef.current && document.activeElement === askRef.current) askRef.current.blur();
@@ -245,10 +243,11 @@ export default function FeedPage({ botId }: { botId?: string }) {
         if (first) doing.select(first.item.id);
         return;
       }
-      if (key === "next" || key === "previous") { event.preventDefault(); doing.select(moveFocus(state.ids, state.current, key)); return; }
+      if (key === "next" || key === "previous") { event.preventDefault(); doing.select(askOpen ? state.current : moveFocus(state.ids, state.current, key)); return; }
       if (key === "search") { event.preventDefault(); doing.openSearch(); return; }
       if (key === "help") { event.preventDefault(); setHelp(true); return; }
       if (key === "clearHandled") { if (state.canClear) { event.preventDefault(); void doing.clearHandled(); } return; }
+      if (askOpen) return;
       // ↵ opens the row that has the focus; on anything else (a button, a link) it does what that does.
       const onRow = event.target instanceof Element && event.target.closest("[data-row]")?.getAttribute("data-row") === state.current;
       if (key === "open" && !onRow) return;
