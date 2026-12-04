@@ -1,3 +1,4 @@
+import { spawnFirstTurnEscalation } from "./agent-sender.fork.js";
 import { systemAuthored } from "./automation-notice.fork.js";
 import { systemCompactionNotice } from "./system-compaction.fork.js";
 import { startsNoTurn } from "./turnless-dispatch.fork.js";
@@ -1070,6 +1071,7 @@ async function admitPendingThread(
         if (starting === null) throw new PendingThreadAdmissionLost();
         const { messageSequence } = requestThreadProvision(deps, {
           author: args.author,
+          ...spawnFirstTurnEscalation(args.author, args.payload, startContext),
           thread: starting,
           environmentIntent: startContext.environmentIntent,
           execution,
