@@ -1,3 +1,4 @@
+import { forkScopeAgentConfiguration, forkScopeThreadTools } from "./foreign-tool-allowlist.fork.js";
 import { forkProviderReadsDataDirAgentsMd } from "./agents-md-dedupe.fork.js";
 import {
   resolveHostEnvironment,
@@ -164,7 +165,7 @@ export async function resolveServerPlacedRuntimeConfig(
   if (!project) {
     throw new ApiError(404, "project_not_found", "Project not found");
   }
-  const configuration = await resolvePluginAgentConfiguration({
+  const configuration = forkScopeAgentConfiguration(deps.db, thread.id, await resolvePluginAgentConfiguration({
     context: {
       thread: {
         id: thread.id,
@@ -198,7 +199,7 @@ export async function resolveServerPlacedRuntimeConfig(
       pluginSkillRoots: getPluginSkillRootContributions(),
       skillTreeRegistry: deps.skillTreeRegistry,
     }),
-  });
+  }));
   const instructionSections: string[] = [];
   for (const contribution of configuration.tools) {
     if (!contribution.instructions) continue;
@@ -357,9 +358,9 @@ export async function resolveThreadRuntimeCommandConfig(
     deps.logger,
     deps.config.dataDir,
   );
-  const dynamicToolContributions = resolveDynamicTools(
+  const dynamicToolContributions = forkScopeThreadTools(deps.db, args.thread.id, resolveDynamicTools(
     conditionalConfiguration.tools,
-  );
+  ));
   const dynamicTools = dynamicToolContributions.map(
     (contribution) => contribution.tool,
   );

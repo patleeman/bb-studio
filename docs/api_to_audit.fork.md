@@ -1668,3 +1668,15 @@ sessions (plugins/packages/bb-studio/src/tool-scope.ts). Before promoting:
 decide whether this should be a first-class `defer` field on configure()'s
 tool entries (it would touch the SDK normalizer, the plugin service and
 `dynamicToolSchema`) rather than a schema key.
+
+## Thread metadata `experimental_foreignToolAllowlist`
+
+**Behavior.** When the plugin that started a thread (`originPluginId`) has `experimental_foreignToolAllowlist: string[]` in its thread metadata, the thread is offered that plugin's own agent tools plus only the listed tools of other plugins and of BB itself (`update_environment_directory`); the dropped tools' instructions go too, and a call by name to a dropped tool gets Unsupported tool. Without the key nothing changes; a listed tool the thread wouldn't otherwise get stays out; a value that isn't an array leaves only the starting plugin's tools. Studio's Ask seeds it when it spawns its hidden threads.
+
+**Core callers.** `resolveServerPlacedRuntimeConfig` and `resolveThreadRuntimeCommandConfig` in `apps/server/src/services/threads/thread-runtime-config.ts`, `runThreadPluginToolCall` in `services/plugins/thread-tool-call.ts`, and the session tool-call route in `internal/tool-calls.ts`, all through `services/threads/foreign-tool-allowlist.fork.ts`.
+
+**Audit before stabilizing.**
+
+1. Plugin-level instructions (`listPluginInstructionContributions`, `dynamicInstructions`) still reach the thread; a plugin whose tools were all dropped may describe tools the thread doesn't have.
+2. Like any thread metadata, the key is writable by any plugin, API client or the thread's agent through a tool that writes thread metadata; the starting plugin should not offer such a tool to the thread it scopes.
+3. Provider-native tools (Codex web search, its sub-agents, MCP servers in the provider's own config) are not BB agent tools and are not filtered here.
