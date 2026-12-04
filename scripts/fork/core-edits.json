@@ -871,6 +871,11 @@
       "intent": "runThreadPluginToolCall returns null (Unsupported tool) when forkToolCallOutOfScope (../threads/foreign-tool-allowlist.fork.ts, imported at the top) says the thread's foreign tool allowlist leaves the tool out, so a tool the thread was not offered can't be called by name. Without an allowlist every call runs as upstream.",
       "budget": 3
     },
+    "plugins/provider-pi/src/bridge/bb-pi-extension.ts": {
+      "seam": "pi-open-map-schemas",
+      "intent": "toObjectSchema in the bridge extension source carries additionalProperties into the TypeBox object: true and false as they are, a schema object through toTypeBoxSchema, so an open map (z.record, Studio's studio_tool_call args) reaches the Pi model as an open object instead of an empty closed-looking one.",
+      "budget": 4
+    },
     "apps/server/src/internal/tool-calls.ts": {
       "seam": "foreign-tool-allowlist",
       "intent": "The session tool-call route runs update_environment_directory only when forkToolCallOutOfScope (services/threads/foreign-tool-allowlist.fork.ts, imported at the top) allows it; a thread whose allowlist leaves it out gets Unsupported tool, as for any unknown tool. Without an allowlist the route is unchanged.",
