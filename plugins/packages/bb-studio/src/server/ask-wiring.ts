@@ -40,6 +40,7 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
       botThreads.store.adoptConversation(threadId, botId, { title });
       await bb.sdk.threads.updatePluginMetadata({ threadId, pluginId: bb.pluginId, remove: [ASK_METADATA_KEY] }).catch(() => undefined);
     },
+    unadopt: (threadId) => getBotThreads().store.archived(threadId, true),
     changed,
     log: (message) => bb.log.warn(message),
   });

@@ -104,6 +104,12 @@ it("answers a Bot's sidebar and one thread's place for the main view", async () 
   expect((await server.rpc.bot_thread_info({ threadId: "nope" })).info).toBeNull();
 });
 
+it("gives an ask's thread no place for the main view, so its view keeps BB's own composer", async () => {
+  const { server } = await setup({ isAsk: (threadId) => threadId === "review" });
+  expect((await server.rpc.bot_thread_info({ threadId: "review" })).info).toBeNull();
+  expect((await server.rpc.bot_thread_info({ threadId: "redesign" })).info).toMatchObject({ kind: "conversation" });
+});
+
 it("follows the Bot the sidebar shows: the user's next thread is its conversation, and its dot turns amber when it needs them", async () => {
   const { server, harness, threads } = await setup();
   server.rpc.bot_focus({ botId: "home" });

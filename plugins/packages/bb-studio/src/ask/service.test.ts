@@ -78,6 +78,7 @@ describe("Ask's service", () => {
   let service: AskService;
   let changed: string[];
   let adopted: string[];
+  let unadopted: string[];
   let conversations: string[];
   let clock: number;
 
@@ -85,11 +86,12 @@ describe("Ask's service", () => {
     clock = 1_000;
     store = new AskStore(db(), () => clock);
     fake = fakeSdk();
-    changed = []; adopted = []; conversations = [];
+    changed = []; adopted = []; unadopted = []; conversations = [];
     service = new AskService({
       sdk: fake.sdk, store, settings: () => ({}), now: () => clock,
       startConversation: async (text) => { conversations.push(text); return "thr_conversation"; },
       adopt: async (threadId) => { adopted.push(threadId); },
+      unadopt: (threadId) => { unadopted.push(threadId); },
       changed: (id) => changed.push(id),
     });
   });
@@ -271,6 +273,7 @@ describe("Ask's service", () => {
       sdk: fake.sdk, store, settings: () => ({}), now: () => clock,
       startConversation: async () => "thr_conversation",
       adopt: async (threadId) => { adopted.push(threadId); if (failing) throw new Error("no Bot"); },
+      unadopt: (threadId) => { unadopted.push(threadId); },
       changed: () => {},
     });
     const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
@@ -280,13 +283,27 @@ describe("Ask's service", () => {
     expect(fake.threads.get(stray)?.archived).toBe(true);
     expect(fake.threads.get(threadId)?.archived).toBeUndefined();
     expect(store.get(threadId)).toMatchObject({ keptAt: null, keptThreadId: null });
-    // BB can't fork it: nothing to adopt or archive.
-    fake.sdk.threads.fork.mockRejectedValueOnce(new Error("Cannot fork"));
-    await expect(service.keep(threadId)).rejects.toThrow("Couldn't keep it as a thread");
-    expect(adopted).toHaveLength(1);
     failing = false;
     const { threadId: kept } = await service.keep(threadId);
     expect(store.get(threadId)?.keptThreadId).toBe(kept);
+  });
+
+  it("keeps an ask in place where BB can't fork it, and archives the Bot's row again when un-hiding fails", async () => {
+    fake.sdk.threads.fork.mockRejectedValue(new Error("HTTP 400: Provider antigravity does not support thread forks"));
+    const { threadId } = await service.start({ text: "Best way to dry-age at home?" });
+    fake.answer(threadId, "A fridge.");
+    fake.sdk.threads.update.mockRejectedValueOnce(new Error("offline"));
+    await expect(service.keep(threadId)).rejects.toThrow("Couldn't keep it as a thread");
+    expect(adopted).toEqual([threadId]);
+    expect(unadopted).toEqual([threadId]);
+    expect(store.hidden(threadId)).toBe(true);
+    expect(store.get(threadId)?.keptAt).toBeNull();
+    expect(await service.keep(threadId)).toEqual({ threadId });
+    expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
+    expect(fake.threads.get(threadId)?.archived).toBeUndefined();
+    expect(store.hidden(threadId)).toBe(false);
+    expect((await service.list({})).asks[0]).toMatchObject({ kept: true, keptThreadId: threadId });
+    expect(unadopted).toEqual([threadId]);
   });
 
   it("says it's working from the thread's status, not the event log", async () => {

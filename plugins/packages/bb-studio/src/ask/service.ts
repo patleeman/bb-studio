@@ -57,8 +57,10 @@ export interface AskServiceDeps {
   settings(): Partial<Record<AskTier, string>>;
   /** ⌘↵ in the field: a normal conversation of the current Bot with this first message; its thread id. */
   startConversation(text: string): Promise<string>;
-  /** Keep as thread: the ask's fork becomes a conversation of the current Bot. */
+  /** Keep as thread: the ask's fork (or, where the provider can't fork, the ask itself) becomes a conversation of the current Bot. */
   adopt(threadId: string, title: string): Promise<void>;
+  /** Undoes `adopt` when keeping in place fails after it: the Bot's row is archived again. */
+  unadopt(threadId: string): void;
   /** Tell open views an ask changed. */
   changed(id: string): void;
   log?(message: string): void;
@@ -107,6 +109,11 @@ export function askPermissionMode(modes: readonly string[]): "auto" | "accept-ed
 
 type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> };
 type Waiting = "approval" | "question";
+
+/** Keeping in place failed and said why: passed through keep's own catch unchanged. */
+class KeepFailed extends Error {
+  constructor(override readonly cause: AskError) { super(cause.message); }
+}
 
 /** A provider an ask may fall back to: not one that runs only with full access. */
 const usableIn = (catalog: Pick<Catalog, "modes">) => (providerId: string): boolean => askPermissionMode(catalog.modes.get(providerId) ?? []) !== "none";
@@ -426,21 +433,29 @@ export class AskService {
    * Keep as thread: BB forks the ask into a visible thread, which the Bot
    * adopts as a conversation; its first turn starts a fresh session with the
    * Bot's full setup (an ask's own session keeps the ask's). The ask is
-   * archived and its row points at the fork. A failure leaves it an ask, with
-   * no stray fork, and says so.
+   * archived and its row points at the fork. Where BB can't fork (a provider
+   * without forks, such as Antigravity), the ask itself is kept in place:
+   * adopted, then made visible. A failure leaves it an ask, with no stray
+   * fork or half-kept row, and says so.
    */
   async keep(id: string): Promise<{ threadId: string }> {
     const row = this.need(id);
     if (row.keptAt != null) return { threadId: row.keptThreadId ?? row.threadId };
     // A fork mid-turn would miss that turn.
     if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then keep it.");
+    const message = (error: unknown) => String((error as Error)?.message ?? error);
     let forkId: string | null = null;
     try {
-      const fork = asRecord(await this.deps.sdk.threads.fork({ sourceThreadId: row.threadId, visibility: "visible", title: row.title }));
-      forkId = typeof fork.id === "string" && fork.id ? fork.id : null;
+      const fork = asRecord(await this.deps.sdk.threads.fork({ sourceThreadId: row.threadId, visibility: "visible", title: row.title }).catch((error: unknown) => {
+        this.deps.log?.(`Ask: BB didn't fork ${row.threadId} (${message(error)}); keeping it in place.`);
+        return null;
+      }));
+      if (!fork.id) return await this.keepInPlace(row);
+      forkId = typeof fork.id === "string" ? fork.id : null;
       if (!forkId) throw new Error("BB didn't fork the ask.");
       await this.deps.adopt(forkId, row.title);
     } catch (error) {
+      if (error instanceof KeepFailed) throw error.cause;
       this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`);
       if (forkId) {
         const stray = forkId;
@@ -455,6 +470,26 @@ export class AskService {
     await this.deps.sdk.threads.archive({ threadId: row.threadId }).catch((error: unknown) => this.deps.log?.(`Ask: kept ${row.threadId}, but couldn't archive it: ${String((error as Error)?.message ?? error)}`));
     this.deps.changed(row.threadId);
     return { threadId: forkId };
+  }
+
+  /** Keeps the ask's own thread: the Bot adopts it, then it's made visible; if that fails, the Bot's row is archived again. */
+  private async keepInPlace(row: AskRow): Promise<{ threadId: string }> {
+    const fail = (error: unknown): never => {
+      this.deps.log?.(`Ask: keeping ${row.threadId} in place failed: ${String((error as Error)?.message ?? error)}`);
+      throw new KeepFailed(new AskError(error instanceof AskError ? error.message : "Couldn't keep it as a thread. Try again.", "unavailable"));
+    };
+    try { await this.deps.adopt(row.threadId, row.title); } catch (error) { return fail(error); }
+    try {
+      await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible", title: row.title });
+    } catch (error) {
+      try { this.deps.unadopt(row.threadId); } catch (undo) { this.deps.log?.(`Ask: couldn't archive ${row.threadId}'s row again: ${String((undo as Error)?.message ?? undo)}`); }
+      return fail(error);
+    }
+    this.deps.store.kept(row.threadId, null);
+    this.states.delete(row.threadId);
+    this.waits.delete(row.threadId);
+    this.deps.changed(row.threadId);
+    return { threadId: row.threadId };
   }
 
   async addToThread(id: string, threadId: string): Promise<{ ok: true }> {

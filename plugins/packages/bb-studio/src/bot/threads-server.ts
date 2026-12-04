@@ -421,6 +421,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   };
   const owner = async (threadId: string): Promise<string | null> => (await placed(threadId))?.botId ?? null;
   const info = async (threadId: string): Promise<BotThreadInfo | null> => {
+    // An ask's thread is nobody's worker to the UI: its view keeps BB's own composer and header.
+    if (deps.isAsk?.(threadId)) return null;
     const rec = await placed(threadId);
     if (!rec) return null;
     const bot = deps.bots().find((each) => each.id === rec!.botId);

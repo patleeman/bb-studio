@@ -141,9 +141,10 @@ export class AskStore {
       .run(input.answer.slice(0, ANSWER_CAP), input.summary, input.used, JSON.stringify(tools), threadId);
   }
 
-  /** Kept as `keptThreadId`, the ask's fork: the ask's own thread stays hidden. */
-  kept(threadId: string, keptThreadId: string): void {
+  /** Kept as `keptThreadId`, the ask's fork: the ask's own thread stays hidden. Null: kept in place (a provider that can't fork), so it isn't hidden any more. */
+  kept(threadId: string, keptThreadId: string | null): void {
     this.db.prepare("UPDATE asks SET kept_at = COALESCE(kept_at, ?), kept_thread_id = COALESCE(kept_thread_id, ?), updated_at = ? WHERE thread_id = ?").run(this.now(), keptThreadId, this.now(), threadId);
+    if (!keptThreadId) this.ids().delete(threadId);
   }
 
   addedTo(threadId: string, target: string): void {
