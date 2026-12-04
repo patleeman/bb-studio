@@ -251,8 +251,9 @@ describe("BB's push for a finished turn", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       host.read.set("thr_main", { lastReadAt: Date.now(), latestAttentionAt: Date.now() - 1 });
       await vi.advanceTimersByTimeAsync(40_000);
-      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", coalesceKey: "needs-you:fd_9" })).toEqual({ ok: true, sent: 1 });
-      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", aps: { category: "BB_NEEDS_YOU", alert: { body: "Approve the push?" } } });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", coalesceKey: "needs-you:fd_9", askRef: "ab12cd34ef56ab12cd34ef56" })).toEqual({ ok: true, sent: 1 });
+      // The ask's ref rides in the push's data: the lock screen's Handled sends it back.
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", askRef: "ab12cd34ef56ab12cd34ef56", aps: { category: "BB_NEEDS_YOU", alert: { body: "Approve the push?" } } });
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
       expect(host.requests.filter((request) => (request.body.aps as { alert?: unknown }).alert)).toHaveLength(2);
     } finally { await host.harness.lifecycle.dispose(); }

@@ -281,7 +281,7 @@ export default async function plugin(bb: BbPluginApi) {
   const needsYouWiring = setupNeedsYou({
     bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
     onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
-    areaAsks: areasWiring.areaAsks, closeAreaTask: areasWiring.closeAreaTask, pushRpc: botThreadsWiring.pushRpc, triggers,
+    areaAsks: areasWiring.areaAsks, handleAreaItem: areasWiring.handleAreaItem, handleAreaTask: areasWiring.handleAreaTask, pushRpc: botThreadsWiring.pushRpc, triggers,
     pushing: (conversationId) => feedPushedAt.set(conversationId, Date.now()),
     onAreasRead: areasWiring.onAreasRead,
   });

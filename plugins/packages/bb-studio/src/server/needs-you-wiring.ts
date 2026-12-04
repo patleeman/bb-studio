@@ -8,7 +8,6 @@
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import type { AreaTaskClose } from "../areas/contract";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
 import { needsYouOf, type ThreadFacts } from "../bot/threads";
@@ -18,7 +17,7 @@ import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { pushLevels } from "../push-levels";
 import { readAsks, type AreaAsk } from "../needs-you/asks";
 import { needsYouClientContract, needsYouMobileContract, needsYouPluginContract, APPROVAL_ASK_RENDERER } from "../needs-you/contract";
-import { NEEDS_YOU_EVERY_MS, NEEDS_YOU_STATE_KEY, NeedsYouMarks, type MarksState } from "../needs-you/marks";
+import { NEEDS_YOU_EVERY_MS, NEEDS_YOU_STATE_KEY, NeedsYouMarks, type MarksState, type NeedsYouDeps } from "../needs-you/marks";
 import { PluginAsks } from "../needs-you/plugin-asks";
 import { NeedsYouPushes } from "../needs-you/push";
 import { threadHolds } from "../thread-holds";
@@ -38,8 +37,10 @@ export interface NeedsYouWiringDeps {
   feed: FeedService;
   onNeedsYouChanged(listener: () => void): () => void;
   areaAsks(): AreaAsk[] | null;
-  /** Closes the task behind an area's open item, as the user (src/server/tasks-areas.ts). */
-  closeAreaTask(taskId: string, byId: boolean): AreaTaskClose | null;
+  /** Handled on one area item, where the areas are kept (src/server/tasks-areas.ts). */
+  handleAreaItem: NeedsYouDeps["handleAreaItem"];
+  /** Handled on the area items behind one task (src/server/tasks-areas.ts). */
+  handleAreaTask: NeedsYouDeps["handleAreaTask"];
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   triggers: TriggerEngine;
   /** Before a push that quiets the running turn's reply goes out about a conversation (src/main-push.ts). */
@@ -50,7 +51,7 @@ export interface NeedsYouWiringDeps {
 
 type Caller = { experimental_caller?: { kind: string; pluginId?: string } } | undefined;
 
-export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChanged, areaAsks, closeAreaTask, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
+export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChanged, areaAsks, handleAreaItem, handleAreaTask, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
   const store = botThreads.store;
   const live = (threadId: string) => {
     const rec = store.get(threadId);
@@ -88,7 +89,8 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
     tell: async (threadId, text) => {
       await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
-    closeAreaTask,
+    handleAreaItem,
+    handleAreaTask,
     load: async () => ((await bb.storage.kv.get(NEEDS_YOU_STATE_KEY)) as MarksState | undefined) ?? null,
     save: async (state) => { await bb.storage.kv.set(NEEDS_YOU_STATE_KEY, state); },
     seeded: async () => !!(await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)),
@@ -131,6 +133,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
     if (caller?.kind !== "plugin" || !caller.pluginId) throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "needsYou.ask is for plugins (bb.sdk.plugins.callRpc)." });
     return caller.pluginId;
   };
+  // Refuses other plugins only: the SDK can't tell the app and the phone from the bb CLI (an agent with a shell).
   const userClient = (context: Caller) => {
     if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may clear or snooze what needs the user." });
   };
@@ -142,7 +145,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
       const facts = await store.facts(recs.map((rec) => rec.threadId)).catch(() => new Map<string, ThreadFacts>());
       return { threads: recs.flatMap((rec) => { const why = needsYouOf(rec, facts.get(rec.threadId)); return why ? [{ threadId: rec.threadId, ...why }] : []; }) };
     },
-    "needsYou.handled": async ({ threadId }, context) => { userClient(context); return { ok: await needsYou.handled(threadId) }; },
+    "needsYou.handled": async ({ threadId, askRef }, context) => { userClient(context); return { ok: await needsYou.handled(threadId, askRef) }; },
     "needsYou.itemHandled": async ({ taskId }, context) => { userClient(context); return await needsYou.itemHandled(taskId); },
     "needsYou.snooze": async ({ threadId, until }, context) => { userClient(context); return { ok: await needsYou.snooze(threadId, until) }; },
   });

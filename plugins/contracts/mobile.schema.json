@@ -132,6 +132,11 @@
           "quietsReply": {
             "type": "boolean"
           },
+          "askRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
           "badge": {
             "type": "integer",
             "minimum": 0,

@@ -151,7 +151,7 @@ enum NotificationActions {
             if action == snooze {
                 try await client.needsYouSnooze(threadId: threadId, until: now.addingTimeInterval(snoozeFor))
             } else {
-                try await client.needsYouHandled(threadId: threadId)
+                try await client.needsYouHandled(threadId: threadId, askRef: info["askRef"] as? String)
             }
         } catch {
             await confirm(threadId, "Didn't go through: \(BBClient.describe(error)) Tap to open the conversation.", serverId: serverId)

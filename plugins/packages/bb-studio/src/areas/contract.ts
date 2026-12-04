@@ -21,10 +21,12 @@ export const openItem = z.object({
 export type OpenItem = z.infer<typeof openItem>;
 
 /**
- * What Handled did to the task behind an area's open item
- * (Areas.closeItemTask): closed it now, found it closed already, found it
- * gone, or refused (a schedule, or, asked by id, a task that is behind no
- * area's open item).
+ * What Handled did to the task behind an area's open item (Areas.handleItem,
+ * Areas.handleTask): closed it now, found it closed already, found it gone,
+ * or refused it: a task that isn't the user's, isn't tied to the area (a run
+ * or finding of its schedules, a task made for its item, a task filed under
+ * it), is a schedule, or, asked by id, is behind no open item that needs the
+ * user. A refusal changes nothing.
  */
 export const AREA_TASK_CLOSE = ["closed", "already-closed", "missing", "refused"] as const;
 export type AreaTaskClose = (typeof AREA_TASK_CLOSE)[number];
@@ -66,6 +68,12 @@ export const area = z.object({
   file: z.object({ readAt: z.number(), mtime: z.number().nullable(), error: z.string().nullable() }).nullable(),
   notesMtime: z.number().nullable().default(null),
   levels: z.record(z.string(), z.enum(["log", "tell", "urgent"])),
+  /**
+   * The open items the user marked handled (areaItemRef → when), left off the
+   * open list while the area still lists them; each is forgotten once the
+   * area's open items drop it, so the same item listed again later shows.
+   */
+  handled: z.record(z.string(), z.number()).default({}),
   archived: z.boolean(),
   createdAt: z.number(),
   updatedAt: z.number(),

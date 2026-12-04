@@ -1,6 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { areaItemRef, Areas, leadsFrom, ownNameWords, runnersFrom, type AreaLead } from "../areas/areas";
-import type { AreaTaskClose } from "../areas/contract";
 import { registerAreas } from "../areas/register";
 import { AreaStore } from "../areas/store";
 import type { AutomationTableRow } from "../automation-table-contract";
@@ -164,7 +163,7 @@ export function setupAreas({
   let areaLeadsRead = false;
   // Told once, when the areas are first read at start (Needs you checks then instead of minutes later).
   const areasReadListeners = new Set<() => void>();
-  // Publishes like the other task stores: Handled closes an area item's task through it (closeItemTask).
+  // Publishes like the other task stores: Handled closes an area item's task through it (handleItem).
   const areas = new Areas(areaStore, new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); }), {
     bot: () => { const bot = bots.stored(); return bot ? { id: bot.id, name: bot.name } : null; },
     runners: () => runnersFrom(db),
@@ -234,19 +233,23 @@ export function setupAreas({
       const home = area.owner.kind === "lead" ? area.owner.thread : area.owner.kind === "bot" ? bots.stored(area.owner.botId)?.threadId ?? null : primaryMain;
       // No Main to report into (none yet, or mid-handoff): unknown, so the area's open items don't close.
       if (!home) return null;
-      for (const item of open) asks.push({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0, taskId: item.taskId });
+      // A runner's area is kept by its runner: told there when the user handles an item.
+      const keeper = area.owner.kind === "runner" && area.owner.thread ? area.owner.thread : home;
+      for (const item of open) asks.push({ threadId: home, ref: areaItemRef(area.id, item.title), area: area.name, item: item.title, at: item.sinceAt ?? 0, areaId: area.id, taskId: item.taskId, tellThread: keeper });
     }
     return asks;
   };
 
-  // Handled on an area item (src/needs-you/marks.ts) closes its task here, as the user. Null while the task tables are unavailable.
-  const closeAreaTask = (taskId: string, byId: boolean): AreaTaskClose | null => taskStep("close an area item's task", () => areas.closeItemTask(taskId, byId));
+  // Handled on an area item (src/needs-you/marks.ts) is done here: its task closes as the user, the item leaves the list. Null while the task tables are unavailable.
+  const handleAreaItem = (item: { areaId: string; title: string; taskId: string | null }) => taskStep("handle an area item", () => areas.handleItem(item.areaId, item.title, item.taskId));
+  const handleAreaTask = (taskId: string) => taskStep("handle an area item's task", () => areas.handleTask(taskId));
 
   return {
     areas,
     areaStep,
     areaAsks,
-    closeAreaTask,
+    handleAreaItem,
+    handleAreaTask,
     onAreasRead: (listener: () => void) => { if (areaLeadsRead) listener(); else areasReadListeners.add(listener); },
   };
 }
