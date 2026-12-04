@@ -341,13 +341,19 @@ describe("the title row under glass", () => {
     expect(rule(`${reserved} ${boxes}`)).toBe(` padding-left: max(var(--studio-title-inset), calc(${controlsEnd} - max(0px, (100cqw - var(--studio-title-width)) / 2))); `);
   });
 
-  it("keeps bb's room for the floating sidebar toggle where the sidebar is a drawer: bb's own reserve less the card's gap, with the title after the history buttons", () => {
+  it("keeps bb's room for the floating sidebar toggle where the sidebar is a drawer, measured from the card's edge, with the title after the history buttons; a wide window keeps its centered title", () => {
     expect(COMPACT_ROW).toBe(`${HEADER_ROW}[class~="pl-[32px]"]`);
-    expect(rule(COMPACT_ROW)).toBe(" padding-left: calc(48px - var(--fork-cards-gap, 10px)); ");
-    expect(HEADER_CSS).toContain(`@media (width < 48rem) and (pointer: coarse) { ${COMPACT_ROW} { padding-left: calc(56px - var(--fork-cards-gap, 10px)); } }`);
-    const box = rule(`${COMPACT_ROW} :is(${TITLE_BOX})`);
+    const narrow = HEADER_CSS.split("@media (width < 48rem) {")[1]!.split("\n}\n")[0]!;
+    expect(narrow).toContain(`\n${COMPACT_ROW} { padding-left: 48px; }`);
+    const box = narrow.split(`\n${COMPACT_ROW} :is(${TITLE_BOX}) {`)[1]!.split("}")[0]!;
     expect(box).toContain("position: static; flex: 1; min-width: 0;");
     expect(box).toContain("margin-inline: 0; padding-inline: 0;");
+    expect(HEADER_CSS).toContain(`@media (width < 48rem) and (pointer: coarse) { ${COMPACT_ROW} { padding-left: calc(56px - var(--fork-cards-gap, 10px)); } }`);
+    // Outside the narrow media queries nothing targets the reserved row, so a wide window with the sidebar hidden looks as before.
+    const narrowBlock = `@media (width < 48rem) {${narrow}\n}\n`;
+    const coarse = `@media (width < 48rem) and (pointer: coarse) { ${COMPACT_ROW} { padding-left: calc(56px - var(--fork-cards-gap, 10px)); } }`;
+    expect(HEADER_CSS).toContain(narrowBlock);
+    expect(HEADER_CSS.replace(narrowBlock, "").replace(coarse, "")).not.toContain(COMPACT_ROW);
     expect(HEADER_CSS.indexOf(`${COMPACT_ROW} :is(${TITLE_BOX})`)).toBeGreaterThan(HEADER_CSS.indexOf(`\n${boxes} {`));
   });
 
@@ -366,7 +372,7 @@ describe("the title row under glass", () => {
     expect(HEADER_CSS).not.toMatch(/(?:^|[\s;{])(?:top|left|right|bottom):/m);
     const lengths = [...HEADER_CSS.matchAll(/(?<![\w-])(?:max-width|width|padding-left|padding-inline|inset):\s*([^;]+);/g)].map((each) => each[1]!);
     expect(lengths.length).toBeGreaterThan(6);
-    for (const value of lengths) expect(value).toMatch(/^(0|none|auto|100%|16px|calc\((?:48|56)px - var\(--fork-cards-gap, 10px\)\)|var\(--studio-title-(?:width|inset)\)|calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\)|max\(var\(--studio-title-inset\), calc\(calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\) - max\(0px, \(100cqw - var\(--studio-title-width\)\) \/ 2\)\)\))$/);
+    for (const value of lengths) expect(value).toMatch(/^(0|none|auto|100%|16px|48px|calc\(56px - var\(--fork-cards-gap, 10px\)\)|var\(--studio-title-(?:width|inset)\)|calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\)|max\(var\(--studio-title-inset\), calc\(calc\(var\(--bb-window-title-bar-controls-end\) \+ 12px - var\(--bb-window-card-collapsed-left\)\) - max\(0px, \(100cqw - var\(--studio-title-width\)\) \/ 2\)\)\))$/);
     const thread = rule('html[data-studio-glass] [data-sidebar="inset"] header:has(+ [data-thread-window])');
     expect(thread).toContain("--studio-title-width: 760px; --studio-title-inset: 24px;");
   });
