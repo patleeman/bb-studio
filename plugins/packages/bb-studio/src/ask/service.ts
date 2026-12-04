@@ -29,7 +29,14 @@ export const ASK_METADATA_KEY = "studioAsk";
  * in its read-only sandbox with no network and no escalation, and without Computer Use: a page the ask reads can't
  * act through the shell (Studio's own tools are reads only: tool-scope.ts ASK_READS). Codex's web search still works.
  */
-export const ASK_THREAD_METADATA = { [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false } as const;
+/**
+ * Other plugins' tools an ask may use: Memex's reads, and BB's question tool
+ * (on providers without their own). BB Studio's foreign-tool-allowlist seam
+ * drops every other plugin's tool and BB's own, so an ask can't drive the
+ * user's browser or write to Linkwarden or Zotero.
+ */
+export const ASK_FOREIGN_TOOLS = ["memex_search", "memex_show", "memex_recent", "AskUserQuestion"] as const;
+export const ASK_THREAD_METADATA = { [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: [...ASK_FOREIGN_TOOLS] };
 
 export class AskError extends Error {
   constructor(message: string, readonly code: "not_found" | "invalid" | "unavailable" = "invalid") { super(message); }
@@ -46,6 +53,7 @@ export interface AskSdk {
     get(args: { threadId: string }): Promise<unknown>;
     update(args: Record<string, unknown>): Promise<unknown>;
     archive(args: { threadId: string }): Promise<unknown>;
+    updatePluginMetadata?(args: { threadId: string; set: Record<string, unknown> }): Promise<unknown>;
     stop(args: { threadId: string }): Promise<unknown>;
     interactions: { list(args: { threadId: string }): Promise<unknown> };
     timeline(args: Record<string, unknown>): Promise<unknown>;
@@ -188,6 +196,27 @@ export class AskService {
       contextThreadId: row.contextThreadId, contextTitle: row.contextTitle, origin: row.origin, turns: row.turns,
       kept: row.keptAt != null, keptThreadId: row.keptAt != null ? row.keptThreadId ?? row.threadId : null, waiting: this.waits.get(row.threadId) ?? null, addedTo: row.addedTo, createdAt: row.createdAt, updatedAt: row.updatedAt,
     };
+  }
+
+  /**
+   * Gives every open ask the ask metadata of today (ASK_THREAD_METADATA), so
+   * one started before a flag existed gets it on its next turn too, even one
+   * typed in BB's own composer: its sandbox and its other plugins' tools.
+   * Run once at startup; an ask that fails is logged and tried next time.
+   */
+  async seal(): Promise<number> {
+    const update = this.deps.sdk.threads.updatePluginMetadata;
+    if (!update) return 0;
+    let sealed = 0;
+    for (const threadId of this.deps.store.openIds()) {
+      try {
+        await update.call(this.deps.sdk.threads, { threadId, set: ASK_THREAD_METADATA });
+        sealed += 1;
+      } catch (error) {
+        this.deps.log?.(`Ask: couldn't update ${threadId}'s ask settings: ${String((error as Error)?.message ?? error)}`);
+      }
+    }
+    return sealed;
   }
 
   async models(): Promise<{ fast: AskModelOption | null; strong: AskModelOption | null; options: AskModelOption[] }> {

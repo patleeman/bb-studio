@@ -34,6 +34,7 @@ export interface MoveRegisterDeps {
   setBotDefault(botId: string, providerId: string, model: string): Promise<void>;
   leadThreads(): string[];
   internal?: MoveDeps["internal"];
+  isAsk?: MoveDeps["isAsk"];
   /** W2's handoff builder; through Studio's own RPC by default. */
   prepare?: MoveDeps["prepare"];
   handoffDelivered?: MoveDeps["handoffDelivered"];
@@ -126,6 +127,7 @@ export function createMoveProvider(deps: MoveRegisterDeps): MoveProviderService 
       .map((row) => ({ id: row.id, botId: row.bot_id, name: row.name, threadId: row.thread_id })),
     leadThreads: async () => deps.leadThreads(),
     ...(deps.internal ? { internal: deps.internal } : {}),
+    ...(deps.isAsk ? { isAsk: deps.isAsk } : {}),
     target: async (providerId): Promise<TargetCheck> => {
       const [catalog, providers] = await Promise.all([
         sdk.providers.catalog().catch(() => []) as Promise<{ id: string; enabled?: boolean }[]>,

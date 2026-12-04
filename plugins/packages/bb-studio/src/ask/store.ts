@@ -105,6 +105,11 @@ export class AskStore {
     return raw ? row(raw) : null;
   }
 
+  /** Every ask not kept as a thread, by its thread id. */
+  openIds(): string[] {
+    return (this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL").all() as { thread_id: string }[]).map((each) => each.thread_id);
+  }
+
   get(threadId: string): AskRow | null {
     const raw = this.db.prepare("SELECT * FROM asks WHERE thread_id = ?").get(threadId) as Raw | undefined;
     return raw ? row(raw) : null;

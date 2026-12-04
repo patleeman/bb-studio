@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../migrations";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { ADDED_TO_THREAD_NOTE } from "./instructions";
-import { AskError, AskService, askOwnsModJ, askPermissionMode, ASK_COMMAND, ASK_METADATA_KEY, NO_ASK_PROVIDER, type AskSdk } from "./service";
+import { AskError, AskService, askOwnsModJ, askPermissionMode, ASK_COMMAND, ASK_METADATA_KEY, ASK_THREAD_METADATA, NO_ASK_PROVIDER, type AskSdk } from "./service";
 import { AskStore } from "./store";
 
 function db() {
@@ -104,7 +104,8 @@ describe("Ask's service", () => {
       environment: { type: "host", hostId: "host_1", workspace: { type: "personal" } },
     });
     // Seeded at the spawn, so Codex's first turn already runs read-only, with no network and no Computer Use.
-    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false });
+    // Of other plugins' tools, only Memex's reads (and BB's question tool): no browser, no Memex writes, nothing of BB's own.
+    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: ["memex_search", "memex_show", "memex_recent", "AskUserQuestion"] });
     expect(store.hidden(threadId)).toBe(true);
     expect(store.spawning()).toEqual([]);
     expect(changed).toEqual([threadId]);
@@ -142,6 +143,22 @@ describe("Ask's service", () => {
     await service.idle(threadId);
     expect(store.get(threadId)).toMatchObject({ turns: 2, model: "gpt-6.2-sol", summary: "907 g." });
     expect(changed).toEqual([threadId]);
+  });
+
+  it("gives every open ask today's ask settings at startup, and leaves kept ones alone", async () => {
+    const updates: { threadId: string; set: Record<string, unknown> }[] = [];
+    (fake.sdk.threads as Record<string, unknown>).updatePluginMetadata = vi.fn(async (args: { threadId: string; set: Record<string, unknown> }) => {
+      if (args.threadId === "thr_gone") throw new Error("Thread not found");
+      updates.push(args);
+      return {};
+    });
+    store.insert({ threadId: "thr_old", title: "Old", question: "Old?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "field" });
+    store.insert({ threadId: "thr_gone", title: "Gone", question: "Gone?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "field" });
+    store.insert({ threadId: "thr_kept", title: "Kept", question: "Kept?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "field" });
+    store.kept("thr_kept", "thr_conversation9");
+    expect(await service.seal()).toBe(1);
+    expect(updates).toEqual([{ threadId: "thr_old", set: ASK_THREAD_METADATA }]);
+    expect(ASK_THREAD_METADATA.experimental_foreignToolAllowlist).not.toContain("browser_click");
   });
 
   it("loads the provider catalog once for calls made together", async () => {

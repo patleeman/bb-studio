@@ -66,6 +66,8 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
     "ask.shortcut": (_input, context) => run(context, () => service.shortcut()),
   });
 
+  void service.seal().catch((error) => bb.log.warn(`Ask: updating open asks' settings failed: ${String((error as Error)?.message ?? error)}`));
+
   bb.events.on("thread.idle", ({ thread }) => {
     if (!asks.hidden(thread.id)) return;
     void service.idle(thread.id).catch((error) => bb.log.warn(`Ask: recording ${thread.id}'s answer failed: ${String((error as Error)?.message ?? error)}`));

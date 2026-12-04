@@ -151,6 +151,7 @@ export function setupPlatformLifecycle({
     db,
     // Studio's own sessions (Decisions classifier threads, skill reviews, asks) aren't the user's to move.
     internal: (thread) => isClassifier(thread.title) || !!learning.review(thread.id) || isAsk(thread.id),
+    isAsk,
     bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, threadId: bot.threadId, defaultModel: bot.defaultModel ? { providerId: bot.defaultModel.providerId, model: bot.defaultModel.model } : null })),
     botThreads: async (botId) => [...new Set([...bots.chain(botId), ...(await bots.started(botId)).map((thread) => thread.id)])],
     setBotDefault: async (botId, providerId, model) => { await bots.setDefaultModel({ botId, providerId, model }); },
