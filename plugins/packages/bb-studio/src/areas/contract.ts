@@ -24,8 +24,8 @@ export type OpenItem = z.infer<typeof openItem>;
  * What Handled did to the task behind an area's open item (Areas.handleItem,
  * Areas.handleTask): closed it now, found it closed already, found it gone,
  * or refused it: a task that isn't the user's, isn't tied to the area (a run
- * or finding of its schedules, a task made for its item, a task filed under
- * it), is a schedule, or, asked by id, is behind no open item that needs the
+ * or finding of its schedules, or a task Studio made for its item), is a
+ * schedule, or, asked by id, is behind no open item that needs the
  * user. A refusal changes nothing.
  */
 export const AREA_TASK_CLOSE = ["closed", "already-closed", "missing", "refused"] as const;

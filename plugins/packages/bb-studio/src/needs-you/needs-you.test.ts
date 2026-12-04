@@ -371,7 +371,7 @@ describe("the lock screen", () => {
     expect(Object.keys(t.state().aside).sort()).toEqual([askKey(lease), askKey(vet)].sort());
   });
 
-  it("the lock screen's Handled handles only the item its push was about", async () => {
+  it("the lock screen's Handled handles only the item its push was about; the conversation's other area items stay marked", async () => {
     const h = handledBy();
     const t = setup({ handleAreaItem: h.handleAreaItem });
     const lease = item("Lease signing");
@@ -383,8 +383,9 @@ describe("the lock screen", () => {
     expect(await t.needsYou.handled("thr_main", askRef(permit))).toBe(true);
     expect(h.calls).toEqual([{ areaId: "area_1", title: "Permit renewal", taskId: "task_permit" }]);
     expect(t.told).toEqual([{ threadId: "thr_lead", text: expect.stringContaining("\"Permit renewal\". Its task is closed.") }]);
-    // The conversation's mark clears as before; the other item is set aside, not handled.
-    expect(t.marked()).toEqual([]);
+    // The conversation's other area item stays marked: not handled, not set aside.
+    expect(t.marked().map(([, , reason]) => reason)).toEqual(["Home: Lease signing"]);
+    expect(Object.keys(t.state().aside)).toEqual([askKey(permit)]);
   });
 
   it("Handled succeeds whatever becomes of the task, says so, and tells the thread that keeps the area", async () => {

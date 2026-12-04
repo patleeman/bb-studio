@@ -368,12 +368,14 @@ export class Areas {
     });
   }
 
-  /** Whether a task belongs to this area: a run or finding of one of its schedules, a task Studio made for one of its items, or a task filed under it. */
+  /**
+   * Whether a task belongs to this area: a run or finding of one of its
+   * schedules, or a task Studio made for one of its items. Not `task.area`:
+   * any thread can set that.
+   */
   private tiedTo(area: Area, task: Task): boolean {
     if (task.parentId && area.links.includes(task.parentId)) return true;
-    if (task.source?.kind === AREA_ITEM_SOURCE && task.source.ref.startsWith(`${area.id}:`)) return true;
-    const filed = task.area?.trim().toLowerCase();
-    return !!filed && (filed === area.id.toLowerCase() || filed === area.name.toLowerCase());
+    return task.source?.kind === AREA_ITEM_SOURCE && task.source.ref.startsWith(`${area.id}:`);
   }
 
   /**

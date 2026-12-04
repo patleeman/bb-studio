@@ -320,9 +320,10 @@ export class NeedsYouMarks {
    * header): the conversation's marks clear. The agent's and the user's go; a
    * waiting question's or an area's is set aside while that ask stays open
    * (its question stays in its thread). Area items are handled only as the
-   * user saw them: `askRef` (the lock screen's push) names the one; without
-   * it, those marked when the user acted. An area item that a check here
-   * finds new stays marked, and is neither handled nor set aside.
+   * user saw them: `askRef` (the lock screen's push) names the one, and the
+   * conversation's other area items stay marked; without it, those marked
+   * when the user acted. An area item that a check here finds new stays
+   * marked, and is neither handled nor set aside.
    */
   async handled(conversationId: string, ref?: string): Promise<boolean> {
     if (!this.deps.live(conversationId)) return false;
@@ -337,7 +338,8 @@ export class NeedsYouMarks {
       if (!mark || mark.conversation !== conversationId) continue;
       const key = askKey(ask);
       const pushed = ref !== undefined && askRef(ask) === ref;
-      if (ask.kind === "area" && !shown.has(mark.source) && !pushed) continue;
+      // The lock screen's Handled is about its push's item: the conversation's other area items stay marked.
+      if (ask.kind === "area" && (ref !== undefined ? !pushed : !shown.has(mark.source))) continue;
       if (!(key in state.aside)) {
         state.aside[key] = now;
         this.deps.setMark(conversationId, null, mark.source);

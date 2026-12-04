@@ -506,6 +506,8 @@ describe("Handled on an area's open item closes the task behind it", () => {
     });
     return { needsYou, marks, told };
   }
+  /** A task Studio made for an area's item (its source names the area and the item). */
+  const madeFor = (areas: Areas, name: string, title: string) => ({ source: { kind: "area-item", ref: areaItemRef(areas.find(name)!.id, title) } });
   const titles = (areas: Areas, name: string) => areas.get(name).open.map((item) => item.title);
 
   it("closes a run handed to the user as the user (done, closed by the user, its closed event); the item leaves the list and the runner hears of it", async () => {
@@ -529,7 +531,7 @@ describe("Handled on an area's open item closes the task behind it", () => {
     expect(marks).toEqual([]);
   });
 
-  it("refuses a task that isn't the user's or isn't tied to the area, and changes nothing", async () => {
+  it("refuses a task that isn't the user's or isn't tied to the area (task.area doesn't tie it), and changes nothing", async () => {
     runner("run_home", "Home", "thr_home", "Look after the home.");
     runner("run_other", "Garden", "thr_garden", "Look after the garden.");
     const { areas, run, report, tasks } = setup();
@@ -539,7 +541,8 @@ describe("Handled on an area's open item closes the task behind it", () => {
     const foreignRun = areas.get("Garden").open[0]!.taskId!;
     // Off the list, so only Household lists it.
     areas.update({ area: "Garden", archive: true }, null);
-    userTask(tasks, "task_loose", "Sign the lease");
+    // The user's, but tied to Household only through task.area, which any thread can set.
+    userTask(tasks, "task_loose", "Sign the lease", { area: "Household" });
     userTask(tasks, "task_agents", "Pay the deposit", { owner: "cos", area: "Household" });
     userTask(tasks, "task_finding", "Fix the gutter", { owner: "thread:thr_home", parentId: parentIdOf("run_home") });
     areas.update({ name: "Household", status: "flagged", open: [
@@ -563,16 +566,17 @@ describe("Handled on an area's open item closes the task behind it", () => {
 
   it("closes the tasks of several areas' items into Main with one Handled; one closed already or gone is fine", async () => {
     const { areas, tasks } = setup();
-    userTask(tasks, "task_lease", "Sign the lease", { area: "Household" });
-    userTask(tasks, "task_vet", "Book the vet", { area: "Pets" });
-    userTask(tasks, "task_paid", "Pay the deposit", { area: "Household" });
-    tasks.change("task_paid", (t) => { t.state = "done"; }, USER_OWNER);
     areas.update({ name: "Household", open: [
       { title: "Sign the lease", needsUser: true, taskId: "task_lease" },
       { title: "Book the movers", needsUser: true, taskId: "task_gone" },
       { title: "Pay the deposit", needsUser: true, taskId: "task_paid" },
     ] }, null);
     areas.update({ area: "Pets", open: [{ title: "Book the vet", needsUser: true, taskId: "task_vet" }] }, null);
+    // Tasks Studio made for the items.
+    userTask(tasks, "task_lease", "Sign the lease", madeFor(areas, "Household", "Sign the lease"));
+    userTask(tasks, "task_vet", "Book the vet", madeFor(areas, "Pets", "Book the vet"));
+    userTask(tasks, "task_paid", "Pay the deposit", madeFor(areas, "Household", "Pay the deposit"));
+    tasks.change("task_paid", (t) => { t.state = "done"; }, USER_OWNER);
     expect(titles(areas, "Household")).toEqual(["Sign the lease", "Book the movers"]);
 
     const { needsYou } = needsYouOn(areas);
@@ -620,10 +624,10 @@ describe("Handled on an area's open item closes the task behind it", () => {
 
   it("closes the items behind one task by its id, only when an open item that needs the user lists it", async () => {
     const { areas, tasks } = setup();
-    userTask(tasks, "task_listed", "Renew the permit", { area: "Household" });
-    userTask(tasks, "task_quiet", "Water the plants", { area: "Household" });
-    userTask(tasks, "task_loose", "Something else", { area: "Household" });
     areas.update({ name: "Household", open: [{ title: "Renew the permit", needsUser: true, taskId: "task_listed" }, { title: "Water the plants", needsUser: false, taskId: "task_quiet" }] }, null);
+    userTask(tasks, "task_listed", "Renew the permit", madeFor(areas, "Household", "Renew the permit"));
+    userTask(tasks, "task_quiet", "Water the plants", madeFor(areas, "Household", "Water the plants"));
+    userTask(tasks, "task_loose", "Something else", madeFor(areas, "Household", "Something else"));
 
     const { needsYou, told } = needsYouOn(areas);
     expect(await needsYou.itemHandled("task_loose")).toEqual({ ok: false, task: "refused" });
