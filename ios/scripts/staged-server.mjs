@@ -4,12 +4,16 @@
  * empty CODEX_HOME and CLAUDE_CONFIG_DIR of its own; never touches ~/.bb-studio,
  * ~/.bb, /Applications/BB Studio.app, or port 38986).
  *
- *   BB_STAGED_DIR=<tmp> BB_STAGED_PORT=<free port> node ios/scripts/staged-server.mjs start
+ *   BB_STAGED_DIR=<tmp> [BB_STAGED_PORT=<free port>] node ios/scripts/staged-server.mjs start
  *   BB_STAGED_DIR=<tmp> node ios/scripts/staged-server.mjs stop
+ *
+ * Several can start at once, each with its own BB_STAGED_DIR: the steps that
+ * share something (the port pair, the bb-app cache, the checkout's plugin
+ * install and build) run one start at a time under a lock in the temp folder.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, open, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -92,6 +96,46 @@ async function pickPortPair(requested) {
   throw new Error("Could not find a free consecutive loopback port pair");
 }
 
+// One start at a time through the shared steps. A lock left by a start that
+// died (its pid gone, or no pid an hour after it was taken) is taken over.
+const lockDir = join(tmpdir(), "bb-ios-staged-start.lock");
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+async function withStartLock(fn) {
+  const deadline = Date.now() + 15 * 60_000;
+  let waiting = false;
+  for (;;) {
+    try {
+      await mkdir(lockDir);
+      break;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+    const holder = Number((() => { try { return readFileSync(join(lockDir, "pid"), "utf8"); } catch { return "0"; } })());
+    const age = await stat(lockDir).then((s) => Date.now() - s.mtimeMs, () => 0);
+    if ((holder && !alive(holder)) || (!holder && age > 60_000)) {
+      await rm(lockDir, { recursive: true, force: true });
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${lockDir} (held by pid ${holder || "?"})`);
+    if (!waiting) process.stdout.write(`Waiting for another staged start (pid ${holder || "?"})...\n`);
+    waiting = true;
+    await sleep(500);
+  }
+  await writeFile(join(lockDir, "pid"), String(process.pid));
+  try {
+    return await fn();
+  } finally {
+    await rm(lockDir, { recursive: true, force: true });
+  }
+}
+
 async function ensureBbApp() {
   const bbAppBin = join(binDir, "bb-app");
   if (existsSync(bbAppBin)) return;
@@ -143,6 +187,13 @@ async function stop() {
 }
 
 async function start() {
+  const serverUrl = await withStartLock(boot);
+  await seed(serverUrl);
+}
+
+// The shared steps, under the lock: until the server listens on both ports
+// no other start may pick them, and the plugins build into the checkout.
+async function boot() {
   const chosenPort = await pickPortPair(port || 0);
   const serverUrl = `http://127.0.0.1:${chosenPort}`;
   await mkdir(stagedDir, { recursive: true });
@@ -191,6 +242,13 @@ async function start() {
     process.stdout.write(`Installing local ${pkg}...\n`);
     await run(join(binDir, "bb"), ["plugin", "install", pkgDir, "--yes"], { envExtra: bbEnv, quiet: true });
   }
+  return serverUrl;
+}
+
+// This server's own fixtures: no lock.
+async function seed(serverUrl) {
+  const bbEnv = { BB_DATA_DIR: dataDir, BB_SERVER_URL: serverUrl };
+  const bb = async (...args) => JSON.parse(await run(join(binDir, "bb"), [...args, "--json"], { envExtra: bbEnv, quiet: true }));
 
   // Wait for Studio RPC to be ready after plugin install.
   const rpcStart = Date.now();
