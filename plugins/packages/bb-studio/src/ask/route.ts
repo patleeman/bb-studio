@@ -2,8 +2,8 @@
 // tiers: "fast" for quick facts and lookups, "strong" for anything that needs
 // reasoning, writing or code. Settings › Ask maps each tier to a provider and
 // model; an empty setting means the first model on the preference list below
-// that an installed, enabled provider offers. The "Quick ⌄" picker overrides
-// the tier or the model for one ask.
+// that an installed, enabled provider offers. The ask's composer (BB's own
+// model picker) changes the model for its follow-ups.
 //
 // The defaults follow the measured time to first word on the staged BB
 // (Dec 2026): Claude Sonnet 5.5 through Antigravity answered first (about 1 s

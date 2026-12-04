@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   navigate: { toThread: vi.fn() },
 }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
-  Markdown: ({ children }: { children: string }) => children,
+  ThreadChat: ({ threadId, variant }: { threadId: string; variant: string }) => createElement("div", { "data-testid": "thread-chat", "data-thread": threadId, "data-variant": variant }),
   useRealtime: () => {},
   useBbNavigate: () => state.navigate,
 }));
@@ -22,23 +22,18 @@ vi.mock("../../ui/live", () => ({
 vi.mock("../../kit/ui/icon", () => ({ Icon: () => null }));
 vi.mock("../../kit/app/index", () => ({ Icon: () => null }));
 vi.mock("../../kit/ui/index", async () => (await import("../../loops/ui/test-kit")).kitUi);
-vi.mock("./AskFollowUp", () => ({ AskFollowUp: () => null, choiceInput: () => ({}) }));
 
 import { AskBlockView, AskFence } from "./AskAnswer";
-import { AskView } from "./AskView";
+import { AskView, viewHasKeys } from "./AskView";
 import { resetAskThreads } from "./use-ask";
-
-const APPROVAL = { id: "int_1", state: "pending" as const, title: "Run a command", short: "gcal list", lines: ["Command: gcal list --day friday"], decisions: ["deny" as const, "allow_once" as const] };
 
 const detail = (over: Partial<AskDetail> = {}): AskDetail => ({
   ask: {
     id: "thr_ask", title: "What's on Friday?", question: "What's on Friday?", summary: "", used: null, tier: "fast", providerId: "antigravity", model: "claude-sonnet-5-5",
-    modelLabel: "Sonnet 5.5", tools: [], contextThreadId: null, contextTitle: null, origin: "field", turns: 1, kept: false, addedTo: [], createdAt: 1, updatedAt: 1,
+    modelLabel: "Sonnet 5.5", tools: ["Memex"], contextThreadId: "thr_work", contextTitle: "BB Studio", origin: "btw", turns: 1, kept: false, addedTo: [], createdAt: 1, updatedAt: 1,
   },
-  exchanges: [{ question: "What's on Friday?", answer: "", tools: [], running: null, done: false, failed: null }],
-  working: true,
-  waiting: { approvals: [APPROVAL], question: false },
-  seq: 3,
+  exchanges: [{ question: "What's on Friday?", answer: "Used: your calendar\nTwo meetings.", tools: ["Memex"], running: null, done: true, failed: null }],
+  working: false,
   ...over,
 });
 
@@ -58,9 +53,10 @@ beforeEach(() => {
   state.call.mockReset();
   state.call.mockImplementation(async (method: string, input: Record<string, unknown>) => {
     // A waiting long-poll never answers here.
-    if (method === "ask.get") return input.afterSeq != null ? new Promise(() => {}) : state.detail;
+    if (method === "ask.get") return state.detail;
     if (method === "ask.isAsk") return { ask: state.asks.has(String(input.threadId)) };
-    if (method === "bot_worker_approval_resolve") return { approval: { ...APPROVAL, state: "approved" } };
+    if (method === "ask.keep") return { threadId: String(input.id) };
+    if (method === "ask.addToThread") return { ok: true };
     throw new Error(`unexpected ${method}`);
   });
 });
@@ -72,24 +68,61 @@ afterEach(() => {
 });
 
 describe("an ask's view", () => {
-  it("shows the approval its agent waits on and approves it through BB's resolution", async () => {
-    await render(createElement(AskView, { id: "thr_ask", layout: "pane", onOpenThread: () => {} }));
-    const card = $('[data-testid="ask-approval"]');
-    expect(card?.textContent).toContain("Run a command");
-    expect(card?.textContent).toContain("gcal list --day friday");
-    await act(async () => { $('[data-testid="approval-allow_once"]')!.click(); });
-    expect(state.call).toHaveBeenCalledWith("bot_worker_approval_resolve", { threadId: "thr_ask", interactionId: "int_1", decision: "allow_once" });
-    expect($('[data-testid="approval-settled"]')?.textContent).toBe("Approved");
+  const press = (init: KeyboardEventInit) => act(() => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+  const onScreen = (visible: boolean) => { ($('[data-testid^="ask-"][data-ask-id]') as HTMLElement & { checkVisibility(): boolean }).checkVisibility = () => visible; };
+
+  it("puts Studio's header over BB's own chat for the ask's thread", async () => {
+    const open = vi.fn();
+    await render(createElement(AskView, { id: "thr_ask", layout: "tab", besideThreadId: "thr_work", onOpenThread: open }));
+    expect($('[data-testid="ask-source"]')?.textContent).toBe("Ask · Sonnet 5.5 · Memex");
+    expect($('[data-testid="ask-title"]')?.textContent).toBe("What's on Friday?");
+    expect($('[data-testid="ask-used"]')?.textContent).toContain("your calendar");
+    expect($('[data-testid="thread-chat"]')?.dataset).toMatchObject({ thread: "thr_ask", variant: "compact" });
+    await act(async () => { $('[data-testid="ask-reads"]')!.click(); });
+    expect(open).toHaveBeenCalledWith("thr_work", "BB Studio");
+    expect($('[data-testid="ask-add-to-thread"]')).not.toBeNull();
   });
 
-  it("says a question waits and opens the ask's thread for it", async () => {
-    state.detail = detail({ waiting: { approvals: [], question: true } });
-    const open = vi.fn();
-    await render(createElement(AskView, { id: "thr_ask", layout: "tab", onOpenThread: open }));
-    expect($('[data-testid="ask-approval"]')).toBeNull();
-    const line = $('[data-testid="ask-question-waiting"]')!;
-    await act(async () => { line.querySelector("button")!.click(); });
-    expect(open).toHaveBeenCalledWith("thr_ask", "What's on Friday?");
+  it("takes ⌘↵, C and Esc only while focus is inside it and it's on screen", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const close = vi.fn();
+    await render(createElement(AskView, { id: "thr_ask", layout: "pane", onOpenThread: () => {}, onClose: close }));
+    onScreen(true);
+    // It took the focus when it opened.
+    press({ key: "c" });
+    expect(writeText).toHaveBeenCalledWith("Two meetings.");
+    // Focus elsewhere: its keys are someone else's.
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    press({ key: "Escape" });
+    press({ key: "Enter", metaKey: true });
+    expect(close).not.toHaveBeenCalled();
+    expect(state.call).not.toHaveBeenCalledWith("ask.keep", expect.anything());
+    // Not on screen (a hidden tab): none either.
+    ($('[data-testid="ask-pane"]') as HTMLElement).focus();
+    onScreen(false);
+    press({ key: "Escape" });
+    expect(close).not.toHaveBeenCalled();
+    onScreen(true);
+    press({ key: "Enter", metaKey: true });
+    await act(async () => {});
+    expect(state.call).toHaveBeenCalledWith("ask.keep", { id: "thr_ask" });
+    outside.remove();
+  });
+
+  it("knows when a view has the keys", () => {
+    const root = document.createElement("div");
+    const inner = document.createElement("button");
+    root.append(inner);
+    document.body.append(root);
+    (root as HTMLElement & { checkVisibility(): boolean }).checkVisibility = () => true;
+    expect(viewHasKeys(root)).toBe(false);
+    inner.focus();
+    expect(viewHasKeys(root)).toBe(true);
+    expect(viewHasKeys(null)).toBe(false);
+    root.remove();
   });
 });
 

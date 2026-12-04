@@ -16,7 +16,6 @@ interface FakeThread { id: string; title: string; status: string; visibility: st
 
 function fakeSdk() {
   const threads = new Map<string, FakeThread>();
-  const interactions = new Map<string, Record<string, unknown>[]>();
   let next = 0;
   let seq = 0;
   const event = (threadId: string, type: string, data: unknown) => { threads.get(threadId)!.events.push({ seq: ++seq, type, data }); };
@@ -37,7 +36,6 @@ function fakeSdk() {
       update: vi.fn(async (args: Record<string, unknown>) => { const thread = threads.get(String(args.threadId)); if (thread && args.visibility) thread.visibility = String(args.visibility); return {}; }),
       stop: vi.fn(async () => ({})),
       timeline: vi.fn(async () => ({ rows: [{ role: "user", text: "Should I rebase?" }, { role: "assistant", text: "Yes, then push with force-with-lease." }] })),
-      interactions: { list: vi.fn(async ({ threadId }: { threadId: string }) => interactions.get(threadId) ?? []) },
       events: {
         list: vi.fn(async (args: Record<string, unknown>) => {
           // As BB: at most 100 a page.
@@ -63,7 +61,7 @@ function fakeSdk() {
     event(threadId, "turn/completed", { status: "completed" });
     threads.get(threadId)!.status = "idle";
   };
-  return { sdk: sdk as unknown as AskSdk & typeof sdk, threads, interactions, answer, event };
+  return { sdk: sdk as unknown as AskSdk & typeof sdk, threads, answer };
 }
 
 describe("Ask's service", () => {
@@ -81,7 +79,7 @@ describe("Ask's service", () => {
     fake = fakeSdk();
     changed = []; adopted = []; conversations = [];
     service = new AskService({
-      sdk: fake.sdk, store, settings: () => ({}), now: () => clock, sleep: async (ms) => { clock += ms; },
+      sdk: fake.sdk, store, settings: () => ({}), now: () => clock,
       startConversation: async (text) => { conversations.push(text); return "thr_conversation"; },
       adopt: async (threadId) => { adopted.push(threadId); },
       changed: (id) => changed.push(id),
@@ -116,23 +114,19 @@ describe("Ask's service", () => {
     expect(fake.sdk.threads.spawn).toHaveBeenCalledTimes(1);
   });
 
-  it("shows an approval its agent waits on, and wakes a waiting view for it", async () => {
-    const { threadId } = await service.start({ text: "What's on my calendar Friday?" });
-    const first = await service.get({ id: threadId });
-    expect(first.waiting).toEqual({ approvals: [], question: false });
-    fake.interactions.set(threadId, [{ id: "int_1", status: "pending", payload: { kind: "approval", availableDecisions: ["allow_once", "deny"], subject: { kind: "command", command: "gcal list --day friday" } } }]);
-    fake.event(threadId, "system/interaction/lifecycle", { interactionId: "int_1" });
-    const next = await service.get({ id: threadId, afterSeq: first.seq, waitMs: 5_000 });
-    expect(next.seq).toBeGreaterThan(first.seq);
-    expect(next.working).toBe(true);
-    expect(next.waiting.approvals).toEqual([expect.objectContaining({ id: "int_1", state: "pending", title: "Run a command", decisions: ["deny", "allow_once"] })]);
-    expect(next.waiting.approvals[0]!.lines.join(" ")).toContain("gcal list --day friday");
-    // A question that isn't an approval: the view says it waits and opens the thread.
-    fake.interactions.set(threadId, [{ id: "int_2", status: "pending", payload: { kind: "user_question" } }]);
-    expect((await service.get({ id: threadId })).waiting).toEqual({ approvals: [], question: true });
-    // Once answered, nothing waits.
-    fake.answer(threadId, "Two meetings.");
-    expect((await service.get({ id: threadId })).waiting).toEqual({ approvals: [], question: false });
+  it("records a follow-up the thread's composer sent, on the model its picker chose, and tells open views", async () => {
+    const { threadId } = await service.start({ text: "18 oz in grams?" });
+    fake.answer(threadId, "510 g.");
+    await service.idle(threadId);
+    expect(store.get(threadId)).toMatchObject({ turns: 1, model: "claude-sonnet-5-5" });
+    // BB's composer sends the follow-up and its picker switched the model; Studio learns it when the turn ends.
+    await fake.sdk.threads.send({ threadId, input: [{ type: "text", text: "And 2 lb?" }] });
+    (fake.threads.get(threadId) as unknown as { model: string }).model = "claude-opus-5-5";
+    fake.answer(threadId, "907 g.");
+    changed = [];
+    await service.idle(threadId);
+    expect(store.get(threadId)).toMatchObject({ turns: 2, model: "claude-opus-5-5", summary: "907 g." });
+    expect(changed).toEqual([threadId]);
   });
 
   it("loads the provider catalog once for calls made together", async () => {
@@ -165,18 +159,15 @@ describe("Ask's service", () => {
     await expect(service.start({ text: "hi" })).rejects.toBeInstanceOf(AskError);
   });
 
-  it("streams the answer through get, then records its summary, Used line and tools", async () => {
+  it("reads an ask once: working while it answers, then its summary, Used line and tools", async () => {
     const { threadId } = await service.start({ text: "Rain jacket under 300 g?" });
     const first = await service.get({ id: threadId });
     expect(first).toMatchObject({ working: true, exchanges: [{ question: "Rain jacket under 300 g?", answer: "", done: false }] });
     fake.answer(threadId, "Used: you prefer packable gear\nThe Montbell Versalite. It is 186 g.", ["web_search"]);
-    const next = await service.get({ id: threadId, afterSeq: first.seq, waitMs: 1_000 });
+    const next = await service.get({ id: threadId });
     expect(next.working).toBe(false);
     expect(next.exchanges[0]).toMatchObject({ done: true, tools: ["web"] });
     expect(next.ask).toMatchObject({ summary: "The Montbell Versalite.", used: "you prefer packable gear", tools: ["web"] });
-    // Waiting with nothing newer returns after the wait.
-    const idle = await service.get({ id: threadId, afterSeq: next.seq, waitMs: 500 });
-    expect(idle.seq).toBe(next.seq);
   });
 
   it("records an answer when the thread goes idle with no view open, and leaves a kept one alone", async () => {
@@ -249,7 +240,7 @@ describe("Ask's service", () => {
     let failing = true;
     const order: string[] = [];
     service = new AskService({
-      sdk: fake.sdk, store, settings: () => ({}), now: () => clock, sleep: async (ms) => { clock += ms; },
+      sdk: fake.sdk, store, settings: () => ({}), now: () => clock,
       startConversation: async () => "thr_conversation",
       adopt: async (threadId) => { order.push(`adopt:${store.hidden(threadId) ? "hidden" : "kept"}`); if (failing) throw new Error("no Bot"); },
       changed: () => {},

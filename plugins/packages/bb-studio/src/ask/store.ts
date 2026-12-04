@@ -115,6 +115,12 @@ export class AskStore {
       .run(model.providerId, model.model, model.tier, this.now(), threadId);
   }
 
+  /** What BB says after a turn: how many questions the thread has had, and the model it runs on now (the composer's picker may have changed it). */
+  turned(threadId: string, input: { turns: number; providerId: string; model: string }): void {
+    this.db.prepare("UPDATE asks SET turns = MAX(turns, ?), provider_id = ?, model = ?, updated_at = ? WHERE thread_id = ?")
+      .run(input.turns, input.providerId, input.model, this.now(), threadId);
+  }
+
   /** The answers so far (all turns' text, for search), the latest one's summary and Used line, and the tools used. */
   answered(threadId: string, input: { answer: string; summary: string; used: string | null; tools: readonly string[] }): void {
     const current = this.get(threadId);

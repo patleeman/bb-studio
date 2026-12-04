@@ -22,7 +22,7 @@ import { outcomeWords } from "../actions";
 import { FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
 import { AskChat } from "./AskChat";
 import { AskView } from "../../ask/ui/AskView";
-import { closeHomeAsk, showHomeAsk, useHomeAsk } from "../../ask/ui/state";
+import { closeHomeAsk, useHomeAsk } from "../../ask/ui/state";
 import { FeedCard, type DownReason, type FeedCardControl } from "./FeedCard";
 import { HomeList, Kbd } from "./HomeList";
 import { MeetingBody, type StripMeeting } from "./MeetingBody";
@@ -310,7 +310,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
           <section aria-label="Reading pane" data-testid="home-pane" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
             {error ? <p role="alert" className="mx-5 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
             {homeAsk ? (
-              <AskView key={homeAsk} id={homeAsk} layout="pane" onClose={closeHomeAsk} onReplaced={showHomeAsk}
+              <AskView key={homeAsk} id={homeAsk} layout="pane" onClose={closeHomeAsk}
                 onOpenThread={(threadId, title) => openLink(`/threads/${encodeURIComponent(threadId)}`, title)} />
             ) : focused ? (
               <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef} variant="pane"

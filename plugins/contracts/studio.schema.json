@@ -58298,14 +58298,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
-          },
-          "afterSeq": {
-            "type": "number"
-          },
-          "waitMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 15000
           }
         },
         "required": [
@@ -58476,84 +58468,12 @@
           },
           "working": {
             "type": "boolean"
-          },
-          "waiting": {
-            "type": "object",
-            "properties": {
-              "approvals": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "pending",
-                        "resolving",
-                        "approved",
-                        "approved-session",
-                        "denied",
-                        "gone"
-                      ]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "short": {
-                      "type": "string"
-                    },
-                    "lines": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "decisions": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "enum": [
-                          "allow_once",
-                          "allow_for_session",
-                          "deny"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "state",
-                    "title",
-                    "short",
-                    "lines",
-                    "decisions"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "question": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "approvals",
-              "question"
-            ],
-            "additionalProperties": false
-          },
-          "seq": {
-            "type": "number"
           }
         },
         "required": [
           "ask",
           "exchanges",
-          "working",
-          "waiting",
-          "seq"
+          "working"
         ],
         "additionalProperties": false
       }

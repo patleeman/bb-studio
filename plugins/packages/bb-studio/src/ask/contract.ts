@@ -4,7 +4,6 @@
 // ASK_CHANGED_CHANNEL so open views reload.
 import type { defineRpcContract as sdkDefineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { approvalView } from "../worker-approvals";
 
 // The desktop imports this contract, and a plugin frontend bundle can't
 // resolve the root SDK. The SDK helper only returns its argument.
@@ -68,10 +67,6 @@ const detail = z.object({
   exchanges: z.array(askExchange),
   /** The ask's thread is answering. */
   working: z.boolean(),
-  /** What it waits on the user for while answering: approvals (Approve / Deny in the view) and whether a question waits. */
-  waiting: z.object({ approvals: z.array(approvalView), question: z.boolean() }),
-  /** Pass back as `afterSeq` to wait for the next change. */
-  seq: z.number(),
 });
 export type AskDetail = z.infer<typeof detail>;
 
@@ -106,15 +101,8 @@ export const askRpcContract = defineRpcContract({
     input: z.object({ query: z.string().max(200).optional(), limit: z.number().int().min(1).max(100).optional(), before: z.number().optional() }),
     output: z.object({ asks: z.array(askView) }),
   },
-  /**
-   * One ask with its exchanges. With `afterSeq`, waits up to `waitMs` (at
-   * most 15 s) for anything newer, so a view streams the answer by calling
-   * it again with the returned `seq`.
-   */
-  "ask.get": {
-    input: z.object({ id, afterSeq: z.number().optional(), waitMs: z.number().int().min(0).max(15_000).optional() }),
-    output: detail,
-  },
+  /** One ask: its record and exchanges, read once (BB's own chat streams the answer; read again on ASK_CHANGED_CHANNEL). */
+  "ask.get": { input: z.object({ id }), output: detail },
   /** Keep as thread: the ask becomes a normal conversation of the current Bot, listed in the sidebar. */
   "ask.keep": { input: z.object({ id }), output: z.object({ threadId: z.string() }) },
   /** Add to thread: the latest answer goes into `threadId` as a message from the ask (not the user's), which that thread's agent doesn't answer. */
@@ -125,7 +113,7 @@ export const askRpcContract = defineRpcContract({
   "ask.shortcut": { input: z.object({}), output: z.object({ modJ: z.boolean() }) },
   /** Stops an ask's answer. */
   "ask.stop": { input: z.object({ id }), output: z.object({ ok: z.literal(true) }) },
-  /** The models Ask uses now (each tier's, from Settings › Ask or the defaults) and the ones the Quick picker offers. */
+  /** The models Ask uses now (each tier's, from Settings › Ask or the defaults) and the installed preferences (for clients that pick one per ask). */
   "ask.models": {
     input: z.object({}),
     output: z.object({ fast: askModelOption.nullable(), strong: askModelOption.nullable(), options: z.array(askModelOption) }),

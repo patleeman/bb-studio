@@ -1,11 +1,11 @@
-// An ask's answer (Ask v1): the "Used:" line, the Markdown, and the ```ask
-// blocks drawn as product cards and source chips. Home's pane, the
-// workbench tab and the code-fence renderer in threads all draw it.
-import { Markdown, type ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
+// An ask's header pieces (Ask v1): the source line and the "Used:" line; and
+// the ```ask blocks its answers write, drawn as product cards and source
+// chips by the code-fence renderer in the ask's own thread (BB draws the
+// rest of the answer).
+import type { ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
 import { useState } from "react";
-import { Icon } from "../../kit/ui/icon";
-import { hostOf, parseAskBlock, segmentsOf, sourcesOf, splitUsed, type AskBlock, type AskCard } from "../answer";
-import type { AskExchangeView, AskView } from "../contract";
+import { hostOf, parseAskBlock, type AskBlock, type AskCard } from "../answer";
+import type { AskView } from "../contract";
 import { useIsAskThread } from "./use-ask";
 
 /** "Ask · Sonnet 5.5 · web, Memex": the source line. */
@@ -76,40 +76,6 @@ export function AskBlockView({ block }: { block: AskBlock | null }) {
     <div data-testid="ask-block" className="my-3">
       {block.cards.length ? <div className="grid grid-cols-2 gap-2 @3xl:grid-cols-4">{block.cards.map((card, index) => <Card key={`${card.title}-${index}`} card={card} />)}</div> : null}
       <SourceChips sources={block.sources} />
-    </div>
-  );
-}
-
-/** The answer's body (its Used line drawn apart, by the caller). Links it cited become chips when no block lists sources. */
-export function AnswerBody({ text, streaming }: { text: string; streaming: boolean }) {
-  const segments = segmentsOf(text);
-  const blockSources = segments.some((segment) => segment.kind === "block" && (segment.block?.sources.length ?? 0) > 0);
-  const linked = blockSources || streaming ? [] : sourcesOf(text);
-  return (
-    <div data-testid="ask-answer" className="text-[13.5px] leading-relaxed text-foreground">
-      {segments.map((segment, index) => segment.kind === "markdown"
-        ? <Markdown key={index} content={segment.text} />
-        : segment.open ? null : <AskBlockView key={index} block={segment.block} />)}
-      {streaming ? <span aria-hidden className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-foreground/70" /> : null}
-      <SourceChips sources={linked} />
-    </div>
-  );
-}
-
-/** One exchange's answer: its status while it works, the Used line, the body, a failure. */
-export function ExchangeAnswer({ exchange, showUsed = true }: { exchange: AskExchangeView; showUsed?: boolean }) {
-  const { used, body } = splitUsed(exchange.answer);
-  const waiting = !exchange.done && !body.trim();
-  return (
-    <div className="min-w-0">
-      {showUsed ? <UsedLine used={used} /> : null}
-      {waiting ? (
-        <p data-testid="ask-working" className="mt-2 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <Icon name="Loading" className="size-3.5 animate-spin" />{exchange.running ? `Looking it up (${exchange.running})…` : "Thinking…"}
-        </p>
-      ) : <div className="mt-2"><AnswerBody text={body} streaming={!exchange.done} /></div>}
-      {exchange.running && !waiting ? <p className="mt-1 text-xs text-muted-foreground">Looking it up ({exchange.running})…</p> : null}
-      {exchange.failed ? <p role="alert" className="mt-2 text-[12.5px] text-destructive">{exchange.failed}</p> : null}
     </div>
   );
 }

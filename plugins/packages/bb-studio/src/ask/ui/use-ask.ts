@@ -1,47 +1,24 @@
-// One ask, live: ask.get, then ask.get again with the returned seq, which
-// waits on the server until anything newer (a delta, a tool, the turn's
-// end) so the first words show as they come. Also the models for the Quick
-// picker, and the ask history for the field's dropdown.
+// One ask's record for its view's header and actions (BB's own chat streams
+// the answer), the ask history for the field's dropdown, whether ⌘J is the
+// field's, and which threads are asks'.
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../kit/format";
 import { useCall, useLive } from "../../ui/live";
 import { ASK_CHANGED_CHANNEL, type AskDetail } from "../contract";
 
-const WAIT_MS = 12_000;
-const RETRY_MS = 1_500;
-
-export function useAskDetail(id: string | null): { detail: AskDetail | null; error: string | null; refresh(): void } {
+/** One ask, read when it opens and again whenever Studio says it changed (started, answered, kept, added to a thread). */
+export function useAsk(id: string | null): { detail: AskDetail | null; error: string | null; refresh(): void } {
   const call = useCall();
   const [detail, setDetail] = useState<AskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    setDetail(null); setError(null);
-    if (!id) return;
-    let live = true;
-    let seq: number | undefined;
-    void (async () => {
-      while (live) {
-        try {
-          const next = await call("ask.get", seq == null ? { id } : { id, afterSeq: seq, waitMs: WAIT_MS });
-          if (!live) return;
-          setError(null);
-          setDetail(next);
-          seq = next.seq;
-        } catch (caught) {
-          if (!live) return;
-          setError(errorMessage(caught));
-          await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
-        }
-      }
-    })();
-    return () => { live = false; };
-  }, [call, id]);
-  // Kept, added to a thread, a follow-up sent, an approval answered: the record changed without a new event yet.
+  const generation = useRef(0);
   const refresh = useCallback(() => {
     if (!id) return;
-    void call("ask.get", { id }).then((next) => setDetail((current) => (current && current.seq > next.seq ? { ...current, ask: next.ask, waiting: next.waiting } : next)), () => {});
+    const mine = ++generation.current;
+    void call("ask.get", { id }).then((next) => { if (mine === generation.current) { setDetail(next); setError(null); } }, (caught: unknown) => { if (mine === generation.current) setError(errorMessage(caught)); });
   }, [call, id]);
+  useEffect(() => { setDetail(null); setError(null); refresh(); }, [refresh]);
   useRealtime(ASK_CHANGED_CHANNEL, useCallback((event: unknown) => {
     if ((event as { id?: string } | null)?.id === id) refresh();
   }, [id, refresh]));
@@ -75,9 +52,6 @@ export function useAskShortcut(): boolean {
   return useLive("ask.shortcut", {}, { pollMs: 0 }).data?.modJ ?? false;
 }
 
-export function useAskModels() {
-  return useLive("ask.models", {}, { pollMs: 0 }).data;
-}
 
 /** Whether threads are asks' (kept or not), per thread; asked once each. */
 const askThreads = new Map<string, boolean | Promise<boolean>>();

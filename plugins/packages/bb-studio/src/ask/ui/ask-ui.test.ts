@@ -10,7 +10,6 @@ import { askOnTheSide, btwMatch, composerMenuOpen, composerOf } from "./Btw";
 import { askPlace, askTabParams, isHomePath, openAsk, ASK_TAB, type OpenAskDeps } from "./open";
 import { askFocusWaiting, attachAskField, closeHomeAsk, focusAskField, homeAskId, resetAskState, showHomeAsk } from "./state";
 import { copyText } from "./AskView";
-import { choiceInput } from "./AskFollowUp";
 
 describe("where an ask opens", () => {
   it("knows Home, a thread, and elsewhere", () => {
@@ -133,18 +132,15 @@ describe("/btw in a composer", () => {
   });
 });
 
-describe("the answer's actions and the picker", () => {
-  it("copies the latest answer without its Used line", () => {
+describe("the answer's actions", () => {
+  it("copies the latest finished answer without its Used line", () => {
     const done = { tools: [], running: null, done: true, failed: null };
     expect(copyText([{ ...done, question: "a", answer: "One." }, { ...done, question: "b", answer: "Used: Memex\nTwo." }])).toBe("Two.");
+    expect(copyText([{ ...done, question: "a", answer: "One." }, { ...done, done: false, question: "b", answer: "Tw" }])).toBe("One.");
     expect(copyText([])).toBe("");
   });
 
-  it("turns the picker's choice into the RPC's model fields", () => {
-    expect(choiceInput({ kind: "auto" })).toEqual({});
-    expect(choiceInput({ kind: "pick", option: { providerId: "antigravity", model: "claude-opus-5-5", label: "Opus", tier: "strong" } })).toEqual({ tier: "strong" });
-    expect(choiceInput({ kind: "pick", option: { providerId: "antigravity", model: "gemini-4-neon", label: "Neon", tier: null } })).toEqual({ pick: { providerId: "antigravity", model: "gemini-4-neon" } });
-  });
+
 });
 
 describe("an ask's session and spawn", () => {

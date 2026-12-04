@@ -15,7 +15,6 @@ import { splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskModelOption, AskView } from "./contract";
 import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
 import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, threadContextNote } from "./instructions";
-import { isWorkerApproval, viewOf, type Interaction } from "../worker-approvals";
 import { ASK_MODEL_PREFERENCES, ASK_TIERS, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
 
@@ -39,7 +38,6 @@ export interface AskSdk {
     stop(args: { threadId: string }): Promise<unknown>;
     timeline(args: Record<string, unknown>): Promise<unknown>;
     events: { list(args: Record<string, unknown>): Promise<unknown> };
-    interactions: { list(args: { threadId: string }): Promise<unknown> };
   };
   providers: {
     list(args?: Record<string, unknown>): Promise<unknown>;
@@ -61,7 +59,6 @@ export interface AskServiceDeps {
   changed(id: string): void;
   log?(message: string): void;
   now?(): number;
-  sleep?(ms: number): Promise<void>;
 }
 
 const INSTALLED_TTL_MS = 60_000;
@@ -70,11 +67,10 @@ const EVENT_PAGE = 100;
 const MAX_EVENT_PAGES = 50;
 const CONTEXT_MESSAGES = 10;
 const CONTEXT_CHARS = 8_000;
-const POLL_MS = 100;
 /** Parsed answers kept in memory; a settled one is read again from its events when it's opened. */
 const MAX_STATES = 24;
-/** The interaction events wake a waiting view too: an approval or a question shows at once. */
-const STREAM_TYPES = ["client/turn/requested", "item/started", "item/agentMessage/delta", "item/completed", "turn/completed", "system/error", "system/interaction/lifecycle", "system/userQuestion/lifecycle"] as const;
+/** The events an ask's exchanges are read from. */
+const EXCHANGE_TYPES = ["client/turn/requested", "item/started", "item/agentMessage/delta", "item/completed", "turn/completed", "system/error"] as const;
 
 /** The field's command, as BB lists it among the keybindings. */
 export const ASK_COMMAND = "plugin:studio/ask";
@@ -115,11 +111,9 @@ export class AskService {
   private readonly states = new Map<string, ExchangeState>();
   private loading: Promise<Catalog> | null = null;
   private readonly now: () => number;
-  private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(private readonly deps: AskServiceDeps) {
     this.now = deps.now ?? Date.now;
-    this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   /** Installed, available providers and their models (kept a minute). */
@@ -315,7 +309,7 @@ export class AskService {
   private async read(id: string): Promise<ExchangeState> {
     const state = this.states.get(id) ?? emptyState();
     for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
-      const events = await this.deps.sdk.threads.events.list({ threadId: id, order: "asc", limit: String(EVENT_PAGE), types: [...STREAM_TYPES], ...(state.seq ? { afterSeq: String(state.seq) } : {}) }) as AskEvent[];
+      const events = await this.deps.sdk.threads.events.list({ threadId: id, order: "asc", limit: String(EVENT_PAGE), types: [...EXCHANGE_TYPES], ...(state.seq ? { afterSeq: String(state.seq) } : {}) }) as AskEvent[];
       if (!Array.isArray(events) || !events.length) break;
       foldEvents(state, events);
       if (events.length < EVENT_PAGE) break;
@@ -333,37 +327,24 @@ export class AskService {
     this.states.delete(settled ? settled[0] : this.states.keys().next().value!);
   }
 
-  /** What the ask waits on the user for: BB's approvals (answered in the view) and whether a question waits too. */
-  private async waiting(id: string): Promise<AskDetail["waiting"]> {
-    const listed = await this.deps.sdk.threads.interactions.list({ threadId: id }).catch(() => []) as Interaction[];
-    const pending = (Array.isArray(listed) ? listed : []).filter((each) => each.status === "pending");
-    return { approvals: pending.filter(isWorkerApproval).map(viewOf), question: pending.some((each) => !isWorkerApproval(each)) };
-  }
-
   private async working(id: string): Promise<boolean> {
     const thread = asRecord(await this.deps.sdk.threads.get({ threadId: id }).catch(() => null));
     return thread.status === "active" || thread.status === "starting";
   }
 
-  async get(input: { id: string; afterSeq?: number; waitMs?: number }): Promise<AskDetail> {
+  /** One ask, read once: its record, its exchanges so far, and whether it's answering. BB's own chat streams the answer; views read this again when ASK_CHANGED_CHANNEL says so. */
+  async get(input: { id: string }): Promise<AskDetail> {
     const row = this.need(input.id);
     await this.catalog().catch(() => null);
-    let state = await this.read(row.threadId);
-    const deadline = this.now() + Math.min(input.waitMs ?? 0, 15_000);
-    while (input.afterSeq != null && state.seq <= input.afterSeq && this.now() < deadline) {
-      await this.sleep(POLL_MS);
-      state = await this.read(row.threadId);
-    }
-    const exchanges = exchangesOf(state);
+    const exchanges = exchangesOf(await this.read(row.threadId));
     const latest = exchanges.at(-1);
-    if (latest?.done) this.settle(row, exchanges);
-    const working = latest ? !latest.done : await this.working(row.threadId);
-    const waiting = working ? await this.waiting(row.threadId) : { approvals: [], question: false };
-    return { ask: this.view(this.need(row.threadId)), exchanges, working, waiting, seq: state.seq };
+    if (latest?.done && row.keptAt == null) this.settle(row, exchanges);
+    const working = latest && !latest.done ? true : await this.working(row.threadId);
+    return { ask: this.view(this.need(row.threadId)), exchanges, working };
   }
 
   /** Records a finished answer: the summary and Used line the list shows, the tools, and the answers' text for search. */
-  private settle(row: AskRow, exchanges: ReturnType<typeof exchangesOf>): void {
+  private settle(row: AskRow, exchanges: ReturnType<typeof exchangesOf>, notify = true): void {
     const latest = exchanges.at(-1);
     if (!latest?.done || !latest.answer) return;
     const summary = summaryOf(latest.answer);
@@ -372,14 +353,22 @@ export class AskService {
     const answer = exchanges.map((each) => `${each.question}\n${each.answer}`).join("\n\n");
     if (summary === row.summary && (used ?? row.used) === row.used && tools.every((tool) => row.tools.includes(tool))) return;
     this.deps.store.answered(row.threadId, { answer, summary, used, tools });
-    this.deps.changed(row.threadId);
+    if (notify) this.deps.changed(row.threadId);
   }
 
-  /** A thread went idle: an ask's answer is recorded even when no view is open. */
+  /** A thread went idle: an ask's answer, its turns and its model now are recorded even when no view is open, and open views read it again. */
   async idle(threadId: string): Promise<void> {
     const row = this.deps.store.get(threadId);
     if (!row || row.keptAt != null) return;
-    this.settle(row, exchangesOf(await this.read(threadId)));
+    const [exchanges, thread] = await Promise.all([
+      this.read(threadId).then(exchangesOf),
+      this.deps.sdk.threads.get({ threadId }).then(asRecord, () => ({} as Record<string, unknown>)),
+    ]);
+    const providerId = typeof thread.providerId === "string" && thread.providerId ? thread.providerId : row.providerId;
+    const model = typeof thread.model === "string" && thread.model ? thread.model : row.model;
+    if (exchanges.length > row.turns || providerId !== row.providerId || model !== row.model) this.deps.store.turned(threadId, { turns: exchanges.length, providerId, model });
+    this.settle(row, exchanges, false);
+    this.deps.changed(threadId);
   }
 
   async keep(id: string): Promise<{ threadId: string }> {
