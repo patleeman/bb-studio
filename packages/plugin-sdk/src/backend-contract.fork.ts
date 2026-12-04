@@ -437,4 +437,14 @@ export interface ForkProviderOptionsContext {
    * untrusted. Experimental: see docs/api_to_audit.fork.md.
    */
   experimental_pluginMetadata?: { readonly [key: string]: ReadonlyJsonValue };
+  /**
+   * The thread's metadata stored under the id of the plugin that started it
+   * (its `originPluginId`), or `{}`. That plugin seeds it with `pluginMetadata`
+   * when it spawns the thread, so it is there before the first turn. A provider
+   * should only let it tighten a session (turn a feature off, narrow a
+   * sandbox), never widen one. Experimental: see docs/api_to_audit.fork.md.
+   */
+  experimental_originPluginMetadata?: {
+    readonly [key: string]: ReadonlyJsonValue;
+  };
 }
