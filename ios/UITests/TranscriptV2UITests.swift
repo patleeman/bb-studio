@@ -12,8 +12,11 @@ import XCTest
 ///   swipe down; the draft and its photo stay.
 ///
 /// `TEST_RUNNER_TRANSCRIPT_LAYOUT`: `phone` (default), `outer` (the Duo's
-/// outer screen) or `split` (the inner screen in the book posture: the
-/// conversation on the left page, its Workbench on the right).
+/// outer screen) or `split` (the inner screen: Conversations' list beside the
+/// conversation). The simulator's screen is the outer one, 466 wide, so in
+/// `split` the window is shifted left (`qa-duo/split-right`) to put the
+/// conversation's page on it, where it can be tapped, typed in and swiped;
+/// the list off the screen is reached as VoiceOver does (`qa-duo/activate`).
 /// `TEST_RUNNER_TRANSCRIPT_SHOTS=<dir>` saves window renders.
 @MainActor
 final class TranscriptV2UITests: ServerIsolatedUITestCase {
@@ -51,8 +54,9 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'homeWorker-' AND label CONTAINS %@", "iOS: black on reopen")).firstMatch
         showList()
         if row.waitForExistence(timeout: 15) {
-            row.tap()
+            app.press(row, id: row.identifier)
             XCTAssertTrue(composer.waitForExistence(timeout: 15))
+            bringConversationOnScreen()
             expectAtEnd("bot thread: open")
             expectGap("bot thread")
             shot("bot-thread")
@@ -71,6 +75,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         } else if conversation.waitForExistence(timeout: 15) {
             app.press(conversation, id: "homeConversation-thr_botdemo01")
             XCTAssertTrue(composer.waitForExistence(timeout: 15))
+            bringConversationOnScreen()
             expectAtEnd("thread: open")
             expectGap("thread")
             shot("thread")
@@ -118,12 +123,19 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
 
         let replyInThread = app.buttons.matching(NSPredicate(format: "label ==[c] 'Reply in thread'")).firstMatch
         for _ in 0..<2 where !replyInThread.exists {
+            bringOnScreen(reply)
             reply.press(forDuration: 1)
             _ = replyInThread.waitForExistence(timeout: 4)
         }
         if !replyInThread.exists { failures.append("actions: no Reply in Thread on a reply") }
-        app.coordinate(withNormalizedOffset: inRoom ? CGVector(dx: 0.75, dy: 0.62) : CGVector(dx: 0.5, dy: 0.08)).tap()
+        if layout == "split" {
+            // The middle of the simulator's screen, near the top: the conversation's page.
+            transcriptPoint(dx: 233, dy: 0.08 * app.frame.height).tap()
+        } else {
+            app.coordinate(withNormalizedOffset: inRoom ? CGVector(dx: 0.75, dy: 0.62) : CGVector(dx: 0.5, dy: 0.08)).tap()
+        }
         _ = replyInThread.waitForNonExistence(timeout: 3)
+        bringConversationOnScreen()
 
         // Your last message: Edit puts it back in the composer. Sent from
         // here: the demo's answer is short, so it stays on screen.
@@ -142,15 +154,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         _ = answer.waitForExistence(timeout: 10)
         watch("actions: sent, and the answer", atEnd: true)
         menu(on: mine, "Edit", "actions: edit")
-        // In a Bot conversation editing is a chip in the composer's top row; in a plain thread, a card.
-        let chip = app.buttons["chip-editing-close"]
-        let card = app.staticTexts["Editing your last message"]
-        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in chip.exists || card.exists }, object: nil)], timeout: 5)
-        if !chip.exists && !card.exists { failures.append("actions: no editing chip or card") }
-        let editing = composerField.value as? String ?? ""
-        if !editing.contains("Edit me please") { failures.append("actions: the message isn't in the composer (\(editing))") }
-        if chip.exists { chip.tap() } else if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() }
-        command("dismiss")
+        expectEditing("Edit me please", "actions")
         watch("actions: after edit", atEnd: false)
         finish()
     }
@@ -187,16 +191,17 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
     func testFind() throws {
         guard layout == "split" else { throw XCTSkip("The Duo demo's long conversation, on the inner screen") }
         open(cold: false)
+        settleTheStrip()
         showList()
         // Main from Home, as any conversation opens.
         let conversation = app.buttons["homeConversation-thr_botdemo01"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 15))
         app.press(conversation, id: "homeConversation-thr_botdemo01")
         XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        bringConversationOnScreen()
         expectAtEnd("find: open")
 
-        app.openConversationMenu()
-        app.buttons["Find in conversation"].firstMatch.tap()
+        openFind()
         let field = app.textFields["Find in thread"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
@@ -204,18 +209,25 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         // 29, the one before it 28, both far up from the end.
         let start = record("find: before")
         field.typeText("Duo message 2")
+        // The keyboard down: the transcript's inset doesn't count it, so a
+        // match centered in the transcript can sit under the keyboard.
+        command("dismiss")
         let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Duo message 29.'")).firstMatch
-        expectation(for: NSPredicate { _, _ in newest.exists && newest.isHittable }, evaluatedWith: nil)
+        expectation(for: NSPredicate { _, _ in self.inView(newest) }, evaluatedWith: nil)
         waitForExpectations(timeout: 8) { _ in }
-        if !(newest.exists && newest.isHittable) { failures.append("find: message 29 isn't on screen") }
+        if !inView(newest) {
+            let seen = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Duo message'")).allElementsBoundByIndex.prefix(12)
+                .map { "\($0.elementType.rawValue) \($0.frame) \($0.label.prefix(30))" }
+            failures.append("find: message 29 isn't on screen (\(seen), composer \(composer.exists ? "\(composer.frame)" : "none"))")
+        }
         let found = record("find: the newest match")
         if let start, let found, found.contentOffsetY >= start.contentOffsetY - 100 { failures.append("find: the view didn't go up to the match") }
         shot("find")
         app.buttons["Earlier match"].firstMatch.tap()
         let earlier = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Duo message 28.'")).firstMatch
-        expectation(for: NSPredicate { _, _ in earlier.exists && earlier.isHittable }, evaluatedWith: nil)
+        expectation(for: NSPredicate { _, _ in self.inView(earlier) }, evaluatedWith: nil)
         waitForExpectations(timeout: 8) { _ in }
-        if !(earlier.exists && earlier.isHittable) { failures.append("find: message 28 isn't on screen") }
+        if !inView(earlier) { failures.append("find: message 28 isn't on screen") }
         expectAtRest("find: an earlier match")
         app.buttons["Done"].firstMatch.tap()
 
@@ -260,20 +272,24 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         guard layout == "split" else { throw XCTSkip("The Duo demo's long conversation, on the inner screen") }
         app.launchArguments = ["-skipPushPrompt", "YES", "-qaScrollLog", "-qaBotDemo", "duo",
             "-qaDuoPhone", "-qaDuoColdWide", "-qaDuoWideTitles", "-qaDemoLatency", "300", "-qaDemoColdCache",
-            "-qaDemoUnread", "8", "-qaDark", "-openURL", "bbstudio://bot"]
+            // On another conversation: Main opens fresh from the list, after the strip has settled.
+            "-qaDemoUnread", "8", "-qaDark", "-qaConversation", "thr_demo_interview"]
         app.launchOffline()
         XCTAssertTrue(composerField.waitForExistence(timeout: 30))
+        settleTheStrip()
         showList()
         // Main from Home, as any conversation opens.
         let conversation = app.buttons["homeConversation-thr_botdemo01"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 15))
         app.press(conversation, id: "homeConversation-thr_botdemo01")
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        bringConversationOnScreen()
 
         // Opens at the first unread, under its divider, reading.
         let divider = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'New since you last looked'")).firstMatch
-        expectation(for: NSPredicate { _, _ in divider.exists && divider.isHittable }, evaluatedWith: nil)
+        expectation(for: NSPredicate { _, _ in self.inView(divider) }, evaluatedWith: nil)
         waitForExpectations(timeout: 15) { _ in }
-        if !(divider.exists && divider.isHittable) { failures.append("unread: the divider isn't on screen") }
+        if !inView(divider) { failures.append("unread: the divider isn't on screen") }
         expectPill(true, "unread: opened at the first unread")
         expectAtRest("unread: open")
         shot("thread-unread")
@@ -322,9 +338,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         menu(on: answer, "Select Text", "menus: select text")
         expectSelectsInPlace("menus")
         menu(on: mine, "Edit", "menus: edit")
-        if !app.staticTexts["Editing your last message"].waitForExistence(timeout: 5) { failures.append("menus: no editing card") }
-        app.buttons["Cancel"].firstMatch.tap()
-        command("dismiss")
+        expectEditing("Edit me in a thread", "menus")
         finish()
     }
 
@@ -339,6 +353,8 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         let conversation = app.buttons["homeConversation-thr_botdemo01"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 15))
         app.press(conversation, id: "homeConversation-thr_botdemo01")
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        bringConversationOnScreen()
         command("mid")
         expectPill(true, "fold: up in the history")
         Thread.sleep(forTimeInterval: 1)
@@ -352,6 +368,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         expectAtRest("fold: outer screen")
         command("landscape")
         Thread.sleep(forTimeInterval: 2)
+        bringConversationOnScreen()
         let back = app.staticTexts[label]
         if back.exists {
             steps.append(String(format: "fold: unfolded at %.1f", back.frame.minY))
@@ -383,6 +400,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         for _ in 0..<2 where !opened {
             // The reply is at the end; a closed menu can leave the view elsewhere.
             if !element.exists { command("bottom"); _ = element.waitForExistence(timeout: 5) }
+            bringOnScreen(element)
             let until = Date().addingTimeInterval(5)
             while !(element.exists && element.isHittable), Date() < until { Thread.sleep(forTimeInterval: 0.25) }
             element.press(forDuration: 1)
@@ -393,9 +411,78 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         // The menu's item: not one that was there before the press (a code block's Copy).
         // On screen too: on a short screen a code block's own Copy, scrolled off, is in the tree as well.
         let window = app.windows.firstMatch.frame
-        let added = matching.allElementsBoundByIndex.last { !beforeFrames.contains("\($0.frame)") && window.contains($0.frame) }
+        var added = matching.allElementsBoundByIndex.last { !beforeFrames.contains("\($0.frame)") && window.contains($0.frame) }
+        // `split`: the menu opens beside the row, in the window, and can land past the
+        // screen's edge: the window shifted under the open menu to bring it on.
+        if opened, layout == "split", let shown = added, shown.frame.minX < 0 || shown.frame.maxX > 466 {
+            let middle = shown.frame.midX - app.frame.minX
+            command("shift?\(Int(max(0, middle - 233)))")
+            Thread.sleep(forTimeInterval: 1)
+            added = matching.allElementsBoundByIndex.last { $0.identifier == shown.identifier && (0...466).contains($0.frame.midX) }
+        }
         if opened { (added ?? matching.element(boundBy: matching.count - 1)).tap() } else { failures.append("\(step): no \(item) in the menu") }
         Thread.sleep(forTimeInterval: 0.8)
+        // Moving the window ends an in-place selection: `expectSelectsInPlace` moves it back.
+        if item != "Select Text" { bringConversationOnScreen() }
+    }
+
+    /// `split`: a row past the screen's edge (a reply starts at the
+    /// conversation's leading edge, left of the screen) brought to its
+    /// middle by shifting the window (`qa-duo/shift`).
+    /// `bringConversationOnScreen` puts the window back.
+    private func bringOnScreen(_ element: XCUIElement) {
+        guard layout == "split", element.exists else { return }
+        let frame = element.frame
+        guard frame.minX < 0 || frame.maxX > 466 else { return }
+        let windowX = frame.midX - app.frame.minX
+        command("shift?\(Int(max(0, windowX - 233)))")
+        let centered = NSPredicate { _, _ in element.exists && (0..<466).contains(element.frame.midX) }
+        expectation(for: centered, evaluatedWith: nil)
+        waitForExpectations(timeout: 10) { _ in }
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    /// On the screen: hittable, or in `split` (the conversation's page is
+    /// wider than the simulator's screen) between the bar and the composer.
+    private func inView(_ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        if element.isHittable { return true }
+        guard layout == "split" else { return false }
+        let frame = element.frame
+        // Over the composer, or the find bar where it stands in for it.
+        let bottom = composer.exists ? composer.frame.minY : app.frame.height - 60
+        return frame.minY >= 60 && frame.maxY <= bottom
+    }
+
+    /// Edit put the message back in the composer: in a Bot conversation a chip
+    /// in the composer's top row, in a plain thread a card. Then cancelled.
+    private func expectEditing(_ text: String, _ step: String) {
+        let chip = app.buttons["chip-editing-close"]
+        let card = app.staticTexts["Editing your last message"]
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in chip.exists || card.exists }, object: nil)], timeout: 5)
+        if !chip.exists && !card.exists { failures.append("\(step): no editing chip or card") }
+        let editing = composerField.value as? String ?? ""
+        if !editing.contains(text) { failures.append("\(step): the message isn't in the composer (\(editing))") }
+        // The chip sits at the composer's leading edge: past the screen in `split`.
+        if chip.exists { app.press(chip, id: "chip-editing-close") } else if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() }
+        command("dismiss")
+    }
+
+    /// The conversation's ⋯, then Find. Beside two pages the system can move
+    /// ⋯ into its control strip's More (four tabs leave the strip less room).
+    private func openFind() {
+        if app.buttons["conversationMore"].waitForExistence(timeout: 5) {
+            app.openConversationMenu()
+        } else {
+            let overflow = app.buttons["BottomOverflowBarButtonItem"].firstMatch
+            XCTAssertTrue(overflow.exists, "⋯ in the bar or in the strip's More")
+            overflow.tap()
+            let menu = app.buttons["Conversation menu"].firstMatch
+            if !app.buttons["Find in conversation"].waitForExistence(timeout: 3), menu.waitForExistence(timeout: 3) { menu.tap() }
+        }
+        let find = app.buttons["Find in conversation"].firstMatch
+        if !find.waitForExistence(timeout: 5) { print("V2-TREE " + app.debugDescription) }
+        find.tap()
     }
 
     /// Select Text selects the message in place (no sheet); ending editing ends it.
@@ -405,6 +492,7 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         if app.navigationBars["Select Text"].exists { failures.append("\(step): a Select Text sheet opened") }
         command("dismiss")
         if !selectable.waitForNonExistence(timeout: 5) { failures.append("\(step): the selection didn't end") }
+        bringConversationOnScreen()
     }
 
     /// What the app last copied (`qa-duo/pasteboard`).
@@ -500,6 +588,30 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         if layout == "outer" { standUpTheRoom() }
         XCTAssertTrue(composerField.waitForExistence(timeout: 30))
         if layout == "outer" { command("outer") }
+        bringConversationOnScreen()
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    /// Launched straight into the wide window (`-qaDuoColdWide`), the
+    /// simulator's control strip keeps only a Back, not the conversation's
+    /// bar; folded and unfolded once, it has it (⋯ among them).
+    private func settleTheStrip() {
+        command("outer")
+        Thread.sleep(forTimeInterval: 2)
+        command("landscape")
+        Thread.sleep(forTimeInterval: 2)
+        bringConversationOnScreen()
+    }
+
+    /// `split`: the window shifted 476 points left (`qa-duo/split-right`), so
+    /// the conversation's page, right of Conversations' list, is on the
+    /// simulator's screen. Again after anything that lays the window out anew.
+    private func bringConversationOnScreen() {
+        guard layout == "split" else { return }
+        command("split-right")
+        let shown = NSPredicate { _, _ in self.composer.exists && (0..<466).contains(self.composer.frame.midX) }
+        expectation(for: shown, evaluatedWith: nil)
+        waitForExpectations(timeout: 10) { _ in }
         Thread.sleep(forTimeInterval: 1)
     }
 
@@ -507,9 +619,17 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         if inRoom { XCTAssertTrue(app.waitForRoom(timeout: 30), "the conversation shows on the folded Duo") }
     }
 
-    /// Home, where conversations and workers open from.
+    /// Conversations, where conversations and workers open from. In `split`
+    /// it is the column beside the conversation, off the screen: there, or
+    /// brought over the conversation by its button.
     private func showList() {
-        app.goToConversations()
+        if layout == "split" {
+            // A cold launch can still be loading it: only then bring it over.
+            if !app.conversationsList.waitForExistence(timeout: 10) { command("activate?listPane") }
+            XCTAssertTrue(app.conversationsList.waitForExistence(timeout: 10), "Conversations beside the conversation")
+        } else {
+            app.goToConversations()
+        }
         Thread.sleep(forTimeInterval: 1)
     }
 
@@ -539,7 +659,8 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         waitForExpectations(timeout: 6) { _ in }
         let visible = pill.exists && pill.isHittable
         if visible != shown {
-            failures.append("\(step): the pill is \(visible ? "shown" : "hidden") (\(pill.exists ? "\(pill.frame)" : "none"))")
+            let all = app.buttons.matching(identifier: "jumpToLatest").allElementsBoundByIndex.map { "\($0.frame) hittable=\($0.isHittable)" }
+            failures.append("\(step): the pill is \(visible ? "shown" : "hidden") (\(pill.exists ? "\(pill.frame)" : "none"); all: \(all))")
             shot("pill-" + step.replacingOccurrences(of: " ", with: "-"))
         }
     }
