@@ -19,8 +19,10 @@ import { useAskList, useAskShortcut } from "./use-ask";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-/** A row's second line: "in <thread>" for a /btw ask, "Kept as thread →" once kept, else its answer's line. */
-export function rowLine(ask: Pick<AskView, "origin" | "contextTitle" | "kept" | "summary">): string {
+/** A row's second line: "Waiting for approval" while its agent waits on the user, "Kept as thread →" once kept, "in <thread>" for a /btw ask, else its answer's line. */
+export function rowLine(ask: Pick<AskView, "origin" | "contextTitle" | "kept" | "summary" | "waiting">): string {
+  if (ask.waiting === "approval") return "Waiting for approval";
+  if (ask.waiting === "question") return "Waiting for your answer";
   if (ask.kept) return "Kept as thread →";
   if (ask.origin === "btw" && ask.contextTitle) return `in ${ask.contextTitle}`;
   return ask.summary;
@@ -131,7 +133,7 @@ export function AskField({ activeThreadId = null, goHome, openThread }: AskField
               <span aria-hidden className="w-4 pt-px text-center text-muted-foreground">{each.origin === "btw" ? "↳" : <Icon name="Search" className="inline size-3.5" />}</span>
               <span className="min-w-0 flex-1">
                 <b className="block truncate text-[13px] font-medium text-foreground">{rowTitle(each)}</b>
-                {rowLine(each) ? <span className="block truncate text-xs text-muted-foreground">{rowLine(each)}</span> : null}
+                {rowLine(each) ? <span data-testid={each.waiting ? "ask-row-waiting" : undefined} className={`block truncate text-xs ${each.waiting ? "font-medium text-warning" : "text-muted-foreground"}`}>{rowLine(each)}</span> : null}
               </span>
               <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">{shortAge(each.updatedAt, now)}</span>
             </li>

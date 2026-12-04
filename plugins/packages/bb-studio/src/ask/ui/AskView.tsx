@@ -14,6 +14,7 @@ import { useCall } from "../../ui/live";
 import { splitUsed } from "../answer";
 import type { AskExchangeView } from "../contract";
 import { sourceLine } from "./AskAnswer";
+import { takeAskOpened } from "./state";
 import { useAsk } from "./use-ask";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -66,8 +67,9 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
 
   useEffect(() => { setError(null); setNote(null); }, [id]);
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(null), 2_000); return () => clearTimeout(timer); }, [note]);
-  // Opened from the field or /btw: the view takes the focus, so its keys work at once.
-  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, [id]);
+  // Just opened by the user (the field, /btw, Home's Ask): the view takes the focus once, so its keys work at once.
+  // Mounted again (a tab switched back to, a remount), it leaves the focus where it is.
+  useEffect(() => { if (takeAskOpened(id)) rootRef.current?.focus({ preventScroll: true }); }, [id]);
 
   const act = useCallback(async (work: () => Promise<void>) => {
     setBusy(true); setError(null);
@@ -75,6 +77,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
   }, []);
   const keep = useCallback(() => act(async () => {
     const kept = await call("ask.keep", { id });
+    // The kept conversation is a fork of the ask.
     onOpenThread(kept.threadId, ask?.title ?? "Ask");
     onClose?.();
   }), [act, call, id, ask?.title, onOpenThread, onClose]);
@@ -89,14 +92,15 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
   }), [act, call, id, besideThreadId]);
 
   // ⌘↵, C and Esc, only while focus is inside this view and it's on screen; never while typing (the composer keeps its own keys).
-  const latest = useRef({ keep, copy, addToThread, canAdd, onClose, busy, kept: !!ask?.kept });
-  latest.current = { keep, copy, addToThread, canAdd, onClose, busy, kept: !!ask?.kept };
+  const latest = useRef({ keep, copy, addToThread, canAdd, onClose, busy, working, kept: !!ask?.kept });
+  latest.current = { keep, copy, addToThread, canAdd, onClose, busy, working, kept: !!ask?.kept };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isTypingTarget(event) || !viewHasKeys(rootRef.current)) return;
       const now = latest.current;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
-        if (now.busy || (now.kept && !now.canAdd)) return;
+        // Mid-turn there's nothing to add yet, and a fork would miss the turn.
+        if (now.busy || now.working || (now.kept && !now.canAdd)) return;
         event.preventDefault();
         void (now.canAdd ? now.addToThread() : now.keep());
         return;
@@ -134,9 +138,9 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
             </button>
           ) : null}
           {ask?.kept ? (
-            <button type="button" data-testid="ask-open-kept" className={canAdd ? ACTION : PRIMARY} onClick={() => onOpenThread(id, ask.title)}>Open thread</button>
+            <button type="button" data-testid="ask-open-kept" className={canAdd ? ACTION : PRIMARY} onClick={() => onOpenThread(ask.keptThreadId ?? id, ask.title)}>Open thread</button>
           ) : (
-            <button type="button" data-testid="ask-keep" className={canAdd ? ACTION : PRIMARY} disabled={busy || !ask} onClick={() => void keep()}>
+            <button type="button" data-testid="ask-keep" className={canAdd ? ACTION : PRIMARY} disabled={busy || working || !ask} onClick={() => void keep()}>
               Keep as thread{canAdd ? null : <Key>{`${MOD}↵`}</Key>}
             </button>
           )}

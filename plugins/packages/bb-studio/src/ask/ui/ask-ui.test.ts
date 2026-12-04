@@ -8,7 +8,7 @@ import { AskStore } from "../store";
 import { rowLine, rowTitle } from "./AskField";
 import { askOnTheSide, btwMatch, composerMenuOpen, composerOf } from "./Btw";
 import { askPlace, askTabParams, isHomePath, openAsk, ASK_TAB, type OpenAskDeps } from "./open";
-import { askFocusWaiting, attachAskField, closeHomeAsk, focusAskField, homeAskId, resetAskState, showHomeAsk } from "./state";
+import { askFocusWaiting, attachAskField, closeHomeAsk, focusAskField, homeAskId, resetAskState, showHomeAsk, takeAskOpened } from "./state";
 import { copyText } from "./AskView";
 
 describe("where an ask opens", () => {
@@ -50,6 +50,21 @@ describe("where an ask opens", () => {
     d = deps(true);
     await openAsk({ ...ask, kept: true }, { kind: "home" }, d);
     expect(d.calls).toEqual(["thread:thr_ask"]);
+    // Kept as a fork: the fork opens.
+    d = deps(true);
+    await openAsk({ ...ask, kept: true, keptThreadId: "thr_fork" }, { kind: "home" }, d);
+    expect(d.calls).toEqual(["thread:thr_fork"]);
+  });
+
+  it("gives the focus once to an ask the user just opened", async () => {
+    resetAskState();
+    expect(takeAskOpened("thr_ask")).toBe(false);
+    await openAsk(ask, { kind: "home" }, deps(true));
+    expect(takeAskOpened("thr_ask")).toBe(true);
+    expect(takeAskOpened("thr_ask")).toBe(false);
+    // A kept ask opens as a thread: nothing for a view to take.
+    await openAsk({ ...ask, kept: true }, { kind: "home" }, deps(true));
+    expect(takeAskOpened("thr_ask")).toBe(false);
   });
 
   it("keeps a newer ⌘J waiting when an older one's time runs out", () => {
@@ -90,6 +105,8 @@ describe("the field's rows", () => {
     expect(rowLine(base)).toBe("510 g");
     expect(rowLine({ ...base, origin: "btw", contextTitle: "BB Studio" })).toBe("in BB Studio");
     expect(rowLine({ ...base, kept: true })).toBe("Kept as thread →");
+    expect(rowLine({ ...base, waiting: "approval" })).toBe("Waiting for approval");
+    expect(rowLine({ ...base, waiting: "question" })).toBe("Waiting for your answer");
     expect(rowTitle({ ...base, origin: "btw", title: "force-with-lease" })).toBe("btw: force-with-lease");
     expect(rowTitle(base)).toBe("Convert 18 oz to grams");
   });
@@ -156,8 +173,10 @@ describe("an ask's session and spawn", () => {
     expect(isAskSession(asks, "thr_new", null)).toBe(false);
     asks.insert({ threadId: "thr_a", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "field" });
     expect(isAskSession(asks, "thr_a", null)).toBe(true);
-    asks.kept("thr_a");
+    asks.kept("thr_a", "thr_a_fork");
     expect(isAskSession(asks, "thr_a", { studioAsk: true })).toBe(false);
+    // The conversation it was kept as gets the Bot's setup, whatever metadata its fork copied.
+    expect(isAskSession(asks, "thr_a_fork", { studioAsk: true })).toBe(false);
   });
 
   it("recognizes an ask's hidden spawn by its title and provider, not a fork, a child, another plugin's or a runner's", () => {

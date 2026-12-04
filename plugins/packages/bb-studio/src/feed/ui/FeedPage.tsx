@@ -222,9 +222,11 @@ export default function FeedPage({ botId }: { botId?: string }) {
       const doing = actions.current;
       const key = homeKey(event);
       if (!key || !keyInScope(event.target, scopeRef.current)) return;
-      // An open ask has the pane's keys (⌘↵, C, Esc: src/ask/ui/AskView.tsx) and the item's; the list's own keys still work, and its arrows close the ask.
+      // An open ask has the pane's keys (⌘↵, C, Esc: src/ask/ui/AskView.tsx). With focus inside it they're its only keys:
+      // none of the list's (J/K, arrows, /, ?, N). Focus elsewhere, the list's keys still work, and its arrows close the ask.
       const askOpen = !!state.homeAsk;
       if (key === "escape" && askOpen) return;
+      if (askOpen && event.target instanceof Element && event.target.closest("[data-ask-id]")) return;
       if (key === "escape") {
         if (state.help) { event.preventDefault(); setHelp(false); }
         else if (askRef.current && document.activeElement === askRef.current) askRef.current.blur();

@@ -23,6 +23,13 @@ export function closeHomeAsk(): void { homeAsk.set(null); }
 export function homeAskId(): string | null { return homeAsk.get(); }
 export function useHomeAsk(): string | null { return useSyncExternalStore(homeAsk.subscribe, homeAsk.get, homeAsk.get); }
 
+const justOpened = new Set<string>();
+
+/** The user just opened ask `id` (the field, /btw, Home's Ask): its view takes the focus once, when it mounts. */
+export function markAskOpened(id: string): void { justOpened.add(id); }
+/** Whether ask `id`'s view should take the focus now; true once per open. A view mounted again (a tab switched back to, a remount) doesn't. */
+export function takeAskOpened(id: string): boolean { return justOpened.delete(id); }
+
 let field: { focus(): boolean } | null = null;
 let focusWaiting = false;
 let lapse: ReturnType<typeof setTimeout> | null = null;
@@ -53,7 +60,7 @@ export function focusAskField(expand: () => boolean): void {
 }
 
 /** For tests. */
-export function resetAskState(): void { homeAsk.set(null); field = null; settleFocus(); }
+export function resetAskState(): void { homeAsk.set(null); field = null; justOpened.clear(); settleFocus(); }
 
 /** For tests: whether a ⌘J waits for the field to mount. */
 export function askFocusWaiting(): boolean { return focusWaiting; }

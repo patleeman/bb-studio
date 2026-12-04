@@ -15,8 +15,9 @@ export interface AskWiringDeps {
   getSettingValues: () => Record<string, unknown>;
 }
 
-/** Whether a session is an ask's: a stored ask not kept as a thread, or (before its row exists) one spawned with the ask flag. */
+/** Whether a session is an ask's: a stored ask not kept as a thread, or (before its row exists) one spawned with the ask flag. The conversation an ask was kept as never is, whatever metadata its fork copied. */
 export function isAskSession(asks: AskStore, threadId: string, pluginMetadata: Record<string, unknown> | null | undefined): boolean {
+  if (asks.ofThread(threadId)?.keptThreadId === threadId) return false;
   const row = asks.get(threadId);
   if (row) return row.keptAt == null;
   return pluginMetadata?.[ASK_METADATA_KEY] === true;
@@ -61,7 +62,7 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
     "ask.get": (input, context) => run(context, () => service.get(input)),
     "ask.keep": ({ id }, context) => run(context, () => service.keep(id)),
     "ask.addToThread": ({ id, threadId }, context) => run(context, () => service.addToThread(id, threadId)),
-    "ask.isAsk": ({ threadId }, context) => run(context, () => ({ ask: asks.get(threadId) != null })),
+    "ask.isAsk": ({ threadId }, context) => run(context, () => ({ ask: asks.ofThread(threadId) != null })),
     "ask.stop": ({ id }, context) => run(context, () => service.stop(id)),
     "ask.models": (_input, context) => run(context, () => service.models()),
     "ask.shortcut": (_input, context) => run(context, () => service.shortcut()),
@@ -71,6 +72,8 @@ export function setupAsk({ bb, asks, getBotThreads, getSettingValues }: AskWirin
     if (!asks.hidden(thread.id)) return;
     void service.idle(thread.id).catch((error) => bb.log.warn(`Ask: recording ${thread.id}'s answer failed: ${String((error as Error)?.message ?? error)}`));
   });
+  bb.events.on("thread.active", ({ thread }) => { if (asks.hidden(thread.id)) service.active(thread.id); });
+  bb.events.on("interaction.pending", ({ thread, interaction }) => { if (asks.hidden(thread.id)) service.pending(thread.id, interaction); });
 
   return { service };
 }

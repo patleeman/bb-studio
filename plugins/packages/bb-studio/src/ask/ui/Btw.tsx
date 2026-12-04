@@ -15,6 +15,7 @@ import { openStudioTab } from "../../ui/tab-open";
 import { useCall } from "../../ui/live";
 import { isBtwDraft, parseBtw } from "../answer";
 import { ASK_TAB } from "./open";
+import { markAskOpened } from "./state";
 
 /** How far up from the banner to look for its composer's editor. */
 const COMPOSER_DEPTH = 10;
@@ -47,6 +48,7 @@ type Start = (input: { text: string; contextThreadId: string; origin: "btw" }) =
 /** Asks `question` beside `threadId` and opens its tab there. */
 export async function askOnTheSide(start: Start, threadId: string, question: string, open: typeof openStudioTab = openStudioTab): Promise<string> {
   const started = await start({ text: question, contextThreadId: threadId, origin: "btw" });
+  markAskOpened(started.threadId);
   await open({ pluginId: STUDIO_PLUGIN, tabId: ASK_TAB, params: { id: started.threadId }, title: started.ask?.title ?? "Ask" }, { threadId }).catch(() => false);
   return started.threadId;
 }

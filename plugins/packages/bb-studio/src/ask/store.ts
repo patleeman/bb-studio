@@ -2,7 +2,9 @@
 // thread. Kept forever; the sidebar field's dropdown lists and searches it.
 // `hidden(threadId)` is the one predicate the rest of Studio uses to leave
 // asks out (the Bot's lists, the feed, needs-you, nudges, digests, the cache
-// warmer, skill review): an ask stops being hidden once it is kept as a thread.
+// warmer, skill review). Keep as thread forks the ask into a conversation of
+// the Bot: the row points at the fork, and the ask's own thread stays hidden.
+// (Asks kept before forking were un-hidden in place and aren't hidden.)
 import type Database from "better-sqlite3";
 import type { AskTier } from "./route";
 
@@ -27,6 +29,8 @@ export interface AskRow {
   origin: AskOrigin;
   turns: number;
   keptAt: number | null;
+  /** The conversation it was kept as (a fork of the ask); null for one kept in place before forking. */
+  keptThreadId: string | null;
   /** Threads its answer was added to. */
   addedTo: string[];
   createdAt: number;
@@ -36,7 +40,7 @@ export interface AskRow {
 interface Raw {
   thread_id: string; title: string; question: string; summary: string; answer: string; used: string | null; tier: string;
   provider_id: string; model: string; tools: string; context_thread_id: string | null; context_title: string | null;
-  origin: string; turns: number; kept_at: number | null; added_to: string; created_at: number; updated_at: number;
+  origin: string; turns: number; kept_at: number | null; kept_thread_id: string | null; added_to: string; created_at: number; updated_at: number;
 }
 
 /** The searchable text of an ask's answers is capped so one long answer can't bloat the table. */
@@ -50,7 +54,7 @@ function row(raw: Raw): AskRow {
     tier: raw.tier === "strong" ? "strong" : "fast", providerId: raw.provider_id, model: raw.model, tools: list(raw.tools),
     contextThreadId: raw.context_thread_id, contextTitle: raw.context_title,
     origin: (["field", "btw", "home", "item"] as const).find((each) => each === raw.origin) ?? "field",
-    turns: raw.turns, keptAt: raw.kept_at, addedTo: list(raw.added_to), createdAt: raw.created_at, updatedAt: raw.updated_at,
+    turns: raw.turns, keptAt: raw.kept_at, keptThreadId: raw.kept_thread_id ?? null, addedTo: list(raw.added_to), createdAt: raw.created_at, updatedAt: raw.updated_at,
   };
 }
 
@@ -65,12 +69,12 @@ export class AskStore {
 
   private ids(): Set<string> {
     if (!this.hiddenIds) {
-      this.hiddenIds = new Set((this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL").all() as { thread_id: string }[]).map((each) => each.thread_id));
+      this.hiddenIds = new Set((this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL OR kept_thread_id IS NOT NULL").all() as { thread_id: string }[]).map((each) => each.thread_id));
     }
     return this.hiddenIds;
   }
 
-  /** An ask's thread that is still an ask (not kept as a thread): every list of Studio's leaves it out. */
+  /** An ask's own thread (one kept in place before forking aside): every list of Studio's leaves it out. */
   hidden(threadId: string | null | undefined): boolean {
     return !!threadId && this.ids().has(threadId);
   }
@@ -94,6 +98,12 @@ export class AskStore {
 
   /** The ask spawns under way, for the classifier (src/ask/hidden.ts). */
   spawning(): readonly AskSpawn[] { return this.spawns; }
+
+  /** The ask a thread is: its own thread, or the conversation it was kept as. */
+  ofThread(threadId: string): AskRow | null {
+    const raw = this.db.prepare("SELECT * FROM asks WHERE thread_id = ? OR kept_thread_id = ? LIMIT 1").get(threadId, threadId) as Raw | undefined;
+    return raw ? row(raw) : null;
+  }
 
   get(threadId: string): AskRow | null {
     const raw = this.db.prepare("SELECT * FROM asks WHERE thread_id = ?").get(threadId) as Raw | undefined;
@@ -131,9 +141,9 @@ export class AskStore {
       .run(input.answer.slice(0, ANSWER_CAP), input.summary, input.used, JSON.stringify(tools), threadId);
   }
 
-  kept(threadId: string): void {
-    this.db.prepare("UPDATE asks SET kept_at = COALESCE(kept_at, ?), updated_at = ? WHERE thread_id = ?").run(this.now(), this.now(), threadId);
-    this.ids().delete(threadId);
+  /** Kept as `keptThreadId`, the ask's fork: the ask's own thread stays hidden. */
+  kept(threadId: string, keptThreadId: string): void {
+    this.db.prepare("UPDATE asks SET kept_at = COALESCE(kept_at, ?), kept_thread_id = COALESCE(kept_thread_id, ?), updated_at = ? WHERE thread_id = ?").run(this.now(), keptThreadId, this.now(), threadId);
   }
 
   addedTo(threadId: string, target: string): void {

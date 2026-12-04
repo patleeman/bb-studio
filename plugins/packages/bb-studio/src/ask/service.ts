@@ -7,8 +7,8 @@
 // - Hidden: `visibility: "hidden"` keeps it out of BB's sidebar, search and
 //   notifications; AskStore.hidden() keeps it out of Studio's own lists.
 // - Kept forever in the asks table; the sidebar field lists and searches it.
-// - Keep as thread un-hides it and makes it a conversation of the current
-//   Bot; Add to thread relays the answer into another thread as a message
+// - Keep as thread forks it into a visible conversation of the current Bot
+//   (a fresh session with the Bot's full setup) and archives the ask; Add to thread relays the answer into another thread as a message
 //   from the ask, which that thread's agent doesn't answer.
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { splitUsed, summaryOf, titleOf } from "./answer";
@@ -17,6 +17,7 @@ import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState 
 import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, threadContextNote } from "./instructions";
 import { ASK_MODEL_PREFERENCES, ASK_TIERS, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
+import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
 
 /** The pluginMetadata flag an ask's thread starts with, so its session is set up as an ask before any row exists. */
 export const ASK_METADATA_KEY = "studioAsk";
@@ -35,7 +36,10 @@ export interface AskSdk {
     send(args: Record<string, unknown>): Promise<unknown>;
     get(args: { threadId: string }): Promise<unknown>;
     update(args: Record<string, unknown>): Promise<unknown>;
+    fork(args: Record<string, unknown>): Promise<unknown>;
+    archive(args: { threadId: string }): Promise<unknown>;
     stop(args: { threadId: string }): Promise<unknown>;
+    interactions: { list(args: { threadId: string }): Promise<unknown> };
     timeline(args: Record<string, unknown>): Promise<unknown>;
     events: { list(args: Record<string, unknown>): Promise<unknown> };
   };
@@ -53,7 +57,7 @@ export interface AskServiceDeps {
   settings(): Partial<Record<AskTier, string>>;
   /** ⌘↵ in the field: a normal conversation of the current Bot with this first message; its thread id. */
   startConversation(text: string): Promise<string>;
-  /** Keep as thread: the thread becomes a conversation of the current Bot. */
+  /** Keep as thread: the ask's fork becomes a conversation of the current Bot. */
   adopt(threadId: string, title: string): Promise<void>;
   /** Tell open views an ask changed. */
   changed(id: string): void;
@@ -102,6 +106,10 @@ export function askPermissionMode(modes: readonly string[]): "auto" | "accept-ed
 }
 
 type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> };
+type Waiting = "approval" | "question";
+
+/** A provider an ask may fall back to: not one that runs only with full access. */
+const usableIn = (catalog: Pick<Catalog, "modes">) => (providerId: string): boolean => askPermissionMode(catalog.modes.get(providerId) ?? []) !== "none";
 
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? value as Record<string, unknown> : {});
 
@@ -110,6 +118,8 @@ export class AskService {
   private installed: Catalog | null = null;
   private readonly states = new Map<string, ExchangeState>();
   private loading: Promise<Catalog> | null = null;
+  /** Asks whose agent waits on the user (BB's interaction.pending), checked again when they're listed. */
+  private readonly waits = new Map<string, Waiting>();
   private readonly now: () => number;
 
   constructor(private readonly deps: AskServiceDeps) {
@@ -161,20 +171,22 @@ export class AskService {
       id: row.threadId, title: row.title, question: row.question, summary: row.summary, used: row.used, tier: row.tier,
       providerId: row.providerId, model: row.model, modelLabel: this.label(row.providerId, row.model), tools: row.tools,
       contextThreadId: row.contextThreadId, contextTitle: row.contextTitle, origin: row.origin, turns: row.turns,
-      kept: row.keptAt != null, addedTo: row.addedTo, createdAt: row.createdAt, updatedAt: row.updatedAt,
+      kept: row.keptAt != null, keptThreadId: row.keptAt != null ? row.keptThreadId ?? row.threadId : null, waiting: this.waits.get(row.threadId) ?? null, addedTo: row.addedTo, createdAt: row.createdAt, updatedAt: row.updatedAt,
     };
   }
 
   async models(): Promise<{ fast: AskModelOption | null; strong: AskModelOption | null; options: AskModelOption[] }> {
-    const { models } = await this.catalog();
+    const catalog = await this.catalog();
+    const { models } = catalog;
+    const usable = usableIn(catalog);
     const settings = this.deps.settings();
     const option = (model: AskModel | null, tier: AskTier | null): AskModelOption | null => model ? { providerId: model.providerId, model: model.model, label: this.label(model.providerId, model.model), tier } : null;
-    const fast = option(modelForTier("fast", settings.fast, models), "fast");
-    const strong = option(modelForTier("strong", settings.strong, models), "strong");
+    const fast = option(modelForTier("fast", settings.fast, models, usable), "fast");
+    const strong = option(modelForTier("strong", settings.strong, models, usable), "strong");
     const options: AskModelOption[] = [];
     const add = (each: AskModelOption | null) => { if (each && !options.some((known) => known.providerId === each.providerId && known.model === each.model)) options.push(each); };
     add(fast); add(strong);
-    for (const tier of ASK_TIERS) for (const each of ASK_MODEL_PREFERENCES[tier]) if (models.get(each.providerId)?.has(each.model)) add(option(each, null));
+    for (const tier of ASK_TIERS) for (const each of ASK_MODEL_PREFERENCES[tier]) if (usable(each.providerId) && models.get(each.providerId)?.has(each.model)) add(option(each, null));
     return { fast, strong, options };
   }
 
@@ -218,7 +230,9 @@ export class AskService {
     if (!text) throw new AskError("Type a question.");
     if (input.asThread) return { ask: null, threadId: await this.deps.startConversation(text) };
     const catalog = await this.catalog();
-    const chosen = chooseAskModel({ text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models });
+    const route = { text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models };
+    // Only full-access providers signed in: the refusal below says so.
+    const chosen = chooseAskModel({ ...route, usable: usableIn(catalog) }) ?? chooseAskModel(route);
     if (!chosen) throw new AskError("No provider is signed in. Sign in to one in Settings › Providers.", "unavailable");
     // An ask beside another ask reads nothing: only a real thread is context.
     const contextThreadId = input.contextThreadId && !this.deps.store.hidden(input.contextThreadId) ? input.contextThreadId : null;
@@ -283,7 +297,7 @@ export class AskService {
     let model = { providerId: row.providerId, model: row.model, tier: row.tier };
     if (input.tier || input.pick) {
       const catalog = await this.catalog();
-      const chosen = chooseAskModel({ text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models });
+      const chosen = chooseAskModel({ text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models, usable: usableIn(catalog) });
       if (chosen && chosen.model.providerId !== row.providerId) {
         // A thread can't change provider: the follow-up starts a new ask that reads this one.
         const started = await this.start({ text, pick: chosen.model, origin: row.origin, followUpOf: { question: row.question, summary: row.summary }, ...(row.contextThreadId ? { contextThreadId: row.contextThreadId } : {}) });
@@ -301,8 +315,35 @@ export class AskService {
     return { ask: this.view(this.need(row.threadId)) };
   }
 
-  list(input: { query?: string; limit?: number; before?: number }): { asks: AskView[] } {
-    return { asks: this.deps.store.list({ query: input.query ?? null, limit: input.limit ?? 20, before: input.before ?? null }).map((row) => this.view(row)) };
+  async list(input: { query?: string; limit?: number; before?: number }): Promise<{ asks: AskView[] }> {
+    const rows = this.deps.store.list({ query: input.query ?? null, limit: input.limit ?? 20, before: input.before ?? null });
+    // Only the ones BB said were waiting: an answered approval sends no event.
+    await Promise.all(rows.filter((row) => this.waits.has(row.threadId)).map((row) => this.recheck(row.threadId)));
+    return { asks: rows.map((row) => this.view(row)) };
+  }
+
+  /** Whether an ask's agent still waits on the user. */
+  private async recheck(id: string): Promise<void> {
+    const listed = await this.deps.sdk.threads.interactions.list({ threadId: id }).catch(() => null);
+    if (!Array.isArray(listed)) return;
+    const now = waitingOn((listed as Interaction[]).map((each) => ({ ...each, status: each.status ?? "pending" })));
+    if (now) this.waits.set(id, now); else this.waits.delete(id);
+  }
+
+  /** BB's interaction.pending on an ask: its row in the field says it waits. */
+  pending(threadId: string, interaction: unknown): void {
+    if (!this.deps.store.hidden(threadId)) return;
+    const waiting: Waiting = isWorkerApproval(asRecord(interaction) as Pick<Interaction, "payload">) ? "approval" : "question";
+    if (this.waits.get(threadId) === waiting) return;
+    this.waits.set(threadId, waiting);
+    this.deps.changed(threadId);
+  }
+
+  /** BB's thread.active on an ask (a follow-up typed in its composer): open views read it again, so Add to thread waits for the answer. */
+  active(threadId: string): void {
+    const row = this.deps.store.get(threadId);
+    if (!row || row.keptAt != null) return;
+    this.deps.changed(threadId);
   }
 
   /** Folds the ask's newer events into its kept parse. */
@@ -332,14 +373,23 @@ export class AskService {
     return thread.status === "active" || thread.status === "starting";
   }
 
-  /** One ask, read once: its record, its exchanges so far, and whether it's answering. BB's own chat streams the answer; views read this again when ASK_CHANGED_CHANNEL says so. */
+  /**
+   * One ask, read once: its record, its exchanges so far, and whether it's
+   * answering (BB's thread status: the event log can miss a turn's end).
+   * BB's own chat streams the answer; views read this again when
+   * ASK_CHANGED_CHANNEL says so.
+   */
   async get(input: { id: string }): Promise<AskDetail> {
     const row = this.need(input.id);
     await this.catalog().catch(() => null);
-    const exchanges = exchangesOf(await this.read(row.threadId));
+    const [state, working] = await Promise.all([
+      this.read(row.threadId),
+      this.working(row.threadId),
+      this.waits.has(row.threadId) ? this.recheck(row.threadId) : Promise.resolve(),
+    ]);
+    const exchanges = exchangesOf(state);
     const latest = exchanges.at(-1);
     if (latest?.done && row.keptAt == null) this.settle(row, exchanges);
-    const working = latest && !latest.done ? true : await this.working(row.threadId);
     return { ask: this.view(this.need(row.threadId)), exchanges, working };
   }
 
@@ -360,6 +410,7 @@ export class AskService {
   async idle(threadId: string): Promise<void> {
     const row = this.deps.store.get(threadId);
     if (!row || row.keptAt != null) return;
+    this.waits.delete(threadId);
     const [exchanges, thread] = await Promise.all([
       this.read(threadId).then(exchangesOf),
       this.deps.sdk.threads.get({ threadId }).then(asRecord, () => ({} as Record<string, unknown>)),
@@ -371,22 +422,39 @@ export class AskService {
     this.deps.changed(threadId);
   }
 
+  /**
+   * Keep as thread: BB forks the ask into a visible thread, which the Bot
+   * adopts as a conversation; its first turn starts a fresh session with the
+   * Bot's full setup (an ask's own session keeps the ask's). The ask is
+   * archived and its row points at the fork. A failure leaves it an ask, with
+   * no stray fork, and says so.
+   */
   async keep(id: string): Promise<{ threadId: string }> {
     const row = this.need(id);
-    if (row.keptAt == null) {
-      // The Bot takes it first, so it never shows as nobody's thread; a failure leaves it an ask and says so.
-      try {
-        await this.deps.adopt(row.threadId, row.title);
-        await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible", title: row.title });
-      } catch (error) {
-        this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`);
-        throw new AskError(error instanceof AskError ? error.message : "Couldn't keep it as a thread. Try again.", "unavailable");
+    if (row.keptAt != null) return { threadId: row.keptThreadId ?? row.threadId };
+    // A fork mid-turn would miss that turn.
+    if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then keep it.");
+    let forkId: string | null = null;
+    try {
+      const fork = asRecord(await this.deps.sdk.threads.fork({ sourceThreadId: row.threadId, visibility: "visible", title: row.title }));
+      forkId = typeof fork.id === "string" && fork.id ? fork.id : null;
+      if (!forkId) throw new Error("BB didn't fork the ask.");
+      await this.deps.adopt(forkId, row.title);
+    } catch (error) {
+      this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`);
+      if (forkId) {
+        const stray = forkId;
+        await this.deps.sdk.threads.archive({ threadId: stray }).catch((archiveError: unknown) => this.deps.log?.(`Ask: couldn't archive the unused fork ${stray}: ${String((archiveError as Error)?.message ?? archiveError)}`));
       }
-      this.deps.store.kept(row.threadId);
-      this.states.delete(row.threadId);
-      this.deps.changed(row.threadId);
+      throw new AskError(error instanceof AskError ? error.message : "Couldn't keep it as a thread. Try again.", "unavailable");
     }
-    return { threadId: row.threadId };
+    this.deps.store.kept(row.threadId, forkId);
+    this.states.delete(row.threadId);
+    this.waits.delete(row.threadId);
+    // The ask itself is done; it stays hidden and listed in the field.
+    await this.deps.sdk.threads.archive({ threadId: row.threadId }).catch((error: unknown) => this.deps.log?.(`Ask: kept ${row.threadId}, but couldn't archive it: ${String((error as Error)?.message ?? error)}`));
+    this.deps.changed(row.threadId);
+    return { threadId: forkId };
   }
 
   async addToThread(id: string, threadId: string): Promise<{ ok: true }> {

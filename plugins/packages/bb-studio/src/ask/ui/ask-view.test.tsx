@@ -25,12 +25,13 @@ vi.mock("../../kit/ui/index", async () => (await import("../../loops/ui/test-kit
 
 import { AskBlockView, AskFence } from "./AskAnswer";
 import { AskView, viewHasKeys } from "./AskView";
+import { markAskOpened, resetAskState } from "./state";
 import { resetAskThreads } from "./use-ask";
 
 const detail = (over: Partial<AskDetail> = {}): AskDetail => ({
   ask: {
     id: "thr_ask", title: "What's on Friday?", question: "What's on Friday?", summary: "", used: null, tier: "fast", providerId: "antigravity", model: "claude-sonnet-5-5",
-    modelLabel: "Sonnet 5.5", tools: ["Memex"], contextThreadId: "thr_work", contextTitle: "BB Studio", origin: "btw", turns: 1, kept: false, addedTo: [], createdAt: 1, updatedAt: 1,
+    modelLabel: "Sonnet 5.5", tools: ["Memex"], contextThreadId: "thr_work", contextTitle: "BB Studio", origin: "btw", turns: 1, kept: false, keptThreadId: null, waiting: null, addedTo: [], createdAt: 1, updatedAt: 1,
   },
   exchanges: [{ question: "What's on Friday?", answer: "Used: your calendar\nTwo meetings.", tools: ["Memex"], running: null, done: true, failed: null }],
   working: false,
@@ -48,6 +49,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   resetAskThreads();
+  resetAskState();
   state.detail = detail();
   state.asks = new Set(["thr_ask"]);
   state.call.mockReset();
@@ -88,9 +90,10 @@ describe("an ask's view", () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     const close = vi.fn();
+    markAskOpened("thr_ask");
     await render(createElement(AskView, { id: "thr_ask", layout: "pane", onOpenThread: () => {}, onClose: close }));
     onScreen(true);
-    // It took the focus when it opened.
+    // The user just opened it: it took the focus.
     press({ key: "c" });
     expect(writeText).toHaveBeenCalledWith("Two meetings.");
     // Focus elsewhere: its keys are someone else's.
@@ -111,6 +114,39 @@ describe("an ask's view", () => {
     await act(async () => {});
     expect(state.call).toHaveBeenCalledWith("ask.keep", { id: "thr_ask" });
     outside.remove();
+  });
+
+  it("takes the focus only when the user just opened it, not when it mounts again", async () => {
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    await render(createElement(AskView, { id: "thr_ask", layout: "tab", onOpenThread: () => {} }));
+    expect(document.activeElement).toBe(outside);
+    act(() => root.unmount());
+    root = createRoot(host);
+    markAskOpened("thr_ask");
+    await render(createElement(AskView, { id: "thr_ask", layout: "tab", onOpenThread: () => {} }));
+    expect(document.activeElement).toBe($('[data-testid="ask-tab"]'));
+    // Switched back to later: the focus stays where the user put it.
+    outside.focus();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render(createElement(AskView, { id: "thr_ask", layout: "tab", onOpenThread: () => {} }));
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it("waits for the answer before Keep or Add to thread, and opens the fork it was kept as", async () => {
+    state.detail = detail({ working: true });
+    await render(createElement(AskView, { id: "thr_ask", layout: "tab", besideThreadId: "thr_work", onOpenThread: () => {} }));
+    expect(($('[data-testid="ask-keep"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(($('[data-testid="ask-add-to-thread"]') as HTMLButtonElement).disabled).toBe(true);
+    const open = vi.fn();
+    const base = detail();
+    state.detail = { ...base, ask: { ...base.ask!, kept: true, keptThreadId: "thr_fork" } };
+    await render(createElement(AskView, { id: "thr_other", layout: "pane", onOpenThread: open }));
+    await act(async () => { $('[data-testid="ask-open-kept"]')!.click(); });
+    expect(open).toHaveBeenCalledWith("thr_fork", "What's on Friday?");
   });
 
   it("knows when a view has the keys", () => {

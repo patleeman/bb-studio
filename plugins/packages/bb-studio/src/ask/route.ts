@@ -78,15 +78,20 @@ export type InstalledModels = ReadonlyMap<string, ReadonlySet<string>>;
  * the first installed preference, else any installed model (the provider's
  * first), else null (no provider at all).
  */
-export function modelForTier(tier: AskTier, setting: string | null | undefined, installed: InstalledModels): AskModel | null {
+/**
+ * `usable` leaves providers out of the fallbacks (not an explicit setting,
+ * whose refusal says why): one that runs only with full access.
+ */
+export function modelForTier(tier: AskTier, setting: string | null | undefined, installed: InstalledModels, usable: (providerId: string) => boolean = () => true): AskModel | null {
   const chosen = parseModelSetting(setting);
   if (chosen && installed.get(chosen.providerId)?.has(chosen.model)) {
     const known = ASK_MODEL_PREFERENCES[tier].find((each) => each.providerId === chosen.providerId && each.model === chosen.model);
     return known ?? chosen;
   }
-  const preferred = ASK_MODEL_PREFERENCES[tier].find((each) => installed.get(each.providerId)?.has(each.model));
+  const preferred = ASK_MODEL_PREFERENCES[tier].find((each) => usable(each.providerId) && installed.get(each.providerId)?.has(each.model));
   if (preferred) return preferred;
   for (const [providerId, models] of installed) {
+    if (!usable(providerId)) continue;
     const first = models.values().next();
     if (!first.done) return { providerId, model: first.value, reasoningLevel: null };
   }
@@ -100,12 +105,13 @@ export function chooseAskModel(input: {
   pick?: Pick<AskModel, "providerId" | "model"> | null;
   settings: Partial<Record<AskTier, string>>;
   installed: InstalledModels;
+  usable?: (providerId: string) => boolean;
 }): { tier: AskTier; model: AskModel } | null {
   const tier = input.tier ?? routeQuestion(input.text);
   if (input.pick && input.installed.get(input.pick.providerId)?.has(input.pick.model)) {
     const known = ASK_TIERS.flatMap((each) => ASK_MODEL_PREFERENCES[each]).find((each) => each.providerId === input.pick!.providerId && each.model === input.pick!.model);
     return { tier, model: known ?? { ...input.pick, reasoningLevel: null } };
   }
-  const model = modelForTier(tier, input.settings[tier], input.installed);
+  const model = modelForTier(tier, input.settings[tier], input.installed, input.usable);
   return model ? { tier, model } : null;
 }

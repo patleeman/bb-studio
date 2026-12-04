@@ -57933,6 +57933,26 @@
                   "kept": {
                     "type": "boolean"
                   },
+                  "keptThreadId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "waiting": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "approval",
+                          "question"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "addedTo": {
                     "type": "array",
                     "items": {
@@ -57962,6 +57982,7 @@
                   "origin",
                   "turns",
                   "kept",
+                  "keptThreadId",
                   "addedTo",
                   "createdAt",
                   "updatedAt"
@@ -58107,6 +58128,26 @@
               "kept": {
                 "type": "boolean"
               },
+              "keptThreadId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "waiting": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "approval",
+                      "question"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "addedTo": {
                 "type": "array",
                 "items": {
@@ -58136,6 +58177,7 @@
               "origin",
               "turns",
               "kept",
+              "keptThreadId",
               "addedTo",
               "createdAt",
               "updatedAt"
@@ -58246,6 +58288,26 @@
                 "kept": {
                   "type": "boolean"
                 },
+                "keptThreadId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "waiting": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "approval",
+                        "question"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "addedTo": {
                   "type": "array",
                   "items": {
@@ -58275,6 +58337,7 @@
                 "origin",
                 "turns",
                 "kept",
+                "keptThreadId",
                 "addedTo",
                 "createdAt",
                 "updatedAt"
@@ -58382,6 +58445,26 @@
                   "kept": {
                     "type": "boolean"
                   },
+                  "keptThreadId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "waiting": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "approval",
+                          "question"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "addedTo": {
                     "type": "array",
                     "items": {
@@ -58411,6 +58494,7 @@
                   "origin",
                   "turns",
                   "kept",
+                  "keptThreadId",
                   "addedTo",
                   "createdAt",
                   "updatedAt"

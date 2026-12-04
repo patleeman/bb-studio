@@ -14,7 +14,7 @@ import {
 import { useCall } from "../../ui/live";
 import type { FeedAskTarget, FeedItem } from "../contract";
 import { editValue } from "./renderers";
-import { showHomeAsk } from "../../ask/ui/state";
+import { markAskOpened, showHomeAsk } from "../../ask/ui/state";
 
 /** "Quick" in the picker: a quick ask about the item (src/ask), its answer in the pane, not a thread's. */
 const QUICK = "quick";
@@ -149,6 +149,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
       try {
         const sent = await call("ask.start", { text, about: aboutItem(item), origin: "item" });
         setQuestion("");
+        markAskOpened(sent.threadId);
         showHomeAsk(sent.threadId);
       } catch (caught) { setError(errorMessage(caught)); }
       return;

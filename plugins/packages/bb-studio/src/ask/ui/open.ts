@@ -4,7 +4,7 @@
 import { FEED_PATH } from "../../feed/ui/route";
 import { STUDIO_PLUGIN } from "../../tab-kinds";
 import { openStudioTab } from "../../ui/tab-open";
-import { showHomeAsk } from "./state";
+import { markAskOpened, showHomeAsk } from "./state";
 
 /** The ask tab's id, in a thread's workbench and the Studio page's. */
 export const ASK_TAB = "ask";
@@ -46,9 +46,10 @@ export interface OpenAskDeps {
 const defaults = (goHome: () => void, openThread: (threadId: string) => void): OpenAskDeps => ({ openTab: openStudioTab, showHome: showHomeAsk, goHome, openThread });
 
 /** Opens ask `id` where `place` says. */
-export async function openAsk(ask: { id: string; title: string; kept: boolean }, place: AskPlace, deps: OpenAskDeps | { goHome(): void; openThread(threadId: string): void }): Promise<void> {
+export async function openAsk(ask: { id: string; title: string; kept: boolean; keptThreadId?: string | null }, place: AskPlace, deps: OpenAskDeps | { goHome(): void; openThread(threadId: string): void }): Promise<void> {
   const use = "openTab" in deps ? deps : defaults(deps.goHome, deps.openThread);
-  if (ask.kept) { use.openThread(ask.id); return; }
+  if (ask.kept) { use.openThread(ask.keptThreadId ?? ask.id); return; }
+  markAskOpened(ask.id);
   if (place.kind === "home") { use.showHome(ask.id); return; }
   const open = { pluginId: STUDIO_PLUGIN, tabId: ASK_TAB, params: { id: ask.id }, title: ask.title };
   if (await use.openTab(open, { threadId: place.kind === "thread" ? place.threadId : null }).catch(() => false)) return;

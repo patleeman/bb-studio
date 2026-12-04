@@ -39,8 +39,11 @@ export const askView = z.object({
   contextTitle: z.string().nullable(),
   origin,
   turns: z.number().int(),
-  /** Kept as a thread: it is a normal thread now and opens as one. */
+  /** Kept as a thread: a conversation of the Bot now (keptThreadId), and it opens as one. */
   kept: z.boolean(),
+  keptThreadId: z.string().nullable(),
+  /** Its agent waits on the user: an approval or a question (in the field's list; answered in the ask's view). */
+  waiting: z.enum(["approval", "question"]).nullable().optional(),
   addedTo: z.array(z.string()),
   createdAt: z.number(),
   updatedAt: z.number(),

@@ -1467,4 +1467,7 @@ export const MIGRATIONS: string[] = [
        updated_at INTEGER NOT NULL
      );
    CREATE INDEX IF NOT EXISTS asks_updated ON asks (updated_at);`,
+  // Keep as thread forks the ask (src/ask/service.ts): the row points at the fork, a conversation of the Bot.
+  `ALTER TABLE asks ADD COLUMN kept_thread_id TEXT;
+   CREATE INDEX IF NOT EXISTS asks_kept_thread ON asks (kept_thread_id) WHERE kept_thread_id IS NOT NULL;`,
 ];
