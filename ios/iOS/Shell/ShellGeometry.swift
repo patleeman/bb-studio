@@ -17,6 +17,9 @@ struct ShellGeometry: Equatable {
         ShellPosture.resolve(window: window, screen: screen, phone: phone, hinge: hinge, forced: ShellQA.posture)
     }
 
+    /// Reported from a window: before that the posture is only a guess (a phone's).
+    var measured: Bool { window != .zero }
+
     /// The room between the safe areas, for the panes (`ShellPanes`).
     var paneWidth: CGFloat { max(0, window.width - leadingInset - trailingInset) }
 

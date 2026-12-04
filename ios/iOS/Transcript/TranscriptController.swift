@@ -167,11 +167,13 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
     var spotHold: (spot: TranscriptReadingSpots.Spot, until: TimeInterval)?
     static let spotHoldTime: TimeInterval = 1.5
 
-    /// Our own animated scroll ("↓") is running.
+    /// Our own animated scroll ("↓", a find match) is running, toward
+    /// `animationTarget`, worked out again each frame from the measured rows.
     var animating = false
     var animation: CADisplayLink?
     var animationStart: CFTimeInterval = 0
     var animationDistance: CGFloat = 0
+    var animationTarget: () -> CGFloat? = { nil }
     static let animationDuration: CFTimeInterval = 0.3
     var nearTopArmed = true
     /// The row a prepend keeps where it was, while its update runs.

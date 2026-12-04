@@ -25,7 +25,7 @@ extension TranscriptController {
             write(maxOffset - height, "jump near the end")
             collectionView.layoutIfNeeded()
         }
-        animate()
+        animate { [weak self] in self?.maxOffset }
         updatePill()
     }
 
@@ -33,7 +33,7 @@ extension TranscriptController {
     func scrollTo(_ id: AnyHashable, position: TranscriptRowPosition, animated: Bool = false) {
         loadViewIfNeeded()
         collectionView.layoutIfNeeded()
-        guard let frame = layout.frame(of: id) else {
+        guard let target = offset(showing: id, position: position) else {
             // Not in yet (the first unread, before its page lands): go there when it is.
             pendingScroll = (id, position)
             log?("v2 scrollTo \(describe(id)) waits for its row")
@@ -44,14 +44,29 @@ extension TranscriptController {
         spotHold = nil
         stopAnimation()
         atEnd = false
-        let visible = collectionView.bounds.height - collectionView.contentInset.top - collectionView.contentInset.bottom
-        let distance = position == .top ? 0 : max(0, (visible - frame.height) / 2)
-        let target = clamp(frame.minY - collectionView.contentInset.top - distance)
         log?("v2 scrollTo \(describe(id)) \(position)")
-        if animated { collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: target), animated: true) } else { write(target, "scrollTo") }
         layout.readerRow = id
+        // Animated, toward the row's offset as it is each frame, as "↓" does:
+        // the rows on the way measure themselves as they show, so `target`,
+        // from estimated heights, lands off (Find on the Duo's two pages:
+        // 220 pt, the match under the composer over the keyboard).
+        if animated, collectionView.window != nil {
+            animate { [weak self] in self?.offset(showing: id, position: position) }
+            updatePill()
+            return
+        }
+        write(target, "scrollTo")
         updatePill()
         saveSpot()
+    }
+
+    /// The offset that shows a row at the top of what the reader sees, or
+    /// centred in it, from its frame and the insets now.
+    private func offset(showing id: AnyHashable, position: TranscriptRowPosition) -> CGFloat? {
+        guard let frame = layout.frame(of: id) else { return nil }
+        let visible = collectionView.bounds.height - collectionView.contentInset.top - collectionView.contentInset.bottom
+        let distance = position == .top ? 0 : max(0, (visible - frame.height) / 2)
+        return clamp(frame.minY - collectionView.contentInset.top - distance)
     }
 
     // MARK: The reading spot
@@ -165,18 +180,21 @@ extension TranscriptController {
         if abs(collectionView.contentSize.height - layout.collectionViewContentSize.height) > 0.5 { collectionView.setNeedsLayout() }
     }
 
-    /// "↓": a frame at a time toward the live end. UIKit's animated
-    /// `setContentOffset` aims at a fixed point: worked out from estimated
-    /// heights, it ran 2,400 pt past the end when the rows measured shorter.
-    /// Each frame here is the current end less what's left of the starting
-    /// distance, clamped, so it lands on the measured end and never passes it.
-    private func animate() {
-        let distance = maxOffset - collectionView.contentOffset.y
-        guard abs(distance) > 0.5 else { return }
+    /// "↓" and a find match: a frame at a time toward a live target (the
+    /// end, a row's offset). UIKit's animated `setContentOffset` aims at a
+    /// fixed point: worked out from estimated heights, it ran 2,400 pt past
+    /// the end when the rows measured shorter. Each frame here is the target
+    /// now less what's left of the starting distance, clamped, so it lands
+    /// on the measured target and never passes it.
+    private func animate(toward target: @escaping () -> CGFloat?) {
+        guard let end = target() else { return }
+        let distance = end - collectionView.contentOffset.y
+        guard abs(distance) > 0.5 else { return saveSpot() }
         animation?.invalidate()
         animating = true
         animationStart = CACurrentMediaTime()
         animationDistance = distance
+        animationTarget = target
         let link = CADisplayLink(target: TranscriptDisplayLinkTarget { [weak self] in
             guard let self else { return false }
             self.animationFrame()
@@ -187,16 +205,17 @@ extension TranscriptController {
     }
 
     private func animationFrame() {
-        guard animating else { return stopAnimation() }
+        guard animating, let end = animationTarget() else { return stopAnimation() }
         let progress = min(1, (CACurrentMediaTime() - animationStart) / Self.animationDuration)
         let eased = 1 - pow(1 - progress, 3)
         counters.offsetWrites += 1
-        collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: clamp(maxOffset - animationDistance * (1 - eased)))
+        collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: clamp(end - animationDistance * (1 - eased)))
         if progress >= 1 {
             stopAnimation()
             log?("v2 animation ended")
             keepInRange("after animation")
             updatePill()
+            saveSpot()
         }
     }
 
