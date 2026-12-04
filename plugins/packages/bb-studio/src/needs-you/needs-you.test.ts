@@ -713,7 +713,7 @@ describe("Handled's RPCs through the wiring", () => {
     const byItem: unknown[] = [];
     const lease = { threadId: "thr_main", ref: "area_1:lease signing", area: "Home", item: "Lease signing", at: 3_000, areaId: "area_1", taskId: "task_lease", tellThread: "thr_lead" };
     const { needsYou } = setupNeedsYou({
-      bb: host.bb, db, bots, botThreads: { store: threads } as never, feed, onNeedsYouChanged: () => () => {}, areaAsks: () => [lease],
+      bb: host.bb, db, bots, botThreads: { store: threads, isAsk: () => false } as never, feed, onNeedsYouChanged: () => () => {}, areaAsks: () => [lease],
       handleAreaItem: (each) => { byItem.push(each); return { task: "closed" }; },
       handleAreaTask: (taskId) => { byTask.push(taskId); return taskId === "task_lease" ? { task: "closed", items: [{ areaId: "area_1", title: "Lease signing" }] } : { task: "refused", items: [] }; },
       pushRpc: async () => ({}) as never, triggers, pushing: () => {}, onAreasRead: () => {},

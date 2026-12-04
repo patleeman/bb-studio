@@ -17,7 +17,7 @@ const T0 = 1_000 * HOUR;
  * and "prep" (Launch prep), workers "lead" (from redesign) and "review"
  * (from prep); Scout (Main thr_scout) with its own conversation "trip".
  */
-async function setup(options: { hook?: boolean } = {}) {
+async function setup(options: { hook?: boolean; isAsk?: (threadId: string) => boolean } = {}) {
   const threads = new Map<string, ThreadFacts>([
     ["thr_main", { id: "thr_main", title: "Chief of Staff", createdAt: 1, status: "idle" }],
     ["thr_scout", { id: "thr_scout", title: "Scout", createdAt: 2, status: "idle" }],
@@ -50,7 +50,7 @@ async function setup(options: { hook?: boolean } = {}) {
   const turnContext = vi.fn();
   if (options.hook) Object.assign(bb.experimental_hooks as object, { experimental_turnContext: turnContext });
   const seeds = new ThreadSeeds(db);
-  const live = registerLiveActivity(bb, db, { threads: store, actingBot: async () => null, log: () => {}, now: () => now, seeds });
+  const live = registerLiveActivity(bb, db, { threads: store, actingBot: async () => null, log: () => {}, now: () => now, seeds, ...(options.isAsk ? { isAsk: options.isAsk } : {}) });
   return { bb, harness, db, store, live, seeds, threads, events, turnContext, tick: (ms: number) => { now += ms; }, now: () => now };
 }
 
@@ -156,6 +156,14 @@ it("gives a conversation the others of its own Bot: not itself, not archived, no
   expect(digestFor(x.db, "nobody", x.now())).toBeNull();
   // Scout's conversation sees only Scout's.
   expect(digestFor(x.db, "trip", x.now())).not.toContain("redesign");
+});
+
+it("gives an ask's turns no Elsewhere digest", async () => {
+  const x = await setup({ hook: true, isAsk: (threadId) => threadId === "prep" });
+  await x.live.start();
+  const provider = x.turnContext.mock.calls[0]![0] as (context: { threadId: string }) => string | null;
+  expect(provider({ threadId: "prep" }) ?? "").not.toContain(DIGEST_HEADER);
+  expect(provider({ threadId: "trip" })).toContain(DIGEST_HEADER);
 });
 
 it("registers the digest on the per-turn context hook where BB has it, and nothing where it doesn't", async () => {

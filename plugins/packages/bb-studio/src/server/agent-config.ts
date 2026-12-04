@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import { studioInstructions } from "../agent-instructions";
+import { ASK_INSTRUCTIONS } from "../ask/instructions";
 import { AREA_TOOLS } from "../areas/register";
 import { ARTIFACT_TOOLS } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
@@ -134,6 +135,8 @@ export interface AgentConfigDeps {
   getBots: () => Bots;
   getRunners: () => Runners;
   getMemoryService: () => MemoryService;
+  /** Ask v1 (src/ask/): whether a session is a quick question's (its own instructions and tools; no persona, skills or Memory block). */
+  isAskSession: (threadId: string, pluginMetadata: Record<string, unknown> | null | undefined, thread?: { sourceThreadId?: string | null; originKind?: string | null }) => boolean;
 }
 
 /**
@@ -160,6 +163,7 @@ export async function setupAgentConfig({
   getBots,
   getRunners,
   getMemoryService,
+  isAskSession,
 }: AgentConfigDeps) {
   for (const tool of appTools({ ...familyDeps, index: itemIndex })) bb.agents.registerTool(tool as never);
   // Tool scope (src/tool-scope.ts): each thread kind loads its own tools; the
@@ -220,11 +224,31 @@ export async function setupAgentConfig({
     const title = (id: string) => botThreads.store.get(id)?.title ?? null;
     return conversationInstructions(rec, rec.title ?? "this conversation", rec.forkedFrom ? title(rec.forkedFrom.threadId) : null);
   };
+  /** Every Studio tool a Bot's conversation may have (Main's and a runner's own aside), with the kinds turned off in Setup left out. */
+  const conversationTools = (off: ReadonlySet<string>): string[] => {
+    const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
+    const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+  };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
     if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
+    // An ask (src/ask/): no persona, no skills, its own short instructions; of a Bot conversation's tools, only the
+    // reads the "ask" scope allows (tool-scope.ts ASK_READS).
+    if (isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined, { sourceThreadId: context.thread.sourceThreadId, originKind: context.origin.kind })) {
+      const askTools = conversationTools(off);
+      const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
+      const build = (extra: readonly string[]) => {
+        const scope = scopeTools({ kind: "ask", full: [...askTools, ...extra], providerId: context.provider.id, lean, deferSupported, extras: ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
+        scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model });
+        const presented = presentedEntries(scope);
+        const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand) : "";
+        return { tools: presented.entries as never, instructions: [ASK_INSTRUCTIONS, trio].filter(Boolean).join("\n\n") };
+      };
+      return { ...build([]), skills: [], rescope: build };
+    }
     // The apps family's tools, while any app type is on.
     if (ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind))) tools.push(...APP_TOOLS);
     tools.push(...CODE_TOOLS, ...WORKBENCH_TOOLS);
@@ -283,17 +307,12 @@ export async function setupAgentConfig({
   };
   const configureSession = withMemory(
     () => getMemoryService(),
-    (context) => isClassifier(context.thread.title) || !!getLearning().review(context.thread.id) || typeof context.pluginMetadata?.botReview === "string",
+    (context) => isClassifier(context.thread.title) || !!getLearning().review(context.thread.id) || typeof context.pluginMetadata?.botReview === "string" || isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined),
     configureStudio,
   );
   bb.agents.configure(configureSession);
   // Settings › Agent context (src/context-lean.ts): Auto / Lean / Full per provider.
-  const conversationFull = (): string[] => {
-    const off = new Set(kindSettings.current.off);
-    const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
-    const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
-  };
+  const conversationFull = (): string[] => conversationTools(new Set(kindSettings.current.off));
   const leanRows = async () => {
     let catalog: { id: string; displayName?: string; enabled?: boolean; info?: { family?: string | null } | null }[] = [];
     try { catalog = await bb.sdk.providers.catalog() as typeof catalog; noteCatalog(catalog); } catch { /* Stored rows only. */ }

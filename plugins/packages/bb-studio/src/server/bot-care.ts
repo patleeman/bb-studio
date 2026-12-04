@@ -137,6 +137,8 @@ export function setupBotCare({
   // (src/bot-threads.ts). A conversation's own question is its own mark.
   const conversationOwner = async (thread: { id: string }): Promise<NudgeOwner | null> => {
     const botThreads = getBotThreads();
+    // An ask (src/ask/) is the user's quick question, answered in its own view: no nudge, no mark.
+    if (botThreads.isAsk(thread.id)) return null;
     const rec = botThreads.store.get(thread.id);
     const bot = rec ? bots.stored(rec.botId) : null;
     if (rec && bot?.threadId) {
@@ -164,6 +166,7 @@ export function setupBotCare({
     db,
     sdk: bb.sdk,
     owner: threadOwner,
+    skip: (threadId) => getBotThreads().isAsk(threadId),
     log: (message) => bb.log.warn(message),
     enabled: () => getSettingValues().autoResumeThreads !== false,
     exhausted: async (thread, owner, line) => {

@@ -217,7 +217,4 @@ export const rpcContract = defineRpcContract({
 });
 export type TalkRpcContract = typeof rpcContract;
 
-/** A segment's audio file, relative to the audio root: `<recordingId>/<name>.<ext>`. */
-export const AUDIO_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}\/[A-Za-z0-9][A-Za-z0-9_-]{0,199}\.[a-z0-9]{1,8}$/;
-
 export const HOLD_KEY_OPTIONS = ["Right Option (Alt)", "Right Command", "Right Control", "Off"] as const;

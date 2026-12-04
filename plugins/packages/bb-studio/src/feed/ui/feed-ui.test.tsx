@@ -29,6 +29,7 @@ vi.mock("../../ui/live", () => ({
 vi.mock("../../kit/app/index", () => ({ openAppPath: state.navigate, studioPath: (kind: string) => `/studio/${kind}` }));
 vi.mock("../../links/open", () => ({ useOpenLink: () => state.open }));
 vi.mock("../../ui/bot-page", () => ({ BotPageLayout: ({ children, testId, actions }: { children?: ReactNode; testId?: string; actions?: ReactNode }) => <div data-testid={testId}>{actions}{children}</div> }));
+vi.mock("../../ask/ui/AskView", () => ({ AskView: ({ id }: { id: string }) => <div data-testid="ask-pane" data-ask={id} data-ask-id={id}><button type="button" data-testid="ask-pane-inner" /></div> }));
 vi.mock("../../kit/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children, open }: { children?: ReactNode; open?: boolean }) => <div data-open={open ? "" : undefined}>{children}</div>,
   DropdownMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
@@ -637,6 +638,33 @@ describe("FeedPage (Home)", () => {
     click($("[data-testid=feed-draft] button"));
     key({ key: "e" }, $<HTMLTextAreaElement>("[data-testid=feed-draft] textarea")!);
     expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
+  });
+
+  it("an open ask keeps the item's keys from acting, while the list's own keys still work and its arrows close the ask", async () => {
+    const { showHomeAsk, homeAskId } = await import("../../ask/ui/state");
+    state.overview = home([feedItem("email"), feedItem("text")]);
+    render(<FeedPage />);
+    act(() => showHomeAsk("thr_ask"));
+    expect($("[data-testid=ask-pane]")).not.toBeNull();
+    key({ key: "e" });
+    expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
+    key({ key: "?" });
+    expect($("[data-testid=home-keys]")).not.toBeNull();
+    click($("[data-testid=home-keys]"));
+    key({ key: "ArrowDown" });
+    expect(homeAskId()).toBeNull();
+    expect(open()).toBe("fd_email");
+  });
+
+  it("with focus inside the open ask, none of the list's keys act: the ask stays", async () => {
+    const { showHomeAsk, homeAskId } = await import("../../ask/ui/state");
+    state.overview = home([feedItem("email"), feedItem("text")]);
+    render(<FeedPage />);
+    act(() => showHomeAsk("thr_ask"));
+    const inside = $<HTMLButtonElement>("[data-testid=ask-pane-inner]")!;
+    for (const each of [{ key: "ArrowDown" }, { key: "j" }, { key: "k" }, { key: "/" }, { key: "?" }, { key: "n" }]) key(each, inside);
+    expect(homeAskId()).toBe("thr_ask");
+    expect($("[data-testid=home-keys]")).toBeNull();
   });
 
   it(". opens More", () => {

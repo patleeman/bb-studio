@@ -125,6 +125,8 @@ export interface AreasWiringDeps {
   taskThreads: ThreadDirectory;
   threadFacts: () => ReturnType<typeof listThreadFacts>;
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
+  /** The Bot a thread is a conversation of (an ask counts), or null. */
+  conversationBot?: (threadId: string) => string | null;
   getAutomationTableFor: (botId?: string) => Promise<{ rows: AutomationTableRow[] }>;
 }
 
@@ -148,6 +150,7 @@ export function setupAreas({
   taskThreads,
   threadFacts,
   getBotThreads,
+  conversationBot,
   getAutomationTableFor,
 }: AreasWiringDeps) {
   taskStep("adopt", () => {
@@ -172,7 +175,7 @@ export function setupAreas({
       if (runner) return { kind: "runner", runnerId: runner.id };
       const own = bots.forThread(threadId);
       if (own) return { kind: "bot", botId: own.id, main: true };
-      const conversation = getBotThreads().store.conversationBot(threadId);
+      const conversation = conversationBot ? conversationBot(threadId) : getBotThreads().store.conversationBot(threadId);
       return conversation && bots.stored(conversation) ? { kind: "bot", botId: conversation, main: false } : { kind: "thread" };
     },
     zone: () => loopTimeZone(process.env, studioSettings.current().todosTimeZone),

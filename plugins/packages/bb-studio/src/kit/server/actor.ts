@@ -5,13 +5,3 @@ export interface Actor {
   name?: string;
 }
 
-export function actorName(actor: Actor): string {
-  return actor.name?.trim() || actor.id || {
-    user: "User",
-    agent: "Agent",
-    bot: "Bot",
-    cli: "CLI",
-    app: "App",
-    editor: "Editor",
-  }[actor.kind];
-}

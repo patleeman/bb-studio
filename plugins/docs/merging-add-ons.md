@@ -46,7 +46,7 @@ ids remain for data compatibility.
   registers the kind's RPC, HTTP routes, agent tools and mention provider on
   Studio, and returns `{ store, provider, backup, cli, dispose }`. Studio's
   `server.ts` calls it after `bb.storage.migrate`.
-- Turn the `registerStudio`/`createStoreProvider` call into a function that
+- Turn the add-on's Studio provider registration into a function that
   returns `StudioProviderHandlers` (see `artifactProvider`). Set
   `panel: null` in `studio_describe`. Point `href`s at the Studio address.
 - Prefix the kind's RPC methods: `<segment>.<method>` (`artifacts.get`).
