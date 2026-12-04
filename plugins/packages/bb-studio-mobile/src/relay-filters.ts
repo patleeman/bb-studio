@@ -133,7 +133,7 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
       const message = items.map((event) => event.data?.item as { type?: string; text?: string } | undefined).find((item) => item?.type === "agentMessage");
       if (!message && completed.length >= 100 && items.length === completed.length) return null;
       const reply = typeof message?.text === "string" && message.text.trim() !== "" ? message.text : null;
-      return { trigger: await feedReplyTrigger(threadId, request, triggerOf(request?.data ?? null)), reply, startedAt: typeof started.createdAt === "number" ? started.createdAt : null };
+      return { trigger: await feedReplyTrigger(threadId, request, triggerOf(request?.data ?? null, threadId)), reply, startedAt: typeof started.createdAt === "number" ? started.createdAt : null };
     } catch {
       return null;
     }

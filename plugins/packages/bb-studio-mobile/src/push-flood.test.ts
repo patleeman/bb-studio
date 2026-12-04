@@ -347,6 +347,14 @@ describe("rules", () => {
     [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, "user"],
   ])("trigger of %j is %s", (request, trigger) => expect(triggerOf(request)).toBe(trigger));
 
+  it("judges a message a thread's own agent sent it as the user's, and another thread's as a thread's", () => {
+    const own = { initiator: "agent", senderThreadId: "thr_self", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Check the deploy." }] };
+    expect(triggerOf(own, "thr_self")).toBe("user");
+    expect(triggerOf(own, "thr_other")).toBe("thread");
+    expect(triggerOf(own)).toBe("thread");
+    expect(triggerOf({ ...own, input: [{ type: "text", text: "[bb studio] Watcher x: y" }] }, "thr_self")).toBe("relayed");
+  });
+
   it("allows a push only for a turn the user started: a user-facing reply, or none", () => {
     expect(turnPushAllowed({ trigger: "keepalive", reply: "Hello" })).toBe(false);
     expect(turnPushAllowed({ trigger: "user", reply: "[PASS]" })).toBe(false);
