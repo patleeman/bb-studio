@@ -17,7 +17,7 @@ import { splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskModelOption, AskView } from "./contract";
 import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
 import { aboutNote, ADDED_TO_THREAD_NOTE, followUpNote, keptNote, threadContextNote } from "./instructions";
-import { ASK_MODEL_PREFERENCES, ASK_TIERS, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
+import { ASK_MODEL_PREFERENCES, ASK_TIERS, canRunAsks, chooseAskModel, modelForTier, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
 
@@ -118,6 +118,9 @@ type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map
 
 type Waiting = "approval" | "question";
 
+/** No provider that keeps an ask read-only is signed in (route.ts ASK_PROVIDERS). */
+export const NO_ASK_PROVIDER = "Ask runs only on Codex, which keeps an ask read-only. Sign in to Codex, then check its models in Settings › Ask.";
+
 /** A provider an ask may fall back to: not one that runs only with full access. */
 const usableIn = (catalog: Pick<Catalog, "modes">) => (providerId: string): boolean => askPermissionMode(catalog.modes.get(providerId) ?? []) !== "none";
 
@@ -130,6 +133,8 @@ export class AskService {
   private loading: Promise<Catalog> | null = null;
   /** Asks whose agent waits on the user (BB's interaction.pending), checked again when they're listed. */
   private readonly waits = new Map<string, Waiting>();
+  /** Keeps in flight, by ask thread: a second Keep waits for the first. */
+  private readonly keeping = new Map<string, Promise<{ threadId: string }>>();
   private readonly now: () => number;
 
   constructor(private readonly deps: AskServiceDeps) {
@@ -241,9 +246,8 @@ export class AskService {
     if (input.asThread) return { ask: null, threadId: await this.deps.startConversation(text) };
     const catalog = await this.catalog();
     const route = { text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models };
-    // Only full-access providers signed in: the refusal below says so.
-    const chosen = chooseAskModel({ ...route, usable: usableIn(catalog) }) ?? chooseAskModel(route);
-    if (!chosen) throw new AskError("No provider is signed in. Sign in to one in Settings › Providers.", "unavailable");
+    const chosen = chooseAskModel({ ...route, usable: usableIn(catalog) });
+    if (!chosen) throw new AskError(NO_ASK_PROVIDER, "unavailable");
     // An ask beside another ask reads nothing: only a real thread is context.
     const contextThreadId = input.contextThreadId && !this.deps.store.hidden(input.contextThreadId) ? input.contextThreadId : null;
     const [contextTitle, transcript, config] = await Promise.all([
@@ -305,9 +309,12 @@ export class AskService {
     const text = input.text.trim();
     if (!text) throw new AskError("Type a question.");
     let model = { providerId: row.providerId, model: row.model, tier: row.tier };
-    if (input.tier || input.pick) {
+    // An ask from before Ask ran only on Codex moves its follow-up to Codex.
+    const sandboxed = canRunAsks(row.providerId);
+    if (input.tier || input.pick || !sandboxed) {
       const catalog = await this.catalog();
       const chosen = chooseAskModel({ text, tier: input.tier ?? null, pick: input.pick ?? null, settings: this.deps.settings(), installed: catalog.models, usable: usableIn(catalog) });
+      if (!chosen && !sandboxed) throw new AskError(NO_ASK_PROVIDER, "unavailable");
       if (chosen && chosen.model.providerId !== row.providerId) {
         // A thread can't change provider: the follow-up starts a new ask that reads this one.
         const started = await this.start({ text, pick: chosen.model, origin: row.origin, followUpOf: { question: row.question, summary: row.summary }, ...(row.contextThreadId ? { contextThreadId: row.contextThreadId } : {}) });
@@ -435,21 +442,31 @@ export class AskService {
   /**
    * Keep as thread: a normal conversation of the current Bot, so it has the
    * Bot's full setup and tools on every provider (a fork would keep the ask's:
-   * Codex keeps a fork's source tools). Its visible first message is the ask's
-   * first question; its agent also reads what was asked and answered, and makes
-   * the change the latest question asked for. The ask is archived and its row
-   * points at the conversation. A failure leaves it an ask, with no stray
-   * conversation, and says so.
+   * Codex keeps a fork's source tools). Its visible first message is the
+   * user's latest question, in their words; its agent also reads what was
+   * asked and answered, quoted as data (keptNote), and makes the change that
+   * question asked for. The ask is archived and its row points at the
+   * conversation. A failure leaves it an ask, with no stray conversation, and
+   * says so. A second Keep while the first runs gets the same conversation.
    */
   async keep(id: string): Promise<{ threadId: string }> {
     const row = this.need(id);
     if (row.keptAt != null) return { threadId: row.keptThreadId ?? row.threadId };
+    const running = this.keeping.get(row.threadId);
+    if (running) return running;
+    const keeping = this.keepOnce(row).finally(() => this.keeping.delete(row.threadId));
+    this.keeping.set(row.threadId, keeping);
+    return keeping;
+  }
+
+  private async keepOnce(row: AskRow): Promise<{ threadId: string }> {
     // Mid-turn, the conversation would miss the answer.
     if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then keep it.");
     const exchanges = exchangesOf(await this.read(row.threadId)).filter((each) => each.question.trim());
     let keptId: string | null = null;
     try {
-      keptId = await this.deps.startConversation(exchanges[0]?.question.trim() || row.question, keptNote(exchanges.map((each) => ({ question: each.question, answer: splitUsed(each.answer).body }))));
+      const latest = exchanges.at(-1)?.question.trim() || row.question;
+      keptId = await this.deps.startConversation(latest, keptNote(exchanges.map((each) => ({ question: each.question, answer: splitUsed(each.answer).body }))));
       this.deps.store.kept(row.threadId, keptId);
     } catch (error) {
       this.deps.log?.(`Ask: keeping ${row.threadId} as a conversation failed: ${String((error as Error)?.message ?? error)}`);

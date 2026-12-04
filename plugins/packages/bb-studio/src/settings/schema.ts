@@ -53,9 +53,9 @@ export const STUDIO_SETTINGS = {
   autoMeetingNotes: { group: "recordings", type: "boolean", label: "Summarize recordings", default: false },
   dictationAudioDays: { group: "recordings", type: "number", label: "Keep dictation audio (days)", description: "0 keeps it forever.", default: 1, min: 0, max: 3650, integer: true },
 
-  // Ask (src/ask/route.ts): each tier's model as "provider/model"; empty uses the first installed default.
-  askFastModel: { group: "ask", type: "string", label: "Quick facts model", description: "provider/model, such as antigravity/claude-sonnet-5-5. Empty picks the fastest installed one.", default: "", maxLength: 200 },
-  askStrongModel: { group: "ask", type: "string", label: "Reasoning model", description: "provider/model, such as antigravity/claude-opus-5-5. Empty picks the strongest installed one.", default: "", maxLength: 200 },
+  // Ask (src/ask/route.ts): each tier's Codex model as "codex/model"; empty uses the default. Only Codex runs asks.
+  askFastModel: { group: "ask", type: "string", label: "Quick facts model", description: "codex/model, such as codex/gpt-6-luna: only Codex runs asks, read-only. Empty picks GPT-6-Luna at low reasoning.", default: "", maxLength: 200 },
+  askStrongModel: { group: "ask", type: "string", label: "Reasoning model", description: "codex/model, such as codex/gpt-6-luna: only Codex runs asks, read-only. Empty picks GPT-6-Luna at max reasoning.", default: "", maxLength: 200 },
 
   // Agent replies
   explore_next: { group: "replies", type: "boolean", label: "Next row", description: "Applies to sessions started after the change.", default: true },

@@ -5,10 +5,12 @@
 // that an installed, enabled provider offers. The ask's composer (BB's own
 // model picker) changes the model for its follow-ups.
 //
-// The defaults are Codex's GPT-6-Luna, in auto mode: at its lowest reasoning
-// level (low; it has no minimal) for fast, at max for strong. Antigravity's
-// Claude and Gemini models follow, then Claude Code: Antigravity has no auto
-// mode, so its asks stop for approval at every web or tool call.
+// Only Codex runs asks: it is the one provider that honours the ask sandbox
+// (BB Studio's codex-ask-sandbox seam: the ask's shell runs read-only, with no
+// network). A setting or a pick of another provider is passed over, and with
+// no Codex model there is no ask. The defaults are Codex's GPT-6-Luna, in auto
+// mode: at its lowest reasoning level (low; it has no minimal) for fast, at
+// max for strong.
 //
 // The frontend imports this file: keep it free of server imports.
 
@@ -22,20 +24,14 @@ export interface AskModel {
   reasoningLevel: string | null;
 }
 
+/** The providers that may run an ask: those that keep its shell read-only with no network. */
+export const ASK_PROVIDERS: ReadonlySet<string> = new Set(["codex"]);
+export const canRunAsks = (providerId: string): boolean => ASK_PROVIDERS.has(providerId);
+
 /** Preference lists per tier: the first one an installed provider offers wins. */
 export const ASK_MODEL_PREFERENCES: Record<AskTier, readonly AskModel[]> = {
-  fast: [
-    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" },
-    { providerId: "antigravity", model: "claude-sonnet-5-5", reasoningLevel: null },
-    { providerId: "antigravity", model: "gemini-4-hydrogen", reasoningLevel: null },
-    { providerId: "claude-code", model: "claude-haiku-5-5", reasoningLevel: "low" },
-  ],
-  strong: [
-    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "max" },
-    { providerId: "antigravity", model: "claude-opus-5-5", reasoningLevel: null },
-    { providerId: "antigravity", model: "gemini-4-neon", reasoningLevel: null },
-    { providerId: "claude-code", model: "claude-sonnet-5-5", reasoningLevel: "medium" },
-  ],
+  fast: [{ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" }],
+  strong: [{ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "max" }],
 };
 
 /** Words that mark a question as needing reasoning, writing or code. */
@@ -73,24 +69,21 @@ export function modelSetting(model: Pick<AskModel, "providerId" | "model">): str
 export type InstalledModels = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
- * The model for a tier: the setting when it names an installed model, else
- * the first installed preference, else any installed model (the provider's
- * first), else null (no provider at all).
- */
-/**
- * `usable` leaves providers out of the fallbacks (not an explicit setting,
- * whose refusal says why): one that runs only with full access.
+ * The model for a tier: the setting when it names an installed model of a
+ * provider that may run asks, else the first installed preference, else any
+ * installed model of such a provider, else null (no ask). `usable` also leaves
+ * out of the fallbacks a provider that runs only with full access.
  */
 export function modelForTier(tier: AskTier, setting: string | null | undefined, installed: InstalledModels, usable: (providerId: string) => boolean = () => true): AskModel | null {
   const chosen = parseModelSetting(setting);
-  if (chosen && installed.get(chosen.providerId)?.has(chosen.model)) {
+  if (chosen && canRunAsks(chosen.providerId) && installed.get(chosen.providerId)?.has(chosen.model)) {
     const known = ASK_MODEL_PREFERENCES[tier].find((each) => each.providerId === chosen.providerId && each.model === chosen.model);
     return known ?? chosen;
   }
   const preferred = ASK_MODEL_PREFERENCES[tier].find((each) => usable(each.providerId) && installed.get(each.providerId)?.has(each.model));
   if (preferred) return preferred;
   for (const [providerId, models] of installed) {
-    if (!usable(providerId)) continue;
+    if (!canRunAsks(providerId) || !usable(providerId)) continue;
     const first = models.values().next();
     if (!first.done) return { providerId, model: first.value, reasoningLevel: null };
   }
@@ -107,7 +100,7 @@ export function chooseAskModel(input: {
   usable?: (providerId: string) => boolean;
 }): { tier: AskTier; model: AskModel } | null {
   const tier = input.tier ?? routeQuestion(input.text);
-  if (input.pick && input.installed.get(input.pick.providerId)?.has(input.pick.model)) {
+  if (input.pick && canRunAsks(input.pick.providerId) && input.installed.get(input.pick.providerId)?.has(input.pick.model)) {
     const known = ASK_TIERS.flatMap((each) => ASK_MODEL_PREFERENCES[each]).find((each) => each.providerId === input.pick!.providerId && each.model === input.pick!.model);
     return { tier, model: known ?? { ...input.pick, reasoningLevel: null } };
   }
