@@ -1,3 +1,4 @@
+import { withCallerSender } from "../../services/threads/agent-sender.fork.js";
 import {
   operationComplete,
   operationInProgress,
@@ -228,7 +229,7 @@ export function registerThreadActionRoutes(
   post(routes.send, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     return context.json(
-      await acceptThreadSendRequest(deps, { payload, thread }),
+      await acceptThreadSendRequest(deps, { payload: withCallerSender(payload, thread, resolveRequestSource(context, plugins.resolveRpcCaller)), thread }),
     );
   });
 
