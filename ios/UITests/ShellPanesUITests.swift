@@ -140,7 +140,7 @@ final class ShellPanesUITests: ServerIsolatedUITestCase {
         XCTAssertEqual(covered("composerField"), "hidden", "the transcript's UIKit host leaves VoiceOver")
         XCTAssertTrue(waitFor(message, focused: false), "opening Home took the composer's keyboard")
         XCTAssertTrue(element("listOverlayScrim").exists, "the dimming closes Home")
-        XCTAssertEqual(element("listOverlayScrim").label, "Close Home")
+        XCTAssertEqual(element("listOverlayScrim").label, "Close Conversations")
         capture("book-home-over-modal")
 
         show("flat", "landscape", landscape)

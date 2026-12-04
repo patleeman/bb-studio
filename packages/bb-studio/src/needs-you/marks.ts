@@ -26,7 +26,16 @@
 // (BB pushes a visible thread's ask, Studio a worker's approval, the user
 // raised it themselves, or the thread is muted). Handled (the lock screen's,
 // the desktop's row and header) clears the conversation's marks (a waiting
-// question's or an area's is set aside while that ask stays open). Snooze
+// question's or an area's is set aside while that ask stays open). The area
+// items it handles are only those the user saw: on the lock screen the one
+// its push was about (`askRef`), at the desk those marked when they acted
+// (one a check finds new then stays marked). Each closes its task, as the
+// user, when the task is theirs and tied to the area, and stays off the
+// area's open list while the area lists it (src/areas/areas.ts handleItem);
+// the thread that keeps the area (a runner's own) hears of it. There is no
+// un-handle: a task the user closed stays closed (an agent can't reopen it),
+// and an item the area drops and lists again shows again.
+// needsYou.itemHandled does the same for the items behind one task, by its id. Snooze
 // takes the conversation out of the badge and the sidebar until its time,
 // then pushes again if it still needs the user; a new ask there ends it
 // early. What the user set aside or snoozed is the conversation's hold
@@ -36,6 +45,7 @@
 // The first check after the move from the feed (or on a fresh install) is
 // quiet: what is open then was already pushed.
 import { createHash } from "node:crypto";
+import type { AreaTaskClose } from "../areas/contract";
 import type { AskRead } from "./asks";
 import { AREA_SOURCE } from "./asks";
 
@@ -58,7 +68,14 @@ export type NeedsYouAsk =
    * (src/needs-you/plugin-asks.ts), kept when its form opens again.
    */
   | { kind: "ask"; botId: string; threadId: string; conversation: string | null; interactionId: string; ref?: string; title: string; label: string; pushTo: string | null }
-  | { kind: "area"; botId: string | null; threadId: string; conversation: string | null; area: string; item: string; ref: string; at: number; pushTo: string | null };
+  /**
+   * An area's open item. `areaId`, `taskId`: the area and the task behind the
+   * item, which Handled closes; `tellThread`: the thread that keeps the area
+   * (a runner's own), told when the user handles it (else `threadId`).
+   */
+  | { kind: "area"; botId: string | null; threadId: string; conversation: string | null; area: string; item: string; ref: string; at: number; pushTo: string | null; areaId?: string; taskId?: string | null; tellThread?: string };
+
+type AreaItemAsk = Extract<NeedsYouAsk, { kind: "area" }>;
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -77,6 +94,9 @@ export function askMark(ask: NeedsYouAsk): { conversation: string; source: strin
   if (ask.kind === "ask") return { conversation: ask.conversation, source: ask.threadId, reason: clip(ask.label, REASON_MAX) };
   return { conversation: ask.conversation, source: `${AREA_SOURCE}${hash(ask.ref)}`, reason: clip(`${ask.area}: ${ask.item}`, REASON_MAX) };
 }
+
+/** The id a needs-you push carries for its ask (the same for its snoozed push): the lock screen's Handled sends it back. */
+export const askRef = (ask: NeedsYouAsk): string => createHash("sha256").update(askKey(ask)).digest("hex").slice(0, 24);
 
 /** What a push says: a title and a line. */
 export function askPush(ask: NeedsYouAsk): { title: string; body: string } {
@@ -116,9 +136,17 @@ export interface NeedsYouDeps {
   /** Whether this is a live (listed, not archived) conversation. */
   live(conversationId: string): boolean;
   /** Pushes the phone once about `conversationId` (src/needs-you/push.ts); `quietsReply`: the agent's own mark. */
-  push(push: { key: string; title: string; body: string; botId: string | null }, conversationId: string, quietsReply: boolean): Promise<void>;
+  push(push: { key: string; askRef: string; title: string; body: string; botId: string | null }, conversationId: string, quietsReply: boolean): Promise<void>;
   /** Tells the thread an area reports into that the user handled one of its items. */
   tell(threadId: string, text: string): Promise<void>;
+  /**
+   * Handled on one area item (src/areas/areas.ts handleItem): what happened to
+   * its task (null: it has none), or null when the item isn't open now or the
+   * areas can't be read.
+   */
+  handleAreaItem?(item: { areaId: string; title: string; taskId: string | null }): { task: AreaTaskClose | null } | null;
+  /** Handled on the area items behind one task (src/areas/areas.ts handleTask); null when the areas can't be read. */
+  handleAreaTask?(taskId: string): { task: AreaTaskClose; items: { areaId: string; title: string }[] } | null;
   load(): Promise<MarksState | null>;
   save(state: MarksState): Promise<void>;
   /** False until the first check has run on this install (or after the move from the feed): that check is quiet. */
@@ -260,7 +288,7 @@ export class NeedsYouMarks {
       const marks = ask.kind === "flag" ? ask.threadId : askMark(ask)?.conversation;
       if (!seen && marks && marks in state.snoozed && !(key in state.aside)) delete state.snoozed[marks];
       if (seen || quiet || !ask.pushTo || key in state.aside) continue;
-      await this.deps.push({ key, ...askPush(ask), botId: ask.botId }, ask.pushTo, ask.kind === "flag")
+      await this.deps.push({ key, askRef: askRef(ask), ...askPush(ask), botId: ask.botId }, ask.pushTo, ask.kind === "flag")
         .catch((error: unknown) => this.deps.log?.(`Needs you: the push for ${key} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
 
@@ -273,7 +301,7 @@ export class NeedsYouMarks {
       const ask = open.find((each) => each.pushTo === conversation)
         ?? open.find((each) => (each.kind === "flag" ? each.threadId : each.conversation) === conversation);
       if (!ask || !this.needs(conversation)) continue;
-      await this.deps.push({ key: `${askKey(ask)}:snoozed:${until}`, ...askPush(ask), botId: ask.botId }, conversation, false)
+      await this.deps.push({ key: `${askKey(ask)}:snoozed:${until}`, askRef: askRef(ask), ...askPush(ask), botId: ask.botId }, conversation, false)
         .catch((error: unknown) => this.deps.log?.(`Needs you: the snoozed push for ${conversation} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
 
@@ -289,32 +317,105 @@ export class NeedsYouMarks {
 
   /**
    * Handled (the lock screen's on a needs-you push, the desktop's row and
-   * header): the conversation's marks clear. The agent's and the user's go; a waiting question's or an area's
-   * is set aside while that ask stays open (its question stays in its
-   * thread), and an area's thread hears that the user handled its item.
+   * header): the conversation's marks clear. The agent's and the user's go; a
+   * waiting question's or an area's is set aside while that ask stays open
+   * (its question stays in its thread). Area items are handled only as the
+   * user saw them: `askRef` (the lock screen's push) names the one, and the
+   * conversation's other area items stay marked; without it, those marked
+   * when the user acted. An area item that a check here finds new stays
+   * marked, and is neither handled nor set aside.
    */
-  async handled(conversationId: string): Promise<boolean> {
+  async handled(conversationId: string, ref?: string): Promise<boolean> {
     if (!this.deps.live(conversationId)) return false;
+    const shown = new Set(this.deps.marks().filter((mark) => mark.threadId === conversationId).map((mark) => mark.source));
     await this.check();
     const state = await this.state();
     const now = this.now();
     this.deps.setMark(conversationId, null, null);
+    const handled: AreaItemAsk[] = [];
     for (const ask of this.lastAsks) {
       const mark = askMark(ask);
       if (!mark || mark.conversation !== conversationId) continue;
       const key = askKey(ask);
-      if (key in state.aside) continue;
-      state.aside[key] = now;
-      this.deps.setMark(conversationId, null, mark.source);
-      if (ask.kind === "area") {
-        await this.deps.tell(ask.threadId, `[bb needs you] The user marked this open item of ${ask.area} handled: ${JSON.stringify(ask.item)}. Update the area to match.`)
-          .catch((error: unknown) => this.deps.log?.(`Needs you: telling ${ask.threadId} failed: ${error instanceof Error ? error.message : String(error)}`));
+      const pushed = ref !== undefined && askRef(ask) === ref;
+      // The lock screen's Handled is about its push's item: the conversation's other area items stay marked.
+      if (ask.kind === "area" && (ref !== undefined ? !pushed : !shown.has(mark.source))) continue;
+      if (!(key in state.aside)) {
+        state.aside[key] = now;
+        this.deps.setMark(conversationId, null, mark.source);
       }
+      if (ask.kind === "area" && (ref === undefined || pushed)) handled.push(ask);
     }
     delete state.snoozed[conversationId];
     await this.deps.save(state);
     this.syncHolds(state);
+    if (await this.areaItemsHandled(handled.map((ask) => ({ ask, task: this.handleItem(ask) })))) this.poke();
     return true;
+  }
+
+  /**
+   * Handled on the area items behind one task, named by its id
+   * (needsYou.itemHandled): its task closes as the user, each item's ask is
+   * set aside and its mark cleared, and the threads that keep those areas
+   * hear of it. A task closed already or gone is fine (ok); one that isn't
+   * the user's, isn't tied to an area listing it, or is behind no open item
+   * that needs the user is refused, and nothing changes.
+   */
+  async itemHandled(taskId: string): Promise<{ ok: boolean; task: AreaTaskClose | null }> {
+    await this.check();
+    let out: ReturnType<NonNullable<NeedsYouDeps["handleAreaTask"]>> = null;
+    try { out = this.deps.handleAreaTask?.(taskId) ?? null; } catch (error) {
+      this.deps.log?.(`Needs you: handling task ${taskId} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!out || out.task === "refused") return { ok: false, task: out?.task ?? null };
+    const items = new Set(out.items.map((item) => `${item.areaId}\u0000${item.title}`));
+    const asks = this.lastAsks.filter((ask): ask is AreaItemAsk => ask.kind === "area" && ask.taskId === taskId && items.has(`${ask.areaId}\u0000${ask.item}`));
+    const state = await this.state();
+    const now = this.now();
+    for (const ask of asks) {
+      const mark = askMark(ask);
+      if (!(askKey(ask) in state.aside)) state.aside[askKey(ask)] = now;
+      if (mark) this.deps.setMark(mark.conversation, null, mark.source);
+    }
+    await this.deps.save(state);
+    this.syncHolds(state);
+    await this.areaItemsHandled(asks.map((ask) => ({ ask, task: out.task })));
+    this.poke();
+    return { ok: true, task: out.task };
+  }
+
+  /** Handles one area item where the areas are kept; null when it isn't open now, has no task, or the areas can't be read. */
+  private handleItem(ask: AreaItemAsk): AreaTaskClose | null {
+    if (!ask.areaId || !this.deps.handleAreaItem) return null;
+    try { return this.deps.handleAreaItem({ areaId: ask.areaId, title: ask.item, taskId: ask.taskId ?? null })?.task ?? null; } catch (error) {
+      this.deps.log?.(`Needs you: handling ${ask.area}'s item failed: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }
+
+  /**
+   * Tells the thread that keeps each handled item's area (a runner's own,
+   * else the one it reports into) that the user handled it, and what became
+   * of its task; when the task closed, the threads of other areas listing it
+   * hear too. Handled succeeds whatever the telling does. True when a task
+   * closed.
+   */
+  private async areaItemsHandled(handled: { ask: AreaItemAsk; task: AreaTaskClose | null }[]): Promise<boolean> {
+    const told = new Set<string>();
+    const tell = async (ask: AreaItemAsk, task: AreaTaskClose | null) => {
+      const threadId = ask.tellThread ?? ask.threadId;
+      if (told.has(`${threadId}\u0000${ask.ref}`)) return;
+      told.add(`${threadId}\u0000${ask.ref}`);
+      const what = task === "closed" || task === "already-closed" ? " Its task is closed." : task === "refused" ? " Its task was left open: it isn't the user's task in this area." : "";
+      await this.deps.tell(threadId, `[bb needs you] The user marked this open item of ${ask.area} handled: ${JSON.stringify(ask.item)}.${what} Update the area to match.`)
+        .catch((error: unknown) => this.deps.log?.(`Needs you: telling ${threadId} failed: ${error instanceof Error ? error.message : String(error)}`));
+    };
+    for (const { ask, task } of handled) await tell(ask, task);
+    const closed = handled.filter(({ ask, task }) => task === "closed" && ask.taskId);
+    for (const { ask } of closed) {
+      for (const other of this.lastAsks) if (other.kind === "area" && other.taskId === ask.taskId && other.ref !== ask.ref) await tell(other, "closed");
+    }
+    return closed.length > 0;
   }
 
   /**

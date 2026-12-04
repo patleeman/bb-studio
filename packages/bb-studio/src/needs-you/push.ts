@@ -24,6 +24,8 @@ export type NeedsYouPushInput = {
   botId: string;
   projectId: string;
   coalesceKey: string;
+  /** The ask the push is about (src/needs-you/marks.ts askRef): the lock screen's Handled sends it back. */
+  askRef?: string;
   quietsReply: boolean;
   badge?: number;
 };
@@ -56,7 +58,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 export class NeedsYouPushes {
   constructor(private readonly deps: NeedsYouPushDeps) {}
 
-  async push(ask: { key: string; title: string; body: string; botId: string | null }, conversationId: string, quietsReply = false): Promise<void> {
+  async push(ask: { key: string; askRef?: string; title: string; body: string; botId: string | null }, conversationId: string, quietsReply = false): Promise<void> {
     const botId = ask.botId ?? this.deps.botOf?.(conversationId) ?? null;
     if (!botId) return;
     if (quietsReply) this.deps.pushing?.(conversationId);
@@ -67,7 +69,7 @@ export class NeedsYouPushes {
     await this.deps.notify({
       title: clip(ask.title, TITLE_MAX), body: clip(ask.body, BODY_MAX), kind: "needs-you",
       threadId: conversationId, conversationId, botId, projectId,
-      coalesceKey: `needs-you:${createHash("sha256").update(ask.key).digest("hex").slice(0, 24)}`, quietsReply, ...(badge !== undefined ? { badge } : {}),
+      coalesceKey: `needs-you:${createHash("sha256").update(ask.key).digest("hex").slice(0, 24)}`, ...(ask.askRef ? { askRef: ask.askRef } : {}), quietsReply, ...(badge !== undefined ? { badge } : {}),
     });
   }
 }

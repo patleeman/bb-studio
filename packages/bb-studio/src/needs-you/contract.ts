@@ -6,7 +6,11 @@
 // - `needsYouClientContract`: the user's clients (the app, the phone): the
 //   badge count, which conversations need the user (the desktop's thread
 //   menus), and Handled and Snooze (the lock screen's on a needs-you push,
-//   the desktop's sidebar row and thread header).
+//   the desktop's sidebar row and thread header). Handled, Snooze and
+//   itemHandled refuse other plugins' calls, and only those: the SDK can't
+//   tell the app and the phone from the bb CLI, so an agent with a shell can
+//   call them too. What Handled can close is bounded instead: a task the
+//   user owns, tied to the area whose open item that needs the user lists it.
 // - `needsYouPluginContract`: what other plugins call. `needsYou.ask` puts a
 //   background approval or question into a conversation (a pending
 //   interaction there), marks it, pushes once, and calls the plugin back with
@@ -15,6 +19,7 @@
 //   needs-you push it held at the desk.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { AREA_TASK_CLOSE } from "../areas/contract";
 
 const threadId = z.string().min(1).max(200);
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -44,11 +49,30 @@ export const needsYouClientContract = defineRpcContract({
    * Handled (the lock screen's on a needs-you push, the desktop's row and
    * header): the conversation's marks clear (the agent's and the user's; a
    * waiting question's or an area's is set aside until it asks again). Its
-   * questions stay in the thread.
+   * questions stay in the thread. The area items it handles are those the
+   * user saw: the push's own (`askRef`, from the push's data) on the lock
+   * screen, else the ones marked when they acted. Each one's task closes, as
+   * the user, when it is the user's and tied to the area; the item stays off
+   * the area's open list while the area lists it. There is no un-handle.
+   * Refuses other plugins' calls (not the bb CLI's).
    */
   "needsYou.handled": {
-    input: z.object({ threadId }),
+    input: z.object({ threadId, askRef: z.string().min(1).max(100).optional() }),
     output: z.object({ ok: z.boolean() }),
+  },
+  /**
+   * Handled on the area items behind one task, named by its id: the task
+   * closes as the user closes a task ("done", closed by the user), the items
+   * leave their areas' open lists, their marks clear and the threads that
+   * keep those areas hear of it. `task` says what happened to the task; one
+   * closed already or gone is ok. Refused (ok false, nothing changed) when
+   * the task isn't the user's, isn't tied to the area that lists it, or is
+   * behind no open item that needs the user. Refuses other plugins' calls
+   * (not the bb CLI's).
+   */
+  "needsYou.itemHandled": {
+    input: z.object({ taskId: z.string().min(1).max(200) }),
+    output: z.object({ ok: z.boolean(), task: z.enum(AREA_TASK_CLOSE).nullable() }),
   },
   /** Snooze: the conversation leaves the badge and the sidebar until `until`, then its push comes again if it still needs the user. */
   "needsYou.snooze": {

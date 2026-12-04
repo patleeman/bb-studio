@@ -17,6 +17,12 @@ struct ShellGeometry: Equatable {
         ShellPosture.resolve(window: window, screen: screen, phone: phone, hinge: hinge, forced: ShellQA.posture)
     }
 
+    /// The window's size and insets have held for a run loop turn since the
+    /// first report: before that the posture is only a guess (a phone's, or
+    /// one the insets still change: a window resized at launch gets its safe
+    /// area a turn later). Once true it stays true; later resizes lay out anew.
+    var settled = false
+
     /// The room between the safe areas, for the panes (`ShellPanes`).
     var paneWidth: CGFloat { max(0, window.width - leadingInset - trailingInset) }
 
@@ -86,6 +92,9 @@ struct ShellGeometryReader: UIViewRepresentable {
         var changed: (ShellGeometry) -> Void
         private var last: ShellGeometry?
         private var hinge: ShellPosture.Hinge?
+        /// Bumped by each change, until one holds across a turn of the main queue.
+        private var generation = 0
+        private var settled = false
 
         init(changed: @escaping (ShellGeometry) -> Void) {
             self.changed = changed
@@ -142,7 +151,7 @@ struct ShellGeometryReader: UIViewRepresentable {
             let insets = window.rootViewController?.view.safeAreaInsets ?? window.safeAreaInsets
             let next = ShellGeometry(window: window.bounds.size, screen: screen,
                                      phone: traitCollection.userInterfaceIdiom == .phone, hinge: hinge,
-                                     trailingInset: insets.right, leadingInset: insets.left)
+                                     trailingInset: insets.right, leadingInset: insets.left, settled: settled)
             guard next != last else { return }
             if next.window != last?.window || next.trailingInset != last?.trailingInset || next.leadingInset != last?.leadingInset {
                 // Keyboard work waits for the window to settle (crash 3, `ResizeSettling`).
@@ -155,6 +164,18 @@ struct ShellGeometryReader: UIViewRepresentable {
             last = next
             Breadcrumbs.shared.record("posture \(next.posture.rawValue) \(Int(next.window.width))x\(Int(next.window.height))")
             DispatchQueue.main.async { [weak self] in self?.changed(next) }
+            guard !settled else { return }
+            // Settled once a turn passes with no further change (work queued
+            // before it, as a launch's inset change, has run by then).
+            generation += 1
+            let asked = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.settled, self.generation == asked, var held = self.last else { return }
+                self.settled = true
+                held.settled = true
+                self.last = held
+                self.changed(held)
+            }
         }
     }
 }

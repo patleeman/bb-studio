@@ -32,15 +32,22 @@ export type TurnTrigger = "user" | "thread" | "relayed" | "keepalive" | "continu
 type RequestPart = { type?: string; text?: string; visibility?: string };
 type Request = { initiator?: string; senderThreadId?: string | null; systemMessageKind?: string; input?: RequestPart[]; pluginSubmission?: { data?: { kind?: string } } };
 
-/** A turn's trigger, from its client/turn/requested data (null: the turn had no request). */
-export function triggerOf(request: unknown): TurnTrigger {
+/**
+ * A turn's trigger, from its client/turn/requested data (null: the turn had no
+ * request). `threadId`: the thread the request is in. A message its own agent
+ * sent it (`bb thread tell` to itself, such as a `--send-at` reminder) is the
+ * agent's turn to BB, with the thread as its sender, but is judged here as the
+ * user's, as it was before BB recorded it so.
+ */
+export function triggerOf(request: unknown, threadId?: string): TurnTrigger {
   if (!request || typeof request !== "object") return "continuation";
   const data = request as Request;
+  const selfSent = threadId !== undefined && data.initiator === "agent" && data.senderThreadId === threadId;
   const parts = Array.isArray(data.input) ? data.input : [];
   if (data.pluginSubmission?.data?.kind === "cache-keepalive" || parts.some((part) => typeof part.text === "string" && part.text.trimStart().startsWith(KEEPALIVE_MARKER))) return "keepalive";
   const first = parts.find((part) => part.type === "text" && typeof part.text === "string")?.text ?? "";
-  if (data.senderThreadId || (typeof data.systemMessageKind === "string" && data.systemMessageKind.startsWith("child-")) || THREAD_HEADER.test(first)) return "thread";
-  if (data.initiator !== "user") return "relayed";
+  if ((data.senderThreadId && !selfSent) || (typeof data.systemMessageKind === "string" && data.systemMessageKind.startsWith("child-")) || THREAD_HEADER.test(first)) return "thread";
+  if (data.initiator !== "user" && !selfSent) return "relayed";
   const shown = parts.filter((part) => part.visibility !== "agent-only");
   if (shown.length === 0) return parts.length > 0 ? "relayed" : "user";
   const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text ?? "";

@@ -251,8 +251,9 @@ describe("BB's push for a finished turn", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       host.read.set("thr_main", { lastReadAt: Date.now(), latestAttentionAt: Date.now() - 1 });
       await vi.advanceTimersByTimeAsync(40_000);
-      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", coalesceKey: "needs-you:fd_9" })).toEqual({ ok: true, sent: 1 });
-      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", aps: { category: "BB_NEEDS_YOU", alert: { body: "Approve the push?" } } });
+      expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Approve the push?", kind: "needs-you", coalesceKey: "needs-you:fd_9", askRef: "ab12cd34ef56ab12cd34ef56" })).toEqual({ ok: true, sent: 1 });
+      // The ask's ref rides in the push's data: the lock screen's Handled sends it back.
+      expect(host.requests.at(-1)!.body).toMatchObject({ kind: "needs-you", askRef: "ab12cd34ef56ab12cd34ef56", aps: { category: "BB_NEEDS_YOU", alert: { body: "Approve the push?" } } });
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
       expect(host.requests.filter((request) => (request.body.aps as { alert?: unknown }).alert)).toHaveLength(2);
     } finally { await host.harness.lifecycle.dispose(); }
@@ -346,6 +347,14 @@ describe("rules", () => {
     [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "[bb feed action] {\"itemId\":\"fd_1\"}\n```json feed-edits\n{ \"note\": \"x\" }\n```" }] }, "relayed"],
     [{ initiator: "user", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Is CI green?" }] }, "user"],
   ])("trigger of %j is %s", (request, trigger) => expect(triggerOf(request)).toBe(trigger));
+
+  it("judges a message a thread's own agent sent it as the user's, and another thread's as a thread's", () => {
+    const own = { initiator: "agent", senderThreadId: "thr_self", systemMessageKind: "unlabeled", input: [{ type: "text", text: "Check the deploy." }] };
+    expect(triggerOf(own, "thr_self")).toBe("user");
+    expect(triggerOf(own, "thr_other")).toBe("thread");
+    expect(triggerOf(own)).toBe("thread");
+    expect(triggerOf({ ...own, input: [{ type: "text", text: "[bb studio] Watcher x: y" }] }, "thr_self")).toBe("relayed");
+  });
 
   it("allows a push only for a turn the user started: a user-facing reply, or none", () => {
     expect(turnPushAllowed({ trigger: "keepalive", reply: "Hello" })).toBe(false);

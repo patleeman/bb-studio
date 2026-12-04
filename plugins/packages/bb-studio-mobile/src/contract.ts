@@ -36,6 +36,8 @@ export const notifyInput = z.object({
   interactionId: threadRef.optional(),
   /** A needs-you push that says what the reply of the turn running now would: that reply stays quiet for a few minutes (needs-you-quiet.ts). */
   quietsReply: z.boolean().optional(),
+  /** A needs-you push's ask (Studio's askRef), in the push's data: the lock screen's Handled sends it back to needsYou.handled. */
+  askRef: z.string().min(1).max(100).optional(),
   /** The app's badge once this push arrives: Studio's needs-you push sends how many conversations need the user. */
   badge: z.number().int().min(0).max(9_999).optional(),
 }).superRefine((input, context) => {

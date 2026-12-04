@@ -80,13 +80,17 @@ export type TurnRequest = { data: unknown; at: number | null; seq: number | null
  * the thread (a plugin's send counts as the user's to BB, so its header
  * tells), and not an agent-only note. `feedReply`: Studio's own record says
  * this request is a Feed action carrying words the user typed (FeedStore
- * isReply): theirs, whatever its header.
+ * isReply): theirs, whatever its header. `threadId`: the thread the request
+ * is in. A message its own agent sent it (`bb thread tell` to itself, such as
+ * a `--send-at` reminder) is the agent's turn to BB, with the thread as its
+ * sender, but counts here as the user's, as it did before BB recorded it so.
  */
-export function userStarted(request: unknown, feedReply = false): boolean {
+export function userStarted(request: unknown, feedReply = false, threadId?: string): boolean {
   if (isPingRequest(request) || !request || typeof request !== "object") return false;
   const data = request as Request;
+  const selfSent = threadId !== undefined && data.initiator === "agent" && data.senderThreadId === threadId;
   // BB stores every request with a systemMessageKind ("unlabeled" for a person's); the initiator tells.
-  if (data.senderThreadId || data.initiator !== "user") return false;
+  if (!selfSent && (data.senderThreadId || data.initiator !== "user")) return false;
   if (feedReply) return true;
   const shown = (Array.isArray(data.input) ? data.input : []).filter((part) => part.visibility !== "agent-only");
   const text = shown.find((part) => part.type === "text" && typeof part.text === "string")?.text;
@@ -140,7 +144,7 @@ export class MainPushes {
     const [thread, request] = await Promise.all([this.deps.thread(threadId), this.deps.lastRequest(threadId).catch(() => null)]);
     const read = !thread || ((thread.lastReadAt ?? 0) >= (thread.latestAttentionAt ?? 0) && thread.latestAttentionAt !== undefined);
     const feedReply = request?.seq != null && (this.deps.feedReply?.(threadId, request.seq) ?? false);
-    if (!thread || !userStarted(request?.data, feedReply) || read || !(await this.deps.allowed(threadId))) return false;
+    if (!thread || !userStarted(request?.data, feedReply, threadId) || read || !(await this.deps.allowed(threadId))) return false;
     // Checked last, just before the push: a Needs you push that went out meanwhile, while this turn ran, keeps it quiet.
     const pushedAt = this.deps.needsYouPushedAt?.(threadId) ?? null;
     if (pushedAt !== null && Date.now() - pushedAt < FEED_PUSH_QUIET_MS && request?.at != null && request.at <= pushedAt) return false;

@@ -7,9 +7,9 @@
 #   BB_TEST_SIMULATOR_ID=<sim> TEST_RUNNER_BBGO_QA_SERVER=<url> scripts/test-staged.sh
 #
 # When TEST_RUNNER_BBGO_QA_SERVER (or BBGO_QA_SERVER) is unset, this script
-# starts an isolated staged BB on a free ephemeral loopback port via
-# ../plugins/scripts/staged-bb.mjs, seeds the mini-app fixtures, and stops +
-# deletes it on exit. When BB_TEST_SIMULATOR_ID is unset, it creates a private
+# starts an isolated staged BB on a free loopback port pair via
+# scripts/staged-server.mjs (several runs can start at once), seeds the
+# mini-app fixtures, and stops + deletes it on exit. When BB_TEST_SIMULATOR_ID is unset, it creates a private
 # throwaway iPhone simulator and deletes it on exit.
 #
 # STAGED_SCHEME and STAGED_CONFIGURATION pick another scheme or build
@@ -69,12 +69,10 @@ device_id="${BB_TEST_SIMULATOR_ID:-}"
 
 created_sim=""
 started_staged_dir=""
-started_staged_port=""
 
 cleanup() {
   if [[ -n "$started_staged_dir" ]]; then
-    BB_STAGED_DIR="$started_staged_dir" BB_STAGED_PORT="$started_staged_port" \
-      node scripts/staged-server.mjs stop >/dev/null 2>&1 || true
+    BB_STAGED_DIR="$started_staged_dir" node scripts/staged-server.mjs stop >/dev/null 2>&1 || true
     rm -rf "$started_staged_dir" >/dev/null 2>&1 || true
   fi
   if [[ -n "$created_sim" ]]; then
@@ -101,18 +99,11 @@ PY
 if [[ -z "$server" ]]; then
   command -v node >/dev/null || { echo "node is required to auto-start staged BB" >&2; exit 1; }
   started_staged_dir="$(mktemp -d "${TMPDIR:-/tmp}/bb-ios-staged.XXXXXX")"
-  started_staged_port="$(python3 - <<'PY'
-import socket
-with socket.socket() as s:
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    assert port != 38986
-    print(port)
-PY
-  )"
-  echo "Starting isolated staged BB in $started_staged_dir on port $started_staged_port..."
-  BB_STAGED_DIR="$started_staged_dir" BB_STAGED_PORT="$started_staged_port" \
-    node scripts/staged-server.mjs start
+  # No port from here: staged-server.mjs picks a free pair (the server's port
+  # and the host daemon's, one above) under a lock, so runs started at once
+  # never get neighbouring ports and collide on the second.
+  echo "Starting isolated staged BB in $started_staged_dir..."
+  BB_STAGED_DIR="$started_staged_dir" node scripts/staged-server.mjs start
   # shellcheck disable=SC1090
   . "$started_staged_dir/capture.env"
   server="$BB_SERVER_URL"

@@ -21,7 +21,12 @@ import { nudgeReason } from "../bot/nudge";
 import { isWorkerApproval, type Interaction } from "../worker-approvals";
 import type { NeedsYouAsk } from "./marks";
 
-export type AreaAsk = { threadId: string; ref: string; area: string; item: string; at: number };
+/**
+ * An area's open item that needs the user. `areaId`, `taskId`: the area and
+ * the task behind it, which Handled closes; `tellThread`: the thread that
+ * keeps the area (a runner's own), told when the user handles it.
+ */
+export type AreaAsk = { threadId: string; ref: string; area: string; item: string; at: number; areaId: string; taskId: string | null; tellThread: string };
 export type NeedsYouMark = { threadId: string; source: string; reason: string; at: number };
 export type AskRead = { asks: NeedsYouAsk[]; checked: Set<string> };
 

@@ -9,7 +9,7 @@ import { nextRun } from "../triggers/next-run";
 import { parentIdOf } from "../tasks/automations";
 import { isClosed, USER_OWNER, type Task } from "../tasks/contract";
 import type { TaskStore } from "../tasks/store";
-import { areaUpdateInput, STATUS_FILE, type Area, type AreaOwner, type AreaRun, type AreaUpdateInput, type AreaView, type OpenItem } from "./contract";
+import { areaUpdateInput, STATUS_FILE, type Area, type AreaOwner, type AreaRun, type AreaTaskClose, type AreaUpdateInput, type AreaView, type OpenItem } from "./contract";
 import { addRuns, areaFolder, clip, coversFromAreaMd, coversFromJob, deriveStatus, FRESH_SLACK_MS, fileItems, MISSED_GRACE_MS, MAX_FILE_BYTES, nameWords, readStatusFile, readStatusNotes, reportOutcome, runOutcome, sinceAt, sortAreas, type ReportLevel } from "./derive";
 import type { AreaStore } from "./store";
 
@@ -93,7 +93,7 @@ export class Areas {
   private schedule(task: Task) { return this.deps.schedule ? this.deps.schedule(task) : readSchedule(this.tasks.db, task); }
 
   private blank(id: string, name: string, owner: AreaOwner, ownerName: string, now: number): Area {
-    return { id, name: clip(name, 80), covers: "", owner, ownerName: clip(ownerName, 120), cadence: null, stated: null, now: null, open: [], runs: [], links: [], statusFile: null, file: null, notesMtime: null, levels: {}, archived: false, createdAt: now, updatedAt: now };
+    return { id, name: clip(name, 80), covers: "", owner, ownerName: clip(ownerName, 120), cadence: null, stated: null, now: null, open: [], runs: [], links: [], statusFile: null, file: null, notesMtime: null, levels: {}, handled: {}, archived: false, createdAt: now, updatedAt: now };
   }
 
   private put(area: Area, before: Area | null): boolean {
@@ -230,6 +230,7 @@ export class Areas {
     if (added.length) area.runs = addRuns(area.runs, added);
     const levels = Object.entries(area.levels);
     if (levels.length > KEEP_LEVELS) area.levels = Object.fromEntries(levels.slice(-KEEP_LEVELS));
+    area.handled = stillListed(area);
     return area;
   }
 
@@ -345,20 +346,97 @@ export class Areas {
   /**
    * The area's open items, each with the task Studio made for it when the
    * item names none (the runner's next status.json doesn't know it). An item
-   * whose task the user closed after the area's last report is left out
-   * until a newer report still lists it.
+   * that names its task is left out once that task is closed (Handled closes
+   * it): the task is the item. An item matched to its task by title is left
+   * out when the task was closed after the area's last report, until a newer
+   * report still lists it.
    */
   private linkItems(area: Area): OpenItem[] {
-    if (!area.open.some((o) => !o.taskId)) return [...area.open];
-    const made = this.itemTasks(area.id);
+    const made = area.open.some((o) => !o.taskId) ? this.itemTasks(area.id) : new Map<string, Task>();
     const reportedAt = area.stated?.at ?? 0;
     return area.open.flatMap((item) => {
-      if (item.taskId) return [item];
+      // Handled by the user: off the list while the area keeps listing it (a runner's next status.json).
+      if (areaItemRef(area.id, item.title) in area.handled) return [];
+      if (item.taskId) {
+        const named = this.tasks.find(item.taskId);
+        return named && isClosed(named) ? [] : [item];
+      }
       const task = made.get(areaItemRef(area.id, item.title));
       if (!task) return [item];
       if (isClosed(task) && (task.closedAt ?? 0) > reportedAt) return [];
       return [{ ...item, taskId: task.id }];
     });
+  }
+
+  /**
+   * Whether a task belongs to this area: a run or finding of one of its
+   * schedules, or a task Studio made for one of its items. Not `task.area`:
+   * any thread can set that.
+   */
+  private tiedTo(area: Area, task: Task): boolean {
+    if (task.parentId && area.links.includes(task.parentId)) return true;
+    return task.source?.kind === AREA_ITEM_SOURCE && task.source.ref.startsWith(`${area.id}:`);
+  }
+
+  /**
+   * Closes the task behind one of the area's items the way the user closes a
+   * task: state "done", closed by the user, with its "closed" event (a task
+   * the user closed stays closed: KEPT_CLOSED). Only a task the user owns and
+   * that is tied to this area; anything else is refused and left as it is.
+   */
+  private closeItemTask(area: Area, taskId: string): AreaTaskClose {
+    const task = this.tasks.find(taskId);
+    if (!task) return "missing";
+    if (isClosed(task)) return "already-closed";
+    if (task.owner !== USER_OWNER || task.automation?.role === "schedule" || !this.tiedTo(area, task)) return "refused";
+    this.tasks.change(taskId, (t) => { t.state = "done"; }, USER_OWNER);
+    return "closed";
+  }
+
+  /**
+   * Handled on one of an area's open items that needs the user
+   * (src/needs-you/marks.ts): its task closes (closeItemTask), and the item
+   * stays off the open list while the area keeps listing it (`handled`).
+   * Null when the item isn't open now (or names another task); `task` null
+   * when it has none. When its task is refused nothing changes.
+   */
+  handleItem(areaId: string, title: string, taskId: string | null): { task: AreaTaskClose | null } | null {
+    const area = this.store.find(areaId);
+    if (!area || area.archived) return null;
+    const ref = areaItemRef(area.id, title);
+    const item = this.view(area).open.find((o) => o.needsUser && areaItemRef(area.id, o.title) === ref && o.taskId === taskId);
+    if (!item) return null;
+    const task = item.taskId ? this.closeItemTask(area, item.taskId) : null;
+    if (task === "refused") return { task };
+    if (area.open.some((o) => areaItemRef(area.id, o.title) === ref) && !(ref in area.handled)) {
+      this.store.save({ ...area, handled: { ...area.handled, [ref]: this.now() }, updatedAt: this.now() });
+      this.store.changed();
+    }
+    return { task };
+  }
+
+  /**
+   * Handled on the area items behind one task, named by its id
+   * (needsYou.itemHandled): each open item that needs the user and lists it
+   * is handled (handleItem). A task closed already or gone is fine; an open
+   * one behind no such item, or refused by every area listing it, is refused
+   * and nothing changes. `items`: the items handled.
+   */
+  handleTask(taskId: string): { task: AreaTaskClose; items: { areaId: string; title: string }[] } {
+    const listed = this.list().flatMap((view) => view.open.filter((o) => o.needsUser && o.taskId === taskId).map((o) => ({ areaId: view.id, title: o.title })));
+    if (!listed.length) {
+      const task = this.tasks.find(taskId);
+      return { task: !task ? "missing" : isClosed(task) ? "already-closed" : "refused", items: [] };
+    }
+    let task: AreaTaskClose = "refused";
+    const items: { areaId: string; title: string }[] = [];
+    for (const item of listed) {
+      const out = this.handleItem(item.areaId, item.title, taskId);
+      if (!out?.task || out.task === "refused") continue;
+      items.push(item);
+      if (task === "refused") task = out.task;
+    }
+    return { task, items };
   }
 
   list(): AreaView[] {
@@ -431,6 +509,13 @@ export class Areas {
     const saved = this.store.find(area.id) ?? area;
     return { area: this.view(saved), ...(saved.archived ? { note: "Archived: it is off the list. Pass archive: false to bring it back." } : {}) };
   }
+}
+
+/** The area's handled items it still lists: one it no longer lists is forgotten, so it shows when listed again. */
+function stillListed(area: Area): Area["handled"] {
+  const listed = new Set(area.open.map((o) => areaItemRef(area.id, o.title)));
+  const kept = Object.entries(area.handled).filter(([ref]) => listed.has(ref));
+  return kept.length === Object.keys(area.handled).length ? area.handled : Object.fromEntries(kept);
 }
 
 const hasTable = (db: Database.Database, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
