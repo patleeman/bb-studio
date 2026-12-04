@@ -1,3 +1,4 @@
+import { withCallerSender } from "../../services/threads/agent-sender.fork.js";
 import {
   operationComplete,
   operationInProgress,
@@ -236,13 +237,13 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
   const keyedSends = new Map<string, Promise<SendMessageResponse>>();
   post(routes.send, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    const attributedPayload = {
+    const attributedPayload = withCallerSender({
       ...payload,
       ...attributeToVerifiedCaller(deps.logger, getRequestSource(context), {
         senderThreadId: payload.senderThreadId,
         originPluginId: payload.originPluginId,
       }),
-    };
+    }, thread, getRequestSource(context));
     const senderUserId = getRequestUser(context);
     const key = context.req.header(IDEMPOTENCY_KEY_HEADER);
     if (key === undefined) {
