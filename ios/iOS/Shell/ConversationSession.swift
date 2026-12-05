@@ -28,6 +28,17 @@ final class ConversationSession: ObservableObject {
     @Published var showsWorkbench = false
     /// The shown Workbench tab's actions, for the More menu.
     @Published var tabActions: [ScreenAction] = []
+    /// What this thread is to Studio's Ask (`ask.isAsk`): an Instant chat
+    /// (its profile in the bar, Hand off to thread), or one handed off (its
+    /// divider). Nil until asked; `.none` for any other thread.
+    @Published private(set) var ask: AskInfo?
+    /// Hand off to thread is on its way.
+    @Published private(set) var handingOff = false
+    /// Why the last hand-off didn't happen.
+    @Published var handOffError: String?
+    /// Counts hand-offs that went through, for the haptic.
+    @Published private(set) var handedOff = 0
+    private var askListener: UUID?
 
     init(threadId: String) {
         self.threadId = threadId
@@ -43,6 +54,53 @@ final class ConversationSession: ObservableObject {
         defer { command = nil }
         return command
     }
+
+    /// Asks Studio once per session (again with `force`) what this thread is
+    /// to Ask; while it is a chat, Studio's `studio-ask` signal asks again
+    /// (a hand-off from the desktop, an answer). A Studio without Ask says nothing: `.none`.
+    func loadAsk(_ app: AppModel, force: Bool = false) async {
+        guard force || ask == nil else { return }
+        let client = app.client
+        let info = (try? await client.askInfo(threadId: threadId)) ?? AskInfo.none
+        guard client.baseURL == app.client.baseURL else { return }
+        if ask != info { ask = info }
+        guard info.ask, askListener == nil else { return }
+        askListener = app.realtime.listen { [weak self, weak app] event in
+            guard let self, let app, case .pluginSignal("studio", AskChannel.changed, let payload) = event else { return }
+            let id = payload["id"]?.stringValue
+            guard id == nil || id == self.threadId || id == self.ask?.id else { return }
+            Task { await self.loadAsk(app, force: true) }
+        }
+    }
+
+    /// Hand off to thread: Studio makes the chat a thread of its hand-off
+    /// profile (Work), in place when it can; the screen goes on as that thread
+    /// (its timeline restarted at the move), or the new thread opens over it.
+    func handOff(_ app: AppModel) {
+        guard let id = ask?.id, ask?.instant == true, !handingOff else { return }
+        handingOff = true
+        Task {
+            defer { handingOff = false }
+            do {
+                let result = try await app.client.askHandOff(id: id)
+                handedOff += 1
+                if result.inPlace, result.threadId == threadId {
+                    await loadAsk(app, force: true)
+                    await model.reloadFromStart()
+                    await BotSpacesStore.shared.refresh()
+                } else {
+                    await BotSpacesStore.shared.refresh()
+                    Router.shared.openConversation(result.threadId)
+                }
+            } catch {
+                handOffError = BBClient.describe(error, server: app.client.baseURL)
+            }
+        }
+    }
+
+    #if DEBUG
+    func setAsk(_ info: AskInfo?) { ask = info }
+    #endif
 
     private var attached = 0
     private var isAttached = false

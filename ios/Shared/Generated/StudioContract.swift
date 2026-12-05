@@ -192,6 +192,11 @@ public enum Studio {
     public static let needsYou_count = "needsYou.count"
     public static let needsYou_handled = "needsYou.handled"
     public static let needsYou_snooze = "needsYou.snooze"
+    public static let ask_start = "ask.start"
+    public static let ask_list = "ask.list"
+    public static let ask_handOff = "ask.handOff"
+    public static let ask_isAsk = "ask.isAsk"
+    public static let profiles_get = "profiles.get"
   }
 
   public enum Channel {

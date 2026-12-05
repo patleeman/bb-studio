@@ -16,6 +16,10 @@ struct ComposerField: UIViewRepresentable {
     /// The width it answers an HStack's probe with (no width offered) instead
     /// of its own frame's, which fed back into the HStack and never settled.
     var probeWidth: CGFloat? = nil
+    /// Shift+Tab on a hardware keyboard (New conversation: the next profile); nil leaves it to the system.
+    var onShiftTab: (() -> Void)? = nil
+    /// Bumped to take the keyboard again while `focused` (a menu or a layout change may have taken it).
+    var focusRequest = 0
     var onPasteImages: ([UIImage]) -> Void
 
     static let verticalInset: CGFloat = 8
@@ -42,6 +46,7 @@ struct ComposerField: UIViewRepresentable {
     func updateUIView(_ view: PastingTextView, context: Context) {
         context.coordinator.parent = self
         view.onPasteImages = onPasteImages
+        view.onShiftTab = onShiftTab
         view.onDictation = { [weak dictation] event in dictation?.handle(event) }
         // "Listening…" and "Speaking…" show here, in place of a label beside the controls.
         if view.placeholder.text != placeholder {
@@ -60,7 +65,9 @@ struct ComposerField: UIViewRepresentable {
             // Replaced while typing (a restored draft, dictation): keep typing at its end.
             if typing { view.selectedRange = NSRange(location: (text as NSString).length, length: 0) }
         }
-        if focused != view.isFirstResponder, focused ? view.window != nil : true {
+        let asked = context.coordinator.focusRequest != focusRequest
+        context.coordinator.focusRequest = focusRequest
+        if focused != view.isFirstResponder || (asked && focused), focused ? view.window != nil : true {
             context.coordinator.applyFocus(to: view)
         }
     }
@@ -93,6 +100,8 @@ struct ComposerField: UIViewRepresentable {
 
 
         private var applyingFocus = false
+        /// The last `focusRequest` seen.
+        var focusRequest = 0
 
         /// Takes or gives up the keyboard to match `focused`, on a later
         /// pass and once the window has stopped resizing: a responder change
@@ -191,6 +200,10 @@ struct ComposerBar<Settings: View, Send: View>: View {
     var attaches = true
     /// While a reply runs: Stop, just before the mic and Send (a Bot conversation).
     var stop: (() -> Void)? = nil
+    /// Shift+Tab in the field, on a hardware keyboard (New conversation: the next profile).
+    var shiftTab: (() -> Void)? = nil
+    /// Bumped to put the keyboard back in the field while it's meant to be focused.
+    var focusRequest = 0
     /// "Talk hands-free", first in the "+" menu (a Bot conversation).
     var handsFree: (() -> Void)? = nil
     /// A row pinned at the composer's top: a Bot conversation's lasting states (`ComposerChipsRow`).
@@ -256,7 +269,8 @@ struct ComposerBar<Settings: View, Send: View>: View {
     private func field(top: CGFloat) -> some View {
         ComposerField(
             text: $text, focused: $focused, placeholder: placeholder, maxLines: maxLines,
-            trailingInset: expand == nil ? 12 : 36, dictation: dictation, probeWidth: compact ? 120 : nil
+            trailingInset: expand == nil ? 12 : 36, dictation: dictation, probeWidth: compact ? 120 : nil, onShiftTab: shiftTab,
+            focusRequest: focusRequest
         ) { images in
             attachments += images.compactMap { PendingAttachment.image($0, name: "pasted.jpg") }
         }
@@ -360,6 +374,8 @@ struct ComposerSettingsLabel: View {
 
 final class PastingTextView: UITextView {
     var onPasteImages: (([UIImage]) -> Void)?
+    /// Shift+Tab, taken before the system's focus moves on it (`pressesBegan`).
+    var onShiftTab: (() -> Void)?
     var onDictation: ((DictationState.Event) -> Void)?
     let placeholder = UILabel()
 
@@ -407,6 +423,44 @@ final class PastingTextView: UITextView {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let scrolls = fittingHeight(width: bounds.width) > bounds.height + 1
         if isScrollEnabled != scrolls { isScrollEnabled = scrolls }
+    }
+
+    /// Shift+Tab: the next profile (New conversation), never a tab typed or
+    /// a focus move. The press is taken here, before the text view or the
+    /// focus system acts on it, and the field keeps the keyboard.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let (shiftTab, rest) = splitShiftTab(presses)
+        if onShiftTab != nil, !shiftTab.isEmpty {
+            shiftTabPressed()
+            if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let (shiftTab, rest) = splitShiftTab(presses)
+        if onShiftTab != nil, !shiftTab.isEmpty {
+            if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+            return
+        }
+        super.pressesEnded(presses, with: event)
+    }
+
+    /// Shift+Tab: the profile switches, and the field keeps the keyboard.
+    private func shiftTabPressed() {
+        onShiftTab?()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, window != nil, !isFirstResponder else { return }
+            becomeFirstResponder()
+        }
+    }
+
+    /// The Tab press with Shift held, apart from the others: a set can carry
+    /// Shift's own press with it, in any order.
+    private func splitShiftTab(_ presses: Set<UIPress>) -> (Set<UIPress>, Set<UIPress>) {
+        let shiftTab = presses.filter { $0.key?.keyCode == .keyboardTab && $0.key?.modifierFlags.contains(.shift) == true }
+        return (shiftTab, presses.subtracting(shiftTab))
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

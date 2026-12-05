@@ -172,6 +172,16 @@ enum BotSpacesDemo {
         /// And the model and reasoning it asked for, as the conversation's Model sheet shows them.
         private var startedExecutions: [String: [String: Any]] = [:]
         private var workers: [Worker] = []
+        /// Studio's Instant chats (`ask.*`), newest first, and each handed-off one's divider.
+        private var asks: [[String: Any]] = []
+        private var handoffs: [String: [String: Any]] = [:]
+        /// `-qaProfiles instant|work|off`: the profile New opens with (Work by default, so the older
+        /// New conversation tests run on a Bot's conversation), or a Studio without profiles.
+        static let profilesMode: String = {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-qaProfiles"), arguments.indices.contains(at + 1) else { return "work" }
+            return arguments[at + 1]
+        }()
         private(set) var asked: [(threadId: String, text: String)] = []
         private var approvalPending = BotSpacesDemo.variant == "needs" && !ProcessInfo.processInfo.arguments.contains("-qaNoDemoApprovals")
         static let approvalId = "int_demo_push"
@@ -228,6 +238,7 @@ enum BotSpacesDemo {
             threads["thr_demo_kitchen"] = Thread(title: "Kitchen remodel quotes", rows: [
                 Self.row("kit-a1", "assistant", "Three quotes in. The middle one is the best value.", now - 2_000_000_000, seq: 1),
             ])
+            seedAsks(now: now)
             threads["thr_demo_w9"] = Self.workerThread(Worker(id: "thr_demo_w9", title: "Flaky fixture hunt", status: "failed", owner: main, ago: 900_000_000), now: now)
             sides = [Side(threadId: BotSpacesDemo.sideThreadId, sourceThreadId: BotDemo.threadId, messageId: "m3",
                           replies: 2, lastReplyAt: now - 300_000, lastReplyRole: "assistant")]
@@ -655,11 +666,132 @@ enum BotSpacesDemo {
                 case "bot_research": return ok(["bot": ["defaultModel": NSNull()]])
                 default: return ok(["bot": ["defaultModel": ["providerId": "claude-code", "model": "claude-opus-5-5", "reasoningLevel": "high"]]])
                 }
+            case _ where name.hasPrefix("ask.") || name.hasPrefix("profiles."):
+                return ask(name, input)
             case _ where MemoryDemo.methods.contains(name):
                 return MemoryDemo.shared.respond(name, input, history: lock.withLock { memoryHistory() })
             default:
                 return nil
             }
+        }
+
+        // MARK: Profiles and Instant chats (Studio's Ask)
+
+        private func seedAsks(now: Double) {
+            func ask(_ id: String, _ question: String, _ summary: String, ago: Double, kept: Bool = false) -> [String: Any] {
+                ["id": id, "title": question, "question": question, "summary": summary, "used": NSNull(), "tier": "fast",
+                 "providerId": "codex", "model": "gpt-5.2", "modelLabel": "GPT-5.2", "tools": ["web"], "contextThreadId": NSNull(),
+                 "contextTitle": NSNull(), "origin": "new", "turns": 1, "kept": kept, "keptThreadId": kept ? id : NSNull(),
+                 "profileId": "instant", "handedOffTo": kept ? "work" : NSNull(), "waiting": NSNull(), "addedTo": [String](),
+                 "createdAt": now - ago - 60_000, "updatedAt": now - ago]
+            }
+            asks = [
+                ask("thr_demo_ask_pan", "Is a carbon steel pan oven safe?", "Yes, to about 315 °C. Skip pans with wooden handles.", ago: 1_200_000),
+                ask("thr_demo_ask_rain", "Does it rain much in Lisbon in November?", "About 100 mm, over 10 wet days.", ago: 90_000_000),
+                ask("thr_demo_handed", "Draft the release notes for 1.4", "Grouped by what people will notice.", ago: 180_000_000, kept: true),
+            ]
+            threads["thr_demo_ask_pan"] = Thread(title: "Is a carbon steel pan oven safe?", rows: [
+                Self.message("pan-u1", "user", "Is a carbon steel pan oven safe?", now - 1_260_000, seq: 1),
+                Self.row("pan-a1", "assistant", "**Yes, to about 315 °C.** Carbon steel has no coating to burn off, so the pan itself is fine; the handle is the limit. Skip pans with wooden or plastic handles.", now - 1_200_000, seq: 2),
+            ])
+            threads["thr_demo_ask_rain"] = Thread(title: "Does it rain much in Lisbon in November?", rows: [
+                Self.message("rain-u1", "user", "Does it rain much in Lisbon in November?", now - 90_060_000, seq: 1),
+                Self.row("rain-a1", "assistant", "About 100 mm over roughly 10 wet days. It's the wettest month, but most showers pass quickly.", now - 90_000_000, seq: 2),
+            ])
+            threads["thr_demo_handed"] = Thread(title: "Draft the release notes for 1.4", rows: [
+                Self.message("rel-h-u", "user", "Draft the release notes for 1.4", now - 180_060_000, seq: 5),
+                Self.row("rel-h-a", "assistant", "Here's a first draft in the repo's CHANGELOG, grouped by what people will notice. I left the migration note for you to check.", now - 180_000_000, seq: 6),
+            ])
+            handoffs["thr_demo_handed"] = ["seq": 5, "profile": ["name": "Work", "icon": "✳"], "bot": "Juniper", "inPlace": true,
+                                           "earlier": [["question": "Draft the release notes for 1.4",
+                                                        "answer": "I can only read here. Hand off to thread and I'll write them into CHANGELOG.md."]]]
+        }
+
+        private static func profilesJSON() -> [String: Any] {
+            ["profiles": [
+                ["id": "instant", "name": "Instant", "icon": "ϟ", "description": "Quick answers with web search. Reads, never changes.",
+                 "model": ["kind": "auto", "fast": "", "strong": ""], "webSearch": true, "changes": "off", "bot": "none",
+                 "workspace": "none", "inSidebar": false, "handOffTo": "work"],
+                ["id": "work", "name": "Work", "icon": "✳", "description": "A conversation with your Bot. Can change things.",
+                 "model": ["kind": "bot"], "webSearch": true, "changes": "default", "bot": "primary", "workspace": "bot",
+                 "inSidebar": true, "handOffTo": NSNull()],
+                ["id": "chores", "name": "Chores", "icon": "⌂", "description": "Errands with the Home Bot, on GPT-5.2.",
+                 "model": ["kind": "fixed", "providerId": "codex", "model": "gpt-5.2", "reasoningLevel": "low"], "webSearch": true,
+                 "changes": "auto", "bot": "bot_home", "workspace": "bot", "inSidebar": true, "handOffTo": NSNull()],
+            ], "newDefault": profilesMode == "instant" ? "instant" : "work", "notice": NSNull()]
+        }
+
+        private func ask(_ name: String, _ input: [String: Any]) -> (Int, Data)? {
+            switch name {
+            case "profiles.get":
+                return Self.profilesMode == "off" ? nil : ok(Self.profilesJSON())
+            case "ask.list":
+                let words = (input["query"] as? String ?? "").lowercased().split(separator: " ").map(String.init)
+                return lock.withLock {
+                    let found = asks.filter { ask in
+                        let text = ["title", "question", "summary"].compactMap { ask[$0] as? String }.joined(separator: " ").lowercased()
+                        return words.allSatisfy { text.contains($0) }
+                    }
+                    return ok(["asks": Array(found.prefix(input["limit"] as? Int ?? 20))])
+                }
+            case "ask.start":
+                let text = (input["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let answer = text.lowercased().contains("squash")
+                    ? "**About 40 minutes** at 200 °C, cut side down, until a knife slides in easily.\n\nSmaller wedges take 25 to 30 minutes."
+                    : "Here's the short answer, from three sources on the web."
+                return lock.withLock {
+                    made += 1
+                    let id = "thr_demo_ask\(made)"
+                    let now = Self.now
+                    threads[id] = Thread(title: String(text.prefix(80)), rows: [
+                        Self.message("\(id)-u1", "user", text, now, seq: 1),
+                        Self.row("\(id)-a1", "assistant", answer, now + 1_000, seq: 2),
+                    ])
+                    let view: [String: Any] = ["id": id, "title": String(text.prefix(80)), "question": text, "summary": "About 40 minutes",
+                                               "origin": "new", "kept": false, "keptThreadId": NSNull(), "profileId": input["profileId"] ?? "instant",
+                                               "createdAt": now, "updatedAt": now]
+                    asks.insert(view, at: 0)
+                    asked.append((id, text))
+                    return ok(["ask": view, "threadId": id])
+                }
+            case "ask.isAsk":
+                let threadId = input["threadId"] as? String ?? ""
+                return lock.withLock {
+                    guard let ask = asks.first(where: { $0["id"] as? String == threadId }) else { return ok(["ask": false]) }
+                    let kept = ask["kept"] as? Bool == true
+                    return ok(["ask": true, "instant": !kept, "id": threadId, "handoff": kept ? handoffs[threadId] ?? NSNull() : NSNull()])
+                }
+            case "ask.handOff":
+                let id = input["id"] as? String ?? ""
+                return lock.withLock {
+                    guard let index = asks.firstIndex(where: { $0["id"] as? String == id }) else {
+                        return (404, Data(#"{"error":{"message":"No ask."}}"#.utf8))
+                    }
+                    let question = asks[index]["question"] as? String ?? ""
+                    let answer = threads[id]?.rows.last { $0["role"] as? String == "assistant" }?["text"] as? String ?? ""
+                    asks[index]["kept"] = true
+                    asks[index]["keptThreadId"] = id
+                    let now = Self.now
+                    let seq = (threads[id]?.rows.count ?? 0) + 1
+                    // BB's timeline starts again at the move: the hand-off's message, and Work's answer.
+                    threads[id] = Thread(title: threads[id]?.title ?? question, rows: [
+                        Self.message("\(id)-h-u", "user", question, now, seq: seq),
+                        Self.row("\(id)-h-a", "assistant", "Picked this up as Juniper. I'll carry on in this conversation and can change things now.", now + 1_000, seq: seq + 1),
+                    ])
+                    handoffs[id] = ["seq": seq, "profile": ["name": "Work", "icon": "✳"], "bot": "Juniper", "inPlace": true,
+                                    "earlier": [["question": question, "answer": answer]]]
+                    conversations["bot_juniper", default: []].insert(
+                        Conversation(id: id, title: threads[id]?.title ?? question, at: now, latest: "Picked this up as Juniper."), at: 1)
+                    return ok(["threadId": id, "inPlace": true])
+                }
+            default:
+                return nil
+            }
+        }
+
+        /// A user's message with its own event sequence, as BB's timeline rows carry it.
+        private static func message(_ id: String, _ role: String, _ text: String, _ at: Double, seq: Int) -> [String: Any] {
+            row(id, role, text, at, seq: seq).merging(["messageSeq": seq]) { $1 }
         }
 
         /// The Bot's conversations as Memory's History lists them; under the lock.
@@ -686,6 +818,7 @@ enum BotSpacesDemo {
         /// A Bot's conversation has no parent thread, as in Studio (a thread with one is an agent's); the rest hang off Main.
         private func parent(of id: String) -> Any {
             let conversation = id == "thr_demo_kitchen" || conversations.values.contains { list in list.contains { $0.id == id } }
+                || asks.contains { $0["id"] as? String == id }
             return conversation ? NSNull() : BotDemo.threadId
         }
 

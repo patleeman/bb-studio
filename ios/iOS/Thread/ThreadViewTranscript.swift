@@ -135,7 +135,8 @@ extension ThreadView {
         let items = conversation != nil ? ConversationText.clean(model.shownItems) : model.shownItems
         let rows = ThreadTranscriptRow.thread(items: items, hasOlder: model.hasOlder, unread: unreadItem(in: items), match: currentMatch,
             editableId: worker == nil ? lastUserRowId : nil, pending: pending, interactions: shownInteractions,
-            working: showsWorking, thinking: model.shelf.thinking, sideThreads: conversation != nil ? sideThreads : [:])
+            working: showsWorking, thinking: model.shelf.thinking, sideThreads: conversation != nil ? sideThreads : [:],
+            handoff: session.ask?.handoff)
         guard conversation != nil else { return rows }
         // A Bot conversation: its workers' approvals and its notices at the end.
         return ConversationText.rows(rows)
@@ -154,7 +155,8 @@ extension ThreadView {
             messageThread: inConversation ? { replyInThread($0) } : nil,
             forkConversation: inConversation ? { forkConversation($0) } : nil,
             openSideThread: inConversation ? { showThread($0) } : nil,
-            replier: conversation?.look,
+            // An Instant chat has no Bot until it's handed off: no Bot's mark on its answers.
+            replier: session.ask?.instant == true ? nil : conversation?.look,
             resolve: { await model.resolve($0, $1) }, cancel: { await model.cancel($0) }, openWeb: { showingWeb = true },
             notice: { act($0) },
             decide: { decideApproval($0, $1) },

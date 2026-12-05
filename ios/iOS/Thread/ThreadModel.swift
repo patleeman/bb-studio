@@ -482,6 +482,15 @@ final class ThreadModel: ObservableObject {
         }
     }
 
+    /// The server's first page alone, dropping the rows shown: a hand-off
+    /// restarted the thread's timeline at the move, so nothing shown before
+    /// it continues (the chat's earlier exchanges show in its divider).
+    func reloadFromStart() async {
+        rows = []
+        hasOlder = false
+        await load()
+    }
+
     /// Refetches everything the next turn could have touched.
     func refreshLatest() async {
         await refresh(nil)
