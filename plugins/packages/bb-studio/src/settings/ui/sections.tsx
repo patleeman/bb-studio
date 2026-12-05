@@ -25,6 +25,7 @@ import { DeskPresenceOverlay } from "./DeskPresenceOverlay";
 import { PushSection } from "./PushSection";
 import { SkillsRegistrySection } from "./SkillsRegistrySection";
 import { useStudioSettings } from "./use-settings";
+import { ProfilesSection } from "../../ask/ui/ProfilesSection";
 import { takeVoiceSectionRequest, VOICE_SECTION_ANCHOR } from "./voice-anchor";
 import { hasHostWindows, useHostWindows } from "../../kit/app/windows";
 import { HOTKEY_ALTERNATIVES, hotkeyHint, hotkeyWords, sameHotkey, useWindowHotkey } from "../../windows/hotkey";
@@ -185,18 +186,6 @@ function JevSection() {
   );
 }
 
-/** Ask (src/ask/route.ts): the model for quick facts and the one for reasoning. */
-function AskSection() {
-  return (
-    <SectionState>
-      <Card>
-        <SettingRow k="askFastModel" />
-        <SettingRow k="askStrongModel" />
-      </Card>
-    </SectionState>
-  );
-}
-
 function AdvancedSection() {
   return (
     <SectionState>
@@ -209,16 +198,18 @@ function AdvancedSection() {
   );
 }
 
-const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, ask: AskSection, windows: WindowsSection, jev: JevSection, advanced: AdvancedSection };
+const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, windows: WindowsSection, jev: JevSection, advanced: AdvancedSection };
 
 /**
- * Studio's settings sections, in order; then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb.
+ * Studio's settings sections, in order (Profiles after Threads); then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb.
  * Windows shows only on a BB that can open plugin windows.
  */
 export function registerSettingsApp(app: PluginAppBuilder, windows: boolean = hasHostWindows): void {
   for (const group of SETTINGS_GROUPS) {
     if (group.id === "windows" && !windows) continue;
     app.slots.settingsSection({ id: `settings-${group.id}`, title: group.title, component: SECTIONS[group.id] });
+    // Profiles (src/ask/profiles.ts): what a new chat starts with; not one of the flat settings.
+    if (group.id === "threads") app.slots.settingsSection({ id: "settings-profiles", title: "Profiles", component: ProfilesSection });
   }
   app.slots.settingsSection({ id: "skills-registry", title: "Skill registry", component: SkillsRegistrySection });
   app.slots.settingsSection({ id: "mobile-push", title: "Phone notifications", component: PushSection });

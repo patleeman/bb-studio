@@ -1,14 +1,15 @@
-// The record of asks (Ask v1): one row per ask, keyed by its hidden BB
-// thread. Kept forever; the sidebar field's dropdown lists and searches it.
-// `hidden(threadId)` is the one predicate the rest of Studio uses to leave
-// asks out (the Bot's lists, the feed, needs-you, nudges, digests, the cache
-// warmer, skill review). Keep as thread starts a new conversation of
-// the Bot: the row points at it, and the ask's own thread stays hidden.
-// (Asks kept in place by an earlier version were un-hidden and aren't hidden.)
+// The record of Instant chats (Ask): one row per chat, keyed by its hidden BB
+// thread. Kept forever; the New page lists and searches them. `hidden(threadId)`
+// is the one predicate the rest of Studio uses to leave them out (the Bot's
+// lists, the feed, needs-you, nudges, digests, the cache warmer, skill review).
+// Hand off (src/ask/service.ts) makes the chat itself a Work thread, so its row
+// points at its own thread and it isn't hidden any more; when it can't, it
+// starts a new conversation, the row points at that, and the chat stays hidden.
 import type Database from "better-sqlite3";
 import type { AskTier } from "./route";
 
-export type AskOrigin = "field" | "btw" | "home" | "item";
+export type AskOrigin = "new" | "field" | "btw" | "home" | "item";
+export const ASK_ORIGINS: readonly AskOrigin[] = ["new", "field", "btw", "home", "item"];
 
 export interface AskRow {
   threadId: string;
@@ -23,14 +24,20 @@ export interface AskRow {
   model: string;
   /** Tool labels across the ask ("web", "Memex"…), first use first. */
   tools: string[];
-  /** The thread it was asked beside (/btw, or the field in a thread), and its title then. */
+  /** The thread it was asked beside (/btw), and its title then. */
   contextThreadId: string | null;
   contextTitle: string | null;
   origin: AskOrigin;
   turns: number;
   keptAt: number | null;
-  /** The conversation it was kept as; null for one an earlier version kept in place. */
+  /** The thread it was handed off as: its own (handed off in place), a new conversation, or null for one an earlier version kept in place. */
   keptThreadId: string | null;
+  /** Its profile (src/ask/profiles.ts); every ask before profiles is an Instant chat. */
+  profileId: string;
+  /** The profile it was handed off to. */
+  handedOffTo: string | null;
+  /** The hand-off turn's message, which the "Handed off to" divider sits above. */
+  handoffSeq: number | null;
   /** Threads its answer was added to. */
   addedTo: string[];
   createdAt: number;
@@ -41,6 +48,7 @@ interface Raw {
   thread_id: string; title: string; question: string; summary: string; answer: string; used: string | null; tier: string;
   provider_id: string; model: string; tools: string; context_thread_id: string | null; context_title: string | null;
   origin: string; turns: number; kept_at: number | null; kept_thread_id: string | null; added_to: string; created_at: number; updated_at: number;
+  profile_id: string | null; handed_off_to: string | null; handoff_seq: number | null;
 }
 
 /** The searchable text of an ask's answers is capped so one long answer can't bloat the table. */
@@ -53,8 +61,9 @@ function row(raw: Raw): AskRow {
     threadId: raw.thread_id, title: raw.title, question: raw.question, summary: raw.summary, used: raw.used,
     tier: raw.tier === "strong" ? "strong" : "fast", providerId: raw.provider_id, model: raw.model, tools: list(raw.tools),
     contextThreadId: raw.context_thread_id, contextTitle: raw.context_title,
-    origin: (["field", "btw", "home", "item"] as const).find((each) => each === raw.origin) ?? "field",
+    origin: ASK_ORIGINS.find((each) => each === raw.origin) ?? "field",
     turns: raw.turns, keptAt: raw.kept_at, keptThreadId: raw.kept_thread_id ?? null, addedTo: list(raw.added_to), createdAt: raw.created_at, updatedAt: raw.updated_at,
+    profileId: raw.profile_id || "instant", handedOffTo: raw.handed_off_to ?? null, handoffSeq: raw.handoff_seq ?? null,
   };
 }
 
@@ -69,12 +78,12 @@ export class AskStore {
 
   private ids(): Set<string> {
     if (!this.hiddenIds) {
-      this.hiddenIds = new Set((this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL OR kept_thread_id IS NOT NULL").all() as { thread_id: string }[]).map((each) => each.thread_id));
+      this.hiddenIds = new Set((this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL OR (kept_thread_id IS NOT NULL AND kept_thread_id != thread_id)").all() as { thread_id: string }[]).map((each) => each.thread_id));
     }
     return this.hiddenIds;
   }
 
-  /** An ask's own thread (but one an earlier version kept in place): every list of Studio's leaves it out. */
+  /** An Instant chat's own thread (not one handed off in place): every list of Studio's leaves it out. */
   hidden(threadId: string | null | undefined): boolean {
     return !!threadId && this.ids().has(threadId);
   }
@@ -105,7 +114,7 @@ export class AskStore {
     return raw ? row(raw) : null;
   }
 
-  /** Every ask not kept as a thread, by its thread id. */
+  /** Every chat not handed off, by its thread id. */
   openIds(): string[] {
     return (this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL").all() as { thread_id: string }[]).map((each) => each.thread_id);
   }
@@ -115,11 +124,11 @@ export class AskStore {
     return raw ? row(raw) : null;
   }
 
-  insert(input: Pick<AskRow, "threadId" | "title" | "question" | "tier" | "providerId" | "model" | "contextThreadId" | "contextTitle" | "origin">): AskRow {
+  insert(input: Pick<AskRow, "threadId" | "title" | "question" | "tier" | "providerId" | "model" | "contextThreadId" | "contextTitle" | "origin"> & { profileId?: string }): AskRow {
     const at = this.now();
-    this.db.prepare(`INSERT INTO asks (thread_id, title, question, tier, provider_id, model, context_thread_id, context_title, origin, created_at, updated_at)
-      VALUES (@threadId, @title, @question, @tier, @providerId, @model, @contextThreadId, @contextTitle, @origin, @at, @at)
-      ON CONFLICT(thread_id) DO NOTHING`).run({ ...input, at });
+    this.db.prepare(`INSERT INTO asks (thread_id, title, question, tier, provider_id, model, context_thread_id, context_title, origin, profile_id, created_at, updated_at)
+      VALUES (@threadId, @title, @question, @tier, @providerId, @model, @contextThreadId, @contextTitle, @origin, @profileId, @at, @at)
+      ON CONFLICT(thread_id) DO NOTHING`).run({ ...input, profileId: input.profileId ?? "instant", at });
     this.ids().add(input.threadId);
     return this.get(input.threadId)!;
   }
@@ -140,10 +149,25 @@ export class AskStore {
       .run(input.answer.slice(0, ANSWER_CAP), input.summary, input.used, JSON.stringify(tools), threadId);
   }
 
-  /** Kept as `keptThreadId`, a new conversation: the ask's own thread stays hidden. Null: kept in place (an earlier version), so it isn't hidden any more. */
-  kept(threadId: string, keptThreadId: string | null): void {
-    this.db.prepare("UPDATE asks SET kept_at = COALESCE(kept_at, ?), kept_thread_id = COALESCE(kept_thread_id, ?), updated_at = ? WHERE thread_id = ?").run(this.now(), keptThreadId, this.now(), threadId);
-    if (!keptThreadId) this.ids().delete(threadId);
+  /**
+   * Handed off to profile `to` as `keptThreadId`: its own thread (in place), which isn't hidden any more, or a new
+   * conversation, while the chat's own thread stays hidden.
+   */
+  handedOff(threadId: string, keptThreadId: string, to: string | null): void {
+    this.db.prepare("UPDATE asks SET kept_at = COALESCE(kept_at, ?), kept_thread_id = COALESCE(kept_thread_id, ?), handed_off_to = COALESCE(handed_off_to, ?), updated_at = ? WHERE thread_id = ?")
+      .run(this.now(), keptThreadId, to, this.now(), threadId);
+    if (keptThreadId === threadId) this.ids().delete(threadId);
+  }
+
+  /** A hand-off in place that failed before the chat changed provider: it is an Instant chat again, hidden. */
+  undoHandOff(threadId: string): void {
+    this.db.prepare("UPDATE asks SET kept_at = NULL, kept_thread_id = NULL, handed_off_to = NULL, handoff_seq = NULL, updated_at = ? WHERE thread_id = ?").run(this.now(), threadId);
+    this.ids().add(threadId);
+  }
+
+  /** The hand-off turn's message: the divider sits above it. */
+  handoffAt(threadId: string, seq: number): void {
+    this.db.prepare("UPDATE asks SET handoff_seq = ? WHERE thread_id = ?").run(seq, threadId);
   }
 
   addedTo(threadId: string, target: string): void {

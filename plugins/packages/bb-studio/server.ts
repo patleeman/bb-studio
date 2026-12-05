@@ -308,7 +308,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   botThreadsWiring.attachSignals(signalsWiring.signals);
 
-  setupAsk({ bb, asks, getBotThreads: () => botThreadsWiring.botThreads, getSettingValues: builtins.getSettingValues });
+  setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs });
 
   agentConfig.registerMergedTools();
 

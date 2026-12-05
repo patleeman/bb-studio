@@ -277,6 +277,8 @@ const ALLOWED = new Set([
   "src/ui/automations/AutomationTab.tsx",
   // The title-bar line's ↵ goes to Home, a Bot page, in the main view: it opens no item.
   "src/feed/ui/HeadsUp.tsx",
+  // Hand off to thread (header button, ⌥⌘↵) opens the thread an Instant chat became: it opens no item.
+  "src/ask/ui/Handoff.tsx",
 ]);
 const LOW_LEVEL = /\b(?:openAppPath|useOpenMain|useOpenThreadTab|openWorkspaceItem)\s*\(/;
 

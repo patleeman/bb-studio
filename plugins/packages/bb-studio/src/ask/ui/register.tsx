@@ -1,38 +1,48 @@
-// Ask v1 in the app: the ask tab beside a thread (and on the Studio page),
-// ⌘J to the sidebar field, /btw in thread composers, and ```ask blocks drawn
-// as cards in threads. The field itself is in the Bot sidebar's header
-// (src/ui/conversations/BotSidebarPanel.tsx); Home's pane in FeedPage.
-import type { ExperimentalCodeFenceRendererProps, ExperimentalTabRegistration, PluginCommandRegistration } from "@get-bb/plugin-sdk/app";
+// Ask in the app: ⌘J opens New with the default profile (the New page itself
+// is src/ui/conversations/NewConversation.tsx), the composer's profile
+// picker there, an Instant chat's header button and ⌥⌘↵ (Hand off to
+// thread), the "Handed off to" divider, ```ask blocks drawn as cards and
+// offers, and /btw in thread composers with its tab beside the thread.
+// Home's Instant option is in src/feed/ui/AskChat.tsx.
+import type { ExperimentalCodeFenceRendererProps, ExperimentalMessageMetadataRegistration, ExperimentalTabRegistration, PluginCommandRegistration, PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
 import type { ComponentType } from "react";
 import { OFF_NEW_TAB, registerThreadTab } from "../../kit/app/thread-panel";
 import { pageTab } from "../../kit/app/workbench";
-import { expandHostSidebar } from "../../ui/conversations/state";
-import { ASK_FENCE } from "../answer";
+import { ASK_FENCE, isBtwDraft, parseBtw } from "../answer";
 import { AskFence } from "./AskAnswer";
 import { AskTab } from "./AskTab";
 import { askOnTheSide, btwMatch, BtwBanner } from "./Btw";
+import { handOffAction, handOffCommand, HandoffDivider } from "./Handoff";
 import { ASK_TAB } from "./open";
-import { focusAskField } from "./state";
-import { isBtwDraft, parseBtw } from "../answer";
+import { ProfilePicker } from "./ProfilePicker";
 
 interface AskApp {
   slots: {
     experimental_tab(registration: ExperimentalTabRegistration): void;
     experimental_codeFenceRenderer?(registration: { id: string; languages: readonly string[]; component: ComponentType<ExperimentalCodeFenceRendererProps> }): void;
+    experimental_threadAction?(registration: PluginThreadActionRegistration<never>): void;
+    experimental_messageMetadata?(registration: ExperimentalMessageMetadataRegistration): void;
   };
   commands: { register(registration: PluginCommandRegistration): unknown };
   composer: { customize(registration: object): void };
 }
 
+/** ⌘J's command id: BB lists it as "plugin:studio/ask" (src/ask/service.ts ASK_COMMAND), the id the fork's keybinding edit and users' bindings name. */
 export const ASK_COMMAND = "ask";
 
-export function registerAsk(app: AskApp, options: { page: boolean; post(method: string, input: unknown): Promise<unknown> }): void {
+export function registerAsk(app: AskApp, options: { page: boolean; post(method: string, input: unknown): Promise<unknown>; openNew(): void }): void {
+  // /btw's tab beside a thread (and on the Studio page, where a /btw chat can open too).
   const tab = { title: "Ask", icon: "Search", layout: "flush" as const, ...OFF_NEW_TAB };
   registerThreadTab(app, { id: ASK_TAB, ...tab, component: AskTab });
   if (options.page) app.slots.experimental_tab({ ...pageTab(ASK_TAB), ...tab, component: AskTab } as ExperimentalTabRegistration);
 
   // ⌘J: BB's own ⌘J (the side panel) moves to ⌥⌘J in the fork (scripts/fork/core-edits.json); a stock BB drops this default as a conflict.
-  app.commands.register({ id: ASK_COMMAND, title: "Ask anything", defaultShortcut: { key: "j", mod: true }, run: () => focusAskField(() => expandHostSidebar()) });
+  app.commands.register({ id: ASK_COMMAND, title: "New chat", defaultShortcut: { key: "j", mod: true }, run: () => options.openNew() });
+  app.commands.register(handOffCommand(options.post));
+  app.slots.experimental_threadAction?.(handOffAction(options.post) as PluginThreadActionRegistration<never>);
+  app.slots.experimental_messageMetadata?.({ id: "handoff", placement: "above", component: HandoffDivider });
+
+  app.composer.customize({ id: "new-profile", scopes: ["new-thread"], actions: [{ id: "profile", component: ProfilePicker }] });
 
   const start = (input: { text: string; contextThreadId: string; origin: "btw" }) => options.post("ask.start", input) as ReturnType<Parameters<typeof askOnTheSide>[0]>;
   app.composer.customize({

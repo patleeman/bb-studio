@@ -438,17 +438,16 @@ it("Ask from the omnibar sends to a conversation (a worker's goes to its convers
   await expect(server.rpc.bot_ask({ text: "Hi", to: { kind: "new", botId: "nope" } })).rejects.toThrow(/No Bot/);
 });
 
-it("starts an ask kept as a thread as a conversation of the current Bot, its answers for the agent only", async () => {
+it("starts a hand-off's conversation with its agent-only note, and finds a Bot's project for Work", async () => {
   const { server, spawn } = await setup();
-  const threadId = await server.newConversation("Remind me at 5pm to call the bank.", "Q: Remind me at 5pm to call the bank.\nA: I'd set a reminder.");
+  const { threadId } = await server.startConversation({ botId: "home", request: { projectId: "proj_personal", environment: { type: "project-default" }, executionInputSources: {}, input: [{ type: "text", text: "Remind me at 5pm to call the bank.", mentions: [] }, { type: "text", text: "Q: …", mentions: [], visibility: "agent-only" }] } as never });
   expect(spawn).toHaveBeenLastCalledWith(expect.objectContaining({
     projectId: "proj_personal",
-    input: [{ type: "text", text: "Remind me at 5pm to call the bank.", mentions: [] }, { type: "text", text: "Q: Remind me at 5pm to call the bank.\nA: I'd set a reminder.", mentions: [], visibility: "agent-only" }],
+    pluginMetadata: { botConversation: "home" },
+    input: [{ type: "text", text: "Remind me at 5pm to call the bank.", mentions: [] }, { type: "text", text: "Q: …", mentions: [], visibility: "agent-only" }],
   }));
   expect(server.store.get(threadId)).toMatchObject({ kind: "conversation", isMain: false });
-  // ⌘↵: no context, one visible message.
-  await server.newConversation("Plan the trip");
-  expect(spawn.mock.lastCall?.[0]).toMatchObject({ input: [{ type: "text", text: "Plan the trip", mentions: [] }] });
+  expect(await server.botProject("nope")).toBeNull();
 });
 
 it("FM: + New seeded with a default model that can't start (provider signed out) starts on BB's default; a model the user picked fails as BB says", async () => {

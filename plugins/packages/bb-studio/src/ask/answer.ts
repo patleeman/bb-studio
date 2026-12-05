@@ -21,7 +21,8 @@ export interface AskCard {
 
 export interface AskSource { title: string; url: string }
 
-export interface AskBlock { cards: AskCard[]; sources: AskSource[] }
+/** `handoff`: the chat was asked to change something; the block offers Hand off to thread with this line. */
+export interface AskBlock { cards: AskCard[]; sources: AskSource[]; handoff?: string }
 
 export type AskSegment = { kind: "markdown"; text: string } | { kind: "block"; block: AskBlock | null; raw: string; open: boolean };
 
@@ -70,8 +71,9 @@ export function parseAskBlock(raw: string): AskBlock | null {
     if (!url) return [];
     return [{ title: str(each.title, 120) ?? hostOf(url), url }];
   });
-  if (!cards.length && !sources.length) return null;
-  return { cards, sources };
+  const handoff = str(record.handoff, 300);
+  if (!cards.length && !sources.length && !handoff) return null;
+  return { cards, sources, ...(handoff ? { handoff } : {}) };
 }
 
 /** The answer as Markdown runs and rich blocks, in order. A block still streaming is `open`. */

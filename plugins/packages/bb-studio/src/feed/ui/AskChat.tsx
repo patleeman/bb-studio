@@ -16,10 +16,10 @@ import type { FeedAskTarget, FeedItem } from "../contract";
 import { editValue } from "./renderers";
 import { markAskOpened, showHomeAsk } from "../../ask/ui/state";
 
-/** "Quick" in the picker: a quick ask about the item (src/ask), its answer in the pane, not a thread's. */
+/** "ϟ Instant" in the picker: an Instant chat about the item (src/ask), its answer in the pane, not a thread's. */
 const QUICK = "quick";
 
-/** What a quick ask reads about the item: its kind, publisher, title and payload (clipped). */
+/** What an Instant chat reads about the item: its kind, publisher, title and payload (clipped). */
 /** ask.start takes at most 8,000 characters about the item. */
 const ABOUT_MAX = 8_000;
 
@@ -171,7 +171,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
       .then(() => load(), (caught: unknown) => setError(errorMessage(caught)));
   };
 
-  const name = (threadId: string | null) => threadId === QUICK ? "Quick" : threadId === "new" ? "New conversation" : threads.find((each) => each.threadId === threadId)?.title ?? (threadId === target?.threadId ? target?.title : null) ?? "Main";
+  const name = (threadId: string | null) => threadId === QUICK ? "ϟ Instant" : threadId === "new" ? "New conversation" : threads.find((each) => each.threadId === threadId)?.title ?? (threadId === target?.threadId ? target?.title : null) ?? "Main";
   const talking = exchange ? exchange.title : name(picked);
   const noun = KIND_NOUN[item.kind] ?? "item";
   const owner = threads.find((each) => each.role === "owner");
@@ -227,7 +227,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
             {recent.map((each) => <DropdownMenuItem key={each.threadId} onSelect={() => setPicked(each.threadId)}>{each.title}</DropdownMenuItem>)}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setPicked("new")} data-testid="home-ask-new">New conversation</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setPicked(QUICK)} data-testid="home-ask-quick">Quick</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPicked(QUICK)} data-testid="home-ask-quick">ϟ Instant</DropdownMenuItem>
             {picked && picked !== "new" && picked !== QUICK ? (
               <DropdownMenuItem onSelect={() => setDefault(picked)} data-testid="home-ask-default">Always ask {name(picked)} about {item.publisher.title}</DropdownMenuItem>
             ) : null}

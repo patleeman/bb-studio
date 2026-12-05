@@ -1,13 +1,13 @@
-// One ask's record for its view's header and actions (BB's own chat streams
-// the answer), the ask history for the field's dropdown, whether ⌘J is the
-// field's, and which threads are asks'.
+// One chat's record for its view's header and actions (BB's own chat streams
+// the answer), the Instant chats for the New page, whether ⌘J opens New, and
+// what each thread is to Ask (an Instant chat, handed off, its divider).
 import { useRealtime } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "../../kit/format";
 import { useCall, useLive } from "../../ui/live";
-import { ASK_CHANGED_CHANNEL, type AskDetail } from "../contract";
+import { ASK_CHANGED_CHANNEL, type AskDetail, type HandoffMark } from "../contract";
 
-/** One ask, read when it opens and again whenever Studio says it changed (started, answered, kept, added to a thread). */
+/** One chat, read when it opens and again whenever Studio says it changed (started, answered, handed off, added to a thread). */
 export function useAsk(id: string | null): { detail: AskDetail | null; error: string | null; refresh(): void } {
   const call = useCall();
   const [detail, setDetail] = useState<AskDetail | null>(null);
@@ -25,7 +25,7 @@ export function useAsk(id: string | null): { detail: AskDetail | null; error: st
   return { detail, error, refresh };
 }
 
-/** The ask history, newest first; `query` searches every ask. Reloads when any ask changes. */
+/** The Instant chats, newest first; `query` searches every one. Reloads when any chat changes. */
 export function useAskList(query: string, enabled: boolean) {
   const call = useCall();
   const [asks, setAsks] = useState<AskDetail["ask"][] | null>(null);
@@ -37,7 +37,7 @@ export function useAskList(query: string, enabled: boolean) {
     const words = query.trim();
     void call("ask.list", words ? { query: words, limit: 30 } : { limit: 8 }).then((result) => {
       if (mine === generation.current) setAsks(result.asks);
-    }, (error: unknown) => { console.warn("Ask: listing asks failed", error); });
+    }, (error: unknown) => { console.warn("Ask: listing Instant chats failed", error); });
   }, [call, query, enabled]);
   useEffect(() => {
     const timer = setTimeout(load, query.trim() ? 120 : 0);
@@ -47,33 +47,85 @@ export function useAskList(query: string, enabled: boolean) {
   return asks?.filter((ask): ask is NonNullable<typeof ask> => !!ask) ?? null;
 }
 
-/** Whether ⌘J is the field's here (read once a view). */
+/** Whether ⌘J opens New here (read once a view). */
 export function useAskShortcut(): boolean {
   return useLive("ask.shortcut", {}, { pollMs: 0 }).data?.modJ ?? false;
 }
 
 
-/** Whether threads are asks' (kept or not), per thread; asked once each. */
-const askThreads = new Map<string, boolean | Promise<boolean>>();
+/** What a thread is to Ask (ask.isAsk): an Instant chat's, still Instant or handed off, and its divider. */
+export type AskInfo = { ask: boolean; instant: boolean; id: string | null; handoff: HandoffMark | null };
+const NONE: AskInfo = { ask: false, instant: false, id: null, handoff: null };
+type Fetch = (threadId: string) => Promise<AskInfo>;
 
-export function useIsAskThread(threadId: string): boolean {
-  const call = useCall();
-  const known = askThreads.get(threadId);
-  const [isAsk, setIsAsk] = useState(known === true);
-  useEffect(() => {
-    let live = true;
-    const cached = askThreads.get(threadId);
-    if (typeof cached === "boolean") { setIsAsk(cached); return; }
-    const pending = cached ?? call("ask.isAsk", { threadId }).then((result) => result.ask, () => false);
-    if (!cached) {
-      askThreads.set(threadId, pending);
-      void pending.then((value) => { askThreads.set(threadId, value); });
-    }
-    void pending.then((value) => { if (live) setIsAsk(value); });
-    return () => { live = false; };
-  }, [call, threadId]);
-  return isAsk;
+/**
+ * Ask's facts per thread, outside React: asked once a thread, shared by every
+ * message's divider and the header, and asked again when Studio says that
+ * chat changed (invalidateAskInfo). Commands read it synchronously.
+ */
+const infos = new Map<string, AskInfo>();
+const pending = new Map<string, Promise<AskInfo>>();
+const listeners = new Set<() => void>();
+let version = 0;
+const notify = () => { version += 1; for (const listener of listeners) listener(); };
+
+function fetchInfo(threadId: string, fetch: Fetch): void {
+  if (pending.has(threadId)) return;
+  const answer = fetch(threadId).catch(() => NONE);
+  pending.set(threadId, answer);
+  void answer.then((info) => { pending.delete(threadId); if (!infos.has(threadId)) { infos.set(threadId, info); notify(); } });
 }
 
-/** Forgets what useIsAskThread learned (tests). */
-export function resetAskThreads(): void { askThreads.clear(); }
+/** A chat changed (ASK_CHANGED_CHANNEL's id): the threads it is are asked again. */
+export function invalidateAskInfo(id: string | null | undefined, fetch?: Fetch): void {
+  for (const [threadId, info] of infos) {
+    if (threadId !== id && info.id !== id) continue;
+    infos.delete(threadId);
+    if (fetch) fetchInfo(threadId, fetch);
+  }
+  notify();
+}
+
+/** Whether a thread is an Instant chat now, as far as the app has heard (the hand-off command's availability). */
+export function knownInstant(threadId: string | null | undefined): boolean {
+  return !!threadId && infos.get(threadId)?.instant === true;
+}
+
+type Call = ReturnType<typeof useCall>;
+
+/** Asks BB Studio what a thread is to Ask, and remembers it for every view. */
+export async function loadAskInfo(call: Call, threadId: string): Promise<AskInfo> {
+  const answer = await call("ask.isAsk", { threadId });
+  const info: AskInfo = { ask: answer.ask, instant: !!answer.instant, id: answer.id ?? null, handoff: answer.handoff ?? null };
+  infos.set(threadId, info);
+  notify();
+  return info;
+}
+
+export function useAskInfo(threadId: string | null): AskInfo | null {
+  const call = useCall();
+  const fetch = useCallback<Fetch>((id) => loadAskInfo(call, id), [call]);
+  useSyncExternalStore(subscribe, getVersion, getVersion);
+  useEffect(() => { if (threadId && !infos.has(threadId)) fetchInfo(threadId, fetch); });
+  return threadId ? infos.get(threadId) ?? null : null;
+}
+
+/** Asks again, on ASK_CHANGED_CHANNEL, about the threads a changed chat is (and runs `then`): mount once (the header's useData). */
+export function useAskInfoRefresh(then?: () => void): void {
+  const call = useCall();
+  useRealtime(ASK_CHANGED_CHANNEL, useCallback((event: unknown) => {
+    invalidateAskInfo((event as { id?: string } | null)?.id, (id) => loadAskInfo(call, id));
+    then?.();
+  }, [call, then]));
+}
+
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const getVersion = () => version;
+
+/** Whether a thread is an Instant chat's, handed off or not (its ```ask blocks draw as cards only there). */
+export function useIsAskThread(threadId: string): boolean {
+  return useAskInfo(threadId)?.ask ?? false;
+}
+
+/** Forgets what useAskInfo learned (tests). */
+export function resetAskThreads(): void { infos.clear(); pending.clear(); notify(); }
