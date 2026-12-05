@@ -135,6 +135,8 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
     public var change: FileChange?
     /// The last event of the turn this row came from.
     public var sourceSeqEnd: Double?
+    /// The message's own event sequence (a hand-off's divider sits above the one it names).
+    public var messageSeq: Double?
     /// Who sent a user message: "user", or "system"/"agent" for BB's own messages.
     public var initiator: String?
     public var senderThreadId: String?
@@ -163,6 +165,7 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
         presentation: Presentation? = nil,
         change: FileChange? = nil,
         sourceSeqEnd: Double? = nil,
+        messageSeq: Double? = nil,
         initiator: String? = nil,
         senderThreadId: String? = nil,
         systemMessageKind: String? = nil,
@@ -188,6 +191,7 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
         self.presentation = presentation
         self.change = change
         self.sourceSeqEnd = sourceSeqEnd
+        self.messageSeq = messageSeq
         self.initiator = initiator
         self.senderThreadId = senderThreadId
         self.systemMessageKind = systemMessageKind

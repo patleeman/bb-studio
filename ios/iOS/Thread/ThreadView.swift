@@ -201,6 +201,12 @@ struct ThreadView: View {
                 await EnergyGate.shared.pollWait(approvals.waiting ? .seconds(10) : .seconds(60))
             }
         }
+        // Studio runs an Instant chat: no permission picked on the phone goes with its next message.
+        .onChange(of: session.ask?.instant == true, initial: true) { _, instant in
+            guard instant else { return }
+            if pendingPermission != nil { pendingPermission = nil }
+            choosingModel = false
+        }
         .task(id: "\(conversation?.threadId ?? "") \(choosingModel)") {
             guard conversation != nil, !choosingModel else { return }
             if let next = try? await client.conversationModel(threadId: model.threadId), next != conversationModel { conversationModel = next }
@@ -283,7 +289,7 @@ struct ThreadView: View {
         case .rename:
             newTitle = model.thread?.title ?? model.thread?.displayTitle ?? ""
             renaming = true
-        case .model: choosingModel = true
+        case .model: if !session.askLocked { choosingModel = true }
         case .files: showingFiles = true
         case .history: showingHistory = true
         case .saveFiles: savingFiles = SaveToStudioRequest(threadId: model.threadId, seq: nil)
@@ -328,7 +334,7 @@ struct ThreadView: View {
         return ThreadActions(
             find: { finding = true },
             jumpToLatest: { scrollToBottom() },
-            chooseModel: { choosingModel = true },
+            chooseModel: session.askLocked ? nil : { choosingModel = true },
             stop: stop)
     }
 

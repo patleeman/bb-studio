@@ -4,7 +4,8 @@ import SwiftUI
 struct ThreadActions {
     var find: () -> Void
     var jumpToLatest: () -> Void
-    var chooseModel: () -> Void
+    /// Nil for an Instant chat: Studio runs it, and the phone never changes its model or permissions.
+    var chooseModel: (() -> Void)?
     /// Nil while the thread isn't running.
     var stop: (() -> Void)?
 }
@@ -30,9 +31,9 @@ struct BBStudioCommands: Commands {
             Button("Jump to Latest") { thread?.jumpToLatest() }
                 .keyboardShortcut(.downArrow)
                 .disabled(thread == nil)
-            Button("Model & Reasoning…") { thread?.chooseModel() }
+            Button("Model & Reasoning…") { thread?.chooseModel?() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-                .disabled(thread == nil)
+                .disabled(thread?.chooseModel == nil)
             Divider()
             Button("Stop") { thread?.stop?() }
                 .keyboardShortcut(".")
