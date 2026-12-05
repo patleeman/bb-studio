@@ -10,7 +10,11 @@ export type Size = { width: number; height: number };
 
 /** What a pin stores about where it was dropped. */
 export type PinAnchor = {
-  /** Percent of the frame's width and height, 0–100. */
+  /**
+   * The point on the page (scroll included) as a percent of the frame's
+   * width and height: 0–100 within the first screenful, more further down a
+   * long screen.
+   */
   x: number;
   y: number;
   /** The point inside the element's box, 0–1 of its width and height. */
@@ -22,17 +26,24 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 /** One decimal is finer than a pixel on any frame up to 1000px; two keep 0–1 fractions as precise. */
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
 
-/** Where a click at `point` (frame pixels) on an element at `rect` pins, in a frame of `frame` size. */
-export function pinAnchor(point: Point, rect: Rect, frame: Size): PinAnchor {
+/** Furthest a point reaches down or across a long screen, in frame sizes (percent). */
+export const MAX_PAGE_PERCENT = 10_000;
+const NO_SCROLL: Point = { x: 0, y: 0 };
+
+/**
+ * Where a click at `point` (frame pixels) on an element at `rect` pins, in a
+ * frame of `frame` size scrolled by `scroll`.
+ */
+export function pinAnchor(point: Point, rect: Rect, frame: Size, scroll: Point = NO_SCROLL): PinAnchor {
   return {
-    x: round(clamp(frame.width ? (point.x / frame.width) * 100 : 0, 0, 100), 1),
-    y: round(clamp(frame.height ? (point.y / frame.height) * 100 : 0, 0, 100), 1),
+    x: round(clamp(frame.width ? ((point.x + scroll.x) / frame.width) * 100 : 0, 0, MAX_PAGE_PERCENT), 1),
+    y: round(clamp(frame.height ? ((point.y + scroll.y) / frame.height) * 100 : 0, 0, MAX_PAGE_PERCENT), 1),
     elementX: round(rect.width ? clamp((point.x - rect.x) / rect.width, 0, 1) : 0.5, 3),
     elementY: round(rect.height ? clamp((point.y - rect.y) / rect.height, 0, 1) : 0.5, 3),
   };
 }
 
-/** The anchors a stored comment has; older comments have no point. */
+/** The anchors a stored comment has; comments from before pins kept a point have none. */
 export type PinSource = { x: number | null; y: number | null; elementX: number | null; elementY: number | null };
 
 /**
@@ -41,7 +52,7 @@ export type PinSource = { x: number | null; y: number | null; elementX: number |
  * `rect` is the element's box now (frame pixels), null when its selector finds
  * nothing, undefined while the frame hasn't answered yet.
  */
-export function pinPosition(comment: PinSource, rect: Rect | null | undefined, frame: Size): Point | null {
+export function pinPosition(comment: PinSource, rect: Rect | null | undefined, frame: Size, scroll: Point = NO_SCROLL): Point | null {
   if (!frame.width || !frame.height) return null;
   let point: Point | null = null;
   if (rect && comment.elementX !== null && comment.elementY !== null) {
@@ -49,7 +60,7 @@ export function pinPosition(comment: PinSource, rect: Rect | null | undefined, f
   } else if (comment.x !== null && comment.y !== null) {
     // The element is gone (or the frame hasn't answered): the spot on the frame still means something.
     if (rect === undefined && comment.elementX !== null) return null;
-    point = { x: (comment.x / 100) * frame.width, y: (comment.y / 100) * frame.height };
+    point = { x: (comment.x / 100) * frame.width - scroll.x, y: (comment.y / 100) * frame.height - scroll.y };
   } else if (rect) {
     // Pinned before pins kept a point: the element's top right corner, as they showed then.
     point = { x: rect.x + rect.width, y: rect.y };
@@ -92,9 +103,11 @@ export function tagOf(html: string): string {
   return /^\s*<([a-zA-Z][a-zA-Z0-9-]*)/.exec(html)?.[1]?.toLowerCase() ?? "";
 }
 
-const quoted = (text: string, max = 80) => {
+/** Text in double quotes, its own quotes escaped, cut to `max` characters. */
+export const quoted = (text: string, max = 80) => {
   const clean = text.replace(/\s+/g, " ").trim();
-  return `"${clean.length > max ? `${clean.slice(0, max - 1)}…` : clean}"`;
+  const cut = clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+  return `"${cut.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 };
 
 /**
@@ -116,8 +129,19 @@ export function describeElement(element: { role: string; name: string; text: str
   return name ? `the <${tag}> with text ${quoted(name)}` : `the <${tag}> element`;
 }
 
-/** The pin's point as words for an agent: "72% across, 41% down (x 1037, y 369 of the 1440×900 frame)". */
-export function describePosition(anchor: { x: number; y: number }, frame: Size): string {
+/**
+ * The pin's point as words for an agent. With the frame's size (the screen
+ * still exists): "73% across, 34% down (x 933, y 275 of the 1280×800 frame)",
+ * or for a point further down a long screen "73% across, 1520 px down the page,
+ * below the first screenful (x 933, y 1520; the frame is 1280×800)". Without
+ * it, percents only.
+ */
+export function describePosition(anchor: { x: number; y: number }, frame: Size | null): string {
+  const across = `${Math.round(anchor.x)}% across`;
+  if (!frame) return anchor.y <= 100 ? `${across}, ${Math.round(anchor.y)}% down the screen` : `${across}, ${(anchor.y / 100).toFixed(1)} screen heights down the page`;
   const px = (percent: number, size: number) => Math.round((percent / 100) * size);
-  return `${Math.round(anchor.x)}% across, ${Math.round(anchor.y)}% down (x ${px(anchor.x, frame.width)}, y ${px(anchor.y, frame.height)} of the ${frame.width}×${frame.height} frame)`;
+  const x = px(anchor.x, frame.width);
+  const y = px(anchor.y, frame.height);
+  if (anchor.y <= 100) return `${across}, ${Math.round(anchor.y)}% down (x ${x}, y ${y} of the ${frame.width}×${frame.height} frame)`;
+  return `${across}, ${y} px down the page, below the first screenful (x ${x}, y ${y}; the frame is ${frame.width}×${frame.height})`;
 }

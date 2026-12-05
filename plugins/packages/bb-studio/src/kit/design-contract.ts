@@ -29,6 +29,8 @@ export const designViewSchema = z.object({
   projectId: z.string().nullable(),
   threadId: z.string().nullable(),
   updatedAt: z.number(),
+  /** The number the next comment pin gets. */
+  nextPin: z.number().optional(),
   rounds: z.array(z.object({
     round: z.number(),
     title: z.string(),

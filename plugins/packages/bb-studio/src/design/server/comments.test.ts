@@ -91,7 +91,32 @@ describe("design comments", () => {
     expect([first.pin, second.pin, add(b.id).pin]).toEqual([1, 2, 1]);
     store.setResolved(second.id, true);
     store.deleteComment(first.id);
-    expect(add(a.id).pin).toBe(3);
+    const third = add(a.id);
+    expect(third.pin).toBe(3);
+    // Deleting the highest pin doesn't free its number either.
+    store.deleteComment(third.id);
+    expect(add(a.id).pin).toBe(4);
+    expect(store.view(a.id)!.nextPin).toBe(5);
+  });
+
+  it("fences markup that holds backticks and escapes quotes in the element's text", () => {
+    const store = memoryStore();
+    const row = store.create({ name: 'The "new" inbox', by: "app" });
+    const html = '<pre id="code">```js\nrun()\n```</pre>';
+    const comment = store.addComment(row.id, { screenId: "1a", selector: "#code", elementHtml: html, elementText: 'Say "hi"', body: "x" });
+    const message = commentMessage(row, comment);
+    expect(message).toContain('of the design "The \\"new\\" inbox"');
+    expect(message).toContain('Element: selector `#code`, text "Say \\"hi\\""');
+    expect(message).toContain(`\`\`\`\`html\n${html}\n\`\`\`\``);
+  });
+
+  it("drops pixels from the position once the screen is deleted, and words a point low on a long screen", () => {
+    const store = memoryStore();
+    const row = store.create({ name: "Inbox", by: "app" });
+    store.writeScreen(row.id, { id: "1a", html: "<p>x</p>", viewport: "desktop" }, "agent");
+    const comment = store.addComment(row.id, { screenId: "1a", selector: "p", elementHtml: "<p>x</p>", elementText: "x", anchor: { x: 50, y: 250, elementX: 0.5, elementY: 0.5 }, body: "x" });
+    expect(commentMessage(row, comment, store.screen(row.id, "1a"))).toContain("at 50% across, 2000 px down the page, below the first screenful (x 640, y 2000; the frame is 1280×800).");
+    expect(commentMessage(row, comment, null)).toContain('Where: the "x" paragraph, at 50% across, 2.5 screen heights down the page.');
   });
 
   it("keeps where a pin was dropped and what was under it, for the canvas", () => {
@@ -121,6 +146,7 @@ describe("the pin migration", () => {
     insert.run("c-other", "d2", 5, null);
     db.exec(STUDIO[pins]!);
 
+    expect(db.prepare("SELECT design_id, next_pin FROM design_pin_counters ORDER BY design_id").all()).toEqual([{ design_id: "d1", next_pin: 5 }, { design_id: "d2", next_pin: 2 }]);
     const rows = db.prepare("SELECT id, pin, x, y, element_x, element_role, element_name FROM design_comments ORDER BY design_id, pin").all();
     expect(rows).toEqual([
       { id: "c-early", pin: 1, x: null, y: null, element_x: null, element_role: "", element_name: "" },

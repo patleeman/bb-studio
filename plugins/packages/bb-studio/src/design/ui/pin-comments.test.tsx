@@ -5,7 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CommentView, DesignView } from "../shared";
+import type { CommentView, DesignView, ScreenView } from "../shared";
 
 const { call } = vi.hoisted(() => ({ call: vi.fn(async (method: string, _input?: unknown) => (method === "designs.addComment" ? { id: "dcm_new", sent: false } : { ok: true })) }));
 vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => ({ ...(await importOriginal<object>()), useRpc: () => ({ call }), useBbNavigate: () => ({ toThread: vi.fn() }) }));
@@ -150,4 +150,46 @@ it("hides the pins of resolved comments", async () => {
   const frame = container.querySelector<HTMLIFrameElement>("iframe[title='Screen 1a']")!;
   act(() => { window.dispatchEvent(new MessageEvent("message", { data: { bbDesign: true, type: "rects", rects: { "#total": { x: 100, y: 100, width: 200, height: 40 } } }, source: frame.contentWindow })); });
   expect($("[data-comment-pin]")).toBeNull();
+});
+
+it("opens the box where the click shows, and saves the point on the page, on a scrolled screen", async () => {
+  const { fromScreen } = await render();
+  await fromScreen({ ...rightClick, scroll: { x: 0, y: 1200 } });
+  const spot = box()!.closest<HTMLElement>("[style*='left']")!;
+  expect(spot.style.top).toBe("50%");
+  const field = type("Lower down");
+  await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  expect(call).toHaveBeenCalledWith("designs.addComment", expect.objectContaining({ anchor: { x: 50, y: 200, elementX: 0.25, elementY: 0.5 } }));
+});
+
+it("moves a fallback pin with the screen's scroll", async () => {
+  const { fromScreen } = await render();
+  await fromScreen({ type: "rects", rects: { "#total": null }, scroll: { x: 0, y: 80 } });
+  const spot = $("[data-comment-pin='dcm_old']")!.parentElement!;
+  // 20% of 800 is 160 on the page; scrolled 80, it shows at 80, or 10%.
+  expect(spot.style.top).toBe("10%");
+});
+
+it("in the player, asks again where pinned elements are when the deck moves to another slide, and shows that slide's pins", async () => {
+  const deck: ScreenView = { ...design.rounds[0]!.screens[0]!, viewport: "slide", steps: [{ id: "one", label: "One" }, { id: "two", label: "Two" }] };
+  const onTwo: CommentView = { ...pinned, id: "dcm_two", step: "two", selector: "#chart", pin: 2 };
+  // The player sizes its stage from a ResizeObserver; give it room.
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe() { this.callback([{ contentRect: { width: 1600, height: 1000 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+    disconnect() {}
+    unobserve() {}
+  });
+  await act(async () => root.render(<DesignBoard design={{ ...design, rounds: [{ ...design.rounds[0]!, screens: [deck] }], comments: [onTwo] }} />));
+  await act(async () => $("button[title='Play 1a from One']")!.click());
+  // The player's frame as its own window (happy-dom doesn't load frames).
+  const player = $("[role='dialog'] iframe") as HTMLIFrameElement;
+  const screenWindow = { postMessage: vi.fn() };
+  Object.defineProperty(player, "contentWindow", { value: screenWindow });
+  press(document.body, "ArrowRight");
+  expect(screenWindow.postMessage).toHaveBeenCalledWith(expect.objectContaining({ bbDesign: true, type: "locate", selectors: ["#chart"] }), "*");
+  const rects = new Event("message");
+  Object.defineProperties(rects, { data: { value: { bbDesign: true, type: "rects", rects: { "#chart": { x: 100, y: 100, width: 200, height: 100 } } } }, source: { value: screenWindow } });
+  act(() => { window.dispatchEvent(rects); });
+  expect($("[role='dialog'] [data-comment-pin='dcm_two']")).not.toBeNull();
 });

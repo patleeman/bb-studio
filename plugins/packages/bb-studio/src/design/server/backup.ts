@@ -305,4 +305,8 @@ function writeDesign(db: Database.Database, item: DesignBackupItem, projectId: s
     };
     comment.run(values);
   }
+  // Pin numbers go on from the highest restored one.
+  db.prepare(`INSERT INTO design_pin_counters (design_id, next_pin)
+      SELECT design_id, MAX(pin) + 1 FROM design_comments WHERE design_id = ? AND pin IS NOT NULL GROUP BY design_id
+    ON CONFLICT(design_id) DO UPDATE SET next_pin = MAX(next_pin, excluded.next_pin)`).run(item.id);
 }

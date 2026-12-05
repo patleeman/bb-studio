@@ -90,9 +90,17 @@ const SCREEN_AGENT = String.raw`(() => {
     return "";
   }
 
-  /** Reports a spot to comment on: the point, and the element under it. */
-  function pick(event, element) {
+  const scrollOf = () => ({ x: window.scrollX, y: window.scrollY });
+  /** A rendered element's box, or null when it shows nothing (display: none, an empty box). */
+  function shownRectOf(element) {
+    const rect = clientRectOf(element);
+    return element.getClientRects().length && (rect.width || rect.height) ? rect : null;
+  }
+
+  /** Reports a spot to comment on: the point (the box's centre when the menu came from the keyboard), and the element under it. */
+  function pick(event, element, fromKeyboard) {
     const html = element.outerHTML;
+    const rect = clientRectOf(element);
     post({
       type: "pick",
       selector: selectorFor(element),
@@ -100,9 +108,10 @@ const SCREEN_AGENT = String.raw`(() => {
       text: (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 300),
       role: roleOf(element).slice(0, 40),
       name: nameOf(element).replace(/\s+/g, " ").slice(0, 200),
-      point: { x: event.clientX, y: event.clientY },
-      rect: clientRectOf(element),
+      point: fromKeyboard ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : { x: event.clientX, y: event.clientY },
+      rect: rect,
       frame: frameSize(),
+      scroll: scrollOf(),
     });
   }
 
@@ -193,16 +202,23 @@ const SCREEN_AGENT = String.raw`(() => {
     pick(event, subjectOf(element));
   }, true);
 
-  // Right-click comments on the spot, in any mode. Shift+right-click keeps the browser's menu,
-  // and so does text being typed in place.
+  // Right-click comments on the spot, in any mode. The browser's menu stays for Shift+right-click,
+  // for text fields (paste, spelling) and for selected text (copy).
+  // Inputs that take no typed text comment like buttons.
+  const NOT_TEXT = /^(button|submit|reset|checkbox|radio|range|image|color|file)$/i;
+  function selected(element) {
+    const selection = window.getSelection();
+    return Boolean(selection && !selection.isCollapsed && selection.containsNode(element, true));
+  }
   document.addEventListener("contextmenu", (event) => {
     if (event.shiftKey) return;
     const element = target(event);
-    if (!element || element.isContentEditable) return;
+    if (!element || (field(element) && !NOT_TEXT.test(element.type || "")) || selected(element)) return;
     event.preventDefault();
     event.stopPropagation();
     showOutline(null);
-    pick(event, subjectOf(element));
+    // The menu key (or Shift+F10) opens it with no pointer: comment on the focused element's centre.
+    pick(event, subjectOf(element), event.button !== 2);
   }, true);
 
   window.addEventListener("message", (event) => {
@@ -229,9 +245,9 @@ const SCREEN_AGENT = String.raw`(() => {
     for (const selector of located) {
       let found = null;
       try { found = document.querySelector(selector); } catch (error) { /* A stale selector finds nothing. */ }
-      rects[selector] = found ? clientRectOf(found) : null;
+      rects[selector] = found ? shownRectOf(found) : null;
     }
-    post({ type: "rects", rects, frame: frameSize() });
+    post({ type: "rects", rects, frame: frameSize(), scroll: scrollOf() });
   }
   const relocate = () => {
     if (pending || !located.length) return;
@@ -271,7 +287,8 @@ const SCREEN_AGENT = String.raw`(() => {
   window.addEventListener("keyup", (event) => { if (event.code === "Space") post({ type: "space", down: false }); });
   // C comments on the next click, as it does on the canvas; Escape leaves that.
   window.addEventListener("keydown", (event) => {
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
+    // The screen's own keys come first: one it handled isn't a shortcut.
+    if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
     if (event.key === "c" || event.key === "C") post({ type: "comment-key" });
     else if (event.key === "Escape") post({ type: "escape" });
   });

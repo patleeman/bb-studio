@@ -27,7 +27,7 @@ import { DesignStore, displayName, type Writer } from "./server/store";
 import { designProvider, screenText } from "./server/provider";
 import { designBackupHandlers } from "./server/backup";
 import { withScreenScript } from "./server/screen-script";
-import { describeElement, describePosition } from "./pins";
+import { describeElement, describePosition, quoted } from "./pins";
 import { runDesignReview } from "./server/review-runner";
 import { MAX_REVIEWS_IN_A_ROW, ReviewQueue } from "./server/review-queue";
 import type { CommentRow, DesignRow, ScreenRow } from "./server/store";
@@ -82,26 +82,40 @@ export function commentMessage(design: Pick<DesignRow, "id" | "name">, comment: 
   const screenName = screen ? (screen.title.trim() || screen.caption.trim()) : "";
   const stepLabel = comment.step && screen ? parseSteps(screen.html).find((step) => step.id === comment.step)?.label : undefined;
   const where = [
-    `screen ${comment.screen_id}${screenName ? ` "${screenName}"` : ""}`,
-    comment.step ? `, step "${comment.step}"${stepLabel && stepLabel !== comment.step ? ` (${stepLabel})` : ""}` : "",
+    `screen ${comment.screen_id}${screenName ? ` ${quoted(screenName, 200)}` : ""}`,
+    comment.step ? `, step ${quoted(comment.step)}${stepLabel && stepLabel !== comment.step ? ` (${stepLabel})` : ""}` : "",
   ].join("");
   const element = describeElement({ role: comment.element_role, name: comment.element_name, text: comment.element_text, html: comment.element_html });
-  const position = comment.x !== null && comment.y !== null ? describePosition({ x: comment.x, y: comment.y }, frameSize(screen?.viewport ?? "desktop")) : "";
+  // Pixels only while the screen (and so its frame size) still exists.
+  const position = comment.x !== null && comment.y !== null ? describePosition({ x: comment.x, y: comment.y }, screen ? frameSize(screen.viewport) : null) : "";
   const spot = [element, position ? `at ${position}` : ""].filter(Boolean).join(", ");
   const text = comment.element_text.trim();
+  const fence = codeFence(comment.element_html);
   return [
-    `Comment${comment.pin ? ` pin ${comment.pin}` : ""} on ${where} of the design "${name}" (id ${design.id}, comment ${comment.id}):`,
+    `Comment${comment.pin ? ` pin ${comment.pin}` : ""} on ${where} of the design ${quoted(name, 200)} (id ${design.id}, comment ${comment.id}):`,
     "",
     ...comment.body.split("\n").map((line) => `> ${line}`),
     "",
     ...(spot ? [`Where: ${spot}.`] : []),
-    `Element: selector \`${comment.selector}\`${text ? `, text "${text.length > 160 ? `${text.slice(0, 159)}…` : text}"` : ""}`,
-    "```html",
+    `Element: selector ${inlineCode(comment.selector)}${text ? `, text ${quoted(text, 160)}` : ""}`,
+    `${fence}html`,
     comment.element_html,
-    "```",
+    fence,
     "",
     `Change only what the comment asks, on screen ${comment.screen_id}, with design_screen (op: edit). Then resolve it with design_review (op: resolve, commentIds: ["${comment.id}"]).`,
   ].join("\n");
+}
+
+/** The longest run of backticks in `text`. */
+const longestTicks = (text: string) => Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+/** A Markdown code fence that `text` can't close early. */
+export function codeFence(text: string): string {
+  return "`".repeat(Math.max(3, longestTicks(text) + 1));
+}
+/** `text` as inline code, whatever backticks it holds. */
+export function inlineCode(text: string): string {
+  const ticks = "`".repeat(longestTicks(text) + 1);
+  return text.includes("`") ? `${ticks} ${text} ${ticks}` : `${ticks}${text}${ticks}`;
 }
 
 /**

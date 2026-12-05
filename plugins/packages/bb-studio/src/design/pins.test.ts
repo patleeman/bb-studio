@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeElement, describePosition, pinAnchor, pinPosition, tagOf } from "./pins";
+import { describeElement, describePosition, pinAnchor, pinPosition, quoted, tagOf } from "./pins";
 
 const frame = { width: 1440, height: 900 };
 const button = { x: 1000, y: 300, width: 200, height: 40 };
@@ -9,8 +9,13 @@ describe("pinAnchor", () => {
     expect(pinAnchor({ x: 1050, y: 310 }, button, frame)).toEqual({ x: 72.9, y: 34.4, elementX: 0.25, elementY: 0.25 });
   });
 
-  it("clamps a point just outside the element or the frame", () => {
-    expect(pinAnchor({ x: 1500, y: -4 }, button, frame)).toEqual({ x: 100, y: 0, elementX: 1, elementY: 0 });
+  it("clamps a point just outside the element, or above or left of the page", () => {
+    expect(pinAnchor({ x: 1210, y: -4 }, button, frame)).toEqual({ x: 84, y: 0, elementX: 1, elementY: 0 });
+  });
+
+  it("keeps the point on the page, scroll included, on a long screen", () => {
+    // Scrolled 1350px down: the click is a screenful and a half below the top of the page.
+    expect(pinAnchor({ x: 1050, y: 310 }, button, frame, { x: 0, y: 1350 })).toEqual({ x: 72.9, y: 184.4, elementX: 0.25, elementY: 0.25 });
   });
 
   it("puts a point on an empty box in its middle", () => {
@@ -42,6 +47,14 @@ describe("pinPosition", () => {
 
   it("waits for the frame to answer before placing a pin that has an element", () => {
     expect(pinPosition(pinned, undefined, frame)).toBeNull();
+  });
+
+  it("places a fallback pin by its point on the page, wherever the frame is scrolled", () => {
+    const low = { x: 50, y: 184.4, elementX: 0.5, elementY: 0.5 };
+    expect(pinPosition(low, null, frame)).toBeNull();
+    const at = pinPosition(low, null, frame, { x: 0, y: 1350 })!;
+    expect(at.x).toBeCloseTo(50);
+    expect(at.y).toBeCloseTo(((1.844 * 900 - 1350) / 900) * 100);
   });
 
   it("hides a pin whose element scrolled out of the frame", () => {
@@ -90,6 +103,22 @@ describe("describeElement", () => {
   });
 });
 
-it("words a position as percents and the frame's pixels", () => {
-  expect(describePosition({ x: 72.9, y: 34.4 }, frame)).toBe("73% across, 34% down (x 1050, y 310 of the 1440×900 frame)");
+describe("describePosition", () => {
+  it("words a point in the first screenful as percents and the frame's pixels", () => {
+    expect(describePosition({ x: 72.9, y: 34.4 }, frame)).toBe("73% across, 34% down (x 1050, y 310 of the 1440×900 frame)");
+  });
+
+  it("words a point further down a long screen in page pixels", () => {
+    expect(describePosition({ x: 72.9, y: 184.4 }, frame)).toBe("73% across, 1660 px down the page, below the first screenful (x 1050, y 1660; the frame is 1440×900)");
+  });
+
+  it("gives no pixels without the frame (the screen is gone)", () => {
+    expect(describePosition({ x: 72.9, y: 34.4 }, null)).toBe("73% across, 34% down the screen");
+    expect(describePosition({ x: 72.9, y: 184.4 }, null)).toBe("73% across, 1.8 screen heights down the page");
+  });
+});
+
+it("quotes text with its own quotes escaped", () => {
+  expect(quoted('Say "hi"')).toBe('"Say \\"hi\\""');
+  expect(describeElement({ role: "button", name: 'Say "hi"', text: "", html: "<button>" })).toBe('the "Say \\"hi\\"" button');
 });

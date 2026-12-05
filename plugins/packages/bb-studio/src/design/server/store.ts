@@ -66,8 +66,10 @@ export const MIGRATIONS = [
        updated_at INTEGER NOT NULL
      );`,
   // Right-click pins on design screens: a stable per-design pin number,
-  // the click point as percent of the frame, the point inside the element (0-1), and the element's role
-  // and accessible name. Older comments get pins in creation order and keep no point.
+  // the click point on the page as percent of the frame, the point inside the element (0-1), the element's role
+  // and accessible name, and each design's next pin number (never reused; its own table, so
+  // design rows stay as they are). Older comments get pins in
+  // creation order and keep no point.
   `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
    ALTER TABLE design_comments ADD COLUMN x REAL;
    ALTER TABLE design_comments ADD COLUMN y REAL;
@@ -79,7 +81,13 @@ export const MIGRATIONS = [
        SELECT COUNT(*) FROM design_comments AS earlier
        WHERE earlier.design_id = design_comments.design_id
          AND (earlier.created_at < design_comments.created_at OR (earlier.created_at = design_comments.created_at AND earlier.id <= design_comments.id))
-     );`,
+     );
+   CREATE TABLE IF NOT EXISTS design_pin_counters (
+       design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE,
+       next_pin INTEGER NOT NULL
+     );
+   INSERT INTO design_pin_counters (design_id, next_pin)
+     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;`,
 ];
 
 /** Historical statements; Studio's applied sequence is frozen in src/migrations.ts. */
@@ -141,7 +149,7 @@ export type CommentRow = {
   /** When it went to the design's conversation. */
   sent_at: number | null;
   resolved_at: number | null;
-  /** The pin's number on its design: assigned once, in order, never reused. */
+  /** The pin's number on its design: assigned once, in order, never reused (design_pin_counters). */
   pin: number | null;
   /** Where it was dropped, as a percent of the frame; null on comments from before pins kept a point. */
   x: number | null;
@@ -346,7 +354,9 @@ export class DesignStore {
   addComment(designId: string, input: NewComment): CommentRow {
     const id = newId("dcm");
     this.db.transaction(() => {
-      const { next } = this.db.prepare("SELECT COALESCE(MAX(pin), 0) + 1 AS next FROM design_comments WHERE design_id = ?").get(designId) as { next: number };
+      // The design's counter only grows, so a deleted pin's number is never reused.
+      const { next } = this.db.prepare(`INSERT INTO design_pin_counters (design_id, next_pin) VALUES (?, 2)
+        ON CONFLICT(design_id) DO UPDATE SET next_pin = next_pin + 1 RETURNING next_pin - 1 AS next`).get(designId) as { next: number };
       const anchor = input.anchor ?? null;
       this.db
         .prepare(`INSERT INTO design_comments (id, design_id, screen_id, step, selector, element_html, element_text, body, created_at, pin, x, y, element_x, element_y, element_role, element_name)
@@ -355,6 +365,11 @@ export class DesignStore {
           anchor?.x ?? null, anchor?.y ?? null, anchor?.elementX ?? null, anchor?.elementY ?? null, input.elementRole ?? "", input.elementName ?? "");
     })();
     return this.comment(id)!;
+  }
+
+  /** The number the design's next pin gets. */
+  nextPin(designId: string): number {
+    return (this.db.prepare("SELECT next_pin FROM design_pin_counters WHERE design_id = ?").get(designId) as { next_pin: number } | undefined)?.next_pin ?? 1;
   }
 
   markSent(id: string): void {
@@ -413,6 +428,7 @@ export class DesignStore {
       projectId: row.project_id,
       threadId: row.thread_id,
       updatedAt: row.updated_at,
+      nextPin: this.nextPin(id),
       rounds: [...rounds.values()].sort((a, b) => b.round - a.round),
       comments: this.comments(id).map(toCommentView),
       resolvedComments: this.comments(id, { includeResolved: true }).filter((comment) => comment.resolved_at !== null).map((comment) => ({

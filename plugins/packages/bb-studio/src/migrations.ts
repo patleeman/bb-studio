@@ -1471,8 +1471,10 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE asks ADD COLUMN kept_thread_id TEXT;
    CREATE INDEX IF NOT EXISTS asks_kept_thread ON asks (kept_thread_id) WHERE kept_thread_id IS NOT NULL;`,
   // Right-click pins on design screens (src/design/server/store.ts): a stable per-design pin number,
-  // the click point as percent of the frame, the point inside the element (0-1), and the element's role
-  // and accessible name. Older comments get pins in creation order and keep no point.
+  // the click point on the page as percent of the frame, the point inside the element (0-1), the element's role
+  // and accessible name, and each design's next pin number (never reused; its own table, so
+  // design rows stay as they are). Older comments get pins in
+  // creation order and keep no point.
   `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
    ALTER TABLE design_comments ADD COLUMN x REAL;
    ALTER TABLE design_comments ADD COLUMN y REAL;
@@ -1484,5 +1486,11 @@ export const MIGRATIONS: string[] = [
        SELECT COUNT(*) FROM design_comments AS earlier
        WHERE earlier.design_id = design_comments.design_id
          AND (earlier.created_at < design_comments.created_at OR (earlier.created_at = design_comments.created_at AND earlier.id <= design_comments.id))
-     );`,
+     );
+   CREATE TABLE IF NOT EXISTS design_pin_counters (
+       design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE,
+       next_pin INTEGER NOT NULL
+     );
+   INSERT INTO design_pin_counters (design_id, next_pin)
+     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;`,
 ];

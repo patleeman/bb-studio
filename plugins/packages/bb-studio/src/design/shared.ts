@@ -197,8 +197,10 @@ export type DesignView = {
   updatedAt: number;
   /** Newest round first, as the canvas shows them. */
   rounds: RoundView[];
-  /** Open comments, oldest first; their order numbers the pins. */
+  /** Open comments, oldest first. */
   comments: CommentView[];
+  /** The number the next comment pin gets. */
+  nextPin?: number;
   resolvedComments?: (CommentView & { resolvedAt: number })[];
   /** The latest review, while the server remembers it. */
   review: ReviewView | null;

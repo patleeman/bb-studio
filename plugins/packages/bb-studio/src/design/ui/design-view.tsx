@@ -78,6 +78,7 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
     register: comments.register,
     comments: design.comments,
     rects: comments.rects,
+    scrolls: comments.scrolls,
     activeId,
     pulse,
     openPin: (id) => {

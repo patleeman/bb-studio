@@ -32,12 +32,14 @@ export type PickedSpot = {
   role: string;
   name: string;
   anchor: PinAnchor;
+  /** Where it shows in the frame now, as a percent of the frame: where the comment box opens. */
+  at: Point;
 };
 
 type ScreenMessage =
   | { type: "ready" }
-  | { type: "pick"; selector: string; html: string; text: string; role?: string; name?: string; point: Point; rect: Rect; frame: Size }
-  | { type: "rects"; rects: Record<string, Rect | null> }
+  | { type: "pick"; selector: string; html: string; text: string; role?: string; name?: string; point: Point; rect: Rect; frame: Size; scroll?: Point }
+  | { type: "rects"; rects: Record<string, Rect | null>; scroll?: Point }
   | { type: "wheel"; deltaX: number; deltaY: number; zoom: boolean; x: number; y: number }
   | { type: "space"; down: boolean }
   | { type: "comment-key" }
@@ -65,7 +67,11 @@ export function pickFrom(key: string, message: Extract<ScreenMessage, { type: "p
     text: message.text,
     role: message.role ?? "",
     name: message.name ?? "",
-    anchor: pinAnchor(message.point, message.rect, message.frame),
+    anchor: pinAnchor(message.point, message.rect, message.frame, message.scroll),
+    at: {
+      x: message.frame.width ? (message.point.x / message.frame.width) * 100 : 0,
+      y: message.frame.height ? (message.point.y / message.frame.height) * 100 : 0,
+    },
   };
 }
 
@@ -94,6 +100,8 @@ export function useComments(design: DesignView, board: RefObject<HTMLDivElement 
   const setEditing = useCallback((on: boolean) => { setEditingState(on); if (on) setCommentingState(false); }, []);
   /** Per frame: each commented selector's box, in the frame's own pixels. */
   const [rects, setRects] = useState<Record<string, Record<string, Rect | null>>>({});
+  /** Per frame: how far its page is scrolled, for pins placed by their point on the page. */
+  const [scrolls, setScrolls] = useState<Record<string, Point>>({});
   const [draft, setDraft] = useState<PickedSpot | null>(null);
   const [open, setOpen] = useState<{ id: string } | null>(null);
   /** The pointer is over the board: C toggles comment mode only then, or with focus inside it. */
@@ -110,9 +118,22 @@ export function useComments(design: DesignView, board: RefObject<HTMLDivElement 
     send(key, { type: "locate", selectors });
   }, [design.comments, send]);
 
+  const locateRef = useRef(locate);
+  locateRef.current = locate;
+  /** The key each frame was last registered under. */
+  const keys = useRef(new WeakMap<HTMLIFrameElement, string>());
   const register = useCallback((key: string) => (frame: HTMLIFrameElement | null) => {
-    if (frame) frames.current.set(key, frame);
-    else frames.current.delete(key);
+    if (!frame) {
+      frames.current.delete(key);
+      return;
+    }
+    frames.current.set(key, frame);
+    // The same frame under a new key (the player moved to another slide) won't say "ready" again: ask it now.
+    if (keys.current.get(frame) !== key) {
+      const known = keys.current.has(frame);
+      keys.current.set(frame, key);
+      if (known) locateRef.current(key);
+    }
   }, []);
 
   /** A frame's page box and its scale (frame pixels to page pixels). */
@@ -140,6 +161,8 @@ export function useComments(design: DesignView, board: RefObject<HTMLDivElement 
         locate(key);
       } else if (data.type === "rects") {
         setRects((current) => ({ ...current, [key]: { ...current[key], ...data.rects } }));
+        const scroll = data.scroll;
+        if (scroll) setScrolls((current) => (current[key]?.x === scroll.x && current[key]?.y === scroll.y ? current : { ...current, [key]: scroll }));
       } else if (data.type === "pick") {
         if (!data.point || !data.rect || !data.frame) return;
         setOpen(null);
@@ -224,7 +247,7 @@ export function useComments(design: DesignView, board: RefObject<HTMLDivElement 
     for (const key of frames.current.keys()) locate(key);
   }, [locate]);
 
-  return { commenting, setCommenting, editing, setEditing, rects, register, draft, setDraft, open, setOpen };
+  return { commenting, setCommenting, editing, setEditing, rects, scrolls, register, draft, setDraft, open, setOpen };
 }
 
 /** A zero-size spot at a percent of its frame that keeps its contents at one size however the canvas zooms. */
@@ -246,9 +269,11 @@ const PIN = "pointer-events-auto absolute bottom-0 left-0 flex size-8 items-cent
  * frame; pins keep their size). Hovering one shows its comment; clicking it
  * opens it in the comments list.
  */
-export function Pins({ comments, rects, frame, activeId, pulse, onOpen }: {
+export function Pins({ comments, rects, scroll, frame, activeId, pulse, onOpen }: {
   comments: CommentView[];
   rects: Record<string, Rect | null> | undefined;
+  /** How far the frame's page is scrolled. */
+  scroll?: Point;
   /** The frame's size in its own pixels. */
   frame: Size;
   activeId?: string | null;
@@ -258,7 +283,7 @@ export function Pins({ comments, rects, frame, activeId, pulse, onOpen }: {
   return (
     <>
       {comments.map((comment) => {
-        const at = pinPosition(comment, rects?.[comment.selector], frame);
+        const at = pinPosition(comment, rects?.[comment.selector], frame, scroll);
         if (!at) return null;
         const active = comment.id === activeId;
         const label = elementLabel(comment);
@@ -304,7 +329,7 @@ export function PinComposer({ draft, number, onSubmit, onCancel }: {
   onSubmit(body: string): Promise<void>;
   onCancel(): void;
 }) {
-  const at = { x: draft.anchor.x, y: draft.anchor.y };
+  const at = draft.at;
   const quote = describeElement({ role: draft.role, name: draft.name, text: draft.text, html: draft.html });
   // Opens to the right of the pin and below its point, or toward the frame's middle near an edge.
   const left = at.x <= 60;
@@ -351,8 +376,9 @@ export function useSaveComment(design: DesignView, inThread: boolean) {
   };
 }
 
-/** The number the next pin gets: one past every pin the design has had. */
-export function nextPin(design: Pick<DesignView, "comments" | "resolvedComments">): number {
+/** The number the next pin gets, as the server keeps it; one past the pins shown for an older server. */
+export function nextPin(design: Pick<DesignView, "comments" | "resolvedComments" | "nextPin">): number {
+  if (design.nextPin) return design.nextPin;
   return Math.max(0, ...design.comments.map((comment) => comment.pin), ...(design.resolvedComments ?? []).map((comment) => comment.pin)) + 1;
 }
 
@@ -437,6 +463,7 @@ export type Layer = {
   register(key: string): (frame: HTMLIFrameElement | null) => void;
   comments: CommentView[];
   rects: Record<string, Record<string, Rect | null>>;
+  scrolls: Record<string, Point>;
   activeId: string | null;
   pulse: number;
   openPin(id: string, pin: HTMLElement): void;
@@ -455,6 +482,7 @@ export function FramePins({ layer, frameKey: key, screenId, step, frame }: { lay
       <Pins
         comments={layer.comments.filter((comment) => comment.screenId === screenId && comment.step === step)}
         rects={layer.rects[key]}
+        scroll={layer.scrolls[key]}
         frame={frame}
         activeId={layer.activeId}
         pulse={layer.pulse}

@@ -30879,6 +30879,9 @@
                   "updatedAt": {
                     "type": "number"
                   },
+                  "nextPin": {
+                    "type": "number"
+                  },
                   "rounds": {
                     "type": "array",
                     "items": {

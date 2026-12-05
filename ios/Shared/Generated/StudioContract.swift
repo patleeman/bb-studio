@@ -4247,17 +4247,19 @@ public enum Studio {
     public var projectId: String?
     public var threadId: String?
     public var updatedAt: Double?
+    public var nextPin: Double?
     public var rounds: [DesignsGetDesignOutputDesignRoundsItem]?
     public var comments: [DesignsGetDesignOutputDesignCommentsItem]?
     public var resolvedComments: [DesignsGetDesignOutputDesignResolvedCommentsItem]?
     public var review: DesignsGetDesignOutputDesignReview?
 
-    public init(id: String? = nil, name: String? = nil, projectId: String? = nil, threadId: String? = nil, updatedAt: Double? = nil, rounds: [DesignsGetDesignOutputDesignRoundsItem]? = nil, comments: [DesignsGetDesignOutputDesignCommentsItem]? = nil, resolvedComments: [DesignsGetDesignOutputDesignResolvedCommentsItem]? = nil, review: DesignsGetDesignOutputDesignReview? = nil) {
+    public init(id: String? = nil, name: String? = nil, projectId: String? = nil, threadId: String? = nil, updatedAt: Double? = nil, nextPin: Double? = nil, rounds: [DesignsGetDesignOutputDesignRoundsItem]? = nil, comments: [DesignsGetDesignOutputDesignCommentsItem]? = nil, resolvedComments: [DesignsGetDesignOutputDesignResolvedCommentsItem]? = nil, review: DesignsGetDesignOutputDesignReview? = nil) {
       self.id = id
       self.name = name
       self.projectId = projectId
       self.threadId = threadId
       self.updatedAt = updatedAt
+      self.nextPin = nextPin
       self.rounds = rounds
       self.comments = comments
       self.resolvedComments = resolvedComments

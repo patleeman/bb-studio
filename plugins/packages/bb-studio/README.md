@@ -2340,11 +2340,11 @@ The same deck presented with Play and moved on with →: "Why it matters",
   and type over it; the change is written into the screen's HTML. To
   comment, right-click a spot on a screen (on the canvas or in **Play**), or
   press **C** (or choose **Comment**) and click: a comment box opens at that
-  spot. **Enter** saves it, **Esc** drops it, and **Shift**-right-click keeps
-  the browser's menu. The comment becomes a numbered pin at that point; it
+  spot. **Enter** saves it and **Esc** drops it. The browser's menu stays
+  for **Shift**-right-click, text fields and selected text. The comment becomes a numbered pin at that point; it
   keeps the point inside the element under it, so it follows the element as
   the screen changes, and the point on the frame for when the element is
-  gone. It goes to the design's thread with its pin number, screen and step,
+  gone. Pin numbers are never reused. It goes to the design's thread with its pin number, screen and step,
   position, the element (role, text, selector and markup) and the note
   (**Send to agent** sends one that wasn't). Hovering a pin shows its
   comment; clicking it opens its row in the **Comments** list (the toolbar's

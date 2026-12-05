@@ -81,6 +81,8 @@ describe("design backup", () => {
     expect(target.store.get(b.id)).toMatchObject({ archived_at: b.archived_at, project_id: null });
     expect(target.store.screens(a.id)).toEqual(source.store.screens(a.id));
     expect(target.store.comments(a.id, { includeResolved: true })).toEqual(source.store.comments(a.id, { includeResolved: true }));
+    // New pins go on from the restored ones.
+    expect(target.store.nextPin(a.id)).toBe(2);
     expect(target.store.comment(comment.id)).toMatchObject({ pin: 1, x: 12.5, y: 40, element_x: 0.25, element_y: 0.5, element_role: "paragraph" });
     expect(target.store.comment(comment.id)!.resolved_at).not.toBeNull();
     expect(target.store.view(a.id)!.rounds[0]).toMatchObject({ title: "Layouts", intro: "Two ways in." });
