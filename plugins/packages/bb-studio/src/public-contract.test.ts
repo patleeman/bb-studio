@@ -21,6 +21,13 @@ it("no longer publishes the removed loops, tasks and strands RPCs", () => {
   for (const method of gone) expect(Object.keys(rpcContract)).not.toContain(method);
 });
 
-it("has no model router or Tool Gateway methods", () => {
-  expect(Object.keys(rpcContract).filter((method) => method.startsWith("router.") || method.startsWith("toolGateway."))).toEqual([]);
+it("publishes the Capability & Usage Model Router RPCs and no Tool Gateway methods", () => {
+  expect(Object.keys(rpcContract).filter((method) => method.startsWith("router.")).sort()).toEqual([
+    "router.log",
+    "router.resolve",
+    "router.setProviderEnabled",
+    "router.setRoleOrder",
+    "router.status",
+  ]);
+  expect(Object.keys(rpcContract).filter((method) => method.startsWith("toolGateway."))).toEqual([]);
 });

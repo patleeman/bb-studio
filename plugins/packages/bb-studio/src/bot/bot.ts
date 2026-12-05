@@ -26,6 +26,7 @@ import { LoopStore } from '../loops/store';
 import { errorMessage } from "../kit/format";
 import { parseAppearance, type Appearance } from "../theme/appearance";
 import { parsePresence, type Presence } from "../presence/schema";
+import { isRouterRole, type RouterRole } from "../router/shared";
 import { ModelNames } from "../model-names";
 import { z } from "zod";
 import type { BotActivityView, BotProfileChangeView, BotScheduledView, BotSkillView, BotView, HeartbeatRun } from "../contract";
@@ -293,6 +294,21 @@ export class Bots {
   defaultModel(botId?: string | null): DefaultModel | null {
     const row = this.row(botId);
     return row ? storedDefault(row) : null;
+  }
+
+  /** A Bot's Model Router role when no explicit model is pinned (defaults to "primary"). */
+  routerRole(botId?: string | null): RouterRole {
+    const raw = this.row(botId)?.router_role;
+    return raw && isRouterRole(raw) ? raw : "primary";
+  }
+
+  /** Stores or clears a Bot's Model Router role. */
+  setRouterRole(botId: string, role: RouterRole | null): RouterRole {
+    const row = this.need(botId);
+    const next = role && isRouterRole(role) ? role : null;
+    this.deps.db.prepare("UPDATE bots SET router_role = ?, updated_at = ? WHERE id = ?").run(next, Date.now(), row.id);
+    this.deps.changed();
+    return next ?? "primary";
   }
 
   private defaultModelView(row: BotRow): NonNullable<BotView["bot"]>["defaultModel"] {

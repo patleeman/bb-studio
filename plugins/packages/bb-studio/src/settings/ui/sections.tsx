@@ -26,6 +26,7 @@ import { PushSection } from "./PushSection";
 import { SkillsRegistrySection } from "./SkillsRegistrySection";
 import { useStudioSettings } from "./use-settings";
 import { ProfilesSection } from "../../ask/ui/ProfilesSection";
+import { ModelRouterSection } from "../../router/ui/ModelRouterSection";
 import { takeVoiceSectionRequest, VOICE_SECTION_ANCHOR } from "./voice-anchor";
 import { hasHostWindows, useHostWindows } from "../../kit/app/windows";
 import { HOTKEY_ALTERNATIVES, hotkeyHint, hotkeyWords, sameHotkey, useWindowHotkey } from "../../windows/hotkey";
@@ -209,7 +210,10 @@ export function registerSettingsApp(app: PluginAppBuilder, windows: boolean = ha
     if (group.id === "windows" && !windows) continue;
     app.slots.settingsSection({ id: `settings-${group.id}`, title: group.title, component: SECTIONS[group.id] });
     // Profiles (src/ask/profiles.ts): what a new chat starts with; not one of the flat settings.
-    if (group.id === "threads") app.slots.settingsSection({ id: "settings-profiles", title: "Profiles", component: ProfilesSection });
+    if (group.id === "threads") {
+      app.slots.settingsSection({ id: "settings-profiles", title: "Profiles", component: ProfilesSection });
+      app.slots.settingsSection({ id: "settings-model-router", title: "Model Router", component: ModelRouterSection });
+    }
   }
   app.slots.settingsSection({ id: "skills-registry", title: "Skill registry", component: SkillsRegistrySection });
   app.slots.settingsSection({ id: "mobile-push", title: "Phone notifications", component: PushSection });

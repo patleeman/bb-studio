@@ -47,6 +47,7 @@ import type { EngineScheduler } from "../triggers/scheduler";
 import { studioThreadSchedules, WorkerSchedules } from "../worker-schedules";
 import type { registerWorkbenchAgent } from "../workbench-agent/server";
 import type { RefuseAsk } from "../ask/lock";
+import type { ModelRouterService } from "../router/service";
 
 export interface BotThreadsDeps {
   bb: BbPluginApi;
@@ -73,6 +74,8 @@ export interface BotThreadsDeps {
   asks: AskStore;
   /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
   refuseAsk: RefuseAsk;
+  /** Capability & Usage Model Router (src/router/). */
+  getRouter?: () => ModelRouterService | null;
 }
 
 /**
@@ -103,6 +106,7 @@ export function setupBotThreads({
   getActing,
   asks,
   refuseAsk,
+  getRouter,
 }: BotThreadsDeps) {
   // One Bot, many conversations (src/bot-threads.ts): every thread's Bot and
   // kind, filled once from what exists, kept current from BB's events, and
@@ -233,6 +237,13 @@ export function setupBotThreads({
     sideThreads,
     seeds: threadSeeds,
     defaultModel: (botId) => bots.defaultModel(botId),
+    botRole: (botId) => bots.routerRole(botId),
+    resolveRole: async (input) => {
+      const router = getRouter?.();
+      if (!router) return null;
+      const res = await router.resolve(input);
+      return res.ok && res.candidate ? { providerId: res.candidate.providerId, model: res.candidate.model } : null;
+    },
   });
 
   return {

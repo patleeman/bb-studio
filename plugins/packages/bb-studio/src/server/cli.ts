@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { ACCOUNTS_USAGE, accountsCli } from "../accounts/cli";
 import type { registerAccounts } from "../accounts/register";
+import { ROUTER_USAGE, routerCli } from "../router/cli";
+import type { registerRouter } from "../router/register";
 import type { registerArtifacts } from "../artifacts/server";
 import { AUTH_USAGE, authCli } from "../auth/cli";
 import type { AuthService } from "../auth/service";
@@ -60,6 +62,7 @@ export interface StudioCliDeps {
   decisions: Awaited<ReturnType<typeof registerDecisions>>;
   auth: AuthService;
   accounts: ReturnType<typeof registerAccounts>;
+  router?: ReturnType<typeof registerRouter>;
   artifacts: ReturnType<typeof registerArtifacts>;
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
@@ -94,6 +97,7 @@ export function registerStudioCli({
   decisions,
   auth,
   accounts,
+  router,
   artifacts,
   drawings,
   designs,
@@ -132,6 +136,7 @@ export function registerStudioCli({
       { name: "health", summary: "Check every plugin for setup problems and failures", usage: "bb studio health [--json]" },
       { name: "auth", summary: "Show signed-out providers and Account Pooler accounts, and sign in again", usage: AUTH_USAGE },
       { name: "accounts", summary: "Every Account Pooler account (BB Studio's and bb's) and local login: status, quota, pinned threads and warnings", usage: ACCOUNTS_USAGE },
+      { name: "router", summary: "Capability & usage model router status and role resolution", usage: ROUTER_USAGE },
       { name: "setup", summary: "Show which BB Studio add-ons are installed and working, and the commands to finish setup", usage: "bb studio setup [--json]" },
       { name: "reindex", summary: "Rebuild the Studio search index", usage: "bb studio reindex" },
       { name: "backup", summary: "Save every Studio item, from every add-on, into one .zip file", usage: "bb studio backup [--out <file|folder>]" },
@@ -156,6 +161,7 @@ export function registerStudioCli({
       if (argv[0] === "decisions") return decisions.cli(argv.slice(1));
       if (argv[0] === "auth") return authCli(argv.slice(1), auth, { signal: ctx.signal });
       if (argv[0] === "accounts") return accountsCli(argv.slice(1), { accounts: accounts.service, auth }, { signal: ctx.signal });
+      if (argv[0] === "router") return router ? routerCli(argv.slice(1), router.service) : { exitCode: 1, stderr: "Model router isn't loaded.\n" };
       if (argv[0] === "artifacts") return artifacts.cli(argv.slice(1), ctx);
       // `drawings` is the old name of `whiteboards`; both stay.
       if (argv[0] === "whiteboards" || argv[0] === "drawings") return drawings.cli(argv.slice(1), ctx);

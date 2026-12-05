@@ -149,7 +149,7 @@ export function skillMarkdown(skill: { name: string; description: string; body: 
   return `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.body.trim()}\n`;
 }
 
-export type BotRow = { id: string; name: string; avatar: string; state: BotState; thread_id: string | null; heartbeat_was_on: number; memory_page_id: string | null; shape: string | null; color: string | null; role: string | null; provider_id?: string | null; appearance_json?: string | null; presence_json?: string | null; default_provider_id?: string | null; default_model?: string | null; default_reasoning?: string | null; main_provider_id?: string | null; main_model?: string | null; main_reasoning?: string | null; created_at: number; updated_at: number };
+export type BotRow = { id: string; name: string; avatar: string; state: BotState; thread_id: string | null; heartbeat_was_on: number; memory_page_id: string | null; shape: string | null; color: string | null; role: string | null; router_role?: string | null; provider_id?: string | null; appearance_json?: string | null; presence_json?: string | null; default_provider_id?: string | null; default_model?: string | null; default_reasoning?: string | null; main_provider_id?: string | null; main_model?: string | null; main_reasoning?: string | null; created_at: number; updated_at: number };
 
 export type PermissionMode = "accept-edits" | "auto" | "full";
 export type ReasoningLevel = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "ultracode";

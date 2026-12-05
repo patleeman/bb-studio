@@ -1524,4 +1524,31 @@ export const MIGRATIONS: string[] = [
      );
    INSERT INTO design_screen_versions (design_id, screen_id, version, title, caption, viewport, html, created_at, created_by, note)
      SELECT design_id, id, 1, title, caption, viewport, html, updated_at, '', '' FROM design_screens;`,
+  // Capability & Usage Model Router (src/router/): custom role ordering, provider/model toggles,
+  // bounded routing log, and optional router_role on bots, runners, and automations.
+  `CREATE TABLE IF NOT EXISTS router_role_order (
+       role TEXT PRIMARY KEY,
+       candidates_json TEXT NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE TABLE IF NOT EXISTS router_toggles (
+       target TEXT PRIMARY KEY,
+       enabled INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE TABLE IF NOT EXISTS router_log (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       created_at INTEGER NOT NULL,
+       caller TEXT NOT NULL,
+       role TEXT NOT NULL,
+       provider_id TEXT,
+       model TEXT,
+       family TEXT,
+       reason TEXT NOT NULL,
+       detail_json TEXT
+     );
+   CREATE INDEX IF NOT EXISTS router_log_created ON router_log (created_at DESC);
+   ALTER TABLE bots ADD COLUMN router_role TEXT;
+   ALTER TABLE bot_runners ADD COLUMN router_role TEXT;
+   ALTER TABLE bot_automations ADD COLUMN router_role TEXT;`,
 ];

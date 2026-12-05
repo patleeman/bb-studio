@@ -203,7 +203,7 @@ describe("reminders become todos", () => {
       ["loop_reminder_aut_thread", "Thread one", "thread:thr_side", "queued", { type: "time", at: 8_000 }, null, { kind: "automation", ref: "aut_thread" }],
     ]);
     expect(todos[1]).toMatchObject({ why: "Check the deploy.", kind: "do", priority: "normal", push: false, createdAt: 10, updatedAt: 20 });
-    expect(db.prepare("SELECT * FROM bot_automations ORDER BY id").all()).toEqual(before);
+    expect(db.prepare("SELECT * FROM bot_automations ORDER BY id").all()).toMatchObject(before);
   });
 });
 
