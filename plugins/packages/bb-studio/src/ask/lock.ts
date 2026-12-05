@@ -10,7 +10,9 @@
 // A chat is locked when its row says so (AskStore.hidden: not handed off, or
 // handed off as a new conversation, so its own thread stays a chat) or, in
 // the moment between the spawn and the row, when the thread carries the ask
-// flag or the lock in Studio's metadata (both are set at the spawn).
+// flag or the lock in Studio's metadata (both are set at the spawn). Studio
+// metadata BB can't read (corrupt) counts as locked, as BB Studio's server
+// counts it, and so does a read that fails.
 import { rpcErrorStatus } from "../kit/server/core";
 import type { AskStore } from "./store";
 
@@ -44,11 +46,17 @@ interface LockSdk {
   };
 }
 
+interface MetadataList {
+  threads?: { threadId: string; metadata: unknown }[];
+  /** BB Studio's server: the threads whose Studio metadata can't be read (left out of `threads`). */
+  experimental_corruptThreadIds?: string[];
+}
+
 /** Throws InstantChatLockedError when `threadId` is a locked Instant chat: the guard each Studio path that changes a thread it's given takes. */
 export type RefuseAsk = (threadId: string, what: string) => Promise<void>;
 
 export interface AskLock {
-  /** Whether the thread is a locked Instant chat. A read that fails (not a missing thread) counts as locked. */
+  /** Whether the thread is a locked Instant chat. Unreadable metadata, or a read that fails (not a missing thread), counts as locked. */
   locked(threadId: string): Promise<boolean>;
   /** The locked chats among `threadIds`. */
   lockedOf(threadIds: readonly string[]): Promise<Set<string>>;
@@ -58,33 +66,41 @@ export interface AskLock {
 
 /** `sdk` is read when a check runs: bb.sdk exists only once BB is listening. */
 export function askLock(asks: Pick<AskStore, "hidden">, sdkOf: () => LockSdk): AskLock {
-  const locked = async (threadId: string): Promise<boolean> => {
-    if (asks.hidden(threadId)) return true;
-    try {
-      return lockedAskMetadata(await sdkOf().threads.getPluginMetadata({ threadId }));
-    } catch (error) {
-      // A thread that isn't there isn't a chat (the action fails on its own); anything else can't be ruled out.
-      return rpcErrorStatus(error) !== 404;
+  /** The locked among at most LIST_MAX threads without a row, by Studio's metadata. */
+  const byMetadata = async (threadIds: string[]): Promise<Set<string>> => {
+    const sdk = sdkOf();
+    if (sdk.threads.experimental_listPluginMetadata) {
+      // The list tells unreadable metadata from none; a list that fails locks them all.
+      let page: MetadataList | null = null;
+      try { page = await sdk.threads.experimental_listPluginMetadata({ threadIds }) as MetadataList; } catch { page = null; }
+      if (!page?.threads) return new Set(threadIds);
+      const out = new Set((page.experimental_corruptThreadIds ?? []).filter((id) => threadIds.includes(id)));
+      for (const each of page.threads) if (lockedAskMetadata(each.metadata)) out.add(each.threadId);
+      return out;
     }
+    // A BB without the list: each thread's metadata. A thread that isn't there isn't a chat (the action fails on its own); any other failure can't be ruled out.
+    const out = new Set<string>();
+    for (const threadId of threadIds) {
+      try {
+        if (lockedAskMetadata(await sdk.threads.getPluginMetadata({ threadId }))) out.add(threadId);
+      } catch (error) {
+        if (rpcErrorStatus(error) !== 404) out.add(threadId);
+      }
+    }
+    return out;
   };
+  const lockedOf = async (threadIds: readonly string[]): Promise<Set<string>> => {
+    const out = new Set(threadIds.filter((id) => asks.hidden(id)));
+    const rest = [...new Set(threadIds.filter((id) => !out.has(id)))];
+    for (let at = 0; at < rest.length; at += LIST_MAX) {
+      for (const id of await byMetadata(rest.slice(at, at + LIST_MAX))) out.add(id);
+    }
+    return out;
+  };
+  const locked = async (threadId: string): Promise<boolean> => (await lockedOf([threadId])).has(threadId);
   return {
     locked,
-    async lockedOf(threadIds) {
-      const out = new Set(threadIds.filter((id) => asks.hidden(id)));
-      const rest = [...new Set(threadIds.filter((id) => !out.has(id)))];
-      const sdk = sdkOf();
-      const list = sdk.threads.experimental_listPluginMetadata;
-      for (let at = 0; at < rest.length; at += LIST_MAX) {
-        const chunk = rest.slice(at, at + LIST_MAX);
-        const page = list ? await list.call(sdk.threads, { threadIds: chunk }).catch(() => null) as { threads?: { threadId: string; metadata: unknown }[] } | null : null;
-        if (page?.threads) {
-          for (const each of page.threads) if (lockedAskMetadata(each.metadata)) out.add(each.threadId);
-        } else {
-          for (const id of chunk) if (await locked(id)) out.add(id);
-        }
-      }
-      return out;
-    },
+    lockedOf,
     async refuse(threadId, what) {
       if (await locked(threadId)) throw new InstantChatLockedError(instantChatRefusal(what));
     },

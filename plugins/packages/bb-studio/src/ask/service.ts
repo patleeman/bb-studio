@@ -49,10 +49,13 @@ export const ASK_FOREIGN_TOOLS = ["memex_search", "memex_show", "memex_recent", 
  * are reads only: tool-scope.ts ASK_READS). Codex's web search still works.
  *
  * And the run lock (BB Studio's thread-run-lock seam): while it is set, the server
- * refuses everyone but Studio a provider move, another model, a permission
- * above the chat's, session options, un-hiding, a fork, and changes to these
- * flags. Hand off moves the chat while it is still locked (Studio's own move
- * passes), then removes it with the rest.
+ * refuses everyone, Studio too, another model, reasoning level or service
+ * tier, a permission above the chat's, session options, un-hiding, a parent,
+ * and a fork; it refuses everyone but Studio a provider move and changes to
+ * these flags, and Studio's own move only when it says asRunLockOwner. Hand
+ * off moves the chat while it is still locked (that move says it), then
+ * removes the lock with the rest, and only then shows the chat and sets its
+ * reasoning. Studio's other paths ask src/ask/lock.ts first.
  */
 export const RUN_LOCK_METADATA_KEY = "experimental_lockedRunSettings";
 export const ASK_THREAD_METADATA = { [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: [...ASK_FOREIGN_TOOLS], [RUN_LOCK_METADATA_KEY]: true };

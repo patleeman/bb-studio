@@ -46,7 +46,7 @@ const all = (replies: string[], pattern: RegExp) => replies.flatMap((reply) => [
 
 beforeAll(async () => {
   const thread = (threadId: string) => ({ id: threadId, projectId: "proj_personal", environmentId: "env", providerId: "claude-code", model: "claude-opus-5-5", title: null, status: "idle", parentThreadId: null, sourceThreadId: null, createdAt: 1, updatedAt: 1, archivedAt: null });
-  const host = createFakePluginHost({ pluginId: "studio", sdk: { threads: { list: async () => [], get: async ({ threadId }: { threadId: string }) => thread(threadId), defaultExecutionOptions: async () => ({ providerId: "claude-code", model: "claude-opus-5-5" }), updatePluginMetadata: async () => ({}), getPluginMetadata: async () => ({}), setVisibility: async () => ({}), update: async () => ({}) }, projects: { list: async () => [] } } } as never);
+  const host = createFakePluginHost({ pluginId: "studio", sdk: { threads: { list: async () => [], get: async ({ threadId }: { threadId: string }) => thread(threadId), defaultExecutionOptions: async () => ({ providerId: "claude-code", model: "claude-opus-5-5" }), updatePluginMetadata: async () => ({}), getPluginMetadata: async () => ({}), experimental_listPluginMetadata: async () => ({ threads: [] }), setVisibility: async () => ({}), update: async () => ({}) }, projects: { list: async () => [] } } } as never);
   await plugin(host.bb);
   configure = host.harness.registrations.agentConfigurationProvider as unknown as (context: unknown) => unknown;
   tools = new Map((host.harness.registrations as unknown as { agentTools: Tool[] }).agentTools.map((tool) => [tool.name, tool]));
