@@ -1551,4 +1551,18 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE bots ADD COLUMN router_role TEXT;
    ALTER TABLE bot_runners ADD COLUMN router_role TEXT;
    ALTER TABLE bot_automations ADD COLUMN router_role TEXT;`,
+  // Capability & Usage Model Router Phase 2 (src/router/): per-thread routing state,
+  // manual pinning, proactive quota anti-flapping cooldown, refusal rotation cap, and queued moves.
+  `CREATE TABLE IF NOT EXISTS router_thread_state (
+       thread_id TEXT PRIMARY KEY,
+       role TEXT NOT NULL DEFAULT 'primary',
+       pinned INTEGER NOT NULL DEFAULT 0,
+       last_quota_migration_at INTEGER,
+       refusal_turn_key TEXT,
+       refusal_rotations INTEGER NOT NULL DEFAULT 0,
+       refusal_tried_families_json TEXT,
+       pending_move_json TEXT,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE INDEX IF NOT EXISTS router_thread_state_pending ON router_thread_state (updated_at DESC) WHERE pending_move_json IS NOT NULL;`,
 ];

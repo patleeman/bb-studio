@@ -244,6 +244,11 @@ export function setupBotThreads({
       const res = await router.resolve(input);
       return res.ok && res.candidate ? { providerId: res.candidate.providerId, model: res.candidate.model } : null;
     },
+    onThreadRouted: (threadId, state) => {
+      const router = getRouter?.();
+      if (!router) return;
+      router.setThreadPinned(threadId, state.pinned, state.role);
+    },
   });
 
   return {

@@ -1,9 +1,103 @@
-// SQLite persistence for Model Router overrides (role order, provider/model toggles)
-// and the bounded routing log.
+// SQLite persistence for Model Router overrides (role order, provider/model toggles),
+// per-thread routing/migration state, and the bounded routing log.
 import type Database from "better-sqlite3";
-import { isRouterRole, ROUTER_ROLES, type ModelFamily, type RouterRole } from "./shared";
+import { isRouterRole, MODEL_FAMILIES, ROUTER_ROLES, type ModelFamily, type RouterRole } from "./shared";
 
 const MAX_LOG_ENTRIES = 200;
+
+export type PendingMigrationTrigger = "quota_proactive" | "quota_429" | "refusal";
+
+export interface PendingMigration {
+  trigger: PendingMigrationTrigger;
+  role: RouterRole;
+  targetProviderId?: string | null;
+  targetModel?: string | null;
+  excludeFamily?: ModelFamily | null;
+  replayText?: string | null;
+  replayInput?: readonly Record<string, unknown>[] | null;
+  replayTurnKey?: string | null;
+  reason: string;
+  queuedAt: number;
+}
+
+export interface ThreadRouterState {
+  threadId: string;
+  role: RouterRole;
+  pinned: boolean;
+  lastQuotaMigrationAt: number | null;
+  refusalTurnKey: string | null;
+  refusalRotations: number;
+  refusalTriedFamilies: ModelFamily[];
+  pendingMove: PendingMigration | null;
+  updatedAt: number;
+}
+
+interface ThreadStateRow {
+  thread_id: string;
+  role: string;
+  pinned: number;
+  last_quota_migration_at: number | null;
+  refusal_turn_key: string | null;
+  refusal_rotations: number;
+  refusal_tried_families_json: string | null;
+  pending_move_json: string | null;
+  updated_at: number;
+}
+
+function parseFamilies(raw: string | null): ModelFamily[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is ModelFamily => typeof item === "string" && (MODEL_FAMILIES as readonly string[]).includes(item));
+  } catch {
+    return [];
+  }
+}
+
+function parsePendingMove(raw: string | null): PendingMigration | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (rec.trigger !== "quota_proactive" && rec.trigger !== "quota_429" && rec.trigger !== "refusal") return null;
+    if (typeof rec.role !== "string" || !isRouterRole(rec.role)) return null;
+    if (typeof rec.reason !== "string" || typeof rec.queuedAt !== "number") return null;
+    return {
+      trigger: rec.trigger,
+      role: rec.role,
+      targetProviderId: typeof rec.targetProviderId === "string" ? rec.targetProviderId : null,
+      targetModel: typeof rec.targetModel === "string" ? rec.targetModel : null,
+      excludeFamily: typeof rec.excludeFamily === "string" && (MODEL_FAMILIES as readonly string[]).includes(rec.excludeFamily)
+        ? (rec.excludeFamily as ModelFamily)
+        : null,
+      replayText: typeof rec.replayText === "string" ? rec.replayText : null,
+      replayInput: Array.isArray(rec.replayInput)
+        ? rec.replayInput.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+        : null,
+      replayTurnKey: typeof rec.replayTurnKey === "string" ? rec.replayTurnKey : null,
+      reason: rec.reason,
+      queuedAt: rec.queuedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function rowToThreadState(row: ThreadStateRow): ThreadRouterState {
+  return {
+    threadId: row.thread_id,
+    role: isRouterRole(row.role) ? row.role : "primary",
+    pinned: row.pinned !== 0,
+    lastQuotaMigrationAt: row.last_quota_migration_at ?? null,
+    refusalTurnKey: row.refusal_turn_key ?? null,
+    refusalRotations: Math.max(0, Number(row.refusal_rotations) || 0),
+    refusalTriedFamilies: parseFamilies(row.refusal_tried_families_json),
+    pendingMove: parsePendingMove(row.pending_move_json),
+    updatedAt: row.updated_at,
+  };
+}
 
 export interface RoutingLogEntry {
   id: number;
@@ -153,5 +247,131 @@ export class RouterStore {
         detail,
       };
     });
+  }
+
+  getThreadState(threadId: string): ThreadRouterState | null {
+    const cleaned = threadId.trim();
+    if (!cleaned) return null;
+    const row = this.db
+      .prepare("SELECT * FROM router_thread_state WHERE thread_id = ?")
+      .get(cleaned) as ThreadStateRow | undefined;
+    return row ? rowToThreadState(row) : null;
+  }
+
+  ensureThreadState(
+    threadId: string,
+    defaults: { role?: RouterRole; pinned?: boolean } = {},
+  ): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const existing = this.getThreadState(cleaned);
+    if (existing) return existing;
+    const now = this.now();
+    const role: RouterRole = defaults.role ?? "primary";
+    const pinned = defaults.pinned ? 1 : 0;
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO router_thread_state (thread_id, role, pinned, refusal_rotations, updated_at) VALUES (?, ?, ?, 0, ?)",
+      )
+      .run(cleaned, role, pinned, now);
+    return this.getThreadState(cleaned) ?? {
+      threadId: cleaned,
+      role,
+      pinned: Boolean(pinned),
+      lastQuotaMigrationAt: null,
+      refusalTurnKey: null,
+      refusalRotations: 0,
+      refusalTriedFamilies: [],
+      pendingMove: null,
+      updatedAt: now,
+    };
+  }
+
+  setThreadRole(threadId: string, role: RouterRole): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const now = this.now();
+    this.ensureThreadState(cleaned, { role });
+    this.db
+      .prepare("UPDATE router_thread_state SET role = ?, updated_at = ? WHERE thread_id = ?")
+      .run(role, now, cleaned);
+    return this.getThreadState(cleaned)!;
+  }
+
+  setThreadPinned(threadId: string, pinned: boolean, role?: RouterRole): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const now = this.now();
+    this.ensureThreadState(cleaned, { role: role ?? "primary", pinned });
+    if (role) {
+      this.db
+        .prepare("UPDATE router_thread_state SET pinned = ?, role = ?, pending_move_json = CASE WHEN ? = 1 THEN NULL ELSE pending_move_json END, updated_at = ? WHERE thread_id = ?")
+        .run(pinned ? 1 : 0, role, pinned ? 1 : 0, now, cleaned);
+    } else {
+      this.db
+        .prepare("UPDATE router_thread_state SET pinned = ?, pending_move_json = CASE WHEN ? = 1 THEN NULL ELSE pending_move_json END, updated_at = ? WHERE thread_id = ?")
+        .run(pinned ? 1 : 0, pinned ? 1 : 0, now, cleaned);
+    }
+    return this.getThreadState(cleaned)!;
+  }
+
+  recordQuotaMigration(threadId: string, at?: number): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const ts = at ?? this.now();
+    this.ensureThreadState(cleaned);
+    this.db
+      .prepare("UPDATE router_thread_state SET last_quota_migration_at = ?, updated_at = ? WHERE thread_id = ?")
+      .run(ts, ts, cleaned);
+    return this.getThreadState(cleaned)!;
+  }
+
+  recordRefusalRotation(threadId: string, turnKey: string, refusedFamily: ModelFamily): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const now = this.now();
+    const existing = this.ensureThreadState(cleaned);
+    const sameTurn = existing.refusalTurnKey === turnKey;
+    const rotations = sameTurn ? existing.refusalRotations + 1 : 1;
+    const tried = sameTurn
+      ? [...new Set([...existing.refusalTriedFamilies, refusedFamily])]
+      : [refusedFamily];
+    this.db
+      .prepare(
+        "UPDATE router_thread_state SET refusal_turn_key = ?, refusal_rotations = ?, refusal_tried_families_json = ?, updated_at = ? WHERE thread_id = ?",
+      )
+      .run(turnKey, rotations, JSON.stringify(tried), now, cleaned);
+    return this.getThreadState(cleaned)!;
+  }
+
+  resetRefusalRotations(threadId: string): void {
+    const cleaned = threadId.trim();
+    const existing = this.getThreadState(cleaned);
+    if (!existing || (existing.refusalRotations === 0 && existing.refusalTurnKey === null && existing.refusalTriedFamilies.length === 0)) {
+      return;
+    }
+    this.db
+      .prepare(
+        "UPDATE router_thread_state SET refusal_turn_key = NULL, refusal_rotations = 0, refusal_tried_families_json = NULL, updated_at = ? WHERE thread_id = ?",
+      )
+      .run(this.now(), cleaned);
+  }
+
+  setPendingMigration(threadId: string, pending: PendingMigration | null): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const now = this.now();
+    this.ensureThreadState(cleaned);
+    this.db
+      .prepare("UPDATE router_thread_state SET pending_move_json = ?, updated_at = ? WHERE thread_id = ?")
+      .run(pending ? JSON.stringify(pending) : null, now, cleaned);
+    return this.getThreadState(cleaned)!;
+  }
+
+  listPendingMigrations(): ThreadRouterState[] {
+    const rows = this.db
+      .prepare("SELECT * FROM router_thread_state WHERE pending_move_json IS NOT NULL ORDER BY updated_at ASC")
+      .all() as ThreadStateRow[];
+    return rows.map(rowToThreadState).filter((state) => state.pendingMove !== null);
+  }
+
+  deleteThreadState(threadId: string): void {
+    const cleaned = threadId.trim();
+    if (!cleaned) return;
+    this.db.prepare("DELETE FROM router_thread_state WHERE thread_id = ?").run(cleaned);
   }
 }

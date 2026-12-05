@@ -15,6 +15,7 @@ import type {
   RouterResolveOutput,
   RouterStatusOutput,
   SkippedCandidate,
+  ThreadRouterStateView,
 } from "./contract";
 import { CooldownTracker } from "./cooldown";
 import {
@@ -31,9 +32,21 @@ import {
   type PermissionMode,
   type RouterRole,
 } from "./shared";
-import type { RouterStore, RoutingLogEntry } from "./store";
+import type { RouterStore, RoutingLogEntry, ThreadRouterState } from "./store";
 
 export const NEW_ASSIGNMENT_HIGH_USAGE_PERCENT = 80;
+
+function toThreadStateView(state: ThreadRouterState): ThreadRouterStateView {
+  return {
+    threadId: state.threadId,
+    role: state.role,
+    pinned: state.pinned,
+    lastQuotaMigrationAt: state.lastQuotaMigrationAt,
+    refusalTurnKey: state.refusalTurnKey,
+    refusalRotations: state.refusalRotations,
+    updatedAt: state.updatedAt,
+  };
+}
 
 export interface LiveProviderModel {
   model: string;
@@ -236,15 +249,21 @@ export class ModelRouterService {
     return (this.deps.now ?? Date.now)();
   }
 
-  /** Records an overload / 429 on a (providerId, model) pair so new assignments steer away. */
-  recordOverload(providerId: string, model: string, reason?: string | null): void {
-    this.cooldowns.record(candidateKey(providerId, model), reason);
+  /** Records an overload / 429 on a (providerId, model) pair (or provider-wide when model is null/empty) so new assignments steer away. */
+  recordOverload(providerId: string, model: string | null | undefined, reason?: string | null): void {
+    const cleanedModel = model?.trim() ?? "";
+    const key = cleanedModel ? candidateKey(providerId, cleanedModel) : providerId.trim();
+    if (!key) return;
+    this.cooldowns.record(key, reason);
     this.deps.changed?.();
   }
 
-  /** Clears a cooldown for a (providerId, model) pair. */
-  clearCooldown(providerId: string, model: string): void {
-    this.cooldowns.clear(candidateKey(providerId, model));
+  /** Clears a cooldown for a (providerId, model) pair or provider-level key. */
+  clearCooldown(providerId: string, model?: string | null): void {
+    const cleanedModel = model?.trim() ?? "";
+    const key = cleanedModel ? candidateKey(providerId, cleanedModel) : providerId.trim();
+    if (!key) return;
+    this.cooldowns.clear(key);
     this.deps.changed?.();
   }
 
@@ -275,6 +294,45 @@ export class ModelRouterService {
     return { entries: this.deps.store.listLog(options) };
   }
 
+  getThreadState(threadId: string): ThreadRouterStateView {
+    const existing = this.deps.store.getThreadState(threadId);
+    if (existing) return toThreadStateView(existing);
+    // Untracked threads without an explicit router_thread_state row are treated as pinned/unmanaged.
+    return {
+      threadId: threadId.trim(),
+      role: "primary",
+      pinned: true,
+      lastQuotaMigrationAt: null,
+      refusalTurnKey: null,
+      refusalRotations: 0,
+      updatedAt: 0,
+    };
+  }
+
+  setThreadPinned(threadId: string, pinned: boolean, role?: RouterRole): ThreadRouterStateView {
+    const next = this.deps.store.setThreadPinned(threadId, pinned, role);
+    this.deps.changed?.();
+    return toThreadStateView(next);
+  }
+
+  setThreadRole(threadId: string, role: RouterRole): ThreadRouterStateView {
+    const next = this.deps.store.setThreadRole(threadId, role);
+    this.deps.changed?.();
+    return toThreadStateView(next);
+  }
+
+  /** Evaluates live quota usage for an active thread's (providerId, model) pair. */
+  async candidateUsage(
+    providerId: string,
+    model: string,
+    refresh = false,
+  ): Promise<{ state: CandidateState; usagePercent: number | null; resetAt: number | null }> {
+    const accounts = await this.deps.accounts(refresh).catch(
+      () => ({ checkedAt: this.now(), sources: [], accounts: [], warnings: [], dismissed: [] } as AccountsStatus),
+    );
+    return this.evaluateAccountHealth(providerId, model, accounts);
+  }
+
   private async evaluateCandidate(
     key: string,
     liveProviders: readonly LiveProviderInfo[],
@@ -302,6 +360,8 @@ export class ModelRouterService {
 
     const cooldown =
       this.cooldowns.active(key) ??
+      this.cooldowns.active(providerId) ??
+      (liveProvider ? this.cooldowns.active(liveProvider.id) : null) ??
       (liveProvider && liveModel ? this.cooldowns.active(candidateKey(liveProvider.id, liveModel)) : null);
 
     let state: CandidateState = "ready";
@@ -443,16 +503,21 @@ export class ModelRouterService {
 
     let pool = eligible;
     let familyNote: string | null = null;
-    if (rawInput.excludeFamily) {
-      const differentFamily = eligible.filter((item) => item.view.family !== rawInput.excludeFamily);
-      const sameFamily = eligible.filter((item) => item.view.family === rawInput.excludeFamily);
+    const excludedFamilies = new Set<ModelFamily>();
+    if (rawInput.excludeFamily) excludedFamilies.add(rawInput.excludeFamily);
+    if (rawInput.excludeFamilies?.length) {
+      for (const fam of rawInput.excludeFamilies) excludedFamilies.add(fam);
+    }
+    if (excludedFamilies.size > 0) {
+      const differentFamily = eligible.filter((item) => !excludedFamilies.has(item.view.family));
+      const sameFamily = eligible.filter((item) => excludedFamilies.has(item.view.family));
       if (differentFamily.length > 0) {
         for (const item of sameFamily) {
           skipped.push({
             key: item.view.key,
             providerId: item.view.liveProviderId ?? item.view.providerId,
             model: item.view.liveModel ?? item.view.model,
-            reason: `excluded_family:${rawInput.excludeFamily}`,
+            reason: `excluded_family:${item.view.family}`,
           });
         }
         pool = differentFamily;
@@ -463,7 +528,7 @@ export class ModelRouterService {
             key: item.view.key,
             providerId: item.view.liveProviderId ?? item.view.providerId,
             model: item.view.liveModel ?? item.view.model,
-            reason: `excluded_family:${rawInput.excludeFamily}`,
+            reason: `excluded_family:${item.view.family}`,
           });
         }
         pool = [];

@@ -169,6 +169,16 @@ export function setupPlatformLifecycle({
   });
   bb.onDispose(() => moveProvider.dispose());
 
+  // Phase 2 Model Router: fluent in-place migration on quota depletion (429 / >=95%) and model refusals.
+  const routerMigration = router.attachMigration({
+    moveProvider,
+    shouldSkipThread: (thread) => isClassifier(thread.title) || !!learning.review(thread.id) || isAsk(thread.id),
+  });
+  triggers.every("router-proactive-quota", 60_000, () =>
+    routerMigration.checkRunningThreadsQuota().catch((error) => bb.log.warn(`Model router proactive quota check failed: ${errorText(error)}`)),
+  );
+  bb.onDispose(() => routerMigration.dispose());
+
   return {
     health,
     auth,
