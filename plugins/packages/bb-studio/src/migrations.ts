@@ -1470,11 +1470,17 @@ export const MIGRATIONS: string[] = [
   // Keep as thread forks the ask (src/ask/service.ts): the row points at the fork, a conversation of the Bot.
   `ALTER TABLE asks ADD COLUMN kept_thread_id TEXT;
    CREATE INDEX IF NOT EXISTS asks_kept_thread ON asks (kept_thread_id) WHERE kept_thread_id IS NOT NULL;`,
-  // Right-click pins on design screens (src/design/server/store.ts): a stable per-design pin number,
-  // the click point on the page as percent of the frame, the point inside the element (0-1), the element's role
-  // and accessible name, and each design's next pin number (never reused; its own table, so
-  // design rows stay as they are). Older comments get pins in
-  // creation order and keep no point.
+  // Ask v2 (src/ask/profiles.ts): each chat's profile (every earlier ask is an Instant chat), the profile it was
+  // handed off to, and the hand-off turn's message (its "Handed off to" divider).
+  `ALTER TABLE asks ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'instant';
+   ALTER TABLE asks ADD COLUMN handed_off_to TEXT;
+   ALTER TABLE asks ADD COLUMN handoff_seq INTEGER;`,
+  // Design comments (src/design/server/store.ts): right-click pins (a stable per-design pin number, the click
+  // point on the page as percent of the frame, the point inside the element (0-1), the element's role and
+  // accessible name, each design's next pin number, never reused; older comments get pins in creation order
+  // and keep no point); replies to a comment (the user's and the agent's); the marks drawn with a comment
+  // (JSON, src/design/sketch.ts); and every state each screen has had, numbered from 1 per screen (screens
+  // that exist now become version 1).
   `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
    ALTER TABLE design_comments ADD COLUMN x REAL;
    ALTER TABLE design_comments ADD COLUMN y REAL;
@@ -1492,11 +1498,8 @@ export const MIGRATIONS: string[] = [
        next_pin INTEGER NOT NULL
      );
    INSERT INTO design_pin_counters (design_id, next_pin)
-     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;`,
-  // Design comments as threads, sketches and screen versions (src/design/server/store.ts): replies to a
-  // comment (the user's and the agent's), the marks drawn with a comment (JSON, src/design/sketch.ts),
-  // and every state each screen has had, numbered from 1 per screen. Screens that exist now become version 1.
-  `CREATE TABLE IF NOT EXISTS design_comment_replies (
+     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;
+   CREATE TABLE IF NOT EXISTS design_comment_replies (
        id TEXT PRIMARY KEY,
        comment_id TEXT NOT NULL REFERENCES design_comments(id) ON DELETE CASCADE,
        author TEXT NOT NULL,

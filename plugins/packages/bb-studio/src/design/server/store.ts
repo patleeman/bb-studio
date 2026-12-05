@@ -66,11 +66,10 @@ export const MIGRATIONS = [
        created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL
      );`,
-  // Right-click pins on design screens: a stable per-design pin number,
-  // the click point on the page as percent of the frame, the point inside the element (0-1), the element's role
-  // and accessible name, and each design's next pin number (never reused; its own table, so
-  // design rows stay as they are). Older comments get pins in
-  // creation order and keep no point.
+  // Design comments: right-click pins (a stable per-design pin number, the click point on the page as percent
+  // of the frame, the point inside the element (0-1), the element's role and accessible name, each design's
+  // next pin number, never reused; older comments get pins in creation order and keep no point); replies;
+  // the marks drawn with a comment; and every state each screen has had, numbered from 1 per screen.
   `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
    ALTER TABLE design_comments ADD COLUMN x REAL;
    ALTER TABLE design_comments ADD COLUMN y REAL;
@@ -88,11 +87,8 @@ export const MIGRATIONS = [
        next_pin INTEGER NOT NULL
      );
    INSERT INTO design_pin_counters (design_id, next_pin)
-     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;`,
-  // Design comments as threads, sketches and screen versions (src/design/server/store.ts): replies to a
-  // comment (the user's and the agent's), the marks drawn with a comment (JSON, src/design/sketch.ts),
-  // and every state each screen has had, numbered from 1 per screen. Screens that exist now become version 1.
-  `CREATE TABLE IF NOT EXISTS design_comment_replies (
+     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;
+   CREATE TABLE IF NOT EXISTS design_comment_replies (
        id TEXT PRIMARY KEY,
        comment_id TEXT NOT NULL REFERENCES design_comments(id) ON DELETE CASCADE,
        author TEXT NOT NULL,
