@@ -1,7 +1,8 @@
 // The script the screen route adds to every screen. Screens run sandboxed
 // with an opaque origin, so the canvas can't look inside them; this script
-// answers it over postMessage instead. In comment mode it outlines the
-// element under the pointer and reports the one clicked; on request it
+// answers it over postMessage instead. A right-click (or a click in
+// comment mode) reports the spot and the element under it, so the canvas
+// can open a comment there; on request, and again as the screen scrolls, it
 // reports where pinned elements are, so the canvas can place their pins.
 // Messages carry `bbDesign` so the screen's own messages pass untouched.
 // Bump SCREEN_SCRIPT_VERSION (src/shared.ts) whenever this script changes.
@@ -34,6 +35,75 @@ const SCREEN_AGENT = String.raw`(() => {
       node = parent;
     }
     return parts.length ? "body > " + parts.join(" > ") : "body";
+  }
+
+  // Viewport (frame) pixels: what pins are placed in.
+  function clientRectOf(element) {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+  }
+  const frameSize = () => ({ width: window.innerWidth, height: window.innerHeight });
+
+  // A click on an icon's path or a button's label means the icon or the button;
+  // on formatted words (an <em> in a heading), their heading. A span is kept: it often holds a value.
+  const FORMATTING = /^(BR|EM|STRONG|B|I|U|S|SMALL|MARK|SUB|SUP)$/;
+  const CONTROL = "button, a[href], input, select, textarea, label, summary, [role='button'], [role='link'], [role='tab'], [role='menuitem'], [role='checkbox'], [role='switch'], [role='radio'], [role='option']";
+  function subjectOf(element) {
+    const svg = element.closest("svg");
+    if (svg) element = svg;
+    const control = element.closest(CONTROL);
+    if (control) return control;
+    while (FORMATTING.test(element.tagName) && !element.id && element.parentElement && element.parentElement !== document.body) element = element.parentElement;
+    return element;
+  }
+
+  // Keep in step with ROLE_WORDS in src/design/pins.ts, which words them for the agent.
+  const ROLES = { NAV: "navigation", HEADER: "banner", FOOTER: "contentinfo", MAIN: "main", ASIDE: "complementary", FORM: "form", UL: "list", OL: "list", LI: "listitem", TABLE: "table", TR: "row", TD: "cell", TH: "columnheader", DIALOG: "dialog", P: "paragraph", SECTION: "region", ARTICLE: "article", IMG: "img", PICTURE: "img", VIDEO: "video", SELECT: "combobox", TEXTAREA: "textbox", SUMMARY: "button", BUTTON: "button", LABEL: "label", PROGRESS: "progressbar" };
+  function roleOf(element) {
+    const explicit = (element.getAttribute("role") || "").trim().split(/\s+/)[0];
+    if (explicit) return explicit;
+    const tag = element.tagName.toUpperCase();
+    if (tag === "A") return element.hasAttribute("href") ? "link" : "";
+    if (/^H[1-6]$/.test(tag)) return "heading";
+    if (tag === "SVG") return element.querySelector("title") || element.getAttribute("aria-label") ? "img" : "icon";
+    if (tag === "INPUT") {
+      const type = (element.getAttribute("type") || "text").toLowerCase();
+      return { button: "button", submit: "button", reset: "button", checkbox: "checkbox", radio: "radio", range: "slider", search: "searchbox", image: "button" }[type] || "textbox";
+    }
+    return ROLES[tag] || "";
+  }
+  function nameOf(element) {
+    const attr = (name) => (element.getAttribute(name) || "").trim();
+    const labelledBy = attr("aria-labelledby");
+    if (labelledBy) {
+      const text = labelledBy.split(/\s+/).map((id) => (document.getElementById(id) || {}).textContent || "").join(" ").replace(/\s+/g, " ").trim();
+      if (text) return text;
+    }
+    const direct = attr("aria-label") || attr("alt") || attr("title");
+    if (direct) return direct;
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName)) {
+      const label = (element.id && document.querySelector("label[for='" + CSS.escape(element.id) + "']")) || element.closest("label");
+      const text = label ? (label.textContent || "").replace(/\s+/g, " ").trim() : "";
+      return text || attr("placeholder") || (/^(submit|button|reset)$/i.test(element.type) ? element.value : "");
+    }
+    if (element.tagName.toUpperCase() === "SVG") return ((element.querySelector("title") || {}).textContent || "").trim();
+    return "";
+  }
+
+  /** Reports a spot to comment on: the point, and the element under it. */
+  function pick(event, element) {
+    const html = element.outerHTML;
+    post({
+      type: "pick",
+      selector: selectorFor(element),
+      html: html.length > 4000 ? html.slice(0, 4000) + "…" : html,
+      text: (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 300),
+      role: roleOf(element).slice(0, 40),
+      name: nameOf(element).replace(/\s+/g, " ").slice(0, 200),
+      point: { x: event.clientX, y: event.clientY },
+      rect: clientRectOf(element),
+      frame: frameSize(),
+    });
   }
 
   function rectOf(element) {
@@ -119,14 +189,20 @@ const SCREEN_AGENT = String.raw`(() => {
     if (!element) return;
     event.preventDefault();
     event.stopPropagation();
-    const html = element.outerHTML;
-    post({
-      type: "pick",
-      selector: selectorFor(element),
-      html: html.length > 4000 ? html.slice(0, 4000) + "…" : html,
-      text: (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 300),
-      rect: rectOf(element),
-    });
+    showOutline(null);
+    pick(event, subjectOf(element));
+  }, true);
+
+  // Right-click comments on the spot, in any mode. Shift+right-click keeps the browser's menu,
+  // and so does text being typed in place.
+  document.addEventListener("contextmenu", (event) => {
+    if (event.shiftKey) return;
+    const element = target(event);
+    if (!element || element.isContentEditable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    showOutline(null);
+    pick(event, subjectOf(element));
   }, true);
 
   window.addEventListener("message", (event) => {
@@ -140,15 +216,30 @@ const SCREEN_AGENT = String.raw`(() => {
       if (!commenting && !editing) showOutline(null);
     }
     if (data.type === "locate") {
-      const rects = {};
-      for (const selector of data.selectors || []) {
-        let found = null;
-        try { found = document.querySelector(selector); } catch (error) { /* A stale selector finds nothing. */ }
-        rects[selector] = found ? rectOf(found) : null;
-      }
-      post({ type: "rects", rects });
+      located = data.selectors || [];
+      locate();
     }
   });
+
+  // Where pinned elements are now, in frame pixels; again whenever the screen scrolls or resizes.
+  let located = [];
+  let pending = false;
+  function locate() {
+    const rects = {};
+    for (const selector of located) {
+      let found = null;
+      try { found = document.querySelector(selector); } catch (error) { /* A stale selector finds nothing. */ }
+      rects[selector] = found ? clientRectOf(found) : null;
+    }
+    post({ type: "rects", rects, frame: frameSize() });
+  }
+  const relocate = () => {
+    if (pending || !located.length) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; locate(); });
+  };
+  window.addEventListener("scroll", relocate, true);
+  window.addEventListener("resize", relocate);
 
   // Live screens sit on a pan-and-zoom canvas. Gestures the screen can't use
   // itself (pinch, ⌘/Ctrl-scroll, scrolling past an edge) go to the canvas.
@@ -178,6 +269,12 @@ const SCREEN_AGENT = String.raw`(() => {
     if (event.code === "Space" && !event.repeat && !typing(event)) { event.preventDefault(); post({ type: "space", down: true }); }
   });
   window.addEventListener("keyup", (event) => { if (event.code === "Space") post({ type: "space", down: false }); });
+  // C comments on the next click, as it does on the canvas; Escape leaves that.
+  window.addEventListener("keydown", (event) => {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
+    if (event.key === "c" || event.key === "C") post({ type: "comment-key" });
+    else if (event.key === "Escape") post({ type: "escape" });
+  });
 
   post({ type: "ready" });
 })();`;

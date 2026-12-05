@@ -27,7 +27,7 @@ const HTTP = `/api/v1/plugins/studio/http/${ROUTE_SEGMENT}`;
  * cached forever per revision, so bump this whenever that script changes, or
  * open canvases keep the old copy.
  */
-export const SCREEN_SCRIPT_VERSION = 7;
+export const SCREEN_SCRIPT_VERSION = 8;
 
 /** `v` changes with every revision and `s` with the screen script, so frames reload only when either changed. */
 export function screenUrl(designId: string, screenId: string, updatedAt: number): string {
@@ -174,6 +174,18 @@ export type CommentView = {
   createdAt: number;
   /** Whether it went to the design's conversation. */
   sent: boolean;
+  /** Its number on the design's pins; stays the same as others resolve. */
+  pin: number;
+  /** Where it was dropped, as a percent of the frame; null for comments from before pins kept a point. */
+  x: number | null;
+  y: number | null;
+  /** The point inside the element's box, 0–1. */
+  elementX: number | null;
+  elementY: number | null;
+  elementRole: string;
+  elementName: string;
+  /** The element's tag, for naming a plain box. */
+  elementTag: string;
 };
 
 export type DesignView = {

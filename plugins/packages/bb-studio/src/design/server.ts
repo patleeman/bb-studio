@@ -27,6 +27,7 @@ import { DesignStore, displayName, type Writer } from "./server/store";
 import { designProvider, screenText } from "./server/provider";
 import { designBackupHandlers } from "./server/backup";
 import { withScreenScript } from "./server/screen-script";
+import { describeElement, describePosition } from "./pins";
 import { runDesignReview } from "./server/review-runner";
 import { MAX_REVIEWS_IN_A_ROW, ReviewQueue } from "./server/review-queue";
 import type { CommentRow, DesignRow, ScreenRow } from "./server/store";
@@ -71,20 +72,35 @@ export interface BuiltinDesigns {
   dispose(): void;
 }
 
-/** What the agent receives for a comment: the note, the element, and how to act on it. */
-export function commentMessage(design: Pick<DesignRow, "id" | "name">, comment: CommentRow): string {
+/**
+ * What the agent receives for a comment: which pin on which screen, the
+ * spot and the element under it, the note, and how to act on it.
+ * `screen` is the comment's screen, when it still exists.
+ */
+export function commentMessage(design: Pick<DesignRow, "id" | "name">, comment: CommentRow, screen?: Pick<ScreenRow, "title" | "caption" | "viewport" | "html"> | null): string {
   const name = design.name.trim() || "Untitled design";
+  const screenName = screen ? (screen.title.trim() || screen.caption.trim()) : "";
+  const stepLabel = comment.step && screen ? parseSteps(screen.html).find((step) => step.id === comment.step)?.label : undefined;
+  const where = [
+    `screen ${comment.screen_id}${screenName ? ` "${screenName}"` : ""}`,
+    comment.step ? `, step "${comment.step}"${stepLabel && stepLabel !== comment.step ? ` (${stepLabel})` : ""}` : "",
+  ].join("");
+  const element = describeElement({ role: comment.element_role, name: comment.element_name, text: comment.element_text, html: comment.element_html });
+  const position = comment.x !== null && comment.y !== null ? describePosition({ x: comment.x, y: comment.y }, frameSize(screen?.viewport ?? "desktop")) : "";
+  const spot = [element, position ? `at ${position}` : ""].filter(Boolean).join(", ");
+  const text = comment.element_text.trim();
   return [
-    `Comment on screen ${comment.screen_id}${comment.step ? `, step "${comment.step}"` : ""} of the design "${name}" (id ${design.id}, comment ${comment.id}):`,
+    `Comment${comment.pin ? ` pin ${comment.pin}` : ""} on ${where} of the design "${name}" (id ${design.id}, comment ${comment.id}):`,
     "",
     ...comment.body.split("\n").map((line) => `> ${line}`),
     "",
-    `On this element (selector \`${comment.selector}\`):`,
+    ...(spot ? [`Where: ${spot}.`] : []),
+    `Element: selector \`${comment.selector}\`${text ? `, text "${text.length > 160 ? `${text.slice(0, 159)}…` : text}"` : ""}`,
     "```html",
     comment.element_html,
     "```",
     "",
-    "Change only what the comment asks, with design_screen (op: edit). Then resolve it with design_review (op: resolve).",
+    `Change only what the comment asks, on screen ${comment.screen_id}, with design_screen (op: edit). Then resolve it with design_review (op: resolve, commentIds: ["${comment.id}"]).`,
   ].join("\n");
 }
 
@@ -168,7 +184,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     const pending = sendingComments.get(comment.id);
     if (pending) return pending;
     const task = (async () => {
-      await bb.sdk.threads.send({ threadId: row.thread_id!, input: [{ type: "text", text: commentMessage(row, comment), mentions: [] }], mode: "queue-if-active" });
+      await bb.sdk.threads.send({ threadId: row.thread_id!, input: [{ type: "text", text: commentMessage(row, comment, store.screen(row.id, comment.screen_id)), mentions: [] }], mode: "queue-if-active" });
       store.markSent(comment.id);
     })().finally(() => sendingComments.delete(comment.id));
     sendingComments.set(comment.id, task);
@@ -192,12 +208,12 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       if (store.delete(id)) changed(id, Date.now(), "app");
       return { ok: true };
     },
-    async "designs.addComment"({ designId, screenId, step, selector, elementHtml, elementText, body, send }) {
+    async "designs.addComment"({ designId, screenId, step, selector, elementHtml, elementText, body, send, anchor, elementRole, elementName }) {
       const row = store.get(designId);
       if (!row) throw new Error("Design not found.");
       if (!store.screen(designId, screenId)) throw new Error(`Screen ${screenId} not found.`);
       if (send && !row.thread_id) throw new Error("This design has no conversation yet. Start one with Chat, then send the comment.");
-      const comment = store.addComment(designId, { screenId, step, selector, elementHtml, elementText, body });
+      const comment = store.addComment(designId, { screenId, step, selector, elementHtml, elementText, body, anchor, elementRole, elementName });
       reviews.userChanged(designId);
       changed(designId, store.bump(designId, "editor"), "editor");
       if (send) {
@@ -538,7 +554,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
 
   bb.agents.registerTool({
     name: "design_comments",
-    description: "List the comments the user pinned to elements of a design's screens: each comment's id, screen, the element's selector and markup, and the note. Open comments only unless includeResolved is set.",
+    description: "List the comments the user pinned to spots on a design's screens: each comment's id and pin number, its screen and step, the spot (percent of the frame) and the element under it (role, text, selector, markup), and the note. Open comments only unless includeResolved is set.",
     presentation: { label: { pending: "Reading comments", completed: "Read comments" } },
     parameters: z.object({ designId: z.string().min(1), includeResolved: z.boolean().optional() }),
     execute({ designId, includeResolved }) {
@@ -546,7 +562,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       if (!row) return notFound(designId);
       const comments = store.comments(designId, { includeResolved });
       if (!comments.length) return `"${displayName(row)}" has no ${includeResolved ? "" : "open "}comments.`;
-      return comments.map((comment) => [commentMessage(row, comment).split("\n\nChange only")[0], comment.resolved_at ? "(resolved)" : ""].join("\n")).join("\n\n---\n\n");
+      return comments.map((comment) => [commentMessage(row, comment, store.screen(row.id, comment.screen_id)).split("\n\nChange only")[0], comment.resolved_at ? "(resolved)" : ""].join("\n")).join("\n\n---\n\n");
     },
   });
 

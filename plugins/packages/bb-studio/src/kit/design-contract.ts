@@ -11,6 +11,18 @@ const defineRpcContract: typeof sdkDefineRpcContract = (contract) => contract;
 /** A screen id: a round number and an option letter, like "1a". */
 export const DESIGN_SCREEN_ID = /^([1-9][0-9]{0,2})([a-z])$/;
 
+/** Where a comment's pin sits; see src/design/pins.ts. */
+const pinFields = {
+  pin: z.number(),
+  x: z.number().nullable(),
+  y: z.number().nullable(),
+  elementX: z.number().nullable(),
+  elementY: z.number().nullable(),
+  elementRole: z.string(),
+  elementName: z.string(),
+  elementTag: z.string(),
+};
+
 export const designViewSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -43,6 +55,7 @@ export const designViewSchema = z.object({
     body: z.string(),
     createdAt: z.number(),
     sent: z.boolean(),
+    ...pinFields,
   })),
   resolvedComments: z.array(z.object({
     id: z.string(),
@@ -53,6 +66,7 @@ export const designViewSchema = z.object({
     body: z.string(),
     createdAt: z.number(),
     sent: z.boolean(),
+    ...pinFields,
     resolvedAt: z.number(),
   })).optional(),
   review: z.object({
@@ -81,7 +95,7 @@ export const rpcContract = defineRpcContract({
     input: z.object({ id: z.string() }),
     output: z.object({ ok: z.boolean() }),
   },
-  /** Pins a comment to an element of a screen; `send` also posts it to the design's conversation. */
+  /** Pins a comment to a spot on a screen and the element under it; `send` also posts it to the design's conversation. */
   "designs.addComment": {
     input: z.object({
       designId: z.string(),
@@ -92,6 +106,15 @@ export const rpcContract = defineRpcContract({
       elementText: z.string().max(400),
       body: z.string().trim().min(1).max(4000),
       send: z.boolean(),
+      /** Where it was dropped: percent of the frame (0–100) and the point inside the element (0–1). Absent from older clients. */
+      anchor: z.object({
+        x: z.number().min(0).max(100),
+        y: z.number().min(0).max(100),
+        elementX: z.number().min(0).max(1),
+        elementY: z.number().min(0).max(1),
+      }).optional(),
+      elementRole: z.string().max(40).optional(),
+      elementName: z.string().max(200).optional(),
     }),
     output: z.object({ id: z.string(), sent: z.boolean() }),
   },

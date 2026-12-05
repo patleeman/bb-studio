@@ -67,11 +67,14 @@ and keep their wording.
 
 ## Comments
 
-The user can pin comments to elements of a screen. Ones they send to you
-arrive as a message with the comment id, the screen, the element's selector
-and markup, and the note. Make only the change the comment asks for, usually
-with `design_screen (op: edit)` on that element, then mark it done with
-`design_review (op: resolve)`. When the user says "address the comments", read
+The user pins comments to spots on a screen (right-click, or C then click).
+Ones they send to you arrive as a message with the pin number, the screen
+(id, name and step), the spot as a percent of the frame, the element under it
+(as "the "Hand off to thread" button", its selector, text and markup), the
+comment id and the note. The element is what to change; the position only
+says where on the screen it was when pinned. Make only the change the comment
+asks for, usually with `design_screen (op: edit)` on that element, then mark
+it done with `design_review (op: resolve)` and its comment id. When the user says "address the comments", read
 the open ones with `design_review (op: comments)` first.
 
 ## How to work

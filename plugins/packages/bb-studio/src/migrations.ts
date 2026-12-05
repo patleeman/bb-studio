@@ -1470,4 +1470,19 @@ export const MIGRATIONS: string[] = [
   // Keep as thread forks the ask (src/ask/service.ts): the row points at the fork, a conversation of the Bot.
   `ALTER TABLE asks ADD COLUMN kept_thread_id TEXT;
    CREATE INDEX IF NOT EXISTS asks_kept_thread ON asks (kept_thread_id) WHERE kept_thread_id IS NOT NULL;`,
+  // Right-click pins on design screens (src/design/server/store.ts): a stable per-design pin number,
+  // the click point as percent of the frame, the point inside the element (0-1), and the element's role
+  // and accessible name. Older comments get pins in creation order and keep no point.
+  `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
+   ALTER TABLE design_comments ADD COLUMN x REAL;
+   ALTER TABLE design_comments ADD COLUMN y REAL;
+   ALTER TABLE design_comments ADD COLUMN element_x REAL;
+   ALTER TABLE design_comments ADD COLUMN element_y REAL;
+   ALTER TABLE design_comments ADD COLUMN element_role TEXT NOT NULL DEFAULT '';
+   ALTER TABLE design_comments ADD COLUMN element_name TEXT NOT NULL DEFAULT '';
+   UPDATE design_comments SET pin = (
+       SELECT COUNT(*) FROM design_comments AS earlier
+       WHERE earlier.design_id = design_comments.design_id
+         AND (earlier.created_at < design_comments.created_at OR (earlier.created_at = design_comments.created_at AND earlier.id <= design_comments.id))
+     );`,
 ];

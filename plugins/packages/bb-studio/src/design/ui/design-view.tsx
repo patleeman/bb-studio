@@ -6,10 +6,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BarTitle, ICON_BUTTON, Icon, ItemHeader, cn } from "../../kit/app/index";
-import { frameSize, designHref, screenUrl, frameKey, type CommentView, type DesignView, type RoundView, type ScreenStep, type ScreenView, isDeck } from "../shared";
+import { frameSize, designHref, screenUrl, frameKey, type DesignView, type RoundView, type ScreenStep, type ScreenView, isDeck } from "../shared";
 import { useDesign } from "./use-design";
 import { Canvas, type CanvasApi } from "./canvas";
-import { DesignCommentsPanel, Pins, useComments, type Rect } from "./comments";
+import { DesignCommentsPanel, FramePins, nextPin, useComments, useSaveComment, type Layer } from "./comments";
 import { PlayView } from "./play-view";
 
 /** The main-area view: Studio's item header over the full-screen canvas. */
@@ -38,18 +38,6 @@ export function DesignPage({ designId, backLabel, onBack }: { designId: string; 
   );
 }
 
-/** Comment-layer handles each option needs. */
-type Layer = {
-  commenting: boolean;
-  register(screenId: string): (frame: HTMLIFrameElement | null) => void;
-  comments: CommentView[];
-  numbers: Map<string, number>;
-  rects: Record<string, Record<string, Rect | null>>;
-  activeId: string | null;
-  pulse: number;
-  openPin(id: string, pin: HTMLElement): void;
-};
-
 /** The canvas with its floating controls, comments and the player. */
 export function DesignBoard({ design, leftTools, inThread = false }: {
   design: DesignView;
@@ -69,15 +57,12 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
   /** Changes when rounds or options are added, so the canvas places its view again until the user moves it. */
   const fitKey = design.rounds.map((round) => `${round.round}:${round.screens.length}`).join(",");
   const comments = useComments(design, board, canvas);
-  const numbers = new Map(design.comments.map((comment, index) => [comment.id, index + 1]));
+  const save = useSaveComment(design, inThread);
   const [panelOpen, setPanelOpen] = useState(false);
   const [pulse, setPulse] = useState(0);
   const activeId = comments.open?.id ?? null;
-  useEffect(() => {
-    if (comments.commenting || comments.draft) setPanelOpen(true);
-  }, [comments.commenting, comments.draft]);
   const focusPin = (id: string) => {
-    comments.setOpen({ id, anchor: { x: 0, y: 0 } });
+    comments.setOpen({ id });
     const pin = board.current?.querySelector<HTMLElement>(`[data-comment-pin="${CSS.escape(id)}"]`);
     const box = board.current?.getBoundingClientRect();
     if (pin && box) {
@@ -92,14 +77,21 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
     commenting: comments.commenting,
     register: comments.register,
     comments: design.comments,
-    numbers,
     rects: comments.rects,
     activeId,
     pulse,
     openPin: (id) => {
       setPanelOpen(true);
-      comments.setOpen({ id, anchor: { x: 0, y: 0 } });
+      comments.setOpen({ id });
     },
+    draft: comments.draft,
+    nextPin: nextPin(design),
+    saveDraft: async (body) => {
+      if (!comments.draft) return;
+      await save(comments.draft, body);
+      comments.setDraft(null);
+    },
+    cancelDraft: () => comments.setDraft(null),
   };
 
   return (
@@ -123,11 +115,15 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
             <button type="button" aria-pressed={comments.editing} className={cn(MODE_BUTTON, comments.editing && MODE_ON)} onClick={() => comments.setEditing(true)}>
               <Icon name="EditFile" className="size-3.5" /> Edit text
             </button>
-            <button type="button" aria-pressed={comments.commenting} className={cn(MODE_BUTTON, comments.commenting && MODE_ON)} onClick={() => { comments.setCommenting(true); setPanelOpen(true); }}>
-              <Icon name="MessageSquare" className="size-3.5" /> Comment
-              {design.comments.length ? <span className="tabular-nums text-muted-foreground">{design.comments.length}</span> : null}
+            <button type="button" aria-pressed={comments.commenting} title="Comment (C)" className={cn(MODE_BUTTON, comments.commenting && MODE_ON)} onClick={() => comments.setCommenting(true)}>
+              <Icon name="MessageSquarePlus" className="size-3.5" /> Comment
             </button>
           </div>
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+          <button type="button" aria-pressed={panelOpen} aria-label="Comments" title="Comments" className={cn(MODE_BUTTON, panelOpen && MODE_ON)} onClick={() => setPanelOpen((shown) => !shown)}>
+            <Icon name="MessageSquare" className="size-3.5" />
+            <span className="tabular-nums">{design.comments.length}</span>
+          </button>
           <ReviewStatus review={design.review} />
         </>
       }
@@ -152,19 +148,16 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
         </div>
       )}
     </Canvas>
-    {playing && played ? <PlayView key={`${playing.id}:${played.step}:${playing.updatedAt}:${reloads}`} designId={design.id} screen={playing} step={played.step} onClose={() => setPlayed(null)} /> : null}
+    {playing && played ? <PlayView key={`${playing.id}:${played.step}:${playing.updatedAt}:${reloads}`} designId={design.id} screen={playing} step={played.step} layer={layer} onClose={() => setPlayed(null)} /> : null}
     </div>
     {panelOpen ? (
       <DesignCommentsPanel
         key={design.id}
         design={design}
-        draft={comments.draft}
         activeId={activeId}
-        numbers={numbers}
         inThread={inThread}
         onSelect={focusPin}
-        onDraftDone={() => comments.setDraft(null)}
-        onClose={() => { setPanelOpen(false); comments.setDraft(null); comments.setOpen(null); comments.setCommenting(false); }}
+        onClose={() => { setPanelOpen(false); comments.setOpen(null); }}
       />
     ) : null}
     </div>
@@ -269,7 +262,7 @@ function Frame({ designId, screen, step, index = 0, reloads, onPlay, layer }: {
             style={{ width, height }}
           />
         </div>
-        <Pins comments={layer.comments.filter((comment) => frameKey(comment.screenId, comment.step) === key)} numbers={layer.numbers} rects={layer.rects[key]} activeId={layer.activeId} pulse={layer.pulse} onOpen={layer.openPin} />
+        <FramePins layer={layer} frameKey={key} screenId={screen.id} step={step?.id ?? ""} frame={{ width, height }} />
       </div>
     </figure>
   );

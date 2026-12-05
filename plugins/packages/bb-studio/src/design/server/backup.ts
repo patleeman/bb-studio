@@ -54,6 +54,14 @@ const itemSchema = z.object({
     createdAt: time,
     sentAt: time.nullable(),
     resolvedAt: time.nullable(),
+    // Pins; absent from backups made before comments kept a point.
+    pin: z.number().int().min(1).nullable().optional(),
+    x: z.number().min(0).max(100).nullable().optional(),
+    y: z.number().min(0).max(100).nullable().optional(),
+    elementX: z.number().min(0).max(1).nullable().optional(),
+    elementY: z.number().min(0).max(1).nullable().optional(),
+    elementRole: text(100).optional(),
+    elementName: text(1000).optional(),
   })).max(10_000),
 });
 
@@ -113,6 +121,13 @@ export function designBackupHandlers(deps: DesignBackupDeps): BackupHandlers {
             createdAt: comment.created_at,
             sentAt: comment.sent_at,
             resolvedAt: comment.resolved_at,
+            pin: comment.pin,
+            x: comment.x,
+            y: comment.y,
+            elementX: comment.element_x,
+            elementY: comment.element_y,
+            elementRole: comment.element_role,
+            elementName: comment.element_name,
           })),
         };
         for (const screen of screens) await writer.bytesAt(screenFile(row.id, screen.id), Buffer.from(screen.html, "utf8"));
@@ -254,12 +269,19 @@ function writeDesign(db: Database.Database, item: DesignBackupItem, projectId: s
   const existing = db.prepare("SELECT id FROM design_comments WHERE design_id = ?").all(item.id) as Array<{ id: string }>;
   const remove = db.prepare("DELETE FROM design_comments WHERE id = ?");
   for (const { id } of existing) if (!keep.has(id)) remove.run(id);
-  const comment = db.prepare(`INSERT INTO design_comments (id, design_id, screen_id, step, selector, element_html, element_text, body, created_at, sent_at, resolved_at)
-    VALUES (@id, @design_id, @screen_id, @step, @selector, @element_html, @element_text, @body, @created_at, @sent_at, @resolved_at)
+  const comment = db.prepare(`INSERT INTO design_comments (id, design_id, screen_id, step, selector, element_html, element_text, body, created_at, sent_at, resolved_at,
+      pin, x, y, element_x, element_y, element_role, element_name)
+    VALUES (@id, @design_id, @screen_id, @step, @selector, @element_html, @element_text, @body, @created_at, @sent_at, @resolved_at,
+      @pin, @x, @y, @element_x, @element_y, @element_role, @element_name)
     ON CONFLICT(id) DO UPDATE SET screen_id = excluded.screen_id, step = excluded.step, selector = excluded.selector,
       element_html = excluded.element_html, element_text = excluded.element_text, body = excluded.body,
-      created_at = excluded.created_at, sent_at = excluded.sent_at, resolved_at = excluded.resolved_at
+      created_at = excluded.created_at, sent_at = excluded.sent_at, resolved_at = excluded.resolved_at,
+      pin = excluded.pin, x = excluded.x, y = excluded.y, element_x = excluded.element_x, element_y = excluded.element_y,
+      element_role = excluded.element_role, element_name = excluded.element_name
     WHERE design_comments.design_id = excluded.design_id`);
+  // Backups from before pins number their comments in creation order.
+  const ordered = [...item.comments].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  const pins = new Map(ordered.map((meta, index) => [meta.id, index + 1]));
   for (const meta of item.comments) {
     const values: CommentRow = {
       id: meta.id,
@@ -273,6 +295,13 @@ function writeDesign(db: Database.Database, item: DesignBackupItem, projectId: s
       created_at: meta.createdAt,
       sent_at: meta.sentAt,
       resolved_at: meta.resolvedAt,
+      pin: meta.pin ?? pins.get(meta.id) ?? null,
+      x: meta.x ?? null,
+      y: meta.y ?? null,
+      element_x: meta.elementX ?? null,
+      element_y: meta.elementY ?? null,
+      element_role: meta.elementRole ?? "",
+      element_name: meta.elementName ?? "",
     };
     comment.run(values);
   }

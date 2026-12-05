@@ -4126,8 +4126,16 @@ public enum Studio {
     public var body: String?
     public var createdAt: Double?
     public var sent: Bool?
+    public var pin: Double?
+    public var x: Double?
+    public var y: Double?
+    public var elementX: Double?
+    public var elementY: Double?
+    public var elementRole: String?
+    public var elementName: String?
+    public var elementTag: String?
 
-    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil) {
+    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, pin: Double? = nil, x: Double? = nil, y: Double? = nil, elementX: Double? = nil, elementY: Double? = nil, elementRole: String? = nil, elementName: String? = nil, elementTag: String? = nil) {
       self.id = id
       self.screenId = screenId
       self.step = step
@@ -4136,6 +4144,14 @@ public enum Studio {
       self.body = body
       self.createdAt = createdAt
       self.sent = sent
+      self.pin = pin
+      self.x = x
+      self.y = y
+      self.elementX = elementX
+      self.elementY = elementY
+      self.elementRole = elementRole
+      self.elementName = elementName
+      self.elementTag = elementTag
     }
   }
 
@@ -4148,9 +4164,17 @@ public enum Studio {
     public var body: String?
     public var createdAt: Double?
     public var sent: Bool?
+    public var pin: Double?
+    public var x: Double?
+    public var y: Double?
+    public var elementX: Double?
+    public var elementY: Double?
+    public var elementRole: String?
+    public var elementName: String?
+    public var elementTag: String?
     public var resolvedAt: Double?
 
-    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, resolvedAt: Double? = nil) {
+    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, pin: Double? = nil, x: Double? = nil, y: Double? = nil, elementX: Double? = nil, elementY: Double? = nil, elementRole: String? = nil, elementName: String? = nil, elementTag: String? = nil, resolvedAt: Double? = nil) {
       self.id = id
       self.screenId = screenId
       self.step = step
@@ -4159,6 +4183,14 @@ public enum Studio {
       self.body = body
       self.createdAt = createdAt
       self.sent = sent
+      self.pin = pin
+      self.x = x
+      self.y = y
+      self.elementX = elementX
+      self.elementY = elementY
+      self.elementRole = elementRole
+      self.elementName = elementName
+      self.elementTag = elementTag
       self.resolvedAt = resolvedAt
     }
   }

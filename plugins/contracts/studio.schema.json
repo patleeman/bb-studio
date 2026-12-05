@@ -30994,6 +30994,42 @@
                         },
                         "sent": {
                           "type": "boolean"
+                        },
+                        "pin": {
+                          "type": "number"
+                        },
+                        "x": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "y": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementX": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementY": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementRole": {
+                          "type": "string"
+                        },
+                        "elementName": {
+                          "type": "string"
+                        },
+                        "elementTag": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -31004,7 +31040,15 @@
                         "elementText",
                         "body",
                         "createdAt",
-                        "sent"
+                        "sent",
+                        "pin",
+                        "x",
+                        "y",
+                        "elementX",
+                        "elementY",
+                        "elementRole",
+                        "elementName",
+                        "elementTag"
                       ],
                       "additionalProperties": false
                     }
@@ -31038,6 +31082,42 @@
                         "sent": {
                           "type": "boolean"
                         },
+                        "pin": {
+                          "type": "number"
+                        },
+                        "x": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "y": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementX": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementY": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementRole": {
+                          "type": "string"
+                        },
+                        "elementName": {
+                          "type": "string"
+                        },
+                        "elementTag": {
+                          "type": "string"
+                        },
                         "resolvedAt": {
                           "type": "number"
                         }
@@ -31051,6 +31131,14 @@
                         "body",
                         "createdAt",
                         "sent",
+                        "pin",
+                        "x",
+                        "y",
+                        "elementX",
+                        "elementY",
+                        "elementRole",
+                        "elementName",
+                        "elementTag",
                         "resolvedAt"
                       ],
                       "additionalProperties": false
@@ -31231,6 +31319,45 @@
           },
           "send": {
             "type": "boolean"
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "elementX": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "elementY": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "elementX",
+              "elementY"
+            ]
+          },
+          "elementRole": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "elementName": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "required": [

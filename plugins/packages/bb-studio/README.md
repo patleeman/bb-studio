@@ -2337,12 +2337,19 @@ The same deck presented with Play and moved on with →: "Why it matters",
   (←/→, Space, Page Up/Down, Home, End, **Full screen**, **Export PDF**,
   **Download HTML**).
 - **Edit text and comments.** In **Edit text** mode, click text on a screen
-  and type over it; the change is written into the screen's HTML. In
-  **Comment** mode, click an element: a draft opens in the same **Comments**
-  panel as pages, and the comment pins to the element and goes, with the
-  element's selector and markup, to the design's thread (**Send to agent**
-  sends one that wasn't). Clicking a comment pans to its pin; clicking a pin
-  opens its comment.
+  and type over it; the change is written into the screen's HTML. To
+  comment, right-click a spot on a screen (on the canvas or in **Play**), or
+  press **C** (or choose **Comment**) and click: a comment box opens at that
+  spot. **Enter** saves it, **Esc** drops it, and **Shift**-right-click keeps
+  the browser's menu. The comment becomes a numbered pin at that point; it
+  keeps the point inside the element under it, so it follows the element as
+  the screen changes, and the point on the frame for when the element is
+  gone. It goes to the design's thread with its pin number, screen and step,
+  position, the element (role, text, selector and markup) and the note
+  (**Send to agent** sends one that wasn't). Hovering a pin shows its
+  comment; clicking it opens its row in the **Comments** list (the toolbar's
+  comment count), and clicking a row pans to its pin. Resolved comments drop
+  their pins.
 - **Card in the agent's reply** (`::design{id="…"}`) with the newest round's
   first screens. It opens the design in the thread's **Studio** tab beside
   the chat; back from it, the tab lists the thread's items, designs among them.

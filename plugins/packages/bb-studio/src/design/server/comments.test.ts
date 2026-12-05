@@ -41,10 +41,103 @@ describe("design comments", () => {
     const row = store.create({ name: "Onboarding", by: "app" });
     const comment = store.addComment(row.id, { screenId: "1b", selector: "#cta", elementHtml: '<button id="cta">Go</button>', elementText: "Go", body: "Say Continue\nand make it green" });
     const message = commentMessage(row, comment);
-    expect(message).toContain(`screen 1b of the design "Onboarding" (id ${row.id}, comment ${comment.id})`);
+    expect(message).toContain(`Comment pin 1 on screen 1b of the design "Onboarding" (id ${row.id}, comment ${comment.id})`);
     expect(message).toContain("> Say Continue\n> and make it green");
+    expect(message).toContain('Where: the "Go" button.');
     expect(message).toContain('```html\n<button id="cta">Go</button>\n```');
-    expect(message).toContain("design_review (op: resolve)");
+    expect(message).toContain(`design_review (op: resolve, commentIds: ["${comment.id}"])`);
+  });
+
+  it("tells the agent which pin, on which named screen and step, at which spot on which element", () => {
+    const store = memoryStore();
+    const row = store.create({ name: "Inbox", by: "app" });
+    const html = `<meta name="bb-design-steps" content="list=Thread list; detail=Thread detail"><button id="handoff"><svg></svg><span>Hand off to thread</span></button>`;
+    store.writeScreen(row.id, { id: "2a", html, title: "Compact inbox", viewport: "desktop" }, "agent");
+    store.addComment(row.id, { screenId: "2a", selector: "h1", elementHtml: "<h1>Inbox</h1>", elementText: "Inbox", body: "first" });
+    const comment = store.addComment(row.id, {
+      screenId: "2a",
+      step: "detail",
+      selector: "#handoff",
+      elementHtml: '<button id="handoff"><svg></svg><span>Hand off to thread</span></button>',
+      elementText: "Hand off to thread",
+      elementRole: "button",
+      elementName: "",
+      anchor: { x: 72.9, y: 34.4, elementX: 0.25, elementY: 0.5 },
+      body: "Make this the primary action",
+    });
+    const message = commentMessage(row, comment, store.screen(row.id, "2a"));
+    expect(message.split("\n")).toEqual([
+      `Comment pin 2 on screen 2a "Compact inbox", step "detail" (Thread detail) of the design "Inbox" (id ${row.id}, comment ${comment.id}):`,
+      "",
+      "> Make this the primary action",
+      "",
+      'Where: the "Hand off to thread" button, at 73% across, 34% down (x 933, y 275 of the 1280×800 frame).',
+      'Element: selector `#handoff`, text "Hand off to thread"',
+      "```html",
+      '<button id="handoff"><svg></svg><span>Hand off to thread</span></button>',
+      "```",
+      "",
+      `Change only what the comment asks, on screen 2a, with design_screen (op: edit). Then resolve it with design_review (op: resolve, commentIds: ["${comment.id}"]).`,
+    ]);
+  });
+
+  it("numbers pins per design, in order, and never reuses a number", () => {
+    const store = memoryStore();
+    const a = store.create({ name: "A", by: "app" });
+    const b = store.create({ name: "B", by: "app" });
+    const add = (designId: string) => store.addComment(designId, { screenId: "1a", selector: "p", elementHtml: "", elementText: "", body: "x" });
+    const first = add(a.id);
+    const second = add(a.id);
+    expect([first.pin, second.pin, add(b.id).pin]).toEqual([1, 2, 1]);
+    store.setResolved(second.id, true);
+    store.deleteComment(first.id);
+    expect(add(a.id).pin).toBe(3);
+  });
+
+  it("keeps where a pin was dropped and what was under it, for the canvas", () => {
+    const store = memoryStore();
+    const row = store.create({ name: "", by: "app" });
+    store.addComment(row.id, { screenId: "1a", selector: "#go", elementHtml: "<a id=\"go\" href=\"#\">Go</a>", elementText: "Go", elementRole: "link", elementName: "Start", anchor: { x: 10, y: 20.5, elementX: 0.5, elementY: 1 }, body: "x" });
+    expect(store.view(row.id)!.comments[0]).toMatchObject({ pin: 1, x: 10, y: 20.5, elementX: 0.5, elementY: 1, elementRole: "link", elementName: "Start", elementTag: "a" });
+  });
+});
+
+describe("the pin migration", () => {
+  it("adds pin columns, numbers existing comments per design in creation order, and leaves them without a point", async () => {
+    const { MIGRATIONS: STUDIO } = await import("../../migrations");
+    const pins = STUDIO.findIndex((sql) => sql?.includes("ADD COLUMN pin INTEGER"));
+    // Appended, never edited in: it's the last statement that touches design_comments.
+    expect(pins).toBeGreaterThan(STUDIO.findIndex((sql) => sql?.includes("design_comments ADD COLUMN step")));
+    expect(STUDIO[pins]).toBe(MIGRATIONS.at(-1));
+
+    const db = new Database(":memory:");
+    for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
+    db.exec("INSERT INTO designs (id, name, created_at, updated_at) VALUES ('d1', 'One', 1, 1), ('d2', 'Two', 1, 1)");
+    const insert = db.prepare("INSERT INTO design_comments (id, design_id, screen_id, selector, body, created_at, resolved_at) VALUES (?, ?, '1a', 'p', 'x', ?, ?)");
+    insert.run("c-late", "d1", 30, null);
+    insert.run("c-early", "d1", 10, 20);
+    insert.run("c-tie-b", "d1", 20, null);
+    insert.run("c-tie-a", "d1", 20, null);
+    insert.run("c-other", "d2", 5, null);
+    db.exec(STUDIO[pins]!);
+
+    const rows = db.prepare("SELECT id, pin, x, y, element_x, element_role, element_name FROM design_comments ORDER BY design_id, pin").all();
+    expect(rows).toEqual([
+      { id: "c-early", pin: 1, x: null, y: null, element_x: null, element_role: "", element_name: "" },
+      { id: "c-tie-a", pin: 2, x: null, y: null, element_x: null, element_role: "", element_name: "" },
+      { id: "c-tie-b", pin: 3, x: null, y: null, element_x: null, element_role: "", element_name: "" },
+      { id: "c-late", pin: 4, x: null, y: null, element_x: null, element_role: "", element_name: "" },
+      { id: "c-other", pin: 1, x: null, y: null, element_x: null, element_role: "", element_name: "" },
+    ]);
+    // Old comments still read, and new ones number on from them.
+    const store = new DesignStore(db);
+    const open = store.view("d1")!.comments.map((comment) => ({ id: comment.id, pin: comment.pin, x: comment.x, elementTag: comment.elementTag }));
+    expect(open.sort((p, q) => p.pin - q.pin)).toEqual([
+      { id: "c-tie-a", pin: 2, x: null, elementTag: "" },
+      { id: "c-tie-b", pin: 3, x: null, elementTag: "" },
+      { id: "c-late", pin: 4, x: null, elementTag: "" },
+    ]);
+    expect(store.addComment("d1", { screenId: "1a", selector: "p", elementHtml: "", elementText: "", body: "y" }).pin).toBe(5);
   });
 });
 
@@ -107,5 +200,37 @@ it("returns a saved comment after failed delivery and retries the same comment o
     expect(harness.inspection.sdk.callsTo("threads.send")).toHaveLength(2);
     expect(store.view(row.id)!.comments).toHaveLength(1);
     expect(store.comment(result.id)!.sent_at).not.toBeNull();
+  } finally { await harness.lifecycle.dispose(); }
+});
+
+it("saves a right-click pin over RPC and sends the agent the pin, the spot and the element", async () => {
+  const { bb, harness } = designHost();
+  try {
+    const store = new DesignStore(bb.storage.database());
+    const row = store.create({ name: "Inbox", by: "app" });
+    store.setThread(row.id, "thr_design");
+    store.writeScreen(row.id, { id: "1a", html: '<button id="handoff">Hand off to thread</button>', title: "Inbox" }, "agent");
+    const send = vi.fn(async () => ({ delivery: "sent" }) as never);
+    harness.sdk.stub("threads.send", send);
+    const result = await harness.behavior.callRpc("designs.addComment", {
+      designId: row.id, screenId: "1a", selector: "#handoff", elementHtml: '<button id="handoff">Hand off to thread</button>', elementText: "Hand off to thread",
+      elementRole: "button", elementName: "", anchor: { x: 50, y: 25, elementX: 0.5, elementY: 0.5 }, body: "Make it primary", send: true,
+    }) as { id: string; sent: boolean };
+    expect(result.sent).toBe(true);
+    const text = (send.mock.calls[0] as unknown as [{ input: Array<{ text: string }> }])[0].input[0]!.text;
+    expect(text).toContain(`Comment pin 1 on screen 1a "Inbox" of the design "Inbox"`);
+    expect(text).toContain('Where: the "Hand off to thread" button, at 50% across, 25% down (x 640, y 200 of the 1280×800 frame).');
+    expect(store.view(row.id)!.comments[0]).toMatchObject({ pin: 1, x: 50, y: 25, elementX: 0.5, elementRole: "button" });
+  } finally { await harness.lifecycle.dispose(); }
+});
+
+it("still takes a comment from a client that sends no point", async () => {
+  const { bb, harness } = designHost();
+  try {
+    const store = new DesignStore(bb.storage.database());
+    const row = store.create({ name: "", by: "app" });
+    store.writeScreen(row.id, { id: "1a", html: "<p>Hi</p>" }, "agent");
+    const result = await harness.behavior.callRpc("designs.addComment", { designId: row.id, screenId: "1a", selector: "p", elementHtml: "<p>Hi</p>", elementText: "Hi", body: "x", send: false }) as { id: string };
+    expect(store.comment(result.id)).toMatchObject({ pin: 1, x: null, y: null, element_role: "" });
   } finally { await harness.lifecycle.dispose(); }
 });

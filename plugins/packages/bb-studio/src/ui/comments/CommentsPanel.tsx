@@ -230,9 +230,10 @@ function ReplyBox({ threadId, onReply, dictationLabel }: { threadId: string; onR
   );
 }
 
-function DraftCard({ draft, dictationLabel }: { draft: CommentDraft; dictationLabel?: string }) {
+/** A new comment's card: its quote and a field. Also shown on its own, as the design canvas's comment box. */
+export function DraftCard({ draft, dictationLabel, className }: { draft: CommentDraft; dictationLabel?: string; className?: string }) {
   return (
-    <section data-studio-card="" data-studio-card-tone="active" data-testid="comment-draft" aria-label="New comment" className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-sm outline-1 -outline-offset-1 outline-solid outline-[color-mix(in_oklch,#eab308_75%,transparent)]">
+    <section data-studio-card="" data-studio-card-tone="active" data-testid="comment-draft" aria-label="New comment" className={cn("flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-sm outline-1 -outline-offset-1 outline-solid outline-[color-mix(in_oklch,#eab308_75%,transparent)]", className)}>
       <Quote text={draft.quote} />
       <CommentField fieldKey="comment-draft" placeholder="Add a comment…" submitLabel="Comment" autoFocus dictationLabel={dictationLabel} onSubmit={draft.onSubmit} onCancel={draft.onCancel} />
     </section>

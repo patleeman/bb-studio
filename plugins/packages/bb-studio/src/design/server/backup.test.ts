@@ -37,7 +37,8 @@ function seed() {
   store.setRound(a.id, 1, { title: "Layouts", intro: "Two ways in." }, "agent");
   store.writeScreen(a.id, { id: "1a", html: html("A"), caption: "Calm" }, "agent");
   store.writeScreen(a.id, { id: "1b", html: html("B"), viewport: "mobile" }, "agent");
-  const comment = store.addComment(a.id, { screenId: "1a", selector: "p", elementHtml: "<p>A</p>", elementText: "A", body: "Bigger" });
+  // A pin with its point and element, so the round trip carries them.
+  const comment = store.addComment(a.id, { screenId: "1a", selector: "p", elementHtml: "<p>A</p>", elementText: "A", elementRole: "paragraph", elementName: "", anchor: { x: 12.5, y: 40, elementX: 0.25, elementY: 0.5 }, body: "Bigger" });
   store.setResolved(comment.id, true);
   store.setThread(a.id, "thr_elsewhere");
   const b = store.create({ name: "Global", by: "app" });
@@ -80,6 +81,7 @@ describe("design backup", () => {
     expect(target.store.get(b.id)).toMatchObject({ archived_at: b.archived_at, project_id: null });
     expect(target.store.screens(a.id)).toEqual(source.store.screens(a.id));
     expect(target.store.comments(a.id, { includeResolved: true })).toEqual(source.store.comments(a.id, { includeResolved: true }));
+    expect(target.store.comment(comment.id)).toMatchObject({ pin: 1, x: 12.5, y: 40, element_x: 0.25, element_y: 0.5, element_role: "paragraph" });
     expect(target.store.comment(comment.id)!.resolved_at).not.toBeNull();
     expect(target.store.view(a.id)!.rounds[0]).toMatchObject({ title: "Layouts", intro: "Two ways in." });
 

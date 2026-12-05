@@ -3,7 +3,8 @@
 import type { Actor } from "../../kit/server/index";
 import { newId } from "../../kit/ids";
 import type Database from "better-sqlite3";
-import { parseScreenId, parseSteps, parseViewport, screenUrl, type DesignView, type RoundView, type ScreenView, type Viewport } from "../shared";
+import { parseScreenId, parseSteps, parseViewport, screenUrl, type CommentView, type DesignView, type RoundView, type ScreenView, type Viewport } from "../shared";
+import { tagOf, type PinAnchor } from "../pins";
 
 /**
  * Historical schema for standalone store tests; Studio freezes its own copy.
@@ -63,6 +64,21 @@ export const MIGRATIONS = [
        source_screen_id TEXT,
        created_at INTEGER NOT NULL,
        updated_at INTEGER NOT NULL
+     );`,
+  // Right-click pins on design screens: a stable per-design pin number,
+  // the click point as percent of the frame, the point inside the element (0-1), and the element's role
+  // and accessible name. Older comments get pins in creation order and keep no point.
+  `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
+   ALTER TABLE design_comments ADD COLUMN x REAL;
+   ALTER TABLE design_comments ADD COLUMN y REAL;
+   ALTER TABLE design_comments ADD COLUMN element_x REAL;
+   ALTER TABLE design_comments ADD COLUMN element_y REAL;
+   ALTER TABLE design_comments ADD COLUMN element_role TEXT NOT NULL DEFAULT '';
+   ALTER TABLE design_comments ADD COLUMN element_name TEXT NOT NULL DEFAULT '';
+   UPDATE design_comments SET pin = (
+       SELECT COUNT(*) FROM design_comments AS earlier
+       WHERE earlier.design_id = design_comments.design_id
+         AND (earlier.created_at < design_comments.created_at OR (earlier.created_at = design_comments.created_at AND earlier.id <= design_comments.id))
      );`,
 ];
 
@@ -125,6 +141,31 @@ export type CommentRow = {
   /** When it went to the design's conversation. */
   sent_at: number | null;
   resolved_at: number | null;
+  /** The pin's number on its design: assigned once, in order, never reused. */
+  pin: number | null;
+  /** Where it was dropped, as a percent of the frame; null on comments from before pins kept a point. */
+  x: number | null;
+  y: number | null;
+  /** The point inside the element's box, 0–1. */
+  element_x: number | null;
+  element_y: number | null;
+  /** The element's ARIA role (explicit or implied by its tag), "" for a plain box. */
+  element_role: string;
+  /** Its accessible name: aria-label, alt, title, placeholder or its text. */
+  element_name: string;
+};
+
+/** What the canvas sends for a new comment. */
+export type NewComment = {
+  screenId: string;
+  step?: string;
+  selector: string;
+  elementHtml: string;
+  elementText: string;
+  body: string;
+  anchor?: PinAnchor | null;
+  elementRole?: string;
+  elementName?: string;
 };
 
 type RoundRow = { design_id: string; round: number; title: string; intro: string };
@@ -152,6 +193,27 @@ function toScreenView(row: ScreenRow): ScreenView {
     updatedAt: row.updated_at,
     steps: parseSteps(row.html),
     url: screenUrl(row.design_id, row.id, row.updated_at),
+  };
+}
+
+function toCommentView(comment: CommentRow): CommentView {
+  return {
+    id: comment.id,
+    screenId: comment.screen_id,
+    step: comment.step,
+    selector: comment.selector,
+    elementText: comment.element_text,
+    body: comment.body,
+    createdAt: comment.created_at,
+    sent: comment.sent_at !== null,
+    pin: comment.pin ?? 0,
+    x: comment.x,
+    y: comment.y,
+    elementX: comment.element_x,
+    elementY: comment.element_y,
+    elementRole: comment.element_role,
+    elementName: comment.element_name,
+    elementTag: tagOf(comment.element_html),
   };
 }
 
@@ -281,12 +343,17 @@ export class DesignStore {
     return (this.db.prepare("SELECT * FROM design_comments WHERE id = ?").get(id) as CommentRow | undefined) ?? null;
   }
 
-  addComment(designId: string, input: { screenId: string; step?: string; selector: string; elementHtml: string; elementText: string; body: string }): CommentRow {
+  addComment(designId: string, input: NewComment): CommentRow {
     const id = newId("dcm");
-    this.db
-      .prepare(`INSERT INTO design_comments (id, design_id, screen_id, step, selector, element_html, element_text, body, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, designId, input.screenId, input.step ?? "", input.selector, input.elementHtml, input.elementText, input.body, this.now());
+    this.db.transaction(() => {
+      const { next } = this.db.prepare("SELECT COALESCE(MAX(pin), 0) + 1 AS next FROM design_comments WHERE design_id = ?").get(designId) as { next: number };
+      const anchor = input.anchor ?? null;
+      this.db
+        .prepare(`INSERT INTO design_comments (id, design_id, screen_id, step, selector, element_html, element_text, body, created_at, pin, x, y, element_x, element_y, element_role, element_name)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, designId, input.screenId, input.step ?? "", input.selector, input.elementHtml, input.elementText, input.body, this.now(), next,
+          anchor?.x ?? null, anchor?.y ?? null, anchor?.elementX ?? null, anchor?.elementY ?? null, input.elementRole ?? "", input.elementName ?? "");
+    })();
     return this.comment(id)!;
   }
 
@@ -347,25 +414,9 @@ export class DesignStore {
       threadId: row.thread_id,
       updatedAt: row.updated_at,
       rounds: [...rounds.values()].sort((a, b) => b.round - a.round),
-      comments: this.comments(id).map((comment) => ({
-        id: comment.id,
-        screenId: comment.screen_id,
-        step: comment.step,
-        selector: comment.selector,
-        elementText: comment.element_text,
-        body: comment.body,
-        createdAt: comment.created_at,
-        sent: comment.sent_at !== null,
-      })),
+      comments: this.comments(id).map(toCommentView),
       resolvedComments: this.comments(id, { includeResolved: true }).filter((comment) => comment.resolved_at !== null).map((comment) => ({
-        id: comment.id,
-        screenId: comment.screen_id,
-        step: comment.step,
-        selector: comment.selector,
-        elementText: comment.element_text,
-        body: comment.body,
-        createdAt: comment.created_at,
-        sent: comment.sent_at !== null,
+        ...toCommentView(comment),
         resolvedAt: comment.resolved_at!,
       })),
       review: null,
