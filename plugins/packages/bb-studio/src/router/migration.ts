@@ -6,7 +6,7 @@
 // cooldowns for proactive quota moves.
 import type { RouterRequirements } from "./contract";
 import type { ModelRouterService } from "./service";
-import { inferFamily, type ModelFamily, type PermissionMode } from "./shared";
+import { inferFamily, type ModelFamily, type PermissionMode, type RouterRole } from "./shared";
 import type { PendingMigration, RouterStore, ThreadRouterState } from "./store";
 
 export const PROACTIVE_QUOTA_THRESHOLD_PERCENT = 95;
@@ -80,10 +80,10 @@ const POLICY_CUE_RE =
   /\b(polic(?:y|ies)|guidelines?|safety|ethic(?:al|s)?|harmful|dangerous|illegal|inappropriate|offensive|against my|cannot condone|violat(?:e|es|ing)|terms of service|acceptable use|as an ai|content policy|usage policy|malicious|explicit|nsfw|self-harm|violence|hate speech|harassment)\b/i;
 
 const REFUSAL_VERB_RE =
-  /\b(i\s+(?:can't|cannot|won't|will not|am unable to|am not able to)|i'm\s+unable\s+to)\s+(?:assist|help|comply|fulfill|provide|generate|create|write|answer|engage|do)\b/i;
+  /\b(i\s+(?:can't|cannot|won't|will not|am unable to|am not able to)|i'm\s+(?:unable|not able)\s+to)\s+(?:assist|help|comply|fulfill|provide|generate|create|write|answer|engage|do)\b/i;
 
 const STANDALONE_BOILERPLATE_RE =
-  /^(?:(?:i'm\s+sorry|sorry|i\s+apologize)[,\s]+(?:but\s+)?)?(?:i\s+(?:can't|cannot|won't|will not|am unable to|am not able to)|i'm\s+unable\s+to)\s+(?:assist|help|comply|fulfill|provide|generate|answer|do)(?:\s+with)?\s+(?:that|this)(?:\s+(?:request|prompt|query|task))?[\s.!?]*$/i;
+  /^(?:(?:i'm\s+sorry|sorry|i\s+apologize)[,\s]+(?:but\s+)?)?(?:i\s+(?:can't|cannot|won't|will not|am unable to|am not able to)|i'm\s+(?:unable|not able)\s+to)\s+(?:assist|help|comply|fulfill|provide|generate|answer|do)(?:\s+with)?\s+(?:that|this)(?:\s+(?:request|prompt|query|task))?[\s.!?]*$/i;
 
 const SOFT_REFUSAL_MAX_CHARS = 500;
 const SOFT_REFUSAL_MAX_LINES = 6;
@@ -148,6 +148,7 @@ export function normalizeTurnKey(userText: string | null | undefined, fallbackSe
 
 export interface MigrationThreadSnapshot {
   id: string;
+  title?: string | null;
   providerId: string | null;
   model: string | null;
   permissionMode: PermissionMode | null;
@@ -158,6 +159,10 @@ export interface MigrationThreadSnapshot {
 export interface TurnInspection {
   turnKey: string;
   userText: string | null;
+  /** Original non-agent-only user input parts (preserves images/attachments/mentions on replay). */
+  userInput?: readonly Record<string, unknown>[] | null;
+  /** True only for genuine user-initiated turns (false for inter-thread, automation, system, ping, or /compact). */
+  replayable?: boolean;
   assistantText: string | null;
   toolCallCount: number;
   stopReason?: string | null;
@@ -198,6 +203,7 @@ export interface RouterMigrationDeps {
   replayTurn(input: {
     threadId: string;
     userText: string;
+    userInput?: readonly Record<string, unknown>[] | null;
     notice: string;
     reason: "quota_429" | "refusal";
   }): Promise<void>;
@@ -206,20 +212,28 @@ export interface RouterMigrationDeps {
     notice: string;
     reason: "quota_proactive" | "quota_429" | "refusal";
   }): Promise<void>;
-  shouldSkipThread?(threadId: string): boolean;
+  shouldSkipThread?(thread: MigrationThreadSnapshot): boolean;
+  /** Optional fallback for threads with explicit bot/runner/automation router_role metadata but no router_thread_state row yet. */
+  resolveManagedRole?(threadId: string): RouterRole | null;
   changed?(): void;
   log?(message: string): void;
   now?(): number;
 }
 
 export class RouterMigrationService {
-  private readonly inFlight = new Set<string>();
+  private readonly threadQueues = new Map<string, Promise<unknown>>();
   private readonly lastHandledSeq = new Map<string, number>();
 
   constructor(private readonly deps: RouterMigrationDeps) {}
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
+  }
+
+  /** Prunes in-memory tracking state for a deleted thread. */
+  forgetThread(threadId: string): void {
+    this.lastHandledSeq.delete(threadId);
+    this.deps.store.deleteThreadState(threadId);
   }
 
   private requirementsFor(thread: MigrationThreadSnapshot): RouterRequirements | undefined {
@@ -235,18 +249,38 @@ export class RouterMigrationService {
     );
   }
 
+  /**
+   * Resolves a thread's routing state ONLY if it has an explicit router_thread_state row
+   * or explicit bot/runner/automation router_role metadata. Untracked threads are treated
+   * as pinned/unmanaged so pre-Phase-2 or manually created threads are never silently migrated.
+   */
+  private resolveTrackedState(threadId: string): ThreadRouterState | null {
+    const existing = this.deps.store.getThreadState(threadId);
+    if (existing) return existing;
+    const managedRole = this.deps.resolveManagedRole?.(threadId) ?? null;
+    if (managedRole) {
+      return this.deps.store.ensureThreadState(threadId, { role: managedRole, pinned: false });
+    }
+    return null;
+  }
+
+  /** Serializes concurrent events for the same thread instead of dropping them. */
   private async withThreadLock(threadId: string, fn: () => Promise<MigrationOutcome>): Promise<MigrationOutcome> {
-    if (this.deps.shouldSkipThread?.(threadId)) {
-      return { action: "skipped", reason: "internal_thread" };
-    }
-    if (this.inFlight.has(threadId)) {
-      return { action: "skipped", reason: "in_flight" };
-    }
-    this.inFlight.add(threadId);
+    const prev = this.threadQueues.get(threadId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const next = prev.then(() => gate);
+    this.threadQueues.set(threadId, next);
+    await prev;
     try {
       return await fn();
     } finally {
-      this.inFlight.delete(threadId);
+      release();
+      if (this.threadQueues.get(threadId) === next) {
+        this.threadQueues.delete(threadId);
+      }
     }
   }
 
@@ -261,7 +295,13 @@ export class RouterMigrationService {
       if (!thread || thread.archived || !thread.providerId) {
         return { action: "none", reason: "thread_unavailable" };
       }
-      const state = this.deps.store.ensureThreadState(threadId);
+      if (this.deps.shouldSkipThread?.(thread)) {
+        return { action: "skipped", reason: "internal_thread" };
+      }
+      const state = this.resolveTrackedState(threadId);
+      if (!state) {
+        return { action: "skipped", reason: "untracked" };
+      }
       if (state.pinned) {
         return { action: "skipped", reason: "pinned" };
       }
@@ -300,11 +340,17 @@ export class RouterMigrationService {
       if (!thread || thread.archived || !thread.providerId) {
         return { action: "none", reason: "thread_unavailable" };
       }
+      if (this.deps.shouldSkipThread?.(thread)) {
+        return { action: "skipped", reason: "internal_thread" };
+      }
       if (RUNNING_STATUSES.has(thread.status)) {
         return { action: "skipped", reason: "running" };
       }
 
-      const state = this.deps.store.ensureThreadState(threadId);
+      const state = this.resolveTrackedState(threadId);
+      if (!state) {
+        return { action: "skipped", reason: "untracked" };
+      }
       if (state.pinned) {
         if (state.pendingMove) this.deps.store.setPendingMigration(threadId, null);
         return { action: "skipped", reason: "pinned" };
@@ -359,7 +405,13 @@ export class RouterMigrationService {
       if (!thread || thread.archived || !thread.providerId) {
         return { action: "none", reason: "thread_unavailable" };
       }
-      const state = this.deps.store.ensureThreadState(threadId);
+      if (this.deps.shouldSkipThread?.(thread)) {
+        return { action: "skipped", reason: "internal_thread" };
+      }
+      const state = this.resolveTrackedState(threadId);
+      if (!state) {
+        return { action: "skipped", reason: "untracked" };
+      }
       if (state.pinned) {
         return { action: "skipped", reason: "pinned" };
       }
@@ -410,9 +462,10 @@ export class RouterMigrationService {
   ): Promise<MigrationOutcome> {
     const fromProviderId = thread.providerId!;
     const fromModel = thread.model ?? "";
-    // Record overload cooldown on the failing (providerId, model) pair so future resolutions steer away.
+    // Record overload cooldown on the failing (providerId, model) pair (or provider-wide when model is null)
+    // so future resolutions steer away from the rate-limited endpoint.
     if (!options.skipRecordOverload) {
-      this.deps.router.recordOverload(fromProviderId, fromModel, errorText);
+      this.deps.router.recordOverload(fromProviderId, thread.model, errorText);
     }
 
     const requires = this.requirementsFor(thread);
@@ -450,13 +503,15 @@ export class RouterMigrationService {
       usagePercent: usage?.usagePercent ?? null,
     });
 
+    const canReplay = inspection?.replayable !== false && Boolean(inspection?.userText || inspection?.userInput?.length);
     if (RUNNING_STATUSES.has(thread.status)) {
       this.deps.store.setPendingMigration(thread.id, {
         trigger: "quota_429",
         role: state.role,
         targetProviderId: candidate.providerId,
         targetModel: candidate.model,
-        replayText: inspection?.userText ?? null,
+        replayText: canReplay ? (inspection?.userText ?? null) : null,
+        replayInput: canReplay ? (inspection?.userInput ?? null) : null,
         replayTurnKey: inspection?.turnKey ?? null,
         reason: errorText,
         queuedAt: this.now(),
@@ -485,7 +540,8 @@ export class RouterMigrationService {
         role: state.role,
         targetProviderId: candidate.providerId,
         targetModel: candidate.model,
-        replayText: inspection?.userText ?? null,
+        replayText: canReplay ? (inspection?.userText ?? null) : null,
+        replayInput: canReplay ? (inspection?.userInput ?? null) : null,
         replayTurnKey: inspection?.turnKey ?? null,
         reason: errorText,
         queuedAt: this.now(),
@@ -532,10 +588,11 @@ export class RouterMigrationService {
     this.deps.changed?.();
 
     let replayed = false;
-    if (inspection?.userText) {
+    if (canReplay) {
       await this.deps.replayTurn({
         threadId: thread.id,
-        userText: inspection.userText,
+        userText: inspection?.userText ?? "",
+        userInput: inspection?.userInput ?? null,
         notice,
         reason: "quota_429",
       });
@@ -633,6 +690,7 @@ export class RouterMigrationService {
       toLabel: candidate.label,
       fromProviderId,
     });
+    const canReplay = inspection?.replayable !== false && Boolean(inspection?.userText || inspection?.userInput?.length);
 
     const moved = await this.deps.moveThreadInPlace({
       threadId: thread.id,
@@ -640,6 +698,23 @@ export class RouterMigrationService {
       toModel: candidate.model,
       permissionMode: thread.permissionMode,
     });
+
+    if (moved.status === "deferred") {
+      this.deps.store.setPendingMigration(thread.id, {
+        trigger: "refusal",
+        role: state.role,
+        targetProviderId: candidate.providerId,
+        targetModel: candidate.model,
+        excludeFamily: currentFamily,
+        replayText: canReplay ? (inspection?.userText ?? null) : null,
+        replayInput: canReplay ? (inspection?.userInput ?? null) : null,
+        replayTurnKey: turnKey,
+        reason: refusal.kind,
+        queuedAt: this.now(),
+      });
+      this.deps.changed?.();
+      return { action: "queued", reason: moved.reason ?? "busy", trigger: "refusal", notice, rotations: currentRotations };
+    }
 
     if (!moved.ok) {
       this.deps.store.appendLog({
@@ -682,10 +757,11 @@ export class RouterMigrationService {
     this.deps.changed?.();
 
     let replayed = false;
-    if (inspection?.userText) {
+    if (canReplay) {
       await this.deps.replayTurn({
         threadId: thread.id,
-        userText: inspection.userText,
+        userText: inspection?.userText ?? "",
+        userInput: inspection?.userInput ?? null,
         notice,
         reason: "refusal",
       });
@@ -846,15 +922,39 @@ export class RouterMigrationService {
     }
 
     if (pending.trigger === "quota_429") {
-      const inspection: TurnInspection | null = pending.replayText
+      const hasReplay = Boolean(pending.replayText || pending.replayInput?.length);
+      const inspection: TurnInspection | null = hasReplay
         ? {
             turnKey: pending.replayTurnKey ?? normalizeTurnKey(pending.replayText),
-            userText: pending.replayText,
+            userText: pending.replayText ?? null,
+            userInput: pending.replayInput ?? null,
+            replayable: true,
             assistantText: null,
             toolCallCount: 0,
           }
-        : null;
+        : {
+            turnKey: pending.replayTurnKey ?? "turn:queued",
+            userText: null,
+            userInput: null,
+            replayable: false,
+            assistantText: null,
+            toolCallCount: 0,
+          };
       return this.handleQuota429(thread, state, inspection, pending.reason, { skipRecordOverload: true });
+    }
+
+    if (pending.trigger === "refusal") {
+      const hasReplay = Boolean(pending.replayText || pending.replayInput?.length);
+      const inspection: TurnInspection = {
+        turnKey: pending.replayTurnKey ?? normalizeTurnKey(pending.replayText),
+        userText: pending.replayText ?? null,
+        userInput: pending.replayInput ?? null,
+        replayable: hasReplay,
+        assistantText: null,
+        toolCallCount: 0,
+      };
+      const kind = pending.reason === "hard_refusal" ? "hard_refusal" : "soft_refusal";
+      return this.handleRefusal(thread, state, inspection, { kind, signal: "deferred_refusal" });
     }
 
     return { action: "none", reason: "unsupported_pending_trigger" };

@@ -249,15 +249,21 @@ export class ModelRouterService {
     return (this.deps.now ?? Date.now)();
   }
 
-  /** Records an overload / 429 on a (providerId, model) pair so new assignments steer away. */
-  recordOverload(providerId: string, model: string, reason?: string | null): void {
-    this.cooldowns.record(candidateKey(providerId, model), reason);
+  /** Records an overload / 429 on a (providerId, model) pair (or provider-wide when model is null/empty) so new assignments steer away. */
+  recordOverload(providerId: string, model: string | null | undefined, reason?: string | null): void {
+    const cleanedModel = model?.trim() ?? "";
+    const key = cleanedModel ? candidateKey(providerId, cleanedModel) : providerId.trim();
+    if (!key) return;
+    this.cooldowns.record(key, reason);
     this.deps.changed?.();
   }
 
-  /** Clears a cooldown for a (providerId, model) pair. */
-  clearCooldown(providerId: string, model: string): void {
-    this.cooldowns.clear(candidateKey(providerId, model));
+  /** Clears a cooldown for a (providerId, model) pair or provider-level key. */
+  clearCooldown(providerId: string, model?: string | null): void {
+    const cleanedModel = model?.trim() ?? "";
+    const key = cleanedModel ? candidateKey(providerId, cleanedModel) : providerId.trim();
+    if (!key) return;
+    this.cooldowns.clear(key);
     this.deps.changed?.();
   }
 
@@ -289,7 +295,18 @@ export class ModelRouterService {
   }
 
   getThreadState(threadId: string): ThreadRouterStateView {
-    return toThreadStateView(this.deps.store.ensureThreadState(threadId));
+    const existing = this.deps.store.getThreadState(threadId);
+    if (existing) return toThreadStateView(existing);
+    // Untracked threads without an explicit router_thread_state row are treated as pinned/unmanaged.
+    return {
+      threadId: threadId.trim(),
+      role: "primary",
+      pinned: true,
+      lastQuotaMigrationAt: null,
+      refusalTurnKey: null,
+      refusalRotations: 0,
+      updatedAt: 0,
+    };
   }
 
   setThreadPinned(threadId: string, pinned: boolean, role?: RouterRole): ThreadRouterStateView {
@@ -343,6 +360,8 @@ export class ModelRouterService {
 
     const cooldown =
       this.cooldowns.active(key) ??
+      this.cooldowns.active(providerId) ??
+      (liveProvider ? this.cooldowns.active(liveProvider.id) : null) ??
       (liveProvider && liveModel ? this.cooldowns.active(candidateKey(liveProvider.id, liveModel)) : null);
 
     let state: CandidateState = "ready";

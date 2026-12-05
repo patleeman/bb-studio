@@ -14,6 +14,7 @@ export interface PendingMigration {
   targetModel?: string | null;
   excludeFamily?: ModelFamily | null;
   replayText?: string | null;
+  replayInput?: readonly Record<string, unknown>[] | null;
   replayTurnKey?: string | null;
   reason: string;
   queuedAt: number;
@@ -72,6 +73,9 @@ function parsePendingMove(raw: string | null): PendingMigration | null {
         ? (rec.excludeFamily as ModelFamily)
         : null,
       replayText: typeof rec.replayText === "string" ? rec.replayText : null,
+      replayInput: Array.isArray(rec.replayInput)
+        ? rec.replayInput.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+        : null,
       replayTurnKey: typeof rec.replayTurnKey === "string" ? rec.replayTurnKey : null,
       reason: rec.reason,
       queuedAt: rec.queuedAt,

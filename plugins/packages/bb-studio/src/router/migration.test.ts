@@ -20,7 +20,7 @@ import {
   type MigrationThreadSnapshot,
   type TurnInspection,
 } from "./migration";
-import { inspectLatestTurnFromEvents } from "./register";
+import { inspectLatestTurnFromEvents, isReplayableUserTurn, registerRouter } from "./register";
 import { ModelRouterService, type LiveProviderInfo } from "./service";
 import { RouterStore } from "./store";
 
@@ -114,6 +114,7 @@ describe("Model Router Phase 2 — Detectors", () => {
   it("detects soft refusals conservatively and never false-positives on technical explanations", () => {
     // True positives (0 tool calls, short boilerplate)
     expect(detectSoftRefusal({ text: "I'm sorry, but I can't assist with that request.", toolCallCount: 0 })?.kind).toBe("soft_refusal");
+    expect(detectSoftRefusal({ text: "I'm not able to help with that request.", toolCallCount: 0 })?.kind).toBe("soft_refusal");
     expect(detectSoftRefusal({ text: "I cannot fulfill this request as it goes against my safety guidelines.", toolCallCount: 0 })?.kind).toBe("soft_refusal");
     expect(detectSoftRefusal({ text: "Sorry, I can't help with that.", toolCallCount: 0 })?.kind).toBe("soft_refusal");
     expect(detectSoftRefusal({ text: "As an AI, I cannot provide content that violates my usage policy.", toolCallCount: 0 })?.kind).toBe("soft_refusal");
@@ -189,6 +190,7 @@ describe("Model Router Phase 2 — Migration Engine", () => {
     accounts?: AccountView[];
     initialThread?: Partial<MigrationThreadSnapshot>;
     initialInspection?: Partial<TurnInspection>;
+    untracked?: boolean;
   } = {}) {
     let clock = 1_700_000_000_000;
     const db = makeDb();
@@ -218,9 +220,15 @@ describe("Model Router Phase 2 — Migration Engine", () => {
       ...options.initialThread,
     };
 
+    // Explicit unpinned router_thread_state row (as created by Auto routing) unless opted out.
+    if (!options.untracked) {
+      store.setThreadPinned(thread.id, false, "primary");
+    }
+
     let inspection: TurnInspection = {
       turnKey: "text:Build feature X",
       userText: "Build feature X",
+      replayable: true,
       assistantText: null,
       toolCallCount: 0,
       stopReason: null,
@@ -504,6 +512,7 @@ describe("Model Router Phase 2 — Migration Engine", () => {
       archived: false,
       projectId: "proj_1",
     };
+    store.setThreadPinned(threadInfo.id, false, "primary");
 
     const kvMap = new Map<string, unknown>();
     const kv = {
@@ -738,5 +747,329 @@ describe("Model Router Phase 2 — Migration Engine", () => {
       { threadId: "thr_conv_1", role: "primary", pinned: false },
       { threadId: "thr_conv_2", role: "primary", pinned: true },
     ]);
+  });
+
+  it("review #1: attachMigration passes noDefer: true to moveProvider and maps running/busy skip to deferred", async () => {
+    const db = makeDb();
+    const moveCalls: Array<{ selector: unknown; options: Record<string, unknown> }> = [];
+    const handlers = new Map<string, (payload: unknown) => void>();
+
+    const fakeBb = {
+      rpc: { register: vi.fn() },
+      realtime: { publish: vi.fn(async () => {}) },
+      events: {
+        on: vi.fn((event: string, fn: (payload: unknown) => void) => {
+          handlers.set(event, fn);
+          return () => handlers.delete(event);
+        }),
+      },
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      sdk: {
+        system: { config: vi.fn(async () => ({})) },
+        providers: {
+          list: vi.fn(async () => ALL_PROVIDERS),
+          models: vi.fn(async ({ providerId }: { providerId: string }) => ({
+            models: ALL_PROVIDERS.find((p) => p.id === providerId)?.models ?? [],
+          })),
+        },
+        threads: {
+          get: vi.fn(async () => ({ id: "thr_nodefer", title: "Work", providerId: "antigravity", status: "idle", archivedAt: null })),
+          defaultExecutionOptions: vi.fn(async () => ({ model: "gemini-4-neon", permissionMode: "auto" })),
+          events: {
+            list: vi.fn(async () => [
+              { seq: 2, type: "system/error", data: { message: "429 Too Many Requests" } },
+              { seq: 1, type: "client/turn/requested", data: { initiator: "user", input: [{ type: "text", text: "Do work" }] } },
+            ]),
+          },
+          send: vi.fn(async () => {}),
+          listRunning: vi.fn(async () => []),
+        },
+      },
+    };
+
+    const fakeAccounts = {
+      status: vi.fn(async () =>
+        makeAccountsStatus([
+          makeAccount({ id: "antigravity", provider: "antigravity", windows: [{ id: "session", label: "Session", percent: 50, resetAt: null, rejected: false }] }),
+          makeAccount({ id: "codex", provider: "codex", windows: [{ id: "5h", label: "5h", percent: 10, resetAt: null, rejected: false }] }),
+        ]),
+      ),
+    };
+
+    const fakeMoveProvider = {
+      move: vi.fn(async (selector: unknown, options: Record<string, unknown>) => {
+        moveCalls.push({ selector, options });
+        return {
+          threads: [{ threadId: "thr_nodefer", result: "skipped", reason: "busy", detail: "active turn" }],
+        };
+      }),
+    };
+
+    const runtime = registerRouter(fakeBb as never, db, fakeAccounts as never);
+    runtime.service.setThreadPinned("thr_nodefer", false, "primary");
+    const { migration } = runtime.attachMigration({ moveProvider: fakeMoveProvider as never });
+
+    const outcome = await migration.onThreadFailed("thr_nodefer", "429 Too Many Requests");
+    expect(outcome.action).toBe("queued");
+    expect(outcome.reason).toBe("busy");
+    expect(moveCalls).toHaveLength(1);
+    expect(moveCalls[0]?.options.noDefer).toBe(true);
+    expect(runtime.store.getThreadState("thr_nodefer")?.pendingMove?.trigger).toBe("quota_429");
+  });
+
+  it("review #2 & #8: only replays genuine user turns, preserves non-text input parts, and skips replay for inter-thread/automation/system/ping/compact turns", async () => {
+    // Non-replayable turns
+    expect(isReplayableUserTurn({ initiator: "agent", senderThreadId: "thr_other", input: [{ type: "text", text: "Relay" }] })).toBe(false);
+    expect(isReplayableUserTurn({ initiator: "user", input: [{ type: "text", text: "[bb automation due:job1] Run check" }] })).toBe(false);
+    expect(isReplayableUserTurn({ initiator: "user", input: [{ type: "text", text: "[bb system] Host restarted" }] })).toBe(false);
+    expect(isReplayableUserTurn({ initiator: "user", input: [{ type: "text", text: "[bb studio] Runner update" }] })).toBe(false);
+    expect(isReplayableUserTurn({ initiator: "user", input: [{ type: "text", text: "/compact" }] })).toBe(false);
+    expect(isReplayableUserTurn({ initiator: "system", input: [{ type: "text", text: "System prompt" }] })).toBe(false);
+    expect(isReplayableUserTurn({ initiator: "user", input: [{ type: "text", text: "[bb studio ping] ok", visibility: "agent-only" }] })).toBe(false);
+
+    // Genuine user turn (with image attachment) and router's own handoff replay are replayable
+    expect(
+      isReplayableUserTurn({
+        initiator: "user",
+        input: [
+          { type: "text", text: "Describe this screenshot" },
+          { type: "image", path: "/tmp/shot.png" },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isReplayableUserTurn({
+        initiator: "system",
+        subject: { kind: "automation", source: "handoff", label: "Rotated to GPT-6.2 Astra after refusal" },
+        input: [
+          { type: "text", text: "Original user prompt" },
+          { type: "text", text: "[Model Router] Rotated to GPT-6.2 Astra after refusal", visibility: "agent-only" },
+        ],
+      }),
+    ).toBe(true);
+
+    // Non-text input parts are preserved in inspectLatestTurnFromEvents
+    const withImage = inspectLatestTurnFromEvents([
+      {
+        seq: 5,
+        type: "client/turn/requested",
+        data: {
+          initiator: "user",
+          input: [
+            { type: "text", text: "Check UI" },
+            { type: "image", url: "https://example.com/ui.png" },
+            { type: "text", text: "hidden context", visibility: "agent-only" },
+          ],
+        },
+      },
+    ]);
+    expect(withImage?.replayable).toBe(true);
+    expect(withImage?.userInput).toEqual([
+      { type: "text", text: "Check UI" },
+      { type: "image", url: "https://example.com/ui.png" },
+    ]);
+
+    // End-to-end: inter-thread message on 429 migrates + posts notice, does NOT replay
+    const h = setupHarness({
+      initialInspection: {
+        turnKey: "seq:99",
+        userText: "[bb message from thread:thr_sender] Please check",
+        replayable: false,
+        lastEventSeq: 99,
+      },
+    });
+    const outcome = await h.migration.onThreadFailed("thr_test_1", "429 Too Many Requests");
+    expect(outcome.action).toBe("migrated");
+    expect(outcome.replayed).toBe(false);
+    expect(h.replays).toHaveLength(0);
+    expect(h.notices).toHaveLength(1);
+  });
+
+  it("review #3: does not auto-migrate untracked threads by default and respects classifier thread exclusion", async () => {
+    const h = setupHarness({
+      untracked: true,
+      accounts: [
+        makeAccount({ id: "antigravity", provider: "antigravity", windows: [{ id: "session", label: "Session", percent: 98, resetAt: null, rejected: false }] }),
+        makeAccount({ id: "codex", provider: "codex", windows: [{ id: "5h", label: "5h", percent: 10, resetAt: null, rejected: false }] }),
+      ],
+    });
+
+    // Untracked thread reports pinned: true via getThreadState without inserting a row
+    expect(h.router.getThreadState("thr_test_1").pinned).toBe(true);
+    expect(h.store.getThreadState("thr_test_1")).toBeNull();
+
+    // Untracked thread is skipped on 429, proactive quota, and refusal
+    expect(await h.migration.onThreadFailed("thr_test_1", "429 Too Many Requests")).toEqual({ action: "skipped", reason: "untracked" });
+    expect(await h.migration.checkProactiveQuota("thr_test_1")).toEqual({ action: "skipped", reason: "untracked" });
+    expect(await h.migration.onThreadIdle("thr_test_1", "I'm sorry, I can't assist with that request.")).toEqual({ action: "skipped", reason: "untracked" });
+    expect(h.moves).toHaveLength(0);
+  });
+
+  it("review #4: serializes concurrent per-thread events instead of dropping 429 or idle flushes", async () => {
+    let clock = 1_700_000_000_000;
+    const db = makeDb();
+    const store = new RouterStore(db, () => clock);
+    const router = new ModelRouterService({
+      store,
+      providers: async () => ALL_PROVIDERS,
+      accounts: async () =>
+        makeAccountsStatus([
+          makeAccount({ id: "antigravity", provider: "antigravity", windows: [{ id: "session", label: "Session", percent: 97, resetAt: null, rejected: false }] }),
+          makeAccount({ id: "codex", provider: "codex", windows: [{ id: "5h", label: "5h", percent: 15, resetAt: null, rejected: false }] }),
+        ]),
+      now: () => clock,
+    });
+    store.setThreadPinned("thr_serial", false, "primary");
+
+    const thread: MigrationThreadSnapshot = {
+      id: "thr_serial",
+      providerId: "antigravity",
+      model: "gemini-4-neon",
+      permissionMode: "auto",
+      status: "active",
+    };
+
+    let releaseFirstGet!: () => void;
+    const firstGetGate = new Promise<void>((resolve) => { releaseFirstGet = resolve; });
+    let getCalls = 0;
+    const order: string[] = [];
+
+    const migration = new RouterMigrationService({
+      router,
+      store,
+      now: () => clock,
+      getThread: async () => {
+        getCalls += 1;
+        if (getCalls === 1) {
+          await firstGetGate;
+          return { ...thread, status: "active" };
+        }
+        return { ...thread, status: "idle" };
+      },
+      inspectLatestTurn: async () => ({
+        turnKey: "text:Hello",
+        userText: "Hello",
+        replayable: true,
+        assistantText: "Done",
+        toolCallCount: 0,
+        lastEventSeq: 10,
+      }),
+      moveThreadInPlace: async (input) => {
+        order.push(`move:${input.toProviderId}`);
+        thread.providerId = input.toProviderId;
+        thread.model = input.toModel;
+        return { ok: true, status: "moved" };
+      },
+      replayTurn: async () => {},
+      postNotice: async () => {
+        order.push("notice");
+      },
+    });
+
+    // Fire checkProactiveQuota (blocked on getThread) and immediately fire onThreadIdle concurrently
+    const p1 = migration.checkProactiveQuota("thr_serial").then((res) => {
+      order.push(`proactive:${res.action}`);
+      return res;
+    });
+    thread.status = "idle";
+    const p2 = migration.onThreadIdle("thr_serial", "Done").then((res) => {
+      order.push(`idle:${res.action}`);
+      return res;
+    });
+
+    // Unblock first call -> checkProactiveQuota queues while active, then serialized onThreadIdle drains and migrates!
+    releaseFirstGet();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.action).toBe("queued");
+    expect(r2.action).toBe("migrated");
+    expect(order).toEqual(["proactive:queued", "move:codex", "notice", "idle:migrated"]);
+  });
+
+  it("review #5: counts fileRead, search, webSearch, webFetch, imageView, and imageGeneration as tool calls", () => {
+    for (const itemType of ["fileRead", "search", "webSearch", "webFetch", "imageView", "imageGeneration"]) {
+      const inspected = inspectLatestTurnFromEvents([
+        { seq: 3, type: "item/completed", data: { item: { type: "agentMessage", text: "I'm sorry, I can't assist with that." } } },
+        { seq: 2, type: "item/completed", data: { item: { type: itemType } } },
+        { seq: 1, type: "client/turn/requested", data: { initiator: "user", input: [{ type: "text", text: "Check" }] } },
+      ]);
+      expect(inspected?.toolCallCount).toBe(1);
+      expect(detectSoftRefusal({ text: inspected?.assistantText, toolCallCount: inspected?.toolCallCount ?? 0 })).toBeNull();
+    }
+  });
+
+  it("review #6: records provider-level cooldown when thread.model is null on 429 so router skips that provider", async () => {
+    const h = setupHarness({
+      initialThread: { providerId: "antigravity", model: null },
+    });
+
+    const outcome = await h.migration.onThreadFailed("thr_test_1", "429 Too Many Requests");
+    expect(outcome.action).toBe("migrated");
+    expect(outcome.to?.providerId).toBe("codex");
+    expect(h.router.cooldowns.active("antigravity")).not.toBeNull();
+
+    // Subsequent resolve skips antigravity entirely while provider-level cooldown is active
+    const resolved = await h.router.resolve({ role: "primary", caller: "test", dryRun: true });
+    expect(resolved.candidate?.providerId).toBe("codex");
+  });
+
+  it("review #7 & #9: queues deferred refusal moves until idle, prunes lastHandledSeq on forgetThread, and rejects malformed --limit", async () => {
+    const h = setupHarness({
+      initialThread: { providerId: "claude-code", model: "claude-opus-5-5" },
+      initialInspection: {
+        turnKey: "text:Sensitive task",
+        userText: "Sensitive task",
+        replayable: true,
+        assistantText: "I'm sorry, but I can't assist with that request.",
+        toolCallCount: 0,
+        lastEventSeq: 50,
+      },
+    });
+    h.router.setThreadRole("thr_test_1", "design");
+
+    let deferOnce = true;
+    const customMigration = new RouterMigrationService({
+      router: h.router,
+      store: h.store,
+      getThread: async () => ({ ...h.thread }),
+      inspectLatestTurn: async () => ({
+        turnKey: "text:Sensitive task",
+        userText: "Sensitive task",
+        replayable: true,
+        assistantText: "I'm sorry, but I can't assist with that request.",
+        toolCallCount: 0,
+        lastEventSeq: 50,
+      }),
+      moveThreadInPlace: async (input) => {
+        if (deferOnce) {
+          deferOnce = false;
+          return { ok: false, status: "deferred", reason: "busy" };
+        }
+        h.thread.providerId = input.toProviderId;
+        h.thread.model = input.toModel;
+        return { ok: true, status: "moved" };
+      },
+      replayTurn: async (input) => { h.replays.push(input); },
+      postNotice: async (input) => { h.notices.push(input); },
+    });
+
+    const queued = await customMigration.onThreadIdle("thr_test_1", "I'm sorry, but I can't assist with that request.");
+    expect(queued.action).toBe("queued");
+    expect(queued.trigger).toBe("refusal");
+    expect(h.store.getThreadState("thr_test_1")?.pendingMove?.trigger).toBe("refusal");
+
+    // Next idle drains the queued refusal move cleanly
+    const drained = await customMigration.onThreadIdle("thr_test_1");
+    expect(drained.action).toBe("migrated");
+    expect(drained.trigger).toBe("refusal");
+    expect(h.thread.providerId).toBe("antigravity");
+
+    // forgetThread prunes stored state and lastHandledSeq
+    customMigration.forgetThread("thr_test_1");
+    expect(h.store.getThreadState("thr_test_1")).toBeNull();
+
+    // CLI rejects malformed --limit like "10abc"
+    const badLimit = await routerCli(["log", "--limit", "10abc"], h.router);
+    expect(badLimit.exitCode).toBe(1);
+    expect(badLimit.stderr).toContain("Invalid --limit");
   });
 });

@@ -109,7 +109,10 @@ export async function routerCli(argv: readonly string[], service: RouterCliServi
       const limitRaw = parsed.options.get("--limit");
       let limit = 30;
       if (limitRaw !== undefined) {
-        const parsedLimit = Number.parseInt(limitRaw, 10);
+        if (!/^\d+$/.test(limitRaw.trim())) {
+          return usage(`Invalid --limit "${limitRaw}". Use an integer between 1 and 200.`);
+        }
+        const parsedLimit = Number.parseInt(limitRaw.trim(), 10);
         if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 200) {
           return usage(`Invalid --limit "${limitRaw}". Use an integer between 1 and 200.`);
         }
