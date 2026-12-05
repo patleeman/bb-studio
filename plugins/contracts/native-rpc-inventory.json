@@ -538,6 +538,24 @@
     {
       "file": "ios/Shared/Designs.swift",
       "plugin": "studio",
+      "method": "designs.replyComment",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Designs.swift",
+      "plugin": "studio",
+      "method": "designs.screenVersions",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Designs.swift",
+      "plugin": "studio",
+      "method": "designs.restoreVersion",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Designs.swift",
+      "plugin": "studio",
       "method": "designs.editText",
       "coverage": "generated method"
     },

@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// A design's comments, as the desktop's panel: Open | Resolved, each with
-/// its pin's number, screen and element; tap one to see it pinned on its
-/// screen; Send to Agent, Resolve or Reopen, and Delete.
+/// A design's comments, as the desktop's drawer: Open | Resolved, each with
+/// its pin's number, screen and element, its sketch and its replies; tap one
+/// to see it pinned on its screen with its thread open; Send to Agent,
+/// Resolve or Reopen, and Delete.
 struct DesignCommentsSheet: View {
     @ObservedObject var model: DesignModel
     /// Opens the player at a comment's screen with its pin active.
@@ -33,7 +34,7 @@ struct DesignCommentsSheet: View {
             .overlay {
                 if shown.isEmpty {
                     ContentUnavailableView(resolved ? "No resolved comments" : "No open comments", systemImage: "text.bubble",
-                                           description: Text(resolved ? "" : "Open a screen, choose Comment and tap an element."))
+                                           description: Text(resolved ? "" : "Open a screen and long-press a spot to pin a comment, or sketch on it."))
                 }
             }
             .navigationTitle("Comments")
@@ -75,27 +76,28 @@ private struct DesignCommentRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Text("\(comment.number)")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(comment.sent ? Color.accentColor : .white)
-                .frame(width: 24, height: 24)
-                .background(comment.sent ? AnyShapeStyle(.background) : AnyShapeStyle(Color.accentColor), in: .circle)
-                .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 2))
+            DesignPinBadge(number: comment.number, sent: comment.sent, resolved: comment.resolved)
+                .scaleEffect(0.8)
+                .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(comment.body).font(.subheadline)
+                Text(comment.summary).font(.subheadline).lineLimit(4)
                 Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if let last = comment.replies.last {
+                    Label("\(comment.replies.count == 1 ? "1 reply" : "\(comment.replies.count) replies") · \(last.fromAgent ? "Agent" : "You"): \(last.body)",
+                          systemImage: "arrowshape.turn.up.left")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    /// The desktop's line: "Pin 3 on 1a · step · Sent to the agent", with the element's text.
+    /// The desktop's line: "Pin 3 · 1a · step · Sent to the agent", with what it's on.
     private var note: String {
-        var parts = ["Pin \(comment.number) on \(comment.screenId)"]
+        var parts = ["Pin \(comment.number)", comment.screenId]
         if !comment.step.isEmpty { parts.append(comment.step) }
         if comment.sent { parts.append("Sent to the agent") }
-        let line = parts.joined(separator: " · ")
-        return comment.elementText.isEmpty ? line : "\(line)\n\u{201C}\(comment.elementText)\u{201D}"
+        return "\(parts.joined(separator: " · "))\n\(DesignPins.label(comment))"
     }
 }
