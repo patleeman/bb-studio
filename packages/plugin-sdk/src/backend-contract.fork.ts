@@ -191,6 +191,13 @@ export interface ExperimentalMoveThreadProviderRequest {
   includeArchived?: boolean;
   /** Move even when no plugin handles provider moves (no history rebuild). */
   force?: boolean;
+  /**
+   * The thread is locked (`experimental_lockedRunSettings` in this plugin's
+   * metadata) and this plugin moves it on purpose. Without it the move is
+   * refused like anyone else's (409 thread_run_settings_locked); another
+   * plugin's flag does nothing.
+   */
+  asRunLockOwner?: boolean;
 }
 
 export interface ExperimentalMoveThreadProviderSide {
