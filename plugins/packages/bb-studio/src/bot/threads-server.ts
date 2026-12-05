@@ -35,6 +35,7 @@ import type { IndexedItem } from "../item-index";
 import { familyHref, itemType } from "../item-model";
 import type { Recording } from "../kit/talk-contract";
 import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "../talk/shared/format";
+import type { RefuseAsk } from "../ask/lock";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
 
@@ -81,6 +82,8 @@ export interface BotThreadsServerDeps {
   isAsk?(threadId: string): boolean;
   /** Older summaries of a Bot's conversations kept elsewhere, by thread id (none now: memory records are retired; a conversation keeps its own). */
   conversationSummaries?(botId: string): ReadonlyMap<string, string>;
+  /** Refuses an Instant chat (src/ask/lock.ts): it is never adopted as a conversation, forked or copied into a thread. */
+  refuseAsk?: RefuseAsk;
 }
 
 /** How many forks the start looks up the fork point of. */
@@ -522,6 +525,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   const sides = deps.sideThreads ?? new SideThreads({ db, sdk: bb.sdk, changed: () => {}, botFor: (threadId) => { const rec = store.get(threadId); return rec?.isMain ? { id: rec.botId, name: "" } : null; } });
   const messageThreads = new MessageThreads({
     sdk: bb.sdk, sides,
+    ...(deps.refuseAsk ? { refuseAsk: deps.refuseAsk } : {}),
     source: async (threadId) => store.get(threadId) ?? await info(threadId).then(() => store.get(threadId)),
     title: async (threadId) => {
       const rec = store.get(threadId);
@@ -618,6 +622,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * a title, that renames it). Answers the record and what happened.
    */
   const adoptConversation = async ({ threadId, botId, title }: { threadId: string; botId?: string; title?: string | null }): Promise<{ rec: BotThreadRecord; renamed: boolean }> => {
+    await deps.refuseAsk?.(threadId, "it can't be a Bot's conversation");
     const rec = store.get(threadId);
     const main = deps.bots().find((bot) => bot.threadId === threadId);
     if (rec?.isMain || main) throw new Error(`That is ${main?.name ?? "the Bot"}'s Main, already a conversation.`);

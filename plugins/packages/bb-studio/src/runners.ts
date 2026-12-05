@@ -57,6 +57,7 @@ import { rpcErrorStatus } from "./kit/server/index";
 import { mapPool } from "./kit/pool";
 import { errorMessage } from "./kit/format";
 import { threadHolds } from "./thread-holds";
+import type { RefuseAsk } from "./ask/lock";
 
 type Sdk = BbPluginApi["sdk"];
 /** SDK 0.6.104 overloads timeline (a delta read too); a full read has `rows`. */
@@ -127,6 +128,8 @@ export interface RunnerDeps {
   reported?(runnerId: string, threadId: string, level: RunnerLevel, summary: string): string | null;
   /** Studio's log, for what went wrong where nobody is waiting on an answer. */
   warn?(message: string): void;
+  /** Refuses an Instant chat (src/ask/lock.ts): it never becomes a runner. */
+  refuseAsk?: RefuseAsk;
 }
 
 /**
@@ -871,6 +874,7 @@ Your previous thread was deleted or archived, so this is your new one. Reply exa
    * under the Bot now, until it's let go (delete).
    */
   async adopt(input: { threadId: string; automationId: string; name?: string; job?: string }, botId?: string): Promise<RunnerView> {
+    await this.deps.refuseAsk?.(input.threadId, "it can't be a runner");
     const bot = this.bot(botId);
     if (this.threadIds().has(input.threadId)) throw new Error("That thread is already a runner.");
     const candidate = (await this.adoptable(bot.id)).find((each) => each.threadId === input.threadId && each.automationId === input.automationId);

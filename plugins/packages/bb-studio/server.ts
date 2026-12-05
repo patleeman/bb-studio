@@ -16,6 +16,7 @@ import { registerGroupTool } from "./src/bot/page-state";
 import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";
 import { AskStore } from "./src/ask/store";
+import { askLock } from "./src/ask/lock";
 import { isAskSession, setupAsk } from "./src/server/ask-wiring";
 import { setupBotCare } from "./src/server/bot-care";
 import { setupBotThreadExtras, setupBotThreads } from "./src/server/bot-threads-wiring";
@@ -49,6 +50,9 @@ export default async function plugin(bb: BbPluginApi) {
   } = await bootstrapStorage(bb);
   // Ask v1 (src/ask/): quick questions in hidden threads. Made first so every list below leaves asks out from the first event.
   const asks = new AskStore(db);
+  // Studio's paths that change a thread they're given refuse an Instant chat (src/ask/lock.ts); only Ask's Hand off acts on one.
+  const askGuard = askLock(asks, () => bb.sdk as never);
+  const refuseAsk = askGuard.refuse;
 
   // 2. ToolBook wrapper, built-in kinds, and agent configuration --------------
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
@@ -89,6 +93,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   // 4. Bots, tasks, runners, automations, areas, recovery & care --------------
   const botsCore = setupBotsCore({
+    refuseAsk,
     bb, db, scheduler, pages: builtins.pages, tagsChanged: hubWiring.tagsChanged,
     getLearning: () => botCare.learning,
     getSideThreads: () => botCare.sideThreads,
@@ -106,6 +111,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const runnersWiring = setupRunnersAndAutomations({
+    refuseAsk,
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, importedAt: botsCore.importedAt,
     tagsChanged: hubWiring.tagsChanged, automationsChanged: tasksWiring.automationsChanged,
@@ -134,6 +140,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const botCare = setupBotCare({
+    refuseAsk,
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, automations: runnersWiring.automations, ownedThreads: runnersWiring.ownedThreads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, tagsChanged: hubWiring.tagsChanged, isDisposed,
@@ -144,6 +151,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   // 5. Bot threads, push notifications, finish & trash ------------------------
   const botThreadsWiring = setupBotThreads({
+    refuseAsk,
     bb, db, bots: botsCore.bots, botSignal: botsCore.botSignal, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
     learning: botCare.learning, scheduler, settings: builtins.settings,
@@ -262,7 +270,7 @@ export default async function plugin(bb: BbPluginApi) {
     recordings: builtins.recordings, minis: builtins.minis,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
-    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier, isAsk: (threadId) => asks.hidden(threadId),
+    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier, isAsk: (threadId) => asks.hidden(threadId), lockedAsks: (threadIds) => askGuard.lockedOf(threadIds),
     tagsChanged: hubWiring.tagsChanged, leadsReady: botThreadExtras.leadsReady, isDisposed,
   });
 

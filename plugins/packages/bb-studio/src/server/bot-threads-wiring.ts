@@ -28,7 +28,7 @@ import { registerLiveActivity } from "../live-activity";
 import { readMirroredSince, readMirrorLive } from "../mirror-live";
 import { registerOnboarding } from "../onboarding-register";
 import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
-import { moveProviderContract } from "../provider-move/contract";
+import { moveProviderContract, moveProviderHandlers } from "../provider-move/contract";
 import { buildHandoff, MoveHandoffs, type HandoffDeps } from "../provider-move/handoff";
 import { readFile, rm } from "node:fs/promises";
 import { MainMoves, MOVE_HISTORY_TOKENS } from "../bot/main-move";
@@ -46,6 +46,7 @@ import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { studioThreadSchedules, WorkerSchedules } from "../worker-schedules";
 import type { registerWorkbenchAgent } from "../workbench-agent/server";
+import type { RefuseAsk } from "../ask/lock";
 
 export interface BotThreadsDeps {
   bb: BbPluginApi;
@@ -70,6 +71,8 @@ export interface BotThreadsDeps {
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
   /** Ask v1 (src/ask/store.ts): asks' hidden threads, out of every list of the Bot's. */
   asks: AskStore;
+  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
+  refuseAsk: RefuseAsk;
 }
 
 /**
@@ -99,6 +102,7 @@ export function setupBotThreads({
   isDisposed,
   getActing,
   asks,
+  refuseAsk,
 }: BotThreadsDeps) {
   // One Bot, many conversations (src/bot-threads.ts): every thread's Bot and
   // kind, filled once from what exists, kept current from BB's events, and
@@ -170,7 +174,7 @@ export function setupBotThreads({
   // Signals starts later (server.ts attaches it): a move before then has no Signals to re-point.
   let signalsService: SignalsService | null = null;
   const mainMoves = new MainMoves({
-    db, sdk: bb.sdk, kv: bb.storage.kv,
+    db, sdk: bb.sdk, kv: bb.storage.kv, refuseAsk,
     bot: (ref) => ref ? bots.stored(ref) ?? bots.list().find((each) => each.name.toLowerCase() === ref.trim().toLowerCase()) ?? null : bots.stored(),
     pointMain: (botId, threadId, previous) => bots.moveMain(botId, threadId, previous),
     conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain } : null; },
@@ -184,9 +188,7 @@ export function setupBotThreads({
     automationsOff: automationsPluginOff(bb.sdk),
     changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["conversations"] as const }))),
   });
-  bb.rpc.register(moveProviderContract, {
-    "moveProvider.prepare": ({ threadId, from, to, historyTokens }) => moveHandoffs.prepare(threadId, { from, to, historyTokens }),
-  });
+  bb.rpc.register(moveProviderContract, moveProviderHandlers(refuseAsk, (threadId, input) => moveHandoffs.prepare(threadId, input)));
   const pushRpc = (call: Parameters<typeof bb.sdk.plugins.callRpc>[0]) => bb.sdk.plugins.callRpc(call);
   // The schedules that wake threads (src/worker-schedules.ts): Studio's read on each view, bb's
   // refreshed in the background. A change in bb's tells every Bot's sidebar.
@@ -197,6 +199,7 @@ export function setupBotThreads({
   });
   void workerSchedules.refresh();
   const botThreads = registerBotThreads(bb, db, {
+    refuseAsk,
     workerSchedules: () => workerSchedules.current(),
     tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
     bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state })),

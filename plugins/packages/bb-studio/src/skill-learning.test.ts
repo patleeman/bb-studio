@@ -1,6 +1,7 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "./migrations";
+import { askGuard } from "./test/ask-lock-fixture";
 import { rpcContract } from "./contract";
 import {
   ARCHIVE_AFTER_MS, cheapestModel, curatorPlan, lineDiff, lintSkill, patchText, REVIEW_TOOLS, RETRY_PROMPT, reviewPrompt, gaveUpOnTools,
@@ -186,6 +187,25 @@ const queue = (x: { db: import("better-sqlite3").Database }, threadId: string, r
 const conversation = (id: string, fields: Record<string, unknown> = {}) => ({ ...makeThreadResponse({ id, projectId: "proj_personal", providerId: "claude-code", status: "idle", updatedAt: 0 }), ...fields });
 
 const markOf = (x: { db: import("better-sqlite3").Database }, threadId: string) => (x.db.prepare("SELECT seq FROM bot_skill_review_marks WHERE thread_id = ?").get(threadId) as { seq: number } | undefined)?.seq ?? null;
+
+it("never forks an Instant chat for a review, until Ask hands it off", async () => {
+  const x = await setup();
+  const { asks, refuseAsk } = askGuard("conv_ask");
+  const log = vi.fn();
+  const learning = new SkillLearning({ ...(x.learning as unknown as { deps: ConstructorParameters<typeof SkillLearning>[0] }).deps, refuseAsk, log });
+  x.threads.set("conv_ask", conversation("conv_ask"));
+  x.work(2);
+  expect(await learning.start("bot_main", "review", "manual", "conv_ask")).toBe(false);
+  expect(x.fork).not.toHaveBeenCalled();
+  // Its Main is still reviewed.
+  expect(await learning.start("bot_main", "review", "manual")).toBe(true);
+  expect(x.fork).toHaveBeenLastCalledWith(expect.objectContaining({ sourceThreadId: "bot1" }));
+  await learning.active("bot1");
+  // Handed off, it's an ordinary thread.
+  asks.delete("conv_ask");
+  expect(await learning.start("bot_main", "review", "manual", "conv_ask")).toBe(true);
+  expect(x.fork).toHaveBeenLastCalledWith(expect.objectContaining({ sourceThreadId: "conv_ask" }));
+});
 
 it("sweeps once a day: a baseline first, then forks a review of each thread with new events on a cheap model, one at a time", async () => {
   const x = await setup();
