@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -37,7 +37,8 @@ function seed() {
   store.setRound(a.id, 1, { title: "Layouts", intro: "Two ways in." }, "agent");
   store.writeScreen(a.id, { id: "1a", html: html("A"), caption: "Calm" }, "agent");
   store.writeScreen(a.id, { id: "1b", html: html("B"), viewport: "mobile" }, "agent");
-  const comment = store.addComment(a.id, { screenId: "1a", selector: "p", elementHtml: "<p>A</p>", elementText: "A", body: "Bigger" });
+  // A pin with its point and element, so the round trip carries them.
+  const comment = store.addComment(a.id, { screenId: "1a", selector: "p", elementHtml: "<p>A</p>", elementText: "A", elementRole: "paragraph", elementName: "", anchor: { x: 12.5, y: 40, elementX: 0.25, elementY: 0.5 }, body: "Bigger" });
   store.setResolved(comment.id, true);
   store.setThread(a.id, "thr_elsewhere");
   const b = store.create({ name: "Global", by: "app" });
@@ -61,7 +62,7 @@ describe("design backup", () => {
   it("writes one JSON per design and screen HTML as separate files", async () => {
     const { source, a } = seed();
     const { dir, result } = await backupOf(source);
-    expect(result.counts).toEqual({ designs: 2, rounds: 1, screens: 3, comments: 1 });
+    expect(result.counts).toEqual({ designs: 2, rounds: 1, screens: 3, versions: 3, comments: 1 });
     expect(readdirSync(join(dir, "items"))).toHaveLength(2);
     expect(readdirSync(join(dir, "files", a.id, "screens")).sort()).toEqual(["1a.html", "1b.html"]);
     expect(result.notes.join(" ")).toMatch(/thread/);
@@ -80,6 +81,9 @@ describe("design backup", () => {
     expect(target.store.get(b.id)).toMatchObject({ archived_at: b.archived_at, project_id: null });
     expect(target.store.screens(a.id)).toEqual(source.store.screens(a.id));
     expect(target.store.comments(a.id, { includeResolved: true })).toEqual(source.store.comments(a.id, { includeResolved: true }));
+    // New pins go on from the restored ones.
+    expect(target.store.nextPin(a.id)).toBe(2);
+    expect(target.store.comment(comment.id)).toMatchObject({ pin: 1, x: 12.5, y: 40, element_x: 0.25, element_y: 0.5, element_role: "paragraph" });
     expect(target.store.comment(comment.id)!.resolved_at).not.toBeNull();
     expect(target.store.view(a.id)!.rounds[0]).toMatchObject({ title: "Layouts", intro: "Two ways in." });
 
@@ -87,6 +91,43 @@ describe("design backup", () => {
     expect(again).toMatchObject({ created: 0, updated: 0, unchanged: 2, failed: 0 });
     expect(count(target.db, "design_screens")).toBe(3);
     expect(count(target.db, "design_comments")).toBe(1);
+  });
+
+  it("carries each screen's versions, each comment's replies and a sketch's marks", async () => {
+    const { source, a, comment } = seed();
+    source.store.writeScreen(a.id, { id: "1a", html: html("A2") }, "editor");
+    source.store.restoreVersion(a.id, "1a", 1, "editor");
+    source.store.addReply(comment.id, "user", "And the title");
+    source.store.addReply(comment.id, "agent", "Done");
+    const marks = [{ kind: "rect" as const, points: [{ x: 10, y: 150 }, { x: 20, y: 160 }], said: "Box around the total" }];
+    const drawn = source.store.addComment(a.id, { screenId: "1b", selector: "body", elementHtml: "<body>", elementText: "", body: "", marks, anchor: { x: 10, y: 150, elementX: 0.5, elementY: 0.5 } });
+    const { dir, result } = await backupOf(source);
+    expect(result.counts).toMatchObject({ versions: 5, comments: 2 });
+    expect(readdirSync(join(dir, "files", a.id, "versions", "1a")).sort()).toEqual(["1.html", "2.html", "3.html"]);
+
+    const target = fileStore();
+    await restore(target, dir);
+    expect(target.store.versions(a.id, "1a")).toEqual(source.store.versions(a.id, "1a"));
+    expect(target.store.version(a.id, "1a", 2)!.html).toBe(html("A2"));
+    expect(target.store.replies(comment.id).map((reply) => [reply.author, reply.body])).toEqual([["user", "And the title"], ["agent", "Done"]]);
+    expect(target.store.view(a.id)!.comments.find((each) => each.id === drawn.id)).toMatchObject({ marks, y: 150 });
+    // New versions go on from the restored ones.
+    target.store.writeScreen(a.id, { id: "1a", html: html("A4") }, "agent");
+    expect(target.store.screenVersion(a.id, "1a")).toBe(4);
+  });
+
+  it("starts each screen at version 1 from a backup made before versions", async () => {
+    const { source, a } = seed();
+    const { dir } = await backupOf(source);
+    const file = join(dir, "items", `${a.id}.json`);
+    const item = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    delete item.versions;
+    writeFileSync(file, JSON.stringify(item));
+    rmSync(join(dir, "files", a.id, "versions"), { recursive: true });
+    const target = fileStore();
+    expect(await restore(target, dir)).toMatchObject({ created: 2, failed: 0 });
+    expect(target.store.versions(a.id, "1b").map((each) => [each.version, each.created_by])).toEqual([[1, ""]]);
+    expect(target.store.version(a.id, "1b", 1)!.html).toBe(html("B"));
   });
 
   it("keeps a newer local copy and replaces an older one", async () => {
