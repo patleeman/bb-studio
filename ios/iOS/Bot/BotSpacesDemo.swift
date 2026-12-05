@@ -30,9 +30,13 @@ enum BotSpacesDemo {
         let pages = PageQA.shared
         let late = late
         let answered = OSAllocatedUnfairLock(initialState: late == nil)
+        // `-qaProfilesDelay <seconds>`: Studio slow to answer `profiles.get` (New waits for it to start anything).
+        let arguments = ProcessInfo.processInfo.arguments
+        let profilesDelay = arguments.firstIndex(of: "-qaProfilesDelay").flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
         if !ProcessInfo.processInfo.arguments.contains("-qaSpacesSeedOnly") {
             BBClient.demoTransport = { method, path, body in
                 try await pages.delay(path)
+                if let profilesDelay, path.hasSuffix("/profiles.get") { try await Task.sleep(for: .seconds(profilesDelay)) }
                 if path.hasSuffix("/bot_spaces"), !answered.withLock({ $0 }) { throw URLError(.notConnectedToInternet) }
                 if let answer = state.respond(method, path, body) { return answer }
                 if let previous { return try await previous(method, path, body) }

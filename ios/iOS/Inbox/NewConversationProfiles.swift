@@ -8,12 +8,16 @@ import SwiftUI
 final class AskProfilesStore: ObservableObject {
     static let shared = AskProfilesStore()
     @Published private(set) var settings: AskProfileSettings?
+    /// This server answered, or failed to: until then New can't know which
+    /// profile a message starts with, so it doesn't start one.
+    @Published private(set) var settled = false
     private var server: URL?
 
     func load(_ client: BBClient) async {
         if server != client.baseURL {
             server = client.baseURL
             settings = nil
+            settled = false
         }
         do {
             let loaded = try await client.askProfiles()
@@ -22,12 +26,14 @@ final class AskProfilesStore: ObservableObject {
         } catch {
             // No profiles on this Studio (or it's unreachable): keep what loaded before, if anything.
         }
+        if server == client.baseURL { settled = true }
     }
 
     #if DEBUG
     func set(_ settings: AskProfileSettings?, server: URL) {
         self.server = server
         self.settings = settings
+        settled = true
     }
     #endif
 }

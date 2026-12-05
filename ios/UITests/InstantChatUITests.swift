@@ -75,10 +75,18 @@ final class InstantChatUITests: ServerIsolatedUITestCase {
         let handOff = app.buttons["handOff"]
         XCTAssertTrue(handOff.waitForExistence(timeout: 5), "Hand off to thread")
         XCTAssertFalse(app.buttons["workbenchButton"].exists, "no Workbench button on an Instant chat")
+        // Studio runs it: text only, and nothing on the phone moves its model or permissions.
+        XCTAssertFalse(app.buttons["Attach"].exists, "no + to attach")
+        let composer = app.textViews["Message"]
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the composer, focused")
+        XCTAssertFalse(app.buttons["Model & permissions"].waitForExistence(timeout: 2), "no model button with the keyboard up")
+        XCTAssertFalse(app.buttons["Attach"].exists, "nor + with it")
         shot("3-instant-chat")
         app.openConversationMenu()
         let menuHandOff = app.menuItem("Hand off to thread")
         XCTAssertTrue(menuHandOff.waitForExistence(timeout: 5), "Hand off in ⋯ too")
+        XCTAssertFalse(app.menuItem("Model & permissions").exists, "no Model & permissions in ⋯")
         XCTAssertFalse(app.buttons["menuDelete"].exists, "no Delete for a chat no Bot has")
         shot("4-instant-menu")
         menuHandOff.tap()
@@ -89,11 +97,49 @@ final class InstantChatUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.staticTexts["Picked this up as Juniper. I'll carry on in this conversation and can change things now."].waitForExistence(timeout: 10))
         XCTAssertTrue(waitForGone(app.buttons["handOff"]), "no Hand off once it's a thread")
         XCTAssertFalse(any("instantLabel").exists, "and no Instant label")
+        XCTAssertTrue(app.buttons["Attach"].waitForExistence(timeout: 5), "a thread now: + is back")
         shot("5-handed-off")
 
         // Juniper's conversation now, on Home's list.
         app.goToConversations()
         XCTAssertTrue(app.buttons["homeConversation-thr_demo_ask1"].waitForExistence(timeout: 15), "on Home once handed off")
+    }
+
+    /// Studio slow to answer `profiles.get`: a message typed on a cold open
+    /// waits for the profiles, then starts with the default (an Instant
+    /// chat), never a Bot's conversation by mistake.
+    func testNewWaitsForTheProfilesBeforeItStarts() throws {
+        launch(["-qaProfilesDelay", "8"])
+        openNew()
+        let field = app.textViews["composerField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Is it going to rain?")
+        let start = app.buttons["newConversationStart"]
+        XCTAssertFalse(start.isEnabled, "Send waits for the profiles")
+        XCTAssertFalse(profileChip.exists, "which aren't in yet")
+        XCTAssertTrue(waitFor(profileChip, label: "Instant", timeout: 15), "the default, once they answer")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: start)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, "then Send")
+        start.tap()
+        XCTAssertTrue(any("instantLabel").waitForExistence(timeout: 15), "an Instant chat, as the default says")
+    }
+
+    /// A draft keeps its profile, and the Bot that profile brings: back on
+    /// New, it opens on Chores with the Home Bot, the message in it.
+    func testADraftKeepsItsProfile() throws {
+        launch()
+        openNew()
+        pickProfile("⌂ Chores")
+        XCTAssertTrue(waitFor(app.buttons["newConversationBot"], label: "Home"))
+        let field = app.textViews["composerField"]
+        field.typeText("Water the plants")
+        app.goToConversations()
+        openNew()
+        XCTAssertTrue(waitFor(profileChip, label: "Chores"), "the draft's profile: \(profileChip.label)")
+        XCTAssertTrue(waitFor(app.buttons["newConversationBot"], label: "Home"), "with its Bot")
+        XCTAssertTrue(waitFor(app.buttons["newThreadAgent"], label: "GPT-5.2 · low"), "and its model")
+        XCTAssertEqual(app.textViews["composerField"].value as? String, "Water the plants", "the message with it")
     }
 
     func testAnInstantChatStaysOffHomeUntilHandedOff() throws {

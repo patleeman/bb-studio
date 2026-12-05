@@ -42,7 +42,7 @@ struct ConversationScreen: View {
         model.thread.map { ThreadTitles.resolve($0.displayTitle) } ?? shell?.conversation?.title ?? "Conversation"
     }
 
-    private var showsWorkbench: Bool { !pane && session.showsWorkbench && !instant }
+    private var showsWorkbench: Bool { !pane && session.showsWorkbench && !session.askLocked }
     /// Still an Instant chat (Studio's Ask): its profile under the title, and Hand off in the bar.
     private var instant: Bool { session.ask?.handsOff == true }
     /// The shown tab's actions lead ⋯ while its Workbench shows: in the chat's
@@ -99,18 +99,21 @@ struct ConversationScreen: View {
         if instant {
             // An Instant chat: Hand off to thread where the Workbench button was (⌥⌘↵ on a keyboard, as on the desktop).
             ToolbarItem(placement: .topBarTrailing) { HandOffButton(session: session) }
-        } else if !pane {
-            ToolbarItem(placement: .topBarTrailing) { workbenchButton }
-        } else if split.side > 0 || (workbench.selected(threadId) != nil && !paneChoice.shown(threadId)) {
-            // The pane beside the chat, or hidden by hand: its button. No pane to hide: the tab menu.
-            ToolbarItem(placement: .topBarTrailing) { workbenchPaneButton }
-        } else {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu { WorkbenchTabMenuItems(threadId: threadId) { adding = $0 } } label: {
-                    Label(Self.tabs(workbench.count(threadId)), systemImage: "rectangle.split.2x1")
+        } else if !session.askLocked {
+            // (Not known yet whether a hidden thread is an Instant chat: no Workbench until it's known.)
+            if !pane {
+                ToolbarItem(placement: .topBarTrailing) { workbenchButton }
+            } else if split.side > 0 || (workbench.selected(threadId) != nil && !paneChoice.shown(threadId)) {
+                // The pane beside the chat, or hidden by hand: its button. No pane to hide: the tab menu.
+                ToolbarItem(placement: .topBarTrailing) { workbenchPaneButton }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { WorkbenchTabMenuItems(threadId: threadId) { adding = $0 } } label: {
+                        Label(Self.tabs(workbench.count(threadId)), systemImage: "rectangle.split.2x1")
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityIdentifier("workbenchTabs")
                 }
-                .menuOrder(.fixed)
-                .accessibilityIdentifier("workbenchTabs")
             }
         }
         ToolbarItem(placement: .topBarTrailing) {

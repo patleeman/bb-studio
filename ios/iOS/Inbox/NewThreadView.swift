@@ -36,6 +36,10 @@ struct NewThreadView: View {
     private let shownBotId: String
     /// Bumped to put the keyboard back in the composer after a profile switch.
     @State private var focusRequest = 0
+    /// The profile New opened on (the draft's, else the default) was applied: once.
+    @State private var appliedProfile = false
+    /// That profile's Bot is coming in: the With switch it makes keeps the draft's picks.
+    @State private var keepPicksOnSwitch = false
     @State private var projectId = ""
     @State private var projects: [Project] = []
     /// The Bot the conversation is with; empty for a plain thread.
@@ -130,10 +134,11 @@ struct NewThreadView: View {
                 talk.insert = insert
                 talk.send = insert
             }
-            .modifier(NewThreadDraftSaving(text: text, attachments: attachments.map(\.id), setup: setup, botId: botId,
+            .modifier(NewThreadDraftSaving(text: text, attachments: attachments.map(\.id), setup: setup, botId: draftBotId,
                                            saveText: saveDraftText, saveAttachments: saveDraftAttachments, saveSetup: saveDraftSetup,
                                            switchBot: switchBot))
             .modifier(TalkDraft(talk: talk, draft: $text, typed: $talkTyped))
+            .onChange(of: botId) { _, _ in botChanged() }
             .modifier(TalkLifecycle(talk: talk))
             .onChange(of: talk.error) { _, error in if let error { self.error = error } }
             // Its loads, one level of the view's type (`NewThreadLoads`).
@@ -161,14 +166,15 @@ struct NewThreadView: View {
     // MARK: Profiles
 
     private func loadProfiles() async {
-        let hadProfile = profile != nil
+        // The draft first: its profile is the one New opens on.
+        restoreDraft()
         await profileStore.load(client)
-        // The default's Bot, once (a draft's picks stay): New opens with it.
-        // The default's stage and chips replace the ones drawn before it came, which can take the keyboard: settle it again.
-        if !hadProfile, let profile {
-            apply(profile, resetPicks: false)
-            settleFocus()
-        }
+        // That profile's Bot, once (a draft's picks stay): New opens with it.
+        // Its stage and chips replace the ones drawn before it came, which can take the keyboard: settle it again.
+        guard !appliedProfile, let profile else { return }
+        appliedProfile = true
+        apply(profile, resetPicks: false)
+        settleFocus()
     }
 
     /// The recent Instant chats, or those matching what's typed, a moment after typing stops.
@@ -212,7 +218,10 @@ struct NewThreadView: View {
         let wanted = NewConversationProfile.botId(profile, shown: shownBotId)
         // A Bot this server doesn't list: stay with the one shown.
         guard wanted.isEmpty || bots.isEmpty || bots.contains(where: { $0.id == wanted }) else { return }
-        if botId != wanted { botId = wanted }
+        if botId != wanted {
+            if !resetPicks { keepPicksOnSwitch = true }
+            botId = wanted
+        }
     }
 
     /// Shift+Tab: the next profile, as on the desktop.
@@ -256,6 +265,7 @@ struct NewThreadView: View {
             return
         }
         picks = kept.picks
+        if usesProfiles { profileId = kept.profileId }
         if let project = kept.projectId {
             projectId = project
             seededFor = botId
@@ -267,31 +277,46 @@ struct NewThreadView: View {
 
     private var keepingDraft: Bool { keepsDraft && restored && !sent }
 
+    /// Where the draft waits. The With chip's Bot owns the message; a
+    /// profile with a Bot of its own (Chores: Home) or none (Instant) keeps
+    /// it under the Bot New was opened for, so New opens on it again, with
+    /// its profile.
+    private var draftBotId: String {
+        if let profile, profile.bot != "primary" { return shownBotId }
+        return botId
+    }
+
+    /// Another Bot: the picks start over on its default, unless the profile
+    /// New opened on brought it (the draft's picks stay).
+    private func botChanged() {
+        if keepPicksOnSwitch { keepPicksOnSwitch = false } else { picks = ExecutionChoice() }
+    }
+
     private func saveDraftText() {
         guard keepingDraft else { return }
-        NewConversationDraft.save(text: text, botId: botId, serverURL: client.baseURL)
+        NewConversationDraft.save(text: text, botId: draftBotId, serverURL: client.baseURL)
     }
 
     private func saveDraftAttachments() {
         guard keepingDraft else { return }
-        NewConversationDraft.save(attachments: attachments, botId: botId, serverURL: client.baseURL)
+        NewConversationDraft.save(attachments: attachments, botId: draftBotId, serverURL: client.baseURL)
     }
 
     private func saveDraftSetup() {
         guard keepingDraft else { return }
-        NewConversationDraft.save(setup: setup, botId: botId, serverURL: client.baseURL)
+        NewConversationDraft.save(setup: setup, botId: draftBotId, serverURL: client.baseURL)
     }
 
     private var setup: NewConversationDraft.Setup {
         .init(picks: picks, projectId: projectId.isEmpty ? nil : projectId,
-              workspace: workspace == "default" ? nil : workspace, baseBranch: baseBranch.isEmpty ? nil : baseBranch)
+              workspace: workspace == "default" ? nil : workspace, baseBranch: baseBranch.isEmpty ? nil : baseBranch,
+              profileId: usesProfiles ? profileId : nil)
     }
 
-    /// The With chip picked another Bot: the picks start over on its default,
-    /// the project on its own (`choseBot`), and the message goes with it
-    /// (`NewConversationDraft.switched`).
+    /// The draft's Bot changed (the With chip picked another): the message
+    /// goes with it (`NewConversationDraft.switched`); the picks start over in
+    /// `botChanged`, the project on its own (`choseBot`).
     private func switchBot(from old: String, to new: String) {
-        picks = ExecutionChoice()
         guard keepingDraft else { return }
         let moved = NewConversationDraft.switched(text: text, attachments: attachments, from: old, to: new, serverURL: client.baseURL)
         text = moved.text
@@ -348,6 +373,11 @@ struct NewThreadView: View {
                 Text("Instant reads text only. Remove the files, or switch to Work to send them.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            if instant, let tooLong = AskLimits.startProblem(instantQuery) {
+                Text(tooLong)
+                    .font(.footnote).foregroundStyle(.red)
+                    .accessibilityIdentifier("instantTooLong")
+            }
             if workspace == "worktree", !instant {
                 TextField("Base branch (project default)", text: $baseBranch)
                     .font(.subheadline)
@@ -389,8 +419,11 @@ struct NewThreadView: View {
     /// A message, a project and a model: a provider's models still loading
     /// (or failed) leave none to name, and BB takes no empty model.
     private var canStart: Bool {
+        // Until the profiles answer (or fail), which profile this starts with isn't known: a cold open can't start a Bot's conversation by mistake.
+        if usesProfiles && !profileStore.settled { return false }
         if instant {
             return !instantQuery.isEmpty && attachments.isEmpty && !starter.busy && !dictation.blocksSend
+                && AskLimits.startProblem(instantQuery) == nil
         }
         return (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !projectId.isEmpty && !starter.busy
             && !dictation.blocksSend && choice.model != nil
@@ -628,6 +661,7 @@ struct NewThreadView: View {
     private func create() async -> Bool {
         if instant, let profile { return await createInstant(profile) }
         let botId = bot?.id
+        let draftBot = draftBotId
         if botId == nil { savedProjectId = projectId }
         do {
             try await operation.run(currentServer: { app.serverURL }, work: { client in
@@ -649,7 +683,7 @@ struct NewThreadView: View {
             }, completion: { threadId in
                 if keepsDraft {
                     sent = true
-                    NewConversationDraft.clear(botId: botId, serverURL: client.baseURL)
+                    NewConversationDraft.clear(botId: draftBot, serverURL: client.baseURL)
                 }
                 dismiss()
                 if let started { started(threadId, botId) } else { app.open(.conversation(threadId)) }
@@ -663,7 +697,7 @@ struct NewThreadView: View {
 
     /// An Instant chat: Studio starts it (`ask.start`) and sets up how it runs; it opens as a conversation.
     private func createInstant(_ profile: AskProfile) async -> Bool {
-        let draftBot = botId
+        let draftBot = draftBotId
         do {
             try await operation.run(currentServer: { app.serverURL }, work: { client in
                 try await client.askStart(text: instantQuery, profileId: profile.id).threadId

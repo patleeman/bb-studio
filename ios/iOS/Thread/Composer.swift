@@ -272,6 +272,8 @@ struct ComposerBar<Settings: View, Send: View>: View {
             trailingInset: expand == nil ? 12 : 36, dictation: dictation, probeWidth: compact ? 120 : nil, onShiftTab: shiftTab,
             focusRequest: focusRequest
         ) { images in
+            // A composer that takes no attachments (an Instant chat) takes no pasted images either.
+            guard attaches else { return }
             attachments += images.compactMap { PendingAttachment.image($0, name: "pasted.jpg") }
         }
         .padding(.top, top)

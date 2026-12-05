@@ -190,3 +190,148 @@ final class AskProfilesTests: XCTestCase {
         XCTAssertEqual(marked, ["u5"], "the divider goes above the hand-off's message only")
     }
 }
+
+/// The review's fixes: an Instant chat's controls fail closed, Studio's
+/// limits are kept as it counts them, profiles default as Studio fills them,
+/// and New keeps a draft's profile and waits for the profiles to start one.
+@MainActor
+final class AskSafetyTests: XCTestCase {
+    private func client(status: Int = 200, _ result: String? = nil, calls: Counter? = nil) -> BBClient {
+        let client = BBClient(baseURL: URL(string: "https://ask.invalid")!)
+        client.transport = { _, path, _ in
+            await calls?.add(path)
+            if status != 200 { return (status, Data(#"{"ok":false,"error":"nope"}"#.utf8)) }
+            return (200, Data(#"{"ok":true,"result":\#(result ?? "{}")}"#.utf8))
+        }
+        return client
+    }
+
+    actor Counter {
+        var paths: [String] = []
+        func add(_ path: String) { paths.append(path) }
+    }
+
+    private func thread(_ visibility: String?) -> ThreadEntry {
+        ThreadEntry(id: "thr_a", projectId: "p", status: "idle", visibility: visibility, createdAt: 0, updatedAt: 0)
+    }
+
+    func testOnlyAnAnswerIsKeptAndAFailureStaysUnknown() async {
+        let session = ConversationSession(threadId: "thr_a")
+        await session.loadAsk(client: client(status: 500))
+        XCTAssertNil(session.ask, "a failed ask.isAsk is unknown, not \"not a chat\"")
+        await session.loadAsk(client: client(#"{"ask":true,"instant":true,"id":"thr_a"}"#))
+        XCTAssertEqual(session.ask?.instant, true, "asked again, since it's still unknown")
+
+        let plain = ConversationSession(threadId: "thr_b")
+        await plain.loadAsk(client: client(#"{"ask":false}"#))
+        XCTAssertEqual(plain.ask, AskInfo.none, "{ask:false}: not a chat")
+        let older = ConversationSession(threadId: "thr_c")
+        await older.loadAsk(client: client(status: 404))
+        XCTAssertEqual(older.ask, AskInfo.none, "a Studio without Ask (404): not a chat")
+
+        let moved = ConversationSession(threadId: "thr_d")
+        await moved.loadAsk(client: client(#"{"ask":false}"#)) { URL(string: "https://other.invalid") }
+        XCTAssertNil(moved.ask, "the app moved to another server meanwhile: dropped")
+    }
+
+    func testControlsFailClosedUntilTheThreadIsKnown() {
+        let session = ConversationSession(threadId: "thr_a")
+        XCTAssertTrue(session.askLocked, "nothing known yet")
+        session.model.thread = thread("hidden")
+        XCTAssertTrue(session.askLocked, "a hidden thread not known yet: maybe an Instant chat")
+        session.model.thread = thread(nil)
+        XCTAssertFalse(session.askLocked, "a listed thread: never an Instant chat")
+        session.model.thread = thread("hidden")
+        session.setAsk(AskInfo.none)
+        XCTAssertFalse(session.askLocked, "a hidden thread Studio says isn't a chat")
+        session.setAsk(AskInfo(ask: true, instant: true, id: "thr_a"))
+        XCTAssertTrue(session.askLocked, "an Instant chat")
+        session.setAsk(AskInfo(ask: true, instant: false, id: "thr_a"))
+        XCTAssertFalse(session.askLocked, "handed off: a thread like any other")
+    }
+
+    func testTheStartTextIsCappedAsStudioCountsIt() async {
+        XCTAssertNil(AskLimits.startProblem(String(repeating: "a", count: 20_000)))
+        XCTAssertNotNil(AskLimits.startProblem(String(repeating: "a", count: 20_001)))
+        XCTAssertNil(AskLimits.startProblem("  " + String(repeating: "a", count: 20_000) + "\n"), "trimmed first, as Studio does")
+        // 10,001 emoji are 20,002 UTF-16 units: over, though only 10,001 characters.
+        let emoji = String(repeating: "😀", count: 10_001)
+        XCTAssertEqual(AskLimits.startProblem(emoji), "Too long for a chat: 20,002 characters, and Studio takes up to 20,000. Shorten it to start.")
+
+        let calls = Counter()
+        do {
+            _ = try await client(calls: calls).askStart(text: emoji, profileId: "instant")
+            XCTFail("too long")
+        } catch {
+            XCTAssertTrue(error is AskStartTooLong)
+            XCTAssertEqual(BBClient.describe(error), AskLimits.startProblem(emoji), "said plainly")
+        }
+        let made = await calls.paths
+        XCTAssertTrue(made.isEmpty, "never sent, never cut")
+    }
+
+    func testTheQueryIsCutByUTF16NeverMidCharacter() async throws {
+        XCTAssertEqual("a😀b".prefix(utf16: 2), "a", "the emoji doesn't fit in what's left")
+        XCTAssertEqual("a😀b".prefix(utf16: 3), "a😀")
+        XCTAssertEqual("abc".prefix(utf16: 10), "abc")
+        let body = OSAllocatedBody()
+        let client = BBClient(baseURL: URL(string: "https://ask.invalid")!)
+        client.transport = { _, _, data in
+            body.set(data)
+            return (200, Data(#"{"ok":true,"result":{"asks":[]}}"#.utf8))
+        }
+        _ = try await client.askList(query: String(repeating: "😀", count: 150))
+        let query = body.query
+        XCTAssertEqual(query?.utf16.count, 200, "100 emoji: 200 units, Studio's limit")
+        XCTAssertEqual(query?.count, 100)
+    }
+
+    func testAProfileWithoutABotHasNoneAsStudioFillsIt() throws {
+        let decoded = try JSONDecoder().decode(AskProfile.self, from: Data(#"{"id":"x","changes":"default"}"#.utf8))
+        XCTAssertEqual(decoded.bot, "none")
+        XCTAssertEqual(AskProfile(id: "x", name: "X").bot, "none", "the init as the decoder")
+        let readOnly = try JSONDecoder().decode(AskProfile.self, from: Data(#"{"id":"x","changes":"off","bot":"bot_a"}"#.utf8))
+        XCTAssertEqual(readOnly.bot, "none", "never a Bot for a read-only profile")
+        let named = try JSONDecoder().decode(AskProfile.self, from: Data(#"{"id":"x","changes":"auto","bot":" bot_a "}"#.utf8))
+        XCTAssertEqual(named.bot, "bot_a")
+    }
+
+    func testADraftKeepsItsProfile() throws {
+        let setup = NewConversationDraft.Setup(picks: ExecutionChoice(model: "m"), profileId: "chores")
+        let decoded = try JSONDecoder().decode(NewConversationDraft.Setup.self, from: JSONEncoder().encode(setup))
+        XCTAssertEqual(decoded.profileId, "chores")
+        let older = try JSONDecoder().decode(NewConversationDraft.Setup.self, from: Data(#"{"picks":{"model":"m"}}"#.utf8))
+        XCTAssertNil(older.profileId, "a draft from before profiles: New's default")
+        XCTAssertEqual(older.picks.model, "m")
+    }
+
+    func testNewKnowsWhenTheProfilesHaveAnswered() async {
+        let store = AskProfilesStore()
+        XCTAssertFalse(store.settled)
+        await store.load(client(status: 500))
+        XCTAssertTrue(store.settled, "failed is settled: New starts as a Studio without profiles")
+        XCTAssertNil(store.settings)
+        let other = BBClient(baseURL: URL(string: "https://other.invalid")!)
+        other.transport = { _, _, _ in
+            try await Task.sleep(for: .milliseconds(50))
+            return (200, Data(#"{"ok":true,"result":{"profiles":[{"id":"instant","changes":"off"}],"newDefault":"instant"}}"#.utf8))
+        }
+        let loading = Task { await store.load(other) }
+        await Task.yield()
+        XCTAssertFalse(store.settled, "another server: not settled until it answers")
+        await loading.value
+        XCTAssertTrue(store.settled)
+        XCTAssertEqual(store.settings?.defaultProfile?.id, "instant")
+    }
+}
+
+/// The body a transport saw, across its isolation.
+private final class OSAllocatedBody: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    func set(_ data: Data?) { lock.lock(); self.data = data; lock.unlock() }
+    var query: String? {
+        lock.lock(); defer { lock.unlock() }
+        return data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["query"] as? String
+    }
+}

@@ -43,8 +43,9 @@ public struct AskProfile: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// Defaults as Studio's `checkProfiles` fills them (src/ask/profiles.ts): no Bot unless named.
     public init(id: String, name: String, icon: String = "•", description: String = "", model: Model = Model(kind: "bot"),
-                changes: String = "default", bot: String = "primary", handOffTo: String? = nil) {
+                changes: String = "default", bot: String = "none", handOffTo: String? = nil) {
         self.id = id
         self.name = name
         self.icon = icon
@@ -65,7 +66,9 @@ public struct AskProfile: Codable, Hashable, Sendable, Identifiable {
         description = (try? c.decode(String.self, forKey: .description)) ?? ""
         model = (try? c.decode(Model.self, forKey: .model)) ?? Model(kind: "bot")
         changes = (try? c.decode(String.self, forKey: .changes)) ?? "default"
-        bot = (try? c.decode(String.self, forKey: .bot)) ?? "none"
+        // As Studio checks them: no Bot unless named, and never one for a read-only profile.
+        let named = (try? c.decode(String.self, forKey: .bot))?.trimmingCharacters(in: .whitespaces) ?? ""
+        bot = changes == "off" || named.isEmpty ? "none" : named
         handOffTo = try? c.decodeIfPresent(String.self, forKey: .handOffTo)
     }
 
@@ -334,6 +337,43 @@ public enum NewConversationProfile {
     }
 }
 
+/// Studio's limits on what `ask.*` takes (src/ask/contract.ts), counted as
+/// JavaScript counts a string's length: UTF-16 code units.
+public enum AskLimits {
+    /// `ask.start`'s text, once trimmed.
+    public static let startText = 20_000
+    /// `ask.list`'s query.
+    public static let listQuery = 200
+
+    /// Why a message can't start a chat: too long for Studio. Nil when it fits.
+    public static func startProblem(_ text: String) -> String? {
+        let count = text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        guard count > startText else { return nil }
+        return "Too long for a chat: \(count.formatted()) characters, and Studio takes up to \(startText.formatted()). Shorten it to start."
+    }
+}
+
+public struct AskStartTooLong: LocalizedError, Equatable {
+    public let message: String
+    public var errorDescription: String? { message }
+}
+
+extension String {
+    /// At most `limit` UTF-16 code units (JavaScript's length), never cutting a character in two.
+    public func prefix(utf16 limit: Int) -> String {
+        guard utf16.count > limit else { return self }
+        var out = ""
+        var used = 0
+        for character in self {
+            let size = character.utf16.count
+            guard used + size <= limit else { break }
+            out.append(character)
+            used += size
+        }
+        return out
+    }
+}
+
 /// Studio's channel for Instant chat changes (`ASK_CHANGED_CHANNEL`): `{ id }` when one starts, answers or is handed off.
 public enum AskChannel {
     public static let changed = "studio-ask"
@@ -346,7 +386,9 @@ extension BBClient {
     }
 
     /// Starts a chat with a profile through Studio, which decides how it runs (an Instant chat's sandbox and tools).
+    /// Longer than Studio takes: `AskStartTooLong`, never cut.
     public func askStart(text: String, profileId: String) async throws -> (ask: AskChat?, threadId: String) {
+        if let problem = AskLimits.startProblem(text) { throw AskStartTooLong(message: problem) }
         struct Output: Decodable { var ask: AskChat?; var threadId: String }
         let output: Output = try await rpc("studio", Studio.Method.ask_start, [
             "text": .string(text), "profileId": .string(profileId), "origin": "new",
@@ -359,7 +401,7 @@ extension BBClient {
         struct Output: Decodable { var asks: [AskChat] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let output: Output = try await rpc("studio", Studio.Method.ask_list, .object(omittingNil: [
-            "query": trimmed.isEmpty ? nil : .string(String(trimmed.prefix(200))),
+            "query": trimmed.isEmpty ? nil : .string(trimmed.prefix(utf16: AskLimits.listQuery)),
             "limit": .number(Double(limit)),
         ]))
         return output.asks

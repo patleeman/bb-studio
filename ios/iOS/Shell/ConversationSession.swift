@@ -38,8 +38,6 @@ final class ConversationSession: ObservableObject {
     @Published var handOffError: String?
     /// Counts hand-offs that went through, for the haptic.
     @Published private(set) var handedOff = 0
-    private var askListener: UUID?
-
     init(threadId: String) {
         self.threadId = threadId
         model = ThreadModel(threadId: threadId)
@@ -55,23 +53,82 @@ final class ConversationSession: ObservableObject {
         return command
     }
 
-    /// Asks Studio once per session (again with `force`) what this thread is
-    /// to Ask; while it is a chat, Studio's `studio-ask` signal asks again
-    /// (a hand-off from the desktop, an answer). A Studio without Ask says nothing: `.none`.
+    /// Studio decides how this thread runs, so the phone offers no model,
+    /// permission or attachment controls, no Workbench, Fork or Delete: an
+    /// Instant chat, or, failing closed, a thread whose ask state isn't known
+    /// yet and that is hidden or not loaded (Instant chats are hidden threads).
+    var askLocked: Bool {
+        if let ask { return ask.instant }
+        guard let thread = model.thread else { return true }
+        return thread.visibility == "hidden"
+    }
+
+    /// Asks Studio what this thread is to Ask, until it answers (again with
+    /// `force`). Only an answer is kept: `{ask:false}`, or no Ask at all (an
+    /// older Studio, 404), is `.none`; a failure leaves it unknown, asked
+    /// again when the screen comes back or the socket reconnects. While it's
+    /// a chat, Studio's `studio-ask` signal asks again (a hand-off from the
+    /// desktop, an answer).
     func loadAsk(_ app: AppModel, force: Bool = false) async {
+        listenForAsk(app)
+        await loadAsk(client: app.client, force: force) { [weak app] in app?.client.baseURL }
+    }
+
+    /// `loadAsk` with a client: `server` is the app's server once it answers (a change since drops the answer).
+    func loadAsk(client: BBClient, force: Bool = false, server: () -> URL? = { nil }) async {
         guard force || ask == nil else { return }
-        let client = app.client
-        let info = (try? await client.askInfo(threadId: threadId)) ?? AskInfo.none
-        guard client.baseURL == app.client.baseURL else { return }
+        guard let info = await Self.fetchAsk(threadId, client: client) else { return }
+        if let now = server(), now != client.baseURL { return }
         if ask != info { ask = info }
-        guard info.ask, askListener == nil else { return }
-        askListener = app.realtime.listen { [weak self, weak app] event in
-            guard let self, let app, case .pluginSignal("studio", AskChannel.changed, let payload) = event else { return }
-            let id = payload["id"]?.stringValue
-            guard id == nil || id == self.threadId || id == self.ask?.id else { return }
-            Task { await self.loadAsk(app, force: true) }
+    }
+
+    /// Studio's answer: `.none` for `{ask:false}` or a Studio without Ask
+    /// (404); nil when it couldn't answer, so nothing unknown is taken for "not a chat".
+    static func fetchAsk(_ threadId: String, client: BBClient) async -> AskInfo? {
+        do {
+            return try await client.askInfo(threadId: threadId)
+        } catch where BBClient.isUnknownRPC(error) {
+            return AskInfo.none
+        } catch {
+            return nil
         }
     }
+
+    private var askListener: (id: UUID, realtime: BBRealtime)?
+
+    private func listenForAsk(_ app: AppModel) {
+        if let askListener, askListener.realtime === app.realtime { return }
+        stopListeningForAsk()
+        let realtime = app.realtime
+        let id = realtime.listen { [weak self, weak app] event in
+            guard let self, let app else { return }
+            switch event {
+            case .connected:
+                // Signals missed while it was down, or a first ask that failed.
+                guard self.ask?.ask != false else { return }
+                Task { await self.loadAsk(app, force: self.ask != nil) }
+            case .pluginSignal("studio", AskChannel.changed, let payload):
+                guard self.ask?.ask != false else { return }
+                let id = payload["id"]?.stringValue
+                guard id == nil || id == self.threadId || id == self.ask?.id else { return }
+                Task { await self.loadAsk(app, force: true) }
+            default:
+                break
+            }
+        }
+        askListener = (id, realtime)
+    }
+
+    /// The session went away (detached): no more asking.
+    func stopListeningForAsk() {
+        if let askListener { askListener.realtime.removeListener(askListener.id) }
+        askListener = nil
+    }
+
+    #if DEBUG
+    /// For tests: whether the session listens for Studio's ask signal.
+    var listensForAsk: Bool { askListener != nil }
+    #endif
 
     /// Hand off to thread: Studio makes the chat a thread of its hand-off
     /// profile (Work), in place when it can; the screen goes on as that thread
@@ -134,6 +191,7 @@ final class ConversationSession: ObservableObject {
                 RenderCount.bump("session.detach")
                 #endif
                 self.isAttached = false
+                self.stopListeningForAsk()
                 self.talk.end()
                 self.model.detach()
             }

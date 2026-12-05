@@ -42,6 +42,8 @@ enum NewConversationDraft {
         var projectId: String?
         var workspace: String?
         var baseBranch: String?
+        /// The profile picked for the message (nil: New's default).
+        var profileId: String?
     }
 
     /// In `Drafts`' store under the draft's key, so a demo launch starts without it too.
