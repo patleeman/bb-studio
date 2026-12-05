@@ -723,6 +723,7 @@ export const pluginThreadMetadataListResponseSchema = z
         .object({ threadId: z.string(), metadata: pluginMetadataSchema })
         .strict(),
     ),
+    experimental_corruptThreadIds: z.array(z.string()).optional(),
   })
   .strict();
 export type PluginThreadMetadataListResponse = z.infer<
