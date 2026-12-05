@@ -4,7 +4,7 @@ import { MIGRATIONS } from "../migrations";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { ADDED_TO_THREAD_NOTE } from "./instructions";
 import { defaultProfiles, type ProfileSettings } from "./profiles";
-import { AskError, AskService, askOwnsModJ, askPermissionMode, bbDefaultPermission, ASK_COMMAND, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
+import { AskError, AskService, askPermissionMode, bbDefaultPermission, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
 import { AskStore } from "./store";
 
 function db() {
@@ -672,20 +672,6 @@ describe("Ask's service", () => {
     expect(store.get(threadId)?.addedTo).toEqual(["thr_work"]);
     const other = (await service.start({ text: "another" })).threadId;
     await expect(service.addToThread(threadId, other)).rejects.toThrow("not to another Instant chat");
-  });
-});
-
-describe("Ask's ⌘J", () => {
-  const modJ = (command: string, alt = false) => ({ command, shortcut: { key: "j", mod: true, alt, shift: false, control: false, meta: false } });
-  it("opens New only when no other command holds Mod+J", () => {
-    // BB Studio: the side panel moved to Mod+Alt+J.
-    expect(askOwnsModJ([modJ("panel.toggle", true), modJ(ASK_COMMAND)])).toBe(true);
-    expect(askOwnsModJ([modJ("panel.toggle", true)])).toBe(true);
-    // Stock bb: the side panel keeps Mod+J, and New's default was dropped.
-    expect(askOwnsModJ([modJ("panel.toggle"), { command: ASK_COMMAND, shortcut: null }])).toBe(false);
-    expect(askOwnsModJ([modJ("panel.toggle")])).toBe(false);
-    // Rebound away from Mod+J.
-    expect(askOwnsModJ([{ command: ASK_COMMAND, shortcut: { key: "k", mod: true } }])).toBe(false);
   });
 });
 

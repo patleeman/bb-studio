@@ -22,17 +22,23 @@ vi.mock("../live", () => ({
 }));
 vi.mock("../../kit/app/index", () => ({ StudioBar: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("../page-bar", () => ({ PageBar: ({ title, detail }: { title: string; detail?: string }) => <div data-testid="page-bar"><h1 data-testid="page-bar-title">{title}</h1>{detail ? <span data-testid="page-bar-detail">{detail}</span> : null}</div> }));
-vi.mock("@get-bb/plugin-sdk/app", () => ({
-  useBbNavigate: () => ({ toThread: state.toThread }),
-  experimental_NewThreadComposer: (props: Record<string, unknown> & { onSubmit(request: unknown): Promise<void> }) => {
-    state.composer = { props, submit: props.onSubmit };
-    return <div data-testid="composer" />;
-  },
-}));
+vi.mock("@get-bb/plugin-sdk/app", async () => {
+  const { useEffect, useRef } = await import("react");
+  return {
+    useBbNavigate: () => ({ toThread: state.toThread }),
+    // As BB's: its field takes focus on mount and on each new focusRequest.
+    experimental_NewThreadComposer: (props: Record<string, unknown> & { onSubmit(request: unknown): Promise<void> }) => {
+      state.composer = { props, submit: props.onSubmit };
+      const field = useRef<HTMLTextAreaElement>(null);
+      useEffect(() => { if (props.focusRequest !== undefined) field.current?.focus(); }, [props.focusRequest]);
+      return <div data-testid="composer"><textarea ref={field} data-testid="composer-field" /></div>;
+    },
+  };
+});
 
 import { defaultProfiles } from "../../ask/profiles";
-import { requestNew, resetNewPage, setNewPageDraft, useNewPagePicker, type NewPagePicker } from "../../ask/ui/new-page";
-import { NewConversationPage, profilePreset, READ_ONLY_CSS, requestText, START_PAGE_CSS } from "./NewConversation";
+import { nextProfileId, requestNew, resetNewPage, setNewPageDraft, useNewPagePicker, type NewPagePicker } from "../../ask/ui/new-page";
+import { isNextProfileKey, NewConversationPage, profilePreset, READ_ONLY_CSS, REFOCUS_AFTER_MS, requestText, START_PAGE_CSS } from "./NewConversation";
 import { newConversationPath, newConversationRoute } from "./new-conversation";
 
 let root: Root;
@@ -142,7 +148,7 @@ it("opens on the default profile, Instant: a read-only chat on Codex, in no proj
   expect(state.toThread).toHaveBeenCalledWith("thr_ask");
 });
 
-it("switches profile from the composer's picker and back to the default on ⌘J", async () => {
+it("switches profile from the composer's picker and back to the default on Mod+N", async () => {
   await instantPage();
   // The picker reads what the page offers (it is a composer action, inside BB's composer).
   let offered: NewPagePicker | null = null;
@@ -157,7 +163,7 @@ it("switches profile from the composer's picker and back to the default on ⌘J"
   expect(host.querySelector('[data-testid="new-conversation-page"]')?.hasAttribute("data-read-only")).toBe(false);
   await act(async () => { await state.composer!.submit(request("opus")); });
   expect(state.call).toHaveBeenCalledWith("bot_conversation_start", { botId: "home", request: expect.objectContaining({ model: "opus" }) });
-  // ⌘J (or the New row): the default profile again.
+  // BB's Mod+N (or the New row): the default profile again.
   await act(async () => { requestNew(); });
   expect(offered!.current.id).toBe("instant");
   // A request for a profile by id lands on it.
@@ -189,4 +195,98 @@ it("reads the question from a request and seeds each kind of profile's model", (
   expect(profilePreset(defaultProfiles().profiles[0]!, null)).toEqual({ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" });
   expect(profilePreset(work!, { providerId: "claude", model: "opus" })).toEqual({ providerId: "claude", model: "opus" });
   expect(profilePreset({ ...work!, model: { kind: "fixed", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "max" } }, null)).toEqual({ providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "max" });
+});
+
+const field = () => host.querySelector<HTMLTextAreaElement>('[data-testid="composer-field"]')!;
+/** Something else (the sidebar's row, BB's navigation, a menu closing) takes focus. */
+const stealFocus = () => {
+  const thief = document.createElement("button");
+  document.body.append(thief);
+  thief.focus();
+  return thief;
+};
+const settle = () => act(async () => { await new Promise((done) => setTimeout(done, REFOCUS_AFTER_MS + 50)); });
+const shiftTab = (target: Element, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true, ...init });
+  act(() => { target.dispatchEvent(event); });
+  return event;
+};
+
+it("lands with the composer focused, and takes focus back from whatever took it while landing", async () => {
+  await instantPage();
+  expect(document.activeElement).toBe(field());
+  const thief = stealFocus();
+  expect(document.activeElement).toBe(thief);
+  await settle();
+  expect(document.activeElement).toBe(field());
+  thief.remove();
+});
+
+it("focuses the composer again when Mod+N or the New row lands on the open page", async () => {
+  await instantPage();
+  await settle();
+  const elsewhere = stealFocus();
+  await act(async () => { requestNew(); });
+  expect(document.activeElement).toBe(field());
+  // And again after landing, should the sidebar take it back.
+  elsewhere.focus();
+  await settle();
+  expect(document.activeElement).toBe(field());
+  elsewhere.remove();
+});
+
+it("leaves focus alone once landed: no refocus while the user is elsewhere and nothing landed", async () => {
+  await instantPage();
+  await settle();
+  const elsewhere = stealFocus();
+  await settle();
+  expect(document.activeElement).toBe(elsewhere);
+  elsewhere.remove();
+});
+
+it("Shift+Tab in the composer cycles through the profiles and keeps the composer focused", async () => {
+  state.profiles = { ...defaultProfiles(), profiles: [...defaultProfiles().profiles, { ...defaultProfiles().profiles[1]!, id: "research", name: "Research" }] };
+  state.bot = { bot: { id: "home", name: "Home", defaultModel: null }, run: null };
+  await act(async () => { root.render(<NewConversationPage botId="home" projectId={null} />); });
+  const page = () => host.querySelector('[data-testid="new-conversation-page"]')!.getAttribute("data-profile");
+  expect(page()).toBe("instant");
+  expect(shiftTab(field()).defaultPrevented).toBe(true);
+  expect(page()).toBe("work");
+  await settle();
+  expect(document.activeElement).toBe(field());
+  shiftTab(field());
+  expect(page()).toBe("research");
+  // Wraps.
+  shiftTab(field());
+  expect(page()).toBe("instant");
+  await settle();
+  expect(document.activeElement).toBe(field());
+  // Plain Tab, a modified Shift+Tab, or one a menu of the composer took: left alone.
+  expect(shiftTab(field(), { shiftKey: false }).defaultPrevented).toBe(false);
+  expect(shiftTab(field(), { metaKey: true }).defaultPrevented).toBe(false);
+  expect(page()).toBe("instant");
+  const taken = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  taken.preventDefault();
+  act(() => { field().dispatchEvent(taken); });
+  expect(page()).toBe("instant");
+});
+
+it("Shift+Tab outside the composer's field, or with one profile, stays focus traversal", async () => {
+  state.profiles = { ...defaultProfiles(), profiles: [defaultProfiles().profiles[0]!] };
+  state.asks = [{ id: "thr_a", title: "18 oz in grams", summary: "510 g", origin: "new", kept: false, keptThreadId: null, waiting: null, updatedAt: Date.now() }];
+  await act(async () => { root.render(<NewConversationPage botId="home" projectId={null} />); });
+  expect(shiftTab(field()).defaultPrevented).toBe(false);
+  const row = host.querySelector('[data-testid="new-recent-row"]')!;
+  expect(isNextProfileKey({ key: "Tab", shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, target: row })).toBe(false);
+  expect(isNextProfileKey({ key: "Tab", shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, target: field() })).toBe(true);
+  expect(isNextProfileKey({ key: "Tab", shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, target: field(), nativeEvent: { isComposing: true } })).toBe(false);
+});
+
+it("picks the next profile, wrapping, and the first for an unknown one", () => {
+  const profiles = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  expect(nextProfileId(profiles, "a")).toBe("b");
+  expect(nextProfileId(profiles, "c")).toBe("a");
+  expect(nextProfileId(profiles, "a", -1)).toBe("c");
+  expect(nextProfileId(profiles, "gone")).toBe("a");
+  expect(nextProfileId([{ id: "a" }], "a")).toBeNull();
 });

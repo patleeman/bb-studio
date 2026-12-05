@@ -58568,26 +58568,6 @@
         "additionalProperties": false
       }
     },
-    "ask.shortcut": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {}
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "modJ": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "modJ"
-        ],
-        "additionalProperties": false
-      }
-    },
     "profiles.get": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
