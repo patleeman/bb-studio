@@ -20,6 +20,11 @@ import {
   MAX_PROVIDER_MOVE_HISTORY_TOKENS,
   moveThreadProvider,
 } from "./thread-provider-move.fork.js";
+import {
+  assertRunLockAllowsMove,
+  registerForkRunLockCallers,
+  runLockCallerOfMoveBy,
+} from "./thread-run-lock.fork.js";
 
 // HTTP for thread-provider-move.fork.ts. Registered from server.ts.
 //   POST /threads/:id/move-provider          move one thread (or dry run)
@@ -41,6 +46,7 @@ export const moveProviderBodySchema = z
     dryRun: z.boolean().optional(),
     includeArchived: z.boolean().optional(),
     force: z.boolean().optional(),
+    asRunLockOwner: z.boolean().optional(),
   })
   .strict();
 
@@ -137,6 +143,12 @@ export async function moveThreadProviderForPlugin(
   }
   try {
     const thread = requirePublicThread(deps.db, threadId);
+    assertRunLockAllowsMove(
+      deps.db,
+      thread.id,
+      pluginId,
+      parsed.data.asRunLockOwner === true,
+    );
     const result = await moveThreadProvider(deps, {
       thread,
       request: parsed.data,
@@ -179,14 +191,24 @@ export function registerForkProviderMoveRoutes(
 ): void {
   registeredDeps = deps;
   registerProviderMoveDb(deps.db);
+  // The thread-run-lock seam needs to know which plugin calls; it has no
+  // registration of its own in server.ts.
+  registerForkRunLockCallers((token) => plugins.resolveRpcCaller(token));
 
   app.post("/threads/:id/move-provider", async (context) => {
     const body = await readBody(context);
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+    const by = callerOf(context, plugins.resolveRpcCaller);
+    assertRunLockAllowsMove(
+      deps.db,
+      thread.id,
+      runLockCallerOfMoveBy(by),
+      body.asRunLockOwner === true,
+    );
     const result = await moveThreadProvider(deps, {
       thread,
       request: body,
-      by: callerOf(context, plugins.resolveRpcCaller),
+      by,
     });
     return context.json(result);
   });

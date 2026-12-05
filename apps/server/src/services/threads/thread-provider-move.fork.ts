@@ -117,7 +117,8 @@ export function currentThreadPermissionMode(
     : loadThreadExecutionDefaults(deps, thread).permissionMode;
 }
 
-function currentThreadModel(
+/** The thread's current effective model for its next turn. */
+export function currentThreadModel(
   deps: Pick<
     LoggedPendingInteractionWorkSessionDeps,
     "db" | "providerRegistry"
