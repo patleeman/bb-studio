@@ -31,32 +31,40 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
     loadingCatalog ??= (async () => {
       const config = asRecord(await bb.sdk.system.config().catch(() => null));
       const hostId = typeof config.primaryHostId === "string" ? config.primaryHostId : undefined;
-      const rawProviders = (await bb.sdk.providers.list(hostId ? { hostId } : undefined).catch(() => [])) as {
+      let rawProviders: {
         id?: string;
         displayName?: string | null;
         available?: boolean;
         capabilities?: LiveProviderInfo["capabilities"];
       }[];
-      const out: LiveProviderInfo[] = [];
-      for (const provider of Array.isArray(rawProviders) ? rawProviders : []) {
-        if (!provider?.id) continue;
-        const rawModels = asRecord(
-          await bb.sdk.providers.models({ providerId: provider.id }).catch(() => null),
-        ).models;
-        const models: LiveProviderModel[] = [];
-        for (const each of Array.isArray(rawModels) ? (rawModels as { model?: string; id?: string; displayName?: string | null }[]) : []) {
-          const model = each.model ?? each.id;
-          if (!model) continue;
-          models.push({ model, displayName: each.displayName ?? null });
-        }
-        out.push({
-          id: provider.id,
-          displayName: provider.displayName ?? null,
-          available: provider.available,
-          capabilities: provider.capabilities,
-          models,
-        });
+      try {
+        const listed = await bb.sdk.providers.list(hostId ? { hostId } : undefined);
+        rawProviders = Array.isArray(listed) ? (listed as typeof rawProviders) : [];
+      } catch {
+        // Do not cache failed provider fetches for 30s; return last known catalog or empty.
+        return cachedCatalog?.providers ?? [];
       }
+      const validProviders = rawProviders.filter((p): p is typeof p & { id: string } => typeof p?.id === "string" && p.id.length > 0);
+      const out: LiveProviderInfo[] = await Promise.all(
+        validProviders.map(async (provider) => {
+          const rawModels = asRecord(
+            await bb.sdk.providers.models({ providerId: provider.id }).catch(() => null),
+          ).models;
+          const models: LiveProviderModel[] = [];
+          for (const each of Array.isArray(rawModels) ? (rawModels as { model?: string; id?: string; displayName?: string | null }[]) : []) {
+            const model = each.model ?? each.id;
+            if (!model) continue;
+            models.push({ model, displayName: each.displayName ?? null });
+          }
+          return {
+            id: provider.id,
+            displayName: provider.displayName ?? null,
+            available: provider.available,
+            capabilities: provider.capabilities,
+            models,
+          };
+        }),
+      );
       cachedCatalog = { at: Date.now(), providers: out };
       return out;
     })().finally(() => {

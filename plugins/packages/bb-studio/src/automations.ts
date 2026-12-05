@@ -438,9 +438,17 @@ export class Automations {
     const [thread, defaults] = await Promise.all([this.deps.sdk.threads.get({ threadId }), threadModel(this.deps.sdk, threadId, this.deps.scheduler.preferredModel?.(threadId)).catch(() => null)]);
     if (thread.providerId && (model ?? defaults?.model)) return;
     if (this.deps.resolveRole) {
-      const routed = await this.deps.resolveRole({ role: role ?? "cheap-fast", caller: "automation", requires: { permissionMode: "auto" } }).catch(() => null);
-      if (routed) {
-        await this.deps.sdk.threads.update({ threadId, model: routed.model } as never).catch(() => {});
+      const requires: RouterRequirements = {
+        permissionMode: "auto",
+        ...(thread.providerId ? { allowedProviders: [thread.providerId] } : {}),
+      };
+      const routed = await this.deps.resolveRole({ role: role ?? "cheap-fast", caller: "automation", requires }).catch(() => null);
+      if (routed && (!thread.providerId || routed.providerId === thread.providerId)) {
+        await this.deps.sdk.threads.update({
+          threadId,
+          ...(thread.providerId ? {} : { providerId: routed.providerId }),
+          model: routed.model,
+        } as never);
         return;
       }
     }

@@ -85,6 +85,18 @@ function validPermissionModes(raw: readonly string[] | undefined, providerId: st
   return [];
 }
 
+function usageRank(percent: number | null): [number, number] {
+  if (percent === null) return [1, 0];
+  if (percent < NEW_ASSIGNMENT_HIGH_USAGE_PERCENT) return [0, percent];
+  return [2, percent];
+}
+
+function isBetterAccountUsage(candidate: number | null, current: number | null): boolean {
+  const [cb, cv] = usageRank(candidate);
+  const [kb, kv] = usageRank(current);
+  return cb < kb || (cb === kb && cv < kv);
+}
+
 function modelMatchesWindow(model: string, windowId: string): boolean {
   const m = model.toLowerCase();
   const w = windowId.toLowerCase();
@@ -355,12 +367,12 @@ export class ModelRouterService {
         if (pooled.some((a) => a.state === "error")) return { state: "error", usagePercent: null, resetAt: null };
         return { state: "signed_out", usagePercent: null, resetAt: null };
       }
-      // Choose the best ready pooled account (lowest usage, not exhausted).
+      // Choose the best ready pooled account: known <80% (lowest first) > unknown (null) > known >=80% (lowest first).
       let best: { percent: number | null; resetAt: number | null } | null = null;
       for (const acc of ready) {
         const usage = accountUsageForModel(acc, liveModel);
         if (usage.exhausted) continue;
-        if (!best || (usage.percent ?? 0) < (best.percent ?? 0)) {
+        if (!best || isBetterAccountUsage(usage.percent, best.percent)) {
           best = { percent: usage.percent, resetAt: usage.resetAt };
         }
       }
@@ -484,14 +496,9 @@ export class ModelRouterService {
     const withHeadroom = pool.filter(
       (item) => item.view.usagePercent === null || item.view.usagePercent < NEW_ASSIGNMENT_HIGH_USAGE_PERCENT,
     );
-    const steeredAwayFromHighUsage = withHeadroom.length > 0 && withHeadroom.length < pool.length;
     const chosenPool = withHeadroom.length > 0 ? withHeadroom : pool;
-
-    // Tie-break by role priority order first, then lowest usage %.
-    const sorted = [...chosenPool].sort(
-      (a, b) => a.priority - b.priority || (a.view.usagePercent ?? 0) - (b.view.usagePercent ?? 0),
-    );
-    const winner = sorted[0]!;
+    const winner = chosenPool[0]!;
+    const steeredAwayFromHighUsage = withHeadroom.length > 0 && winner.priority !== pool[0]!.priority;
     const providerId = winner.view.liveProviderId ?? winner.view.providerId;
     const model = winner.view.liveModel ?? winner.view.model;
 

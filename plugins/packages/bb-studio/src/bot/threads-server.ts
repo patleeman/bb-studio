@@ -37,7 +37,7 @@ import type { Recording } from "../kit/talk-contract";
 import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "../talk/shared/format";
 import type { RefuseAsk } from "../ask/lock";
 import type { RouterRequirements } from "../router/contract";
-import type { RouterRole } from "../router/shared";
+import { PERMISSION_MODES, type PermissionMode, type RouterRole } from "../router/shared";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
 
@@ -561,10 +561,22 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     let spawnRequest = request as Record<string, unknown>;
     const askedProvider = typeof spawnRequest.providerId === "string" ? spawnRequest.providerId : undefined;
     const askedModel = typeof spawnRequest.model === "string" ? spawnRequest.model : undefined;
+    const rawPermission = typeof spawnRequest.permissionMode === "string" ? spawnRequest.permissionMode : undefined;
+    const permissionMode = rawPermission && (PERMISSION_MODES as readonly string[]).includes(rawPermission)
+      ? (rawPermission as PermissionMode)
+      : undefined;
     // "Auto" or unset provider/model: resolve through the Model Router using the Bot's role.
     if ((!askedProvider || askedProvider === "auto" || !askedModel) && deps.resolveRole) {
       const role = deps.botRole?.(botId) ?? "primary";
-      const routed = await deps.resolveRole({ role, caller: "thread:auto" }).catch(() => null);
+      const explicitProvider = askedProvider && askedProvider !== "auto" ? askedProvider : undefined;
+      const requires: RouterRequirements | undefined =
+        permissionMode || explicitProvider
+          ? {
+              ...(permissionMode ? { permissionMode } : {}),
+              ...(explicitProvider ? { allowedProviders: [explicitProvider] } : {}),
+            }
+          : undefined;
+      const routed = await deps.resolveRole({ role, caller: "thread:auto", ...(requires ? { requires } : {}) }).catch(() => null);
       if (routed) {
         spawnRequest = { ...spawnRequest, providerId: routed.providerId, model: routed.model };
       } else if (askedProvider === "auto") {
@@ -581,7 +593,13 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       const preset = deps.defaultModel(botId);
       const asked = spawnRequest as { providerId?: string; model?: string };
       if (!preset || asked.providerId !== preset.providerId || asked.model !== preset.model || !modelProblem(error)) throw error;
-      const routed = deps.resolveRole ? await deps.resolveRole({ role: deps.botRole?.(botId) ?? "primary", caller: "thread:auto-fallback" }).catch(() => null) : null;
+      const routed = deps.resolveRole
+        ? await deps.resolveRole({
+            role: deps.botRole?.(botId) ?? "primary",
+            caller: "thread:auto-fallback",
+            ...(permissionMode ? { requires: { permissionMode } } : {}),
+          }).catch(() => null)
+        : null;
       deps.log(`The default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using ${routed ? `${routed.providerId}/${routed.model}` : "BB's default"}.`);
       const { providerId: _providerId, model: _model, reasoningLevel: _reasoning, executionInputSources: _sources, ...rest } = spawnRequest;
       thread = await bb.sdk.threads.spawn({ ...rest, ...(routed ? { providerId: routed.providerId, model: routed.model } : {}), pluginMetadata: { botConversation: botId } } as never) as typeof thread;

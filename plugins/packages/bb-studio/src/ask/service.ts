@@ -26,7 +26,7 @@ import type { AskDetail, AskView, HandoffMark } from "./contract";
 import { emptyState, exchangesOf, foldEvents, requestText, type AskEvent, type ExchangeState } from "./exchanges";
 import { aboutNote, ADDED_TO_THREAD_NOTE, HANDOFF_NOTE_START, handoffNote, keptNote, NO_WEB_NOTE, threadContextNote } from "./instructions";
 import { handOffTarget, INSTANT_ID, isReadOnly, profileById, type Profile, type ProfileSettings } from "./profiles";
-import { ASK_PROVIDERS, chooseAskModel, modelForTier, parseModelSetting, routeQuestion, type AskModel, type AskTier, type InstalledModels } from "./route";
+import { ASK_MODEL_PREFERENCES, ASK_PROVIDERS, chooseAskModel, modelForTier, parseModelSetting, routeQuestion, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { RouterResolveInput, RouterResolveOutput } from "../router/contract";
 import type { AskOrigin, AskRow, AskStore } from "./store";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
@@ -335,28 +335,43 @@ export class AskService {
           : "";
     const parsedExplicit = parseModelSetting(explicitSetting);
     if (parsedExplicit && ASK_PROVIDERS.has(parsedExplicit.providerId) && catalog.models.get(parsedExplicit.providerId)?.has(parsedExplicit.model)) {
+      const known = ASK_MODEL_PREFERENCES[tier].find((each) => each.providerId === parsedExplicit.providerId && each.model === parsedExplicit.model);
       const reasoningLevel =
         profile.model.kind === "fixed"
-          ? profile.model.reasoningLevel ?? null
-          : tier === "fast" ? "low" : "max";
+          ? profile.model.reasoningLevel ?? known?.reasoningLevel ?? null
+          : known?.reasoningLevel ?? null;
       return { tier, model: { providerId: parsedExplicit.providerId, model: parsedExplicit.model, reasoningLevel } };
     }
     if (this.deps.router) {
-      const primaryRole = tier === "fast" ? "cheap-fast" : "primary";
       const requires = { permissionMode: "auto" as const, allowedProviders: [...ASK_PROVIDERS] };
-      let resolved = await this.deps.router.resolve({ role: primaryRole, caller: "ask", requires });
-      if (!resolved.ok && primaryRole === "cheap-fast") {
+      let resolved = null;
+      if (tier === "fast") {
+        // Probe cheap-fast without logging a spurious miss when cheap-fast has no Codex entry.
+        const probe = await this.deps.router.resolve({ role: "cheap-fast", caller: "ask", requires, dryRun: true });
+        if (probe.ok && probe.candidate) {
+          resolved = await this.deps.router.resolve({ role: "cheap-fast", caller: "ask", requires });
+        }
+      }
+      if (!resolved) {
         resolved = await this.deps.router.resolve({ role: "primary", caller: "ask", requires });
       }
-      if (!resolved.ok || !resolved.candidate) return null;
-      return {
-        tier,
-        model: {
-          providerId: resolved.candidate.providerId,
-          model: resolved.candidate.model,
-          reasoningLevel: tier === "fast" ? "low" : "max",
-        },
+      if (resolved.ok && resolved.candidate) {
+        return {
+          tier,
+          model: {
+            providerId: resolved.candidate.providerId,
+            model: resolved.candidate.model,
+            reasoningLevel: tier === "fast" ? "low" : "max",
+          },
+        };
+      }
+      // Fall back to Ask's installed Codex models (e.g. gpt-6-luna) while keeping the hard "auto" permission guard.
+      const autoUsable = (providerId: string) => {
+        const modes = catalog.modes.get(providerId) ?? [];
+        return modes.includes("auto");
       };
+      const fallback = modelForTier(tier, "", catalog.models, autoUsable);
+      return fallback ? { tier, model: fallback } : null;
     }
     if (profile.model.kind === "auto") return chooseAskModel({ text, settings: { fast: profile.model.fast, strong: profile.model.strong }, installed: catalog.models, usable });
     if (profile.model.kind === "fixed") {
@@ -437,10 +452,15 @@ export class AskService {
     const bots = this.deps.bots();
     const bot = profile.bot === "none" ? null : profile.bot === "primary" ? bots[0] ?? null : bots.find((each) => each.id === profile.bot) ?? null;
     if (profile.bot !== "none" && !bot) throw new AskError(profile.bot === "primary" ? "Make your Bot first." : `${profile.name}'s Bot is gone: pick another in Settings › Profiles.`, "unavailable");
+    const permissionMode = profile.changes === "default" || profile.changes === "off" ? undefined : profile.changes;
     let chosen: AskBotModel | null = profile.model.kind === "fixed" ? { providerId: profile.model.providerId, model: profile.model.model, reasoning: profile.model.reasoningLevel }
       : bot ? this.deps.botModel(bot.id) : null;
     if (!chosen && this.deps.router) {
-      const routed = await this.deps.router.resolve({ role: "primary", caller: "ask:work" }).catch(() => null);
+      const routed = await this.deps.router.resolve({
+        role: "primary",
+        caller: "ask:work",
+        ...(permissionMode ? { requires: { permissionMode } } : {}),
+      }).catch(() => null);
       if (routed?.ok && routed.candidate) {
         chosen = { providerId: routed.candidate.providerId, model: routed.candidate.model, reasoning: null };
       }
@@ -448,7 +468,6 @@ export class AskService {
     // A level the provider doesn't list is left to BB (its default), so the thread still starts.
     const levels = chosen?.reasoning ? (await this.catalog()).levels.get(chosen.providerId) ?? [] : [];
     const preset = chosen ? { ...chosen, reasoning: chosen.reasoning && (!levels.length || levels.includes(chosen.reasoning)) ? chosen.reasoning : null } : null;
-    const permissionMode = profile.changes === "default" || profile.changes === "off" ? undefined : profile.changes;
     let projectId = PERSONAL_PROJECT_ID;
     let environment: Record<string, unknown> = { type: "project-default" };
     if (profile.workspace === "bot" && bot) projectId = (await this.deps.botProject(bot.id).catch(() => null)) ?? PERSONAL_PROJECT_ID;
