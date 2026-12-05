@@ -2370,12 +2370,15 @@ The same deck presented with Play and moved on with →: "Why it matters",
   button on a frame opens its versions over the canvas: pick any two as
   **Before** and **After** and compare them with a **Slider** (drag, or the
   arrow keys) or **Side by side**; **Restore** makes an older one the newest
-  version again, keeping the ones in between.
+  version again, keeping the ones in between. Each screen keeps its newest 30
+  versions; numbers keep counting up as older ones go.
 - **BB Studio style.** A saved style named "BB Studio" carries Studio's own
   theme tokens (colors, type, radius, card spacing, glass surfaces) as CSS
   and notes. Studio writes it from its theme code at every start, so it
   never drifts; the `design` skill has agents use it for any design of a BB
-  Studio screen.
+  Studio screen. It has its own id, so a user's style with the same name is
+  never overwritten: the generated one is then "BB Studio (from the theme)".
+  Agents can't save over it.
 - **Start from the real screen.** `design_screen (op: capture)` loads a route
   of this BB server headless with Browser Automation (the user's theme, at a
   chosen viewport and color scheme) and saves it as a screen: its rendered

@@ -3,7 +3,7 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { designHost } from "../test/host";
-import { DesignStore, MIGRATIONS } from "./store";
+import { DesignStore, MAX_VERSIONS, MIGRATIONS } from "./store";
 
 function memoryStore(now?: () => number) {
   const db = new Database(":memory:");
@@ -32,6 +32,25 @@ describe("screen versions", () => {
     expect(store.screen(row.id, "1a")).toMatchObject({ html: "<p>one</p>", viewport: "mobile" });
     expect(store.versions(row.id, "1a").map((each) => [each.version, each.note])).toEqual([[3, "Restored version 1"], [2, ""], [1, ""]]);
     expect(store.restoreVersion(row.id, "1a", 9, "editor")).toBeNull();
+  });
+
+  it("keeps the newest 30 versions per screen; numbers keep counting up, and restore and compare work on what's kept", () => {
+    const { store } = memoryStore();
+    const row = store.create({ name: "", by: "app" });
+    expect(MAX_VERSIONS).toBe(30);
+    for (let n = 1; n <= 35; n++) store.writeScreen(row.id, { id: "1a", html: `<p>${n}</p>` }, "agent");
+    store.writeScreen(row.id, { id: "1b", html: "<p>other</p>" }, "agent");
+    const kept = store.versions(row.id, "1a").map((each) => each.version);
+    expect(kept).toHaveLength(30);
+    expect([kept[0], kept.at(-1)]).toEqual([35, 6]);
+    expect(store.version(row.id, "1a", 5)).toBeNull();
+    expect(store.version(row.id, "1a", 6)!.html).toBe("<p>6</p>");
+    expect(store.restoreVersion(row.id, "1a", 5, "editor")).toBeNull();
+    expect(store.restoreVersion(row.id, "1a", 6, "editor")).toMatchObject({ version: 36 });
+    expect(store.versions(row.id, "1a").map((each) => each.version)).toEqual(Array.from({ length: 30 }, (_, index) => 36 - index));
+    expect(store.screen(row.id, "1a")!.html).toBe("<p>6</p>");
+    // Another screen's versions are its own.
+    expect(store.versions(row.id, "1b").map((each) => each.version)).toEqual([1]);
   });
 
   it("drops a deleted screen's versions; a copy starts its screens at version 1", () => {

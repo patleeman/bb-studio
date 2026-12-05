@@ -115,6 +115,12 @@ export const MIGRATIONS = [
      SELECT design_id, id, 1, title, caption, viewport, html, updated_at, '', '' FROM design_screens;`,
 ];
 
+/** The id of the style Studio generates from its theme code (src/design/server/studio-style.ts); no user save replaces it. */
+export const GENERATED_STYLE_ID = "dst_studio_theme";
+
+/** The versions each screen keeps, newest first; older ones are dropped as new ones come. */
+export const MAX_VERSIONS = 30;
+
 /** Historical statements; Studio's applied sequence is frozen in src/migrations.ts. */
 export const DESIGN_MIGRATIONS: readonly string[] = MIGRATIONS;
 
@@ -393,11 +399,16 @@ export class DesignStore {
     })();
   }
 
-  /** The screen as it is now becomes its newest version. */
+  /**
+   * The screen as it is now becomes its newest version; past the newest
+   * MAX_VERSIONS, the oldest go. Numbers keep counting up from the newest.
+   * Runs inside the caller's write transaction.
+   */
   private addVersion(designId: string, screenId: string, by: Writer, note: string): number {
     const { next } = this.db.prepare("SELECT COALESCE(MAX(version), 0) + 1 AS next FROM design_screen_versions WHERE design_id = ? AND screen_id = ?").get(designId, screenId) as { next: number };
     this.db.prepare(`INSERT INTO design_screen_versions (design_id, screen_id, version, title, caption, viewport, html, created_at, created_by, note)
       SELECT design_id, id, ?, title, caption, viewport, html, updated_at, ?, ? FROM design_screens WHERE design_id = ? AND id = ?`).run(next, writerKind(by), note, designId, screenId);
+    this.db.prepare("DELETE FROM design_screen_versions WHERE design_id = ? AND screen_id = ? AND version <= ?").run(designId, screenId, next - MAX_VERSIONS);
     return next;
   }
 
@@ -536,11 +547,18 @@ export class DesignStore {
     return (this.db.prepare("SELECT * FROM design_styles WHERE id = ?").get(id) as StyleRow | undefined) ?? null;
   }
 
-  /** Saves a style; a name already in use is replaced, so saving again updates it. */
+  /**
+   * Saves a style; a name already in use is replaced, so saving again updates
+   * it. The style generated from Studio's theme is never replaced this way.
+   */
   saveStyle(input: { name: string; notes: string; css: string; designId?: string | null; screenId?: string | null }): StyleRow {
+    const existing = this.db.prepare("SELECT id FROM design_styles WHERE lower(name) = lower(?) AND id <> ?").get(input.name, GENERATED_STYLE_ID) as { id: string } | undefined;
+    return this.putStyle(existing?.id ?? newId("dst"), input);
+  }
+
+  /** Writes the style with this id, whatever its name. */
+  putStyle(id: string, input: { name: string; notes: string; css: string; designId?: string | null; screenId?: string | null }): StyleRow {
     const at = this.now();
-    const existing = this.db.prepare("SELECT id FROM design_styles WHERE lower(name) = lower(?)").get(input.name) as { id: string } | undefined;
-    const id = existing?.id ?? newId("dst");
     this.db
       .prepare(`INSERT INTO design_styles (id, name, notes, css, source_design_id, source_screen_id, created_at, updated_at)
         VALUES (@id, @name, @notes, @css, @designId, @screenId, @at, @at)

@@ -117,6 +117,31 @@ describe("sketches", () => {
     } finally { await harness.lifecycle.dispose(); }
   });
 
+  it("sends a reply saved while the sketch's picture is being made after the sketch, not lost", async () => {
+    const { harness, store, row, send } = setup();
+    const dir = mkdtempSync(join(tmpdir(), "sketch-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "sketch.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    harness.sdk.stub("system.config", async () => ({ primaryHostId: "host_local" }) as never);
+    harness.sdk.stub("plugins.callRpc", (async ({ method }: { method: string }) => {
+      if (method === "open") return { session: { id: "ses_1" } };
+      if (method !== "run") return {};
+      // The user replies while the browser is still drawing.
+      const comment = store.view(row.id)!.comments[0]!;
+      expect(await harness.behavior.callRpc("designs.replyComment", { id: comment.id, body: "Also the footer" })).toMatchObject({ sent: false });
+      return { text: "", images: [{ path: join(dir, "sketch.jpg"), mimeType: "image/jpeg" }], exitCode: 0 };
+    }) as never);
+    try {
+      await harness.behavior.callRpc("designs.addComment", { ...sketch, designId: row.id });
+      const sent = sentInputs(send);
+      expect(sent).toHaveLength(2);
+      expect(sent[0]!.input[0]!.text).not.toContain("Also the footer");
+      expect(sent[1]!.input[0]!.text).toContain("> Also the footer");
+      const comment = store.view(row.id)!.comments[0]!;
+      expect(store.replies(comment.id).map((reply) => reply.sent_at !== null)).toEqual([true]);
+    } finally { await harness.lifecycle.dispose(); }
+  });
+
   it("says why there's no picture when the browser can't take one, and when the conversation won't take it", async () => {
     const { harness, row, send } = setup();
     harness.sdk.stub("system.config", async () => ({ primaryHostId: "host_local" }) as never);

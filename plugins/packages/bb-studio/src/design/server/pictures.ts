@@ -51,7 +51,8 @@ const SERIALIZE = String.raw`async (maxChars) => {
       return data;
     } catch (error) { return null; }
   };
-  const local = (url) => { try { const parsed = new URL(url, location.href); return parsed.origin === origin || parsed.protocol === "http:" ? parsed.href : null; } catch (error) { return null; } };
+  // Only this server's own files are fetched and inlined; nothing on other hosts.
+  const local = (url) => { try { const parsed = new URL(url, location.href); return parsed.origin === origin ? parsed.href : null; } catch (error) { return null; } };
 
   // CSS: the rules that match something on the page, and the at-rules they need.
   const STATE = /::?(before|after|placeholder|selection|marker|backdrop|first-line|first-letter|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)|:(hover|focus-visible|focus-within|focus|active|visited|target|link|any-link|checked|indeterminate|disabled|enabled|read-only|read-write|placeholder-shown|autofill|invalid|valid|open|popover-open|fullscreen|modal)(?![\w-])/g;

@@ -112,7 +112,8 @@ spot. Read the marks with the note, look at the picture, and change what they
 point at.
 
 **Versions.** Every write or edit keeps the screen's previous version, and
-the user can compare and restore versions on the canvas. Prefer
+the user can compare and restore versions on the canvas (the newest 30 per
+screen). Prefer
 `design_screen (op: edit)` for small changes so a version holds one change.
 
 ## How to work

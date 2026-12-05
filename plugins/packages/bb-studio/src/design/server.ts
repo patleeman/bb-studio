@@ -23,7 +23,7 @@ import { rpcContract } from "./contract";
 import { printCsp, printPage } from "./server/print";
 import { applyTextEdit } from "./server/text-edit";
 import { DESIGN_UPDATE_TYPE, PLUGIN_ID, REALTIME_CHANNEL, ROUTE_SEGMENT, SCREEN_ID, VIEWPORT_NAMES, MIN_SIDE, MAX_SIDE, frameSize, parseViewport, designHref, parseSteps, QUESTIONS_RENDERER, screenUrl, versionUrl } from "./shared";
-import { DesignStore, displayName, type Writer } from "./server/store";
+import { DesignStore, GENERATED_STYLE_ID, displayName, type Writer } from "./server/store";
 import { designProvider, screenText } from "./server/provider";
 import { designBackupHandlers } from "./server/backup";
 import { withScreenScript } from "./server/screen-script";
@@ -290,7 +290,18 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
         return post(null, "this conversation couldn't take the picture");
       });
       store.markSent(comment.id);
+      // Only the replies that were in the message are sent; one saved while the
+      // message was being made (the picture can take a while) follows it.
+      const included = new Set(replies.map((reply) => reply.id));
       for (const reply of replies) if (reply.author === "user" && reply.sent_at === null) store.markReplySent(reply.id);
+      const sent = store.comment(comment.id) ?? comment;
+      for (const reply of store.replies(comment.id)) {
+        if (included.has(reply.id) || reply.author !== "user" || reply.sent_at !== null) continue;
+        try {
+          await bb.sdk.threads.send({ threadId: row.thread_id!, input: [{ type: "text", text: replyMessage(row, sent, reply), mentions: [] }], mode: "queue-if-active" });
+          store.markReplySent(reply.id);
+        } catch (error) { bb.log.warn(`Reply ${reply.id} was saved but couldn't be sent: ${String(error)}`); }
+      }
     })().finally(() => sendingComments.delete(comment.id));
     sendingComments.set(comment.id, task);
     return task;
@@ -829,7 +840,9 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     }),
     execute({ name, notes, css, designId, screenId }) {
       if (designId && !store.get(designId)) return notFound(designId);
-      const existed = store.styles().some((style) => style.name.toLowerCase() === name.toLowerCase());
+      const generated = store.style(GENERATED_STYLE_ID);
+      if (generated && generated.name.toLowerCase() === name.toLowerCase()) return fail(`"${generated.name}" is made from Studio's theme code at every start, so it can't be changed here. Save under another name.`);
+      const existed = store.styles().some((style) => style.id !== GENERATED_STYLE_ID && style.name.toLowerCase() === name.toLowerCase());
       const style = store.saveStyle({ name, notes, css, designId, screenId });
       return `${existed ? "Updated" : "Saved"} the style "${style.name}" (id ${style.id}). Later designs can start from it with design_style (op: list).`;
     },

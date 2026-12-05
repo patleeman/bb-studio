@@ -7,7 +7,7 @@ import { BB_DEFAULT } from "../../theme/builtin/classic";
 import { resolveLook } from "../../theme/look";
 import { CARD_GAP, CARD_RADIUS, lookTokens, type ThemeTokens } from "../../theme/tokens";
 import type { Mode } from "../../theme/schema";
-import type { DesignStore, StyleRow } from "./store";
+import { GENERATED_STYLE_ID, type DesignStore, type StyleRow } from "./store";
 
 export const STUDIO_STYLE_NAME = "BB Studio";
 
@@ -67,10 +67,19 @@ code, pre, kbd { font-family: var(--font-mono); font-size: 12px; }
   return { name: STUDIO_STYLE_NAME, notes, css };
 }
 
-/** Saves the "BB Studio" style when it's missing or differs from the theme code; returns it. */
-export function syncStudioStyle(store: Pick<DesignStore, "styles" | "saveStyle">): StyleRow {
+/** The name the generated style takes when a user style already has STUDIO_STYLE_NAME. */
+export const STUDIO_STYLE_FALLBACK_NAME = `${STUDIO_STYLE_NAME} (from the theme)`;
+
+/**
+ * Saves the style generated from the theme code, under its own id, when it's
+ * missing or differs; returns it. A user's style named "BB Studio" is left as
+ * it is, and the generated one takes STUDIO_STYLE_FALLBACK_NAME instead.
+ */
+export function syncStudioStyle(store: Pick<DesignStore, "styles" | "style" | "putStyle">): StyleRow {
   const style = studioStyle();
-  const existing = store.styles().find((row) => row.name.toLowerCase() === style.name.toLowerCase());
-  if (existing && existing.css === style.css && existing.notes === style.notes) return existing;
-  return store.saveStyle(style);
+  const taken = store.styles().some((row) => row.id !== GENERATED_STYLE_ID && row.name.toLowerCase() === style.name.toLowerCase());
+  const name = taken ? STUDIO_STYLE_FALLBACK_NAME : style.name;
+  const existing = store.style(GENERATED_STYLE_ID);
+  if (existing && existing.name === name && existing.css === style.css && existing.notes === style.notes) return existing;
+  return store.putStyle(GENERATED_STYLE_ID, { ...style, name });
 }
