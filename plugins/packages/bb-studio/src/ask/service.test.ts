@@ -47,7 +47,10 @@ function fakeSdk() {
           // As BB: at most 100 a page.
           if (Number(args.limit) > 100) throw new Error("Thread event limit cannot exceed 100");
           const after = Number(args.afterSeq ?? 0);
-          return (threads.get(String(args.threadId))?.events ?? []).filter((each) => each.seq > after);
+          const types = Array.isArray(args.types) ? args.types as string[] : null;
+          const found = (threads.get(String(args.threadId))?.events ?? []).filter((each) => each.seq > after && (!types || types.includes(each.type)));
+          const ordered = args.order === "desc" ? [...found].reverse() : found;
+          return args.limit ? ordered.slice(0, Number(args.limit)) : ordered;
         }),
       },
     },
@@ -59,6 +62,7 @@ function fakeSdk() {
         : providerId === "antigravity" ? { models: [{ model: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5" }, { model: "claude-opus-5-5", displayName: "Claude Opus 5.5" }] } : { models: [] }),
     },
     system: { config: vi.fn(async () => ({ primaryHostId: "host_1" })) },
+    projects: { defaultExecutionOptions: vi.fn(async (): Promise<unknown> => null) },
   };
   const answer = (threadId: string, text: string, tools: string[] = []) => {
     for (const tool of tools) { event(threadId, "item/started", { item: { id: `t${seq}`, type: "toolCall", tool } }); event(threadId, "item/completed", { item: { id: `t${seq - 1}`, type: "toolCall", tool } }); }
@@ -478,6 +482,54 @@ describe("Ask's service", () => {
       expect(adopted).toEqual([]);
     });
 
+    it("sends the question once when a send went through but didn't answer", async () => {
+      const { threadId } = await service.start({ text: "Remind me at 5pm" });
+      fake.answer(threadId, "I can't.");
+      const send = fake.sdk.threads.send.getMockImplementation()!;
+      fake.sdk.threads.send.mockImplementationOnce(async (args) => { await send(args); throw new Error("socket hang up"); });
+      await expect(service.handOff(threadId)).rejects.toThrow("couldn't send your question (socket hang up)");
+      expect(fake.sdk.threads.send).toHaveBeenCalledTimes(1);
+      expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
+      expect(fake.sdk.threads.send).toHaveBeenCalledTimes(1);
+      const last = fake.threads.get(threadId)!.events.filter((each) => each.type === "client/turn/requested").at(-1)!;
+      expect(store.get(threadId)).toMatchObject({ handoffSeq: last.seq });
+      expect(store.get(threadId)!.keptAt).not.toBeNull();
+    });
+
+    it("finishes a moved chat for its hand-off profile when the one it was moved for is gone, and refuses one that can't change things now", async () => {
+      const { threadId } = await service.start({ text: "Remind me at 5pm" });
+      fake.answer(threadId, "I can't.");
+      const threads = fake.sdk.threads as unknown as { updatePluginMetadata: ReturnType<typeof vi.fn> };
+      const unlock = threads.updatePluginMetadata.getMockImplementation()!;
+      threads.updatePluginMetadata.mockImplementation(async () => { throw new Error("down"); });
+      await expect(service.handOff(threadId)).rejects.toThrow("couldn't unlock it");
+      expect(store.movedLocked(threadId)).toBe(true);
+      threads.updatePluginMetadata.mockImplementation(unlock);
+      const [instant, work] = profiles.profiles;
+      profiles = { ...profiles, profiles: [instant!, { ...work!, changes: "off", model: { kind: "auto", fast: "", strong: "" }, bot: "none", workspace: "none", inSidebar: false }] };
+      await expect(service.handOff(threadId)).rejects.toThrow("Work can't change things now");
+      expect(store.movedLocked(threadId)).toBe(true);
+      profiles = { ...profiles, profiles: [instant!, { ...work!, id: "home", name: "Home" }] };
+      expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
+      expect(store.movedLocked(threadId)).toBe(false);
+      expect(store.get(threadId)!.keptAt).not.toBeNull();
+    });
+
+    it("moves with the project's permission when Work leaves it to BB and the project sets one for that provider", async () => {
+      const projects = (fake.sdk as unknown as { projects: { defaultExecutionOptions: ReturnType<typeof vi.fn> } }).projects;
+      projects.defaultExecutionOptions.mockImplementation(async ({ projectId }: { projectId: string }) => projectId === "proj_bot" ? { providerId: "antigravity", model: "x", permissionMode: "full", reasoningLevel: "high", serviceTier: "default" } : null);
+      const { threadId } = await service.start({ text: "Remind me at 5pm" });
+      fake.answer(threadId, "I can't.");
+      await service.handOff(threadId);
+      expect(moves.at(-1)!.body).toMatchObject({ permissionMode: "full" });
+      // For another provider, BB's own default.
+      projects.defaultExecutionOptions.mockImplementation(async () => ({ providerId: "codex", model: "x", permissionMode: "full", reasoningLevel: "high", serviceTier: "default" }));
+      const second = await service.start({ text: "Tag this page" });
+      fake.answer(second.threadId, "I can't.");
+      await service.handOff(second.threadId);
+      expect(moves.at(-1)!.body).toMatchObject({ permissionMode: "auto" });
+    });
+
     it("says what failed after the move, and the next press finishes it without moving again", async () => {
       const { threadId } = await service.start({ text: "Remind me at 5pm" });
       fake.answer(threadId, "I can't.");
@@ -592,6 +644,7 @@ describe("Ask's service", () => {
     expect(bbDefaultPermission([])).toBe("auto");
     expect(bbDefaultPermission(["accept-edits", "full"])).toBe("full");
     expect(bbDefaultPermission(["accept-edits"])).toBe("accept-edits");
+    expect(bbDefaultPermission(["accept-edits", "auto", "full"], "accept-edits")).toBe("accept-edits");
   });
 
   it("falls back past a provider that runs only with full access", async () => {

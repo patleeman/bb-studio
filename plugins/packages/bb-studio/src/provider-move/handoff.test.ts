@@ -258,6 +258,9 @@ it("the move turn's answer is the handoff alone, within core's limit", async () 
   const small = await turnText("thr_td", { threadId: "thr_td", providerMove: move }, () => "Elsewhere: small digest", moves);
   expect(small!.length).toBeLessThanOrEqual(coreMoveMax(2_000));
   expect(small).not.toContain("Elsewhere: small digest");
+  // A chat a hand-off moved but hasn't unlocked: the turn is held (null), and the handoff stays for the turn that comes after.
+  expect(await turnText("thr_td", { threadId: "thr_td", providerMove: move }, () => "Elsewhere", moves, (id) => id === "thr_td")).toBeNull();
+  expect(await turnText("thr_td", { threadId: "thr_td", providerMove: move }, () => "Elsewhere", moves, () => false)).toContain("THREAD-HISTORY-");
 });
 
 it("fences the history with a random marker and says it is data; content can't close the fence or fake a turn", async () => {

@@ -169,6 +169,11 @@ export class AskStore {
     this.db.prepare("UPDATE asks SET handed_off_to = COALESCE(handed_off_to, ?), updated_at = ? WHERE thread_id = ? AND kept_at IS NULL").run(to, this.now(), threadId);
   }
 
+  /** Moved (step one) but not unlocked: a turn on it waits for the hand-off. */
+  movedLocked(threadId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM asks WHERE thread_id = ? AND handed_off_to IS NOT NULL AND kept_at IS NULL AND kept_thread_id IS NULL").get(threadId);
+  }
+
   /** Step two: its Instant flags are gone; it is a thread of the target now, and nothing hides it. Done once handedOff(). */
   unlocked(threadId: string): void {
     this.db.prepare("UPDATE asks SET kept_thread_id = thread_id, updated_at = ? WHERE thread_id = ? AND kept_at IS NULL").run(this.now(), threadId);

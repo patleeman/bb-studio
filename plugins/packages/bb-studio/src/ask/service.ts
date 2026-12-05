@@ -23,8 +23,8 @@
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { readableAnswer, splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskView, HandoffMark } from "./contract";
-import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
-import { aboutNote, ADDED_TO_THREAD_NOTE, handoffNote, keptNote, NO_WEB_NOTE, threadContextNote } from "./instructions";
+import { emptyState, exchangesOf, foldEvents, requestText, type AskEvent, type ExchangeState } from "./exchanges";
+import { aboutNote, ADDED_TO_THREAD_NOTE, HANDOFF_NOTE_START, handoffNote, keptNote, NO_WEB_NOTE, threadContextNote } from "./instructions";
 import { handOffTarget, INSTANT_ID, isReadOnly, profileById, type Profile, type ProfileSettings } from "./profiles";
 import { chooseAskModel, modelForTier, routeQuestion, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { AskOrigin, AskRow, AskStore } from "./store";
@@ -77,6 +77,7 @@ export interface AskSdk {
     models(args: { providerId: string }): Promise<unknown>;
   };
   system: { config(): Promise<unknown> };
+  projects?: { defaultExecutionOptions(args: { projectId: string }): Promise<unknown> };
 }
 
 /** A Bot as profiles name it. */
@@ -168,8 +169,12 @@ export function askPermissionMode(modes: readonly string[]): "auto" | "accept-ed
   return "none";
 }
 
-/** The permission BB starts a thread with when nothing is chosen ("As BB starts it"): auto, else full, else the provider's first. */
-export function bbDefaultPermission(modes: readonly string[]): string {
+/**
+ * The permission BB starts a thread with when nothing is chosen ("As BB starts it"): the project's default when it is
+ * for this provider, else auto, else full, else the provider's first (server thread-default-policy.ts).
+ */
+export function bbDefaultPermission(modes: readonly string[], projectDefault: string | null = null): string {
+  if (projectDefault) return projectDefault;
   if (!modes.length || modes.includes("auto")) return "auto";
   return modes.includes("full") ? "full" : modes[0]!;
 }
@@ -438,6 +443,13 @@ export class AskService {
     };
   }
 
+  /** What BB would start a thread of `providerId` in `projectId` with, when nothing is chosen. */
+  private async startPermission(projectId: string, providerId: string): Promise<string> {
+    const project = asRecord(await this.deps.sdk.projects?.defaultExecutionOptions({ projectId }).catch(() => null));
+    const projectDefault = project.providerId === providerId && typeof project.permissionMode === "string" ? project.permissionMode : null;
+    return bbDefaultPermission((await this.catalog()).modes.get(providerId) ?? [], projectDefault);
+  }
+
   /** A thread of a profile that can change things, with this first input: its Bot's conversation, or a plain thread. */
   private async startWork(profile: Profile, input: Record<string, unknown>[], plan?: WorkPlan): Promise<string> {
     const { bot, request } = plan ?? await this.workPlan(profile);
@@ -596,9 +608,14 @@ export class AskService {
     // Mid-turn, the thread would miss the answer.
     if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then hand it off.");
     const profiles = await this.deps.profiles();
-    // Moved already (a step after the move failed): finish it, for the profile it was moved to.
-    const resuming = row.handedOffTo != null && this.deps.sdk.threads.updatePluginMetadata ? profileById(profiles, row.handedOffTo) : null;
-    if (row.handedOffTo != null && !resuming) throw new AskError("The profile this chat was moved to is gone: add it back in Settings › Profiles, then hand it off again.", "unavailable");
+    // Moved already (a step after the move failed): finish it, for the profile it was moved to, or (that one deleted) the chat's hand-off profile now.
+    let resuming: Profile | null = null;
+    if (row.handedOffTo != null) {
+      if (!this.deps.sdk.threads.updatePluginMetadata) throw new AskError("This BB can't finish the hand-off: it can't change a thread's plugin settings.", "unavailable");
+      resuming = profileById(profiles, row.handedOffTo) ?? handOffTarget(profiles, row.profileId);
+      if (!resuming) throw new AskError("No profile can change things: turn changes on for one in Settings › Profiles, then hand it off again to finish.", "unavailable");
+      if (isReadOnly(resuming)) throw new AskError(`${resuming.name} can't change things now: turn its changes back on in Settings › Profiles, then hand it off again to finish.`, "unavailable");
+    }
     const target = resuming ?? handOffTarget(profiles, row.profileId);
     if (!target) throw new AskError("No profile can change things: add one in Settings › Profiles.", "unavailable");
     const plan = await this.workPlan(target);
@@ -612,9 +629,9 @@ export class AskService {
       return result;
     }
     const thread = asRecord(await this.deps.sdk.threads.get({ threadId: row.threadId }).catch(() => null)) as ThreadFacts;
-    // Always the target's permission, said outright (BB's default for "As BB starts it"): a move left to itself keeps Instant's.
+    // Always the target's permission, said outright (for "As BB starts it", what BB would start it with): a move left to itself keeps Instant's.
     const to: MoveTo | null = plan.request.providerId && plan.request.model
-      ? { providerId: plan.request.providerId, model: plan.request.model, permissionMode: plan.request.permissionMode ?? bbDefaultPermission((await this.catalog()).modes.get(plan.request.providerId) ?? []) }
+      ? { providerId: plan.request.providerId, model: plan.request.model, permissionMode: plan.request.permissionMode ?? await this.startPermission(plan.request.projectId, plan.request.providerId) }
       : null;
     let inPlace = false;
     if (to && this.deps.move && this.deps.sdk.threads.updatePluginMetadata) {
@@ -681,8 +698,9 @@ export class AskService {
     const reasoningLevel = plan.request.reasoningLevel;
     if (reasoningLevel) await step(`set its reasoning to ${reasoningLevel}`, () => this.deps.sdk.threads.update({ threadId, reasoningLevel }));
     if (plan.bot) await step(`make it ${plan.bot.name}'s conversation`, () => this.deps.adopt(threadId, plan.bot!.id));
-    let sent: Record<string, unknown> = {};
-    await step("send your question", async () => {
+    // A send that went through but didn't answer (its retry) isn't sent twice: the thread's latest message is it already.
+    let sent: Record<string, unknown> = await this.handoffSent(threadId, latest);
+    if (typeof sent.messageSequence !== "number") await step("send your question", async () => {
       sent = asRecord(await this.deps.sdk.threads.send({
         threadId, mode: "auto",
         input: [
@@ -694,6 +712,16 @@ export class AskService {
     this.deps.store.handedOff(threadId, threadId, target.id);
     if (typeof sent.messageSequence === "number") this.deps.store.handoffAt(threadId, sent.messageSequence);
     return { threadId, inPlace: true };
+  }
+
+  /** The hand-off's turn when it is the thread's latest message already (`latest`, with the hand-off note): its seq. */
+  private async handoffSent(threadId: string, latest: string): Promise<Record<string, unknown>> {
+    const events = await this.deps.sdk.threads.events.list({ threadId, order: "desc", limit: "1", types: ["client/turn/requested"] }).catch(() => null) as AskEvent[] | null;
+    const last = Array.isArray(events) ? events[0] : undefined;
+    if (!last || requestText(last.data) !== latest.trim()) return {};
+    const input = asRecord(last.data).input;
+    const noted = Array.isArray(input) && input.some((part) => asRecord(part).visibility === "agent-only" && String(asRecord(part).text ?? "").startsWith(HANDOFF_NOTE_START));
+    return noted ? { messageSequence: Number(last.seq) } : {};
   }
 
   /**
