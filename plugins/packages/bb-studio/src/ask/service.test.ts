@@ -4,7 +4,7 @@ import { MIGRATIONS } from "../migrations";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { ADDED_TO_THREAD_NOTE } from "./instructions";
 import { defaultProfiles, type ProfileSettings } from "./profiles";
-import { AskError, AskService, askPermissionMode, bbDefaultPermission, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
+import { AskError, AskService, askPermissionMode, bbDefaultPermission, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, RUN_LOCK_METADATA_KEY, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
 import { AskStore } from "./store";
 
 function db() {
@@ -122,7 +122,8 @@ describe("Ask's service", () => {
     });
     // Seeded at the spawn, so Codex's first turn already runs read-only, with no network and no Computer Use.
     // Of other plugins' tools, only Memex's reads (and BB's question tool): no browser, no Memex writes, nothing of BB's own.
-    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: ["memex_search", "memex_show", "memex_recent", "AskUserQuestion"] });
+    // And BB Studio's run lock: no client can move it, change its model or permission, un-hide or fork it, or edit these flags.
+    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: ["memex_search", "memex_show", "memex_recent", "AskUserQuestion"], experimental_lockedRunSettings: true });
     expect(store.hidden(threadId)).toBe(true);
     expect(store.spawning()).toEqual([]);
     expect(changed).toEqual([threadId]);
@@ -385,7 +386,7 @@ describe("Ask's service", () => {
 
   describe("in place", () => {
     let metadata: Map<string, Record<string, unknown>>;
-    let moves: { threadId: string; body: Record<string, unknown>; locked: boolean }[];
+    let moves: { threadId: string; body: Record<string, unknown>; locked: boolean; runLocked: boolean }[];
     let prepared: unknown[];
     let moveResult: AskMoveResult;
     let dryResult: AskMoveResult;
@@ -411,7 +412,7 @@ describe("Ask's service", () => {
         return made;
       });
       service = make({
-        move: async (threadId, body) => { moves.push({ threadId, body, locked: metadata.get(threadId)?.[ASK_METADATA_KEY] === true }); return body.dryRun ? dryResult : moveResult; },
+        move: async (threadId, body) => { moves.push({ threadId, body, locked: metadata.get(threadId)?.[ASK_METADATA_KEY] === true, runLocked: metadata.get(threadId)?.[RUN_LOCK_METADATA_KEY] === true }); return body.dryRun ? dryResult : moveResult; },
         prepareMove: async (_threadId, input) => { prepared.push(input); return { ok: true }; },
       });
     });
@@ -467,6 +468,34 @@ describe("Ask's service", () => {
       // Twice is once.
       expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
       expect(moves).toHaveLength(2);
+    });
+
+    it("moves under the run lock and lifts it before anything the lock refuses others (as BB Studio's server enforces it)", async () => {
+      // As the server: while the lock is set, un-hiding the chat or changing its model is refused (Studio's own move passes).
+      const locked = (threadId: string) => metadata.get(threadId)?.[RUN_LOCK_METADATA_KEY] === true;
+      const update = fake.sdk.threads.update.getMockImplementation()!;
+      fake.sdk.threads.update.mockImplementation(async (args: Record<string, unknown>) => {
+        if (locked(String(args.threadId)) && (args.visibility !== undefined || args.model !== undefined)) throw new Error("thread_run_settings_locked");
+        return await update(args);
+      });
+      const { threadId } = await service.start({ text: "Remind me at 5pm to buy a fridge" });
+      fake.answer(threadId, "I can't.");
+      expect(locked(threadId)).toBe(true);
+      expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
+      expect(moves.map((each) => each.runLocked)).toEqual([true, true]);
+      expect(locked(threadId)).toBe(false);
+      expect(Object.hasOwn(metadata.get(threadId)!, RUN_LOCK_METADATA_KEY)).toBe(false);
+      expect(ASK_METADATA_KEYS).toContain(RUN_LOCK_METADATA_KEY);
+      expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
+    });
+
+    it("keeps the run lock on a chat handed off as a new conversation", async () => {
+      dryResult = { ok: false, code: "provider_unavailable", message: "no" };
+      const { threadId } = await service.start({ text: "Remind me at 5pm" });
+      fake.answer(threadId, "I can't.");
+      const result = await service.handOff(threadId);
+      expect(result.inPlace).toBe(false);
+      expect(metadata.get(threadId)?.[RUN_LOCK_METADATA_KEY]).toBe(true);
     });
 
     it("changes nothing when the move fails: still an Instant chat, locked and hidden", async () => {
@@ -577,7 +606,7 @@ describe("Ask's service", () => {
     it("hands off as a new conversation when Work runs on the chat's own model (a move can't start a new session)", async () => {
       service = make({
         botModel: () => ({ providerId: "codex", model: "gpt-6-luna" }),
-        move: async (threadId, body) => { moves.push({ threadId, body, locked: true }); return { ok: true, status: "already-moved" }; },
+        move: async (threadId, body) => { moves.push({ threadId, body, locked: true, runLocked: true }); return { ok: true, status: "already-moved" }; },
         prepareMove: async () => ({ ok: true }),
       });
       const { threadId } = await service.start({ text: "Remind me at 5pm" });
