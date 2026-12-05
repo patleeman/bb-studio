@@ -421,6 +421,8 @@ describe("Ask's service", () => {
       expect(prepared).toEqual([{ from: { providerId: "codex", model: "gpt-6-luna" }, to: { providerId: "antigravity", model: "claude-opus-5-5" } }]);
       expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
       expect(fake.threads.get(threadId)?.archived).toBeUndefined();
+      // The move keeps Instant's reasoning level; the thread takes the Bot's.
+      expect(fake.sdk.threads.update).toHaveBeenCalledWith({ threadId, reasoningLevel: "high" });
       expect(adopted).toEqual([{ threadId, botId: "bot_1" }]);
       expect(conversations).toEqual([]);
       // Not hidden, not an ask session any more.
@@ -437,9 +439,11 @@ describe("Ask's service", () => {
       expect(sent.input[1]!.text).toContain("you, Chief, as a Work conversation");
       // The answer's text never reaches the note.
       expect(sent.input.map((part) => part.text).join("\n")).not.toContain("Hand it off to a thread");
-      // The divider sits above that turn's message.
+      // The divider sits above that turn's message, with the chat's own questions and answers (BB's timeline starts at the move's context clear).
+      fake.answer(threadId, "Set for 5pm.");
       const mark = await service.handoffMark(threadId);
-      expect(mark).toMatchObject({ profile: { name: "Work", icon: "✳" }, bot: "Chief", inPlace: true, earlier: [] });
+      expect(mark).toMatchObject({ profile: { name: "Work", icon: "✳" }, bot: "Chief", inPlace: true });
+      expect(mark!.earlier).toEqual([{ question: "Remind me at 5pm to buy a fridge", answer: "I can't set reminders. Hand it off to a thread to do it." }]);
       expect(mark!.seq).toBe(store.get(threadId)!.handoffSeq);
       expect(typeof mark!.seq).toBe("number");
       expect((await service.list({})).asks[0]).toMatchObject({ id: threadId, kept: true, keptThreadId: threadId, handedOffTo: "work" });

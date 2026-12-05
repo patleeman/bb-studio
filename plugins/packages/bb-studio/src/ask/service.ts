@@ -480,6 +480,19 @@ export class AskService {
     return state;
   }
 
+  /** The exchanges before an event seq (a chat's own, before the turn it was handed off with), uncached. */
+  private async readBefore(id: string, before: number): Promise<ExchangeState> {
+    const state = emptyState();
+    for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+      const events = await this.deps.sdk.threads.events.list({ threadId: id, order: "asc", limit: String(EVENT_PAGE), types: [...EXCHANGE_TYPES], ...(state.seq ? { afterSeq: String(state.seq) } : {}) }) as AskEvent[];
+      if (!Array.isArray(events) || !events.length) break;
+      const kept = events.filter((event) => Number(event.seq) < before);
+      foldEvents(state, kept);
+      if (kept.length < events.length || events.length < EVENT_PAGE) break;
+    }
+    return state;
+  }
+
   /** Keeps the newest parses; a settled answer is the first to go. */
   private remember(id: string, state: ExchangeState): void {
     this.states.delete(id);
@@ -618,6 +631,9 @@ export class AskService {
     }
     // Moved: from here it's a thread of the target. What fails now is told, and the next press finds it handed off.
     await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible" }).catch((error: unknown) => this.deps.log?.(`Ask: couldn't show ${row.threadId} in the sidebar: ${String((error as Error)?.message ?? error)}`));
+    // The move keeps the chat's own reasoning level (Instant's Low): the thread takes the target's, as a new one would.
+    const reasoningLevel = plan.request.reasoningLevel;
+    if (reasoningLevel) await this.deps.sdk.threads.update({ threadId: row.threadId, reasoningLevel }).catch((error: unknown) => this.deps.log?.(`Ask: couldn't set ${row.threadId}'s reasoning to ${reasoningLevel}: ${String((error as Error)?.message ?? error)}`));
     if (plan.bot) await this.deps.adopt(row.threadId, plan.bot.id).catch((error: unknown) => this.deps.log?.(`Ask: ${plan.bot!.name} couldn't adopt ${row.threadId}: ${String((error as Error)?.message ?? error)}`));
     const sent = asRecord(await this.deps.sdk.threads.send({
       threadId: row.threadId, mode: "auto",
@@ -676,7 +692,9 @@ export class AskService {
     const target = profiles ? profileById(profiles, row.handedOffTo) : null;
     const bot = target && target.bot !== "none" ? (target.bot === "primary" ? this.deps.bots()[0] : this.deps.bots().find((each) => each.id === target.bot)) ?? null : null;
     const inPlace = row.keptThreadId === row.threadId;
-    const earlier = inPlace ? [] : exchangesOf(await this.read(row.threadId)).filter((each) => each.question.trim() && each.done)
+    // In place, BB's timeline starts at the move's context clear: the chat's own questions and answers before it show here instead.
+    const read = inPlace ? await this.readBefore(row.threadId, row.handoffSeq) : await this.read(row.threadId);
+    const earlier = exchangesOf(read).filter((each) => each.question.trim() && each.done)
       .map((each) => ({ question: each.question, answer: splitUsed(each.answer).body }));
     return { seq: row.handoffSeq, profile: target ? { name: target.name, icon: target.icon } : null, bot: bot?.name ?? null, inPlace, earlier };
   }

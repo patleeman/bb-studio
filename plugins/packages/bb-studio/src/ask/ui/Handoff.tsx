@@ -3,9 +3,10 @@
 // the command below), and an answer to a request for a change ends with an
 // offer card (an ```ask block with `handoff`, drawn by AskFence). Handed off,
 // the thread shows a divider above the turn that continued it ("Handed off to
-// Work · now a conversation with <Bot>"); a chat handed off as a new thread
-// shows it above that thread's first message, with the chat's earlier
-// questions and answers.
+// Work · now a conversation with <Bot>"), with the chat's earlier questions
+// and answers above it, open (BB's timeline starts at the move's context
+// clear, so they show nowhere else); a chat handed off as a new thread shows
+// it above that thread's first message, with them folded.
 import type { ExperimentalMessageMetadataProps, PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
 import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { useCallback, useState } from "react";
@@ -85,8 +86,8 @@ export function dividerText(mark: Pick<HandoffMark, "profile" | "bot">): string 
   return mark.bot ? `${to} · now a conversation with ${mark.bot}` : to;
 }
 
-function Earlier({ items }: { items: HandoffMark["earlier"] }) {
-  const [open, setOpen] = useState(false);
+function Earlier({ items, initiallyOpen }: { items: HandoffMark["earlier"]; initiallyOpen: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen);
   if (!items.length) return null;
   return (
     <div data-testid="handoff-earlier" className="mb-3 rounded-lg border border-border bg-card/60 px-3 py-2 text-[13px]">
@@ -120,7 +121,7 @@ export function HandoffDivider({ message }: ExperimentalMessageMetadataProps) {
   if (!mark || mark.seq !== messageSeqOf(message)) return null;
   return (
     <div data-testid="handoff-divider" className="w-full">
-      {mark.inPlace ? null : <Earlier items={mark.earlier} />}
+      <Earlier items={mark.earlier} initiallyOpen={mark.inPlace} />
       <div role="separator" className="my-1.5 flex items-center gap-2 text-[12.5px] text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
         {dividerText(mark)}
       </div>

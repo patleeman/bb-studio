@@ -102,7 +102,7 @@ const handoffMark = z.object({
   profile: z.object({ name: z.string(), icon: z.string() }).nullable(),
   /** The Bot it is a conversation of now. */
   bot: z.string().nullable(),
-  /** The chat itself became the thread; false: a new thread, which shows the chat's earlier questions and answers. */
+  /** The chat itself became the thread (its earlier questions and answers show open); false: a new thread (they show folded). */
   inPlace: z.boolean(),
   earlier: z.array(z.object({ question: z.string(), answer: z.string() })),
 });

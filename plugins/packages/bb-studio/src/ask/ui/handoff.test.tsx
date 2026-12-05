@@ -165,6 +165,12 @@ describe("the divider", () => {
     expect($('[data-testid="handoff-divider"]')).toBeNull();
   });
 
+  it("shows the chat's own earlier questions open when it was handed off in place", async () => {
+    state.call.mockImplementation(async () => ({ ask: true, instant: false, id: "thr_done", handoff: { ...mark, earlier: [{ question: "18 oz in grams?", answer: "510 g." }] } }));
+    await render(createElement(HandoffDivider, { message: message("thr_done", 7) }));
+    expect($('[data-testid="handoff-earlier"]')?.textContent).toContain("510 g.");
+  });
+
   it("shows a new thread's earlier Instant questions, folded", async () => {
     state.call.mockImplementation(async () => ({ ask: true, instant: false, id: "thr_chat", handoff: { ...mark, inPlace: false, seq: 2, earlier: [{ question: "18 oz in grams?", answer: "510 g." }] } }));
     await render(createElement(HandoffDivider, { message: message("thr_new", 2) }));
