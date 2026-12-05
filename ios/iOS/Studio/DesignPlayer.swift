@@ -35,7 +35,7 @@ struct DesignPlayer: View {
     @State private var sharing: SharedFile?
     /// Asks the shown screen what's under a spot or a sketch (loaded when first asked).
     @State private var probe = DesignScreenProbe()
-    /// Where the shown screen's pinned elements are, for pins from before pins kept a spot.
+    /// Where the shown screen's pinned elements are now: pins follow their element, as on the desktop.
     @State private var rects: [String: [String: CGRect?]] = [:]
     /// A zoomed still pans to its edges; the pager waits until it's back at fit.
     @State private var zoomed = false
@@ -72,6 +72,8 @@ struct DesignPlayer: View {
                     if let draft {
                         DesignCommentComposer(model: model, draft: draft, number: model.design?.nextPinNumber ?? 1) {
                             notice = $0
+                            // Saved: a sketch's marks are in the comment now. (Cancel keeps the sketch to go on with.)
+                            if !draft.marks.isEmpty { sketch = DesignSketchDraft() }
                             self.draft = nil
                         }
                     }
@@ -97,7 +99,7 @@ struct DesignPlayer: View {
                     active = nil
                     probe.close()
                 }
-                .task(id: legacyKey) { await locateLegacyPins() }
+                .task(id: pinsKey) { await locatePins() }
                 .onDisappear { probe.close() }
         }
     }
@@ -154,7 +156,8 @@ struct DesignPlayer: View {
         return DesignPlayerPage(
             model: model, screen: screen, mode: shown ? mode : .view, step: shown ? step : "", active: $active,
             pins: pins(screen), rects: rects[screen.id ?? ""] ?? [:], draft: shown ? draft : nil,
-            sketch: shown && sketch.on ? sketch.marks + (sketch.drawing.map { [$0] } ?? []) : [], sketching: shown && sketch.on,
+            // While its comment box is open, the sketch draws as the draft's marks.
+            sketch: shown && sketch.on && draft == nil ? sketch.marks + (sketch.drawing.map { [$0] } ?? []) : [], sketching: shown && sketch.on,
             event: handle, play: { mode = .play }, zoomed: { zoomed = $0 }, shown: shown,
             longPress: shown ? { pinDraft(at: $0, on: screen) } : nil,
             stroke: { stroke($0, on: screen) }, sketchTap: { sketchTap($0, on: screen) },
@@ -257,7 +260,9 @@ struct DesignPlayer: View {
         draft = new
         Task {
             let frame = screen.frame
-            let element = await probe.prepare(model.screenURL(screen), size: frame) ? await probe.element(at: point, frame: frame) : nil
+            let found = await probe.prepare(model.screenURL(screen), size: frame) ? await probe.element(at: point, frame: frame) : nil
+            // Bare page (the body or the document) names nothing: the comment pins to the spot alone.
+            let element = found?.isPage == true ? nil : found
             guard draft?.id == new.id else { return }
             let anchor = element?.rect.map { DesignPins.anchor(point: point, rect: $0, frame: frame) } ?? DesignPins.anchor(point: point, frame: frame)
             draft?.pick = DesignPick(element, anchor: anchor)
@@ -265,18 +270,21 @@ struct DesignPlayer: View {
         }
     }
 
-    /// Comments from before pins kept a spot sit at their element: the shown screen is asked where.
-    private var legacyKey: String {
+    /// Pins sit at their element as it is now, as the desktop's pinPosition places them (the
+    /// stored spot until the screen answers, and when the element is gone): the shown screen
+    /// is asked where each pinned element is, again when the screen or its pins change.
+    private var pinsKey: String {
         guard mode == .view, let screen else { return "" }
-        let selectors = pins(screen).filter { $0.x == nil || $0.y == nil }.map(\.selector)
-        return selectors.isEmpty ? "" : "\(screen.id ?? "")|\(screen.updatedAt ?? 0)|\(selectors.joined(separator: ","))"
+        let selectors = Set(pins(screen).map(\.selector)).sorted()
+        return selectors.isEmpty ? "" : "\(model.screenURL(screen).absoluteString)|\(selectors.joined(separator: "\n"))"
     }
 
-    private func locateLegacyPins() async {
-        guard !legacyKey.isEmpty, let screen, let id = screen.id else { return }
-        let selectors = Array(Set(pins(screen).filter { $0.x == nil || $0.y == nil }.map(\.selector)))
+    private func locatePins() async {
+        guard !pinsKey.isEmpty, let screen, let id = screen.id else { return }
+        let selectors = pins(screen).map(\.selector)
         guard await probe.prepare(model.screenURL(screen), size: screen.frame), !Task.isCancelled else { return }
         let found = await probe.locate(selectors)
+        guard !Task.isCancelled else { return }
         rects[id] = found
     }
 
@@ -328,14 +336,14 @@ struct DesignPlayer: View {
     private func addText() {
         let words = sketch.words.trimmingCharacters(in: .whitespacesAndNewlines)
         if let at = sketch.writingAt, !words.isEmpty {
-            sketch.marks.append(DesignMark(kind: .text, points: [at], text: String(words.prefix(DesignSketch.maxText))))
+            sketch.marks.append(DesignMark(kind: .text, points: [at], text: words.utf16Prefix(DesignSketch.maxText)))
         }
         sketch.writingAt = nil
         sketch.words = ""
     }
 
     /// Done: the screen names what's under each mark, each mark gets its words, and the
-    /// comment box opens at the first mark, as on the desktop.
+    /// comment box opens at the first mark, as on the desktop. Saving it ends the sketch.
     private func finishSketch() async {
         guard let screen, let id = screen.id, let first = sketch.marks.first?.points.first else { return }
         sketch.finishing = true
@@ -345,14 +353,14 @@ struct DesignPlayer: View {
         let marks = sketch.marks.enumerated().map { index, mark in
             var said = mark
             let hits = described.flatMap { index < $0.hits.count ? $0.hits[index] : nil } ?? DesignMarkHits()
-            said.said = String(DesignPins.capitalized(DesignSketch.describe(mark, hits: hits, frame: frame)).prefix(DesignSketch.maxWords))
+            said.said = DesignPins.capitalized(DesignSketch.describe(mark, hits: hits, frame: frame)).utf16Prefix(DesignSketch.maxWords)
             return said
         }
         let point = DesignPins.pagePixels(first, frame: frame)
-        let element = described?.anchor
+        let element = described?.anchor?.isPage == true ? nil : described?.anchor
         let anchor = element?.rect.map { DesignPins.anchor(point: point, rect: $0, frame: frame) }
             ?? DesignAnchor(x: min(100, first.x), y: first.y, elementX: 0.5, elementY: 0.5)
-        sketch = DesignSketchDraft()
+        // The sketch stays until the comment is saved: Cancel in the box goes back to it, marks and all.
         draft = DesignDraft(screenId: id, step: "", point: point, pick: DesignPick(element, anchor: anchor), marks: marks, pointOnly: element == nil)
     }
 
@@ -631,7 +639,7 @@ private struct DesignCommentComposer: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .interactiveDismissDisabled(!text.isEmpty || sketch)
+        .interactiveDismissDisabled(!text.isEmpty)
     }
 
     /// "Pin 4 on the "Reply" button in 1a", or while the screen is asked, a spinner.

@@ -204,16 +204,14 @@ private struct DesignVersionsSlider: View {
 
     var body: some View {
         GeometryReader { room in
-            let frame = after.frame
-            let scale = min((room.size.width - 32) / frame.width, (room.size.height - 32) / frame.height)
-            let size = CGSize(width: frame.width * scale, height: frame.height * scale)
-            let height = compareHeight(frame)
+            // One scale for both, so a pixel of v1 lies over the same pixel of v2; each is drawn
+            // at its own frame's size, in a box that holds the larger of the two.
+            let union = CGSize(width: max(before.frame.width, after.frame.width), height: max(before.frame.height, after.frame.height))
+            let scale = DesignVersion.fit(union, in: CGSize(width: room.size.width - 32, height: room.size.height - 32))
+            let size = CGSize(width: union.width * scale, height: union.height * scale)
             ZStack(alignment: .topLeading) {
-                DesignVersionImage(model: model, version: after, height: height)
-                    .scaleEffect(size.height / height, anchor: .topLeading)
-                    .frame(width: size.width, height: size.height, alignment: .topLeading)
-                DesignVersionImage(model: model, version: before, height: height)
-                    .scaleEffect(size.height / height, anchor: .topLeading)
+                picture(after, scale: scale)
+                picture(before, scale: scale)
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
                     .mask(alignment: .leading) { Rectangle().frame(width: size.width * split) }
                 handle(height: size.height).offset(x: size.width * split - 22)
@@ -236,6 +234,14 @@ private struct DesignVersionsSlider: View {
             }
             .accessibilityIdentifier("designCompareSlider")
         }
+    }
+
+    private func picture(_ version: DesignVersion, scale: CGFloat) -> some View {
+        let frame = version.frame
+        let height = compareHeight(frame)
+        return DesignVersionImage(model: model, version: version, height: height)
+            .scaleEffect(frame.height * scale / height, anchor: .topLeading)
+            .frame(width: frame.width * scale, height: frame.height * scale, alignment: .topLeading)
     }
 
     private func handle(height: CGFloat) -> some View {
@@ -270,11 +276,10 @@ private struct DesignVersionsSideBySide: View {
             let wide = frame.width > frame.height
             let cell = wide ? CGSize(width: room.size.width - 32, height: (room.size.height - 80) / 2)
                 : CGSize(width: (room.size.width - 44) / 2, height: room.size.height - 64)
-            let scale = min(cell.width / frame.width, cell.height / frame.height)
             let layout = wide ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             layout {
-                side(before, scale: scale)
-                side(after, scale: scale)
+                side(before, scale: DesignVersion.fit(before.frame, in: cell))
+                side(after, scale: DesignVersion.fit(after.frame, in: cell))
             }
             .frame(width: room.size.width, height: room.size.height)
         }

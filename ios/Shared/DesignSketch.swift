@@ -27,8 +27,8 @@ public struct DesignMark: Hashable, Sendable, Codable {
             "kind": .string(kind.rawValue),
             "points": .array(points.map { ["x": .number($0.x), "y": .number($0.y)] }),
         ]
-        if let text { object["text"] = .string(String(text.prefix(DesignSketch.maxText))) }
-        if let said { object["said"] = .string(String(said.prefix(DesignSketch.maxWords))) }
+        if let text { object["text"] = .string(text.utf16Prefix(DesignSketch.maxText)) }
+        if let said { object["said"] = .string(said.utf16Prefix(DesignSketch.maxWords)) }
         return .object(object)
     }
 }

@@ -148,6 +148,66 @@ final class DesignPinsTests: XCTestCase {
         XCTAssertEqual(mark["points"] as? [[String: Double]], [["x": 1, "y": 2], ["x": 3, "y": 4]])
     }
 
+    func testTextIsCutByUTF16CountAndNeverSplitsACharacter() {
+        let flags = String(repeating: "🇯🇵", count: 3)  // 4 UTF-16 units each
+        XCTAssertEqual(flags.utf16Prefix(9), "🇯🇵🇯🇵", "a flag that doesn't fit is left out whole")
+        XCTAssertEqual("ab".utf16Prefix(5), "ab")
+        let long = String(repeating: "👍", count: 300)  // 600 units, 300 characters
+        XCTAssertLessThanOrEqual(long.utf16Prefix(DesignSketch.maxText).utf16.count, DesignSketch.maxText)
+        let quoted = DesignPins.quoted(String(repeating: "😀", count: 50), max: 80)
+        XCTAssertLessThanOrEqual(quoted.utf16.count, 80 + 2, "the cut counts as JavaScript does: \(quoted.utf16.count)")
+        XCTAssertTrue(quoted.hasSuffix("…\""))
+        let mark = DesignMark(kind: .text, points: [DesignPoint(x: 1, y: 1)], text: long, said: long + long)
+        guard case .object(let json) = mark.json, case .string(let text) = json["text"], case .string(let said) = json["said"] else {
+            return XCTFail("a text mark's fields")
+        }
+        XCTAssertLessThanOrEqual(text.utf16.count, DesignSketch.maxText)
+        XCTAssertLessThanOrEqual(said.utf16.count, DesignSketch.maxWords)
+    }
+
+    func testAnEmojiNoteFitsTheSchema() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DesignRPCStub.self]
+        DesignRPCStub.reply = #"{"ok":true,"result":{"id":"dc_9","sent":false}}"#
+        let client = BBClient(baseURL: URL(string: "https://design.invalid")!, session: URLSession(configuration: configuration))
+        let pick = DesignPick(selector: "#go", html: "<button>Go</button>", text: String(repeating: "🎉", count: 300), rect: .zero,
+                              role: "button", name: String(repeating: "🎉", count: 150), anchor: nil)
+        _ = try await client.addDesignComment("dsn_0123456789abcdef", screenId: "1a", step: "", pick: pick,
+                                              body: String(repeating: "🎉", count: 2500), marks: [], send: false)
+        let input = try XCTUnwrap(DesignRPCStub.lastBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertLessThanOrEqual((input["body"] as? String)?.utf16.count ?? .max, 4000)
+        XCTAssertLessThanOrEqual((input["elementText"] as? String)?.utf16.count ?? .max, 400)
+        XCTAssertLessThanOrEqual((input["elementName"] as? String)?.utf16.count ?? .max, 200)
+    }
+
+    func testTheBarePageIsNoElement() {
+        XCTAssertTrue(DesignElement(selector: "body", html: "<body class=\"app\">").isPage)
+        XCTAssertTrue(DesignElement(selector: "html", html: "<html lang=\"en\">").isPage)
+        XCTAssertTrue(DesignElement(selector: "main > div", html: "<BODY>").isPage)
+        XCTAssertFalse(DesignElement(selector: "#card5", html: "<div class=\"card\">").isPage)
+    }
+
+    func testVersionsFitTheirRoomAndNeverScaleBelowZero() {
+        XCTAssertEqual(DesignVersion.fit(CGSize(width: 390, height: 844), in: CGSize(width: 195, height: 1000)), 0.5)
+        XCTAssertEqual(DesignVersion.fit(CGSize(width: 1440, height: 900), in: CGSize(width: 2000, height: 450)), 0.5)
+        XCTAssertEqual(DesignVersion.fit(CGSize(width: 390, height: 844), in: CGSize(width: -16, height: 300)), 0, "a room smaller than its margins")
+        XCTAssertEqual(DesignVersion.fit(.zero, in: CGSize(width: 100, height: 100)), 0)
+    }
+
+    func testAProbeTakesOnlyTheAnswerToWhatItAsked() {
+        XCTAssertTrue(DesignScreenProbe.answers(["#a": NSNull(), "#b": ["x": 1]], ["#b", "#a"]))
+        XCTAssertFalse(DesignScreenProbe.answers(["#a": NSNull()], ["#a", "#b"]), "an answer to another ask")
+        XCTAssertFalse(DesignScreenProbe.answers([:], ["#a"]), "a stray post with no boxes")
+    }
+
+    @MainActor
+    func testAProbeForgetsAPageThatDidNotLoad() async {
+        let probe = DesignScreenProbe()
+        let loaded = await probe.prepare(URL(string: "https://probe.invalid/")!, size: CGSize(width: 390, height: 844))
+        XCTAssertFalse(loaded)
+        XCTAssertNil(probe.loadingURL, "the next long press loads it again")
+    }
+
     private func comment() -> DesignComment {
         DesignComment(id: "dc_1", screenId: "1a", step: "", selector: "#go", elementText: "", body: "Hi", createdAt: 1,
                       sent: false, resolved: false, number: 1)

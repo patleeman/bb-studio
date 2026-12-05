@@ -53,8 +53,14 @@ final class DesignScreenProbe {
             return !Task.isCancelled
         }
         loading = task
-        return await task.value
+        let loaded = await task.value
+        // A page that didn't load isn't kept: the next ask (another long press) loads it again.
+        if !loaded, loading == task { close() }
+        return loaded
     }
+
+    /// The address loaded or loading; nil once closed or after a failed load.
+    var loadingURL: URL? { loadedURL }
 
     func close() {
         loading?.cancel()
@@ -95,10 +101,11 @@ final class DesignScreenProbe {
     }
 
     /// Where each selector's element is on the page now; nil for one that finds nothing.
-    func locate(_ selectors: [String]) async -> [String: CGRect?] {
+    func locate(_ asked: [String]) async -> [String: CGRect?] {
+        let selectors = Array(Set(asked)).sorted()
         guard let page, !selectors.isEmpty else { return [:] }
         guard let answer = await ask(page, ["type": "locate", "selectors": selectors], answer: "rects"),
-              let rects = answer["rects"] as? [String: Any] else { return [:] }
+              let rects = answer["rects"] as? [String: Any], Self.answers(rects, selectors) else { return [:] }
         var found: [String: CGRect?] = [:]
         for selector in selectors { found[selector] = Self.rect(rects[selector]) }
         return found
@@ -110,10 +117,14 @@ final class DesignScreenProbe {
             return await new Promise(function (resolve) {
               var id = "probe" + Math.random().toString(36).slice(2);
               var done = function (value) { window.removeEventListener("message", on); clearTimeout(timer); resolve(value); };
+              var asked = (request.selectors || []).slice().sort().join("\\n");
               var on = function (event) {
                 var data = event.data;
                 if (event.source !== window || !data || !data.bbDesign || data.type !== answer) return;
                 if (answer === "described" && data.id !== id) return;
+                // The script also posts rects as the page scrolls or resizes, for what it was asked before:
+                // only an answer for exactly these selectors counts.
+                if (answer === "rects" && Object.keys(data.rects || {}).sort().join("\\n") !== asked) return;
                 done(JSON.stringify(data));
               };
               var timer = setTimeout(function () { done(null); }, 2500);
@@ -127,10 +138,14 @@ final class DesignScreenProbe {
         return json
     }
 
+    /// Whether a `rects` answer is for exactly the selectors asked (the script also posts
+    /// rects as the page scrolls, for whatever it was asked last).
+    nonisolated static func answers(_ rects: [String: Any], _ selectors: [String]) -> Bool { Set(rects.keys) == Set(selectors) }
+
     /// The page is untrusted: every field is read as what it should be, and cut to size.
     static func element(_ value: Any?) -> DesignElement? {
         guard let object = value as? [String: Any] else { return nil }
-        let string = { (key: String, max: Int) in String((object[key] as? String ?? "").prefix(max)) }
+        let string = { (key: String, max: Int) in (object[key] as? String ?? "").utf16Prefix(max) }
         return DesignElement(selector: string("selector", 2000), html: string("html", 5000), text: string("text", 400),
                              role: string("role", 40), name: string("name", 200), rect: rect(object["rect"]))
     }

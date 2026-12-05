@@ -16,7 +16,8 @@ enum DesignDemo {
     private static let launched = Date().timeIntervalSince1970 * 1000
     private static func ago(minutes: Double) -> Double { launched - minutes * 60_000 }
     /// Pin 1 on the title (with the agent's reply), pin 2 a sketch round Card 5 (sent),
-    /// pin 3 resolved on Card 6. Spots are percents of the 390 × 844 frame.
+    /// pin 3 resolved on Card 6. Spots are percents of the 390 × 844 frame; pin 1's is older
+    /// than the title's place now, so its pin shows where its element is.
     nonisolated(unsafe) private static var comments: [[String: Any]] = [
         ["id": "dc_1", "screenId": "1a", "step": "", "selector": "h1", "elementText": "Phone home", "body": "Bigger title",
          "createdAt": ago(minutes: 180), "sent": false, "pin": 1, "x": 52.0, "y": 5.5, "elementX": 0.6, "elementY": 0.5,

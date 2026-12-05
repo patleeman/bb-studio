@@ -3,7 +3,7 @@ import XCTest
 /// Design comments round 2 on the phone, offline (`-qaDesignDemo`: on screen
 /// 1a pin 1 on the title with the agent's reply, pin 2 a sketch, pin 3
 /// resolved; 1a has three versions; the stand-in screen script answers
-/// `describe` and `locate`): pins at their spots on the still that follow its
+/// `describe` and `locate`): pins at their elements on the still that follow its
 /// zoom, a pin's bubble (reply, resolve, delete), a long press pinning a new
 /// comment on the element under it, Show Resolved Pins, versions compared and
 /// restored, and a sketch saved as a comment. `TEST_RUNNER_DESIGN_PINS_OUT`
@@ -30,15 +30,17 @@ final class DesignPinsUITests: ServerIsolatedUITestCase {
     private func pin(_ number: Int) -> XCUIElement { app.buttons["designPin-\(number)"].firstMatch }
     private func bubble(_ number: Int) -> XCUIElement { app.descendants(matching: .any)["designBubble-\(number)"].firstMatch }
 
-    func testPinsSitAtTheirSpotsFollowTheZoomAndOpenTheirThread() {
+    func testPinsSitAtTheirElementsFollowTheZoomAndOpenTheirThread() {
         launch()
         XCTAssertTrue(pin(1).waitForExistence(timeout: 20), "pin 1 on the still")
         XCTAssertTrue(pin(2).exists, "and the sketch's pin 2")
         XCTAssertFalse(pin(3).exists, "a resolved pin is hidden")
-        // Pin 1 sits on the title: its bottom-left corner at 52% across, 5.5% down the 390 × 844 frame.
+        // Pin 1 follows its element, as on the desktop: the title's box is 24, 24, 342 × 42 on the
+        // 390 × 844 frame, and the pin sits 0.6 across and 0.5 down it (229.2, 45), not at its
+        // stored spot (52%, 5.5%: 202.8, 46.4), which the screen has moved on from.
         let page = still.frame, fit = page.width / 390
-        let spot = CGPoint(x: page.minX + 0.52 * 390 * fit, y: page.minY + 0.055 * 844 * fit)
-        XCTAssertEqual(pin(1).frame.minX + 6, spot.x, accuracy: 4, "at its spot across")
+        let spot = CGPoint(x: page.minX + 229.2 * fit, y: page.minY + 45 * fit)
+        XCTAssertEqual(pin(1).frame.minX + 6, spot.x, accuracy: 4, "at its element across")
         XCTAssertEqual(pin(1).frame.maxY - 6, spot.y, accuracy: 4, "and down")
         shot("pins")
 
@@ -153,6 +155,11 @@ final class DesignPinsUITests: ServerIsolatedUITestCase {
         shot("sketch")
         app.buttons["designSketchUndo"].tap()
         XCTAssertTrue(app.staticTexts["Sketch, 2 marks"].waitForExistence(timeout: 5), "Undo takes the last one off")
+        app.buttons["designSketchDone"].tap()
+        XCTAssertTrue(app.navigationBars["Save Sketch"].waitForExistence(timeout: 10), "Done opens the comment box")
+        app.navigationBars["Save Sketch"].buttons["Cancel"].tap()
+        XCTAssertTrue(app.navigationBars["Sketch on 1a"].waitForExistence(timeout: 5), "Cancel goes back to the sketch")
+        XCTAssertTrue(app.staticTexts["Sketch, 2 marks"].waitForExistence(timeout: 5), "with its marks")
         app.buttons["designSketchDone"].tap()
         XCTAssertTrue(app.navigationBars["Save Sketch"].waitForExistence(timeout: 10), "Done opens the comment box with the marks")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Box around'")).firstMatch.waitForExistence(timeout: 5),

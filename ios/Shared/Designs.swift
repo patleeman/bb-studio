@@ -244,6 +244,12 @@ public struct DesignVersion: Identifiable, Hashable, Sendable {
         let size = designFrameSize(viewport)
         return CGSize(width: size.width, height: size.height)
     }
+
+    /// How far a frame scales to fit a room: never below zero (a room smaller than its margins draws nothing).
+    public static func fit(_ frame: CGSize, in room: CGSize) -> CGFloat {
+        guard frame.width > 0, frame.height > 0 else { return 0 }
+        return max(0, min(room.width / frame.width, room.height / frame.height))
+    }
 }
 
 extension BBClient {
@@ -290,9 +296,10 @@ extension BBClient {
         struct Result: Decodable { var sent: Bool }
         var input: [String: JSONValue] = [
             "designId": .string(designId), "screenId": .string(screenId), "step": .string(step),
-            "selector": .string(String(pick.selector.prefix(2000))), "elementHtml": .string(String(pick.html.prefix(5000))),
-            "elementText": .string(String(pick.text.prefix(400))), "body": .string(String(body.prefix(4000))), "send": .bool(send),
-            "elementRole": .string(String(pick.role.prefix(40))), "elementName": .string(String(pick.name.prefix(200))),
+            // Studio's limits count UTF-16, as JavaScript does.
+            "selector": .string(pick.selector.utf16Prefix(2000)), "elementHtml": .string(pick.html.utf16Prefix(5000)),
+            "elementText": .string(pick.text.utf16Prefix(400)), "body": .string(body.utf16Prefix(4000)), "send": .bool(send),
+            "elementRole": .string(pick.role.utf16Prefix(40)), "elementName": .string(pick.name.utf16Prefix(200)),
         ]
         if let anchor = pick.anchor { input["anchor"] = anchor.json }
         if !marks.isEmpty { input["marks"] = .array(marks.prefix(DesignSketch.maxMarks).map(\.json)) }
@@ -305,7 +312,7 @@ extension BBClient {
     public func replyDesignComment(_ id: String, body: String) async throws -> Bool {
         struct Result: Decodable { var sent: Bool }
         let result: Result = try await rpc("studio", Studio.Method.designs_replyComment,
-                                           ["id": .string(id), "body": .string(String(body.prefix(4000)))])
+                                           ["id": .string(id), "body": .string(body.utf16Prefix(4000))])
         return result.sent
     }
 

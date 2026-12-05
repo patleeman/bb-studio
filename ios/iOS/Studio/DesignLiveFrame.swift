@@ -145,7 +145,7 @@ struct DesignLiveFrame: UIViewRepresentable {
             let rect = json["rect"] as? [String: Double] ?? [:]
             let box = CGRect(x: rect["x"] ?? 0, y: rect["y"] ?? 0, width: rect["width"] ?? 0, height: rect["height"] ?? 0)
             var pick = DesignPick(selector: selector, html: json["html"] as? String ?? "", text: json["text"] as? String ?? "", rect: box,
-                                  role: String((json["role"] as? String ?? "").prefix(40)), name: String((json["name"] as? String ?? "").prefix(200)))
+                                  role: (json["role"] as? String ?? "").utf16Prefix(40), name: (json["name"] as? String ?? "").utf16Prefix(200))
             if let frame, let point = json["point"] as? [String: Double], let x = point["x"], let y = point["y"] {
                 // On the page, scroll included, as the desktop's pinAnchor counts it.
                 let scroll = json["scroll"] as? [String: Double] ?? [:]

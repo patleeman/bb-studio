@@ -50,6 +50,29 @@ public struct DesignElement: Hashable, Sendable {
         self.name = name
         self.rect = rect
     }
+
+    /// The page itself (its body or document), not an element on it.
+    public var isPage: Bool {
+        let tag = DesignPins.tag(of: html)
+        return tag == "body" || tag == "html" || selector == "body" || selector == "html"
+    }
+}
+
+extension String {
+    /// At most `max` UTF-16 code units (how Studio's schema and JavaScript count a string's
+    /// length), cut between characters, so an emoji is kept whole or left out.
+    public func utf16Prefix(_ max: Int) -> String {
+        guard utf16.count > max else { return self }
+        var count = 0
+        var end = startIndex
+        for index in indices {
+            let width = self[index].utf16.count
+            if count + width > max { break }
+            count += width
+            end = self.index(after: index)
+        }
+        return String(self[..<end])
+    }
 }
 
 public enum DesignPins {
@@ -126,7 +149,7 @@ public enum DesignPins {
     /// Text in double quotes, its own quotes escaped, cut to `max` characters.
     public static func quoted(_ text: String, max: Int = 80) -> String {
         let clean = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let cut = clean.count > max ? String(clean.prefix(max - 1)) + "…" : clean
+        let cut = clean.utf16.count > max ? clean.utf16Prefix(max - 1) + "…" : clean
         return "\"" + cut.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
