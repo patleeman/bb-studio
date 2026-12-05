@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { createLiveBbPool, registerAccounts } from "../accounts/register";
+import { registerRouter } from "../router/register";
 import type { registerArtifacts } from "../artifacts/server";
 import { registerAuth } from "../auth/register";
 import type { Automations } from "../automations";
@@ -114,6 +115,7 @@ export function setupPlatformLifecycle({
   const liveBb = createLiveBbPool(bb.server.experimental_dataDir, bb.server.loopbackBaseUrl);
   const auth = registerAuth(bb, undefined, liveBb.signIn());
   const accounts = registerAccounts(bb, db, auth, liveBb);
+  const router = registerRouter(bb, db, accounts.service);
   const { forestWeather, setup, backups } = registerPlatformRpcs({
     bb,
     db,
@@ -171,6 +173,7 @@ export function setupPlatformLifecycle({
     health,
     auth,
     accounts,
+    router,
     forestWeather,
     setup,
     backups,

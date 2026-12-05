@@ -12,6 +12,7 @@ import type { registerBotThreads } from "../bot/threads-server";
 import type { Bots } from "../bot/bot";
 import type { MoveHandoffs } from "../provider-move/handoff";
 import type { CoreMoveBody } from "../provider-move/core";
+import type { ModelRouterService } from "../router/service";
 
 export interface AskWiringDeps {
   bb: BbPluginApi;
@@ -19,6 +20,7 @@ export interface AskWiringDeps {
   bots: Bots;
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   moveHandoffs: MoveHandoffs;
+  router?: ModelRouterService;
 }
 
 /**
@@ -50,7 +52,7 @@ export function moveHook(bb: BbPluginApi): ((threadId: string, body: CoreMoveBod
   };
 }
 
-export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs }: AskWiringDeps) {
+export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs, router }: AskWiringDeps) {
   const changed = (id: string) => bb.realtime.publish(ASK_CHANGED_CHANNEL, { id });
   const profiles = new ProfileStore(bb.storage.kv);
   const move = moveHook(bb);
@@ -73,6 +75,7 @@ export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs }: AskWir
       prepareMove: (threadId: string, input: { from: { providerId: string; model: string | null }; to: { providerId: string; model: string } }) => moveHandoffs.prepare(threadId, input),
     } : {}),
     changed,
+    ...(router ? { router } : {}),
     log: (message) => bb.log.warn(message),
   });
 
