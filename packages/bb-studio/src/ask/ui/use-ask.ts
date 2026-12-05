@@ -1,10 +1,10 @@
 // One chat's record for its view's header and actions (BB's own chat streams
-// the answer), the Instant chats for the New page, whether ⌘J opens New, and
+// the answer), the Instant chats for the New page, and
 // what each thread is to Ask (an Instant chat, handed off, its divider).
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage } from "../../kit/format";
-import { useCall, useLive } from "../../ui/live";
+import { useCall } from "../../ui/live";
 import { ASK_CHANGED_CHANNEL, type AskDetail, type HandoffMark } from "../contract";
 
 /** One chat, read when it opens and again whenever Studio says it changed (started, answered, handed off, added to a thread). */
@@ -47,10 +47,6 @@ export function useAskList(query: string, enabled: boolean) {
   return asks?.filter((ask): ask is NonNullable<typeof ask> => !!ask) ?? null;
 }
 
-/** Whether ⌘J opens New here (read once a view). */
-export function useAskShortcut(): boolean {
-  return useLive("ask.shortcut", {}, { pollMs: 0 }).data?.modJ ?? false;
-}
 
 
 /** What a thread is to Ask (ask.isAsk): an Instant chat's, still Instant or handed off, and its divider. */

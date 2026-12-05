@@ -6,11 +6,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BarTitle, ICON_BUTTON, Icon, ItemHeader, cn } from "../../kit/app/index";
-import { frameSize, designHref, screenUrl, frameKey, type CommentView, type DesignView, type RoundView, type ScreenStep, type ScreenView, isDeck } from "../shared";
+import { frameSize, designHref, screenUrl, frameKey, type DesignView, type RoundView, type ScreenStep, type ScreenView, isDeck } from "../shared";
 import { useDesign } from "./use-design";
 import { Canvas, type CanvasApi } from "./canvas";
-import { DesignCommentsPanel, Pins, useComments, type Rect } from "./comments";
+import { DesignCommentsPanel, FramePins, nextPin, useComments, useSaveComment, type Layer } from "./comments";
 import { PlayView } from "./play-view";
+import { VersionsView } from "./versions-view";
+import type { MarkKind } from "../sketch";
 
 /** The main-area view: Studio's item header over the full-screen canvas. */
 export function DesignPage({ designId, backLabel, onBack }: { designId: string; backLabel: string; onBack(replace?: boolean): void }) {
@@ -38,18 +40,6 @@ export function DesignPage({ designId, backLabel, onBack }: { designId: string; 
   );
 }
 
-/** Comment-layer handles each option needs. */
-type Layer = {
-  commenting: boolean;
-  register(screenId: string): (frame: HTMLIFrameElement | null) => void;
-  comments: CommentView[];
-  numbers: Map<string, number>;
-  rects: Record<string, Record<string, Rect | null>>;
-  activeId: string | null;
-  pulse: number;
-  openPin(id: string, pin: HTMLElement): void;
-};
-
 /** The canvas with its floating controls, comments and the player. */
 export function DesignBoard({ design, leftTools, inThread = false }: {
   design: DesignView;
@@ -65,19 +55,20 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
   const [played, setPlayed] = useState<{ id: string; step: string } | null>(null);
   const playing = design.rounds.flatMap((round) => round.screens).find((screen) => screen.id === played?.id) ?? null;
   const play = (id: string, step = "") => setPlayed({ id, step });
+  /** The screen whose versions are open over the canvas. */
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
+  const history = design.rounds.flatMap((round) => round.screens).find((screen) => screen.id === historyOf) ?? null;
   const newest = design.rounds[0]?.screens[0];
   /** Changes when rounds or options are added, so the canvas places its view again until the user moves it. */
   const fitKey = design.rounds.map((round) => `${round.round}:${round.screens.length}`).join(",");
   const comments = useComments(design, board, canvas);
-  const numbers = new Map(design.comments.map((comment, index) => [comment.id, index + 1]));
+  const save = useSaveComment(design, inThread);
+  /** The list of every comment, a drawer over the canvas; closed until asked for. */
   const [panelOpen, setPanelOpen] = useState(false);
   const [pulse, setPulse] = useState(0);
   const activeId = comments.open?.id ?? null;
-  useEffect(() => {
-    if (comments.commenting || comments.draft) setPanelOpen(true);
-  }, [comments.commenting, comments.draft]);
   const focusPin = (id: string) => {
-    comments.setOpen({ id, anchor: { x: 0, y: 0 } });
+    comments.setOpen({ id });
     const pin = board.current?.querySelector<HTMLElement>(`[data-comment-pin="${CSS.escape(id)}"]`);
     const box = board.current?.getBoundingClientRect();
     if (pin && box) {
@@ -89,22 +80,39 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
     setPulse((count) => count + 1);
   };
   const layer: Layer = {
+    design,
+    inThread,
     commenting: comments.commenting,
     register: comments.register,
     comments: design.comments,
-    numbers,
     rects: comments.rects,
+    scrolls: comments.scrolls,
     activeId,
     pulse,
-    openPin: (id) => {
-      setPanelOpen(true);
-      comments.setOpen({ id, anchor: { x: 0, y: 0 } });
+    // A pin opens its thread in a bubble beside it; clicking it again closes it.
+    openPin: (id) => comments.setOpen(comments.open?.id === id ? null : { id }),
+    closeBubble: () => comments.setOpen(null),
+    draft: comments.draft,
+    nextPin: nextPin(design),
+    saveDraft: async (body) => {
+      const draft = comments.draft;
+      if (!draft) return;
+      await save(draft, body);
+      comments.setDraft(null);
+      if (draft.marks?.length) {
+        comments.clearSketch();
+        comments.setSketching(false);
+      }
     },
+    cancelDraft: () => comments.setDraft(null),
+    sketching: comments.sketching,
+    tool: comments.tool,
+    sketch: comments.sketch,
+    addMark: comments.addMark,
   };
 
   return (
-    <div className="flex h-full min-h-0">
-    <div ref={board} className="relative h-full min-w-0 flex-1">
+    <div ref={board} className="relative h-full min-h-0 min-w-0">
     <Canvas
       api={canvas}
       fitKey={fitKey}
@@ -123,11 +131,18 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
             <button type="button" aria-pressed={comments.editing} className={cn(MODE_BUTTON, comments.editing && MODE_ON)} onClick={() => comments.setEditing(true)}>
               <Icon name="EditFile" className="size-3.5" /> Edit text
             </button>
-            <button type="button" aria-pressed={comments.commenting} className={cn(MODE_BUTTON, comments.commenting && MODE_ON)} onClick={() => { comments.setCommenting(true); setPanelOpen(true); }}>
-              <Icon name="MessageSquare" className="size-3.5" /> Comment
-              {design.comments.length ? <span className="tabular-nums text-muted-foreground">{design.comments.length}</span> : null}
+            <button type="button" aria-pressed={comments.commenting} title="Comment (C)" className={cn(MODE_BUTTON, comments.commenting && MODE_ON)} onClick={() => comments.setCommenting(true)}>
+              <Icon name="MessageSquarePlus" className="size-3.5" /> Comment
+            </button>
+            <button type="button" aria-pressed={comments.sketching} title="Sketch on a screen" className={cn(MODE_BUTTON, comments.sketching && MODE_ON)} onClick={() => comments.setSketching(!comments.sketching)}>
+              <Icon name="Edit" className="size-3.5" /> Sketch
             </button>
           </div>
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+          <button type="button" aria-pressed={panelOpen} aria-label="Comments" title="Comments" className={cn(MODE_BUTTON, panelOpen && MODE_ON)} onClick={() => setPanelOpen((shown) => !shown)}>
+            <Icon name="MessageSquare" className="size-3.5" />
+            <span className="tabular-nums">{design.comments.length}</span>
+          </button>
           <ReviewStatus review={design.review} />
         </>
       }
@@ -148,25 +163,80 @@ export function DesignBoard({ design, leftTools, inThread = false }: {
         <p className="p-8 text-2xl text-muted-foreground">No screens yet</p>
       ) : (
         <div className="flex flex-col gap-40">
-          {design.rounds.map((round) => <Round key={round.round} designId={design.id} round={round} reloads={reloads} onPlay={play} layer={layer} />)}
+          {design.rounds.map((round) => <Round key={round.round} designId={design.id} round={round} reloads={reloads} onPlay={play} onHistory={setHistoryOf} layer={layer} />)}
         </div>
       )}
     </Canvas>
-    {playing && played ? <PlayView key={`${playing.id}:${played.step}:${playing.updatedAt}:${reloads}`} designId={design.id} screen={playing} step={played.step} onClose={() => setPlayed(null)} /> : null}
-    </div>
-    {panelOpen ? (
-      <DesignCommentsPanel
-        key={design.id}
-        design={design}
-        draft={comments.draft}
-        activeId={activeId}
-        numbers={numbers}
-        inThread={inThread}
-        onSelect={focusPin}
-        onDraftDone={() => comments.setDraft(null)}
-        onClose={() => { setPanelOpen(false); comments.setDraft(null); comments.setOpen(null); comments.setCommenting(false); }}
+    {playing && played ? <PlayView key={`${playing.id}:${played.step}:${playing.updatedAt}:${reloads}`} designId={design.id} screen={playing} step={played.step} layer={layer} onSketch={comments.setSketching} onClose={() => setPlayed(null)} /> : null}
+    {history ? <VersionsView key={history.id} designId={design.id} screen={history} onClose={() => setHistoryOf(null)} /> : null}
+    {comments.sketching ? (
+      <SketchBar
+        tool={comments.tool}
+        marks={comments.sketch?.marks.length ?? 0}
+        saving={Boolean(comments.draft?.marks)}
+        onTool={comments.setTool}
+        onUndo={comments.undoMark}
+        onClear={comments.clearSketch}
+        onDone={() => void comments.finishSketch()}
+        onClose={() => comments.setSketching(false)}
       />
     ) : null}
+    {panelOpen ? (
+      <div className="absolute top-14 right-3 bottom-3 z-30 flex" data-comments-drawer="">
+        <DesignCommentsPanel
+          key={design.id}
+          design={design}
+          activeId={activeId}
+          inThread={inThread}
+          onSelect={focusPin}
+          onClose={() => setPanelOpen(false)}
+          className="rounded-lg border border-border shadow-xl"
+        />
+      </div>
+    ) : null}
+    </div>
+  );
+}
+
+const TOOLS: Array<{ kind: MarkKind; label: string; icon: string }> = [
+  { kind: "pen", label: "Pen", icon: "Edit" },
+  { kind: "arrow", label: "Arrow", icon: "ArrowUpRight" },
+  { kind: "rect", label: "Box", icon: "Square" },
+  { kind: "text", label: "Text", icon: "FileText" },
+];
+
+/** Sketch mode's tools, floating over the canvas: draw on any screen, then Done names the marks and saves them. */
+function SketchBar({ tool, marks, saving, onTool, onUndo, onClear, onDone, onClose }: {
+  tool: MarkKind;
+  marks: number;
+  saving: boolean;
+  onTool(kind: MarkKind): void;
+  onUndo(): void;
+  onClear(): void;
+  onDone(): void;
+  onClose(): void;
+}) {
+  return (
+    <div role="toolbar" aria-label="Sketch" data-sketch-bar="" className="absolute top-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-border bg-background/95 p-1 shadow-xl backdrop-blur">
+      {TOOLS.map((each) => (
+        <button key={each.kind} type="button" aria-pressed={tool === each.kind} className={cn(MODE_BUTTON, tool === each.kind && MODE_ON)} onClick={() => onTool(each.kind)}>
+          <Icon name={each.icon} className="size-3.5" /> {each.label}
+        </button>
+      ))}
+      <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+      <button type="button" disabled={!marks} title="Undo (⌘Z)" className={cn(MODE_BUTTON, "disabled:opacity-50")} onClick={onUndo}>
+        <Icon name="RotateCcw" className="size-3.5" /> Undo
+      </button>
+      <button type="button" disabled={!marks} className={cn(MODE_BUTTON, "disabled:opacity-50")} onClick={onClear}>
+        <Icon name="Trash2" className="size-3.5" /> Clear
+      </button>
+      <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+      <button type="button" disabled={!marks || saving} title="Name the marks and save them, with a note or without" className="flex h-7 items-center gap-1.5 rounded bg-primary px-2.5 text-xs text-primary-foreground disabled:opacity-50" onClick={onDone}>
+        <Icon name="Check" className="size-3.5" /> Done
+      </button>
+      <button type="button" aria-label="Leave sketch mode" title="Leave sketch mode; the marks stay until you clear them" className={MODE_BUTTON} onClick={onClose}>
+        <Icon name="Minus" className="size-3.5" />
+      </button>
     </div>
   );
 }
@@ -196,8 +266,9 @@ const MODE_BUTTON = "flex h-7 items-center gap-1.5 rounded px-2 text-xs text-mut
 const MODE_ON = "bg-state-hover text-foreground";
 
 type Play = (id: string, step?: string) => void;
+type History = (id: string) => void;
 
-function Round({ designId, round, reloads, onPlay, layer }: { designId: string; round: RoundView; reloads: number; onPlay: Play; layer: Layer }) {
+function Round({ designId, round, reloads, onPlay, onHistory, layer }: { designId: string; round: RoundView; reloads: number; onPlay: Play; onHistory: History; layer: Layer }) {
   return (
     <section aria-labelledby={`round-${round.round}`} className="flex flex-col gap-16">
       <header className="flex max-w-[1600px] flex-col gap-4">
@@ -207,15 +278,15 @@ function Round({ designId, round, reloads, onPlay, layer }: { designId: string; 
         {round.intro ? <p className="text-3xl text-muted-foreground [text-wrap:pretty]">{round.intro}</p> : null}
       </header>
       <div className="flex items-start gap-16">
-        {round.screens.map((screen) => <Option key={screen.id} designId={designId} screen={screen} reloads={reloads} onPlay={onPlay} layer={layer} />)}
+        {round.screens.map((screen) => <Option key={screen.id} designId={designId} screen={screen} reloads={reloads} onPlay={onPlay} onHistory={onHistory} layer={layer} />)}
       </div>
     </section>
   );
 }
 
 /** One option: a single frame, or a row of frames when its prototype declares steps. */
-function Option({ designId, screen, reloads, onPlay, layer }: { designId: string; screen: ScreenView; reloads: number; onPlay: Play; layer: Layer }) {
-  if (!screen.steps.length) return <Frame designId={designId} screen={screen} step={null} reloads={reloads} onPlay={onPlay} layer={layer} />;
+function Option({ designId, screen, reloads, onPlay, onHistory, layer }: { designId: string; screen: ScreenView; reloads: number; onPlay: Play; onHistory: History; layer: Layer }) {
+  if (!screen.steps.length) return <Frame designId={designId} screen={screen} step={null} reloads={reloads} onPlay={onPlay} onHistory={onHistory} layer={layer} />;
   const deck = isDeck(screen);
   return (
     <div className="flex shrink-0 flex-col gap-4">
@@ -224,23 +295,35 @@ function Option({ designId, screen, reloads, onPlay, layer }: { designId: string
         <span aria-hidden>·</span>
         <span className="truncate">{screen.caption || screen.title}</span>
         <span className="text-xl opacity-70">{screen.steps.length} {deck ? "slides" : "steps"}</span>
+        <VersionButton screen={screen} onHistory={onHistory} />
       </div>
       {/* A deck reads as a grid of slides, up to four to a row; a flow's steps sit in one row. */}
       <div className={deck ? "grid gap-10" : "flex items-start gap-10"} style={deck ? { gridTemplateColumns: `repeat(${Math.min(4, screen.steps.length)}, max-content)` } : undefined}>
-        {screen.steps.map((step, index) => <Frame key={step.id} designId={designId} screen={screen} step={step} index={index} reloads={reloads} onPlay={onPlay} layer={layer} />)}
+        {screen.steps.map((step, index) => <Frame key={step.id} designId={designId} screen={screen} step={step} index={index} reloads={reloads} onPlay={onPlay} onHistory={onHistory} layer={layer} />)}
       </div>
     </div>
   );
 }
 
 /** A live frame of a screen, opened at `step` when it has one. */
-function Frame({ designId, screen, step, index = 0, reloads, onPlay, layer }: {
+/** The screen's version, opening its versions to compare and restore. */
+function VersionButton({ screen, onHistory }: { screen: ScreenView; onHistory: History }) {
+  if (!screen.version) return null;
+  return (
+    <button type="button" title={`Versions of ${screen.id}: compare and restore`} aria-label={`Versions of ${screen.id}, now version ${screen.version}`} onClick={() => onHistory(screen.id)} className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border-2 border-border px-3 py-1 font-mono text-lg tracking-wide hover:bg-state-hover hover:text-foreground">
+      <Icon name="Clock" className="size-5" /> v{screen.version}
+    </button>
+  );
+}
+
+function Frame({ designId, screen, step, index = 0, reloads, onPlay, onHistory, layer }: {
   designId: string;
   screen: ScreenView;
   step: ScreenStep | null;
   index?: number;
   reloads: number;
   onPlay: Play;
+  onHistory: History;
   layer: Layer;
 }) {
   const { width, height } = frameSize(screen.viewport);
@@ -252,6 +335,7 @@ function Frame({ designId, screen, step, index = 0, reloads, onPlay, layer }: {
       <figcaption className="flex items-center gap-3 text-2xl text-muted-foreground">
         {step ? null : <><span className="font-semibold text-foreground">{screen.id}</span><span aria-hidden>·</span></>}
         <span className={cn("min-w-0 flex-1 truncate", step && "text-foreground")} title={label}>{label}</span>
+        {step ? null : <VersionButton screen={screen} onHistory={onHistory} />}
         <button type="button" title={`Play ${step ? `${screen.id} from ${step.label}` : screen.id}`} onClick={() => onPlay(screen.id, step?.id)} className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border-2 border-border px-3 py-1 font-mono text-lg uppercase tracking-wide hover:bg-state-hover hover:text-foreground">
           <Icon name="Play" className="size-5" /> Play
         </button>
@@ -269,7 +353,7 @@ function Frame({ designId, screen, step, index = 0, reloads, onPlay, layer }: {
             style={{ width, height }}
           />
         </div>
-        <Pins comments={layer.comments.filter((comment) => frameKey(comment.screenId, comment.step) === key)} numbers={layer.numbers} rects={layer.rects[key]} activeId={layer.activeId} pulse={layer.pulse} onOpen={layer.openPin} />
+        <FramePins layer={layer} frameKey={key} screenId={screen.id} step={step?.id ?? ""} frame={{ width, height }} />
       </div>
     </figure>
   );

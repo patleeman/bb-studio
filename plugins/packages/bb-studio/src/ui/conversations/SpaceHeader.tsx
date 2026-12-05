@@ -8,8 +8,8 @@
 // Controls page, Default model: what its new conversations start on, New
 // Bot); then the Bot's pages as rows: Home, Memory (its always-on core,
 // skills and history, past conversations included), Library (pages,
-// designs, apps), and New (design 7a: every chat starts there; ⌘J opens it
-// too, with the hint shown while ⌘J is New's). The row of the page on screen
+// designs, apps), and New (design 7a: every chat starts there; BB's Mod+N
+// opens it too, with its shortcut as the row's hint). The row of the page on screen
 // is selected; the Skills and Conversations pages, still reachable by link,
 // count as Memory. The active conversations stay in the sidebar below.
 import type { ReactNode } from "react";
@@ -82,7 +82,7 @@ export interface SpaceMenu {
 }
 
 export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0, newKey = null }: {
-  /** The New row's shortcut hint ("⌘J"), while ⌘J opens New; null for none. */
+  /** The New row's shortcut hint: BB's New conversation shortcut ("⌘N"); null for none. */
   newKey?: string | null;
   /** Open items in the Bot's feed: the count on its Home row. */
   feedCount?: number;

@@ -97,7 +97,6 @@ export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs }: AskWir
       const row = asks.ofThread(threadId);
       return { ask: row != null, instant: !!row && row.keptAt == null, id: row?.threadId ?? null, handoff: row ? await service.handoffMark(threadId) : null };
     }),
-    "ask.shortcut": (_input, context) => run(context, () => service.shortcut()),
     "profiles.get": (_input, context) => run(context, async () => ({ ...await profiles.get(), notice: profiles.notice() })),
     "profiles.set": (input, context) => run(context, async () => {
       const known = new Set(bots.list().map((bot) => bot.id));

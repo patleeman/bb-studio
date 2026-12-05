@@ -30879,6 +30879,9 @@
                   "updatedAt": {
                     "type": "number"
                   },
+                  "nextPin": {
+                    "type": "number"
+                  },
                   "rounds": {
                     "type": "array",
                     "items": {
@@ -30940,6 +30943,9 @@
                               },
                               "url": {
                                 "type": "string"
+                              },
+                              "version": {
+                                "type": "number"
                               }
                             },
                             "required": [
@@ -30994,6 +31000,128 @@
                         },
                         "sent": {
                           "type": "boolean"
+                        },
+                        "pin": {
+                          "type": "number"
+                        },
+                        "x": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "y": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementX": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementY": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementRole": {
+                          "type": "string"
+                        },
+                        "elementName": {
+                          "type": "string"
+                        },
+                        "elementTag": {
+                          "type": "string"
+                        },
+                        "marks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "pen",
+                                  "arrow",
+                                  "rect",
+                                  "text"
+                                ]
+                              },
+                              "points": {
+                                "minItems": 1,
+                                "maxItems": 400,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "x": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    },
+                                    "y": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    }
+                                  },
+                                  "required": [
+                                    "x",
+                                    "y"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "said": {
+                                "type": "string",
+                                "maxLength": 400
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "points"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "replies": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "author": {
+                                "type": "string",
+                                "enum": [
+                                  "user",
+                                  "agent"
+                                ]
+                              },
+                              "body": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "author",
+                              "body",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -31004,7 +31132,15 @@
                         "elementText",
                         "body",
                         "createdAt",
-                        "sent"
+                        "sent",
+                        "pin",
+                        "x",
+                        "y",
+                        "elementX",
+                        "elementY",
+                        "elementRole",
+                        "elementName",
+                        "elementTag"
                       ],
                       "additionalProperties": false
                     }
@@ -31038,6 +31174,128 @@
                         "sent": {
                           "type": "boolean"
                         },
+                        "pin": {
+                          "type": "number"
+                        },
+                        "x": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "y": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementX": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementY": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "elementRole": {
+                          "type": "string"
+                        },
+                        "elementName": {
+                          "type": "string"
+                        },
+                        "elementTag": {
+                          "type": "string"
+                        },
+                        "marks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "pen",
+                                  "arrow",
+                                  "rect",
+                                  "text"
+                                ]
+                              },
+                              "points": {
+                                "minItems": 1,
+                                "maxItems": 400,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "x": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    },
+                                    "y": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 10000
+                                    }
+                                  },
+                                  "required": [
+                                    "x",
+                                    "y"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "said": {
+                                "type": "string",
+                                "maxLength": 400
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "points"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "replies": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "author": {
+                                "type": "string",
+                                "enum": [
+                                  "user",
+                                  "agent"
+                                ]
+                              },
+                              "body": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "author",
+                              "body",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "resolvedAt": {
                           "type": "number"
                         }
@@ -31051,6 +31309,14 @@
                         "body",
                         "createdAt",
                         "sent",
+                        "pin",
+                        "x",
+                        "y",
+                        "elementX",
+                        "elementY",
+                        "elementRole",
+                        "elementName",
+                        "elementTag",
                         "resolvedAt"
                       ],
                       "additionalProperties": false
@@ -31226,11 +31492,103 @@
           },
           "body": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 4000
           },
           "send": {
             "type": "boolean"
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "elementX": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "elementY": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "elementX",
+              "elementY"
+            ]
+          },
+          "elementRole": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "elementName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "marks": {
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "pen",
+                    "arrow",
+                    "rect",
+                    "text"
+                  ]
+                },
+                "points": {
+                  "minItems": 1,
+                  "maxItems": 400,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 10000
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ]
+                  }
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "said": {
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "required": [
+                "kind",
+                "points"
+              ]
+            }
           }
         },
         "required": [
@@ -31257,6 +31615,154 @@
         "required": [
           "id",
           "sent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "designs.replyComment": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "id",
+          "body"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "sent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "designs.screenVersions": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "designId": {
+            "type": "string"
+          },
+          "screenId": {
+            "type": "string",
+            "pattern": "^([1-9][0-9]{0,2})([a-z])$"
+          }
+        },
+        "required": [
+          "designId",
+          "screenId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "by": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "agent",
+                    ""
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "viewport": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "version",
+                "createdAt",
+                "by",
+                "note",
+                "viewport",
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "designs.restoreVersion": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "designId": {
+            "type": "string"
+          },
+          "screenId": {
+            "type": "string",
+            "pattern": "^([1-9][0-9]{0,2})([a-z])$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "designId",
+          "screenId",
+          "version"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok",
+          "version"
         ],
         "additionalProperties": false
       }
@@ -58564,26 +59070,6 @@
         },
         "required": [
           "ask"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "ask.shortcut": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {}
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "modJ": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "modJ"
         ],
         "additionalProperties": false
       }

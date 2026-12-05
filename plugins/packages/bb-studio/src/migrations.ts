@@ -1475,4 +1475,53 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE asks ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'instant';
    ALTER TABLE asks ADD COLUMN handed_off_to TEXT;
    ALTER TABLE asks ADD COLUMN handoff_seq INTEGER;`,
+  // Design comments (src/design/server/store.ts): right-click pins (a stable per-design pin number, the click
+  // point on the page as percent of the frame, the point inside the element (0-1), the element's role and
+  // accessible name, each design's next pin number, never reused; older comments get pins in creation order
+  // and keep no point); replies to a comment (the user's and the agent's); the marks drawn with a comment
+  // (JSON, src/design/sketch.ts); and every state each screen has had, numbered from 1 per screen (screens
+  // that exist now become version 1).
+  `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
+   ALTER TABLE design_comments ADD COLUMN x REAL;
+   ALTER TABLE design_comments ADD COLUMN y REAL;
+   ALTER TABLE design_comments ADD COLUMN element_x REAL;
+   ALTER TABLE design_comments ADD COLUMN element_y REAL;
+   ALTER TABLE design_comments ADD COLUMN element_role TEXT NOT NULL DEFAULT '';
+   ALTER TABLE design_comments ADD COLUMN element_name TEXT NOT NULL DEFAULT '';
+   UPDATE design_comments SET pin = (
+       SELECT COUNT(*) FROM design_comments AS earlier
+       WHERE earlier.design_id = design_comments.design_id
+         AND (earlier.created_at < design_comments.created_at OR (earlier.created_at = design_comments.created_at AND earlier.id <= design_comments.id))
+     );
+   CREATE TABLE IF NOT EXISTS design_pin_counters (
+       design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE,
+       next_pin INTEGER NOT NULL
+     );
+   INSERT INTO design_pin_counters (design_id, next_pin)
+     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;
+   CREATE TABLE IF NOT EXISTS design_comment_replies (
+       id TEXT PRIMARY KEY,
+       comment_id TEXT NOT NULL REFERENCES design_comments(id) ON DELETE CASCADE,
+       author TEXT NOT NULL,
+       body TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       sent_at INTEGER
+     );
+   CREATE INDEX IF NOT EXISTS design_comment_replies_comment ON design_comment_replies(comment_id, created_at);
+   ALTER TABLE design_comments ADD COLUMN marks TEXT NOT NULL DEFAULT '';
+   CREATE TABLE IF NOT EXISTS design_screen_versions (
+       design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+       screen_id TEXT NOT NULL,
+       version INTEGER NOT NULL,
+       title TEXT NOT NULL DEFAULT '',
+       caption TEXT NOT NULL DEFAULT '',
+       viewport TEXT NOT NULL DEFAULT 'desktop',
+       html TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       created_by TEXT NOT NULL DEFAULT '',
+       note TEXT NOT NULL DEFAULT '',
+       PRIMARY KEY (design_id, screen_id, version)
+     );
+   INSERT INTO design_screen_versions (design_id, screen_id, version, title, caption, viewport, html, created_at, created_by, note)
+     SELECT design_id, id, 1, title, caption, viewport, html, updated_at, '', '' FROM design_screens;`,
 ];

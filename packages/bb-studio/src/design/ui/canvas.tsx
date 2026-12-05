@@ -6,7 +6,7 @@
 //
 // It opens at 100% on the first section, or where the user last left this
 // design (`viewKey`), remembered in this browser (canvas-view.ts).
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { ICON_BUTTON, Icon, cn } from "../../kit/app/index";
 import { isTypingTarget, keyInScope } from "../../ui/typing-target";
 import { MAX_SCALE, MIN_SCALE, clampScale as clamp, firstSectionView, fitView, openingView, readSavedView, storeSavedView, type SavedView, type Size, type View, type ViewMode } from "./canvas-view";
@@ -196,7 +196,7 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
       onPointerLeave={() => { hovered.current = false; }}
       onPointerDown={(event) => {
         if (event.button !== 0 && event.button !== 1) return;
-        if ((event.target as HTMLElement).closest("a, button, input")) return;
+        if ((event.target as HTMLElement).closest("a, button, input, textarea, [data-canvas-skip]")) return;
         drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
         event.currentTarget.setPointerCapture(event.pointerId);
         setDragging(true);
@@ -223,7 +223,8 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
       <div
         ref={content}
         className="absolute left-0 top-0 w-max origin-top-left will-change-transform"
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+        // --pin-scale undoes the zoom for comment pins and boxes, so they stay readable at any zoom.
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, "--pin-scale": String(1 / view.scale) } as CSSProperties}
       >
         {children}
       </div>

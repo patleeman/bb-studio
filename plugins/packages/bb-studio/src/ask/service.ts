@@ -141,21 +141,6 @@ const MAX_STATES = 24;
 /** The events an ask's exchanges are read from. */
 const EXCHANGE_TYPES = ["client/turn/requested", "item/started", "item/agentMessage/delta", "item/completed", "turn/completed", "system/error"] as const;
 
-/** ⌘J's command (New with the default profile), as BB lists it among the keybindings. */
-export const ASK_COMMAND = "plugin:studio/ask";
-
-type Binding = { command?: unknown; shortcut?: { key?: unknown; mod?: unknown; alt?: unknown; shift?: unknown; control?: unknown; meta?: unknown } | null };
-const isModJ = (shortcut: Binding["shortcut"]): boolean =>
-  !!shortcut && typeof shortcut.key === "string" && shortcut.key.toLowerCase() === "j" && shortcut.mod === true && !shortcut.alt && !shortcut.shift && !shortcut.control && !shortcut.meta;
-
-/** Whether Mod+J opens New: no other command holds it, and the command's own binding (when BB lists it) is still Mod+J. */
-export function askOwnsModJ(bindings: readonly unknown[]): boolean {
-  const list = bindings.filter((each): each is Binding => !!each && typeof each === "object");
-  if (list.some((each) => each.command !== ASK_COMMAND && isModJ(each.shortcut))) return false;
-  const ours = list.filter((each) => each.command === ASK_COMMAND);
-  return !ours.length || ours.some((each) => isModJ(each.shortcut));
-}
-
 /**
  * The permission mode an Instant chat runs in. Never "full": a page it reads
  * could try to steer it. "auto" where the provider has it, else
@@ -284,16 +269,6 @@ export class AskService {
       }
     }
     return sealed;
-  }
-
-  /**
-   * Whether ⌘J (Ctrl+J) opens New: BB lists each command's live binding, and
-   * on a BB where another command (the side panel) holds Mod+J the command's
-   * default was dropped, so the New row shows no hint.
-   */
-  async shortcut(): Promise<{ modJ: boolean }> {
-    const config = asRecord(await this.deps.sdk.system.config().catch(() => null));
-    return { modJ: askOwnsModJ(Array.isArray(config.keybindings) ? config.keybindings : []) };
   }
 
   private async threadTitle(threadId: string): Promise<string | null> {

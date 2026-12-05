@@ -2,16 +2,17 @@
 // with back, the screen's label, download and Fit/Fill, over the screen
 // itself, live and interactive. A slide deck plays as a presentation: the
 // arrow keys, Space and the bar's buttons move between its slides, and
-// Full screen presents it alone.
+// Full screen presents it alone. Right-click comments here as on the canvas.
 import { useEffect, useRef, useState } from "react";
 import { ICON_BUTTON, Icon, cn } from "../../kit/app/index";
 import { isTypingTarget, keyInScope } from "../../ui/typing-target";
 import { ExportPdfButton } from "./export-pdf";
 import { clampSlide, frameSize, isDeck, screenDownloadUrl, screenUrl, type ScreenView } from "../shared";
+import { FramePins, playKey, type Layer } from "./comments";
 
 const PADDING = 32;
 
-export function PlayView({ designId, screen, step = "", onClose }: { designId: string; screen: ScreenView; step?: string; onClose(): void }) {
+export function PlayView({ designId, screen, step = "", layer, onSketch, onClose }: { designId: string; screen: ScreenView; step?: string; layer?: Layer; onSketch?(on: boolean): void; onClose(): void }) {
   const { width, height } = frameSize(screen.viewport);
   const url = screenUrl(designId, screen.id, screen.updatedAt);
   const deck = isDeck(screen);
@@ -22,6 +23,8 @@ export function PlayView({ designId, screen, step = "", onClose }: { designId: s
   const current = deck ? screen.steps[slide]?.id ?? "" : step;
   /** Starts at `step` and plays on from there with the prototype's own state. A new hash moves the frame without reloading it. */
   const playUrl = current ? `${url}#${encodeURIComponent(current)}` : url;
+  /** The comment layer's key for this frame: comments made here pin to the step it opened at. */
+  const key = playKey(screen.id, current);
   const stepLabel = screen.steps.find((each) => each.id === step)?.label;
   const stage = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -40,8 +43,8 @@ export function PlayView({ designId, screen, step = "", onClose }: { designId: s
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // Escape leaves full screen first; the browser handles that itself.
-      if (event.key === "Escape" && !document.fullscreenElement) onClose();
+      // Escape leaves full screen first; the browser handles that itself. A comment box takes its own Escape.
+      if (event.key === "Escape" && !document.fullscreenElement && !event.defaultPrevented && !isTypingTarget(event)) onClose();
       // Slide keys only with focus in the player (or on nothing), never while typing elsewhere in BB.
       if (!deck || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event) || !keyInScope(event.target, root.current)) return;
       if (event.target instanceof Element && event.target.closest("button, a, [role='button']")) return;
@@ -86,6 +89,11 @@ export function PlayView({ designId, screen, step = "", onClose }: { designId: s
             </button>
           </>
         ) : null}
+        {layer && onSketch ? (
+          <button type="button" aria-pressed={layer.sketching} title="Sketch on the screen" className={cn("flex h-7 items-center gap-1.5 rounded px-2 text-xs", layer.sketching ? "bg-state-hover text-foreground" : "text-muted-foreground hover:bg-state-hover hover:text-foreground")} onClick={() => onSketch(!layer.sketching)}>
+            <Icon name="Edit" className="size-3.5" /> Sketch
+          </button>
+        ) : null}
         <ExportPdfButton designId={designId} screen={screen} />
         <a href={screenDownloadUrl(designId, screen.id, screen.updatedAt)} download={`${screen.id}.html`} aria-label="Download HTML" title="Download HTML" className={ICON_BUTTON}>
           <Icon name="Download" className="size-4" />
@@ -107,14 +115,18 @@ export function PlayView({ designId, screen, step = "", onClose }: { designId: s
       <div ref={stage} className={cn("min-h-0 flex-1", mode === "fill" ? "overflow-auto" : "overflow-hidden")}>
         {scale > 0 ? (
           <div className="flex min-h-full items-center justify-center" style={{ padding: PADDING }}>
-            <div className="shrink-0 overflow-hidden rounded-[28px] bg-white shadow-[0_0_0_1px_oklch(1_0_0/0.06),0_16px_48px_oklch(0_0_0/0.35)]" style={{ width: width * scale, height: height * scale }}>
-              <iframe
-                title={`Screen ${screen.id}`}
-                src={playUrl}
-                sandbox="allow-scripts allow-forms allow-modals allow-popups"
-                className="origin-top-left border-0"
-                style={{ width, height, transform: `scale(${scale})` }}
-              />
+            <div className="relative shrink-0" style={{ width: width * scale, height: height * scale }}>
+              <div className="h-full overflow-hidden rounded-[28px] bg-white shadow-[0_0_0_1px_oklch(1_0_0/0.06),0_16px_48px_oklch(0_0_0/0.35)]">
+                <iframe
+                  ref={layer?.register(key)}
+                  title={`Screen ${screen.id}`}
+                  src={playUrl}
+                  sandbox="allow-scripts allow-forms allow-modals allow-popups"
+                  className="origin-top-left border-0"
+                  style={{ width, height, transform: `scale(${scale})` }}
+                />
+              </div>
+              {layer ? <FramePins layer={layer} frameKey={key} screenId={screen.id} step={current} frame={{ width, height }} /> : null}
             </div>
           </div>
         ) : null}

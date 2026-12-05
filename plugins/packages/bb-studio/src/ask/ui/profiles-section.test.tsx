@@ -79,8 +79,8 @@ it("saves an edit as the whole set, and a tier's default as an empty value", asy
   await act(async () => { root.render(<ProfilesSection />); });
   await pick("Instant: quick facts model", "__none");
   expect(saved().profiles[0]!.model).toEqual({ kind: "auto", fast: "", strong: "" });
-  // "⌘J opens New with" (Ctrl+J off a Mac).
-  await pick("…J opens New with", "work");
+  // "⌘N opens New with" (Ctrl+N off a Mac): BB's New conversation shortcut.
+  await pick("…N opens New with", "work");
   expect(saved().newDefault).toBe("work");
 });
 

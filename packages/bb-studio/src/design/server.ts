@@ -22,14 +22,19 @@ import { callText, safeEnd } from "../paging";
 import { rpcContract } from "./contract";
 import { printCsp, printPage } from "./server/print";
 import { applyTextEdit } from "./server/text-edit";
-import { DESIGN_UPDATE_TYPE, PLUGIN_ID, REALTIME_CHANNEL, ROUTE_SEGMENT, SCREEN_ID, VIEWPORT_NAMES, MIN_SIDE, MAX_SIDE, frameSize, parseViewport, designHref, parseSteps, QUESTIONS_RENDERER, screenUrl } from "./shared";
-import { DesignStore, displayName, type Writer } from "./server/store";
+import { DESIGN_UPDATE_TYPE, PLUGIN_ID, REALTIME_CHANNEL, ROUTE_SEGMENT, SCREEN_ID, VIEWPORT_NAMES, MIN_SIDE, MAX_SIDE, frameSize, parseViewport, designHref, parseSteps, QUESTIONS_RENDERER, screenUrl, versionUrl } from "./shared";
+import { DesignStore, GENERATED_STYLE_ID, displayName, type Writer } from "./server/store";
 import { designProvider, screenText } from "./server/provider";
 import { designBackupHandlers } from "./server/backup";
 import { withScreenScript } from "./server/screen-script";
+import { describeElement, describePosition, quoted } from "./pins";
+import { markWords, parseMarks, type Mark } from "./sketch";
+import { BrowserUnavailable, imageDataUrl, lastJson, withBrowser, type BrowserDeps } from "./server/browser";
+import { captureChunkScript, captureScript, captureShotScript, pictureScreen, sketchPictureScript } from "./server/pictures";
+import { syncStudioStyle, STUDIO_STYLE_NAME } from "./server/studio-style";
 import { runDesignReview } from "./server/review-runner";
 import { MAX_REVIEWS_IN_A_ROW, ReviewQueue } from "./server/review-queue";
-import type { CommentRow, DesignRow, ScreenRow } from "./server/store";
+import type { CommentRow, DesignRow, ReplyRow, ScreenRow } from "./server/store";
 import { MAX_OTHER_CHARS, MAX_TEXT_CHARS, summarizeAnswers, type Answers, type QuestionForm } from "./questions";
 
 const optionSchema = z.object({ label: z.string().trim().min(1).max(120), description: z.string().max(240).optional() });
@@ -58,7 +63,7 @@ export const DESIGNS_USAGE = [
 ].join("\n");
 
 /** Available in every agent session (list/read/create go through pages_list, pages_read, pages_create). */
-export const DESIGN_TOOLS = ["design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_comments", "design_resolve_comments"];
+export const DESIGN_TOOLS = ["design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_comments", "design_resolve_comments", "design_reply_comment"];
 
 export interface BuiltinDesigns {
   store: DesignStore;
@@ -71,21 +76,86 @@ export interface BuiltinDesigns {
   dispose(): void;
 }
 
-/** What the agent receives for a comment: the note, the element, and how to act on it. */
-export function commentMessage(design: Pick<DesignRow, "id" | "name">, comment: CommentRow): string {
+/** What else goes with a comment: its replies so far, and for a sketch whether its picture is attached (or why not). */
+export type CommentExtras = { replies?: Pick<ReplyRow, "author" | "body">[]; picture?: { attached: true } | { attached: false; reason: string } };
+
+/** A sentence ends with one full stop. */
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`);
+
+/**
+ * What the agent receives for a comment: which pin on which screen, the
+ * spot and the element under it, the note, any marks drawn with it, the
+ * thread so far, and how to act on it.
+ * `screen` is the comment's screen, when it still exists.
+ */
+export function commentMessage(design: Pick<DesignRow, "id" | "name">, comment: CommentRow, screen?: Pick<ScreenRow, "title" | "caption" | "viewport" | "html"> | null, extras: CommentExtras = {}): string {
   const name = design.name.trim() || "Untitled design";
+  const screenName = screen ? (screen.title.trim() || screen.caption.trim()) : "";
+  const stepLabel = comment.step && screen ? parseSteps(screen.html).find((step) => step.id === comment.step)?.label : undefined;
+  const where = [
+    `screen ${comment.screen_id}${screenName ? ` ${quoted(screenName, 200)}` : ""}`,
+    comment.step ? `, step ${quoted(comment.step)}${stepLabel && stepLabel !== comment.step ? ` (${stepLabel})` : ""}` : "",
+  ].join("");
+  const element = describeElement({ role: comment.element_role, name: comment.element_name, text: comment.element_text, html: comment.element_html });
+  // Pixels only while the screen (and so its frame size) still exists.
+  const position = comment.x !== null && comment.y !== null ? describePosition({ x: comment.x, y: comment.y }, screen ? frameSize(screen.viewport) : null) : "";
+  const spot = [element, position ? `at ${position}` : ""].filter(Boolean).join(", ");
+  const text = comment.element_text.trim();
+  const fence = codeFence(comment.element_html);
+  const marks = parseMarks(comment.marks);
+  const frame = screen ? frameSize(screen.viewport) : null;
+  const replies = extras.replies ?? [];
   return [
-    `Comment on screen ${comment.screen_id}${comment.step ? `, step "${comment.step}"` : ""} of the design "${name}" (id ${design.id}, comment ${comment.id}):`,
+    `${marks.length && !comment.body.trim() ? "Sketch" : "Comment"}${comment.pin ? ` pin ${comment.pin}` : ""} on ${where} of the design ${quoted(name, 200)} (id ${design.id}, comment ${comment.id}):`,
     "",
-    ...comment.body.split("\n").map((line) => `> ${line}`),
+    ...(comment.body.trim() ? comment.body.split("\n").map((line) => `> ${line}`) : ["(No note: the marks below say it.)"]),
     "",
-    `On this element (selector \`${comment.selector}\`):`,
-    "```html",
+    ...(marks.length ? [
+      `Marks drawn on the screen (${marks.length}):`,
+      ...marks.map((mark, index) => `${index + 1}. ${sentence(markWords(mark, frame))}`),
+      ...(extras.picture?.attached ? ["A picture of the screen with the marks drawn on it is attached."] : extras.picture ? [`No picture of the marks: ${sentence(extras.picture.reason)}`] : []),
+      "",
+    ] : []),
+    ...(replies.length ? [
+      "Replies so far:",
+      ...replies.map((reply) => `- ${reply.author === "agent" ? "You" : "The user"}: ${reply.body.replace(/\s*\n\s*/g, " ")}`),
+      "",
+    ] : []),
+    ...(spot ? [`Where: ${spot}.`] : []),
+    `Element: selector ${inlineCode(comment.selector)}${text ? `, text ${quoted(text, 160)}` : ""}`,
+    `${fence}html`,
     comment.element_html,
-    "```",
+    fence,
     "",
-    "Change only what the comment asks, with design_screen (op: edit). Then resolve it with design_review (op: resolve).",
+    `Change only what the comment asks, on screen ${comment.screen_id}, with design_screen (op: edit). Then resolve it with design_review (op: resolve, commentIds: ["${comment.id}"]). To answer in the comment's thread instead, use design_review (op: reply).`,
   ].join("\n");
+}
+
+/** What the agent receives when the user replies on a comment it already has. */
+export function replyMessage(design: Pick<DesignRow, "id" | "name">, comment: CommentRow, reply: Pick<ReplyRow, "body">): string {
+  const name = design.name.trim() || "Untitled design";
+  const original = comment.body.trim() ? comment.body.trim().replace(/\s*\n\s*/g, " ") : "a sketch";
+  return [
+    `The user replied on comment${comment.pin ? ` pin ${comment.pin}` : ""} on screen ${comment.screen_id} of the design ${quoted(name, 200)} (id ${design.id}, comment ${comment.id}):`,
+    "",
+    ...reply.body.split("\n").map((line) => `> ${line}`),
+    "",
+    `The comment was: ${quoted(original, 300)}.`,
+    "",
+    `Change the screen with design_screen (op: edit) if the reply asks for it, answer with design_review (op: reply, commentId: "${comment.id}") if it asks a question, and resolve the comment with design_review (op: resolve) once it's done.`,
+  ].join("\n");
+}
+
+/** The longest run of backticks in `text`. */
+const longestTicks = (text: string) => Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+/** A Markdown code fence that `text` can't close early. */
+export function codeFence(text: string): string {
+  return "`".repeat(Math.max(3, longestTicks(text) + 1));
+}
+/** `text` as inline code, whatever backticks it holds. */
+export function inlineCode(text: string): string {
+  const ticks = "`".repeat(longestTicks(text) + 1);
+  return text.includes("`") ? `${ticks} ${text} ${ticks}` : `${ticks}${text}${ticks}`;
 }
 
 /**
@@ -123,6 +193,13 @@ export function screenResponse(screen: Pick<ScreenRow, "id" | "html">, download:
 export function registerDesign(bb: BbPluginApi, db: Database.Database, services: Pick<StudioServices, "created">, notify: StudioChanged): BuiltinDesigns {
   const store = new DesignStore(db);
   const studio = studioSchemas(z);
+  // The "BB Studio" style follows the theme code (src/design/server/studio-style.ts).
+  try { syncStudioStyle(store); } catch (error) { bb.log.warn(`Couldn't save the ${STUDIO_STYLE_NAME} style: ${String(error)}`); }
+  /** A headless browser from BB's Browser Automation plugin, on this server's machine. */
+  const browser: BrowserDeps = {
+    callRpc: (args) => (bb.sdk.plugins.callRpc as (input: typeof args) => Promise<unknown>)(args),
+    hostId: async () => (await bb.sdk.system.config()).primaryHostId ?? null,
+  };
 
   // Agents write a screen at a time; Studio only needs to hear about it now and then.
   const changeBus = createChangeBus({ bb, notify, channel: REALTIME_CHANNEL, pluginId: PLUGIN_ID, schemas: studio, event: (id, updatedAt, by) => ({ type: DESIGN_UPDATE_TYPE, designId: id, updatedAt, by }), delayMs: 1000 });
@@ -161,15 +238,70 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     run: (designId, request, signal) => runDesignReview(bb, store, designId, request, signal),
   });
 
-  /** Posts a comment to the design's conversation; it waits for a running turn instead of cutting in. */
+  /**
+   * A picture of a sketch's screen with its marks drawn on, as a data URL:
+   * the screen loaded headless at its frame size (src/design/server/pictures.ts).
+   */
+  async function sketchPicture(threadId: string, comment: CommentRow, screen: ScreenRow, marks: Mark[]): Promise<string> {
+    const frame = frameSize(screen.viewport);
+    const url = bb.server.loopbackBaseUrl + screenUrl(comment.design_id, screen.id, screen.updated_at) + (comment.step ? `#${encodeURIComponent(comment.step)}` : "");
+    return withBrowser(browser, threadId, async (run) => {
+      const result = await run(sketchPictureScript({ url, frame, marks }), 45_000);
+      const image = result.images[0];
+      if (!image) throw new BrowserUnavailable("the browser took no picture");
+      return imageDataUrl(browser, image);
+    }, AbortSignal.timeout(75_000));
+  }
+
+  /** Posts a comment to the design's conversation, with a picture of its marks; it waits for a running turn instead of cutting in. */
   const sendingComments = new Map<string, Promise<void>>();
   function sendToThread(row: DesignRow, comment: CommentRow): Promise<void> {
     if (store.comment(comment.id)?.sent_at !== null) return Promise.resolve();
     const pending = sendingComments.get(comment.id);
     if (pending) return pending;
     const task = (async () => {
-      await bb.sdk.threads.send({ threadId: row.thread_id!, input: [{ type: "text", text: commentMessage(row, comment), mentions: [] }], mode: "queue-if-active" });
+      const screen = store.screen(row.id, comment.screen_id);
+      const marks = parseMarks(comment.marks);
+      const replies = store.replies(comment.id);
+      let picture: string | null = null;
+      let missing = "";
+      if (marks.length) {
+        if (!screen) missing = "the screen was deleted";
+        else {
+          try { picture = await sketchPicture(row.thread_id!, comment, screen, marks); }
+          catch (error) {
+            missing = error instanceof BrowserUnavailable ? error.message : `the browser failed (${error instanceof Error ? error.message : String(error)})`;
+            bb.log.warn(`No picture for sketch ${comment.id}: ${missing}`);
+          }
+        }
+      }
+      const post = (image: string | null, note: string) => bb.sdk.threads.send({
+        threadId: row.thread_id!,
+        input: [
+          { type: "text", text: commentMessage(row, comment, screen, { replies, ...(marks.length ? { picture: image ? { attached: true } : { attached: false, reason: note } } : {}) }), mentions: [] },
+          ...(image ? [{ type: "image" as const, url: image }] : []),
+        ],
+        mode: "queue-if-active",
+      });
+      // A provider that takes no pictures gets the words alone.
+      await post(picture, missing).catch((error: unknown) => {
+        if (!picture) throw error;
+        bb.log.warn(`Sketch ${comment.id} went without its picture: ${String(error)}`);
+        return post(null, "this conversation couldn't take the picture");
+      });
       store.markSent(comment.id);
+      // Only the replies that were in the message are sent; one saved while the
+      // message was being made (the picture can take a while) follows it.
+      const included = new Set(replies.map((reply) => reply.id));
+      for (const reply of replies) if (reply.author === "user" && reply.sent_at === null) store.markReplySent(reply.id);
+      const sent = store.comment(comment.id) ?? comment;
+      for (const reply of store.replies(comment.id)) {
+        if (included.has(reply.id) || reply.author !== "user" || reply.sent_at !== null) continue;
+        try {
+          await bb.sdk.threads.send({ threadId: row.thread_id!, input: [{ type: "text", text: replyMessage(row, sent, reply), mentions: [] }], mode: "queue-if-active" });
+          store.markReplySent(reply.id);
+        } catch (error) { bb.log.warn(`Reply ${reply.id} was saved but couldn't be sent: ${String(error)}`); }
+      }
     })().finally(() => sendingComments.delete(comment.id));
     sendingComments.set(comment.id, task);
     return task;
@@ -192,12 +324,13 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       if (store.delete(id)) changed(id, Date.now(), "app");
       return { ok: true };
     },
-    async "designs.addComment"({ designId, screenId, step, selector, elementHtml, elementText, body, send }) {
+    async "designs.addComment"({ designId, screenId, step, selector, elementHtml, elementText, body, send, anchor, elementRole, elementName, marks }) {
       const row = store.get(designId);
       if (!row) throw new Error("Design not found.");
       if (!store.screen(designId, screenId)) throw new Error(`Screen ${screenId} not found.`);
+      if (!body && !marks?.length) throw new Error("Write a comment or draw on the screen first.");
       if (send && !row.thread_id) throw new Error("This design has no conversation yet. Start one with Chat, then send the comment.");
-      const comment = store.addComment(designId, { screenId, step, selector, elementHtml, elementText, body });
+      const comment = store.addComment(designId, { screenId, step, selector, elementHtml, elementText, body, anchor, elementRole, elementName, marks });
       reviews.userChanged(designId);
       changed(designId, store.bump(designId, "editor"), "editor");
       if (send) {
@@ -209,6 +342,45 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
         changed(designId, store.bump(designId, "editor"), "editor");
       }
       return { id: comment.id, sent: send };
+    },
+    async "designs.replyComment"({ id, body }) {
+      const comment = store.comment(id);
+      const row = comment ? store.get(comment.design_id) : null;
+      if (!comment || !row) throw new Error("Comment not found.");
+      const reply = store.addReply(id, "user", body);
+      reviews.userChanged(row.id);
+      changed(row.id, store.bump(row.id, "editor"), "editor");
+      // The agent already has the comment: the reply follows it. An unsent comment takes its replies when it's sent.
+      if (comment.sent_at === null || !row.thread_id) return { id: reply.id, sent: false };
+      try {
+        await bb.sdk.threads.send({ threadId: row.thread_id, input: [{ type: "text", text: replyMessage(row, comment, reply), mentions: [] }], mode: "queue-if-active" });
+        store.markReplySent(reply.id);
+        return { id: reply.id, sent: true };
+      } catch (error) {
+        bb.log.warn(`Reply ${reply.id} was saved but couldn't be sent: ${String(error)}`);
+        return { id: reply.id, sent: false };
+      }
+    },
+    "designs.screenVersions"({ designId, screenId }) {
+      if (!store.screen(designId, screenId)) throw new Error("Screen not found.");
+      return {
+        versions: store.versions(designId, screenId).map((version) => ({
+          version: version.version,
+          createdAt: version.created_at,
+          by: version.created_by === "user" ? "user" as const : version.created_by === "agent" ? "agent" as const : "" as const,
+          note: version.note,
+          viewport: version.viewport,
+          url: versionUrl(designId, screenId, version.version),
+        })),
+      };
+    },
+    "designs.restoreVersion"({ designId, screenId, version }) {
+      if (!store.screen(designId, screenId)) throw new Error("Screen not found.");
+      const restored = store.restoreVersion(designId, screenId, version, "editor");
+      if (!restored) throw new Error(`Screen ${screenId} has no version ${version}.`);
+      reviews.userChanged(designId);
+      changed(designId, restored.updatedAt, "editor");
+      return { ok: true, version: restored.version };
     },
     "designs.editText"({ designId, screenId, before, after }) {
       const screen = store.screen(designId, screenId);
@@ -274,7 +446,16 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
   // One screen's HTML, for the canvas frames and the reviewer's browser. The
   // URL carries the design's revision, so a cached response never goes stale.
   bb.http.route("GET", `/${ROUTE_SEGMENT}/screen`, (context) => {
-    const screen = store.screen(context.req.query("design") ?? "", context.req.query("screen") ?? "");
+    const designId = context.req.query("design") ?? "";
+    const screenId = context.req.query("screen") ?? "";
+    // An older version, for comparing (versions never change).
+    const asked = context.req.query("version");
+    if (asked) {
+      const version = /^\d{1,9}$/.test(asked) ? store.version(designId, screenId, Number(asked)) : null;
+      if (!version) return context.text("Not found", 404);
+      return screenResponse({ id: screenId, html: version.html }, context.req.query("download") === "1");
+    }
+    const screen = store.screen(designId, screenId);
     if (!screen) return context.text("Not found", 404);
     return screenResponse(screen, context.req.query("download") === "1");
   });
@@ -445,7 +626,8 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       changed(designId, updatedAt, "agent");
       const steps = parseSteps(html);
       const unnamed = !row.name.trim() ? `\nThis design has no name yet: give it a short, specific one with design_screen (op: rename).` : "";
-      return `${existed ? "Replaced" : "Added"} screen ${screenId} in "${displayName(row)}" (${screenText(html).length} characters of text${steps.length ? `, ${steps.length} steps: ${steps.map((step) => `#${step.id}`).join(", ")}` : ""}). The user's open canvas shows it now.${unnamed}\n${card(designId)}`;
+      const version = store.screenVersion(designId, screenId);
+      return `${existed ? "Replaced" : "Added"} screen ${screenId} in "${displayName(row)}" as version ${version}${existed ? " (the one before is kept; the user can compare and restore versions)" : ""} (${screenText(html).length} characters of text${steps.length ? `, ${steps.length} steps: ${steps.map((step) => `#${step.id}`).join(", ")}` : ""}). The user's open canvas shows it now.${unnamed}\n${card(designId)}`;
     },
   });
 
@@ -471,7 +653,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       if (html.length > MAX_SCREEN_CHARS) return fail(`The screen would be over ${MAX_SCREEN_CHARS} characters.`);
       const updatedAt = store.writeScreen(designId, { id: screenId, html }, "agent");
       changed(designId, updatedAt, "agent");
-      return `Edited screen ${screenId} in "${displayName(row)}". The user's open canvas shows it now.`;
+      return `Edited screen ${screenId} in "${displayName(row)}": now version ${store.screenVersion(designId, screenId)}, the one before kept. The user's open canvas shows it now.`;
     },
   });
 
@@ -538,7 +720,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
 
   bb.agents.registerTool({
     name: "design_comments",
-    description: "List the comments the user pinned to elements of a design's screens: each comment's id, screen, the element's selector and markup, and the note. Open comments only unless includeResolved is set.",
+    description: "List the comments the user pinned to spots on a design's screens: each comment's id and pin number, its screen and step, the spot (percent of the frame) and the element under it (role, text, selector, markup), and the note. Open comments only unless includeResolved is set.",
     presentation: { label: { pending: "Reading comments", completed: "Read comments" } },
     parameters: z.object({ designId: z.string().min(1), includeResolved: z.boolean().optional() }),
     execute({ designId, includeResolved }) {
@@ -546,7 +728,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       if (!row) return notFound(designId);
       const comments = store.comments(designId, { includeResolved });
       if (!comments.length) return `"${displayName(row)}" has no ${includeResolved ? "" : "open "}comments.`;
-      return comments.map((comment) => [commentMessage(row, comment).split("\n\nChange only")[0], comment.resolved_at ? "(resolved)" : ""].join("\n")).join("\n\n---\n\n");
+      return comments.map((comment) => [commentMessage(row, comment, store.screen(row.id, comment.screen_id), { replies: store.replies(comment.id) }).split("\n\nChange only")[0], comment.resolved_at ? "(resolved)" : ""].join("\n")).join("\n\n---\n\n");
     },
   });
 
@@ -565,6 +747,87 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
   });
 
   bb.agents.registerTool({
+    name: "design_reply_comment",
+    description: "Answer in a comment's thread on the canvas: a question back, or what you changed. The user sees it in the comment's bubble.",
+    presentation: { label: { pending: "Replying on a comment", completed: "Replied on a comment" } },
+    parameters: z.object({ designId: z.string().min(1), commentId: z.string().min(1), body: z.string().trim().min(1).max(4000) }),
+    execute({ designId, commentId, body }) {
+      if (!store.get(designId)) return notFound(designId);
+      const comment = store.comment(commentId);
+      if (!comment || comment.design_id !== designId) return fail(`Comment ${commentId} isn't in this design. List them with design_review (op: comments).`);
+      store.addReply(commentId, "agent", body);
+      changed(designId, store.bump(designId, "agent"), "agent");
+      return `Replied on pin ${comment.pin ?? "?"}. The user sees it in the comment's thread; resolve the comment once its change is made.`;
+    },
+  });
+
+  /** Captured HTML comes back from the browser in parts this size (a run prints at most ~150 000 characters, escaped). */
+  const CAPTURE_PART = 60_000;
+  bb.agents.registerTool({
+    name: "design_capture_screen",
+    description: "Start a screen from a live BB Studio page: load a route of this BB server headless, in the user's theme, and save it as a screen to edit. Kept as the page's rendered HTML and CSS (scripts removed, fonts and pictures inlined) when that fits in a screen; otherwise as a picture of the page.",
+    presentation: { label: { pending: "Capturing a page", completed: "Captured a page" } },
+    parameters: z.object({
+      designId: z.string().min(1),
+      screenId: screenIdSchema,
+      route: z.string().trim().min(1).max(500).regex(/^\/(?!\/)/, "A path on this BB server, starting with one slash.").describe('A path on this BB server, as in the address bar: "/plugins/studio/studio/pages"'),
+      viewport: z.string().optional().describe(`Preset (${VIEWPORT_NAMES.join(", ")}) or "WIDTHxHEIGHT"; default desktop`),
+      colorScheme: z.enum(["dark", "light"]).optional().describe("Default dark."),
+      as: z.enum(["html", "image"]).optional().describe("html (default) keeps the page's markup to edit; image keeps a picture."),
+      caption: z.string().max(300).optional(),
+    }),
+    async execute({ designId, screenId, route, viewport: size, colorScheme, as, caption }, ctx) {
+      const row = store.get(designId);
+      if (!row) return notFound(designId);
+      if (!ctx.threadId) return fail("Capturing runs a browser for a thread; call it from one.");
+      const viewport = size === undefined ? "desktop" : parseViewport(size);
+      if (viewport === null) return fail(`"${size}" isn't a frame size. Use a preset (${VIEWPORT_NAMES.join(", ")}) or "WIDTHxHEIGHT" with sides of ${MIN_SIDE}–${MAX_SIDE} px.`);
+      const base = new URL(bb.server.loopbackBaseUrl);
+      const url = new URL(route, base);
+      if (url.origin !== base.origin) return fail("Only pages of this BB server can be captured.");
+      const frame = frameSize(viewport);
+      type Captured = { kind: "html"; html: string; left: string[] } | { kind: "image"; html: string; reason: string };
+      let captured: Captured;
+      try {
+        captured = await withBrowser(browser, ctx.threadId, async (run): Promise<Captured> => {
+          const first = await run(captureScript({ url: url.href, frame, colorScheme: colorScheme ?? "dark", maxChars: MAX_SCREEN_CHARS }), 100_000);
+          const info = lastJson(first.text) as { chars?: number; left?: string[] } | null;
+          const chars = typeof info?.chars === "number" ? info.chars : null;
+          if (as !== "image" && chars !== null && chars <= MAX_SCREEN_CHARS) {
+            let html = "";
+            for (let start = 0; start < chars; start += CAPTURE_PART) {
+              const part = lastJson((await run(captureChunkScript(start, start + CAPTURE_PART))).text) as { part?: string } | null;
+              html += part?.part ?? "";
+            }
+            if (html.length === chars) return { kind: "html", html, left: info?.left ?? [] };
+          }
+          const shot = await run(captureShotScript(frame), 45_000);
+          const image = shot.images[0];
+          if (!image) throw new BrowserUnavailable("the browser took no picture of the page");
+          const reason = as === "image" ? "you asked for a picture"
+            : chars === null ? "the page couldn't be read as HTML"
+            : chars > MAX_SCREEN_CHARS ? `its HTML came to ${chars.toLocaleString("en-US")} characters, over the ${MAX_SCREEN_CHARS.toLocaleString("en-US")} a screen holds`
+            : "its HTML didn't come back whole";
+          return { kind: "image", html: pictureScreen({ dataUrl: await imageDataUrl(browser, image), route, frame }), reason };
+        }, ctx.signal);
+      } catch (error) {
+        return fail(`Couldn't capture ${route}: ${error instanceof Error ? error.message : String(error)}.`);
+      }
+      if (captured.html.length > MAX_SCREEN_CHARS) return fail(`The capture of ${route} is too large for a screen, even as a picture. Try a smaller viewport.`);
+      if (!row.thread_id) {
+        store.setThread(designId, ctx.threadId);
+        created(designId, ctx.threadId);
+      }
+      const updatedAt = store.writeScreen(designId, { id: screenId, html: captured.html, caption: caption ?? `Captured from ${route}`, viewport, note: `Captured from ${route}` }, "agent");
+      changed(designId, updatedAt, "agent");
+      const how = captured.kind === "html"
+        ? `as its rendered HTML and CSS (${captured.html.length.toLocaleString("en-US")} characters; scripts removed${captured.left.length ? `; left out: ${captured.left.join(", ")}` : ""}). Edit it with design_screen (op: edit); read it with pages_read first. Its classes are the app's own, so keep the <style> block at the top.`
+        : `as a picture of the page, because ${captured.reason}. Build the new screen beside it (use the "${STUDIO_STYLE_NAME}" style), or capture a smaller viewport for HTML.`;
+      return `Captured ${route} at ${frame.width}×${frame.height} (${colorScheme ?? "dark"}) into screen ${screenId}, ${how}\n${card(designId)}`;
+    },
+  });
+
+  bb.agents.registerTool({
     name: "design_save_style",
     description: "Save or update a named design style (notes + reusable CSS tokens/base rules) for future designs.",
     presentation: { label: { pending: "Saving a style", completed: "Saved a style" } },
@@ -577,7 +840,9 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     }),
     execute({ name, notes, css, designId, screenId }) {
       if (designId && !store.get(designId)) return notFound(designId);
-      const existed = store.styles().some((style) => style.name.toLowerCase() === name.toLowerCase());
+      const generated = store.style(GENERATED_STYLE_ID);
+      if (generated && generated.name.toLowerCase() === name.toLowerCase()) return fail(`"${generated.name}" is made from Studio's theme code at every start, so it can't be changed here. Save under another name.`);
+      const existed = store.styles().some((style) => style.id !== GENERATED_STYLE_ID && style.name.toLowerCase() === name.toLowerCase());
       const style = store.saveStyle({ name, notes, css, designId, screenId });
       return `${existed ? "Updated" : "Saved"} the style "${style.name}" (id ${style.id}). Later designs can start from it with design_style (op: list).`;
     },

@@ -12,8 +12,28 @@ refer to options by id in chat.
 
 Tools: `pages_read (no page)` (`type: "design"`), `pages_create` (`type: "design"`),
 `pages_read` (with `dsn_…`, optional `screenIds`), `design_review (op: ask)`,
-`design_screen (op: write)`, `design_screen (op: edit)`, `design_review (op: comments)`,
-`design_review (op: resolve)`, `design_style (op: save)`, `design_style (op: list)`.
+`design_screen (op: write)`, `design_screen (op: edit)`, `design_screen (op: capture)`,
+`design_review (op: comments)`, `design_review (op: reply)`, `design_review (op: resolve)`,
+`design_style (op: save)`, `design_style (op: list)`.
+
+## Designs of BB Studio itself
+
+For any design of a BB Studio screen (a page, a panel, a flow in the app
+you're running in), start from the real app, not from a guess:
+
+1. **Use the "BB Studio" style.** It's always in `design_style (op: list)`:
+   Studio's own theme tokens (colors, type, radius, card spacing, glass
+   surfaces), generated from the app's theme code at every start, so it never
+   drifts. Read it in full and paste its CSS into each screen. Don't save over
+   it; Studio replaces it at the next start.
+2. **Start from the real screen.** `design_screen (op: capture)` with a
+   `route` (the path as in the address bar, like `/plugins/studio/studio/pages`)
+   loads that page of this BB server headless, in the user's theme, and saves
+   it as a screen: its rendered HTML and CSS when that fits in a screen (scripts
+   removed, fonts and pictures inlined; edit it like any screen), otherwise a
+   picture of the page. Capture into round 1 (`1a`), then make your options
+   from it in the next round, changing only what the brief asks. Use
+   `viewport` and `colorScheme` to match what the user sees.
 
 ## Saved styles
 
@@ -67,12 +87,34 @@ and keep their wording.
 
 ## Comments
 
-The user can pin comments to elements of a screen. Ones they send to you
-arrive as a message with the comment id, the screen, the element's selector
-and markup, and the note. Make only the change the comment asks for, usually
-with `design_screen (op: edit)` on that element, then mark it done with
-`design_review (op: resolve)`. When the user says "address the comments", read
+The user pins comments to spots on a screen (right-click, or C then click).
+Ones they send to you arrive as a message with the pin number, the screen
+(id, name and step), the spot as a percent of the frame, the element under it
+(as "the "Hand off to thread" button", its selector, text and markup), the
+comment id and the note. The element is what to change; the position only
+says where on the screen it was when pinned. Make only the change the comment
+asks for, usually with `design_screen (op: edit)` on that element, then mark
+it done with `design_review (op: resolve)` and its comment id. When the user says "address the comments", read
 the open ones with `design_review (op: comments)` first.
+
+A comment is a thread. The user replies in it on the canvas, and replies on a
+comment you already have reach you as messages. Answer in the thread with
+`design_review (op: reply)` when the comment asks a question or you need one
+answered; otherwise just make the change and resolve it.
+
+**Sketches.** The user can also draw on a screen (pen, arrows, boxes, text)
+and send the marks with a note or alone. They arrive as a numbered list of
+the marks in words ("Arrow from the "Reply" button to the top-right corner",
+"Box around the "Deposit" row", with frame pixels), and usually a picture of
+the screen with the marks drawn on it. An arrow means move or point there; a
+box or a pen mark singles something out; text is the user's words on the
+spot. Read the marks with the note, look at the picture, and change what they
+point at.
+
+**Versions.** Every write or edit keeps the screen's previous version, and
+the user can compare and restore versions on the canvas (the newest 30 per
+screen). Prefer
+`design_screen (op: edit)` for small changes so a version holds one change.
 
 ## How to work
 

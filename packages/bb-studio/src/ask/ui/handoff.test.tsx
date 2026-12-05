@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// ⌘J, Hand off to thread (the command, the header button, the offer card) and
+// The app's registrations (Next profile among them), Hand off to thread (the command, the header button, the offer card) and
 // the "Handed off to" divider.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,7 +25,9 @@ vi.mock("../../kit/app/index", () => ({ Icon: () => null }));
 vi.mock("../../kit/ui/index", async () => (await import("../../loops/ui/test-kit")).kitUi);
 
 import { dividerText, handOffAction, handOffChat, handOffCommand, HandoffDivider, HandoffOffer, messageSeqOf } from "./Handoff";
-import { ASK_COMMAND, registerAsk } from "./register";
+import { registerAsk } from "./register";
+import { resetNewPage, setNewPagePicker } from "./new-page";
+import { defaultProfiles } from "../profiles";
 import { knownInstant, loadAskInfo, resetAskThreads } from "./use-ask";
 
 let root: Root;
@@ -62,15 +64,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("⌘J and the app's registrations", () => {
-  it("registers ⌘J as New with the default profile, Hand off (⌥⌘↵, header), the divider, the New page's picker, /btw and the fence", () => {
+describe("the app's registrations", () => {
+  it("registers Next profile (Mod+Shift+., New page only), Hand off (⌥⌘↵, header), the divider, the New page's picker, /btw and the fence; no Mod+J", () => {
     const commands: Record<string, unknown>[] = [];
     const tabs: unknown[] = [];
     const customized: { id: string; scopes: string[] }[] = [];
     const actions: { id: string; placement?: string }[] = [];
     const metadata: { id: string; placement?: string }[] = [];
     const fences: unknown[] = [];
-    const openNew = vi.fn();
     registerAsk({
       slots: {
         experimental_tab: (tab) => tabs.push(tab),
@@ -80,11 +81,21 @@ describe("⌘J and the app's registrations", () => {
       },
       commands: { register: (command) => commands.push(command as never) },
       composer: { customize: (registration) => customized.push(registration as never) },
-    }, { page: false, post: async () => null, openNew });
-    const modJ = commands.find((each) => each.id === ASK_COMMAND) as { title: string; defaultShortcut: unknown; run(): void };
-    expect(modJ).toMatchObject({ title: "New chat", defaultShortcut: { key: "j", mod: true } });
-    modJ.run();
-    expect(openNew).toHaveBeenCalledTimes(1);
+    }, { page: false, post: async () => null });
+    // New is BB's Mod+N (startNewConversation): Studio binds no Mod+J.
+    expect(commands.filter((each) => (each.defaultShortcut as { key?: string } | undefined)?.key === "j")).toEqual([]);
+    const next = commands.find((each) => each.id === "next-profile") as { title: string; defaultShortcut: unknown; isAvailable(): boolean; run(): void };
+    expect(next).toMatchObject({ title: "Studio: Next profile", defaultShortcut: { key: ".", mod: true, shift: true } });
+    // Only while a New page is open; it switches that page's profile.
+    resetNewPage();
+    expect(next.isAvailable()).toBe(false);
+    const profiles = defaultProfiles().profiles;
+    const pick = vi.fn();
+    setNewPagePicker({ profiles, current: profiles[0]!, pick });
+    expect(next.isAvailable()).toBe(true);
+    next.run();
+    expect(pick).toHaveBeenCalledWith(profiles[1]!.id);
+    resetNewPage();
     expect(commands.find((each) => each.id === "hand-off")).toMatchObject({ title: "Hand off to thread", defaultShortcut: { key: "Enter", mod: true, alt: true } });
     expect(actions).toEqual([expect.objectContaining({ id: "hand-off", placement: "header" })]);
     expect(metadata).toEqual([expect.objectContaining({ id: "handoff", placement: "above" })]);

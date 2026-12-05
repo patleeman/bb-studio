@@ -2,11 +2,13 @@
 // "ϟ Instant ⌄". A composer action, so BB mounts it in every new-thread
 // composer; it draws only while Studio's New page is open (new-page.ts), and
 // tells the page the draft so the Instant chats under it filter as you type.
+// Its tooltip names Next profile's keys (Shift+Tab in the composer).
 import { useComposer } from "@get-bb/plugin-sdk/app";
 import { useEffect } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
 import { Icon } from "../../kit/ui/icon";
-import { setNewPageDraft, useNewPagePicker } from "./new-page";
+import { Tooltip } from "../../kit/ui/tooltip";
+import { NEXT_PROFILE_KEY, setNewPageDraft, useNewPagePicker } from "./new-page";
 
 export function ProfilePicker() {
   const composer = useComposer();
@@ -18,14 +20,16 @@ export function ProfilePicker() {
   const { current, profiles, pick } = picker;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-testid="profile-picker" aria-label={`Profile: ${current.name}`}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-          <span aria-hidden className={current.changes === "off" ? "text-warning" : undefined}>{current.icon}</span>
-          <span>{current.name}</span>
-          <Icon name="ChevronDown" className="size-3 text-muted-foreground" />
-        </button>
-      </DropdownMenuTrigger>
+      <Tooltip label={`Next profile: ${NEXT_PROFILE_KEY}`} side="top">
+        <DropdownMenuTrigger asChild>
+          <button type="button" data-testid="profile-picker" aria-label={`Profile: ${current.name}`} aria-keyshortcuts="Shift+Tab"
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] font-medium text-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+            <span aria-hidden className={current.changes === "off" ? "text-warning" : undefined}>{current.icon}</span>
+            <span>{current.name}</span>
+            <Icon name="ChevronDown" className="size-3 text-muted-foreground" />
+          </button>
+        </DropdownMenuTrigger>
+      </Tooltip>
       <DropdownMenuContent align="start" className="w-72">
         {profiles.map((profile) => (
           <DropdownMenuItem key={profile.id} data-testid="profile-option" data-profile-id={profile.id} onSelect={() => pick(profile.id)} className="flex items-start gap-2">

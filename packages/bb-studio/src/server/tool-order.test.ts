@@ -11,6 +11,8 @@ const EXPECTED_TOOL_ORDER = [
   "design_ready",
   "design_comments",
   "design_resolve_comments",
+  "design_reply_comment",
+  "design_capture_screen",
   "design_save_style",
   "design_styles",
   "minis_update",

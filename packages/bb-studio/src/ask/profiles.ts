@@ -1,6 +1,6 @@
 // Profiles (Ask v2): what a new chat starts with. The New page's composer
-// picks one; ⌘J opens New with the default one. Instant and Work ship by
-// default; the user edits them or adds more in Settings › Profiles.
+// picks one; New (BB's Mod+N, the New row) opens on the default one. Instant
+// and Work ship by default; the user edits them or adds more in Settings › Profiles.
 //
 // A profile that can't change things is an Instant chat: a hidden thread in
 // the ask lockdown (src/ask/service.ts: Codex's read-only sandbox, other
@@ -50,7 +50,7 @@ export interface Profile {
 
 export interface ProfileSettings {
   profiles: Profile[];
-  /** The profile ⌘J and the New row open New with. */
+  /** The profile New opens with (BB's Mod+N, the New row). */
   newDefault: string;
 }
 

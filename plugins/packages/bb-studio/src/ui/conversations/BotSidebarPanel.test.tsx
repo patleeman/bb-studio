@@ -322,14 +322,21 @@ it("keeps the Bot header at the top while the list scrolls, and its menu lists t
   expect($$('[data-testid="menu"] [role="menuitem"]').map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model", "New Bot"]);
 });
 
-it("has no + New beside Conversations; the New row shows ⌘J only while Mod+J opens New", async () => {
+it("has no + New beside Conversations; the New row shows BB's New conversation shortcut", async () => {
   await mount();
   expect($('[data-testid="new-conversation"]')).toBeNull();
   expect($('[data-testid="space-page-new"]')?.textContent).toContain("New");
-  expect($('[data-testid="space-page-new-key"]')).toBeNull();
-  state.live["ask.shortcut"] = { modJ: true };
-  await mount();
-  expect($('[data-testid="space-page-new-key"]')?.textContent).toMatch(/^(⌘J|Ctrl\+J)$/);
+  // A BB that doesn't list its commands: its default, Mod+N.
+  expect($('[data-testid="space-page-new-key"]')?.textContent).toMatch(/^(⌘N|Ctrl\+N)$/);
+});
+
+it("names the New conversation shortcut as BB holds it, and none once unbound", async () => {
+  const { newConversationKey } = await import("../new-conversation-key");
+  const command = (shortcut?: string) => ({ id: "app:thread.new", title: "New conversation", group: "Threads", ...(shortcut ? { shortcut } : {}), run: () => {} });
+  expect(newConversationKey([command("⌘N")])).toBe("⌘N");
+  expect(newConversationKey([command("⌥⌘N")])).toBe("⌥⌘N");
+  expect(newConversationKey([command()])).toBeNull();
+  expect(newConversationKey(null)).toMatch(/^(⌘N|Ctrl\+N)$/);
 });
 
 it("rows carry no native tooltip of their own", async () => {

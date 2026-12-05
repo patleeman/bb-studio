@@ -2337,12 +2337,54 @@ The same deck presented with Play and moved on with →: "Why it matters",
   (←/→, Space, Page Up/Down, Home, End, **Full screen**, **Export PDF**,
   **Download HTML**).
 - **Edit text and comments.** In **Edit text** mode, click text on a screen
-  and type over it; the change is written into the screen's HTML. In
-  **Comment** mode, click an element: a draft opens in the same **Comments**
-  panel as pages, and the comment pins to the element and goes, with the
-  element's selector and markup, to the design's thread (**Send to agent**
-  sends one that wasn't). Clicking a comment pans to its pin; clicking a pin
-  opens its comment.
+  and type over it; the change is written into the screen's HTML. To
+  comment, right-click a spot on a screen (on the canvas or in **Play**), or
+  press **C** (or choose **Comment**) and click: a comment box opens at that
+  spot, in a bubble. **Enter** saves it and **Esc** drops it. The browser's menu stays
+  for **Shift**-right-click, text fields and selected text. The comment becomes a numbered pin at that point; it
+  keeps the point inside the element under it, so it follows the element as
+  the screen changes, and the point on the frame for when the element is
+  gone. Pin numbers are never reused. It goes to the design's thread with its pin number, screen and step,
+  position, the element (role, text, selector and markup) and the note
+  (**Send to agent** sends one that wasn't). Hovering a pin shows its
+  comment; clicking it opens its thread in a bubble beside the pin, to
+  reply, resolve or delete it right there (**Esc** or the pin again closes
+  it). A reply on a comment the agent has goes to the agent, and the agent
+  answers in the thread (`design_review (op: reply)`). The **Comments**
+  button (the toolbar's comment count) opens the list as a drawer over the
+  canvas; clicking a row pans to its pin and opens its bubble. Resolved
+  comments drop their pins.
+- **Sketch.** **Sketch** (in the toolbar, or in **Play**) draws over a
+  screen with **Pen**, **Arrow**, **Box** and **Text**; **Undo** (⌘Z) and
+  **Clear**. Marks sit on the page like pins, so they stay put as the screen
+  scrolls. **Done** asks the screen what's under each mark and words it
+  ("Arrow from the "Reply" button to the top-right corner", "Box around the
+  "Deposit" row"), then saves the marks as a pin with a note or alone. Open
+  sketches show on the canvas and in **Play**. Sent to the agent, the marks
+  go in words, with a picture of the screen and the marks taken headless
+  with Browser Automation (JPEG, the format its runs return); without it, or
+  when the conversation takes no pictures, the message says there's no
+  picture and why.
+- **Versions.** Every write or edit of a screen (the agent's, a text edit on
+  the canvas, a capture, a restore) keeps the version before. The **v**
+  button on a frame opens its versions over the canvas: pick any two as
+  **Before** and **After** and compare them with a **Slider** (drag, or the
+  arrow keys) or **Side by side**; **Restore** makes an older one the newest
+  version again, keeping the ones in between. Each screen keeps its newest 30
+  versions; numbers keep counting up as older ones go.
+- **BB Studio style.** A saved style named "BB Studio" carries Studio's own
+  theme tokens (colors, type, radius, card spacing, glass surfaces) as CSS
+  and notes. Studio writes it from its theme code at every start, so it
+  never drifts; the `design` skill has agents use it for any design of a BB
+  Studio screen. It has its own id, so a user's style with the same name is
+  never overwritten: the generated one is then "BB Studio (from the theme)".
+  Agents can't save over it.
+- **Start from the real screen.** `design_screen (op: capture)` loads a route
+  of this BB server headless with Browser Automation (the user's theme, at a
+  chosen viewport and color scheme) and saves it as a screen: its rendered
+  HTML with the CSS rules it uses (scripts removed, fonts and pictures
+  inlined, since screens load nothing from BB) when that fits in a screen,
+  otherwise a picture of the page.
 - **Card in the agent's reply** (`::design{id="…"}`) with the newest round's
   first screens. It opens the design in the thread's **Studio** tab beside
   the chat; back from it, the tab lists the thread's items, designs among them.
@@ -2356,7 +2398,7 @@ The same deck presented with Play and moved on with →: "Why it matters",
   reviews in a row, automatic review pauses until you edit, comment or ask.
 - **Agent tools and skill.** `pages_read (no page)`, `pages_create` and `pages_read`
   (with `type: "design"` or a `dsn_…` id), `design_screen (op: rename)`, `design_review (op: ask)`, `design_review (op: ready)`, `design_screen (op: write)`,
-  `design_screen (op: edit)`, `design_review (op: comments)`, `design_review (op: resolve)`,
+  `design_screen (op: edit)`, `design_screen (op: capture)`, `design_review (op: comments)`, `design_review (op: reply)`, `design_review (op: resolve)`,
   `design_style (op: save)` and `design_style (op: list)`, and the `design` skill. `@design`
   mentions give the agent the design's rounds and options.
 - **Commands.** `bbs studio designs list`, `show <id>` (rounds, screens and
@@ -2367,8 +2409,9 @@ Designs, rounds, screens, comments and saved styles are stored in Studio's
 SQLite database. Frames load from
 `GET /api/v1/plugins/studio/http/designs/screen`, whose response carries a
 sandbox CSP, so a screen gets an opaque origin with no access to BB.
-`bbs studio backup` includes each design with its rounds, screens and
-comments; saved styles aren't in backups yet.
+`bbs studio backup` includes each design with its rounds, screens, every
+screen's versions, and comments with their replies and marks; saved styles
+aren't in backups yet.
 
 ## Recordings
 
