@@ -19,12 +19,20 @@ export interface CommentThread {
   resolvedAt?: number | null;
   messages: CommentMessage[];
   note?: string | null;
+  /** Lines under the messages, such as a sketch's marks in words. */
+  details?: string[];
 }
 
 export interface CommentDraft {
   quote: string;
   onSubmit(text: string): Promise<void>;
   onCancel(): void;
+  /** Lines under the quote, such as a sketch's marks in words. */
+  details?: string[];
+  /** Saves with an empty field too (a sketch needs no note). */
+  allowEmpty?: boolean;
+  placeholder?: string;
+  submitLabel?: string;
 }
 
 export type CommentAuthorView = ComponentType<{ authorId: string }>;
@@ -151,7 +159,8 @@ function Quote({ text }: { text: string }) {
   );
 }
 
-function ThreadCard({ thread, active, onSelect, onResolve, onReply, Author, dictationLabel, actions }: {
+/** One comment's thread; also shown on its own, as the design canvas's comment bubble. */
+export function ThreadCard({ thread, active, onSelect, onResolve, onReply, Author, dictationLabel, actions, className, autoFocusReply }: {
   thread: CommentThread;
   active: boolean;
   onSelect(): void;
@@ -160,6 +169,8 @@ function ThreadCard({ thread, active, onSelect, onResolve, onReply, Author, dict
   Author: CommentAuthorView;
   dictationLabel?: string;
   actions?: ReactNode;
+  className?: string;
+  autoFocusReply?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const toggle = async () => {
@@ -180,6 +191,7 @@ function ThreadCard({ thread, active, onSelect, onResolve, onReply, Author, dict
         "flex cursor-pointer flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-sm transition-colors",
         active ? "outline-1 -outline-offset-1 outline-solid outline-[color-mix(in_oklch,#eab308_75%,transparent)]" : "hover:bg-state-hover",
         thread.resolved && "opacity-90",
+        className,
       )}
     >
       <Quote text={thread.quote} />
@@ -192,6 +204,7 @@ function ThreadCard({ thread, active, onSelect, onResolve, onReply, Author, dict
           <p className="pl-7 leading-5 whitespace-pre-wrap break-words">{message.text}</p>
         </div>
       ))}
+      <Details lines={thread.details} />
       {thread.note ? <p className="pl-7 text-xs text-muted-foreground">{thread.note}</p> : null}
       {thread.resolved ? (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="comment-resolved-line">
@@ -200,7 +213,7 @@ function ThreadCard({ thread, active, onSelect, onResolve, onReply, Author, dict
         </p>
       ) : null}
       <div className="flex flex-col gap-2">
-        {!thread.resolved && onReply ? <ReplyBox threadId={thread.id} onReply={onReply} dictationLabel={dictationLabel} /> : null}
+        {!thread.resolved && onReply ? <ReplyBox threadId={thread.id} onReply={onReply} dictationLabel={dictationLabel} autoFocus={autoFocusReply} /> : null}
         <div className="flex items-center gap-1">
           {actions}
           <span className="flex-1" />
@@ -218,12 +231,23 @@ function ResolvedBy({ Author, authorId }: { Author: CommentAuthorView; authorId:
   return <span data-resolved-by="" className="inline-flex align-baseline [&_[data-author-avatar]]:hidden [&_[data-author-name]]:text-xs [&_[data-author-name]]:font-normal"><Author authorId={authorId} /></span>;
 }
 
-function ReplyBox({ threadId, onReply, dictationLabel }: { threadId: string; onReply(id: string, text: string): Promise<void>; dictationLabel?: string }) {
+/** Lines such as a sketch's marks, in words. */
+function Details({ lines }: { lines?: string[] }) {
+  if (!lines?.length) return null;
+  return (
+    <ol data-comment-details="" className="flex list-decimal flex-col gap-0.5 pl-7 text-xs leading-4 text-muted-foreground marker:text-muted-foreground">
+      {lines.map((line, index) => <li key={index} className="ml-3 break-words">{line}</li>)}
+    </ol>
+  );
+}
+
+function ReplyBox({ threadId, onReply, dictationLabel, autoFocus }: { threadId: string; onReply(id: string, text: string): Promise<void>; dictationLabel?: string; autoFocus?: boolean }) {
   return (
     <CommentField
       fieldKey={`comment-reply:${threadId}`}
       placeholder="Reply…"
       submitLabel="Reply"
+      autoFocus={autoFocus}
       dictationLabel={dictationLabel}
       onSubmit={(text) => onReply(threadId, text)}
     />
@@ -235,16 +259,18 @@ export function DraftCard({ draft, dictationLabel, className }: { draft: Comment
   return (
     <section data-studio-card="" data-studio-card-tone="active" data-testid="comment-draft" aria-label="New comment" className={cn("flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3 text-sm outline-1 -outline-offset-1 outline-solid outline-[color-mix(in_oklch,#eab308_75%,transparent)]", className)}>
       <Quote text={draft.quote} />
-      <CommentField fieldKey="comment-draft" placeholder="Add a comment…" submitLabel="Comment" autoFocus dictationLabel={dictationLabel} onSubmit={draft.onSubmit} onCancel={draft.onCancel} />
+      <Details lines={draft.details} />
+      <CommentField fieldKey="comment-draft" placeholder={draft.placeholder ?? "Add a comment…"} submitLabel={draft.submitLabel ?? "Comment"} autoFocus allowEmpty={draft.allowEmpty} dictationLabel={dictationLabel} onSubmit={draft.onSubmit} onCancel={draft.onCancel} />
     </section>
   );
 }
 
-function CommentField({ fieldKey, placeholder, submitLabel, autoFocus, dictationLabel, onSubmit, onCancel }: {
+function CommentField({ fieldKey, placeholder, submitLabel, autoFocus, allowEmpty, dictationLabel, onSubmit, onCancel }: {
   fieldKey: string;
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
+  allowEmpty?: boolean;
   dictationLabel?: string;
   onSubmit(text: string): Promise<void>;
   onCancel?: () => void;
@@ -284,7 +310,7 @@ function CommentField({ fieldKey, placeholder, submitLabel, autoFocus, dictation
 
   const submit = async () => {
     const body = text.trim();
-    if (!body || busy) return;
+    if ((!body && !allowEmpty) || busy) return;
     setBusy(true);
     try {
       await onSubmit(body);
@@ -304,7 +330,7 @@ function CommentField({ fieldKey, placeholder, submitLabel, autoFocus, dictation
           rows={1}
           value={text}
           placeholder={placeholder}
-          aria-label={placeholder.replace("…", "")}
+          aria-label={placeholder.replace(/…$/, "")}
           disabled={busy}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -328,10 +354,10 @@ function CommentField({ fieldKey, placeholder, submitLabel, autoFocus, dictation
           </button>
         ) : null}
       </div>
-      {text.trim() || onCancel ? (
+      {text.trim() || onCancel || allowEmpty ? (
         <div className="flex items-center justify-end gap-1">
           {onCancel ? <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onCancel}>Cancel</Button> : null}
-          <Button type="button" size="sm" className="h-7 px-2.5 text-xs" disabled={busy || !text.trim()} onClick={() => void submit()}>{submitLabel}</Button>
+          <Button type="button" size="sm" className="h-7 px-2.5 text-xs" disabled={busy || (!text.trim() && !allowEmpty)} onClick={() => void submit()}>{submitLabel}</Button>
         </div>
       ) : null}
     </div>

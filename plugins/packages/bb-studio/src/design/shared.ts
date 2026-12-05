@@ -1,5 +1,6 @@
 // Names, paths and rules the server and the app share.
 import { DESIGN_SCREEN_ID } from "../kit/design-contract";
+import type { Mark } from "./sketch";
 
 /**
  * Designs are built into Studio, but keep the id of the plugin they came
@@ -27,11 +28,16 @@ const HTTP = `/api/v1/plugins/studio/http/${ROUTE_SEGMENT}`;
  * cached forever per revision, so bump this whenever that script changes, or
  * open canvases keep the old copy.
  */
-export const SCREEN_SCRIPT_VERSION = 8;
+export const SCREEN_SCRIPT_VERSION = 9;
 
 /** `v` changes with every revision and `s` with the screen script, so frames reload only when either changed. */
 export function screenUrl(designId: string, screenId: string, updatedAt: number): string {
   return `${HTTP}/screen?design=${encodeURIComponent(designId)}&screen=${encodeURIComponent(screenId)}&v=${updatedAt}&s=${SCREEN_SCRIPT_VERSION}`;
+}
+
+/** One saved version of a screen. Versions never change, so the URL needs no revision. */
+export function versionUrl(designId: string, screenId: string, version: number): string {
+  return `${HTTP}/screen?design=${encodeURIComponent(designId)}&screen=${encodeURIComponent(screenId)}&version=${version}&s=${SCREEN_SCRIPT_VERSION}`;
 }
 
 /** The screen's HTML as the agent wrote it, without the canvas script, as a download. */
@@ -159,6 +165,8 @@ export type ScreenView = {
   steps: ScreenStep[];
   /** Where a frame loads the screen (screenUrl): it changes with each revision and with the canvas script, so apps never show a stale cached copy. */
   url: string;
+  /** The screen's newest version: every write keeps the one before (absent from older servers). */
+  version?: number;
 };
 
 export type RoundView = { round: number; title: string; intro: string; screens: ScreenView[] };
@@ -186,7 +194,14 @@ export type CommentView = {
   elementName: string;
   /** The element's tag, for naming a plain box. */
   elementTag: string;
+  /** Marks drawn with it (src/design/sketch.ts); absent from older servers. */
+  marks?: Mark[];
+  /** The thread under it, oldest first; absent from older servers. */
+  replies?: ReplyView[];
 };
+
+/** A reply in a comment's thread, by the user or the agent. */
+export type ReplyView = { id: string; author: "user" | "agent"; body: string; createdAt: number };
 
 export type DesignView = {
   id: string;

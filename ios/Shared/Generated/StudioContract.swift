@@ -4089,8 +4089,9 @@ public enum Studio {
     public var updatedAt: Double?
     public var steps: [DesignsGetDesignOutputDesignRoundsItemScreensItemStepsItem]?
     public var url: String?
+    public var version: Double?
 
-    public init(id: String? = nil, round: Double? = nil, option: String? = nil, title: String? = nil, caption: String? = nil, viewport: String? = nil, updatedAt: Double? = nil, steps: [DesignsGetDesignOutputDesignRoundsItemScreensItemStepsItem]? = nil, url: String? = nil) {
+    public init(id: String? = nil, round: Double? = nil, option: String? = nil, title: String? = nil, caption: String? = nil, viewport: String? = nil, updatedAt: Double? = nil, steps: [DesignsGetDesignOutputDesignRoundsItemScreensItemStepsItem]? = nil, url: String? = nil, version: Double? = nil) {
       self.id = id
       self.round = round
       self.option = option
@@ -4100,6 +4101,7 @@ public enum Studio {
       self.updatedAt = updatedAt
       self.steps = steps
       self.url = url
+      self.version = version
     }
   }
 
@@ -4114,6 +4116,98 @@ public enum Studio {
       self.title = title
       self.intro = intro
       self.screens = screens
+    }
+  }
+
+  public enum DesignsGetDesignOutputDesignCommentsItemMarksItemKind: Sendable, Hashable, Codable {
+    case pen
+    case arrow
+    case rect
+    case text
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "pen": self = .pen
+      case "arrow": self = .arrow
+      case "rect": self = .rect
+      case "text": self = .text
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .pen: try container.encode("pen")
+      case .arrow: try container.encode("arrow")
+      case .rect: try container.encode("rect")
+      case .text: try container.encode("text")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct DesignsGetDesignOutputDesignCommentsItemMarksItemPointsItem: Sendable, Hashable, Codable {
+    public var x: Double?
+    public var y: Double?
+
+    public init(x: Double? = nil, y: Double? = nil) {
+      self.x = x
+      self.y = y
+    }
+  }
+
+  public struct DesignsGetDesignOutputDesignCommentsItemMarksItem: Sendable, Hashable, Codable {
+    public var kind: DesignsGetDesignOutputDesignCommentsItemMarksItemKind?
+    public var points: [DesignsGetDesignOutputDesignCommentsItemMarksItemPointsItem]?
+    public var text: String?
+    public var said: String?
+
+    public init(kind: DesignsGetDesignOutputDesignCommentsItemMarksItemKind? = nil, points: [DesignsGetDesignOutputDesignCommentsItemMarksItemPointsItem]? = nil, text: String? = nil, said: String? = nil) {
+      self.kind = kind
+      self.points = points
+      self.text = text
+      self.said = said
+    }
+  }
+
+  public enum DesignsGetDesignOutputDesignCommentsItemRepliesItemAuthor: Sendable, Hashable, Codable {
+    case user
+    case agent
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "user": self = .user
+      case "agent": self = .agent
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .user: try container.encode("user")
+      case .agent: try container.encode("agent")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct DesignsGetDesignOutputDesignCommentsItemRepliesItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var author: DesignsGetDesignOutputDesignCommentsItemRepliesItemAuthor?
+    public var body: String?
+    public var createdAt: Double?
+
+    public init(id: String? = nil, author: DesignsGetDesignOutputDesignCommentsItemRepliesItemAuthor? = nil, body: String? = nil, createdAt: Double? = nil) {
+      self.id = id
+      self.author = author
+      self.body = body
+      self.createdAt = createdAt
     }
   }
 
@@ -4134,8 +4228,10 @@ public enum Studio {
     public var elementRole: String?
     public var elementName: String?
     public var elementTag: String?
+    public var marks: [DesignsGetDesignOutputDesignCommentsItemMarksItem]?
+    public var replies: [DesignsGetDesignOutputDesignCommentsItemRepliesItem]?
 
-    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, pin: Double? = nil, x: Double? = nil, y: Double? = nil, elementX: Double? = nil, elementY: Double? = nil, elementRole: String? = nil, elementName: String? = nil, elementTag: String? = nil) {
+    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, pin: Double? = nil, x: Double? = nil, y: Double? = nil, elementX: Double? = nil, elementY: Double? = nil, elementRole: String? = nil, elementName: String? = nil, elementTag: String? = nil, marks: [DesignsGetDesignOutputDesignCommentsItemMarksItem]? = nil, replies: [DesignsGetDesignOutputDesignCommentsItemRepliesItem]? = nil) {
       self.id = id
       self.screenId = screenId
       self.step = step
@@ -4152,6 +4248,100 @@ public enum Studio {
       self.elementRole = elementRole
       self.elementName = elementName
       self.elementTag = elementTag
+      self.marks = marks
+      self.replies = replies
+    }
+  }
+
+  public enum DesignsGetDesignOutputDesignResolvedCommentsItemMarksItemKind: Sendable, Hashable, Codable {
+    case pen
+    case arrow
+    case rect
+    case text
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "pen": self = .pen
+      case "arrow": self = .arrow
+      case "rect": self = .rect
+      case "text": self = .text
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .pen: try container.encode("pen")
+      case .arrow: try container.encode("arrow")
+      case .rect: try container.encode("rect")
+      case .text: try container.encode("text")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct DesignsGetDesignOutputDesignResolvedCommentsItemMarksItemPointsItem: Sendable, Hashable, Codable {
+    public var x: Double?
+    public var y: Double?
+
+    public init(x: Double? = nil, y: Double? = nil) {
+      self.x = x
+      self.y = y
+    }
+  }
+
+  public struct DesignsGetDesignOutputDesignResolvedCommentsItemMarksItem: Sendable, Hashable, Codable {
+    public var kind: DesignsGetDesignOutputDesignResolvedCommentsItemMarksItemKind?
+    public var points: [DesignsGetDesignOutputDesignResolvedCommentsItemMarksItemPointsItem]?
+    public var text: String?
+    public var said: String?
+
+    public init(kind: DesignsGetDesignOutputDesignResolvedCommentsItemMarksItemKind? = nil, points: [DesignsGetDesignOutputDesignResolvedCommentsItemMarksItemPointsItem]? = nil, text: String? = nil, said: String? = nil) {
+      self.kind = kind
+      self.points = points
+      self.text = text
+      self.said = said
+    }
+  }
+
+  public enum DesignsGetDesignOutputDesignResolvedCommentsItemRepliesItemAuthor: Sendable, Hashable, Codable {
+    case user
+    case agent
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "user": self = .user
+      case "agent": self = .agent
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .user: try container.encode("user")
+      case .agent: try container.encode("agent")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct DesignsGetDesignOutputDesignResolvedCommentsItemRepliesItem: Sendable, Hashable, Codable {
+    public var id: String?
+    public var author: DesignsGetDesignOutputDesignResolvedCommentsItemRepliesItemAuthor?
+    public var body: String?
+    public var createdAt: Double?
+
+    public init(id: String? = nil, author: DesignsGetDesignOutputDesignResolvedCommentsItemRepliesItemAuthor? = nil, body: String? = nil, createdAt: Double? = nil) {
+      self.id = id
+      self.author = author
+      self.body = body
+      self.createdAt = createdAt
     }
   }
 
@@ -4172,9 +4362,11 @@ public enum Studio {
     public var elementRole: String?
     public var elementName: String?
     public var elementTag: String?
+    public var marks: [DesignsGetDesignOutputDesignResolvedCommentsItemMarksItem]?
+    public var replies: [DesignsGetDesignOutputDesignResolvedCommentsItemRepliesItem]?
     public var resolvedAt: Double?
 
-    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, pin: Double? = nil, x: Double? = nil, y: Double? = nil, elementX: Double? = nil, elementY: Double? = nil, elementRole: String? = nil, elementName: String? = nil, elementTag: String? = nil, resolvedAt: Double? = nil) {
+    public init(id: String? = nil, screenId: String? = nil, step: String? = nil, selector: String? = nil, elementText: String? = nil, body: String? = nil, createdAt: Double? = nil, sent: Bool? = nil, pin: Double? = nil, x: Double? = nil, y: Double? = nil, elementX: Double? = nil, elementY: Double? = nil, elementRole: String? = nil, elementName: String? = nil, elementTag: String? = nil, marks: [DesignsGetDesignOutputDesignResolvedCommentsItemMarksItem]? = nil, replies: [DesignsGetDesignOutputDesignResolvedCommentsItemRepliesItem]? = nil, resolvedAt: Double? = nil) {
       self.id = id
       self.screenId = screenId
       self.step = step
@@ -4191,6 +4383,8 @@ public enum Studio {
       self.elementRole = elementRole
       self.elementName = elementName
       self.elementTag = elementTag
+      self.marks = marks
+      self.replies = replies
       self.resolvedAt = resolvedAt
     }
   }

@@ -1493,4 +1493,32 @@ export const MIGRATIONS: string[] = [
      );
    INSERT INTO design_pin_counters (design_id, next_pin)
      SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;`,
+  // Design comments as threads, sketches and screen versions (src/design/server/store.ts): replies to a
+  // comment (the user's and the agent's), the marks drawn with a comment (JSON, src/design/sketch.ts),
+  // and every state each screen has had, numbered from 1 per screen. Screens that exist now become version 1.
+  `CREATE TABLE IF NOT EXISTS design_comment_replies (
+       id TEXT PRIMARY KEY,
+       comment_id TEXT NOT NULL REFERENCES design_comments(id) ON DELETE CASCADE,
+       author TEXT NOT NULL,
+       body TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       sent_at INTEGER
+     );
+   CREATE INDEX IF NOT EXISTS design_comment_replies_comment ON design_comment_replies(comment_id, created_at);
+   ALTER TABLE design_comments ADD COLUMN marks TEXT NOT NULL DEFAULT '';
+   CREATE TABLE IF NOT EXISTS design_screen_versions (
+       design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+       screen_id TEXT NOT NULL,
+       version INTEGER NOT NULL,
+       title TEXT NOT NULL DEFAULT '',
+       caption TEXT NOT NULL DEFAULT '',
+       viewport TEXT NOT NULL DEFAULT 'desktop',
+       html TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       created_by TEXT NOT NULL DEFAULT '',
+       note TEXT NOT NULL DEFAULT '',
+       PRIMARY KEY (design_id, screen_id, version)
+     );
+   INSERT INTO design_screen_versions (design_id, screen_id, version, title, caption, viewport, html, created_at, created_by, note)
+     SELECT design_id, id, 1, title, caption, viewport, html, updated_at, '', '' FROM design_screens;`,
 ];

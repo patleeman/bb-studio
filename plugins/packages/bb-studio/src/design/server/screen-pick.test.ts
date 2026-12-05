@@ -136,3 +136,27 @@ it("passes C and Escape to the canvas, but not while typing", () => {
   document.querySelector<HTMLInputElement>("#email")!.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
   expect(posted.filter((message) => message.type === "comment-key" || message.type === "escape").map((message) => message.type)).toEqual(["comment-key", "escape"]);
 });
+
+it("names the elements under a sketch's marks: an arrow's ends, and what a box goes around", () => {
+  const box = (x: number, y: number, width: number, height: number) => ({ x, y, left: x, top: y, width, height, right: x + width, bottom: y + height, toJSON: () => ({}) });
+  const button = document.querySelector<HTMLElement>("#handoff")!;
+  vi.spyOn(button, "getBoundingClientRect").mockReturnValue(box(100, 60, 200, 40));
+  vi.spyOn(document.querySelector<HTMLElement>("#deposit")!, "getBoundingClientRect").mockReturnValue(box(300, 400, 100, 20));
+  vi.spyOn(document.querySelector<HTMLElement>(".sum")!, "getBoundingClientRect").mockReturnValue(box(200, 390, 500, 40));
+  const fromPoint = vi.spyOn(document, "elementFromPoint").mockImplementation((x, y) => (x >= 100 && x <= 300 && y >= 60 && y <= 100 ? button.querySelector("span") : null));
+  fromCanvas({ type: "describe", id: "req1", marks: [
+    { kind: "arrow", points: [{ x: 120, y: 80 }, { x: 5000, y: 10 }] },
+    { kind: "rect", points: [{ x: 295, y: 395 }, { x: 405, y: 425 }] },
+  ] });
+  const answer = posted.filter((message) => message.type === "described").at(-1)!;
+  expect(answer).toMatchObject({
+    id: "req1",
+    hits: [
+      { start: expect.objectContaining({ selector: "#handoff", role: "button", text: "Hand off to thread", rect: expect.objectContaining({ x: 100, width: 200 }) }), end: null },
+      { inside: expect.objectContaining({ selector: "#deposit", text: "$2,400" }) },
+    ],
+    // The comment pins to the element under the first mark's start.
+    anchor: expect.objectContaining({ selector: "#handoff", html: expect.stringMatching(/^<button id="handoff">/) }),
+  });
+  fromPoint.mockRestore();
+});

@@ -12,7 +12,7 @@ import { FramePins, playKey, type Layer } from "./comments";
 
 const PADDING = 32;
 
-export function PlayView({ designId, screen, step = "", layer, onClose }: { designId: string; screen: ScreenView; step?: string; layer?: Layer; onClose(): void }) {
+export function PlayView({ designId, screen, step = "", layer, onSketch, onClose }: { designId: string; screen: ScreenView; step?: string; layer?: Layer; onSketch?(on: boolean): void; onClose(): void }) {
   const { width, height } = frameSize(screen.viewport);
   const url = screenUrl(designId, screen.id, screen.updatedAt);
   const deck = isDeck(screen);
@@ -88,6 +88,11 @@ export function PlayView({ designId, screen, step = "", layer, onClose }: { desi
               <Icon name="Maximize2" className="size-4" />
             </button>
           </>
+        ) : null}
+        {layer && onSketch ? (
+          <button type="button" aria-pressed={layer.sketching} title="Sketch on the screen" className={cn("flex h-7 items-center gap-1.5 rounded px-2 text-xs", layer.sketching ? "bg-state-hover text-foreground" : "text-muted-foreground hover:bg-state-hover hover:text-foreground")} onClick={() => onSketch(!layer.sketching)}>
+            <Icon name="Edit" className="size-3.5" /> Sketch
+          </button>
         ) : null}
         <ExportPdfButton designId={designId} screen={screen} />
         <a href={screenDownloadUrl(designId, screen.id, screen.updatedAt)} download={`${screen.id}.html`} aria-label="Download HTML" title="Download HTML" className={ICON_BUTTON}>

@@ -4,6 +4,8 @@
 // as a percent of the frame (so it still lands near the spot when the
 // element is gone after a rewrite). Shared by the canvas and the server.
 
+import { MAX_PAGE_PERCENT } from "../kit/design-contract";
+
 export type Point = { x: number; y: number };
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Size = { width: number; height: number };
@@ -27,7 +29,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
 
 /** Furthest a point reaches down or across a long screen, in frame sizes (percent). */
-export const MAX_PAGE_PERCENT = 10_000;
+export { MAX_PAGE_PERCENT };
 const NO_SCROLL: Point = { x: 0, y: 0 };
 
 /**
@@ -93,7 +95,7 @@ const ROLE_WORDS: Record<string, string> = {
 };
 
 /** Roles whose text is a whole region's, not a name. */
-const CONTAINERS = new Set(["main", "navigation", "banner", "contentinfo", "complementary", "region", "form", "list", "table", "article", "dialog", "tabpanel", "listbox", "grid", "group", "toolbar", "menu", "tablist"]);
+export const CONTAINERS: ReadonlySet<string> = new Set(["main", "navigation", "banner", "contentinfo", "complementary", "region", "form", "list", "table", "article", "dialog", "tabpanel", "listbox", "grid", "group", "toolbar", "menu", "tablist"]);
 
 /** Roles plain tags imply, for comments that didn't record one. */
 const TAG_ROLES: Record<string, string> = { button: "button", a: "link", img: "img", input: "textbox", textarea: "textbox", select: "combobox", nav: "navigation", li: "listitem", p: "paragraph" };

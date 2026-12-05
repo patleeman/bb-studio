@@ -3,7 +3,8 @@
 // answers it over postMessage instead. A right-click (or a click in
 // comment mode) reports the spot and the element under it, so the canvas
 // can open a comment there; on request, and again as the screen scrolls, it
-// reports where pinned elements are, so the canvas can place their pins.
+// reports where pinned elements are, so the canvas can place their pins; and
+// it names the elements under the marks of a sketch.
 // Messages carry `bbDesign` so the screen's own messages pass untouched.
 // Bump SCREEN_SCRIPT_VERSION (src/shared.ts) whenever this script changes.
 
@@ -235,7 +236,60 @@ const SCREEN_AGENT = String.raw`(() => {
       located = data.selectors || [];
       locate();
     }
+    if (data.type === "describe") describe(data);
   });
+
+  // A sketch's marks, in frame pixels: the element under an arrow's ends or a text's point, and the
+  // element a box or a pen stroke goes around (the one whose box overlaps the mark's box most).
+  function info(element) {
+    if (!element) return null;
+    const html = element.outerHTML;
+    return {
+      selector: selectorFor(element),
+      html: html.length > 600 ? html.slice(0, 600) + "…" : html,
+      text: (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 300),
+      role: roleOf(element).slice(0, 40),
+      name: nameOf(element).replace(/\s+/g, " ").slice(0, 200),
+      rect: clientRectOf(element),
+    };
+  }
+  function under(point) {
+    if (!point || point.x < 0 || point.y < 0 || point.x > window.innerWidth || point.y > window.innerHeight) return null;
+    const element = document.elementFromPoint(point.x, point.y);
+    return element && !element.closest("[" + MARK + "]") && element !== document.documentElement ? subjectOf(element) : null;
+  }
+  function around(points) {
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    const area = Math.max(1, (box.right - box.left) * (box.bottom - box.top));
+    let best = null;
+    let bestScore = 0.25;
+    const all = document.body ? document.body.querySelectorAll("*") : [];
+    for (let index = 0; index < all.length && index < 5000; index++) {
+      const element = all[index];
+      if (element.closest("[" + MARK + "]") || /^(SCRIPT|STYLE|BR)$/.test(element.tagName)) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      const overlap = Math.max(0, Math.min(box.right, rect.right) - Math.max(box.left, rect.left)) * Math.max(0, Math.min(box.bottom, rect.bottom) - Math.max(box.top, rect.top));
+      if (!overlap) continue;
+      const score = overlap / (area + rect.width * rect.height - overlap);
+      if (score > bestScore) { best = element; bestScore = score; }
+    }
+    return best ? subjectOf(best) : null;
+  }
+  function describe(data) {
+    const hits = (data.marks || []).map((mark) => {
+      const points = mark.points || [];
+      if (mark.kind === "arrow") return { start: info(under(points[0])), end: info(under(points[points.length - 1])) };
+      if (mark.kind === "text") return { start: info(under(points[0])) };
+      return { inside: info(around(points)) };
+    });
+    const first = (data.marks || [])[0];
+    // The comment pins to the element under the first mark's start; the page itself when there's none.
+    const anchor = first ? under(first.points[0]) || (first.kind === "rect" || first.kind === "pen" ? around(first.points) : null) || document.body : null;
+    post({ type: "described", id: data.id, hits: hits, anchor: anchor ? Object.assign(info(anchor), { html: anchor.outerHTML.length > 4000 ? anchor.outerHTML.slice(0, 4000) + "…" : anchor.outerHTML }) : null, frame: frameSize(), scroll: scrollOf() });
+  }
 
   // Where pinned elements are now, in frame pixels; again whenever the screen scrolls or resizes.
   let located = [];
@@ -249,8 +303,9 @@ const SCREEN_AGENT = String.raw`(() => {
     }
     post({ type: "rects", rects, frame: frameSize(), scroll: scrollOf() });
   }
+  // Always: the canvas also needs the scroll to place a sketch's marks.
   const relocate = () => {
-    if (pending || !located.length) return;
+    if (pending) return;
     pending = true;
     requestAnimationFrame(() => { pending = false; locate(); });
   };

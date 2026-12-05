@@ -77,7 +77,7 @@ describe("design comments", () => {
       '<button id="handoff"><svg></svg><span>Hand off to thread</span></button>',
       "```",
       "",
-      `Change only what the comment asks, on screen 2a, with design_screen (op: edit). Then resolve it with design_review (op: resolve, commentIds: ["${comment.id}"]).`,
+      `Change only what the comment asks, on screen 2a, with design_screen (op: edit). Then resolve it with design_review (op: resolve, commentIds: ["${comment.id}"]). To answer in the comment's thread instead, use design_review (op: reply).`,
     ]);
   });
 
@@ -131,12 +131,13 @@ describe("the pin migration", () => {
   it("adds pin columns, numbers existing comments per design in creation order, and leaves them without a point", async () => {
     const { MIGRATIONS: STUDIO } = await import("../../migrations");
     const pins = STUDIO.findIndex((sql) => sql?.includes("ADD COLUMN pin INTEGER"));
-    // Appended, never edited in: it's the last statement that touches design_comments.
+    // Appended, never edited in: after the step column, and the store's copy matches.
     expect(pins).toBeGreaterThan(STUDIO.findIndex((sql) => sql?.includes("design_comments ADD COLUMN step")));
-    expect(STUDIO[pins]).toBe(MIGRATIONS.at(-1));
+    const own = MIGRATIONS.indexOf(STUDIO[pins]!);
+    expect(own).toBeGreaterThan(0);
 
     const db = new Database(":memory:");
-    for (const statement of MIGRATIONS.slice(0, -1)) db.exec(statement);
+    for (const statement of MIGRATIONS.slice(0, own)) db.exec(statement);
     db.exec("INSERT INTO designs (id, name, created_at, updated_at) VALUES ('d1', 'One', 1, 1), ('d2', 'Two', 1, 1)");
     const insert = db.prepare("INSERT INTO design_comments (id, design_id, screen_id, selector, body, created_at, resolved_at) VALUES (?, ?, '1a', 'p', 'x', ?, ?)");
     insert.run("c-late", "d1", 30, null);
@@ -156,6 +157,7 @@ describe("the pin migration", () => {
       { id: "c-other", pin: 1, x: null, y: null, element_x: null, element_role: "", element_name: "" },
     ]);
     // Old comments still read, and new ones number on from them.
+    for (const statement of MIGRATIONS.slice(own + 1)) db.exec(statement);
     const store = new DesignStore(db);
     const open = store.view("d1")!.comments.map((comment) => ({ id: comment.id, pin: comment.pin, x: comment.x, elementTag: comment.elementTag }));
     expect(open.sort((p, q) => p.pin - q.pin)).toEqual([

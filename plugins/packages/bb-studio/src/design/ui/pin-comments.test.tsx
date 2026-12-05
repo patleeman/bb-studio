@@ -119,7 +119,7 @@ it("C turns on comment mode for one click, and Escape turns it off", async () =>
   expect(mode.getAttribute("aria-pressed")).toBe("false");
 });
 
-it("puts pins at their points once the screen says where their elements are, and a pin opens its row in the list", async () => {
+it("puts pins at their points once the screen says where their elements are", async () => {
   const { fromScreen } = await render();
   expect($("[data-comment-pin='dcm_old']")).toBeNull();
   await fromScreen({ type: "rects", rects: { "#total": { x: 100, y: 100, width: 200, height: 40 } } });
@@ -131,10 +131,110 @@ it("puts pins at their points once the screen says where their elements are, and
   // Hovering shows the comment and its element.
   expect($("[data-pin-card='dcm_old']")!.textContent).toContain("Bigger total");
   expect($("[data-pin-card='dcm_old']")!.textContent).toContain('The "Total" paragraph');
+});
+
+/** Types into a field and presses Enter. */
+async function submit(field: HTMLTextAreaElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+}
+
+it("opens a pin's thread in a bubble beside the pin, to reply, resolve or delete it there", async () => {
+  const withThread = { ...pinned, sent: true, replies: [{ id: "dcr_1", author: "agent" as const, body: "Which total?", createdAt: 2 }] };
+  await act(async () => root.render(<DesignBoard design={{ ...design, threadId: "thr_design", comments: [withThread] }} />));
+  const frame = container.querySelector<HTMLIFrameElement>("iframe[title='Screen 1a']")!;
+  act(() => { window.dispatchEvent(new MessageEvent("message", { data: { bbDesign: true, type: "rects", rects: { "#total": { x: 100, y: 100, width: 200, height: 40 } } }, source: frame.contentWindow })); });
+  const pin = $("[data-comment-pin='dcm_old']")!;
   await act(async () => pin.click());
-  const row = $("[data-comment-thread='dcm_old']")!;
-  expect(row.dataset.active).toBe("true");
+  const bubble = $("[data-frame-pins='1a'] [data-comment-bubble='dcm_old']")!;
+  expect(bubble.closest<HTMLElement>("[style*='left']")!.style.left).toBe(pin.parentElement!.style.left);
+  expect(bubble.textContent).toContain("Bigger total");
+  expect(bubble.textContent).toContain("Which total?");
+  expect(bubble.textContent).toContain("Pin 4 · 1a · Sent to the agent");
+  // No list opened: the drawer stays closed.
+  expect($("[data-comments-drawer]")).toBeNull();
+
+  await submit(bubble.querySelector("textarea")!, "The grand total");
+  expect(call).toHaveBeenCalledWith("designs.replyComment", { id: "dcm_old", body: "The grand total" });
+
+  await act(async () => (bubble.querySelector("[data-testid='comment-resolve']") as HTMLElement).click());
+  expect(call).toHaveBeenCalledWith("designs.resolveComment", { id: "dcm_old", resolved: true });
+  expect($("[data-comment-bubble]")).toBeNull();
+
+  await act(async () => pin.click());
+  await act(async () => ($("[data-comment-bubble] button[aria-label='Delete comment']") as HTMLElement).click());
+  expect(call).toHaveBeenCalledWith("designs.deleteComment", { id: "dcm_old" });
+  expect($("[data-comment-bubble]")).toBeNull();
+});
+
+it("closes the bubble on Escape and when its pin is clicked again", async () => {
+  const { fromScreen } = await render();
+  await fromScreen({ type: "rects", rects: { "#total": { x: 100, y: 100, width: 200, height: 40 } } });
+  const pin = $("[data-comment-pin='dcm_old']")!;
+  await act(async () => pin.click());
+  expect($("[data-comment-bubble='dcm_old']")).not.toBeNull();
+  press($("[data-comment-bubble='dcm_old'] textarea")!, "Escape");
+  expect($("[data-comment-bubble]")).toBeNull();
+  await act(async () => pin.click());
+  await act(async () => pin.click());
+  expect($("[data-comment-bubble]")).toBeNull();
+});
+
+it("keeps the comments list in a drawer over the canvas, closed until the toolbar's count opens it", async () => {
+  const { fromScreen } = await render();
+  await fromScreen({ type: "rects", rects: { "#total": { x: 100, y: 100, width: 200, height: 40 } } });
+  expect($("[data-comments-drawer]")).toBeNull();
+  const toggle = $("button[aria-label='Comments']")!;
+  expect(toggle.textContent).toBe("1");
+  await act(async () => toggle.click());
+  const drawer = $("[data-comments-drawer]")!;
+  expect(drawer.closest("[data-frame-pins]")).toBeNull();
+  const row = drawer.querySelector<HTMLElement>("[data-comment-thread='dcm_old']")!;
   expect(row.textContent).toContain("Pin 4 · 1a");
+  // A row opens its pin's bubble on the canvas.
+  await act(async () => row.click());
+  expect($("[data-frame-pins='1a'] [data-comment-bubble='dcm_old']")).not.toBeNull();
+});
+
+it("draws a box in sketch mode, names what it goes around, and saves it with no note", async () => {
+  await render();
+  const frame = container.querySelector<HTMLIFrameElement>("iframe[title='Screen 1a']")!;
+  const screenWindow = { postMessage: vi.fn() };
+  Object.defineProperty(frame, "contentWindow", { value: screenWindow });
+  const buttonIn = (scope: ParentNode, text: string) => [...scope.querySelectorAll("button")].find((each) => each.textContent?.trim() === text) as HTMLElement;
+  await act(async () => buttonIn(container, "Sketch").click());
+  await act(async () => buttonIn($("[data-sketch-bar]")!, "Box").click());
+  const layer = $("[data-sketch-layer='1a']")!;
+  layer.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 1280, height: 800, right: 1280, bottom: 800, toJSON: () => ({}) });
+  const pointer = (type: string, x: number, y: number) => act(() => { layer.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 1 })); });
+  pointer("pointerdown", 100, 100);
+  pointer("pointermove", 300, 200);
+  pointer("pointerup", 300, 200);
+  expect($("[data-frame-pins='1a'] svg[aria-label='Sketch, 1 mark']")).not.toBeNull();
+
+  await act(async () => buttonIn($("[data-sketch-bar]")!, "Done").click());
+  const request = screenWindow.postMessage.mock.calls.map(([message]) => message as { type: string; id: string; marks: unknown }).find((message) => message.type === "describe")!;
+  expect(request.marks).toEqual([{ kind: "rect", points: [{ x: expect.closeTo(100, 0), y: 100 }, { x: expect.closeTo(300, 0), y: 200 }] }]);
+  const answer = new Event("message");
+  const sum = { role: "", name: "", text: "Total $42", html: '<div class="sum">', rect: { x: 100, y: 100, width: 200, height: 100 } };
+  Object.defineProperties(answer, {
+    data: { value: { bbDesign: true, type: "described", id: request.id, hits: [{ inside: sum }], anchor: { ...sum, selector: ".sum" } } },
+    source: { value: screenWindow },
+  });
+  await act(async () => { window.dispatchEvent(answer); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const said = 'Box around the <div> with text "Total $42" (x 100–300, y 100–200)';
+  expect(box()!.textContent).toContain(said);
+  await act(async () => buttonIn(box()!, "Save").click());
+  expect(call).toHaveBeenCalledWith("designs.addComment", expect.objectContaining({
+    selector: ".sum", body: "",
+    marks: [{ kind: "rect", points: [{ x: 7.81, y: 12.5 }, { x: 23.44, y: 25 }], said }],
+  }));
+  // Saved: the sketch is cleared and sketch mode left.
+  expect($("[data-sketch-bar]")).toBeNull();
+  expect($("svg[aria-label^='Sketch']")).toBeNull();
 });
 
 it("keeps a pin on its spot when its element is gone from the rewritten screen", async () => {

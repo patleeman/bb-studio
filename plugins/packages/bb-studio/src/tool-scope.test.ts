@@ -4,7 +4,7 @@ import { DEFER_LOADING_KEY, DEFER_NAMESPACE, LEAN_LOADED, LOADED, ON_DEMAND_EXTR
 // A conversation's full list, as Studio's configure() builds it.
 const CONVERSATION_FULL = [
   "pages_list", "pages_read", "pages_create", "pages_edit", "pages_comments",
-  "design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_comments", "design_resolve_comments",
+  "design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_comments", "design_resolve_comments", "design_reply_comment",
   "talk_list", "talk_read", "talk_search", "talk_make_notes", "whiteboard_update", "minis_update", "minis_data",
   "apps_list", "apps_read", "apps_create", "apps_live",
   "code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply",
@@ -53,7 +53,7 @@ describe("tool scope by thread kind", () => {
     // Every write a conversation has stays out.
     const writes = ["automation_create", "automation_update", "automation_run_now", "automation_delete", "automation_pause", "automation_resume", "runner_migrate",
       "bot_skill_edit", "bot_profile_update", "bot_state", "feed_publish", "feed_update", "feed_resolve", "studio_delete_items", "studio_move_items", "studio_tag_items",
-      "pages_create", "pages_edit", "pages_comments", "design_write_screen", "design_edit_screen", "whiteboard_update", "apps_create", "apps_live", "minis_update", "minis_data",
+      "pages_create", "pages_edit", "pages_comments", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_reply_comment", "whiteboard_update", "apps_create", "apps_live", "minis_update", "minis_data",
       "area_update", "theme", "presence", "workbench_open", "studio_workspace", "studio_open_items", "studio_close_tabs", "code_show", "code_edit",
       "bot_needs_you", "bot_finish_done", "conversation_continue_new", "conversation_adopt"];
     for (const name of writes) expect(reach(ask), name).not.toContain(name);
