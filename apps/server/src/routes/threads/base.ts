@@ -1,3 +1,4 @@
+import { assertRunLockAllowsCreate, assertRunLockAllowsUpdate, corruptMetadataIds } from "../../services/threads/thread-run-lock.fork.js";
 import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { askBeforeThreadDelete } from "../../services/threads/thread-delete-hooks.fork.js";
@@ -299,7 +300,7 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
         `Ignoring corrupt plugin metadata for thread ${threadId}, plugin ${payload.pluginId}`,
       );
     }
-    return context.json({ threads } satisfies PluginThreadMetadataListResponse);
+    return context.json({ threads, ...corruptMetadataIds(corruptThreadIds) } satisfies PluginThreadMetadataListResponse);
   });
 
   get(routes.running, (context) => {
@@ -397,6 +398,7 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.create, async (context, payload) => {
+    assertRunLockAllowsCreate(deps, context, payload);
     if (payload.sectionId) {
       requireThreadSection(deps, payload.sectionId);
     }
@@ -408,6 +410,7 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.fork, async (context, payload) => {
+    assertRunLockAllowsCreate(deps, context, payload);
     const thread = await createThreadForkFromRequest(deps, payload);
     return context.json(toThreadResponseFromThread(deps, { thread }), 201);
   });
@@ -442,6 +445,7 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
 
   patch(routes.update, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+    assertRunLockAllowsUpdate(deps, thread, payload);
     if (payload.parentThreadId) {
       assertValidParentThread(deps, {
         childThreadId: thread.id,

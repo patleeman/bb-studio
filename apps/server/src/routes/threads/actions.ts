@@ -1,3 +1,4 @@
+import { assertRunLockAllowsTurn } from "../../services/threads/thread-run-lock.fork.js";
 import { withCallerSender } from "../../services/threads/agent-sender.fork.js";
 import {
   operationComplete,
@@ -228,6 +229,7 @@ export function registerThreadActionRoutes(
 
   post(routes.send, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+    assertRunLockAllowsTurn(deps, thread, payload);
     return context.json(
       await acceptThreadSendRequest(deps, { payload: withCallerSender(payload, thread, resolveRequestSource(context, plugins.resolveRpcCaller)), thread }),
     );
@@ -235,6 +237,7 @@ export function registerThreadActionRoutes(
 
   post(routes.editMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+    assertRunLockAllowsTurn(deps, thread, payload);
     const environment = await requireThreadCommandEnvironment(deps, {
       thread,
     });
@@ -255,6 +258,7 @@ export function registerThreadActionRoutes(
 
   post(routes.createQueuedMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
+    assertRunLockAllowsTurn(deps, thread, payload);
     const queuedMessage = await createQueuedMessageForThread(deps, {
       payload,
       thread,
@@ -312,6 +316,7 @@ export function registerThreadActionRoutes(
   patch(routes.updateQueuedMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     ensureThreadQueueIsWritable(thread);
+    assertRunLockAllowsTurn(deps, thread, payload);
     if (
       payload.sendAt !== undefined &&
       payload.sendAt !== null &&
