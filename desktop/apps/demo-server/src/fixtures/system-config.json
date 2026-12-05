@@ -1048,7 +1048,7 @@
         "mod": true,
         "meta": false,
         "control": false,
-        "alt": true,
+        "alt": false,
         "shift": false
       },
       "when": {
@@ -2672,7 +2672,7 @@
         "mod": true,
         "meta": false,
         "control": false,
-        "alt": true,
+        "alt": false,
         "shift": false
       },
       "when": {
