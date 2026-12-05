@@ -7,9 +7,10 @@ import { defaultProfiles, type ProfileSettings } from "../profiles";
 
 const state = vi.hoisted(() => ({
   value: null as ProfileSettings | null,
+  notice: null as string | null,
   save: vi.fn(async (next: ProfileSettings) => next),
 }));
-vi.mock("./use-profiles", () => ({ useProfiles: () => ({ value: state.value, error: null, save: state.save }) }));
+vi.mock("./use-profiles", () => ({ useProfiles: () => ({ value: state.value, error: null, notice: state.notice, save: state.save }) }));
 vi.mock("../../ui/live", () => ({
   useLive: () => ({ data: { models: [{ providerId: "codex", model: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { providerId: "antigravity", model: "claude-opus-5-5", label: "Opus 5.5" }], bots: [{ id: "bot_1", name: "Chief" }] }, error: null, loading: false, refresh: () => {} }),
 }));
@@ -43,6 +44,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state.value = defaultProfiles();
+  state.notice = null;
   state.save.mockClear();
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
@@ -59,6 +61,14 @@ it("draws Instant and Work, marks the default for New, and shows a tier's defaul
   expect(select("Instant: Bot persona").disabled).toBe(true);
   expect(select("Instant: workspace").disabled).toBe(true);
   expect(select("Work: hand off to").disabled).toBe(true);
+});
+
+it("says when the saved profiles couldn't be read and these are the defaults", async () => {
+  await act(async () => { root.render(<ProfilesSection />); });
+  expect(host.querySelector('[data-testid="profiles-notice"]')).toBeNull();
+  state.notice = "The saved profiles couldn't be read (Every profile needs a name.). These are the defaults until you save; the saved ones are kept as a copy.";
+  await act(async () => { root.render(<ProfilesSection />); });
+  expect(host.querySelector('[data-testid="profiles-notice"]')?.textContent).toBe(state.notice);
 });
 
 it("saves an edit as the whole set, and a tier's default as an empty value", async () => {

@@ -89,26 +89,34 @@ describe("an ask's session and spawn", () => {
     return new AskStore(db);
   };
 
-  it("is an ask's session by its row until handed off, else by the spawn's metadata flag", () => {
+  it("is an ask's session by its row (read-only) unless it is what a chat became, else by the spawn's metadata flag", () => {
     const asks = store();
     expect(isAskSession(asks, "thr_new", { studioAsk: true })).toBe(true);
     expect(isAskSession(asks, "thr_new", null)).toBe(false);
-    asks.insert({ threadId: "thr_a", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "field" });
+    asks.insert({ threadId: "thr_a", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "new" });
     expect(isAskSession(asks, "thr_a", null)).toBe(true);
     asks.handedOff("thr_a", "thr_a_fork", "work");
-    expect(isAskSession(asks, "thr_a", { studioAsk: true })).toBe(false);
+    // Handed off as a new conversation, the chat itself stays a read-only chat.
+    expect(isAskSession(asks, "thr_a", null)).toBe(true);
     // The conversation it was handed off as gets the Bot's setup.
     expect(isAskSession(asks, "thr_a_fork", { studioAsk: true })).toBe(false);
-    // Handed off in place: the same thread is a Work thread now, whatever flag a stale read still shows.
+    // In place: locked while it moves, a Work thread once unlocked, whatever flag a stale read still shows.
     asks.insert({ threadId: "thr_c", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "new" });
+    asks.moved("thr_c", "work");
     expect(isAskSession(asks, "thr_c", null)).toBe(true);
+    asks.unlocked("thr_c");
+    expect(isAskSession(asks, "thr_c", { studioAsk: true })).toBe(false);
     asks.handedOff("thr_c", "thr_c", "work");
     expect(isAskSession(asks, "thr_c", { studioAsk: true })).toBe(false);
+    // Kept in place by an earlier version (no thread recorded): a thread.
+    asks.insert({ threadId: "thr_d", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "home" });
+    asks.handedOff("thr_d", null as never, null);
+    expect(isAskSession(asks, "thr_d", null)).toBe(false);
   });
 
   it("never takes a fork of an ask for an ask, though it copied the flag", () => {
     const asks = store();
-    asks.insert({ threadId: "thr_b", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "field" });
+    asks.insert({ threadId: "thr_b", title: "t", question: "q", tier: "fast", providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "new" });
     expect(isAskSession(asks, "thr_b_fork", { studioAsk: true }, { sourceThreadId: "thr_b", originKind: "fork" })).toBe(false);
     expect(isAskSession(asks, "thr_b_fork", { studioAsk: true }, { sourceThreadId: null, originKind: "fork" })).toBe(false);
     expect(isAskSession(asks, "thr_new", { studioAsk: true }, { sourceThreadId: null, originKind: null })).toBe(true);

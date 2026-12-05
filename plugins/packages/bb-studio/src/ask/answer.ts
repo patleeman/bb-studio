@@ -95,6 +95,17 @@ export function segmentsOf(body: string): AskSegment[] {
   return segments;
 }
 
+/** An answer as text to show or quote elsewhere: its ```ask blocks as one line each (the hand-off offer, the cards' titles). */
+export function readableAnswer(body: string): string {
+  return segmentsOf(body).map((segment) => {
+    if (segment.kind === "markdown") return segment.text;
+    const block = segment.block;
+    if (!block) return "";
+    if (block.handoff) return `Offered to hand off: ${block.handoff}`;
+    return block.cards.length ? `Cards: ${block.cards.map((card) => card.title).join(", ")}` : "";
+  }).filter(Boolean).join("\n\n");
+}
+
 export function hostOf(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }

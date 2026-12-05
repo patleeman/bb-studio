@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBtwDraft, parseAskBlock, parseBtw, segmentsOf, splitUsed, summaryOf, titleOf, toolLabel } from "./answer";
+import { isBtwDraft, parseAskBlock, parseBtw, readableAnswer, segmentsOf, splitUsed, summaryOf, titleOf, toolLabel } from "./answer";
 import { emptyState, exchangesOf, foldEvents, requestText } from "./exchanges";
 
 describe("an ask's answer", () => {
@@ -47,6 +47,14 @@ describe("an ask's answer", () => {
     expect(toolLabel({ type: "mcpToolCall", server: "bb-bridge", tool: "pages_read" })).toBe("Studio");
     expect(toolLabel({ type: "toolCall", tool: "ToolSearch" })).toBeNull();
     expect(toolLabel({ type: "agentMessage" })).toBeNull();
+  });
+});
+
+describe("an answer shown elsewhere", () => {
+  it("keeps the text and turns each ask block into one line", () => {
+    expect(readableAnswer("I can't set reminders.\n\n```ask\n{\"handoff\":\"Set a reminder for 6pm.\"}\n```")).toBe("I can't set reminders.\n\nOffered to hand off: Set a reminder for 6pm.");
+    expect(readableAnswer("Two picks:\n```ask\n{\"cards\":[{\"title\":\"A\"},{\"title\":\"B\"}]}\n```\nBoth light.")).toBe("Two picks:\n\nCards: A, B\n\nBoth light.");
+    expect(readableAnswer("```ask\nnot json\n```")).toBe("");
   });
 });
 

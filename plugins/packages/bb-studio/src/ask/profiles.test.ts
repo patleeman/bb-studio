@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkProfiles, defaultProfiles, handOffTarget, INSTANT_ID, isReadOnly, newProfileId, parseAutoModel, ProfileStore, PROFILES_KV_KEY, WORK_ID, type ProfileSettings } from "./profiles";
+import { checkProfiles, defaultProfiles, handOffTarget, INSTANT_ID, isReadOnly, newProfileId, parseAutoModel, ProfileStore, PROFILES_BACKUP_KV_KEY, PROFILES_KV_KEY, WORK_ID, type ProfileSettings } from "./profiles";
 
 function kv(initial: Record<string, unknown> = {}) {
   const values = new Map(Object.entries(initial));
@@ -81,8 +81,21 @@ describe("the profile store", () => {
     expect(await profiles.set(edited)).toMatchObject({ newDefault: WORK_ID, profiles: [{ id: INSTANT_ID }, { name: "Deep work", changes: "full" }] });
     await expect(profiles.set({ profiles: [] })).rejects.toThrow("at least one");
     expect((await new ProfileStore(store).get()).profiles[1]!.name).toBe("Deep work");
-    // A stored value that no longer checks is replaced by the defaults.
-    store.values.set(PROFILES_KV_KEY, { profiles: "broken" });
-    expect((await new ProfileStore(store).get()).profiles.map((each) => each.id)).toEqual([INSTANT_ID, WORK_ID]);
+    expect(new ProfileStore(store).notice()).toBeNull();
+  });
+
+  it("never overwrites a stored value that no longer checks: keeps a copy, uses the defaults and says so until a save", async () => {
+    const store = kv();
+    const broken = { profiles: "broken" };
+    store.values.set(PROFILES_KV_KEY, broken);
+    const profiles = new ProfileStore(store, () => 7);
+    expect((await profiles.get()).profiles.map((each) => each.id)).toEqual([INSTANT_ID, WORK_ID]);
+    expect(store.values.get(PROFILES_KV_KEY)).toBe(broken);
+    expect(store.values.get(PROFILES_BACKUP_KV_KEY)).toEqual({ at: 7, error: expect.any(String), value: broken });
+    expect(profiles.notice()).toMatch(/^The saved profiles couldn't be read \(.+\)\. These are the defaults until you save; the saved ones are kept as a copy\.$/);
+    await profiles.set(defaultProfiles());
+    expect(profiles.notice()).toBeNull();
+    expect(store.values.get(PROFILES_KV_KEY)).toEqual(defaultProfiles());
+    expect(store.values.get(PROFILES_BACKUP_KV_KEY)).toMatchObject({ value: broken });
   });
 });

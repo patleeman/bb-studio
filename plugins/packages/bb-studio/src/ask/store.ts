@@ -5,11 +5,16 @@
 // Hand off (src/ask/service.ts) makes the chat itself a Work thread, so its row
 // points at its own thread and it isn't hidden any more; when it can't, it
 // starts a new conversation, the row points at that, and the chat stays hidden.
+// In place, the row goes through three states: moved (handed_off_to set, still
+// locked and hidden), unlocked (kept_thread_id is its own thread: a Work
+// thread now) and handed off (kept_at, once the turn that continues it was
+// sent). A hand-off that stopped part way finishes on the next press.
 import type Database from "better-sqlite3";
 import type { AskTier } from "./route";
 
-export type AskOrigin = "new" | "field" | "btw" | "home" | "item";
-export const ASK_ORIGINS: readonly AskOrigin[] = ["new", "field", "btw", "home", "item"];
+/** Where a chat was started. Ask v1's field ("field" in old rows) reads as New. */
+export type AskOrigin = "new" | "btw" | "home" | "item";
+export const ASK_ORIGINS: readonly AskOrigin[] = ["new", "btw", "home", "item"];
 
 export interface AskRow {
   threadId: string;
@@ -61,7 +66,7 @@ function row(raw: Raw): AskRow {
     threadId: raw.thread_id, title: raw.title, question: raw.question, summary: raw.summary, used: raw.used,
     tier: raw.tier === "strong" ? "strong" : "fast", providerId: raw.provider_id, model: raw.model, tools: list(raw.tools),
     contextThreadId: raw.context_thread_id, contextTitle: raw.context_title,
-    origin: ASK_ORIGINS.find((each) => each === raw.origin) ?? "field",
+    origin: ASK_ORIGINS.find((each) => each === raw.origin) ?? "new",
     turns: raw.turns, keptAt: raw.kept_at, keptThreadId: raw.kept_thread_id ?? null, addedTo: list(raw.added_to), createdAt: raw.created_at, updatedAt: raw.updated_at,
     profileId: raw.profile_id || "instant", handedOffTo: raw.handed_off_to ?? null, handoffSeq: raw.handoff_seq ?? null,
   };
@@ -78,7 +83,7 @@ export class AskStore {
 
   private ids(): Set<string> {
     if (!this.hiddenIds) {
-      this.hiddenIds = new Set((this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL OR (kept_thread_id IS NOT NULL AND kept_thread_id != thread_id)").all() as { thread_id: string }[]).map((each) => each.thread_id));
+      this.hiddenIds = new Set((this.db.prepare(`SELECT thread_id FROM asks WHERE (kept_thread_id IS NOT NULL AND kept_thread_id != thread_id) OR (kept_thread_id IS NULL AND kept_at IS NULL)`).all() as { thread_id: string }[]).map((each) => each.thread_id));
     }
     return this.hiddenIds;
   }
@@ -114,9 +119,9 @@ export class AskStore {
     return raw ? row(raw) : null;
   }
 
-  /** Every chat not handed off, by its thread id. */
+  /** Every chat still locked (not handed off, nor unlocked by a hand-off in place), by its thread id. */
   openIds(): string[] {
-    return (this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL").all() as { thread_id: string }[]).map((each) => each.thread_id);
+    return (this.db.prepare("SELECT thread_id FROM asks WHERE kept_at IS NULL AND kept_thread_id IS NULL").all() as { thread_id: string }[]).map((each) => each.thread_id);
   }
 
   get(threadId: string): AskRow | null {
@@ -159,10 +164,15 @@ export class AskStore {
     if (keptThreadId === threadId) this.ids().delete(threadId);
   }
 
-  /** A hand-off in place that failed before the chat changed provider: it is an Instant chat again, hidden. */
-  undoHandOff(threadId: string): void {
-    this.db.prepare("UPDATE asks SET kept_at = NULL, kept_thread_id = NULL, handed_off_to = NULL, handoff_seq = NULL, updated_at = ? WHERE thread_id = ?").run(this.now(), threadId);
-    this.ids().add(threadId);
+  /** Handed off in place, step one: core moved the chat to profile `to`'s model. It is still locked and hidden. */
+  moved(threadId: string, to: string): void {
+    this.db.prepare("UPDATE asks SET handed_off_to = COALESCE(handed_off_to, ?), updated_at = ? WHERE thread_id = ? AND kept_at IS NULL").run(to, this.now(), threadId);
+  }
+
+  /** Step two: its Instant flags are gone; it is a thread of the target now, and nothing hides it. Done once handedOff(). */
+  unlocked(threadId: string): void {
+    this.db.prepare("UPDATE asks SET kept_thread_id = thread_id, updated_at = ? WHERE thread_id = ? AND kept_at IS NULL").run(this.now(), threadId);
+    this.ids().delete(threadId);
   }
 
   /** The hand-off turn's message: the divider sits above it. */

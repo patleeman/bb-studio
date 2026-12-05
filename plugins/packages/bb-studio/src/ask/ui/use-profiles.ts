@@ -7,21 +7,22 @@ import { useCall } from "../../ui/live";
 import { PROFILES_CHANGED_CHANNEL } from "../contract";
 import type { ProfileSettings } from "../profiles";
 
-export function useProfiles(): { value: ProfileSettings | null; error: string | null; save(next: ProfileSettings): Promise<void> } {
+export function useProfiles(): { value: ProfileSettings | null; error: string | null; notice: string | null; save(next: ProfileSettings): Promise<void> } {
   const call = useCall();
   const [value, setValue] = useState<ProfileSettings | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(value);
   latest.current = value;
   const load = useCallback(() => {
-    void call("profiles.get", {}).then((next) => { setValue(next); setError(null); }, (cause: unknown) => setError(errorMessage(cause)));
+    void call("profiles.get", {}).then(({ notice: why, ...next }) => { setValue(next); setNotice(why ?? null); setError(null); }, (cause: unknown) => setError(errorMessage(cause)));
   }, [call]);
   useEffect(load, [load]);
   useRealtime(PROFILES_CHANGED_CHANNEL, load);
   const save = useCallback(async (next: ProfileSettings) => {
     const before = latest.current;
     setValue(next);
-    try { setValue(await call("profiles.set", next)); setError(null); } catch (cause) { setValue(before); setError(errorMessage(cause)); throw cause; }
+    try { setValue(await call("profiles.set", next)); setNotice(null); setError(null); } catch (cause) { setValue(before); setError(errorMessage(cause)); throw cause; }
   }, [call]);
-  return { value, error, save };
+  return { value, error, notice, save };
 }

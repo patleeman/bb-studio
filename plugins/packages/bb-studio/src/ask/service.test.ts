@@ -4,7 +4,7 @@ import { MIGRATIONS } from "../migrations";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { ADDED_TO_THREAD_NOTE } from "./instructions";
 import { defaultProfiles, type ProfileSettings } from "./profiles";
-import { AskError, AskService, askOwnsModJ, askPermissionMode, ASK_COMMAND, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
+import { AskError, AskService, askOwnsModJ, askPermissionMode, bbDefaultPermission, ASK_COMMAND, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
 import { AskStore } from "./store";
 
 function db() {
@@ -53,7 +53,7 @@ function fakeSdk() {
     },
     providers: {
       // Antigravity is signed in too: Ask never uses it (it can't keep an ask read-only).
-      list: vi.fn(async () => [CODEX, { id: "antigravity", available: true, capabilities: { permissionModes: ["auto", "full"] } }]),
+      list: vi.fn(async (): Promise<Record<string, unknown>[]> => [CODEX, { id: "antigravity", available: true, capabilities: { permissionModes: ["auto", "full"] }, reasoningLevels: [{ id: "low" }, { id: "medium" }, { id: "high" }] }]),
       models: vi.fn(async ({ providerId }: { providerId: string }) => providerId === "codex"
         ? { models: [{ model: "gpt-6-luna", displayName: "GPT-6-Luna" }, { model: "gpt-6.2-sol", displayName: "GPT-6.2-Sol" }] }
         : providerId === "antigravity" ? { models: [{ model: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5" }, { model: "claude-opus-5-5", displayName: "Claude Opus 5.5" }] } : { models: [] }),
@@ -166,9 +166,9 @@ describe("Ask's service", () => {
       updates.push(args);
       return {};
     });
-    store.insert({ threadId: "thr_old", title: "Old", question: "Old?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "field" });
-    store.insert({ threadId: "thr_gone", title: "Gone", question: "Gone?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "field" });
-    store.insert({ threadId: "thr_kept", title: "Kept", question: "Kept?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "field" });
+    store.insert({ threadId: "thr_old", title: "Old", question: "Old?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "new" });
+    store.insert({ threadId: "thr_gone", title: "Gone", question: "Gone?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "new" });
+    store.insert({ threadId: "thr_kept", title: "Kept", question: "Kept?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "new" });
     store.handedOff("thr_kept", "thr_conversation9", "work");
     expect(await service.seal()).toBe(1);
     expect(updates).toEqual([{ threadId: "thr_old", set: ASK_THREAD_METADATA }]);
@@ -211,6 +211,14 @@ describe("Ask's service", () => {
     expect((await service.start({ text: "Plan the trip" })).ask).toBeNull();
     // /btw with no profile named: Instant, whatever New's default is.
     expect((await service.start({ text: "what is it?", contextThreadId: "thr_work", origin: "btw" })).ask).toMatchObject({ profileId: "instant" });
+    // Instant changed to make changes: any read-only profile; none, and it says what to do.
+    const [instant, work] = profiles.profiles;
+    const quiet = { ...instant!, id: "quiet", name: "Quiet", handOffTo: null };
+    profiles = { ...profiles, profiles: [{ ...instant!, changes: "auto", model: { kind: "bot" }, bot: "primary" }, work!, quiet] };
+    expect((await service.start({ text: "what is it?", contextThreadId: "thr_work", origin: "btw" })).ask).toMatchObject({ profileId: "quiet" });
+    profiles = { ...profiles, profiles: profiles.profiles.slice(0, 2) };
+    await expect(service.start({ text: "what is it?", contextThreadId: "thr_work", origin: "btw" })).rejects.toThrow("No read-only profile");
+    profiles = { ...profiles, profiles: [instant!, work!] };
     const plain = { ...profiles.profiles[1]!, id: "plain", name: "Plain", bot: "none", workspace: "none" as const, changes: "accept-edits" as const, model: { kind: "fixed" as const, providerId: "antigravity", model: "claude-sonnet-5-5", reasoningLevel: null } };
     profiles = { ...profiles, profiles: [...profiles.profiles, plain] };
     const { ask } = await service.start({ text: "Tidy my notes", profileId: "plain" });
@@ -373,7 +381,7 @@ describe("Ask's service", () => {
 
   describe("in place", () => {
     let metadata: Map<string, Record<string, unknown>>;
-    let moves: { threadId: string; body: Record<string, unknown> }[];
+    let moves: { threadId: string; body: Record<string, unknown>; locked: boolean }[];
     let prepared: unknown[];
     let moveResult: AskMoveResult;
     let dryResult: AskMoveResult;
@@ -399,7 +407,7 @@ describe("Ask's service", () => {
         return made;
       });
       service = make({
-        move: async (threadId, body) => { moves.push({ threadId, body }); return body.dryRun ? dryResult : moveResult; },
+        move: async (threadId, body) => { moves.push({ threadId, body, locked: metadata.get(threadId)?.[ASK_METADATA_KEY] === true }); return body.dryRun ? dryResult : moveResult; },
         prepareMove: async (_threadId, input) => { prepared.push(input); return { ok: true }; },
       });
     });
@@ -414,10 +422,13 @@ describe("Ask's service", () => {
       for (const key of ASK_METADATA_KEYS) expect(Object.hasOwn(after, key)).toBe(false);
       expect(after).toEqual({ botConversation: "bot_1" });
       // A dry run first, then the move to Work's model, which drops the provider session (the next turn rebuilds it).
+      // Work's permission is said outright (BB's default, as Work starts it), never Instant's left to carry over.
       expect(moves.map((each) => each.body)).toEqual([
-        { providerId: "antigravity", model: "claude-opus-5-5", dryRun: true },
-        { providerId: "antigravity", model: "claude-opus-5-5" },
+        { providerId: "antigravity", model: "claude-opus-5-5", permissionMode: "auto", dryRun: true },
+        { providerId: "antigravity", model: "claude-opus-5-5", permissionMode: "auto" },
       ]);
+      // It moves while still locked: nothing runs unlocked on the old session.
+      expect(moves.every((each) => each.locked)).toBe(true);
       expect(prepared).toEqual([{ from: { providerId: "codex", model: "gpt-6-luna" }, to: { providerId: "antigravity", model: "claude-opus-5-5" } }]);
       expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
       expect(fake.threads.get(threadId)?.archived).toBeUndefined();
@@ -454,11 +465,12 @@ describe("Ask's service", () => {
       expect(moves).toHaveLength(2);
     });
 
-    it("puts the lockdown back when the move fails: still an Instant chat, hidden", async () => {
+    it("changes nothing when the move fails: still an Instant chat, locked and hidden", async () => {
       const { threadId } = await service.start({ text: "Remind me at 5pm" });
       fake.answer(threadId, "I can't.");
       moveResult = { ok: false, code: "permission_widening", message: "too wide" };
       await expect(service.handOff(threadId)).rejects.toThrow("Couldn't move the chat to Work (too wide)");
+      expect(fake.sdk.threads.updatePluginMetadata).not.toHaveBeenCalled();
       expect(metadata.get(threadId)).toEqual(ASK_THREAD_METADATA);
       expect(store.get(threadId)).toMatchObject({ keptAt: null, keptThreadId: null, handedOffTo: null });
       expect(store.hidden(threadId)).toBe(true);
@@ -466,10 +478,54 @@ describe("Ask's service", () => {
       expect(adopted).toEqual([]);
     });
 
+    it("says what failed after the move, and the next press finishes it without moving again", async () => {
+      const { threadId } = await service.start({ text: "Remind me at 5pm" });
+      fake.answer(threadId, "I can't.");
+      const send = fake.sdk.threads.send.getMockImplementation()!;
+      fake.sdk.threads.send.mockImplementationOnce(async () => { throw new Error("server busy"); });
+      await expect(service.handOff(threadId)).rejects.toThrow("Moved to Work, but couldn't send your question (server busy). Hand it off again to finish.");
+      // Moved and unlocked, not handed off: the chat still offers Hand off.
+      expect(store.get(threadId)).toMatchObject({ keptAt: null, keptThreadId: threadId, handedOffTo: "work" });
+      expect(store.hidden(threadId)).toBe(false);
+      expect(metadata.get(threadId)).toEqual({ botConversation: "bot_1" });
+      fake.sdk.threads.send.mockImplementation(send);
+      expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
+      expect(moves.filter((each) => !each.body.dryRun)).toHaveLength(1);
+      expect(store.get(threadId)!.keptAt).not.toBeNull();
+      expect(store.get(threadId)!.handoffSeq).toEqual(expect.any(Number));
+    });
+
+    it("tries the unlock twice; when it still fails the chat stays locked and hidden, and the next press unlocks it", async () => {
+      const { threadId } = await service.start({ text: "Remind me at 5pm" });
+      fake.answer(threadId, "I can't.");
+      const threads = fake.sdk.threads as unknown as { updatePluginMetadata: ReturnType<typeof vi.fn> };
+      const unlock = threads.updatePluginMetadata.getMockImplementation()!;
+      threads.updatePluginMetadata.mockImplementationOnce(async () => { throw new Error("flaky"); });
+      expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
+      expect(threads.updatePluginMetadata).toHaveBeenCalledTimes(2);
+
+      const second = await service.start({ text: "Tag this page" });
+      fake.answer(second.threadId, "I can't.");
+      threads.updatePluginMetadata.mockImplementation(async () => { throw new Error("down"); });
+      await expect(service.handOff(second.threadId)).rejects.toThrow("Moved to Work, but couldn't unlock it (down)");
+      expect(metadata.get(second.threadId)).toEqual(ASK_THREAD_METADATA);
+      expect(store.get(second.threadId)).toMatchObject({ keptAt: null, keptThreadId: null, handedOffTo: "work" });
+      expect(store.hidden(second.threadId)).toBe(true);
+      expect(fake.threads.get(second.threadId)).toMatchObject({ visibility: "hidden" });
+      // The startup seal keeps it locked meanwhile.
+      expect(store.openIds()).toContain(second.threadId);
+      threads.updatePluginMetadata.mockImplementation(unlock);
+      const moved = moves.filter((each) => !each.body.dryRun).length;
+      expect(await service.handOff(second.threadId)).toEqual({ threadId: second.threadId, inPlace: true });
+      expect(moves.filter((each) => !each.body.dryRun)).toHaveLength(moved);
+      expect(metadata.get(second.threadId)).toEqual({ botConversation: "bot_1" });
+      expect(store.get(second.threadId)!.keptAt).not.toBeNull();
+    });
+
     it("hands off as a new conversation when Work runs on the chat's own model (a move can't start a new session)", async () => {
       service = make({
         botModel: () => ({ providerId: "codex", model: "gpt-6-luna" }),
-        move: async (threadId, body) => { moves.push({ threadId, body }); return { ok: true, status: "already-moved" }; },
+        move: async (threadId, body) => { moves.push({ threadId, body, locked: true }); return { ok: true, status: "already-moved" }; },
         prepareMove: async () => ({ ok: true }),
       });
       const { threadId } = await service.start({ text: "Remind me at 5pm" });
@@ -522,6 +578,20 @@ describe("Ask's service", () => {
     // Only asks.
     service.pending("thr_other", approval);
     expect(fake.sdk.threads.interactions.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a reasoning level the provider doesn't list to BB", async () => {
+    service = make({ botModel: () => ({ providerId: "antigravity", model: "claude-opus-5-5", reasoning: "ultra" }) });
+    await service.start({ text: "Plan the trip", profileId: "work", origin: "new" });
+    expect(conversations.at(-1)!.request.reasoningLevel).toBeUndefined();
+    expect(conversations.at(-1)!.request.executionInputSources.reasoningLevel).toBeUndefined();
+  });
+
+  it("names BB's own start permission for a hand-off that leaves it to BB", () => {
+    expect(bbDefaultPermission(["accept-edits", "auto", "full"])).toBe("auto");
+    expect(bbDefaultPermission([])).toBe("auto");
+    expect(bbDefaultPermission(["accept-edits", "full"])).toBe("full");
+    expect(bbDefaultPermission(["accept-edits"])).toBe("accept-edits");
   });
 
   it("falls back past a provider that runs only with full access", async () => {
@@ -581,7 +651,7 @@ describe("AskStore", () => {
   it("hides a chat's own thread, handed off as a new thread or not, but not one handed off in place; reloads the set from the table", () => {
     const database = db();
     const store = new AskStore(database);
-    const base = { title: "t", question: "q", tier: "fast" as const, providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "field" as const };
+    const base = { title: "t", question: "q", tier: "fast" as const, providerId: "p", model: "m", contextThreadId: null, contextTitle: null, origin: "new" as const };
     store.insert({ threadId: "thr_a", ...base });
     store.insert({ threadId: "thr_b", ...base });
     store.insert({ threadId: "thr_c", ...base });
@@ -599,7 +669,7 @@ describe("AskStore", () => {
     expect(store.hidden(null)).toBe(false);
   });
 
-  it("makes every chat from before profiles an Instant one, and undoes a hand-off that failed", () => {
+  it("makes every chat from before profiles an Instant one, and hides a chat until a hand-off in place unlocks it", () => {
     const database = new Database(":memory:");
     const migrations = MIGRATIONS.filter(Boolean);
     const before = migrations.findIndex((sql) => sql.includes("profile_id"));
@@ -607,13 +677,21 @@ describe("AskStore", () => {
     database.prepare("INSERT INTO asks (thread_id, title, question, tier, provider_id, model, origin, created_at, updated_at) VALUES ('thr_old', 't', 'q', 'fast', 'codex', 'gpt-6-luna', 'field', 1, 1)").run();
     for (const sql of migrations.slice(before)) database.exec(sql);
     const store = new AskStore(database);
-    expect(store.get("thr_old")).toMatchObject({ profileId: "instant", handedOffTo: null, handoffSeq: null });
+    // Ask v1's field chats read as New's.
+    expect(store.get("thr_old")).toMatchObject({ profileId: "instant", handedOffTo: null, handoffSeq: null, origin: "new" });
+    store.moved("thr_old", "work");
+    expect(store.hidden("thr_old")).toBe(true);
+    expect(store.openIds()).toEqual(["thr_old"]);
+    store.unlocked("thr_old");
+    expect(store.hidden("thr_old")).toBe(false);
+    expect(store.hidden("thr_old")).toBe(new AskStore(database).hidden("thr_old"));
+    // Unlocked, the startup seal leaves it alone.
+    expect(store.openIds()).toEqual([]);
+    expect(store.get("thr_old")).toMatchObject({ keptAt: null, keptThreadId: "thr_old", handedOffTo: "work" });
     store.handedOff("thr_old", "thr_old", "work");
     store.handoffAt("thr_old", 42);
     expect(store.hidden("thr_old")).toBe(false);
     expect(store.get("thr_old")).toMatchObject({ handedOffTo: "work", handoffSeq: 42, keptThreadId: "thr_old" });
-    store.undoHandOff("thr_old");
-    expect(store.hidden("thr_old")).toBe(true);
-    expect(store.get("thr_old")).toMatchObject({ keptAt: null, keptThreadId: null, handedOffTo: null, handoffSeq: null });
+    expect(store.get("thr_old")!.keptAt).not.toBeNull();
   });
 });

@@ -22,15 +22,18 @@ export interface AskWiringDeps {
 }
 
 /**
- * Whether a session is an Instant chat's: a stored chat not handed off, or (before its row exists) one spawned with
- * the ask flag. A fork never is (a chat is spawned, never forked): a fork of a chat (BB's Fork conversation) copies the
+ * Whether a session is an Instant chat's (read-only). Not when the thread is what a chat became: the chat itself
+ * once a hand-off in place unlocked it, or the new conversation a chat was handed off as. Every other chat's own
+ * thread is, handed off or not (a chat handed off as a new conversation stays a read-only chat), except a chat an
+ * earlier version kept in place (kept, with no thread recorded). Before its row exists: one spawned with the ask
+ * flag. A fork never is (a chat is spawned, never forked): a fork of a chat (BB's Fork conversation) copies the
  * chat's metadata, and it must get a conversation's tools, not a chat's reads.
  */
 export function isAskSession(asks: AskStore, threadId: string, pluginMetadata: Record<string, unknown> | null | undefined, thread?: { sourceThreadId?: string | null; originKind?: string | null }): boolean {
   if (thread?.sourceThreadId || thread?.originKind === "fork") return false;
   if (asks.ofThread(threadId)?.keptThreadId === threadId) return false;
   const row = asks.get(threadId);
-  if (row) return row.keptAt == null;
+  if (row) return !(row.keptAt != null && row.keptThreadId == null);
   return pluginMetadata?.[ASK_METADATA_KEY] === true;
 }
 
@@ -95,8 +98,11 @@ export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs }: AskWir
       return { ask: row != null, instant: !!row && row.keptAt == null, id: row?.threadId ?? null, handoff: row ? await service.handoffMark(threadId) : null };
     }),
     "ask.shortcut": (_input, context) => run(context, () => service.shortcut()),
-    "profiles.get": (_input, context) => run(context, () => profiles.get()),
+    "profiles.get": (_input, context) => run(context, async () => ({ ...await profiles.get(), notice: profiles.notice() })),
     "profiles.set": (input, context) => run(context, async () => {
+      const known = new Set(bots.list().map((bot) => bot.id));
+      const missing = input.profiles.find((profile) => profile.bot !== "none" && profile.bot !== "primary" && !known.has(profile.bot));
+      if (missing) throw new AskError(`${missing.name}'s Bot doesn't exist: pick another.`);
       try {
         const saved = await profiles.set(input);
         bb.realtime.publish(PROFILES_CHANGED_CHANNEL, {});
@@ -108,6 +114,8 @@ export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs }: AskWir
     "profiles.catalog": (_input, context) => run(context, async () => ({ models: await service.models(), bots: botList() })),
   });
 
+  // Read once now: the first read takes Instant's models from Ask v1's settings before any settings save can drop them.
+  void profiles.get().catch((error) => bb.log.warn(`Ask: reading the profiles failed: ${String((error as Error)?.message ?? error)}`));
   void service.seal().catch((error) => bb.log.warn(`Ask: updating open chats' settings failed: ${String((error as Error)?.message ?? error)}`));
 
   bb.events.on("thread.idle", ({ thread }) => {

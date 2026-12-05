@@ -12,14 +12,16 @@
 // - A profile that can change things starts a normal thread: a conversation of
 //   its Bot (on the Bot's or the profile's model), or a plain thread.
 // - Hand off to thread makes an Instant chat a thread of its profile's
-//   hand-off profile (Work): in place when it can (the same thread, un-hidden,
-//   adopted by the Bot, the ask flags cleared, and moved to Work's model and
-//   permission, which starts a new provider session with the full tools),
-//   else as a new conversation seeded with what was asked and answered.
+//   hand-off profile (Work): in place when it can (the same thread, moved to
+//   Work's model and permission while still locked, which starts a new
+//   provider session; then the ask flags cleared, un-hidden, adopted by the
+//   Bot and continued with the user's question; a step that fails is told
+//   and the next press finishes it), else as a new conversation seeded with
+//   what was asked and answered.
 // - Add to thread relays an answer (a /btw chat's) into another thread as a
 //   message from the chat, which that thread's agent doesn't answer.
 import { PERSONAL_PROJECT_ID } from "../project-lead";
-import { splitUsed, summaryOf, titleOf } from "./answer";
+import { readableAnswer, splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskView, HandoffMark } from "./contract";
 import { emptyState, exchangesOf, foldEvents, type AskEvent, type ExchangeState } from "./exchanges";
 import { aboutNote, ADDED_TO_THREAD_NOTE, handoffNote, keptNote, NO_WEB_NOTE, threadContextNote } from "./instructions";
@@ -97,6 +99,11 @@ export interface WorkRequest {
   executionInputSources: Record<string, string>;
 }
 
+/** What a hand-off starts the target's thread with (workPlan). */
+type WorkPlan = { bot: AskBot | null; request: Omit<WorkRequest, "input"> };
+/** Where a hand-off in place moves the chat: the target's model and its permission, always explicit. */
+type MoveTo = { providerId: string; model: string; permissionMode: string };
+
 export interface AskServiceDeps {
   sdk: AskSdk;
   store: AskStore;
@@ -159,6 +166,12 @@ export function askPermissionMode(modes: readonly string[]): "auto" | "accept-ed
   if (modes.includes("auto")) return "auto";
   if (modes.includes("accept-edits")) return "accept-edits";
   return "none";
+}
+
+/** The permission BB starts a thread with when nothing is chosen ("As BB starts it"): auto, else full, else the provider's first. */
+export function bbDefaultPermission(modes: readonly string[]): string {
+  if (!modes.length || modes.includes("auto")) return "auto";
+  return modes.includes("full") ? "full" : modes[0]!;
 }
 
 type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map<string, readonly string[]>; levels: Map<string, readonly string[]> };
@@ -310,8 +323,9 @@ export class AskService {
     const profiles = await this.deps.profiles();
     const profile = profileId
       ? profileById(profiles, profileId)
-      : readOnly ? profileById(profiles, INSTANT_ID) ?? profiles.profiles.find(isReadOnly) ?? null : profileById(profiles, profiles.newDefault);
-    if (!profile) throw new AskError(profileId ? `No profile ${profileId}. Pick one in the composer.` : "No Instant profile: add one in Settings › Profiles.", "not_found");
+      // Instant, or any read-only profile when Instant was changed to make changes.
+      : readOnly ? [profileById(profiles, INSTANT_ID), ...profiles.profiles].find((each) => !!each && isReadOnly(each)) ?? null : profileById(profiles, profiles.newDefault);
+    if (!profile) throw new AskError(profileId ? `No profile ${profileId}. Pick one in the composer.` : "No read-only profile: turn changes off for one in Settings › Profiles.", "not_found");
     if (readOnly && !isReadOnly(profile)) throw new AskError(`${profile.name} can change things; this chat only reads. Pick a read-only profile.`);
     return { profiles, profile };
   }
@@ -396,12 +410,15 @@ export class AskService {
   }
 
   /** How a thread of `profile` (one that can change things) starts: its Bot, project, model and permission. */
-  private async workPlan(profile: Profile): Promise<{ bot: AskBot | null; request: Omit<WorkRequest, "input"> }> {
+  private async workPlan(profile: Profile): Promise<WorkPlan> {
     const bots = this.deps.bots();
     const bot = profile.bot === "none" ? null : profile.bot === "primary" ? bots[0] ?? null : bots.find((each) => each.id === profile.bot) ?? null;
     if (profile.bot !== "none" && !bot) throw new AskError(profile.bot === "primary" ? "Make your Bot first." : `${profile.name}'s Bot is gone: pick another in Settings › Profiles.`, "unavailable");
-    const preset = profile.model.kind === "fixed" ? { providerId: profile.model.providerId, model: profile.model.model, reasoning: profile.model.reasoningLevel }
+    const chosen = profile.model.kind === "fixed" ? { providerId: profile.model.providerId, model: profile.model.model, reasoning: profile.model.reasoningLevel }
       : bot ? this.deps.botModel(bot.id) : null;
+    // A level the provider doesn't list is left to BB (its default), so the thread still starts.
+    const levels = chosen?.reasoning ? (await this.catalog()).levels.get(chosen.providerId) ?? [] : [];
+    const preset = chosen ? { ...chosen, reasoning: chosen.reasoning && (!levels.length || levels.includes(chosen.reasoning)) ? chosen.reasoning : null } : null;
     const permissionMode = profile.changes === "default" || profile.changes === "off" ? undefined : profile.changes;
     let projectId = PERSONAL_PROJECT_ID;
     let environment: Record<string, unknown> = { type: "project-default" };
@@ -422,7 +439,7 @@ export class AskService {
   }
 
   /** A thread of a profile that can change things, with this first input: its Bot's conversation, or a plain thread. */
-  private async startWork(profile: Profile, input: Record<string, unknown>[], plan?: Awaited<ReturnType<AskService["workPlan"]>>): Promise<string> {
+  private async startWork(profile: Profile, input: Record<string, unknown>[], plan?: WorkPlan): Promise<string> {
     const { bot, request } = plan ?? await this.workPlan(profile);
     if (bot) return await this.deps.startBotConversation(bot.id, { ...request, input });
     const made = asRecord(await this.deps.sdk.threads.spawn({ ...request, input }));
@@ -578,16 +595,30 @@ export class AskService {
   private async handOffOnce(row: AskRow): Promise<HandOffResult> {
     // Mid-turn, the thread would miss the answer.
     if (await this.working(row.threadId)) throw new AskError("Wait for the answer to finish, then hand it off.");
-    const target = handOffTarget(await this.deps.profiles(), row.profileId);
+    const profiles = await this.deps.profiles();
+    // Moved already (a step after the move failed): finish it, for the profile it was moved to.
+    const resuming = row.handedOffTo != null && this.deps.sdk.threads.updatePluginMetadata ? profileById(profiles, row.handedOffTo) : null;
+    if (row.handedOffTo != null && !resuming) throw new AskError("The profile this chat was moved to is gone: add it back in Settings › Profiles, then hand it off again.", "unavailable");
+    const target = resuming ?? handOffTarget(profiles, row.profileId);
     if (!target) throw new AskError("No profile can change things: add one in Settings › Profiles.", "unavailable");
     const plan = await this.workPlan(target);
     const exchanges = exchangesOf(await this.read(row.threadId)).filter((each) => each.question.trim());
     const latest = exchanges.at(-1)?.question.trim() || row.question;
+    if (resuming) {
+      const result = await this.finishInPlace(row.threadId, resuming, plan, latest);
+      this.states.delete(row.threadId);
+      this.waits.delete(row.threadId);
+      this.deps.changed(row.threadId);
+      return result;
+    }
     const thread = asRecord(await this.deps.sdk.threads.get({ threadId: row.threadId }).catch(() => null)) as ThreadFacts;
-    const to = plan.request.providerId && plan.request.model ? { providerId: plan.request.providerId, model: plan.request.model } : null;
+    // Always the target's permission, said outright (BB's default for "As BB starts it"): a move left to itself keeps Instant's.
+    const to: MoveTo | null = plan.request.providerId && plan.request.model
+      ? { providerId: plan.request.providerId, model: plan.request.model, permissionMode: plan.request.permissionMode ?? bbDefaultPermission((await this.catalog()).modes.get(plan.request.providerId) ?? []) }
+      : null;
     let inPlace = false;
     if (to && this.deps.move && this.deps.sdk.threads.updatePluginMetadata) {
-      const dry = await this.deps.move(row.threadId, { ...to, ...(plan.request.permissionMode ? { permissionMode: plan.request.permissionMode } : {}), dryRun: true })
+      const dry = await this.deps.move(row.threadId, { ...to, dryRun: true })
         .catch((error: unknown): AskMoveResult => ({ ok: false, code: "error", message: String((error as Error)?.message ?? error) }));
       inPlace = dry.ok && dry.status === "would-move";
       if (!dry.ok) this.deps.log?.(`Ask: ${row.threadId} can't move to ${to.providerId}/${to.model} (${dry.code}: ${dry.message}); handing it off as a new conversation.`);
@@ -602,48 +633,67 @@ export class AskService {
   }
 
   /**
-   * The same thread becomes the target's: the ask flags go (the sandbox,
-   * Computer Use and allowlist seams key on them), the row stops hiding it,
-   * then core moves it to the target's model and permission. The move clears
-   * the provider session, so the next turn starts a new one with the full
-   * tools and no sandbox, and Studio hands it the chat's history
-   * (src/provider-move/handoff.ts). A failed move puts every flag back: it is
-   * an Instant chat again. Then it is shown and adopted by the Bot, and a turn
-   * continues it with the user's latest question, shown again in their words (the divider sits above it).
+   * The same thread becomes the target's. Studio builds the chat's history
+   * for the new session (src/provider-move/handoff.ts), then core moves it to
+   * the target's model and permission while it is still locked (the ask
+   * flags keep the sandbox, Computer Use and allowlist seams shut). A failed
+   * move changes nothing: it is an Instant chat still. The move clears the
+   * provider session, so the next turn starts a new one; finishInPlace makes
+   * it the target's thread before that turn.
    */
-  private async handOffInPlace(row: AskRow, target: Profile, plan: Awaited<ReturnType<AskService["workPlan"]>>, to: { providerId: string; model: string }, from: { providerId: string; model: string }, latest: string): Promise<HandOffResult> {
-    const update = this.deps.sdk.threads.updatePluginMetadata!.bind(this.deps.sdk.threads);
-    const permission = plan.request.permissionMode ? { permissionMode: plan.request.permissionMode } : {};
-    await update({ threadId: row.threadId, remove: ASK_METADATA_KEYS, ...(plan.bot ? { set: { botConversation: plan.bot.id } } : {}) });
-    this.deps.store.handedOff(row.threadId, row.threadId, target.id);
+  private async handOffInPlace(row: AskRow, target: Profile, plan: WorkPlan, to: MoveTo, from: { providerId: string; model: string }, latest: string): Promise<HandOffResult> {
     try {
-      const prepared = await this.deps.prepareMove?.(row.threadId, { from, to });
+      const prepared = await this.deps.prepareMove?.(row.threadId, { from, to: { providerId: to.providerId, model: to.model } });
       if (prepared && !prepared.ok) throw new AskError(`Couldn't carry the chat's history over (${prepared.error ?? "no handoff"}).`, "unavailable");
-      const moved = await this.deps.move!(row.threadId, { ...to, ...permission });
+      const moved = await this.deps.move!(row.threadId, to);
       if (!moved.ok) throw new AskError(`Couldn't move the chat to ${target.name} (${moved.message}).`, "unavailable");
       if (moved.status !== "moved") throw new AskError(`Couldn't move the chat to ${target.name}: it ${moved.status === "already-moved" ? "is on that model already" : "didn't move"}.`, "unavailable");
     } catch (error) {
       this.deps.log?.(`Ask: handing ${row.threadId} off in place failed: ${String((error as Error)?.message ?? error)}`);
-      await update({ threadId: row.threadId, set: ASK_THREAD_METADATA, ...(plan.bot ? { remove: ["botConversation"] } : {}) })
-        .catch((restore: unknown) => this.deps.log?.(`Ask: couldn't put ${row.threadId}'s Instant settings back: ${String((restore as Error)?.message ?? restore)}`));
-      this.deps.store.undoHandOff(row.threadId);
       throw error instanceof AskError ? error : new AskError("Couldn't hand it off. Try again.", "unavailable");
     }
-    // Moved: from here it's a thread of the target. What fails now is told, and the next press finds it handed off.
-    await this.deps.sdk.threads.update({ threadId: row.threadId, visibility: "visible" }).catch((error: unknown) => this.deps.log?.(`Ask: couldn't show ${row.threadId} in the sidebar: ${String((error as Error)?.message ?? error)}`));
-    // The move keeps the chat's own reasoning level (Instant's Low): the thread takes the target's, as a new one would.
+    this.deps.store.moved(row.threadId, target.id);
+    return await this.finishInPlace(row.threadId, target, plan, latest);
+  }
+
+  /**
+   * After the move (or on the next press, when one of these steps failed):
+   * the ask flags go and the Bot's persona is set (tried twice), the row
+   * stops hiding it, it is shown in the sidebar, takes the target's reasoning
+   * level (the move keeps Instant's), the Bot adopts it, and a turn continues
+   * it with the user's latest question, shown again in their words (the
+   * divider sits above it). Only then is it handed off. Each step can run
+   * again; a failure is told, and the next press does what's left.
+   */
+  private async finishInPlace(threadId: string, target: Profile, plan: WorkPlan, latest: string): Promise<HandOffResult> {
+    const step = async (what: string, work: () => Promise<unknown>, tries = 1): Promise<void> => {
+      for (let attempt = 1; ; attempt += 1) {
+        try { await work(); return; } catch (error) {
+          const message = String((error as Error)?.message ?? error);
+          this.deps.log?.(`Ask: handing ${threadId} off: ${what} failed (attempt ${attempt}): ${message}`);
+          if (attempt >= tries) throw new AskError(`Moved to ${target.name}, but couldn't ${what} (${message}). Hand it off again to finish.`, "unavailable");
+        }
+      }
+    };
+    await step("unlock it", () => this.deps.sdk.threads.updatePluginMetadata!({ threadId, remove: ASK_METADATA_KEYS, ...(plan.bot ? { set: { botConversation: plan.bot.id } } : {}) }), 2);
+    this.deps.store.unlocked(threadId);
+    await step("show it in the sidebar", () => this.deps.sdk.threads.update({ threadId, visibility: "visible" }));
     const reasoningLevel = plan.request.reasoningLevel;
-    if (reasoningLevel) await this.deps.sdk.threads.update({ threadId: row.threadId, reasoningLevel }).catch((error: unknown) => this.deps.log?.(`Ask: couldn't set ${row.threadId}'s reasoning to ${reasoningLevel}: ${String((error as Error)?.message ?? error)}`));
-    if (plan.bot) await this.deps.adopt(row.threadId, plan.bot.id).catch((error: unknown) => this.deps.log?.(`Ask: ${plan.bot!.name} couldn't adopt ${row.threadId}: ${String((error as Error)?.message ?? error)}`));
-    const sent = asRecord(await this.deps.sdk.threads.send({
-      threadId: row.threadId, mode: "auto",
-      input: [
-        { type: "text", text: latest, mentions: [] },
-        { type: "text", text: handoffNote({ profile: target.name, bot: plan.bot?.name ?? null }), mentions: [], visibility: "agent-only" },
-      ],
-    }));
-    if (typeof sent.messageSequence === "number") this.deps.store.handoffAt(row.threadId, sent.messageSequence);
-    return { threadId: row.threadId, inPlace: true };
+    if (reasoningLevel) await step(`set its reasoning to ${reasoningLevel}`, () => this.deps.sdk.threads.update({ threadId, reasoningLevel }));
+    if (plan.bot) await step(`make it ${plan.bot.name}'s conversation`, () => this.deps.adopt(threadId, plan.bot!.id));
+    let sent: Record<string, unknown> = {};
+    await step("send your question", async () => {
+      sent = asRecord(await this.deps.sdk.threads.send({
+        threadId, mode: "auto",
+        input: [
+          { type: "text", text: latest, mentions: [] },
+          { type: "text", text: handoffNote({ profile: target.name, bot: plan.bot?.name ?? null }), mentions: [], visibility: "agent-only" },
+        ],
+      }));
+    });
+    this.deps.store.handedOff(threadId, threadId, target.id);
+    if (typeof sent.messageSequence === "number") this.deps.store.handoffAt(threadId, sent.messageSequence);
+    return { threadId, inPlace: true };
   }
 
   /**
@@ -655,12 +705,12 @@ export class AskService {
    * archived and its row points at the thread. A failure leaves it a chat,
    * with no stray thread, and says so.
    */
-  private async handOffSeeded(row: AskRow, target: Profile, plan: Awaited<ReturnType<AskService["workPlan"]>>, exchanges: ReturnType<typeof exchangesOf>, latest: string): Promise<HandOffResult> {
+  private async handOffSeeded(row: AskRow, target: Profile, plan: WorkPlan, exchanges: ReturnType<typeof exchangesOf>, latest: string): Promise<HandOffResult> {
     let keptId: string | null = null;
     try {
       keptId = await this.startWork(target, [
         { type: "text", text: latest, mentions: [] },
-        { type: "text", text: keptNote(exchanges.map((each) => ({ question: each.question, answer: splitUsed(each.answer).body }))), mentions: [], visibility: "agent-only" },
+        { type: "text", text: keptNote(exchanges.map((each) => ({ question: each.question, answer: readableAnswer(splitUsed(each.answer).body) }))), mentions: [], visibility: "agent-only" },
       ], plan);
       this.deps.store.handedOff(row.threadId, keptId, target.id);
     } catch (error) {
@@ -695,7 +745,7 @@ export class AskService {
     // In place, BB's timeline starts at the move's context clear: the chat's own questions and answers before it show here instead.
     const read = inPlace ? await this.readBefore(row.threadId, row.handoffSeq) : await this.read(row.threadId);
     const earlier = exchangesOf(read).filter((each) => each.question.trim() && each.done)
-      .map((each) => ({ question: each.question, answer: splitUsed(each.answer).body }));
+      .map((each) => ({ question: each.question, answer: readableAnswer(splitUsed(each.answer).body) }));
     return { seq: row.handoffSeq, profile: target ? { name: target.name, icon: target.icon } : null, bot: bot?.name ?? null, inPlace, earlier };
   }
 

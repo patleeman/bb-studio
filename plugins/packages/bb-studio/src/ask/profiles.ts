@@ -175,6 +175,8 @@ export function newProfileId(taken: readonly string[]): string {
 
 /** Studio's KV key for the profile settings. */
 export const PROFILES_KV_KEY = "ask:profiles";
+/** Where a stored value that no longer checks is copied before the defaults are used ({ at, error, value }). */
+export const PROFILES_BACKUP_KV_KEY = "ask:profiles:unreadable";
 /** Studio's settings record in the KV (src/settings/store.ts): the old Ask models seed Instant's Auto tiers. */
 const SETTINGS_KV_KEY = "settings:values";
 
@@ -185,26 +187,40 @@ export interface ProfilesKv {
 
 /**
  * The profile settings in Studio's KV. The first read seeds the defaults,
- * with Instant's Auto tiers taken from Settings › Ask's models of Ask v1
- * (askFastModel, askStrongModel) when they were set.
+ * with Instant's Auto tiers taken from Ask v1's models (askFastModel,
+ * askStrongModel in Studio's settings) when they were set.
  */
 export class ProfileStore {
   private value: ProfileSettings | null = null;
+  private problem: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly kv: ProfilesKv) {}
+  constructor(private readonly kv: ProfilesKv, private readonly now: () => number = Date.now) {}
 
+  /**
+   * The profiles. A stored set that no longer checks is never overwritten:
+   * it is copied to PROFILES_BACKUP_KV_KEY and the defaults are used, not
+   * saved, until the user saves (notice() says so meanwhile).
+   */
   async get(): Promise<ProfileSettings> {
     if (this.value) return this.value;
     const stored = await this.kv.get<unknown>(PROFILES_KV_KEY).catch(() => undefined);
-    const checked = stored ? checkProfiles(stored) : null;
+    const checked = stored !== undefined && stored !== null ? checkProfiles(stored) : null;
     if (checked?.ok) { this.value = checked.value; return this.value; }
     const old = await this.kv.get<Record<string, unknown>>(SETTINGS_KV_KEY).catch(() => undefined);
     const seeded = defaultProfiles({ fast: modelSetting(old?.askFastModel), strong: modelSetting(old?.askStrongModel) });
-    await this.kv.set(PROFILES_KV_KEY, seeded).catch(() => undefined);
+    if (checked) {
+      await this.kv.set(PROFILES_BACKUP_KV_KEY, { at: this.now(), error: checked.error, value: stored }).catch(() => undefined);
+      this.problem = `The saved profiles couldn't be read (${checked.error}). These are the defaults until you save; the saved ones are kept as a copy.`;
+    } else {
+      await this.kv.set(PROFILES_KV_KEY, seeded).catch(() => undefined);
+    }
     this.value = seeded;
     return seeded;
   }
+
+  /** Why the profiles shown are the defaults (the saved ones didn't check), or null. */
+  notice(): string | null { return this.problem; }
 
   /** Saves the whole set, checked first; throws with the reason when it can't. */
   set(next: unknown): Promise<ProfileSettings> {
@@ -213,6 +229,7 @@ export class ProfileStore {
       if (!checked.ok) throw new Error(checked.error);
       await this.kv.set(PROFILES_KV_KEY, checked.value);
       this.value = checked.value;
+      this.problem = null;
       return checked.value;
     });
     this.queue = run.catch(() => undefined);

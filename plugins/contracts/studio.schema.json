@@ -57821,7 +57821,6 @@
             "type": "string",
             "enum": [
               "new",
-              "field",
               "btw",
               "home",
               "item"
@@ -57897,7 +57896,6 @@
                     "type": "string",
                     "enum": [
                       "new",
-                      "field",
                       "btw",
                       "home",
                       "item"
@@ -58078,7 +58076,6 @@
                   "type": "string",
                   "enum": [
                     "new",
-                    "field",
                     "btw",
                     "home",
                     "item"
@@ -58247,7 +58244,6 @@
                     "type": "string",
                     "enum": [
                       "new",
-                      "field",
                       "btw",
                       "home",
                       "item"
@@ -58759,6 +58755,12 @@
           },
           "newDefault": {
             "type": "string"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

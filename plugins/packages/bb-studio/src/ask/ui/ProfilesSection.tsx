@@ -108,7 +108,7 @@ function ProfileCard({ profile, all, catalog, isDefault, onChange, onDelete }: {
 }
 
 export function ProfilesSection() {
-  const { value, error, save } = useProfiles();
+  const { value, error, notice, save } = useProfiles();
   const catalog = useLive("profiles.catalog", {}, { pollMs: 0 }).data ?? { models: [], bots: [] };
   if (!value) return <Card><p role={error ? "alert" : "status"} className={error ? "px-4 py-3 text-sm text-destructive" : "px-4 py-3 text-sm text-muted-foreground"}>{error ?? "Loading profiles…"}</p></Card>;
   const replace = (next: Profile) => save({ ...value, profiles: value.profiles.map((each) => each.id === next.id ? next : each) });
@@ -120,6 +120,7 @@ export function ProfilesSection() {
   return (
     <div data-testid="studio-settings-profiles" className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">What a new chat starts with. Pick one in the composer on the New page.</p>
+      {notice ? <p role="status" data-testid="profiles-notice" className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">{notice}</p> : null}
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
       <div className="grid gap-3 lg:grid-cols-2">
         {value.profiles.map((profile) => (

@@ -2,7 +2,7 @@
 // or the New row asked for, the profile the page shows (the composer's
 // profile picker reads it: it is a composer action, mounted inside BB's
 // composer), and the composer's draft (the Instant chats under it filter by
-// it, as the old field's search did).
+// it).
 import { useSyncExternalStore } from "react";
 import type { Profile } from "../profiles";
 

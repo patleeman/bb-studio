@@ -18,7 +18,7 @@ export const PROFILES_CHANGED_CHANNEL = "studio-profiles";
 
 const id = z.string().min(1).max(200);
 const tier = z.enum(["fast", "strong"]);
-const origin = z.enum(["new", "field", "btw", "home", "item"]);
+const origin = z.enum(["new", "btw", "home", "item"]);
 
 /** One ask in the history list and at the top of its view. */
 export const askView = z.object({
@@ -146,7 +146,8 @@ export const askRpcContract = defineRpcContract({
   /** Whether ⌘J (Ctrl+J) opens New here (the New row shows its hint only then). */
   "ask.shortcut": { input: z.object({}), output: z.object({ modJ: z.boolean() }) },
   /** Settings › Profiles. */
-  "profiles.get": { input: z.object({}), output: profileSettings },
+  /** `notice`: the saved profiles didn't check, so these are the defaults (the saved ones are kept as a copy). */
+  "profiles.get": { input: z.object({}), output: profileSettings.extend({ notice: z.string().nullable().optional() }) },
   /** Saves every profile at once, checked first (src/ask/profiles.ts checkProfiles). */
   "profiles.set": { input: profileSettings, output: profileSettings },
   /** What a profile can pick: the installed models (Codex's are the ones a read-only profile can use) and the Bots. */
