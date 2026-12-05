@@ -840,7 +840,7 @@ describe("Model Router Phase 2 — Migration Engine", () => {
     expect(
       isReplayableUserTurn({
         initiator: "system",
-        subject: { kind: "automation", source: "handoff", label: "Rotated to GPT-6.2 Astra after refusal" },
+        systemMessageSubject: { kind: "automation", source: "handoff", label: "Rotated to GPT-6.2 Astra after refusal" },
         input: [
           { type: "text", text: "Original user prompt" },
           { type: "text", text: "[Model Router] Rotated to GPT-6.2 Astra after refusal", visibility: "agent-only" },

@@ -109,7 +109,7 @@ export function isReplayableUserTurn(data: Record<string, unknown>): boolean {
   if (!realTurnInput(data.input)) return false;
 
   const initiator = typeof data.initiator === "string" ? data.initiator : undefined;
-  const subject = asRecord(data.subject);
+  const subject = asRecord(data.systemMessageSubject ?? data.subject);
   const isRouterOwnReplay =
     initiator === "system" &&
     subject.kind === "automation" &&
