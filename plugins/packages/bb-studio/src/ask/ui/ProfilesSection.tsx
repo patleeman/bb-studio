@@ -1,16 +1,18 @@
 // Settings › Profiles (design 7d): what a new chat starts with. One card per
 // profile (name, icon, its line on the New page, model, web search, whether
 // it can change things, Bot persona, workspace, sidebar, and where an Instant
-// chat of it hands off to), New profile, and which profile ⌘J opens New with.
+// chat of it hands off to), New profile, which profile New opens with (BB's
+// Mod+N, the sidebar's New row), and the Next profile keys.
 // Every change saves the whole set (profiles.set), which checks it first.
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../kit/ui/index";
 import { Card, CommitField, Row, Switch } from "../../settings/ui/controls";
 import { useLive } from "../../ui/live";
 import { useProfiles } from "./use-profiles";
+import { NEXT_PROFILE_COMMAND_KEY, NEXT_PROFILE_KEY } from "./new-page";
+import { useNewConversationKey } from "../../ui/new-conversation-key";
 import { CHANGES_LABELS, HAND_OFF_KEYS, isReadOnly, newProfileId, PROFILE_CHANGES, type Profile, type ProfileChanges, type ProfileModel } from "../profiles";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-const MOD_J = isMac ? "⌘J" : "Ctrl+J";
 const HAND_OFF = isMac ? HAND_OFF_KEYS : "Ctrl+Alt+↵";
 
 /** The model as the select names it: "auto", "bot", or "fixed:<provider>/<model>". */
@@ -109,6 +111,8 @@ function ProfileCard({ profile, all, catalog, isDefault, onChange, onDelete }: {
 
 export function ProfilesSection() {
   const { value, error, notice, save } = useProfiles();
+  const newKey = useNewConversationKey();
+  const opensWith = newKey ? `${newKey} opens New with` : "New opens with";
   const catalog = useLive("profiles.catalog", {}, { pollMs: 0 }).data ?? { models: [], bots: [] };
   if (!value) return <Card><p role={error ? "alert" : "status"} className={error ? "px-4 py-3 text-sm text-destructive" : "px-4 py-3 text-sm text-muted-foreground"}>{error ?? "Loading profiles…"}</p></Card>;
   const replace = (next: Profile) => save({ ...value, profiles: value.profiles.map((each) => each.id === next.id ? next : each) });
@@ -130,10 +134,11 @@ export function ProfilesSection() {
       </div>
       <Button type="button" variant="outline" className="border-dashed" onClick={add} data-testid="profile-new" disabled={value.profiles.length >= 12}>＋ New profile</Button>
       <Card>
-        <Row label={`${MOD_J} opens New with`} testId="profile-new-default">
-          <Choice label={`${MOD_J} opens New with`} value={value.newDefault} options={value.profiles.map((each) => ({ value: each.id, label: `${each.icon} ${each.name}` }))} onChange={(newDefault) => void save({ ...value, newDefault }).catch(() => {})} />
+        <Row label={opensWith} testId="profile-new-default">
+          <Choice label={opensWith} value={value.newDefault} options={value.profiles.map((each) => ({ value: each.id, label: `${each.icon} ${each.name}` }))} onChange={(newDefault) => void save({ ...value, newDefault }).catch(() => {})} />
         </Row>
         <Row label="Hand off shortcut" description="Change it under Keyboard shortcuts: Studio: Hand off to thread."><kbd className="rounded border border-border px-1.5 font-sans text-xs text-muted-foreground">{HAND_OFF}</kbd></Row>
+        <Row label="Next profile shortcut" description={`In the New page's composer. ${NEXT_PROFILE_COMMAND_KEY} works anywhere on New; change it under Keyboard shortcuts: Studio: Next profile.`}><kbd className="rounded border border-border px-1.5 font-sans text-xs text-muted-foreground">{NEXT_PROFILE_KEY}</kbd></Row>
       </Card>
     </div>
   );

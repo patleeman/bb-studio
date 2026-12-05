@@ -143,8 +143,6 @@ export const askRpcContract = defineRpcContract({
    * off), `instant` while it still is one, `id` the chat, and `handoff` its divider once handed off.
    */
   "ask.isAsk": { input: z.object({ threadId: id }), output: z.object({ ask: z.boolean(), instant: z.boolean().optional(), id: z.string().nullable().optional(), handoff: handoffMark.nullable().optional() }) },
-  /** Whether ⌘J (Ctrl+J) opens New here (the New row shows its hint only then). */
-  "ask.shortcut": { input: z.object({}), output: z.object({ modJ: z.boolean() }) },
   /** Settings › Profiles. */
   /** `notice`: the saved profiles didn't check, so these are the defaults (the saved ones are kept as a copy). */
   "profiles.get": { input: z.object({}), output: profileSettings.extend({ notice: z.string().nullable().optional() }) },

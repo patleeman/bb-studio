@@ -1,8 +1,7 @@
-// Ask in the app: ⌘J opens New with the default profile (the New page itself
-// is src/ui/conversations/NewConversation.tsx), the composer's profile
-// picker there, an Instant chat's header button and ⌥⌘↵ (Hand off to
-// thread), the "Handed off to" divider, ```ask blocks drawn as cards and
-// offers, and /btw in thread composers with its tab beside the thread.
+// Ask in the app: the New page's profile picker and Next profile (the page
+// itself is src/ui/conversations/NewConversation.tsx; BB's Mod+N opens it),
+// an Instant chat's header button and ⌥⌘↵ (Hand off to thread), the
+// "Handed off to" divider, ```ask blocks drawn as cards and offers, and /btw in thread composers with its tab beside the thread.
 // Home's Instant option is in src/feed/ui/AskChat.tsx.
 import type { ExperimentalCodeFenceRendererProps, ExperimentalMessageMetadataRegistration, ExperimentalTabRegistration, PluginCommandRegistration, PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
 import type { ComponentType } from "react";
@@ -14,6 +13,7 @@ import { AskTab } from "./AskTab";
 import { askOnTheSide, btwMatch, BtwBanner } from "./Btw";
 import { handOffAction, handOffCommand, HandoffDivider } from "./Handoff";
 import { ASK_TAB } from "./open";
+import { cycleNewPageProfile, newPageOpen, NEXT_PROFILE_COMMAND, NEXT_PROFILE_SHORTCUT } from "./new-page";
 import { ProfilePicker } from "./ProfilePicker";
 
 interface AskApp {
@@ -27,22 +27,19 @@ interface AskApp {
   composer: { customize(registration: object): void };
 }
 
-/** ⌘J's command id: BB lists it as "plugin:studio/ask" (src/ask/service.ts ASK_COMMAND), the id the fork's keybinding edit and users' bindings name. */
-export const ASK_COMMAND = "ask";
-
-export function registerAsk(app: AskApp, options: { page: boolean; post(method: string, input: unknown): Promise<unknown>; openNew(): void }): void {
+export function registerAsk(app: AskApp, options: { page: boolean; post(method: string, input: unknown): Promise<unknown> }): void {
   // /btw's tab beside a thread (and on the Studio page, where a /btw chat can open too).
   const tab = { title: "Ask", icon: "Search", layout: "flush" as const, ...OFF_NEW_TAB };
   registerThreadTab(app, { id: ASK_TAB, ...tab, component: AskTab });
   if (options.page) app.slots.experimental_tab({ ...pageTab(ASK_TAB), ...tab, component: AskTab } as ExperimentalTabRegistration);
 
-  // ⌘J: BB's own ⌘J (the side panel) moves to ⌥⌘J in the fork (scripts/fork/core-edits.json); a stock BB drops this default as a conflict.
-  app.commands.register({ id: ASK_COMMAND, title: "New chat", defaultShortcut: { key: "j", mod: true }, run: () => options.openNew() });
   app.commands.register(handOffCommand(options.post));
   app.slots.experimental_threadAction?.(handOffAction(options.post) as PluginThreadActionRegistration<never>);
   app.slots.experimental_messageMetadata?.({ id: "handoff", placement: "above", component: HandoffDivider });
 
   app.composer.customize({ id: "new-profile", scopes: ["new-thread"], actions: [{ id: "profile", component: ProfilePicker }] });
+  // Next profile on the New page: Shift+Tab in its composer (NewConversation.tsx), and this rebindable command.
+  app.commands.register({ id: NEXT_PROFILE_COMMAND, title: "Studio: Next profile", defaultShortcut: { ...NEXT_PROFILE_SHORTCUT }, isAvailable: newPageOpen, run: () => { cycleNewPageProfile(); } });
 
   const start = (input: { text: string; contextThreadId: string; origin: "btw" }) => options.post("ask.start", input) as ReturnType<Parameters<typeof askOnTheSide>[0]>;
   app.composer.customize({

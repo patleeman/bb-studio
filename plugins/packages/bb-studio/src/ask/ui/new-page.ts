@@ -1,7 +1,7 @@
-// The New page's window state, outside React (design 7a): which profile ⌘J
-// or the New row asked for, the profile the page shows (the composer's
-// profile picker reads it: it is a composer action, mounted inside BB's
-// composer), and the composer's draft (the Instant chats under it filter by
+// The New page's window state, outside React (design 7a): which profile
+// BB's Mod+N or the New row asked for, the profile the page shows (the
+// composer's profile picker reads it: it is a composer action, mounted inside
+// BB's composer) and Next profile, which switches it, and the composer's draft (the Instant chats under it filter by
 // it).
 import { useSyncExternalStore } from "react";
 import type { Profile } from "../profiles";
@@ -22,7 +22,7 @@ function store<T>(initial: T) {
 export interface NewRequest { profileId: string | null; n: number }
 const request = store<NewRequest>({ profileId: null, n: 0 });
 
-/** ⌘J, the New row: New opens (again) with this profile, or the default. */
+/** BB's Mod+N, the New row: New opens (again) with this profile, or the default. */
 export function requestNew(profileId: string | null = null): void { request.set({ profileId, n: request.get().n + 1 }); }
 export function newRequest(): NewRequest { return request.get(); }
 export function useNewRequest(): NewRequest { return useSyncExternalStore(request.subscribe, request.get, request.get); }
@@ -32,6 +32,32 @@ export interface NewPagePicker { profiles: readonly Profile[]; current: Profile;
 const picker = store<NewPagePicker | null>(null);
 export function setNewPagePicker(next: NewPagePicker | null): void { picker.set(next); }
 export function useNewPagePicker(): NewPagePicker | null { return useSyncExternalStore(picker.subscribe, picker.get, picker.get); }
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** Next profile: Shift+Tab in the New page's composer, built in (BB takes no Shift+Tab default from a plugin command). */
+export const NEXT_PROFILE_KEY = isMac ? "⇧Tab" : "Shift+Tab";
+/** Next profile's command (Studio: Next profile): rebindable, in the palette while New is open; Mod+Shift+. by default. */
+export const NEXT_PROFILE_COMMAND = "next-profile";
+export const NEXT_PROFILE_SHORTCUT = { key: ".", mod: true, shift: true } as const;
+export const NEXT_PROFILE_COMMAND_KEY = isMac ? "⇧⌘." : "Ctrl+Shift+.";
+
+/** The profile after `currentId`, wrapping (before it for step -1); null with fewer than two. */
+export function nextProfileId(profiles: readonly Pick<Profile, "id">[], currentId: string, step: 1 | -1 = 1): string | null {
+  if (profiles.length < 2) return null;
+  const at = profiles.findIndex((each) => each.id === currentId);
+  if (at < 0) return profiles[0]!.id;
+  return profiles[(at + step + profiles.length) % profiles.length]!.id;
+}
+/** Whether a New page is open (Next profile has something to switch). */
+export function newPageOpen(): boolean { return picker.get() !== null; }
+/** Switches the open New page to its next profile; false with no New page open or only one profile. */
+export function cycleNewPageProfile(step: 1 | -1 = 1): boolean {
+  const open = picker.get();
+  const next = open ? nextProfileId(open.profiles, open.current.id, step) : null;
+  if (!open || !next) return false;
+  open.pick(next);
+  return true;
+}
 
 const draft = store("");
 /** The New page composer's text, for the search over Instant chats. */

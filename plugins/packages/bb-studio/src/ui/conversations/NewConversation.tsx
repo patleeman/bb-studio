@@ -1,4 +1,5 @@
-// New (design 7a): every chat starts here, from the sidebar's New row or ⌘J.
+// New (design 7a): every chat starts here, from the sidebar's New row or BB's
+// Mod+N (New conversation), on the default profile (Settings › Profiles).
 // BB's own new-thread composer (experimental_NewThreadComposer) on a Studio
 // page, with Studio's profile picker in its action row (src/ask/ui/
 // ProfilePicker.tsx): Instant, Work and the user's own profiles
@@ -12,12 +13,17 @@
 //   (the Bot's default model for Work); the user's picks in the composer win.
 // - A profile without a Bot starts a plain thread as the profile says.
 //
+// Landing here focuses the composer, so typing starts at once; the page asks
+// again once things settle, since the sidebar, BB's navigation or the picker's
+// menu closing can take focus back. Shift+Tab in the composer switches to the
+// next profile (as does Studio: Next profile, Mod+Shift+. by default).
+//
 // The composer mounts at once, from the Bot id in the address. The page is a
 // start page: the composer sits in the middle, and under a scene theme the
 // main view draws no page card (START_PAGE_CSS), so the composer's own glass
 // card is alone on the scene.
 import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { StudioBar } from "../../kit/app/index";
 import { PageBar } from "../page-bar";
 import { errorMessage } from "../../kit/format";
@@ -28,7 +34,7 @@ import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
 import { shortAge } from "./model";
 import { isReadOnly, parseAutoModel, profileById, type Profile } from "../../ask/profiles";
-import { setNewPagePicker, useNewPageDraft, useNewRequest } from "../../ask/ui/new-page";
+import { cycleNewPageProfile, setNewPagePicker, useNewPageDraft, useNewRequest } from "../../ask/ui/new-page";
 import { useAskList } from "../../ask/ui/use-ask";
 import { useProfiles } from "../../ask/ui/use-profiles";
 import type { AskView } from "../../ask/contract";
@@ -54,6 +60,18 @@ export function profilePreset(profile: Profile | null, botDefault: { providerId:
   if (profile?.model.kind === "fixed") return { providerId: profile.model.providerId, model: profile.model.model, reasoningLevel: profile.model.reasoningLevel };
   if (profile?.model.kind === "auto") return parseAutoModel(profile.model.fast) ?? { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" };
   return botDefault;
+}
+
+/** The composer's text field under `root`. */
+const EDITABLE = '[contenteditable="true"], textarea';
+export const composerField = (root: HTMLElement | null): HTMLElement | null => root?.querySelector<HTMLElement>(EDITABLE) ?? null;
+/** When the page asks again for focus after landing: once painted, and once whatever landed it is done. */
+export const REFOCUS_AFTER_MS = 150;
+
+/** Shift+Tab in the composer's field, which no menu of the composer took: Next profile. */
+export function isNextProfileKey(event: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "defaultPrevented" | "target"> & { nativeEvent?: { isComposing?: boolean } }): boolean {
+  if (event.defaultPrevented || event.key !== "Tab" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent?.isComposing) return false;
+  return event.target instanceof Element && !!event.target.closest(EDITABLE);
 }
 
 /** A row of the Instant chats under the composer: handed off, it opens as its thread. */
@@ -99,9 +117,32 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const asked = useNewRequest();
   const [picked, setPicked] = useState<string | null>(asked.profileId);
   const [focus, setFocus] = useState(1);
-  // ⌘J and the New row again: back to the profile they ask for (the default), the composer focused.
-  useEffect(() => { setPicked(asked.profileId); setFocus((n) => n + 1); }, [asked.n, asked.profileId]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Focus the composer now, and again once painted and once landing is done, unless it has focus by then.
+  const settleFocus = useCallback(() => {
+    setFocus((n) => n + 1);
+    const again = () => {
+      const field = composerField(pageRef.current);
+      if (!field || !field.contains(document.activeElement)) setFocus((n) => n + 1);
+    };
+    const frame = requestAnimationFrame(again);
+    const timer = setTimeout(again, REFOCUS_AFTER_MS);
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, []);
+  // Mod+N and the New row (again): back to the profile they ask for (the default), the composer focused.
+  useEffect(() => { setPicked(asked.profileId); }, [asked.n, asked.profileId]);
+  useEffect(() => settleFocus(), [asked.n, settleFocus]);
   const profile = settings ? profileById(settings, picked) ?? profileById(settings, settings.newDefault) ?? settings.profiles[0] ?? null : null;
+  // Another profile remounts the composer (and the picker's menu, closing, hands focus back to its button): focus stays in the composer.
+  const profileId = profile?.id ?? null;
+  const landed = useRef(false);
+  useEffect(() => {
+    if (!landed.current) { landed.current = true; return; }
+    return settleFocus();
+  }, [profileId, settleFocus]);
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isNextProfileKey(event) && cycleNewPageProfile()) event.preventDefault();
+  };
   useEffect(() => {
     if (!settings || !profile) return;
     setNewPagePicker({ profiles: settings.profiles, current: profile, pick: setPicked });
@@ -135,7 +176,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   };
 
   return (
-    <div data-testid="new-conversation-page" data-profile={profile?.id ?? ""} {...{ [START_PAGE_ATTRIBUTE]: "" }} {...(readOnly ? { "data-read-only": "" } : {})} className="flex h-full min-h-0 flex-col text-foreground">
+    <div ref={pageRef} onKeyDown={onKeyDown} data-testid="new-conversation-page" data-profile={profile?.id ?? ""} {...{ [START_PAGE_ATTRIBUTE]: "" }} {...(readOnly ? { "data-read-only": "" } : {})} className="flex h-full min-h-0 flex-col text-foreground">
       <style>{`${START_PAGE_CSS}\n${READ_ONLY_CSS}`}</style>
       {glass ? <StudioBar slotOnly><span hidden /></StudioBar> : <PageBar title="New" detail={profile ? profile.name : botView?.name} />}
       <div className="min-h-0 flex-1 overflow-y-auto">

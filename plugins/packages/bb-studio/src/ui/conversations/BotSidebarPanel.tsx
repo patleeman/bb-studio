@@ -2,7 +2,7 @@
 // - Top, sticky: the Bot's space header (SpaceHeader.tsx): avatar, name, its
 //   status (running count, Paused), a ··· menu (Edit <name>…, Bot settings…, Default model
 //   with bb's model picker, New Bot), and its pages as rows (Home, Memory,
-//   Library, and New: every chat starts there, ⌘J too; NewConversation.tsx).
+//   Library, and New: every chat starts there, BB's Mod+N too; NewConversation.tsx).
 //   Skills and Conversations (every conversation, active and archived, with
 //   search; OlderPage.tsx) are reached through Memory. Edit space
 //   (EditSpace.tsx) covers the main view, or takes the lists' place where
@@ -59,7 +59,7 @@ import { DefaultModelDialog } from "../bot/DefaultModel";
 import { newConversationPath } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { resumeWord, SpaceHeader, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
-import { useAskShortcut } from "../../ask/ui/use-ask";
+import { useNewConversationKey } from "../new-conversation-key";
 import { requestNew } from "../../ask/ui/new-page";
 import { FEED_SUBPATH } from "../../feed/ui/route";
 import { useFeedCount } from "../../feed/ui/use-feed-count";
@@ -287,7 +287,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const [editing, setEditing] = useState<string | null>(null);
   const [pickingModel, setPickingModel] = useState<string | null>(null);
   const now = useNow(60_000);
-  const modJ = useAskShortcut();
+  const newKey = useNewConversationKey();
 
   // The server learns which Bot is shown, so the user's next thread is its conversation.
   useEffect(() => {
@@ -478,7 +478,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     <nav aria-label={bot ? bot.name : "Bot"} data-testid="bot-sidebar" ref={navRef} onWheel={onWheel} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
-      <SpaceHeader newKey={modJ ? MOD_J : null}
+      <SpaceHeader newKey={newKey}
         feedCount={feedCount} bot={bot} line={welcome.data?.pending && welcome.data.problem ? welcome.data.problem : botRow?.mainProblem ?? spaceLine(botRow, running)} resume={resumeWord(botRow)} chooseModel={!!botRow?.mainNeedsModel} glass={glass} page={page} onPage={openPage}
         menu={{
           resume: () => {
@@ -536,5 +536,4 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 const NO_BOTS: never[] = [];
-const MOD_J = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘J" : "Ctrl+J";
 const NO_PROVIDERS: readonly ProviderCatalogEntry[] = [];

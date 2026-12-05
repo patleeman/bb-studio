@@ -22,6 +22,7 @@ import { currentBot, markLanded, startConversationVia } from "./conversations/st
 import { newConversationPath } from "./conversations/new-conversation";
 import { LibraryPage } from "./library/LibraryPage";
 import { createKind } from "./new-menu";
+import { requestNew } from "../ask/ui/new-page";
 import { openFrom, workbenchItem } from "./studio-open";
 import { ENTRY_TITLE, PageBar, type EntryKind } from "./page-bar";
 import { STUDIO_TAB } from "./studio-tab/model";
@@ -75,8 +76,9 @@ export function openMade(panel: Pick<ExperimentalPanelController, "openTab"> | n
   if (!opened) showInMain(href);
 }
 
-/** A new conversation with the Bot the sidebar shows (BB's Mod+N and New thread row, and the New tab's action). */
+/** A new conversation with the Bot the sidebar shows (BB's Mod+N and New thread row, and the New tab's action): New, on the default profile, its composer focused. */
 export function startNewConversation(): boolean {
+  requestNew();
   return startConversationVia(() => {
     const botId = currentBot();
     markLanded();
