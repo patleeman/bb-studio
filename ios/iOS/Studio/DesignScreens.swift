@@ -1,6 +1,24 @@
 import SwiftUI
 import WebKit
 
+/// Where a still's page is on screen: page pixels to view points, for what's drawn over it.
+struct DesignStillGeometry: Equatable {
+    /// The page's top left corner in the view.
+    var origin: CGPoint = .zero
+    /// View points per page pixel (the zoom).
+    var scale: CGFloat = 0
+    /// The page's height at its own width; 0 until the still is drawn.
+    var pageHeight: CGFloat = 0
+
+    var ready: Bool { scale > 0 && pageHeight > 0 }
+    func view(_ page: CGPoint) -> CGPoint { CGPoint(x: origin.x + page.x * scale, y: origin.y + page.y * scale) }
+}
+
+/// A finger (or Apple Pencil) drawing on a still while sketching, in page pixels.
+enum DesignStroke {
+    case began(CGPoint), moved(CGPoint), ended, cancelled
+}
+
 /// A screen's still in one scroll view (`DesignStillView`).
 struct DesignStill: UIViewRepresentable {
     let url: URL
@@ -9,15 +27,32 @@ struct DesignStill: UIViewRepresentable {
     /// Told when the still leaves fit-to-width or comes back to it.
     var zoomed: (Bool) -> Void = { _ in }
     var identifier = "designStill"
+    /// Told where the page is whenever it zooms, pans or lays out.
+    var geometry: (DesignStillGeometry) -> Void = { _ in }
+    /// A long press on the page: a new pin there.
+    var longPress: ((CGPoint) -> Void)?
+    /// Sketching: one finger draws (`stroke`), a tap is `sketchTap`, two fingers pan and pinch.
+    var sketching = false
+    var stroke: (DesignStroke) -> Void = { _ in }
+    var sketchTap: (CGPoint) -> Void = { _ in }
 
     func makeUIView(context: Context) -> DesignStillView {
-        DesignStillView(url: url, size: size, play: play)
+        let view = DesignStillView(url: url, size: size, play: play)
+        update(view)
+        return view
     }
 
-    func updateUIView(_ view: DesignStillView, context: Context) {
+    func updateUIView(_ view: DesignStillView, context: Context) { update(view) }
+
+    private func update(_ view: DesignStillView) {
         view.play = play
         view.zoomed = zoomed
         view.identifier = identifier
+        view.geometry = geometry
+        view.longPress = longPress
+        view.stroke = stroke
+        view.sketchTap = sketchTap
+        view.sketching = sketching
     }
 }
 
@@ -29,6 +64,26 @@ struct DesignStill: UIViewRepresentable {
 final class DesignStillView: UIView, UIScrollViewDelegate {
     var play: () -> Void
     var zoomed: (Bool) -> Void = { _ in }
+    var geometry: (DesignStillGeometry) -> Void = { _ in }
+    var longPress: ((CGPoint) -> Void)?
+    var stroke: (DesignStroke) -> Void = { _ in }
+    var sketchTap: (CGPoint) -> Void = { _ in }
+    /// One finger draws while sketching; the scroll view takes two to pan (pinch always takes two).
+    var sketching = false {
+        didSet {
+            guard sketching != oldValue else { return }
+            scroll.panGestureRecognizer.minimumNumberOfTouches = sketching ? 2 : 1
+            draw.isEnabled = sketching
+            sketchTapGesture.isEnabled = sketching
+            tap.isEnabled = !sketching
+            press.isEnabled = !sketching
+        }
+    }
+    private var lastGeometry = DesignStillGeometry()
+    private let draw = UIPanGestureRecognizer()
+    private let sketchTapGesture = UITapGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
+    private let press = UILongPressGestureRecognizer()
     private var wasZoomed = false
     var identifier: String {
         get { scroll.accessibilityIdentifier ?? "" }
@@ -80,9 +135,20 @@ final class DesignStillView: UIView, UIScrollViewDelegate {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         scroll.addGestureRecognizer(doubleTap)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.addTarget(self, action: #selector(tapped))
         tap.require(toFail: doubleTap)
         scroll.addGestureRecognizer(tap)
+        // A long press pins a comment on the spot: the phone's right-click.
+        press.addTarget(self, action: #selector(pressed(_:)))
+        press.minimumPressDuration = 0.45
+        scroll.addGestureRecognizer(press)
+        draw.addTarget(self, action: #selector(drawing(_:)))
+        draw.maximumNumberOfTouches = 1
+        draw.isEnabled = false
+        scroll.addGestureRecognizer(draw)
+        sketchTapGesture.addTarget(self, action: #selector(sketchTapped(_:)))
+        sketchTapGesture.isEnabled = false
+        scroll.addGestureRecognizer(sketchTapGesture)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -95,6 +161,8 @@ final class DesignStillView: UIView, UIScrollViewDelegate {
         guard bounds.width > 0 else { return }
         if !started, window != nil { render() }
         if imageView.image != nil, bounds.width != laidOutWidth { fitToWidth(keepingZoom: laidOutWidth > 0) }
+        // Not inside SwiftUI's layout pass: the overlay updates on the next turn.
+        DispatchQueue.main.async { [weak self] in self?.reportGeometry() }
     }
 
     deinit { rendering?.cancel() }
@@ -137,6 +205,7 @@ final class DesignStillView: UIView, UIScrollViewDelegate {
         imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: pageHeight)
         scroll.contentSize = imageView.frame.size
         fitToWidth(keepingZoom: false)
+        reportGeometry()
     }
 
     private func failed() {
@@ -166,6 +235,53 @@ final class DesignStillView: UIView, UIScrollViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         center()
         report()
+        reportGeometry()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { reportGeometry() }
+
+    /// Tells the overlay where the page is now, when that changed.
+    private func reportGeometry() {
+        var now = DesignStillGeometry()
+        if imageView.image != nil {
+            now = DesignStillGeometry(origin: imageView.convert(CGPoint.zero, to: self), scale: scroll.zoomScale, pageHeight: pageHeight)
+        }
+        guard now != lastGeometry else { return }
+        lastGeometry = now
+        geometry(now)
+    }
+
+    /// A point under a touch, on the page (page pixels); nil off the page.
+    private func pagePoint(_ gesture: UIGestureRecognizer) -> CGPoint? {
+        guard imageView.image != nil else { return nil }
+        let point = gesture.location(in: imageView)
+        guard point.x >= 0, point.y >= 0, point.x <= size.width, point.y <= pageHeight else { return nil }
+        return point
+    }
+
+    @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let longPress, let point = pagePoint(gesture) else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        longPress(point)
+    }
+
+    @objc private func drawing(_ gesture: UIPanGestureRecognizer) {
+        let raw = gesture.location(in: imageView)
+        let point = CGPoint(x: min(max(0, raw.x), size.width), y: min(max(0, raw.y), max(pageHeight, 1)))
+        switch gesture.state {
+        case .began:
+            // The pan starts after a little movement: its first point is where the finger went down.
+            let moved = gesture.translation(in: imageView)
+            stroke(.began(CGPoint(x: point.x - moved.x, y: point.y - moved.y)))
+            stroke(.moved(point))
+        case .changed: stroke(.moved(point))
+        case .ended: stroke(.ended)
+        default: stroke(.cancelled)
+        }
+    }
+
+    @objc private func sketchTapped(_ gesture: UITapGestureRecognizer) {
+        if let point = pagePoint(gesture) { sketchTap(point) }
     }
 
     /// While the picture is smaller than the view (a wide screen's height), it sits in the middle.

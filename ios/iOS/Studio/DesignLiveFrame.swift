@@ -44,6 +44,8 @@ enum DesignFrameEvent: Equatable {
 struct DesignLiveFrame: UIViewRepresentable {
     let url: URL
     let pageWidth: Double
+    /// The screen's frame: a pick's spot is kept as a percent of it, as on the desktop.
+    var frame: CGSize? = nil
     var mode: DesignMode
     var pins: [DesignPin]
     var event: (DesignFrameEvent) -> Void
@@ -117,7 +119,7 @@ struct DesignLiveFrame: UIViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let text = message.body as? String, let data = text.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let event = DesignLiveFrame.event(json), let parent,
+                  let parent = self.parent, let event = DesignLiveFrame.event(json, frame: parent.frame),
                   DesignLiveFrame.accepts(event, in: parent.mode) else { return }
             parent.event(event)
         }
@@ -134,14 +136,23 @@ struct DesignLiveFrame: UIViewRepresentable {
         }
     }
 
-    /// The screen script's messages (and the pins' taps) as events; nil for the rest.
-    static func event(_ json: [String: Any]) -> DesignFrameEvent? {
+    /// The screen script's messages (and the pins' taps) as events; nil for the rest. With the
+    /// screen's `frame`, a pick that says where it was tapped keeps the spot (`anchor`).
+    static func event(_ json: [String: Any], frame: CGSize? = nil) -> DesignFrameEvent? {
         switch json["type"] as? String {
         case "pick":
             guard let selector = json["selector"] as? String else { return nil }
             let rect = json["rect"] as? [String: Double] ?? [:]
-            return .pick(DesignPick(selector: selector, html: json["html"] as? String ?? "", text: json["text"] as? String ?? "",
-                                    rect: CGRect(x: rect["x"] ?? 0, y: rect["y"] ?? 0, width: rect["width"] ?? 0, height: rect["height"] ?? 0)))
+            let box = CGRect(x: rect["x"] ?? 0, y: rect["y"] ?? 0, width: rect["width"] ?? 0, height: rect["height"] ?? 0)
+            var pick = DesignPick(selector: selector, html: json["html"] as? String ?? "", text: json["text"] as? String ?? "", rect: box,
+                                  role: (json["role"] as? String ?? "").utf16Prefix(40), name: (json["name"] as? String ?? "").utf16Prefix(200))
+            if let frame, let point = json["point"] as? [String: Double], let x = point["x"], let y = point["y"] {
+                // On the page, scroll included, as the desktop's pinAnchor counts it.
+                let scroll = json["scroll"] as? [String: Double] ?? [:]
+                let dx = scroll["x"] ?? 0, dy = scroll["y"] ?? 0
+                pick.anchor = DesignPins.anchor(point: CGPoint(x: x + dx, y: y + dy), rect: box.offsetBy(dx: dx, dy: dy), frame: frame)
+            }
+            return .pick(pick)
         case "pin":
             return (json["id"] as? String).map(DesignFrameEvent.pin)
         case "text":

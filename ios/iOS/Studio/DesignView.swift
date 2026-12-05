@@ -43,7 +43,9 @@ struct DesignView: View {
             }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
-                case .comments: DesignCommentsSheet(model: model) { playing = DesignPlayerStart(screenId: $0.screenId, mode: .comment, comment: $0.id) }
+                case .comments:
+                    // A comment on the first step opens on the still with its bubble open; one on a later step, live at that step's pins.
+                    DesignCommentsSheet(model: model) { playing = DesignPlayerStart(screenId: $0.screenId, mode: $0.step.isEmpty ? .view : .comment, comment: $0.id) }
                 case .related: RelatedView(pluginId: "design", itemId: model.id)
                 case .web: DesignWebSheet(url: app.client.baseURL.appending(path: "plugins/studio/studio/designs/\(model.id)"))
                 }

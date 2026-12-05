@@ -100,6 +100,9 @@ public enum Studio {
     public static let designs_renameDesign = "designs.renameDesign"
     public static let designs_deleteDesign = "designs.deleteDesign"
     public static let designs_addComment = "designs.addComment"
+    public static let designs_replyComment = "designs.replyComment"
+    public static let designs_screenVersions = "designs.screenVersions"
+    public static let designs_restoreVersion = "designs.restoreVersion"
     public static let designs_editText = "designs.editText"
     public static let designs_sendComment = "designs.sendComment"
     public static let designs_resolveComment = "designs.resolveComment"
@@ -269,6 +272,10 @@ public enum Studio {
   public typealias DrawingsNewWhiteboardPage = DrawingsNewWhiteboardPageOutput
 
   public typealias DesignsGetDesign = DesignsGetDesignOutput
+
+  public typealias DesignsScreenVersions = DesignsScreenVersionsOutput
+
+  public typealias DesignsRestoreVersion = DesignsRestoreVersionOutput
 
   public typealias RecordingsRecordingGet = RecordingsRecordingGetOutput
 
@@ -4466,6 +4473,69 @@ public enum Studio {
 
     public init(design: DesignsGetDesignOutputDesign? = nil) {
       self.design = design
+    }
+  }
+
+  public enum DesignsScreenVersionsOutputVersionsItemBy: Sendable, Hashable, Codable {
+    case user
+    case agent
+    case value2
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "user": self = .user
+      case "agent": self = .agent
+      case "": self = .value2
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .user: try container.encode("user")
+      case .agent: try container.encode("agent")
+      case .value2: try container.encode("")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct DesignsScreenVersionsOutputVersionsItem: Sendable, Hashable, Codable {
+    public var version: Double?
+    public var createdAt: Double?
+    public var by: DesignsScreenVersionsOutputVersionsItemBy?
+    public var note: String?
+    public var viewport: String?
+    public var url: String?
+
+    public init(version: Double? = nil, createdAt: Double? = nil, by: DesignsScreenVersionsOutputVersionsItemBy? = nil, note: String? = nil, viewport: String? = nil, url: String? = nil) {
+      self.version = version
+      self.createdAt = createdAt
+      self.by = by
+      self.note = note
+      self.viewport = viewport
+      self.url = url
+    }
+  }
+
+  public struct DesignsScreenVersionsOutput: Sendable, Hashable, Codable {
+    public var versions: [DesignsScreenVersionsOutputVersionsItem]?
+
+    public init(versions: [DesignsScreenVersionsOutputVersionsItem]? = nil) {
+      self.versions = versions
+    }
+  }
+
+  public struct DesignsRestoreVersionOutput: Sendable, Hashable, Codable {
+    public var ok: Bool?
+    public var version: Double?
+
+    public init(ok: Bool? = nil, version: Double? = nil) {
+      self.ok = ok
+      self.version = version
     }
   }
 
