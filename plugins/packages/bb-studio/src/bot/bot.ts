@@ -388,6 +388,7 @@ export class Bots {
    * A bot's thread hands off along its chain (check-in and runners follow).
    */
   async switchModel(threadId: string, input: { providerId: string; model: string; reasoning?: ReasoningLevel }): Promise<{ change: "unchanged" | "in-place" | "handoff"; threadId: string }> {
+    await this.deps.refuseAsk?.(threadId, "its model stays");
     const [thread, options] = await Promise.all([
       this.deps.sdk.threads.get({ threadId }).catch((error) => { if (rpcErrorStatus(error) === 404) throw new Error("That conversation no longer exists."); throw error; }),
       this.deps.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null),
@@ -441,6 +442,7 @@ export class Bots {
    * additional Bots with their own thread.
    */
   async create(input: { name: string; avatar: string; shape?: string; color?: string; threadId?: string; prompt?: string; setup?: string; external?: { providerId: string; model: string; permissionMode?: PermissionMode } }): Promise<BotView> {
+    if (input.threadId) await this.deps.refuseAsk?.(input.threadId, "it can't be a Bot's thread");
     let external = input.external;
     if (external && !EXTERNAL_PROVIDERS.some((each) => each.id === external!.providerId)) throw new Error(`${external.providerId} isn't an external agent provider.`);
     // Accept edits unless asked otherwise, where the provider supports it.
@@ -732,6 +734,7 @@ export class Bots {
    * check-ins, reminders and runner reports move to the new one at once.
    */
   async makeMain(threadId: string, botId?: string): Promise<BotView> {
+    await this.deps.refuseAsk?.(threadId, "it can't be a Bot's Main");
     const row = this.need(botId ?? this.deps.conversationBot?.(threadId) ?? undefined);
     const current = this.view(row).threadId;
     if (current === threadId) return this.get(row.id);
@@ -938,6 +941,7 @@ export class Bots {
 
   /** Makes a thread the primary Bot's ("Make this my Bot"), making the Bot if there is none. */
   async setThread(threadId: string): Promise<BotView> {
+    await this.deps.refuseAsk?.(threadId, "it can't be a Bot's thread");
     const other = this.forThread(threadId);
     if (other && !other.primary) throw new Error(`That thread is ${other.name}'s.`);
     await this.deps.leads.setLead(PERSONAL_PROJECT_ID, threadId);

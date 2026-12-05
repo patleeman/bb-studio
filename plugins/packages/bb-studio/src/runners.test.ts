@@ -6,6 +6,7 @@ import { migratedPluginDb } from "./test/migrated-db";
 import { localZone } from "./schedule";
 import { nextRun } from "./triggers/next-run";
 import { testScheduler } from "./test/scheduler-fixture";
+import { askGuard, INSTANT_CHAT } from "./test/ask-lock-fixture";
 import { ADOPT_NOTE, parseSchedule, runnerInstructions, runnerPrompt, Runners, tellLine, TRIAGE_NOTE, type RunnerDeps } from "./runners";
 import { resolveRunnerMachine, runnerEnvironment, RunnerPreflightError } from "./runner-machines";
 import { Automations } from "./automations";
@@ -320,6 +321,20 @@ it("keeps runner threads out of BB's thread list: a new one is spawned hidden, a
   await x.runners.delete(runner.id);
   expect(x.update).toHaveBeenCalledWith({ threadId: runner.threadId, visibility: "visible" });
   expect(x.threads.get(runner.threadId!)?.archivedAt).toBe(5);
+});
+
+it("won't make an Instant chat a runner, until Ask hands it off", async () => {
+  const { asks, refuseAsk } = askGuard("thr_lead");
+  const x = await setup({ refuseAsk });
+  x.add({ id: "thr_lead", title: "Quick question", parentThreadId: "bot1", visibility: "hidden" });
+  x.started.push({ id: "thr_lead", title: "Quick question", projectId: "proj_personal", parentThreadId: "bot1" });
+  x.automations.push({ id: "auto_lead", projectId: "proj_personal", name: "Lead heartbeat", enabled: true, trigger: { triggerType: "schedule", cron: "0 9 * * *" }, execution: { mode: "agent", targetThreadId: "thr_lead", prompt: "Check the project." } });
+  await expect(x.runners.adopt({ threadId: "thr_lead", automationId: "auto_lead" })).rejects.toThrow(INSTANT_CHAT);
+  expect(x.update).not.toHaveBeenCalled();
+  expect(await x.runners.list()).toEqual([]);
+  // Handed off, it's an ordinary thread.
+  asks.delete("thr_lead");
+  expect((await x.runners.adopt({ threadId: "thr_lead", automationId: "auto_lead" })).threadId).toBe("thr_lead");
 });
 
 it("hides an adopted thread while it's a runner and shows it again when it's let go", async () => {

@@ -25,6 +25,7 @@ import { ThreadResume, type ThreadOwner } from "../thread-resume";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { STOPPED_NOTE } from "./bots-core";
+import type { RefuseAsk } from "../ask/lock";
 
 export interface BotCareDeps {
   bb: BbPluginApi;
@@ -42,6 +43,8 @@ export interface BotCareDeps {
   getSettingValues: () => Record<string, unknown>;
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   getMoveHandoffs: () => MoveHandoffs;
+  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
+  refuseAsk: RefuseAsk;
 }
 
 /**
@@ -65,6 +68,7 @@ export function setupBotCare({
   getSettingValues,
   getBotThreads,
   getMoveHandoffs,
+  refuseAsk,
 }: BotCareDeps) {
   // BB automations (watchers', adopted runners') BB turned off after a
   // transient failure come back on (src/auto-resume.ts; Studio's own schedules
@@ -233,6 +237,7 @@ export function setupBotCare({
   const learning: SkillLearning = new SkillLearning({
     db,
     sdk: bb.sdk,
+    refuseAsk,
     changed: tagsChanged,
     bots: () => bots.list().map(learningBot),
     bot: (botId) => { const bot = bots.stored(botId); return bot ? learningBot(bot) : null; },

@@ -106,7 +106,8 @@ export function exitCodeFor(report: { threads: readonly ThreadItem[]; automation
 // ---------------------------------------------------------------------------
 // The core route: POST /api/v1/threads/:id/move-provider
 
-export interface CoreMoveBody { providerId: string; model: string; permissionMode?: PermissionMode; historyTokens?: number; dryRun?: boolean; includeArchived?: boolean }
+/** `asRunLockOwner`: only Ask's hand-off of its own locked chat says it (BB Studio's thread-run-lock seam); the bulk move never does. */
+export interface CoreMoveBody { providerId: string; model: string; permissionMode?: PermissionMode; historyTokens?: number; dryRun?: boolean; includeArchived?: boolean; asRunLockOwner?: boolean }
 export interface CoreMoveResponse { status: number; body: unknown }
 
 export type CoreOutcome =

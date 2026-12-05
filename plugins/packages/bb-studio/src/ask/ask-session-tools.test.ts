@@ -11,7 +11,7 @@ let host: Host;
 
 beforeAll(async () => {
   const thread = (threadId: string) => ({ id: threadId, projectId: "proj_personal", environmentId: "env", providerId: "codex", model: "gpt-6-luna", title: null, status: "idle", parentThreadId: null, sourceThreadId: null, createdAt: 1, updatedAt: 1, archivedAt: null });
-  host = createFakePluginHost({ pluginId: "studio", sdk: { threads: { list: async () => [], get: async ({ threadId }: { threadId: string }) => thread(threadId), defaultExecutionOptions: async () => ({ providerId: "codex", model: "gpt-6-luna" }), updatePluginMetadata: async () => ({}), setVisibility: async () => ({}), update: async () => ({}), interactions: { list: async () => [] }, messages: { list: async () => [] }, search: async () => ({ active: { results: [] }, archived: { results: [] } }) }, projects: { list: async () => [] } } } as never);
+  host = createFakePluginHost({ pluginId: "studio", sdk: { threads: { list: async () => [], get: async ({ threadId }: { threadId: string }) => thread(threadId), defaultExecutionOptions: async () => ({ providerId: "codex", model: "gpt-6-luna" }), updatePluginMetadata: async () => ({}), getPluginMetadata: async () => ({}), setVisibility: async () => ({}), update: async () => ({}), interactions: { list: async () => [] }, messages: { list: async () => [] }, search: async () => ({ active: { results: [] }, archived: { results: [] } }) }, projects: { list: async () => [] } } } as never);
   await plugin(host.bb);
   // The ask's row, before anything reads the store (it reads its ids once), and the user's Bot.
   const db = host.bb.storage.database() as unknown as { prepare(sql: string): { run(...args: unknown[]): unknown } };

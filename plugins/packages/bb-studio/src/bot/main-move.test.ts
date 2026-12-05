@@ -1,6 +1,7 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { migratedPluginDb } from "../test/migrated-db";
+import { askGuard, INSTANT_CHAT } from "../test/ask-lock-fixture";
 import { TaskStore } from "../tasks/store";
 import { threadHolds } from "../thread-holds";
 import { AGENT_REFUSAL, MainMoves, mainMigrateCli, mainMoveRpc, MOVES_KEY, type MainMoveDeps, type MoveRecord } from "./main-move";
@@ -127,6 +128,23 @@ it("moves Main to another machine: held while the handoff is built, Main pointed
   expect(t.db.prepare("SELECT old_thread_id, new_thread_id, project_id, lead, archived FROM project_thread_handoffs").all()).toEqual([{ old_thread_id: "thr_main", new_thread_id: "thr_new1", project_id: "proj_personal", lead: 1, archived: 1 }]);
   expect(t.records()).toEqual([expect.objectContaining({ phase: "moved", oldThreadId: "thr_main", newThreadId: "thr_new1", hostId: "host_b", target: "host:host_b", fromHostId: "host_laptop", handoffSeq: 10, paused: [], warnings: [] })]);
   expect(t.records()[0]!.repointed).toMatchObject({ automations: 1, tasks: 1, signals: 1, workers: 1, pushLevel: true });
+});
+
+it("won't move an Instant chat to a new thread, and moves nothing when one is named, until Ask hands it off", async () => {
+  const { asks, refuseAsk } = askGuard("thr_conv");
+  const t = setup({ refuseAsk });
+  await expect(t.moves.migrate({ environmentId: "env_b", includeConversations: ["thr_conv"] })).rejects.toThrow(INSTANT_CHAT);
+  expect(t.spawn).not.toHaveBeenCalled();
+  expect(t.archive).not.toHaveBeenCalled();
+  expect(t.records()).toEqual([]);
+  // Its Main isn't one: as a Main, it's refused where it would move.
+  asks.add("thr_main");
+  await expect(t.moves.migrate({ environmentId: "env_b" })).rejects.toThrow(INSTANT_CHAT);
+  expect(t.spawn).not.toHaveBeenCalled();
+  // Handed off, they're ordinary threads.
+  asks.clear();
+  const result = await t.moves.migrate({ environmentId: "env_b", includeConversations: ["thr_conv"] });
+  expect(result.results.map((each) => [each.oldThreadId, each.status])).toEqual([["thr_main", "moved"], ["thr_conv", "moved"]]);
 });
 
 /** A task owned by the old Main in its conversation, made the way Studio makes them. */

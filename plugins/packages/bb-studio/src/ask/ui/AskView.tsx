@@ -4,8 +4,11 @@
 // (Add to thread beside a thread, Hand off to thread, Copy, Close). Handed
 // off, the chat is a thread: it opens in the main area. Under it is BB's own chat
 // for the ask's thread (ThreadChat): the messages, streamed by BB, and the
-// thread's real composer, whose model picker shows the routed model and
-// changes it, and whose approval stack answers what the ask's agent asks.
+// thread's real composer, whose model picker shows the routed model, and
+// whose approval stack answers what the ask's agent asks. BB Studio's run lock
+// refuses another model, reasoning level or a higher permission on the chat
+// until Hand off; the composer shows the server's plain reason ("This chat's
+// settings are locked, so …").
 import { ThreadChat } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../../kit/format";

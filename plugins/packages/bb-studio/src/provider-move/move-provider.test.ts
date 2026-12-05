@@ -725,6 +725,30 @@ describe("asks", () => {
     await w.cli(["ask", "--to", TO, "--json"]).catch(() => null);
     expect(w.store.get("ask")).toMatchObject({ providerId: before.providerId, model: before.model });
   });
+
+  it("are left out by their metadata before their row is written, and checked again when a deferred move comes back", async () => {
+    const w = world([thread("a"), thread("b"), thread("spawning")]);
+    // The spawn window: no row yet (isAsk says no), but the thread carries the ask's lock.
+    const locked = new Set(["spawning"]);
+    w.deps.isAsk = () => false;
+    w.deps.lockedAsks = async (ids) => new Set(ids.filter((id) => locked.has(id)));
+    expect((await w.service.select({ ids: [], from: "claude-code", includeArchived: false, runners: false })).threads.map((each) => each.id)).toEqual(["a", "b"]);
+    await expect(w.service.select({ ids: ["spawning"], includeArchived: false, runners: false })).rejects.toThrow("spawning is an ask");
+    const bulk = parse(await w.cli(["--from", "claude-code", "--to", TO, "--json"]));
+    expect(bulk.threads.map((each: { threadId: string }) => each.threadId)).toEqual(["a", "b"]);
+    expect(w.calls.core.map((each) => each.threadId)).not.toContain("spawning");
+    expect(w.store.get("spawning")).toMatchObject({ providerId: "claude-code" });
+    // A move deferred while busy, of a thread that is a locked chat by the time it goes idle, isn't carried out.
+    w.store.set("c", { ...thread("c"), status: "active" });
+    expect(parse(await w.cli(["c", "--to", TO, "--json"])).threads[0]).toMatchObject({ result: "deferred" });
+    locked.add("c");
+    w.store.get("c")!.status = "idle";
+    const core = w.calls.core.length;
+    expect(await w.service.onIdle("c")).toMatchObject({ result: "failed", reason: "instant-chat" });
+    expect(w.calls.core.length).toBe(core);
+    expect(w.calls.prepare).not.toContain("c");
+    expect(w.store.get("c")).toMatchObject({ providerId: "claude-code" });
+  });
 });
 
 describe("final review fixes", () => {

@@ -35,6 +35,7 @@ export interface MoveRegisterDeps {
   leadThreads(): string[];
   internal?: MoveDeps["internal"];
   isAsk?: MoveDeps["isAsk"];
+  lockedAsks?: MoveDeps["lockedAsks"];
   /** W2's handoff builder; through Studio's own RPC by default. */
   prepare?: MoveDeps["prepare"];
   handoffDelivered?: MoveDeps["handoffDelivered"];
@@ -128,6 +129,7 @@ export function createMoveProvider(deps: MoveRegisterDeps): MoveProviderService 
     leadThreads: async () => deps.leadThreads(),
     ...(deps.internal ? { internal: deps.internal } : {}),
     ...(deps.isAsk ? { isAsk: deps.isAsk } : {}),
+    ...(deps.lockedAsks ? { lockedAsks: deps.lockedAsks } : {}),
     target: async (providerId): Promise<TargetCheck> => {
       const [catalog, providers] = await Promise.all([
         sdk.providers.catalog().catch(() => []) as Promise<{ id: string; enabled?: boolean }[]>,

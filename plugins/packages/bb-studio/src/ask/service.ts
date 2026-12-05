@@ -128,7 +128,7 @@ export interface AskServiceDeps {
   /** Makes a thread a conversation of a Bot (listed in its sidebar). */
   adopt(threadId: string, botId: string): Promise<void>;
   /** Core's provider move of one thread (dryRun answers what it would do); absent on a BB without it. */
-  move?(threadId: string, body: { providerId: string; model: string; permissionMode?: string; dryRun?: boolean }): Promise<AskMoveResult>;
+  move?(threadId: string, body: { providerId: string; model: string; permissionMode?: string; dryRun?: boolean; asRunLockOwner?: boolean }): Promise<AskMoveResult>;
   /** The moved thread's history for its first turn (src/provider-move/handoff.ts); before the move. */
   prepareMove?(threadId: string, input: { from: { providerId: string; model: string | null }; to: { providerId: string; model: string } }): Promise<{ ok: boolean; error?: string }>;
   /** Tell open views a chat changed. */
@@ -617,7 +617,8 @@ export class AskService {
       : null;
     let inPlace = false;
     if (to && this.deps.move && this.deps.sdk.threads.updatePluginMetadata) {
-      const dry = await this.deps.move(row.threadId, { ...to, dryRun: true })
+      // Studio moves its own locked chat on purpose: BB Studio refuses any other move of it, Studio's bulk move too.
+      const dry = await this.deps.move(row.threadId, { ...to, dryRun: true, asRunLockOwner: true })
         .catch((error: unknown): AskMoveResult => ({ ok: false, code: "error", message: String((error as Error)?.message ?? error) }));
       inPlace = dry.ok && dry.status === "would-move";
       if (!dry.ok) this.deps.log?.(`Ask: ${row.threadId} can't move to ${to.providerId}/${to.model} (${dry.code}: ${dry.message}); handing it off as a new conversation.`);
@@ -644,7 +645,7 @@ export class AskService {
     try {
       const prepared = await this.deps.prepareMove?.(row.threadId, { from, to: { providerId: to.providerId, model: to.model } });
       if (prepared && !prepared.ok) throw new AskError(`Couldn't carry the chat's history over (${prepared.error ?? "no handoff"}).`, "unavailable");
-      const moved = await this.deps.move!(row.threadId, to);
+      const moved = await this.deps.move!(row.threadId, { ...to, asRunLockOwner: true });
       if (!moved.ok) throw new AskError(`Couldn't move the chat to ${target.name} (${moved.message}).`, "unavailable");
       if (moved.status !== "moved") throw new AskError(`Couldn't move the chat to ${target.name}: it ${moved.status === "already-moved" ? "is on that model already" : "didn't move"}.`, "unavailable");
     } catch (error) {

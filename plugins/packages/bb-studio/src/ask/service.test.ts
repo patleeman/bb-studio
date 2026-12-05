@@ -6,6 +6,7 @@ import { ADDED_TO_THREAD_NOTE } from "./instructions";
 import { defaultProfiles, type ProfileSettings } from "./profiles";
 import { AskError, AskService, askPermissionMode, bbDefaultPermission, ASK_METADATA_KEY, ASK_METADATA_KEYS, ASK_THREAD_METADATA, NO_ASK_PROVIDER, RUN_LOCK_METADATA_KEY, type AskMoveResult, type AskSdk, type AskServiceDeps, type WorkRequest } from "./service";
 import { AskStore } from "./store";
+import { askLock, InstantChatLockedError } from "./lock";
 
 function db() {
   const database = new Database(":memory:");
@@ -429,8 +430,8 @@ describe("Ask's service", () => {
       // A dry run first, then the move to Work's model, which drops the provider session (the next turn rebuilds it).
       // Work's permission is said outright (BB's default, as Work starts it), never Instant's left to carry over.
       expect(moves.map((each) => each.body)).toEqual([
-        { providerId: "antigravity", model: "claude-opus-5-5", permissionMode: "auto", dryRun: true },
-        { providerId: "antigravity", model: "claude-opus-5-5", permissionMode: "auto" },
+        { providerId: "antigravity", model: "claude-opus-5-5", permissionMode: "auto", dryRun: true, asRunLockOwner: true },
+        { providerId: "antigravity", model: "claude-opus-5-5", permissionMode: "auto", asRunLockOwner: true },
       ]);
       // It moves while still locked: nothing runs unlocked on the old session.
       expect(moves.every((each) => each.locked)).toBe(true);
@@ -487,6 +488,25 @@ describe("Ask's service", () => {
       expect(Object.hasOwn(metadata.get(threadId)!, RUN_LOCK_METADATA_KEY)).toBe(false);
       expect(ASK_METADATA_KEYS).toContain(RUN_LOCK_METADATA_KEY);
       expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
+    });
+
+    it("passes Studio's own Instant chat guard where the hand-off adopts it, and nowhere earlier", async () => {
+      // As the wiring (src/server/ask-wiring.ts): the Bot adopts through bot_conversation_adopt's path, which asks the guard.
+      const guard = askLock(store, () => ({ threads: { getPluginMetadata: async ({ threadId }: { threadId: string }) => metadata.get(threadId) ?? {} } }));
+      const refusedAt: string[] = [];
+      service = make({
+        move: async (threadId, body) => { if (await guard.locked(threadId)) refusedAt.push("move"); return body.dryRun ? dryResult : moveResult; },
+        prepareMove: async () => ({ ok: true }),
+        adopt: async (threadId, botId) => { await guard.refuse(threadId, "it can't be a Bot's conversation"); adopted.push({ threadId, botId }); },
+      });
+      const { threadId } = await service.start({ text: "Remind me at 5pm to buy a fridge" });
+      fake.answer(threadId, "I can't.");
+      await expect(guard.refuse(threadId, "a Bot can't take it")).rejects.toThrow(InstantChatLockedError);
+      expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
+      // The move runs while it's still a locked chat (core lets only Ask's own move through); the adopt after the unlock.
+      expect(refusedAt).toEqual(["move", "move"]);
+      expect(adopted).toEqual([{ threadId, botId: "bot_1" }]);
+      expect(await guard.locked(threadId)).toBe(false);
     });
 
     it("keeps the run lock on a chat handed off as a new conversation", async () => {

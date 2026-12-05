@@ -44,6 +44,7 @@ import type Database from "better-sqlite3";
 import { isPassOutput } from "./kit/silent";
 import { formatModelName } from "./model-names";
 import { archiveQuietly, type OpenedReview } from "./bot/finish";
+import type { RefuseAsk } from "./ask/lock";
 
 type Sdk = BbPluginApi["sdk"];
 type ThreadLike = { id: string; status?: string; updatedAt?: number | null; archivedAt?: number | null };
@@ -249,6 +250,8 @@ export interface LearningDeps {
   log?(message: string): void;
   /** How often to look for a fork's workspace; tests make it fast. */
   pollMs?: number;
+  /** Refuses an Instant chat (src/ask/lock.ts): a review never forks one. */
+  refuseAsk?: RefuseAsk;
 }
 
 export type LearningView = {
@@ -568,6 +571,9 @@ export class SkillLearning {
     const bot = this.studioBot(botId);
     const sourceId = threadId ?? bot?.threadId;
     const key = reason === "archive" ? `${botId}#archive` : botId;
+    if (sourceId) {
+      try { await this.deps.refuseAsk?.(sourceId, "a review never forks it"); } catch (error) { return error instanceof Error ? error.message : String(error); }
+    }
     if (!bot || !sourceId || bot.state !== "active") return "the Bot isn't active";
     if (this.starting.has(key) || (reason === "archive" ? this.runningArchivePass(botId) : this.running(botId))) return "another review is running";
     // An archive pass never writes skills the curator is merging.
