@@ -41,6 +41,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { mapPool } from "../kit/pool";
+import type { RefuseAsk } from "../ask/lock";
 
 type Sdk = BbPluginApi["sdk"];
 type Listed = Awaited<ReturnType<Sdk["threads"]["list"]>>[number];
@@ -115,6 +116,8 @@ export interface BotOwnedDeps {
   log?(message: string): void;
   /** How long thread.created waits before a sweep (an automation links its run after the thread exists). */
   sweepDelayMs?: number;
+  /** Refuses an Instant chat (src/ask/lock.ts): a Bot never adopts or lets go of one. */
+  refuseAsk?: RefuseAsk;
 }
 
 export class BotOwnedThreads {
@@ -178,6 +181,7 @@ export class BotOwnedThreads {
    * BB's list), from another Bot too. A Bot's own chat or a runner can't move.
    */
   async adopt(threadId: string, botId: string): Promise<{ botId: string }> {
+    await this.deps.refuseAsk?.(threadId, "a Bot can't take it");
     const chained = this.chains().get(threadId);
     if (chained) throw new Error(chained === botId ? "That's already this bot's chat." : "That's another bot's chat; it can't move.");
     if (this.deps.skip?.().has(threadId)) throw new Error("That's a runner; it stays with its bot.");
@@ -208,6 +212,7 @@ export class BotOwnedThreads {
 
   /** The user takes a thread back from its Bot: shown in BB's list again, and no Bot's from now on. */
   async release(threadId: string): Promise<{ ok: true }> {
+    await this.deps.refuseAsk?.(threadId, "it stays hidden");
     const bot = this.ownerOf(threadId);
     if (!bot) throw new Error("That thread isn't a bot's.");
     if (this.chains().has(threadId)) throw new Error("That's the bot's own chat; it stays with the bot.");

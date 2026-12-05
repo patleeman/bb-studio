@@ -38,6 +38,7 @@ import { TaskStore } from "../tasks/store";
 import { threadHolds } from "../thread-holds";
 import { archiveQuietly } from "./finish";
 import { rejectPluginCaller } from "../app-window";
+import type { RefuseAsk } from "../ask/lock";
 
 type Sdk = BbPluginApi["sdk"];
 
@@ -109,6 +110,8 @@ export interface MainMoveDeps {
   automationsOff(): Promise<boolean>;
   changed(): void;
   now?(): number;
+  /** Refuses an Instant chat (src/ask/lock.ts): it never moves to a new thread. */
+  refuseAsk?: RefuseAsk;
 }
 
 /** `key` names the target the same way every run, for idempotency. */
@@ -189,6 +192,8 @@ export class MainMoves {
   /** Moves the Bot's Main, then each conversation asked for. Each thread is its own move; the first failure stops the rest. */
   async migrate(input: MainMoveInput): Promise<MoveResult> {
     const bot = this.needBot(input.botId);
+    // Before anything moves: an Instant chat among them stops the whole migration.
+    for (const threadId of input.includeConversations ?? []) await this.deps.refuseAsk?.(threadId, "it can't move to a new thread");
     return this.locked(bot, async () => {
       const target = await this.target(input);
       const results: MoveResult["results"] = [];
@@ -221,6 +226,7 @@ export class MainMoves {
   }
 
   private async moveOne(bot: Bot, kind: MoveKind, oldThreadId: string, target: Target): Promise<MoveResult["results"][number]> {
+    await this.deps.refuseAsk?.(oldThreadId, "it can't move to a new thread");
     const records = await this.records(bot.id);
     const old = await this.usable(oldThreadId, kind === "main" ? `${bot.name}'s Main` : "That conversation");
     const fromHostId = await this.hostOf(old.environmentId);

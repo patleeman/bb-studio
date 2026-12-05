@@ -7,6 +7,7 @@ import type { BotActivityView, BotSkillView, BotThreadView, HeartbeatRun } from 
 import { EXTERNAL_PROVIDERS, externalName } from "../external-providers";
 import type { OnboardingProviderState } from "../onboarding";
 import type { ProjectLeads } from "../project-lead";
+import type { RefuseAsk } from "../ask/lock";
 
 /** Thread statuses that mean a turn is under way. */
 export const BUSY_CHAT = new Set(["starting", "active", "stopping"]);
@@ -365,6 +366,8 @@ export interface BotDeps {
   leads: ProjectLeads;
   changed(): void;
   presenceChanged(botId: string): void;
+  /** Refuses an Instant chat (src/ask/lock.ts): no other model, no Bot's thread, no Main. */
+  refuseAsk?: RefuseAsk;
   memory?: BotMemoryPages;
   /** BB's user skills directory (`<data dir>/skills`), where a shared skill goes. */
   userSkillsDir?: string;

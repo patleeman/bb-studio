@@ -1680,3 +1680,19 @@ tool entries (it would touch the SDK normalizer, the plugin service and
 1. Plugin-level instructions (`listPluginInstructionContributions`, `dynamicInstructions`) still reach the thread; a plugin whose tools were all dropped may describe tools the thread doesn't have.
 2. Like any thread metadata, the key is writable by any plugin, API client or the thread's agent through a tool that writes thread metadata; the starting plugin should not offer such a tool to the thread it scopes.
 3. Provider-native tools (Codex web search, its sub-agents, MCP servers in the provider's own config) are not BB agent tools and are not filtered here.
+
+## Thread metadata `experimental_lockedRunSettings`
+
+**Behavior.** The plugin that started a thread (`originPluginId`) locks how it runs by setting `experimental_lockedRunSettings: true` in its own thread metadata (in `threads.spawn`'s `pluginMetadata`, or with `updatePluginMetadata`); in any other plugin's metadata the key means nothing. While it is set, the server refuses with 409 `thread_run_settings_locked` (`details: { threadId, lockedBy, change }`), from every caller including the owner: a send, message edit, queued message or queued-message edit with another model, reasoning level or service tier, or a permission mode above the thread's current one; `PATCH /threads/:id` with another model, reasoning level, visibility, parent or parent notifications, or any `sessionOptions`; a fork (`POST /threads/fork`, or `POST /threads` with `sourceThreadId`). From every caller but the owner: a provider move (`POST /threads/:id/move-provider` and `experimental_moveThreadProvider`), where the owner's move passes only with `asRunLockOwner: true`; and any change to the owner's metadata on the thread. Only the origin plugin sets or removes the key, in its own metadata (else 403 `run_lock_owner_only`); removing it lifts the lock. Studio's Ask seeds it on Instant chats and removes it when it hands one off.
+
+**Fails closed.** A thread stays locked while its owner is disabled or uninstalled: nothing else can lift the lock. Studio's Instant chats stay read-only chats until Studio is back and hands them off. Owner metadata that can't be read (corrupt) counts as locked too, until the owner writes its metadata again (a write replaces it). `POST /threads/plugin-metadata` answers such threads in an optional `experimental_corruptThreadIds` (they are left out of `threads`), so the owner can tell them from threads with no metadata.
+
+**Core callers.** The thread routes in `apps/server/src/routes/threads/base.ts`, `actions.ts` and `data.ts`, and the provider-move route and hook in `services/threads/thread-provider-move-routes.fork.ts`, all through `services/threads/thread-run-lock.fork.ts`. The caller is the plugin named by the request's plugin caller token (`x-bb-plugin-caller`, which `bb.sdk` sends) or, for the hook, the calling plugin.
+
+**Audit before stabilizing.**
+
+1. Only these routes are checked. Server-internal changes (core's own drains, retries, restart resume) are not callers and pass; a new route that changes a thread's model, provider, reasoning, permission, visibility or parent must call the seam.
+2. A queued row is checked when it is created or edited, not when it is sent now; a row queued before the lock was set keeps its settings.
+3. A retry re-sends the failed turn with the execution it was first sent with, unchecked.
+4. The lock does not tighten anything by itself: what the thread may do comes from the starting plugin's other flags (`experimental_sandbox`, `experimental_foreignToolAllowlist`); the lock keeps them and the run settings in place.
+5. The owner itself can still copy the thread's content into a new thread (read the timeline, spawn); the owner must refuse that for its locked threads.

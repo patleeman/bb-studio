@@ -297,9 +297,14 @@
       "budget": 8
     },
     "apps/server/src/routes/threads/base.ts": {
-      "seam": "thread-delete-hook, recently-deleted",
-      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409. Before that, unless the request says permanent, it awaits keepDeletedThread (services/threads/thread-recently-deleted.fork.ts); a provider that kept the thread answers operationComplete plus recentlyDeleted and nothing is deleted or exported.",
-      "budget": 5
+      "seam": "thread-delete-hook, recently-deleted, thread-run-lock",
+      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409. Before that, unless the request says permanent, it awaits keepDeletedThread (services/threads/thread-recently-deleted.fork.ts); a provider that kept the thread answers operationComplete plus recentlyDeleted and nothing is deleted or exported. POST /threads, POST /threads/fork and PATCH /threads/:id call assertRunLockAllowsCreate / assertRunLockAllowsUpdate (services/threads/thread-run-lock.fork.ts, imported at the top of the file) first: a thread its origin plugin locked can't be forked, or get another model, reasoning level, visibility, parent, parent notifications or any session option, from anyone, and only the starting plugin seeds the lock key. POST /threads/plugin-metadata adds corruptMetadataIds(corruptThreadIds) (same file) to its answer: experimental_corruptThreadIds, the requested threads whose metadata can't be read, when there are any.",
+      "budget": 11
+    },
+    "apps/server/src/routes/threads/data.ts": {
+      "seam": "thread-run-lock",
+      "intent": "PATCH /threads/:id/plugin-metadata calls assertRunLockAllowsMetadataPatch (services/threads/thread-run-lock.fork.ts, imported at the top of the file) after reading the thread: only the thread's origin plugin sets or removes experimental_lockedRunSettings, in its own metadata, and while it holds the lock only it changes its metadata on that thread.",
+      "budget": 2
     },
     "apps/demo-server/src/demo-world.ts": {
       "seam": "workbench-global-tabs",
@@ -462,9 +467,9 @@
       "budget": 3
     },
     "packages/server-contract/src/api/threads.ts": {
-      "seam": "idle-thread, thread-notices, recently-deleted",
-      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it. deleteThreadRequestSchema takes an optional permanent flag (Recently deleted is skipped).",
-      "budget": 6
+      "seam": "idle-thread, thread-notices, recently-deleted, thread-run-lock",
+      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it. deleteThreadRequestSchema takes an optional permanent flag (Recently deleted is skipped). pluginThreadMetadataListResponseSchema takes an optional experimental_corruptThreadIds (thread-run-lock).",
+      "budget": 7
     },
     "apps/app/src/components/sidebar/SidebarNavigationModel.tsx": {
       "seam": "host-entries",
@@ -652,9 +657,9 @@
       "budget": 1
     },
     "apps/server/src/routes/threads/actions.ts": {
-      "seam": "system-compaction, agent-sender",
-      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext. POST /threads/:id/send passes acceptThreadSendRequest withCallerSender(payload, thread, resolveRequestSource(...)) (agent-sender.fork.ts, imported at the top of the file): a CLI send with no senderThreadId whose caller header names the target thread records that thread as sender.",
-      "budget": 7
+      "seam": "system-compaction, agent-sender, thread-run-lock",
+      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext. POST /threads/:id/send passes acceptThreadSendRequest withCallerSender(payload, thread, resolveRequestSource(...)) (agent-sender.fork.ts, imported at the top of the file): a CLI send with no senderThreadId whose caller header names the target thread records that thread as sender. POST /threads/:id/send, /edit-message, /queued-messages and PATCH /queued-messages/:id call assertRunLockAllowsTurn (thread-run-lock.fork.ts, imported at the top) after reading the thread: on a locked thread, from anyone, no other model, reasoning level or service tier and no permission above the current one.",
+      "budget": 12
     },
     "packages/domain/src/system-message.ts": {
       "seam": "system-compaction, thread-notices",

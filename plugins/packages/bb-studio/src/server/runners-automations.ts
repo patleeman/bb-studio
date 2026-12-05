@@ -14,6 +14,7 @@ import { tasksUnavailable } from "../tasks/store";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { STUDIO_LINE_NOTE } from "./bots-core";
+import type { RefuseAsk } from "../ask/lock";
 
 export interface RunnersAutomationsDeps {
   bb: BbPluginApi;
@@ -33,6 +34,8 @@ export interface RunnersAutomationsDeps {
   getResumeSweep: () => () => void;
   getThreadResumeSweep: () => () => void;
   getMaintenance: () => BotMaintenance;
+  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
+  refuseAsk: RefuseAsk;
 }
 
 /**
@@ -56,11 +59,13 @@ export function setupRunnersAndAutomations({
   getResumeSweep,
   getThreadResumeSweep,
   getMaintenance,
+  refuseAsk,
 }: RunnersAutomationsDeps) {
   // The Bot's runners (src/runners.ts): long-lived threads on their own schedules, quiet unless they report.
   const runners: Runners = new Runners({
     db,
     sdk: bb.sdk,
+    refuseAsk,
     scheduler,
     changed: automationsChanged,
     reported: (runnerId, threadId, level, summary) => {
@@ -83,6 +88,7 @@ export function setupRunnersAndAutomations({
   const ownedThreads = new BotOwnedThreads({
     db,
     sdk: bb.sdk,
+    refuseAsk,
     changed: tagsChanged,
     log: (message) => bb.log.warn(message),
     bots: () => bots.list().map((bot) => ({ id: bot.id, chain: bots.chain(bot.id) })),

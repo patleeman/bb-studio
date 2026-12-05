@@ -4,6 +4,8 @@ import type { ThreadFacts } from "./threads";
 import { libraryItems, libraryKind, recordingFiles, registerBotThreads } from "./threads-server";
 import type { IndexedItem } from "../item-index";
 import { migratedPluginDb } from "../test/migrated-db";
+import { askGuard, INSTANT_CHAT } from "../test/ask-lock-fixture";
+import type { RefuseAsk } from "../ask/lock";
 
 const dispose: (() => Promise<void>)[] = [];
 /** While set, BB's thread reads wait on it (a reload while Studio still waits on BB). */
@@ -14,7 +16,7 @@ afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
  * Dot (primary, Main thr_main) and Home (Main thr_home). The user's
  * conversation "redesign" started the worker "lead", which started "review".
  */
-async function setup(options: { isAsk?: (threadId: string) => boolean } = {}) {
+async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk?: RefuseAsk } = {}) {
   const threads = new Map<string, ThreadFacts>([
     ["thr_main", { id: "thr_main", title: "Chief of Staff", projectId: "proj_personal", createdAt: 1, status: "idle" }],
     ["thr_home", { id: "thr_home", title: "Home", projectId: "proj_personal", createdAt: 2, status: "idle" }],
@@ -83,6 +85,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean } = {}) {
     defaultModel: (botId) => defaults.get(botId) ?? null,
     conversationSummaries: () => saved,
     ...(options.isAsk ? { isAsk: options.isAsk } : {}),
+    ...(options.refuseAsk ? { refuseAsk: options.refuseAsk } : {}),
   });
   await server.start();
   return { bb, harness, server, db: mem, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
@@ -588,6 +591,21 @@ it("debounces the 8-second thread.created reconcile timer across bulk creations 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("won't fork an Instant chat, open a thread from its message or make it a conversation, until Ask hands it off", async () => {
+  const { asks, refuseAsk } = askGuard("redesign", "lead");
+  const { server, fork, spawn } = await setup({ refuseAsk });
+  await expect(server.rpc.bot_fork_conversation({ threadId: "redesign", messageId: "msg_7", turnId: null, sourceSeqEnd: 4 })).rejects.toThrow(INSTANT_CHAT);
+  await expect(server.rpc.bot_thread_reply({ threadId: "redesign", messageId: "msg_7" })).rejects.toThrow(INSTANT_CHAT);
+  await expect(server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar rewrite" })).rejects.toThrow(INSTANT_CHAT);
+  expect(fork).not.toHaveBeenCalled();
+  expect(spawn).not.toHaveBeenCalled();
+  expect(server.store.get("lead")?.kind).not.toBe("conversation");
+  // Handed off, they're ordinary threads.
+  asks.clear();
+  expect(await server.rpc.bot_fork_conversation({ threadId: "redesign", messageId: "msg_7", turnId: null, sourceSeqEnd: 4 })).toMatchObject({ projectId: "proj_studio" });
+  expect(await server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar rewrite" })).toMatchObject({ threadId: "lead", botId: "dot" });
 });
 
 it("makes a worker a conversation from the sidebar's menu: listed in the Bot's sidebar, with the workers it started under it", async () => {

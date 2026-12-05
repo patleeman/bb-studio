@@ -5,6 +5,7 @@ import { PERSONAL_PROJECT_ID } from "./project-lead";
 import type { SideKind, SideThreads, TimelineRow } from "./bot/side-threads";
 import type { ReasoningLevel } from "./kit/reasoning";
 import type { ThreadSeeds } from "./thread-seeds";
+import type { RefuseAsk } from "./ask/lock";
 
 type Sdk = BbPluginApi["sdk"];
 
@@ -43,6 +44,8 @@ export interface MessageThreadDeps {
   changed(threadId: string): void;
   log(message: string): void;
   seeds?: Pick<ThreadSeeds, "ready" | "put">;
+  /** Refuses an Instant chat (src/ask/lock.ts): it is never forked or copied into a thread here. */
+  refuseAsk?: RefuseAsk;
 }
 
 export class MessageThreads {
@@ -73,6 +76,7 @@ export class MessageThreads {
   }
 
   private async create(ref: MessageRef, kind: SideKind): Promise<MessageThread> {
+    await this.deps.refuseAsk?.(ref.threadId, "it can't be forked or copied into a thread");
     const source = await this.deps.source(ref.threadId);
     if (!source) throw new Error("That thread isn't one of a Bot's conversations.");
     const sourceSeqEnd = ref.sourceSeqEnd ?? (await this.deps.sides.message(ref.threadId, ref.messageId))?.sourceSeqEnd;

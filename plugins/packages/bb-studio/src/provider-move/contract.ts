@@ -1,6 +1,7 @@
 // The RPC W3's move command calls at move time (src/provider-move/handoff.ts).
 import type { defineRpcContract as sdkDefineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import type { RefuseAsk } from "../ask/lock";
 
 const defineRpcContract: typeof sdkDefineRpcContract = (contract) => contract;
 
@@ -25,3 +26,18 @@ export const moveProviderContract = defineRpcContract({
     }),
   },
 });
+
+type PrepareInput = z.infer<(typeof moveProviderContract)["moveProvider.prepare"]["input"]>;
+
+/**
+ * The RPC's handler. An Instant chat's history leaves it only through Ask's
+ * own Hand off, which calls the hand-off's prepare itself, never this RPC.
+ */
+export function moveProviderHandlers<R>(refuseAsk: RefuseAsk, prepare: (threadId: string, input: Omit<PrepareInput, "threadId">) => Promise<R>) {
+  return {
+    "moveProvider.prepare": async ({ threadId, from, to, historyTokens }: PrepareInput) => {
+      await refuseAsk(threadId, "its history isn't copied out");
+      return prepare(threadId, { from, to, ...(historyTokens !== undefined ? { historyTokens } : {}) });
+    },
+  };
+}

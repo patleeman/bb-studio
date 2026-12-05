@@ -6,6 +6,7 @@ import { NORD } from "../theme/builtin/classic";
 import { GRID } from "../theme/builtin/grid";
 import { testScheduler } from "../test/scheduler-fixture";
 import { migratedPluginDb } from "../test/migrated-db";
+import { askGuard, INSTANT_CHAT } from "../test/ask-lock-fixture";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1123,6 +1124,30 @@ it("derives a bot's kind from its current provider, and fills it in from its thr
   expect(modelChange({ providerId: "claude", model: "opus" }, { providerId: "codex", model: "gpt" })).toBe("handoff");
   expect(modelChange({ providerId: "claude", model: "opus" }, { providerId: "claude", model: "opus" })).toBe("unchanged");
   expect(modelChange({ providerId: null, model: null }, { providerId: "claude", model: "opus" })).toBe("in-place");
+});
+
+it("won't switch an Instant chat's model, make it a Bot's thread or Main, until Ask hands it off", async () => {
+  const x = await setup();
+  const { asks, refuseAsk } = askGuard("ask");
+  const bots = new Bots({ db: x.db, sdk: x.bb.sdk, leads: x.leads, changed: () => {}, presenceChanged: () => {}, conversationBot: () => BOT_ID, refuseAsk });
+  await bots.create({ name: "Dot", avatar: "🟣" });
+  x.add({ id: "ask", projectId: PERSONAL_PROJECT_ID, visibility: "hidden" });
+  x.execution.set("ask", { model: "model", reasoningLevel: "low", permissionMode: "auto" });
+  const spawns = x.spawn.mock.calls.length;
+  x.update.mockClear();
+  await expect(bots.switchModel("ask", { providerId: "codex", model: "faster" })).rejects.toThrow(INSTANT_CHAT);
+  await expect(bots.switchModel("ask", { providerId: "claude", model: "sonnet" })).rejects.toThrow(INSTANT_CHAT);
+  await expect(bots.create({ name: "Scout", avatar: "🛰️", threadId: "ask" })).rejects.toThrow(INSTANT_CHAT);
+  await expect(bots.makeMain("ask")).rejects.toThrow(INSTANT_CHAT);
+  await expect(bots.setThread("ask")).rejects.toThrow(INSTANT_CHAT);
+  expect(x.update).not.toHaveBeenCalled();
+  expect(x.spawn.mock.calls.length).toBe(spawns);
+  expect((await bots.get()).bot?.threadId).toBe("t1");
+  // Handed off, it's an ordinary thread.
+  asks.delete("ask");
+  expect(await bots.switchModel("ask", { providerId: "codex", model: "faster" })).toEqual({ change: "in-place", threadId: "ask" });
+  expect(x.update).toHaveBeenCalledWith({ threadId: "ask", model: "faster" });
+  expect((await bots.makeMain("ask")).bot?.threadId).toBe("ask");
 });
 
 it("switches a thread's model in place on the same provider, and hands a bot's thread off to another provider", async () => {

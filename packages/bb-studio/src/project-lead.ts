@@ -26,6 +26,7 @@ import type { ChiefOfStaffView, HeartbeatRun, NewThreadRequestInput, ProjectLead
 import { heartbeatRunSchema } from "./contract";
 import { fromHeartbeat, localZone } from "./schedule";
 import { threadModel } from "./thread-model";
+import type { RefuseAsk } from "./ask/lock";
 import { isScheduleId, type EngineScheduler, type RunTarget, type ScheduleStatus } from "./triggers/scheduler";
 
 type Sdk = BbPluginApi["sdk"];
@@ -49,6 +50,8 @@ export interface ProjectLeadDeps {
   leadLost?(projectId: string, why: "deleted" | "archived", heartbeatWasOn: boolean): void;
   /** An additional Bot's check-in prompt, for its run key (`bot:<id>`, src/bot.ts); null for other keys. */
   botPrompt?(key: string): string | null;
+  /** Refuses an Instant chat (src/ask/lock.ts): it never leads a project or is handed off here. */
+  refuseAsk?: RefuseAsk;
 }
 
 /** project_runs also keeps additional Bots' check-ins, keyed `bot:<id>`: not projects. */
@@ -153,6 +156,7 @@ export class ProjectLeads {
     return this.serial(async () => {
       let run = this.runs.get(projectId);
       if (threadId) {
+        await this.deps.refuseAsk?.(threadId, "it can't lead a project");
         if (this.storedLead(projectId) === threadId) return this.read(projectId);
         const thread = await this.thread(threadId);
         if (!thread) throw new Error("That thread no longer exists.");
@@ -243,6 +247,7 @@ export class ProjectLeads {
     const db = this.deps.db;
     const ledProject = (db.prepare("SELECT project_id FROM project_leads WHERE lead_thread_id = ? UNION SELECT project_id FROM project_thread_handoffs WHERE old_thread_id = ? AND lead = 1 AND project_id IS NOT NULL").get(threadId, threadId) as { project_id: string } | undefined)?.project_id ?? null;
     return this.serial(async () => {
+      await this.deps.refuseAsk?.(threadId, "it can't be handed off to a new thread or model here");
       const previous = db.prepare("SELECT new_thread_id, archived FROM project_thread_handoffs WHERE old_thread_id = ?").get(threadId) as { new_thread_id: string; archived: number } | undefined;
       const old = await this.deps.sdk.threads.get({ threadId });
       // Leadership moves only while this thread, or its successor on a retry, is still the lead.

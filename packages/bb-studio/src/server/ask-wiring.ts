@@ -69,7 +69,7 @@ export function setupAsk({ bb, asks, bots, getBotThreads, moveHandoffs }: AskWir
       threads.threadChanged(threadId);
     },
     ...(move ? {
-      move: (threadId: string, body: { providerId: string; model: string; permissionMode?: string; dryRun?: boolean }) => move(threadId, body as CoreMoveBody),
+      move: (threadId: string, body: { providerId: string; model: string; permissionMode?: string; dryRun?: boolean; asRunLockOwner?: boolean }) => move(threadId, body as CoreMoveBody),
       prepareMove: (threadId: string, input: { from: { providerId: string; model: string | null }; to: { providerId: string; model: string } }) => moveHandoffs.prepare(threadId, input),
     } : {}),
     changed,

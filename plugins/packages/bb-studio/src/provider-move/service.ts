@@ -92,6 +92,8 @@ export interface MoveDeps {
   internal?(thread: ThreadInfo): boolean;
   /** Asks run only on Codex, read-only (src/ask/route.ts): never moved, even by id. */
   isAsk?(threadId: string): boolean;
+  /** The Instant chats among these threads, from their metadata too (src/ask/lock.ts): one spawned a moment ago has no row yet. */
+  lockedAsks?(threadIds: readonly string[]): Promise<ReadonlySet<string>>;
   /** Project leads' threads, for the role column. */
   leadThreads(): Promise<string[]>;
   target(providerId: string): Promise<TargetCheck>;
@@ -208,14 +210,16 @@ export class MoveProviderService {
     if (missingIds.length) pool = [...pool, ...await this.deps.getThreads(missingIds)];
     const unknown = [...explicit].filter((id) => !pool.some((thread) => thread.id === id));
     if (unknown.length) throw new MoveInputError(`No thread ${unknown.join(", ")}.`);
-    const asks = [...explicit].filter((id) => this.deps.isAsk?.(id));
+    const locked = this.deps.lockedAsks ? await this.deps.lockedAsks(pool.map((thread) => thread.id)) : new Set<string>();
+    const isAsk = (id: string) => !!this.deps.isAsk?.(id) || locked.has(id);
+    const asks = [...explicit].filter(isAsk);
     if (asks.length) throw new MoveInputError(`${asks.join(", ")} ${asks.length === 1 ? "is an ask" : "are asks"}: asks run only on Codex and can't move. Keep it as a thread first, then move that.`);
     // Archived threads only when asked for, or by id.
     const seen = new Set<string>();
     const threads = pool.filter((thread) => {
       if (seen.has(thread.id)) return false;
       seen.add(thread.id);
-      if (!explicit.has(thread.id) && this.deps.internal?.(thread)) return false;
+      if (!explicit.has(thread.id) && (this.deps.internal?.(thread) || isAsk(thread.id))) return false;
       return explicit.has(thread.id) || selection.includeArchived || !thread.archived;
     });
     for (const thread of threads) roles.set(thread.id, roleOf(thread.id));
@@ -348,6 +352,8 @@ export class MoveProviderService {
     };
 
     if (run.callerThreadId && thread.id === run.callerThreadId) return item("skipped", { reason: "current-thread", detail: "never moved from inside itself; run this from another thread" });
+    // Checked again here: a deferred move comes back through onIdle without select.
+    if (this.deps.isAsk?.(thread.id) || (await this.deps.lockedAsks?.([thread.id]))?.has(thread.id)) return finish(item("failed", { reason: "instant-chat", detail: "an Instant chat isn't moved; hand it off to a thread first" }));
     if (thread.providerId === request.providerId && thread.model === request.model) return finish(item("already-moved"));
     if (!thread.providerId) return finish(item("failed", { reason: "no-provider", detail: "the thread has no provider" }));
     if (!decision.ok) return finish(item("failed", { reason: decision.reason, detail: decision.detail }));
@@ -537,7 +543,8 @@ export class MoveProviderService {
       return { threadId, title: thread.title, role: "other", from: { providerId: thread.providerId ?? "", model: thread.model, permission: thread.permission }, to: { providerId: entry.request.providerId, model: entry.request.model, permission: null }, result: "failed", reason: "changed-since-deferred", detail, automationsPatched: [] };
     }
     const target = await this.deps.target(entry.request.providerId).catch(() => null);
-    const roles = (await this.select({ ids: [threadId], includeArchived: true, runners: false })).roles;
+    // A thread select refuses by id (an Instant chat since it was deferred) has no role; moveOne records why it isn't moved.
+    const roles = (await this.select({ ids: [threadId], includeArchived: true, runners: false }).catch((error: unknown) => { if (error instanceof MoveInputError) return null; throw error; }))?.roles ?? new Map<string, Role>();
     const item = await this.moveOne(thread, roles.get(threadId) ?? "other", entry.request, { dryRun: false, noDefer: false, callerThreadId: null, supported: target?.permissionModes ?? null });
     // Deleted or archived while it moved (core's answer): dropped, not kept as a failure nobody can fix.
     const gone = item.reason === "thread-not-found" || (item.reason === "handoff-failed" && /not found/i.test(item.detail ?? ""));

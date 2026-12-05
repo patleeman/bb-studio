@@ -2,6 +2,7 @@ import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/tes
 import { afterEach, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "./migrations";
 import { testScheduler } from "./test/scheduler-fixture";
+import { askGuard, INSTANT_CHAT } from "./test/ask-lock-fixture";
 import type { HeartbeatRun } from "./contract";
 import { CHIEF_HEARTBEAT, HEARTBEAT, PERSONAL_PROJECT_ID, ProjectLeads } from "./project-lead";
 import { localZone } from "./schedule";
@@ -148,6 +149,28 @@ it("keeps a lead's successor the lead after a handoff", async () => {
   // A retry makes no second thread.
   expect(await x.leads.handoff(thread.id, request)).toEqual({ threadId });
   expect(x.spawn).toHaveBeenCalledTimes(2);
+});
+
+it("won't make an Instant chat a lead or hand it off, until Ask hands it off", async () => {
+  const x = await setup();
+  const ask = await x.spawn({ projectId: "p" });
+  const { asks, refuseAsk } = askGuard(ask.id);
+  const leads = new ProjectLeads({ db: x.db, sdk: x.bb.sdk, scheduler: x.scheduler, changed: x.changed, refuseAsk });
+  await expect(leads.setLead("p", ask.id)).rejects.toThrow(INSTANT_CHAT);
+  await expect(leads.handoff(ask.id, request)).rejects.toThrow(INSTANT_CHAT);
+  expect(leads.storedLead("p")).toBeNull();
+  expect(x.spawn).toHaveBeenCalledTimes(1);
+  expect(x.archive).not.toHaveBeenCalled();
+  // Clearing a lead names no thread; another thread is untouched.
+  const other = await x.spawn({ projectId: "q" });
+  await leads.setLead("q", other.id);
+  expect(leads.storedLead("q")).toBe(other.id);
+  // Handed off, it's an ordinary thread.
+  asks.delete(ask.id);
+  await leads.setLead("p", ask.id);
+  expect(leads.storedLead("p")).toBe(ask.id);
+  const { threadId } = await leads.handoff(ask.id, request);
+  expect(threadId).not.toBe(ask.id);
 });
 
 /** A Studio from before the move, with Spaces, their leads and heartbeats. */
