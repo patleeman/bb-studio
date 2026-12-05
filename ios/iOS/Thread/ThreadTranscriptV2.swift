@@ -53,6 +53,8 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
         var sameTurn = false
         var relayed: RelayedMessage?
         var quiet = false
+        /// A handed-off Instant chat's divider, above this message.
+        var handoff: HandoffMark?
     }
 
     var id: String {
@@ -85,8 +87,9 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
     /// A thread: its messages and activity, the outbox, questions, and the working line.
     static func thread(items: [TimelineItem], hasOlder: Bool, unread: String?, match: String?, editableId: String?,
                        pending: [Outbox.Message], interactions: [PendingInteraction], working: Bool, thinking: String?,
-                       sideThreads: [String: BotSideThread] = [:]) -> [Self] {
+                       sideThreads: [String: BotSideThread] = [:], handoff: HandoffMark? = nil) -> [Self] {
         var result: [Self] = hasOlder ? [.older] : []
+        let handoffAt = handoff?.anchor(in: items.flatMap(\.rows), startLoaded: !hasOlder)
         var speaker: Bool?
         var index = items.startIndex
         while index < items.endIndex {
@@ -99,6 +102,10 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
             if case .message(let row) = item {
                 state.editable = row.id == editableId
                 state.sideThread = sideThreads[row.id]
+                if row.id == handoffAt {
+                    state.handoff = handoff
+                    state.sameTurn = false
+                }
                 if let relayed = RelayedMessage.of(row) {
                     state.relayed = relayed
                     state.editable = false
@@ -148,6 +155,7 @@ struct ThreadTranscriptRowView: View {
         case .item(let item, let state):
             VStack(alignment: .leading, spacing: 14) {
                 if state.unread { UnreadDivider() }
+                if let mark = state.handoff { HandoffDivider(mark: mark) }
                 Group {
                     switch item {
                     case .message where state.relayed != nil:

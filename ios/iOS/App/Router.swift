@@ -75,6 +75,9 @@ final class Router: ObservableObject {
     @Published var listPane = ShellListPane()
     /// Bumped to put the keyboard in the conversation's composer.
     @Published private(set) var focusRequests = 0
+    /// Bumped each time New conversation is asked for (⌘N, the New button):
+    /// an open New goes back to the default profile with its composer focused, as on the desktop.
+    @Published private(set) var newRequests = 0
 
     private(set) var landed = false
 
@@ -183,6 +186,7 @@ final class Router: ObservableObject {
         case .list:
             conversations([])
         case .compose(let text):
+            newRequests += 1
             conversations([.newConversation(text: text)])
         case .bot(let id):
             let botId = id ?? store.spaces?.bots.first(where: \.primary)?.id ?? store.spaces?.current?.id
@@ -256,6 +260,7 @@ final class Router: ObservableObject {
 
     /// New conversation, pushed over what Conversations' stack shows: Back returns there, and its draft waits.
     func newConversation() {
+        newRequests += 1
         tab = .conversations
         push(.newConversation(text: ""))
     }

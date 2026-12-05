@@ -170,7 +170,7 @@ final class DesignThumbnails {
 
     /// Where the renderer draws: in the window (a web view must be in one to draw) but
     /// beneath everything, under the app's opaque views, so it's never seen.
-    private static func host() -> UIView? {
+    static func host() -> UIView? {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return nil }
         if let host = window.viewWithTag(Self.hostTag) { return host }

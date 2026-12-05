@@ -20,16 +20,30 @@ struct ConversationMenuItems: View {
     }
 
     private var plugins: [Substring] { runningPlugins.split(separator: ",") }
-    private var isConversation: Bool { conversation?.threadId == session.threadId && conversation?.kind == .conversation }
+    /// One of the Bot's conversations (not an Instant chat, which no Bot has until it's handed off, nor a hidden thread not known yet).
+    private var isConversation: Bool {
+        conversation?.threadId == session.threadId && conversation?.kind == .conversation && !session.askLocked
+    }
 
     var body: some View {
+        if session.ask?.handsOff == true {
+            Section {
+                Button { session.handOff(app) } label: {
+                    Label("Hand off to thread", systemImage: "arrowshape.turn.up.right")
+                    Text("ϟ Instant · becomes a full thread")
+                }
+                .disabled(session.handingOff)
+                .accessibilityIdentifier("menuHandOff")
+            }
+        }
         if !tabActions.isEmpty {
             Section { ScreenActionItems(actions: tabActions) }
         }
         Section {
             item("Find in conversation", "magnifyingglass", .find, id: "menuFind")
             item("Rename", "pencil", .rename, id: "menuRename")
-            item("Model & permissions", "cpu", .model, id: "menuModel")
+            // Studio runs an Instant chat: the phone never moves its model or permissions; Hand off does.
+            if !session.askLocked { item("Model & permissions", "cpu", .model, id: "menuModel") }
             if let conversation, isConversation, conversation.mainThreadId != session.threadId {
                 item("Make this the Main", "star", .makeMain, id: "makeMain")
             }
@@ -47,7 +61,7 @@ struct ConversationMenuItems: View {
             }
         }
         Menu {
-            if !isConversation { item("Fork thread", "arrow.triangle.branch", .fork, id: "menuFork") }
+            if !isConversation, !session.askLocked { item("Fork thread", "arrow.triangle.branch", .fork, id: "menuFork") }
             item("Context usage", "chart.bar", .contextUsage, id: "menuContext")
             item("Compact context", "rectangle.compress.vertical", .compact, id: "menuCompact")
             item("Clear context", "eraser", .clearContext, id: "menuClearContext")
@@ -85,7 +99,7 @@ struct ConversationMenuItems: View {
     /// older one too, so none is undeletable), and not while it works. A
     /// worker has a parent thread; it goes with its conversation.
     private var canDelete: Bool {
-        guard let conversation, conversation.threadId == session.threadId, conversation.kind == .conversation,
+        guard !session.askLocked, let conversation, conversation.threadId == session.threadId, conversation.kind == .conversation,
               let main = conversation.mainThreadId, main != session.threadId else { return false }
         if let listed = conversation.conversation { return ConversationFinish.canRemove(listed, running: model.thread?.isRunning == true) }
         guard let thread = model.thread else { return false }

@@ -2,10 +2,11 @@ import XCTest
 
 /// New conversation on a real (staged) BB: the provider, model, reasoning and
 /// permissions picked in the settings menu are what BB starts the
-/// conversation on, read back from the server. The offline demo can't show
-/// this: it takes any request as asked, where BB keeps only the fields the
-/// request marks explicit. The staged server has no provider sign-in, so the
-/// turn itself fails; the thread keeps what it was started on.
+/// conversation on, read back from the server. It picks the Work profile
+/// first: New opens on Instant, which has nothing to pick. The offline demo
+/// can't show this: it takes any request as asked, where BB keeps only the
+/// fields the request marks explicit. The staged server has no provider
+/// sign-in, so the turn itself fails; the thread keeps what it was started on.
 final class NewConversationStagedUITests: StagedServerUITestCase {
     private let app = XCUIApplication()
 
@@ -16,6 +17,14 @@ final class NewConversationStagedUITests: StagedServerUITestCase {
         let new = app.conversationsNew
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New conversation")
         new.tap()
+        // New opens on the default profile, Instant, whose model menu has no
+        // pickers: Work is the Bot's conversation, with provider and the rest.
+        let profile = app.buttons["newConversationProfile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15), "the profile chip")
+        profile.tap()
+        let work = app.menuItem("✳\u{FE0E} Work")
+        XCTAssertTrue(work.waitForExistence(timeout: 10), "the Work profile")
+        work.tap()
         let agent = app.buttons["newThreadAgent"]
         XCTAssertTrue(agent.waitForExistence(timeout: 15), "the settings menu")
 

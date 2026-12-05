@@ -1,8 +1,8 @@
 import XCTest
 
 /// Round 7: design comments and the player's modes, offline (`-qaDesignDemo`:
-/// screens 1a and 1b, one open comment pinned on 1a's title, and a stand-in
-/// for Studio's screen script). `VIEWERS_OUT` keeps PNGs.
+/// screens 1a and 1b; on 1a pin 1 on the title, pin 2 a sketch, pin 3
+/// resolved; and a stand-in for Studio's screen script). `VIEWERS_OUT` keeps PNGs.
 final class DesignViewerUITests: ServerIsolatedUITestCase {
     private let app = XCUIApplication()
 
@@ -27,9 +27,9 @@ final class DesignViewerUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.staticTexts["Bigger title"].exists)
         shot("design-comments")
         first.tap()
-        XCTAssertTrue(live.waitForExistence(timeout: 15), "it opens its screen live, in comment mode")
-        XCTAssertTrue(live.buttons["Comment 1"].waitForExistence(timeout: 15), "with its pin on the element")
-        XCTAssertEqual(app.segmentedControls["designMode"].buttons["Comment"].isSelected, true)
+        XCTAssertTrue(app.descendants(matching: .any)["designBubble-1"].waitForExistence(timeout: 20),
+                      "it opens its screen's still with the pin's bubble open")
+        XCTAssertEqual(app.segmentedControls["designMode"].buttons["View"].isSelected, true)
         shot("design-pin")
     }
 
@@ -48,11 +48,11 @@ final class DesignViewerUITests: ServerIsolatedUITestCase {
         field.typeText("Tighter padding")
         shot("design-new-comment")
         app.buttons["designCommentSave"].tap()
-        XCTAssertTrue(live.buttons["Comment 2"].waitForExistence(timeout: 15), "its pin appears on the element")
+        XCTAssertTrue(live.buttons["Comment 4"].waitForExistence(timeout: 15), "its pin appears on the element, numbered after the others")
         shot("design-new-pin")
         app.buttons["Done"].firstMatch.tap()
         app.screenMoreAction("comments")
-        XCTAssertTrue(app.buttons["designComment-2"].waitForExistence(timeout: 10), "and it's in the list")
+        XCTAssertTrue(app.buttons["designComment-4"].waitForExistence(timeout: 10), "and it's in the list")
     }
 
     func testResolveAndReopen() {
@@ -62,7 +62,7 @@ final class DesignViewerUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         first.swipeLeft()
         app.buttons["Resolve"].tap()
-        XCTAssertTrue(app.staticTexts["No open comments"].waitForExistence(timeout: 10))
+        XCTAssertTrue(first.waitForNonExistence(timeout: 10), "gone from Open")
         app.segmentedControls["designCommentsFilter"].buttons["Resolved"].tap()
         let resolved = app.buttons["designComment-1"]
         XCTAssertTrue(resolved.waitForExistence(timeout: 10), "under Resolved")
@@ -78,7 +78,7 @@ final class DesignViewerUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.navigationBars["1a · Phone"].waitForExistence(timeout: 15))
         app.descendants(matching: .any)["designStill"].firstMatch.swipeLeft()
         XCTAssertTrue(app.navigationBars["1b · Desktop"].waitForExistence(timeout: 10), "a swipe at fit goes to the next option")
-        app.buttons["designExport"].tap()
+        app.buttons["designMore"].tap()
         XCTAssertTrue(app.buttons["Export PDF"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Download HTML"].exists)
     }

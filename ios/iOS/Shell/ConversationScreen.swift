@@ -42,7 +42,9 @@ struct ConversationScreen: View {
         model.thread.map { ThreadTitles.resolve($0.displayTitle) } ?? shell?.conversation?.title ?? "Conversation"
     }
 
-    private var showsWorkbench: Bool { !pane && session.showsWorkbench }
+    private var showsWorkbench: Bool { !pane && session.showsWorkbench && !session.askLocked }
+    /// Still an Instant chat (Studio's Ask): its profile under the title, and Hand off in the bar.
+    private var instant: Bool { session.ask?.handsOff == true }
     /// The shown tab's actions lead ⋯ while its Workbench shows: in the chat's
     /// place, or beside two pages in the side pane (which has no bar of its own).
     private var showsTabActions: Bool { showsWorkbench || (pane && !atEdge) }
@@ -65,7 +67,15 @@ struct ConversationScreen: View {
                 // A conversation is the one on screen (the open Duo's column); a worker or reply pushed over it isn't.
                 if shell?.threadId == threadId, shell?.kind == .conversation { router.shown(threadId) }
                 workbench.attach(app.realtime)
+                async let ask: Void = session.loadAsk(app)
                 await workbench.load(threadId)
+                await ask
+            }
+            .sensoryFeedback(.success, trigger: session.handedOff)
+            .alert("Couldn't hand it off", isPresented: Binding(get: { session.handOffError != nil }, set: { if !$0 { session.handOffError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(session.handOffError ?? "")
             }
             // Studio counts the phone as showing it, so an agent's workbench_open lands here.
             .onAppear { WorkbenchShown.shared.show(threadId) }
@@ -80,22 +90,30 @@ struct ConversationScreen: View {
                 WorkbenchTitleMenu(threadId: threadId, subtitle: title) { adding = $0 }
             } else if split.side > 0 {
                 PaneTitles(title: title, threadId: threadId, split: split) { adding = $0 }
+            } else if instant {
+                InstantTitle(title: title)
             } else {
                 Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityIdentifier("conversationTitle")
             }
         }
-        if !pane {
-            ToolbarItem(placement: .topBarTrailing) { workbenchButton }
-        } else if split.side > 0 || (workbench.selected(threadId) != nil && !paneChoice.shown(threadId)) {
-            // The pane beside the chat, or hidden by hand: its button. No pane to hide: the tab menu.
-            ToolbarItem(placement: .topBarTrailing) { workbenchPaneButton }
-        } else {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu { WorkbenchTabMenuItems(threadId: threadId) { adding = $0 } } label: {
-                    Label(Self.tabs(workbench.count(threadId)), systemImage: "rectangle.split.2x1")
+        if instant {
+            // An Instant chat: Hand off to thread where the Workbench button was (⌥⌘↵ on a keyboard, as on the desktop).
+            ToolbarItem(placement: .topBarTrailing) { HandOffButton(session: session) }
+        } else if !session.askLocked {
+            // (Not known yet whether a hidden thread is an Instant chat: no Workbench until it's known.)
+            if !pane {
+                ToolbarItem(placement: .topBarTrailing) { workbenchButton }
+            } else if split.side > 0 || (workbench.selected(threadId) != nil && !paneChoice.shown(threadId)) {
+                // The pane beside the chat, or hidden by hand: its button. No pane to hide: the tab menu.
+                ToolbarItem(placement: .topBarTrailing) { workbenchPaneButton }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { WorkbenchTabMenuItems(threadId: threadId) { adding = $0 } } label: {
+                        Label(Self.tabs(workbench.count(threadId)), systemImage: "rectangle.split.2x1")
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityIdentifier("workbenchTabs")
                 }
-                .menuOrder(.fixed)
-                .accessibilityIdentifier("workbenchTabs")
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -208,5 +226,46 @@ struct WorkbenchTitleMenu: View {
         .menuOrder(.fixed)
         .accessibilityLabel("Tab: \(tab?.title ?? "none"). Show tabs")
         .accessibilityIdentifier("workbenchTitle")
+    }
+}
+
+/// An Instant chat's title: the chat, and under it its profile ("ϟ Instant"),
+/// the one sign it's a lightweight chat (no banner).
+private struct InstantTitle: View {
+    let title: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(title).font(.headline).lineLimit(1)
+            HStack(spacing: 3) {
+                Text("ϟ").foregroundStyle(.orange)
+                Text("Instant")
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), Instant")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("instantLabel")
+    }
+}
+
+/// Hand off to thread, in an Instant chat's bar: Studio makes the chat a
+/// full thread of Work (its hand-off profile), and the screen goes on as it.
+struct HandOffButton: View {
+    @ObservedObject var session: ConversationSession
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        Button { session.handOff(app) } label: {
+            Label("Hand off to thread", systemImage: "arrowshape.turn.up.right")
+                .labelStyle(.iconOnly)
+                .opacity(session.handingOff ? 0 : 1)
+                .overlay { if session.handingOff { ProgressView() } }
+        }
+        .disabled(session.handingOff)
+        .keyboardShortcut(.return, modifiers: [.command, .option])
+        .accessibilityIdentifier("handOff")
     }
 }

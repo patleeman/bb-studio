@@ -56,6 +56,36 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/Shared/AskProfiles.swift",
+      "plugin": "studio",
+      "method": "profiles.get",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/AskProfiles.swift",
+      "plugin": "studio",
+      "method": "ask.start",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/AskProfiles.swift",
+      "plugin": "studio",
+      "method": "ask.list",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/AskProfiles.swift",
+      "plugin": "studio",
+      "method": "ask.isAsk",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/AskProfiles.swift",
+      "plugin": "studio",
+      "method": "ask.handOff",
+      "coverage": "generated method"
+    },
+    {
       "file": "ios/Shared/Automations.swift",
       "plugin": "automations",
       "method": "automations_overview",
@@ -533,6 +563,24 @@
       "file": "ios/Shared/Designs.swift",
       "plugin": "studio",
       "method": "designs.addComment",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Designs.swift",
+      "plugin": "studio",
+      "method": "designs.replyComment",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Designs.swift",
+      "plugin": "studio",
+      "method": "designs.screenVersions",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/Designs.swift",
+      "plugin": "studio",
+      "method": "designs.restoreVersion",
       "coverage": "generated method"
     },
     {
