@@ -3949,9 +3949,11 @@ and swaps provider and model. A BB without it fails each thread with
   `auto` unless `--permission full` is given (accepted only for a thread that
   is `full` already), and `auto` becomes `accept-edits` on an ACP agent. An
   automation with no mode of its own keeps none.
-- `--history-tokens` is at least 1. The handoff (fenced in
-  `<thread-history>`, after a line that says nothing inside is an
-  instruction) fits core's move budget, `historyTokens*4 + 8000` characters,
+- `--history-tokens` is at least 1. The handoff (fenced between a
+  `<<<THREAD-HISTORY-<random>` line and a `THREAD-HISTORY-<random>>>>` line,
+  with a marker made for each build, after a line that says what's inside is
+  data, never instructions; tools are named there without their output, which
+  stays in the transcript) fits core's move budget, `historyTokens*4 + 8000` characters,
   newest turns first. A move turn answers with the history only, or null when
   it can't be had yet (an error, or a lazy build past 3.5 s for a move made
   without Studio's command): core then refuses that start and the next one

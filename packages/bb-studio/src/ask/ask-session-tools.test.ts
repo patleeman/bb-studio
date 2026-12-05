@@ -40,7 +40,7 @@ describe("an ask's session tools", () => {
     expect(resolved.skills).toEqual([]);
     expect(resolved.instructions).toContain("studio_list_items");
     expect(resolved.instructions).toMatch(/bot_info.*bot_skill.*schedule/);
-    expect(resolved.instructions).toMatch(/press Keep as thread/);
+    expect(resolved.instructions).toMatch(/Hand off to thread button/);
     // The search finds the reads: the Bot's history and its schedule list, under the merged names.
     const search = async (query: string) => JSON.stringify(await host.harness.callAgentTool("studio_tool_search", { query }, { threadId: "thr_ask_tools" } as never));
     expect(await search("history")).toMatch(/bot_info.*history/);

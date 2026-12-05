@@ -1,13 +1,13 @@
 // The Bot sidebar (round 7, "the Bot as a space"): one Bot per sidebar.
 // - Top, sticky: the Bot's space header (SpaceHeader.tsx): avatar, name, its
 //   status (running count, Paused), a ··· menu (Edit <name>…, Bot settings…, Default model
-//   with bb's model picker, New Bot), and its pages as rows (Memory,
-//   Skills, Library, Todos, Conversations: every conversation, active and
-//   archived, with search; OlderPage.tsx). Edit space
+//   with bb's model picker, New Bot), and its pages as rows (Home, Memory,
+//   Library, and New: every chat starts there, ⌘J too; NewConversation.tsx).
+//   Skills and Conversations (every conversation, active and archived, with
+//   search; OlderPage.tsx) are reached through Memory. Edit space
 //   (EditSpace.tsx) covers the main view, or takes the lists' place where
 //   BB has none.
-// - Conversations, with "+ New" (BB's ghost button; BB's new-thread composer on
-//   a Studio page, seeded with the Bot's default model): two-line rows, the title and
+// - Conversations: two-line rows, the title and
 //   its time, then the latest reply (a spinner while it works), or, amber
 //   and outlined, why it needs the user, with a check on hover to mark it
 //   handled (Snooze and Mark handled are in its menu too;
@@ -42,8 +42,6 @@ import { noteBotThread } from "./bot-thread-owners";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
 import { dragSourceProps, refDragItem, threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { NoDragStyle } from "../../kit/ui/no-drag";
-import { buttonVariants } from "../../kit/ui/button";
-import { cn } from "../../kit/ui/utils";
 import { usePathname } from "../../kit/app/route";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
@@ -61,7 +59,8 @@ import { DefaultModelDialog } from "../bot/DefaultModel";
 import { newConversationPath } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { resumeWord, SpaceHeader, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
-import { AskField } from "../../ask/ui/AskField";
+import { useAskShortcut } from "../../ask/ui/use-ask";
+import { requestNew } from "../../ask/ui/new-page";
 import { FEED_SUBPATH } from "../../feed/ui/route";
 import { useFeedCount } from "../../feed/ui/use-feed-count";
 import { useAppMode } from "./app-mode";
@@ -79,7 +78,6 @@ export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
 const GLASS_NAV = "studio-root relative flex h-full min-h-0 flex-1 flex-col px-1.5";
 const GLASS_ROWS = "-mx-1.5 flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 [scrollbar-width:none]";
 const ROWS_FADE = "linear-gradient(to bottom, #000 calc(100% - 24px), transparent)";
-const NEW_BUTTON = "h-6 gap-1 px-1.5 text-xs font-normal text-muted-foreground active:bg-state-active";
 const SECTION_HEAD = "flex h-8 items-end gap-2 px-2 pb-1 text-xs font-semibold text-muted-foreground";
 /** A row's second line and times: the ink at 55% (6a). */
 const INK_55 = "text-[color-mix(in_oklab,var(--foreground)_55%,transparent)]";
@@ -289,6 +287,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const [editing, setEditing] = useState<string | null>(null);
   const [pickingModel, setPickingModel] = useState<string | null>(null);
   const now = useNow(60_000);
+  const modJ = useAskShortcut();
 
   // The server learns which Bot is shown, so the user's next thread is its conversation.
   useEffect(() => {
@@ -457,6 +456,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     else if (next === "memory") toPanel(`${MEMORY_SUBPATH}/${encodeURIComponent(bot.id)}`);
     else if (next === "skills") toPanel(skillsPagePath(bot.id));
     else if (next === "library") toPanel();
+    else if (next === "new") { requestNew(); newConversation(); }
     else if (next === "automations") { navigate.toPluginPanel("automations"); onNavigate(); }
     else if (next === "conversations") toPanel(olderPath(bot.id));
   };
@@ -478,7 +478,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     <nav aria-label={bot ? bot.name : "Bot"} data-testid="bot-sidebar" ref={navRef} onWheel={onWheel} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
-      <SpaceHeader top={<AskField activeThreadId={activeThreadId ?? null} goHome={() => toPanel(bot ? `${FEED_SUBPATH}/${encodeURIComponent(bot.id)}` : FEED_SUBPATH)} openThread={openThread} />}
+      <SpaceHeader newKey={modJ ? MOD_J : null}
         feedCount={feedCount} bot={bot} line={welcome.data?.pending && welcome.data.problem ? welcome.data.problem : botRow?.mainProblem ?? spaceLine(botRow, running)} resume={resumeWord(botRow)} chooseModel={!!botRow?.mainNeedsModel} glass={glass} page={page} onPage={openPage}
         menu={{
           resume: () => {
@@ -495,8 +495,6 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       <section aria-label="Conversations" data-testid="conversations" className="flex flex-col">
         <div className={SECTION_HEAD}>
           <h3 className="min-w-0 flex-1 truncate">Conversations</h3>
-          <button type="button" data-testid="new-conversation" onClick={newConversation} disabled={!bot} aria-label="New conversation"
-            className={cn(buttonVariants({ variant: "ghost", size: "sm" }), NEW_BUTTON)}>+ New</button>
         </div>
         {conversations.map((row) => {
           const nest = nested.nests.get(row.threadId);
@@ -538,4 +536,5 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 const NO_BOTS: never[] = [];
+const MOD_J = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘J" : "Ctrl+J";
 const NO_PROVIDERS: readonly ProviderCatalogEntry[] = [];

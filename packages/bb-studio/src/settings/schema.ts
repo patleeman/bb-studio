@@ -17,7 +17,7 @@ import { ALL_VOICES, BACKEND_MODELS, DEFAULT_BACKEND_MODEL, DEFAULT_CAP_USD, DEF
 export const SETTINGS_CHANNEL = "studio-settings";
 
 /** Where a setting shows. `attention` is on the Bot page (Controls ▸ Attention), not the settings page. */
-export type SettingGroup = "voice" | "recordings" | "replies" | "threads" | "ask" | "windows" | "jev" | "advanced" | "attention";
+export type SettingGroup = "voice" | "recordings" | "replies" | "threads" | "windows" | "jev" | "advanced" | "attention";
 
 interface Base { label: string; description?: string; group: SettingGroup }
 export type StudioSetting = Base & (
@@ -33,7 +33,6 @@ export const SETTINGS_GROUPS: readonly { id: Exclude<SettingGroup, "attention">;
   { id: "recordings", title: "Recordings" },
   { id: "replies", title: "Agent replies" },
   { id: "threads", title: "Threads" },
-  { id: "ask", title: "Ask" },
   { id: "windows", title: "Windows" },
   { id: "jev", title: "Smart Queue model" },
   { id: "advanced", title: "Advanced" },
@@ -52,10 +51,6 @@ export const STUDIO_SETTINGS = {
   autoTitle: { group: "recordings", type: "boolean", label: "Name recordings", default: true },
   autoMeetingNotes: { group: "recordings", type: "boolean", label: "Summarize recordings", default: false },
   dictationAudioDays: { group: "recordings", type: "number", label: "Keep dictation audio (days)", description: "0 keeps it forever.", default: 1, min: 0, max: 3650, integer: true },
-
-  // Ask (src/ask/route.ts): each tier's Codex model as "codex/model"; empty uses the default. Only Codex runs asks.
-  askFastModel: { group: "ask", type: "string", label: "Quick facts model", description: "codex/model, such as codex/gpt-6-luna: only Codex runs asks, read-only. Empty picks GPT-6-Luna at low reasoning.", default: "", maxLength: 200 },
-  askStrongModel: { group: "ask", type: "string", label: "Reasoning model", description: "codex/model, such as codex/gpt-6-luna: only Codex runs asks, read-only. Empty picks GPT-6-Luna at max reasoning.", default: "", maxLength: 200 },
 
   // Agent replies
   explore_next: { group: "replies", type: "boolean", label: "Next row", description: "Applies to sessions started after the change.", default: true },

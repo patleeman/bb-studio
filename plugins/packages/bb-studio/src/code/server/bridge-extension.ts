@@ -25,7 +25,7 @@ export const BRIDGE_ID = `${PUBLISHER}.${NAME}`;
 export const PASSED_KEYS: { mac: string; other: string; key: string; code: string; shift: boolean; does: string }[] = [
   { mac: "cmd+shift+o", other: "ctrl+shift+o", key: "O", code: "KeyO", shift: true, does: "new thread" },
   { mac: "cmd+\\", other: "ctrl+\\", key: "\\", code: "Backslash", shift: false, does: "toggle the sidebar" },
-  { mac: "cmd+j", other: "ctrl+j", key: "j", code: "KeyJ", shift: false, does: "focus the Ask field (the side panel is ⌥⌘J in the BB Studio app)" },
+  { mac: "cmd+j", other: "ctrl+j", key: "j", code: "KeyJ", shift: false, does: "open New (the side panel is ⌥⌘J in the BB Studio app)" },
   { mac: "cmd+shift+c", other: "ctrl+shift+c", key: "C", code: "KeyC", shift: true, does: "focus the chat composer" },
   ...Array.from({ length: 9 }, (_, index) => ({ mac: `cmd+${index + 1}`, other: `ctrl+${index + 1}`, key: String(index + 1), code: `Digit${index + 1}`, shift: false, does: `jump to thread ${index + 1}` })),
 ];

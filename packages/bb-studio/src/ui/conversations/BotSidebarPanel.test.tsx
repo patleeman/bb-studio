@@ -36,8 +36,6 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuItem: ({ children, onSelect }: { children: ReactNode; onSelect?: () => void }) => <div role="menuitem" onClick={() => onSelect?.()}>{children}</div>,
   DropdownMenuSeparator: () => null,
 }));
-// The Ask field has its own tests (src/ask/ui); here only its place above the Bot.
-vi.mock("../../ask/ui/AskField", () => ({ AskField: () => <label data-testid="ask-field" /> }));
 vi.mock("./EditSpace", () => ({ EditSpace: ({ bot, onClose, stage }: { bot: { id: string; name: string }; onClose(): void; stage?: { left: number } | null }) => (
   <section data-testid="edit-space" data-bot-id={bot.id} data-stage={stage ? String(stage.left) : ""}>
     <button type="button" data-testid="edit-space-cancel" onClick={onClose}>Cancel</button>
@@ -59,6 +57,7 @@ vi.mock("../../kit/ui/context-menu", () => ({
 vi.mock("../bot/BotAvatar", () => ({ ProviderLogo: ({ provider }: { provider: { id: string } }) => <i data-logo={provider.id} />, BotAvatar: ({ emoji }: { emoji: string }) => <span data-testid="avatar">{emoji}</span> }));
 
 import { BotSidebarPanel } from "./BotSidebarPanel";
+import { newRequest } from "../../ask/ui/new-page";
 import { defaultAppearance } from "../../theme/appearance";
 import { NORD } from "../../theme/builtin/classic";
 import { GRID } from "../../theme/builtin/grid";
@@ -110,8 +109,8 @@ async function mount(activeThreadId: string | null = "fork") {
 it("draws the current Bot: its name, conversations in two lines with the needs-you one outlined, its workers, and a dot per Bot", async () => {
   await mount();
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
-  // The Ask field is the sidebar's first row, above the Bot.
-  expect($('[data-testid="bot-sidebar-header"]')?.firstElementChild?.getAttribute("data-testid")).toBe("ask-field");
+  // No Ask field: the header starts with the Bot.
+  expect($('[data-testid="bot-sidebar-header"] input')).toBeNull();
   const rows = $$('[data-testid="conversation-row"]');
   expect(rows.map((row) => row.dataset.threadId)).toEqual(["main", "fork", "trunc"]);
   // BB's live state: the fork is working right now, and it's the one on screen.
@@ -187,12 +186,15 @@ it("stays on the Bot it switched to while another Bot's thread is still on scree
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
 });
 
-it("opens a row in the main view, and + New opens BB's composer for this Bot in its Main's project", async () => {
+it("opens a row in the main view, and the New row opens New for this Bot in its Main's project, with the default profile", async () => {
   await mount(null);
   await act(async () => { $$('[data-testid="workers-toggle"]')[1]!.click(); });
   await act(async () => { $$('[data-testid="worker-row"]')[0]!.click(); });
   expect(state.navigate.toThread).toHaveBeenCalledWith("lead");
-  await act(async () => { $('[data-testid="new-conversation"]')!.click(); });
+  const before = newRequest();
+  await act(async () => { $('[data-testid="space-page-new"]')!.click(); });
+  // A fresh request for the default profile: New resets to it even when it's already open.
+  expect(newRequest()).toEqual({ profileId: null, n: before.n + 1 });
   expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "cos" });
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
   expect(state.navigate.toCompose).not.toHaveBeenCalled();
@@ -200,7 +202,7 @@ it("opens a row in the main view, and + New opens BB's composer for this Bot in 
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith("studio", { subPath: "memory/cos" });
 });
 
-it("starts BB's Mod+N conversation the way + New does while the sidebar is mounted", async () => {
+it("starts BB's Mod+N conversation the way the New row does while the sidebar is mounted", async () => {
   await mount(null);
   const fallback = vi.fn(() => true);
   await act(async () => { expect(startConversationVia(fallback)).toBe(true); });
@@ -320,12 +322,14 @@ it("keeps the Bot header at the top while the list scrolls, and its menu lists t
   expect($$('[data-testid="menu"] [role="menuitem"]').map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model", "New Bot"]);
 });
 
-it("draws + New as BB's ghost button, named New conversation", async () => {
+it("has no + New beside Conversations; the New row shows ⌘J only while Mod+J opens New", async () => {
   await mount();
-  const button = $('[data-testid="new-conversation"]') as HTMLButtonElement;
-  expect(button.textContent).toBe("+ New");
-  expect(button.getAttribute("aria-label")).toBe("New conversation");
-  expect(button.className.split(" ")).toEqual(expect.arrayContaining(["cursor-pointer", "hover:bg-state-hover", "active:bg-state-active", "focus-visible:ring-1"]));
+  expect($('[data-testid="new-conversation"]')).toBeNull();
+  expect($('[data-testid="space-page-new"]')?.textContent).toContain("New");
+  expect($('[data-testid="space-page-new-key"]')).toBeNull();
+  state.live["ask.shortcut"] = { modJ: true };
+  await mount();
+  expect($('[data-testid="space-page-new-key"]')?.textContent).toMatch(/^(⌘J|Ctrl\+J)$/);
 });
 
 it("rows carry no native tooltip of their own", async () => {
@@ -467,10 +471,10 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="default-model-dialog"]')).toBeNull();
   });
 
-  it("lists the Bot's pages as three rows, Home, Memory and Library, opens each, and selects the one on screen", async () => {
+  it("lists the Bot's pages, Home, Memory and Library, then New, opens each, and selects the one on screen", async () => {
     state.live["feed.count:cos"] = { botId: "cos", count: 2 };
     await mount();
-    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library"]);
+    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library", "New"]);
     expect($('[data-testid="space-page-home-count"]')?.textContent).toBe("2");
     await act(async () => { $('[data-testid="space-page-home"]')!.click(); });
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "home/cos" });
@@ -485,10 +489,10 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="space-page-library"]')?.getAttribute("aria-current")).toBeNull();
   });
 
-  it("lists Home, Memory and Library for any Bot", async () => {
+  it("lists Home, Memory, Library and New for any Bot", async () => {
     state.live.bot_spaces = { bots: [space("cos", "Chief of Staff", false, "main"), space("home", "Home", false, "home_main")], currentBotId: "home" };
     await mount();
-    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library"]);
+    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library", "New"]);
     expect($('[data-testid="space-page-automations"]')).toBeNull();
   });
 

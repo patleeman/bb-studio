@@ -67,12 +67,12 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Studio's settings sections", () => {
-  it("registers Voice, Recordings, Agent replies, Threads, Ask, Smart Queue model and Advanced in order, then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb last", () => {
-    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-ask", "settings-jev", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context", "bring-over"]);
+  it("registers Voice, Recordings, Agent replies, Threads, Profiles, Smart Queue model and Advanced in order, then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb last", () => {
+    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-profiles", "settings-jev", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context", "bring-over"]);
     expect(sections.get("api-keys")).toMatchObject({ title: "API keys" });
     expect(sections.get("agent-context")).toMatchObject({ title: "Agent context" });
     expect(sections.get("bring-over")).toMatchObject({ title: "Bring things over from bb" });
-    expect([...sections.values()].slice(0, 7).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Ask", "Smart Queue model", "Advanced"]);
+    expect([...sections.values()].slice(0, 7).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Profiles", "Smart Queue model", "Advanced"]);
     // Stable BB draws experimental_page "mobile" sections only for the machine-access plugin, so it's on Studio's page.
     expect(sections.get("mobile-push")).toMatchObject({ title: "Phone notifications" });
     expect(sections.get("mobile-push")!.experimental_page).toBeUndefined();
@@ -82,7 +82,7 @@ describe("Studio's settings sections", () => {
     expect(order).not.toContain("settings-windows");
     const withWindows: string[] = [];
     registerSettingsApp({ slots: { settingsSection: (section: { id: string; component: ComponentType }) => { withWindows.push(section.id); sections.set(section.id, section); } } } as unknown as PluginAppBuilder, true);
-    expect(withWindows.slice(3, 6)).toEqual(["settings-threads", "settings-ask", "settings-windows"]);
+    expect(withWindows.slice(3, 6)).toEqual(["settings-threads", "settings-profiles", "settings-windows"]);
     expect(values().launcherHotkey).toBe("Alt+Space");
     expect(values()).not.toHaveProperty("hudHotkey");
     expect(values()).not.toHaveProperty("hudEnabled");

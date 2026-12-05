@@ -18,6 +18,7 @@ import { WorkbenchAgentBridge } from "./src/workbench-agent/ui/bridge";
 import { GlobalItemOpener, studioPageItemTab, studioPageTab } from "./src/ui/global-workbench";
 import { registerWorkbenchTabs } from "./src/ui/workbench-tabs";
 import { registerAsk } from "./src/ask/ui/register";
+import { requestNew } from "./src/ask/ui/new-page";
 import { PaletteSearchBridge, searchStudioItems } from "./src/ui/palette-search";
 import { OpenedItemsBridge } from "./src/ui/opened-items-bridge";
 import { registerStudioLinkHandler } from "./src/ui/link-handler";
@@ -512,6 +513,6 @@ export default definePluginApp((app) => {
   // The Bot's last conversation, with BB's sidebar unfolded (src/ui/conversations/show-bot.ts).
   if (sidebarSections) app.commands.register({ id: "show-bot", title: "Studio: Show the Bot", defaultShortcut: { key: "0", control: true }, run: () => showBot(async () => (await post("bot_spaces", {})) as { bots: { id: string; mainThreadId: string | null }[]; currentBotId: string | null }, async (input) => (await post("bot_landing", input)) as { threadId: string | null }) });
   app.commands.register({ id: "handsfree", title: "Studio: Hands-free voice", run: () => startHandsFree() });
-  // Ask (src/ask/ui): the ask tab, ⌘J to the sidebar's Ask field, /btw in a thread's composer, ```ask cards.
-  registerAsk(app, { page: hasGlobalWorkbench, post });
+  // Ask (src/ask/ui): ⌘J opens New with the default profile, Hand off to thread, /btw in a thread's composer and its tab, ```ask cards.
+  registerAsk(app, { page: hasGlobalWorkbench, post, openNew: () => { requestNew(); startNewConversation(); } });
 });

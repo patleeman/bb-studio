@@ -1,18 +1,19 @@
-// An ask's source line for its header (Ask v1); and
-// the ```ask blocks its answers write, drawn as product cards and source
-// chips by the code-fence renderer in the ask's own thread (BB draws the
-// rest of the answer).
+// An Instant chat's source line for its header; and the ```ask blocks its
+// answers write, drawn by the code-fence renderer in the chat's own thread
+// (BB draws the rest of the answer): product cards, source chips, and the
+// Hand off to thread offer (Handoff.tsx).
 import type { ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
 import { useState } from "react";
 import { hostOf, parseAskBlock, type AskBlock, type AskCard } from "../answer";
 import type { AskView } from "../contract";
 import { useIsAskThread } from "./use-ask";
+import { HandoffOffer } from "./Handoff";
 
-/** "Ask · Sonnet 5.5 · web, Memex": the source line. */
+/** "ϟ Instant · GPT-6 Luna · web, Memex": the source line. */
 export function sourceLine(ask: Pick<AskView, "modelLabel" | "tools">, extraTools: readonly string[] = []): string {
   const tools = [...ask.tools];
   for (const tool of extraTools) if (!tools.includes(tool)) tools.push(tool);
-  return ["Ask", ask.modelLabel, tools.join(", ")].filter(Boolean).join(" · ");
+  return ["ϟ Instant", ask.modelLabel, tools.join(", ")].filter(Boolean).join(" · ");
 }
 
 /** A card's picture: a model-written URL, so it loads only when asked (loading it tells that server the answer was read). */
@@ -60,23 +61,24 @@ export function SourceChips({ sources, max = 3 }: { sources: AskBlock["sources"]
   );
 }
 
-/** A ```ask block: its cards in a grid, its sources as chips. While it streams, nothing (the cards come whole). */
-export function AskBlockView({ block }: { block: AskBlock | null }) {
+/** A ```ask block: its cards in a grid, its sources as chips, and a hand-off offer. While it streams, nothing (the cards come whole). */
+export function AskBlockView({ block, threadId = null }: { block: AskBlock | null; threadId?: string | null }) {
   if (!block) return null;
   return (
     <div data-testid="ask-block" className="my-3">
       {block.cards.length ? <div className="grid grid-cols-2 gap-2 @3xl:grid-cols-4">{block.cards.map((card, index) => <Card key={`${card.title}-${index}`} card={card} />)}</div> : null}
       <SourceChips sources={block.sources} />
+      {block.handoff && threadId ? <HandoffOffer threadId={threadId} line={block.handoff} /> : null}
     </div>
   );
 }
 
-/** Code-fence renderer for ```ask in a thread (a kept ask, or any agent that writes one). */
+/** Code-fence renderer for ```ask in a thread (an Instant chat's, handed off or not; any other agent's stays code). */
 export function AskFence({ code, status, message, Original }: Pick<ExperimentalCodeFenceRendererProps, "code" | "status" | "message" | "Original">) {
-  // Only an ask's thread (kept or not) draws its blocks; anywhere else a ```ask fence stays BB's code block.
+  // Only an Instant chat's thread draws its blocks; anywhere else a ```ask fence stays BB's code block.
   const isAsk = useIsAskThread(message.threadId);
   if (!isAsk) return <Original />;
   if (status === "streaming") return null;
   const block = parseAskBlock(code);
-  return block ? <AskBlockView block={block} /> : <Original />;
+  return block ? <AskBlockView block={block} threadId={message.threadId} /> : <Original />;
 }

@@ -6,11 +6,12 @@
 // run, or nothing; Resume and Run here are buttons), and a ··· menu (Resume
 // <name> while it is paused or stopped, Edit <name>…, Bot settings…: its
 // Controls page, Default model: what its new conversations start on, New
-// Bot); then the Bot's pages as two rows: Memory (its always-on core,
-// skills and history, past conversations included) and Library (pages,
-// designs, apps). The row of the page on screen is selected; the Skills and
-// Conversations pages, still reachable by link, count as Memory. The active
-// conversations stay in the sidebar below.
+// Bot); then the Bot's pages as rows: Home, Memory (its always-on core,
+// skills and history, past conversations included), Library (pages,
+// designs, apps), and New (design 7a: every chat starts there; ⌘J opens it
+// too, with the hint shown while ⌘J is New's). The row of the page on screen
+// is selected; the Skills and Conversations pages, still reachable by link,
+// count as Memory. The active conversations stay in the sidebar below.
 import type { ReactNode } from "react";
 import type { BotSpace } from "../../bot/threads-contract";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Icon } from "../../kit/app/index";
@@ -22,7 +23,7 @@ export { resumeWord } from "../bot/bot-state";
 export const STUDIO_ROOT_PATH = "/plugins/studio/studio";
 export const AUTOMATIONS_PATH = "/plugins/studio/automations";
 
-export type SpacePage = "home" | "memory" | "skills" | "library" | "automations" | "conversations";
+export type SpacePage = "home" | "memory" | "skills" | "library" | "new" | "automations" | "conversations";
 
 /** Which of the Bot's pages the main view shows, if any. */
 export function spacePageAt(pathname: string): SpacePage | null {
@@ -34,6 +35,7 @@ export function spacePageAt(pathname: string): SpacePage | null {
   if (/^\/plugins\/studio\/studio\/skills(?:\/|$)/.test(path)) return "memory";
   if (path === AUTOMATIONS_PATH || path.startsWith(`${AUTOMATIONS_PATH}/`)) return "automations";
   if (/^\/plugins\/studio\/studio\/conversations(?:\/|$)/.test(path)) return "memory";
+  if (/^\/plugins\/studio\/studio\/new-conversation(?:\/|$)/.test(path)) return "new";
   return null;
 }
 
@@ -79,9 +81,9 @@ export interface SpaceMenu {
   newBot(): void;
 }
 
-export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0, top = null }: {
-  /** Above the Bot: the Ask field (src/ask/ui/AskField.tsx). */
-  top?: ReactNode;
+export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0, newKey = null }: {
+  /** The New row's shortcut hint ("⌘J"), while ⌘J opens New; null for none. */
+  newKey?: string | null;
   /** Open items in the Bot's feed: the count on its Home row. */
   feedCount?: number;
   /** Its new Main can't start for want of a model: Choose a model after the line opens its Default model. */
@@ -99,7 +101,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
   // Each row drags as its page (src/tab-kinds.ts), for the workbench: a drop opens that page as a tab.
   const row = (id: SpacePage, label: string, glyph: ReactNode, extra?: ReactNode) => (
     <button key={id} type="button" data-testid={`space-page-${id}`} aria-current={page === id ? "page" : undefined} onClick={() => onPage(id)} className={PAGE_ROW}
-      {...dragSourceProps(bot && id !== "home" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
+      {...dragSourceProps(bot && id !== "home" && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
       <span aria-hidden className="flex w-4 shrink-0 justify-center text-muted-foreground">{glyph}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {extra}
@@ -107,7 +109,6 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
   );
   return (
     <header data-studio-no-drag="all" data-testid="bot-sidebar-header" className={glass ? "-mx-1.5 flex shrink-0 flex-col px-2 pb-2 pt-1.5" : "sticky top-0 z-10 -mx-1.5 flex shrink-0 flex-col border-b border-border px-2 pb-2 pt-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }}>
-      {top}
       <div className="flex items-center gap-2.5 px-1">
         {bot ? <BotPresence bot={bot} size={36} /> : <span className="size-9" />}
         <div className="flex min-w-0 flex-1 flex-col">
@@ -135,6 +136,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
         {row("home", "Home", <Icon name="studio/home" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
         {row("memory", "Memory", <span className="text-sm leading-none">◈</span>)}
         {row("library", "Library", <Icon name="studio/library" className="size-4" />)}
+        {row("new", "New", <Icon name="MessageSquarePlus" className="size-4" />, newKey ? <kbd data-testid="space-page-new-key" className="rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{newKey}</kbd> : null)}
       </nav>
     </header>
   );

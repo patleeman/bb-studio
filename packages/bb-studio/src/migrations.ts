@@ -1470,4 +1470,9 @@ export const MIGRATIONS: string[] = [
   // Keep as thread forks the ask (src/ask/service.ts): the row points at the fork, a conversation of the Bot.
   `ALTER TABLE asks ADD COLUMN kept_thread_id TEXT;
    CREATE INDEX IF NOT EXISTS asks_kept_thread ON asks (kept_thread_id) WHERE kept_thread_id IS NOT NULL;`,
+  // Ask v2 (src/ask/profiles.ts): each chat's profile (every earlier ask is an Instant chat), the profile it was
+  // handed off to, and the hand-off turn's message (its "Handed off to" divider).
+  `ALTER TABLE asks ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'instant';
+   ALTER TABLE asks ADD COLUMN handed_off_to TEXT;
+   ALTER TABLE asks ADD COLUMN handoff_seq INTEGER;`,
 ];

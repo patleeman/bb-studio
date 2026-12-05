@@ -307,6 +307,7 @@ export function setupBotThreadExtras({
   // doing now, the per-turn digest of the others, and bot_activity_lookup.
   const liveActivity = registerLiveActivity(bb, db, {
     isAsk: (threadId) => asks.hidden(threadId),
+    holdMove: (threadId) => asks.movedLocked(threadId),
     threads: botThreads.store,
     actingBot: async (threadId) => (await getActing()(threadId))?.botId ?? null,
     log: (message) => bb.log.warn(message),
