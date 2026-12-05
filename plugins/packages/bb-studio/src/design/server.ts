@@ -770,7 +770,7 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     parameters: z.object({
       designId: z.string().min(1),
       screenId: screenIdSchema,
-      route: z.string().trim().min(1).max(500).regex(/^\/(?!\/)/, "A path on this BB server, starting with one slash.").describe('A path on this BB server, as in the address bar: "/plugins/studio/studio/pages"'),
+      route: z.string().trim().min(1).max(500).regex(/^\/(?:[^/]|$)/, "A path on this BB server, starting with one slash.").describe('A path on this BB server, as in the address bar: "/plugins/studio/studio/pages"'),
       viewport: z.string().optional().describe(`Preset (${VIEWPORT_NAMES.join(", ")}) or "WIDTHxHEIGHT"; default desktop`),
       colorScheme: z.enum(["dark", "light"]).optional().describe("Default dark."),
       as: z.enum(["html", "image"]).optional().describe("html (default) keeps the page's markup to edit; image keeps a picture."),

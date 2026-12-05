@@ -4,7 +4,7 @@ import { z } from "zod";
 export const windowsContract = defineRpcContract({
   "window.openInMain": {
     experimental_description: "Ask BB's main window to open an in-app path and come to the front. For a plugin window, which has no main view.",
-    input: z.object({ path: z.string().min(2).max(2000).regex(/^\/(?!\/)/) }),
+    input: z.object({ path: z.string().min(2).max(2000).regex(/^\/(?:[^/]|$)/) }),
     output: z.object({ ok: z.literal(true) }),
   },
   "window.runInMain": {
