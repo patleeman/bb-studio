@@ -1,63 +1,167 @@
-// A Bot's + New: BB's own new-thread composer (experimental_NewThreadComposer)
-// on a Studio page, seeded with the Bot's default model and its Main's
-// project. The user can pick any other model before sending; the thread is
-// started by bot_conversation_start as that Bot's conversation, and keeps
-// whatever model it was started on. The composer mounts at once, from the
-// Bot id in the address: the Bot's name and default model arrive after
-// (bot_get) and re-seed it. The page is a start page: the composer sits in
-// the middle, and under a scene theme the main view draws no page card
-// (START_PAGE_CSS), so the composer's own glass card is alone on the scene.
-import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate } from "@get-bb/plugin-sdk/app";
-import { useState } from "react";
+// New (design 7a): every chat starts here, from the sidebar's New row or ⌘J.
+// BB's own new-thread composer (experimental_NewThreadComposer) on a Studio
+// page, with Studio's profile picker in its action row (src/ask/ui/
+// ProfilePicker.tsx): Instant, Work and the user's own profiles
+// (Settings › Profiles). Under the composer, the profile's line, and for a
+// read-only profile its recent chats, searched by what's typed.
+//
+// - A read-only profile (Instant) starts a chat in the ask lockdown
+//   (ask.start); it opens in the main area like any thread.
+// - A profile with a Bot starts that Bot's conversation (bot_conversation_start)
+//   with the composer's request, seeded with the profile's model and permission
+//   (the Bot's default model for Work); the user's picks in the composer win.
+// - A profile without a Bot starts a plain thread as the profile says.
+//
+// The composer mounts at once, from the Bot id in the address. The page is a
+// start page: the composer sits in the middle, and under a scene theme the
+// main view draws no page card (START_PAGE_CSS), so the composer's own glass
+// card is alone on the scene.
+import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
+import { useEffect, useState } from "react";
 import { StudioBar } from "../../kit/app/index";
 import { PageBar } from "../page-bar";
 import { errorMessage } from "../../kit/format";
 import { toReasoningLevel } from "../../kit/reasoning";
+import { useNow } from "../../kit/app/visible-poll";
 import { useGlass } from "../../theme/glass";
 import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
+import { shortAge } from "./model";
+import { isReadOnly, parseAutoModel, profileById, type Profile } from "../../ask/profiles";
+import { setNewPagePicker, useNewPageDraft, useNewRequest } from "../../ask/ui/new-page";
+import { useAskList } from "../../ask/ui/use-ask";
+import { useProfiles } from "../../ask/ui/use-profiles";
+import type { AskView } from "../../ask/contract";
 
 export const START_PAGE_ATTRIBUTE = "data-studio-start-page";
 export const START_PAGE_CSS = `${BACKING_SELECTORS.pages}:has([${START_PAGE_ATTRIBUTE}]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }`;
+/** A read-only profile's chat has no project, workspace or permission to pick: BB's composer footer (both pickers) hides. */
+export const READ_ONLY_CSS = `[${START_PAGE_ATTRIBUTE}][data-read-only] [data-new-thread-footer] { display: none; }`;
+
+/** The question in a composer request: its text parts. */
+export function requestText(request: Pick<NewThreadRequest, "input">): string {
+  return (request.input as readonly { type?: string; text?: string }[]).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text!.trim()).filter(Boolean).join("\n\n");
+}
+
+/** The Bot a profile's chats belong to on this page: the page's Bot for "primary", null for none. */
+export function profileBot(profile: Profile | null, pageBotId: string): string | null {
+  if (!profile || profile.bot === "primary") return pageBotId;
+  return profile.bot === "none" ? null : profile.bot;
+}
+
+/** What the composer starts on for a profile: Instant's routed model (shown; the question's tier picks), a fixed model, else the Bot's. */
+export function profilePreset(profile: Profile | null, botDefault: { providerId: string; model: string; reasoningLevel?: string | null } | null): { providerId: string; model: string; reasoningLevel?: string | null } | null {
+  if (profile?.model.kind === "fixed") return { providerId: profile.model.providerId, model: profile.model.model, reasoningLevel: profile.model.reasoningLevel };
+  if (profile?.model.kind === "auto") return parseAutoModel(profile.model.fast) ?? { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" };
+  return botDefault;
+}
+
+/** A row of the Instant chats under the composer: handed off, it opens as its thread. */
+function ChatRow({ ask, now, onOpen }: { ask: AskView; now: number; onOpen(threadId: string): void }) {
+  return (
+    <li>
+      <button type="button" data-testid="new-recent-row" onClick={() => onOpen(ask.kept ? ask.keptThreadId ?? ask.id : ask.id)}
+        className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+        <span className="min-w-0 flex-1">
+          <b className="block truncate text-[13px] font-medium text-foreground">{ask.origin === "btw" ? `btw: ${ask.title}` : ask.title}</b>
+          <span className="block truncate text-xs text-muted-foreground">{ask.kept ? "Handed off →" : ask.waiting ? ask.waiting === "approval" ? "Waiting for approval" : "Waiting for your answer" : ask.summary}</span>
+        </span>
+        <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">{shortAge(ask.updatedAt, now)}</span>
+      </button>
+    </li>
+  );
+}
+
+function RecentChats({ onOpen }: { onOpen(threadId: string): void }) {
+  const query = useNewPageDraft();
+  const asks = useAskList(query, true);
+  const now = useNow(60_000);
+  const searching = !!query.trim();
+  if (asks && !asks.length && !searching) return null;
+  return (
+    <section aria-label="Recent Instant chats" data-testid="new-recent" className="mt-4">
+      <div className="flex items-center justify-between px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+        <span>{searching ? "INSTANT CHATS" : "RECENT"}</span>
+        <span className="font-normal">{searching ? asks ? `${asks.length} found` : "" : "type to search"}</span>
+      </div>
+      <ul className="flex flex-col">
+        {(asks ?? []).map((ask) => <ChatRow key={ask.id} ask={ask} now={now} onOpen={onOpen} />)}
+        {asks && !asks.length ? <li className="px-2.5 py-2 text-xs text-muted-foreground">No chat matches. ↵ asks it.</li> : null}
+      </ul>
+    </section>
+  );
+}
 
 export function NewConversationPage({ botId, projectId }: { botId: string; projectId: string | null }) {
   const call = useCall();
   const navigate = useBbNavigate();
-  const view = useLive("bot_get", { botId }, { pollMs: 0 });
+  const settings = useProfiles().value;
+  const asked = useNewRequest();
+  const [picked, setPicked] = useState<string | null>(asked.profileId);
+  const [focus, setFocus] = useState(1);
+  // ⌘J and the New row again: back to the profile they ask for (the default), the composer focused.
+  useEffect(() => { setPicked(asked.profileId); setFocus((n) => n + 1); }, [asked.n, asked.profileId]);
+  const profile = settings ? profileById(settings, picked) ?? profileById(settings, settings.newDefault) ?? settings.profiles[0] ?? null : null;
+  useEffect(() => {
+    if (!settings || !profile) return;
+    setNewPagePicker({ profiles: settings.profiles, current: profile, pick: setPicked });
+    return () => setNewPagePicker(null);
+  }, [settings, profile]);
+  const readOnly = !!profile && isReadOnly(profile);
+  const bot = profileBot(profile, botId);
+  const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
   const [error, setError] = useState<string | null>(null);
-  const bot = view.data?.bot ?? null;
-  const missing = !!view.data && !bot;
-  const preset = bot?.defaultModel ?? null;
+  const botView = view.data?.bot ?? null;
+  const missing = !!view.data && !botView && !!bot;
+  const preset = profilePreset(profile, bot ? botView?.defaultModel ?? null : null);
+  const permission = profile && profile.changes !== "off" && profile.changes !== "default" ? profile.changes : null;
   const glass = useGlass();
+
+  const submit = async (request: NewThreadRequest) => {
+    setError(null);
+    try {
+      if (profile && (readOnly || !bot)) {
+        const text = requestText(request);
+        const started = await call("ask.start", { text, profileId: profile.id, origin: "new" });
+        navigate.toThread(started.threadId);
+        return;
+      }
+      const { threadId } = await call("bot_conversation_start", { botId: bot ?? botId, request: { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) } });
+      navigate.toThread(threadId);
+    } catch (cause) {
+      setError(errorMessage(cause));
+      throw cause;
+    }
+  };
+
   return (
-    <div data-testid="new-conversation-page" {...{ [START_PAGE_ATTRIBUTE]: "" }} className="flex h-full min-h-0 flex-col text-foreground">
-      <style>{START_PAGE_CSS}</style>
-      {glass ? <StudioBar slotOnly><span hidden /></StudioBar> : <PageBar title="New conversation" detail={bot?.name} />}
+    <div data-testid="new-conversation-page" data-profile={profile?.id ?? ""} {...{ [START_PAGE_ATTRIBUTE]: "" }} {...(readOnly ? { "data-read-only": "" } : {})} className="flex h-full min-h-0 flex-col text-foreground">
+      <style>{`${START_PAGE_CSS}\n${READ_ONLY_CSS}`}</style>
+      {glass ? <StudioBar slotOnly><span hidden /></StudioBar> : <PageBar title="New" detail={profile ? profile.name : botView?.name} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-2 px-4 pt-12 pb-[16vh]">
           {view.error && !view.data ? <p role="alert" className="text-sm text-destructive">{view.error}</p> : null}
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
             <NewThreadComposer
-              key={botId}
+              key={`${botId}:${profile?.id ?? ""}`}
               className="studio-conversation-composer"
               layout="document"
               draftKey={`studio-bot-new:${botId}`}
-              focusRequest={1}
-              {...(projectId ? { defaultProjectId: projectId } : {})}
+              focusRequest={focus}
+              placeholder={readOnly ? "Ask anything…" : undefined}
+              {...(projectId && !readOnly ? { defaultProjectId: projectId } : {})}
               {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
-              onSubmit={async (request) => {
-                setError(null);
-                try {
-                  const { threadId } = await call("bot_conversation_start", { botId, request: { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) } });
-                  navigate.toThread(threadId);
-                } catch (cause) {
-                  setError(errorMessage(cause));
-                  throw cause;
-                }
-              }}
+              {...(permission ? { defaultPermissionMode: permission } : {})}
+              onSubmit={submit}
             />
           )}
+          {profile ? (
+            <p data-testid="new-profile-line" className="px-1 text-xs text-muted-foreground">
+              <span aria-hidden className={readOnly ? "text-warning" : undefined}>{profile.icon}</span> <b className="font-medium text-foreground">{profile.name}</b>{profile.description ? `: ${profile.description}` : ""}
+            </p>
+          ) : null}
+          {readOnly ? <RecentChats onOpen={(threadId) => navigate.toThread(threadId)} /> : null}
         </div>
       </div>
     </div>

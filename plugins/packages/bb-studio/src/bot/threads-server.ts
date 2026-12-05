@@ -566,8 +566,13 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { threadId: thread.id, projectId: thread.projectId ?? null };
   };
 
-  /** `context`: for a new conversation, agent-only text its first turn reads beside the visible message (an ask kept as a thread). */
-  const ask = async ({ text, to, context }: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null }; context?: string }) => {
+  /** The project of a Bot's Main, where its conversations live; null when it has no Main (being replaced). */
+  const botProject = async (botId: string): Promise<string | null> => {
+    const bot = deps.bots().find((each) => each.id === botId);
+    return bot?.threadId ? (await facts([bot.threadId])).get(bot.threadId)?.projectId ?? null : null;
+  };
+
+  const ask = async ({ text, to }: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null } }) => {
     if (to.kind === "thread") {
       if (store.get(to.threadId)?.kind === "worker") {
         const asked = await askAboutWorker(to.threadId, text);
@@ -581,14 +586,14 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const bot = deps.bots().find((each) => each.id === id);
     if (!bot) throw new Error(to.botId ? `No Bot "${to.botId}".` : "Make your Bot first.");
     // A Bot's conversations live in the personal project; a Main that is gone (being replaced) doesn't stop a new one.
-    const projectId = (bot.threadId ? (await facts([bot.threadId])).get(bot.threadId)?.projectId ?? null : null) ?? PERSONAL_PROJECT_ID;
+    const projectId = (await botProject(bot.id)) ?? PERSONAL_PROJECT_ID;
     const preset = deps.defaultModel(bot.id);
     const model = preset ? {
       providerId: preset.providerId, model: preset.model, ...(preset.reasoning ? { reasoningLevel: preset.reasoning } : {}),
       executionInputSources: { providerId: "explicit", model: "explicit", ...(preset.reasoning ? { reasoningLevel: "explicit" } : {}) },
     } : {};
     store.setFocus(bot.id);
-    const input = [{ type: "text", text, mentions: [] }, ...(context ? [{ type: "text", text: context, mentions: [], visibility: "agent-only" }] : [])];
+    const input = [{ type: "text", text, mentions: [] }];
     const request = { projectId, environment: { type: "project-default" }, input, pluginMetadata: { botConversation: bot.id } };
     let thread: { id: string; projectId?: string | null };
     try {
@@ -842,8 +847,5 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  /** A new conversation of the current Bot (⌘↵ in Ask, or an ask kept as a thread with its answers as `context`); its thread id. */
-  const newConversation = async (text: string, context?: string): Promise<string> => (await ask({ text, to: { kind: "new", botId: null }, ...(context ? { context } : {}) })).threadId;
-
-  return { store, text, rpc, newConversation, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
+  return { store, text, rpc, startConversation, adoptConversation, botProject, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
 }

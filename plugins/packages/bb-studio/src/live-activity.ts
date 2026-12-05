@@ -325,6 +325,8 @@ export interface LiveActivityDeps {
   moves?: { forTurn(threadId: string, move: ProviderMoveInput): Promise<string | null>; settled(threadId: string): Promise<void> };
   /** An ask's hidden thread (src/ask/): its turns get no Elsewhere digest. */
   isAsk?(threadId: string): boolean;
+  /** A chat moved by a hand-off that hasn't unlocked it yet (src/ask/): no turn starts on it until the hand-off does. */
+  holdMove?(threadId: string): boolean;
 }
 
 /** A thread's details for the lookup tool. */
@@ -374,7 +376,7 @@ export function registerTurnContext(bb: { experimental_hooks?: object }, provide
 }
 
 /** The per-turn text: the handoff first on a moved thread's first turn, then the seed and digest. */
-export function turnText(threadId: string, context: TurnContextInput, base: () => string | null, moves: LiveActivityDeps["moves"]): string | null | Promise<string | null> {
+export function turnText(threadId: string, context: TurnContextInput, base: () => string | null, moves: LiveActivityDeps["moves"], hold?: (threadId: string) => boolean): string | null | Promise<string | null> {
   if (!moves) return base();
   if (!context.providerMove) {
     // A turn without a move: any stored handoff was delivered (or is stale). Not awaited: the hook stays fast.
@@ -382,6 +384,8 @@ export function turnText(threadId: string, context: TurnContextInput, base: () =
     return base();
   }
   const move = context.providerMove;
+  // A chat moved but still locked: null holds the turn, so nothing runs on it before the hand-off unlocks it.
+  if (hold?.(threadId)) return null;
   // A move turn answers with the history only (core asks move-history plugins alone on a move turn; the
   // digest stays for turn starts), or null when it couldn't be read: core takes any text as "history
   // delivered", and null makes it hold the turn and ask again. The handoff is built to fit core's budget.
@@ -403,7 +407,7 @@ export function registerLiveActivity(bb: Bb, db: Database.Database, deps: LiveAc
   bb.events.on("interaction.pending", ({ thread }) => safe("pending", () => activity.pending(thread as ThreadFacts)));
   bb.events.on("thread.deleted", ({ thread }) => safe("deleted", () => { activity.deleted(thread.id); deps.seeds?.forget(thread.id); }));
 
-  const hooked = registerTurnContext(bb, (threadId, context) => turnText(threadId, context, () => turnContext(deps.seeds?.take(threadId) ?? null, deps.isAsk?.(threadId) ? null : digestFor(db, threadId, now())), deps.moves), { providerMove: !!deps.moves });
+  const hooked = registerTurnContext(bb, (threadId, context) => turnText(threadId, context, () => turnContext(deps.seeds?.take(threadId) ?? null, deps.isAsk?.(threadId) ? null : digestFor(db, threadId, now())), deps.moves, deps.holdMove), { providerMove: !!deps.moves });
   if (hooked) deps.seeds?.enable();
 
   bb.agents.registerTool({

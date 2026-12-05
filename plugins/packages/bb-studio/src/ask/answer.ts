@@ -21,7 +21,8 @@ export interface AskCard {
 
 export interface AskSource { title: string; url: string }
 
-export interface AskBlock { cards: AskCard[]; sources: AskSource[] }
+/** `handoff`: the chat was asked to change something; the block offers Hand off to thread with this line. */
+export interface AskBlock { cards: AskCard[]; sources: AskSource[]; handoff?: string }
 
 export type AskSegment = { kind: "markdown"; text: string } | { kind: "block"; block: AskBlock | null; raw: string; open: boolean };
 
@@ -70,8 +71,9 @@ export function parseAskBlock(raw: string): AskBlock | null {
     if (!url) return [];
     return [{ title: str(each.title, 120) ?? hostOf(url), url }];
   });
-  if (!cards.length && !sources.length) return null;
-  return { cards, sources };
+  const handoff = str(record.handoff, 300);
+  if (!cards.length && !sources.length && !handoff) return null;
+  return { cards, sources, ...(handoff ? { handoff } : {}) };
 }
 
 /** The answer as Markdown runs and rich blocks, in order. A block still streaming is `open`. */
@@ -91,6 +93,17 @@ export function segmentsOf(body: string): AskSegment[] {
   const rest = body.slice(last);
   if (rest.trim()) segments.push({ kind: "markdown", text: rest.trim() });
   return segments;
+}
+
+/** An answer as text to show or quote elsewhere: its ```ask blocks as one line each (the hand-off offer, the cards' titles). */
+export function readableAnswer(body: string): string {
+  return segmentsOf(body).map((segment) => {
+    if (segment.kind === "markdown") return segment.text;
+    const block = segment.block;
+    if (!block) return "";
+    if (block.handoff) return `Offered to hand off: ${block.handoff}`;
+    return block.cards.length ? `Cards: ${block.cards.map((card) => card.title).join(", ")}` : "";
+  }).filter(Boolean).join("\n\n");
 }
 
 export function hostOf(url: string): string {

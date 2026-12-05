@@ -69,7 +69,7 @@ export function botPageTitle(subPath: string): { title: string; windowTitle: str
   const parts = subPath.replace(/^\/+|\/+$/g, "").split("/");
   const title = parts[0] === "memory" ? "Memory"
     : parts[0] === "conversations" ? "Conversations"
-      : parts[0] === "new-conversation" ? "New conversation"
+      : parts[0] === "new-conversation" ? "New"
         : parts[0] === "bot" && parts.length === 2 && parts[1] === "new" ? "New Bot"
             : parts[0] === "bot" && parts.length === 3 && parts[2] === "controls" ? "Bot settings"
             : parts.length === 2 && isEntryKind(parts[0]!) ? ENTRY_TITLE[parts[0]]

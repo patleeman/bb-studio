@@ -1,7 +1,8 @@
-// One ask, opened (Ask v1), in Home's item pane (design 6a) or a workbench
-// tab (6c). Its header is Studio's: the source line (model · tools), the
-// title, "↳ reads: <thread>" and the actions (Add to thread
-// beside a thread, Keep as thread, Copy, Close). Under it is BB's own chat
+// One Instant chat in a pane: Home's item pane ("Ask … about this", Instant)
+// or a /btw tab beside a thread. Its header is Studio's: the source line
+// (ϟ Instant · model · tools), the title, "↳ reads: <thread>" and the actions
+// (Add to thread beside a thread, Hand off to thread, Copy, Close). Handed
+// off, the chat is a thread: it opens in the main area. Under it is BB's own chat
 // for the ask's thread (ThreadChat): the messages, streamed by BB, and the
 // thread's real composer, whose model picker shows the routed model and
 // changes it, and whose approval stack answers what the ask's agent asks.
@@ -14,6 +15,8 @@ import { useCall } from "../../ui/live";
 import { splitUsed } from "../answer";
 import type { AskExchangeView } from "../contract";
 import { sourceLine } from "./AskAnswer";
+import { HAND_OFF_HINT } from "./Handoff";
+import { invalidateAskInfo } from "./use-ask";
 import { takeAskOpened } from "./state";
 import { useAsk } from "./use-ask";
 
@@ -47,7 +50,7 @@ export interface AskViewProps {
   /** The thread the tab sits beside: Add to thread posts there. */
   besideThreadId?: string | null;
   onClose?: () => void;
-  /** Opens a thread (a kept ask, the thread it reads). */
+  /** Opens a thread (a handed-off chat, the thread it reads). */
   onOpenThread(threadId: string, title: string): void;
 }
 
@@ -68,7 +71,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
 
   useEffect(() => { setError(null); setNote(null); }, [id]);
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(null), 2_000); return () => clearTimeout(timer); }, [note]);
-  // Just opened by the user (the field, /btw, Home's Ask): the view takes the focus once, so its keys work at once.
+  // Just opened by the user (/btw, Home's Ask): the view takes the focus once, so its keys work at once.
   // Mounted again (a tab switched back to, a remount), it leaves the focus where it is.
   useEffect(() => { if (takeAskOpened(id)) rootRef.current?.focus({ preventScroll: true }); }, [id]);
 
@@ -76,10 +79,11 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
     setBusy(true); setError(null);
     try { await work(); } catch (caught) { setError(errorMessage(caught)); } finally { setBusy(false); }
   }, []);
-  const keep = useCallback(() => act(async () => {
-    const kept = await call("ask.keep", { id });
-    // The kept conversation: a new conversation of the Bot, seeded with the ask.
-    onOpenThread(kept.threadId, ask?.title ?? "Ask");
+  const handOff = useCallback(() => act(async () => {
+    const result = await call("ask.handOff", { id });
+    invalidateAskInfo(id);
+    // A Work thread now (this chat, or a new one seeded with it): it continues in the main area.
+    onOpenThread(result.threadId, ask?.title ?? "Thread");
     onClose?.();
   }), [act, call, id, ask?.title, onOpenThread, onClose]);
   const copy = useCallback(() => {
@@ -92,18 +96,19 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
     setNote("Added to the thread");
   }), [act, call, id, besideThreadId]);
 
-  // ⌘↵, C and Esc, only while focus is inside this view and it's on screen; never while typing (the composer keeps its own keys).
-  const latest = useRef({ keep, copy, addToThread, canAdd, onClose, busy, working, kept: !!ask?.kept });
-  latest.current = { keep, copy, addToThread, canAdd, onClose, busy, working, kept: !!ask?.kept };
+  // ⌘↵ (Add to thread), ⌥⌘↵ (Hand off), C and Esc, only while focus is inside this view and it's on screen; never while typing (the composer keeps its own keys).
+  const latest = useRef({ handOff, copy, addToThread, canAdd, onClose, busy, working, kept: !!ask?.kept });
+  latest.current = { handOff, copy, addToThread, canAdd, onClose, busy, working, kept: !!ask?.kept };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isTypingTarget(event) || !viewHasKeys(rootRef.current)) return;
       const now = latest.current;
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
-        // Mid-turn there's nothing to add yet, and a kept conversation would miss the turn.
-        if (now.busy || now.working || (now.kept && !now.canAdd)) return;
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+        // Mid-turn there's nothing to add yet, and a hand-off waits for the turn to end.
+        if (now.busy || now.working) return;
+        if (event.altKey ? now.kept : !now.canAdd) return;
         event.preventDefault();
-        void (now.canAdd ? now.addToThread() : now.keep());
+        void (event.altKey ? now.handOff() : now.addToThread());
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -120,7 +125,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
     <div ref={rootRef} tabIndex={-1} data-testid={`ask-${layout}`} data-ask-id={id} className="flex min-h-0 flex-1 flex-col outline-none">
       <header className="shrink-0 border-b border-border px-5 pt-3.5">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span aria-hidden className="grid size-[18px] place-items-center rounded-[5px] bg-muted"><Icon name="Search" className="size-3" /></span>
+          <span aria-hidden className="grid size-[18px] place-items-center rounded-[5px] bg-muted"><Icon name="Zap" className="size-3" /></span>
           <span data-testid="ask-source" className="truncate">{ask ? sourceLine(ask) : "Ask"}</span>
           {ask?.contextThreadId ? (
             <button type="button" data-testid="ask-reads" onClick={() => onOpenThread(ask.contextThreadId!, ask.contextTitle ?? "Thread")}
@@ -141,8 +146,8 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
           {ask?.kept ? (
             <button type="button" data-testid="ask-open-kept" className={canAdd ? ACTION : PRIMARY} onClick={() => onOpenThread(ask.keptThreadId ?? id, ask.title)}>Open thread</button>
           ) : (
-            <button type="button" data-testid="ask-keep" className={canAdd ? ACTION : PRIMARY} disabled={busy || working || !ask} onClick={() => void keep()}>
-              Keep as thread{canAdd ? null : <Key>{`${MOD}↵`}</Key>}
+            <button type="button" data-testid="ask-hand-off" className={canAdd ? ACTION : PRIMARY} disabled={busy || working || !ask} onClick={() => void handOff()}>
+              Hand off to thread<Key>{HAND_OFF_HINT}</Key>
             </button>
           )}
           <button type="button" data-testid="ask-copy" className={ACTION} disabled={!copyable} onClick={copy}>Copy<Key>C</Key></button>
@@ -152,7 +157,7 @@ export function AskView({ id, layout, besideThreadId = null, onClose, onOpenThre
         </footer>
       </header>
       <div data-testid="ask-chat" className="relative min-h-0 flex-1">
-        {/* Kept: the conversation it became (or, kept by an earlier version, the ask itself), never the archived ask. */}
+        {/* Handed off: the thread it became (itself, or a new one seeded with it), never an archived chat. */}
         <ThreadChat key={chatId} threadId={chatId} variant="compact" />
       </div>
     </div>

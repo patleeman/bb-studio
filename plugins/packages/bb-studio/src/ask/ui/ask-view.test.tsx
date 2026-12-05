@@ -31,7 +31,7 @@ import { resetAskThreads } from "./use-ask";
 const detail = (over: Partial<AskDetail> = {}): AskDetail => ({
   ask: {
     id: "thr_ask", title: "What's on Friday?", question: "What's on Friday?", summary: "", used: null, tier: "fast", providerId: "antigravity", model: "claude-sonnet-5-5",
-    modelLabel: "Sonnet 5.5", tools: ["Memex"], contextThreadId: "thr_work", contextTitle: "BB Studio", origin: "btw", turns: 1, kept: false, keptThreadId: null, waiting: null, addedTo: [], createdAt: 1, updatedAt: 1,
+    modelLabel: "Sonnet 5.5", tools: ["Memex"], contextThreadId: "thr_work", contextTitle: "BB Studio", origin: "btw", turns: 1, kept: false, keptThreadId: null, waiting: null, addedTo: [], createdAt: 1, updatedAt: 1, profileId: "instant", handedOffTo: null,
   },
   exchanges: [{ question: "What's on Friday?", answer: "Used: your calendar\nTwo meetings.", tools: ["Memex"], running: null, done: true, failed: null }],
   working: false,
@@ -57,7 +57,7 @@ beforeEach(() => {
     // A waiting long-poll never answers here.
     if (method === "ask.get") return state.detail;
     if (method === "ask.isAsk") return { ask: state.asks.has(String(input.threadId)) };
-    if (method === "ask.keep") return { threadId: String(input.id) };
+    if (method === "ask.handOff") return { threadId: String(input.id), inPlace: true };
     if (method === "ask.addToThread") return { ok: true };
     throw new Error(`unexpected ${method}`);
   });
@@ -76,7 +76,7 @@ describe("an ask's view", () => {
   it("puts Studio's header over BB's own chat for the ask's thread", async () => {
     const open = vi.fn();
     await render(createElement(AskView, { id: "thr_ask", layout: "tab", besideThreadId: "thr_work", onOpenThread: open }));
-    expect($('[data-testid="ask-source"]')?.textContent).toBe("Ask · Sonnet 5.5 · Memex");
+    expect($('[data-testid="ask-source"]')?.textContent).toBe("ϟ Instant · Sonnet 5.5 · Memex");
     expect($('[data-testid="ask-title"]')?.textContent).toBe("What's on Friday?");
     // The Used line is the answer's own first line, in BB's message: the header doesn't repeat it.
     expect($('[data-testid="ask-used"]')).toBeNull();
@@ -86,7 +86,7 @@ describe("an ask's view", () => {
     expect($('[data-testid="ask-add-to-thread"]')).not.toBeNull();
   });
 
-  it("takes ⌘↵, C and Esc only while focus is inside it and it's on screen", async () => {
+  it("takes ⌥⌘↵, C and Esc only while focus is inside it and it's on screen", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     const close = vi.fn();
@@ -101,18 +101,24 @@ describe("an ask's view", () => {
     document.body.append(outside);
     outside.focus();
     press({ key: "Escape" });
-    press({ key: "Enter", metaKey: true });
+    press({ key: "Enter", metaKey: true, altKey: true });
     expect(close).not.toHaveBeenCalled();
-    expect(state.call).not.toHaveBeenCalledWith("ask.keep", expect.anything());
+    expect(state.call).not.toHaveBeenCalledWith("ask.handOff", expect.anything());
     // Not on screen (a hidden tab): none either.
     ($('[data-testid="ask-pane"]') as HTMLElement).focus();
     onScreen(false);
     press({ key: "Escape" });
     expect(close).not.toHaveBeenCalled();
     onScreen(true);
+    // ⌘↵ alone is Add to thread, which a pane has no thread for.
     press({ key: "Enter", metaKey: true });
     await act(async () => {});
-    expect(state.call).toHaveBeenCalledWith("ask.keep", { id: "thr_ask" });
+    expect(state.call).not.toHaveBeenCalledWith("ask.handOff", expect.anything());
+    press({ key: "Enter", metaKey: true, altKey: true });
+    await act(async () => {});
+    expect(state.call).toHaveBeenCalledWith("ask.handOff", { id: "thr_ask" });
+    // Handed off, it continues as a thread in the main area.
+    expect(close).toHaveBeenCalled();
     outside.remove();
   });
 
@@ -136,16 +142,17 @@ describe("an ask's view", () => {
     outside.remove();
   });
 
-  it("waits for the answer before Keep or Add to thread, and opens the fork it was kept as", async () => {
+  it("waits for the answer before Hand off or Add to thread, and opens the thread it was handed off as", async () => {
     state.detail = detail({ working: true });
     await render(createElement(AskView, { id: "thr_ask", layout: "tab", besideThreadId: "thr_work", onOpenThread: () => {} }));
-    expect(($('[data-testid="ask-keep"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(($('[data-testid="ask-hand-off"]') as HTMLButtonElement).disabled).toBe(true);
+    expect($('[data-testid="ask-hand-off"]')?.textContent).toContain("Hand off to thread");
     expect(($('[data-testid="ask-add-to-thread"]') as HTMLButtonElement).disabled).toBe(true);
     const open = vi.fn();
     const base = detail();
     state.detail = { ...base, ask: { ...base.ask!, kept: true, keptThreadId: "thr_fork" } };
     await render(createElement(AskView, { id: "thr_other", layout: "pane", onOpenThread: open }));
-    // Its chat is the conversation it became, never the archived ask.
+    // Its chat is the thread it became, never the archived chat.
     expect($('[data-testid="thread-chat"]')?.dataset.thread).toBe("thr_fork");
     await act(async () => { $('[data-testid="ask-open-kept"]')!.click(); });
     expect(open).toHaveBeenCalledWith("thr_fork", "What's on Friday?");

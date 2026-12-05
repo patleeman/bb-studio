@@ -132,7 +132,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
     refresh();
   }, [refresh]);
 
-  // An ask opened from the sidebar field shows in the pane until a row is picked or it is closed.
+  // An Instant chat started from an item's "Ask … about this" (AskChat) shows in the pane until a row is picked or it is closed.
   const homeAsk = useHomeAsk();
   useEffect(() => () => closeHomeAsk(), []);
   const select = useCallback((id: string | null) => { closeHomeAsk(); setFocus(id); }, []);
@@ -366,7 +366,7 @@ function HandledPane({ row, timeZone, onUndo, onOpen }: { row: FeedHandledRow; t
 export const HOME_KEYS: [string, string][] = [
   ["J / K", "Next or previous row"], ["↵", "Open the row"], ["⌘↵", "The item's main action"], ["E", "Finish (Done, Archive)"],
   ["S", "Snooze"], ["W", "Won't do"], ["N", "Now & next"], ["T", "Ask about it"], [".", "More actions"], ["/", "Search"],
-  ["⌘K", "Commands and filters"], ["⇧E", "Clear Handled for you (open it first)"], ["G then N / I", "Go to Now & next or the Inbox"], ["Esc", "Leave the Ask field"], ["?", "These keys"],
+  ["⌘K", "Commands and filters"], ["⇧E", "Clear Handled for you (open it first)"], ["G then N / I", "Go to Now & next or the Inbox"], ["?", "These keys"],
 ];
 
 function KeySheet({ onClose }: { onClose(): void }) {

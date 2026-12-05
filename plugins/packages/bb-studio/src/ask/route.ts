@@ -1,14 +1,15 @@
-// Which model answers an ask (Ask v1). Every question goes to one of two
-// tiers: "fast" for quick facts and lookups, "strong" for anything that needs
-// reasoning, writing or code. Settings › Ask maps each tier to a provider and
-// model; an empty setting means the first model on the preference list below
-// that an installed, enabled provider offers. The ask's composer (BB's own
-// model picker) changes the model for its follow-ups.
+// Which model answers an Instant chat (Ask). Every question goes to one of
+// two tiers: "fast" for quick facts and lookups, "strong" for anything that
+// needs reasoning, writing or code. An Instant profile's Auto model
+// (Settings › Profiles) maps each tier to a provider and model; an empty one
+// means the first model on the preference list below that an installed,
+// enabled provider offers. The chat's composer (BB's own model picker)
+// changes the model for its follow-ups.
 //
-// Only Codex runs asks: it is the one provider that honours the ask sandbox
-// (BB Studio's codex-ask-sandbox seam: the ask's shell runs read-only, with no
-// network). A setting naming another provider is passed over, and with no
-// Codex model there is no ask. The defaults are Codex's GPT-6-Luna, in auto
+// Only Codex runs Instant chats: it is the one provider that honours the ask
+// sandbox (BB Studio's codex-ask-sandbox seam: the chat's shell runs
+// read-only, with no network). A model of another provider is passed over,
+// and with no Codex model there is no chat. The defaults are Codex's GPT-6-Luna, in auto
 // mode: at its lowest reasoning level (low; it has no minimal) for fast, at
 // max for strong.
 
