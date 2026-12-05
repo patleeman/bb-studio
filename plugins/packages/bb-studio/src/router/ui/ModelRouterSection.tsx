@@ -308,21 +308,27 @@ export function ModelRouterSection() {
             <p className="px-4 py-2.5 text-xs text-muted-foreground">No routing events</p>
           ) : (
             <div className="divide-y divide-border/40" data-testid="router-log-list">
-              {status.log.slice(0, 20).map((entry) => (
-                <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-muted-foreground">{formatTime(entry.createdAt)}</span>
-                    <span className="font-medium text-foreground">{entry.role}</span>
-                    <span className="text-muted-foreground">{entry.caller}</span>
+              {status.log.slice(0, 20).map((entry) => {
+                const notice = typeof entry.detail?.notice === "string" ? entry.detail.notice : null;
+                return (
+                  <div key={entry.id} className="space-y-0.5 px-4 py-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-muted-foreground">{formatTime(entry.createdAt)}</span>
+                        <span className="font-medium text-foreground">{entry.role}</span>
+                        <span className="text-muted-foreground">{entry.caller}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-foreground">
+                          {entry.providerId && entry.model ? `${entry.providerId}/${entry.model}` : "No match"}
+                        </span>
+                        <span className="text-muted-foreground">{entry.reason}</span>
+                      </div>
+                    </div>
+                    {notice ? <p className="text-muted-foreground">{notice}</p> : null}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-foreground">
-                      {entry.providerId && entry.model ? `${entry.providerId}/${entry.model}` : "No match"}
-                    </span>
-                    <span className="text-muted-foreground">{entry.reason}</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Disclosure>

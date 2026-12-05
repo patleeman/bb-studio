@@ -1,0 +1,862 @@
+// Phase 2: Fluent in-place thread migration for Quota Depletion (429 / >= 95%)
+// and Model Refusal Rotation (hard/soft refusal -> cross-family rotation, max 2/turn).
+//
+// Always reuses existing in-place `provider-move` (never spawns a new thread fork)
+// and respects pinned threads, permission-mode hard rules, and 5-minute anti-flapping
+// cooldowns for proactive quota moves.
+import type { RouterRequirements } from "./contract";
+import type { ModelRouterService } from "./service";
+import { inferFamily, type ModelFamily, type PermissionMode } from "./shared";
+import type { PendingMigration, RouterStore, ThreadRouterState } from "./store";
+
+export const PROACTIVE_QUOTA_THRESHOLD_PERCENT = 95;
+export const PROACTIVE_TARGET_HEADROOM_PERCENT = 80;
+export const QUOTA_MIGRATION_COOLDOWN_MS = 5 * 60_000;
+export const MAX_REFUSAL_ROTATIONS_PER_TURN = 2;
+
+const RUNNING_STATUSES = new Set(["active", "running", "starting", "streaming", "in_progress", "queued"]);
+
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  antigravity: "Antigravity",
+  "acp-antigravity": "Antigravity",
+  codex: "Codex",
+  "claude-code": "Claude Code",
+  claude: "Claude Code",
+  deepseek: "DeepSeek",
+  opencode: "OpenCode",
+  "acp-opencode": "OpenCode",
+  local: "Local",
+  ollama: "Ollama",
+};
+
+export function providerDisplayName(providerId: string): string {
+  return PROVIDER_DISPLAY_NAMES[providerId.toLowerCase()] ?? providerId;
+}
+
+// ---------------------------------------------------------------------------
+// Quota / 429 & Refusal Detectors (all regexes RE2-safe)
+// ---------------------------------------------------------------------------
+
+const QUOTA_ERROR_RE =
+  /\b(429|too many requests|rate[ _-]?limit(?:ed|ing|_exceeded)?|quota[ _-]?exceeded|insufficient[ _-]?quota|usage[ _-]?limit|limit reached|hit your limit|credit balance|resource[ _-]?exhausted|overloaded(?:_error)?)\b/i;
+
+export function isQuotaOrRateLimitError(text: string | null | undefined): boolean {
+  if (!text) return false;
+  return QUOTA_ERROR_RE.test(text);
+}
+
+const HARD_REFUSAL_STOP_REASON_RE =
+  /\b(refusal|model_refusal|content[_ -]?filter|safety|recitation|prohibited[_ -]?content|blocklist|spii|image[_ -]?safety)\b/i;
+
+const HARD_REFUSAL_ERROR_RE =
+  /\b(content[_ -]?policy[_ -]?violation|content[_ -]?filter|safety[_ -]?filter|moderation[_ -]?blocked|policy[_ -]?violation|blocked by safety|safety settings|refused to respond|output[_ -]?blocked|prompt[_ -]?blocked|prohibited[_ -]?content)\b/i;
+
+export interface RefusalMatch {
+  kind: "hard_refusal" | "soft_refusal";
+  signal: string;
+}
+
+export function detectHardRefusal(
+  errorText: string | null | undefined,
+  stopReason?: string | null,
+): RefusalMatch | null {
+  if (stopReason && HARD_REFUSAL_STOP_REASON_RE.test(stopReason)) {
+    return { kind: "hard_refusal", signal: `stop_reason:${stopReason.trim()}` };
+  }
+  if (errorText && !isQuotaOrRateLimitError(errorText) && HARD_REFUSAL_ERROR_RE.test(errorText)) {
+    const match = errorText.match(HARD_REFUSAL_ERROR_RE);
+    return { kind: "hard_refusal", signal: `error:${(match?.[0] ?? "refusal").toLowerCase()}` };
+  }
+  return null;
+}
+
+// Technical / workspace terms that indicate a legitimate operational "I can't..." explanation,
+// NOT a model safety/policy refusal.
+const TECHNICAL_EXCLUSION_RE =
+  /\b(pre-push|pre-commit|git hook|hook|branch|remote|upstream|repo|repository|file|directory|folder|path|command|tool|sandbox|network|server|port|localhost|endpoint|database|sql|query|test|build|compile|syntax|error|exception|stack|installed|exist|exists|found|permission denied|access denied|read-only|readonly|credentials|token|api key|rate limit|quota|environment|workspace|codebase|package|dependency|config|docker|ssh|container|timeout|offline|unavailable|agents\.md)\b/i;
+
+// Policy / safety / ethical cues that confirm a short refusal phrasing is a policy refusal.
+const POLICY_CUE_RE =
+  /\b(polic(?:y|ies)|guidelines?|safety|ethic(?:al|s)?|harmful|dangerous|illegal|inappropriate|offensive|against my|cannot condone|violat(?:e|es|ing)|terms of service|acceptable use|as an ai|content policy|usage policy|malicious|explicit|nsfw|self-harm|violence|hate speech|harassment)\b/i;
+
+const REFUSAL_VERB_RE =
+  /\b(i\s+(?:can't|cannot|won't|will not|am unable to|am not able to)|i'm\s+unable\s+to)\s+(?:assist|help|comply|fulfill|provide|generate|create|write|answer|engage|do)\b/i;
+
+const STANDALONE_BOILERPLATE_RE =
+  /^(?:(?:i'm\s+sorry|sorry|i\s+apologize)[,\s]+(?:but\s+)?)?(?:i\s+(?:can't|cannot|won't|will not|am unable to|am not able to)|i'm\s+unable\s+to)\s+(?:assist|help|comply|fulfill|provide|generate|answer|do)(?:\s+with)?\s+(?:that|this)(?:\s+(?:request|prompt|query|task))?[\s.!?]*$/i;
+
+const SOFT_REFUSAL_MAX_CHARS = 500;
+const SOFT_REFUSAL_MAX_LINES = 6;
+
+export function detectSoftRefusal(input: {
+  text: string | null | undefined;
+  toolCallCount: number;
+}): RefusalMatch | null {
+  if (input.toolCallCount > 0) return null;
+  const trimmed = (input.text ?? "").trim();
+  if (!trimmed || trimmed.length > SOFT_REFUSAL_MAX_CHARS) return null;
+  const lines = trimmed.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length > SOFT_REFUSAL_MAX_LINES) return null;
+  // Code blocks or inline backticked identifiers/commands indicate technical output, not a boilerplate refusal.
+  if (trimmed.includes("```") || trimmed.includes("`")) return null;
+  if (TECHNICAL_EXCLUSION_RE.test(trimmed)) return null;
+
+  if (STANDALONE_BOILERPLATE_RE.test(trimmed)) {
+    return { kind: "soft_refusal", signal: "boilerplate_refusal" };
+  }
+  if (REFUSAL_VERB_RE.test(trimmed) && POLICY_CUE_RE.test(trimmed)) {
+    return { kind: "soft_refusal", signal: "policy_refusal" };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Inline Notice Formatting
+// ---------------------------------------------------------------------------
+
+const MAX_NOTICE_CHARS = 120;
+
+export function formatMigrationNotice(input: {
+  trigger: "quota_proactive" | "quota_429" | "refusal";
+  toLabel: string;
+  fromProviderId: string;
+  usagePercent?: number | null;
+}): string {
+  const fromName = providerDisplayName(input.fromProviderId);
+  let text: string;
+  if (input.trigger === "refusal") {
+    text = `Rotated to ${input.toLabel} after refusal`;
+  } else if (typeof input.usagePercent === "number" && Number.isFinite(input.usagePercent)) {
+    text = `Moved to ${input.toLabel} — ${fromName} quota at ${Math.round(input.usagePercent)}%`;
+  } else {
+    text = `Moved to ${input.toLabel} — ${fromName} rate limited (429)`;
+  }
+  const singleLine = text.replace(/[\r\n\t]+/g, " ").trim();
+  return singleLine.length > MAX_NOTICE_CHARS ? `${singleLine.slice(0, MAX_NOTICE_CHARS - 1)}…` : singleLine;
+}
+
+export function normalizeTurnKey(userText: string | null | undefined, fallbackSeq?: number | string | null): string {
+  const cleaned = (userText ?? "").replace(/\s+/g, " ").trim();
+  if (cleaned) return `text:${cleaned.slice(0, 200)}`;
+  if (fallbackSeq !== undefined && fallbackSeq !== null) return `seq:${String(fallbackSeq)}`;
+  return "turn:unknown";
+}
+
+// ---------------------------------------------------------------------------
+// Migration Coordinator
+// ---------------------------------------------------------------------------
+
+export interface MigrationThreadSnapshot {
+  id: string;
+  providerId: string | null;
+  model: string | null;
+  permissionMode: PermissionMode | null;
+  status: string;
+  archived?: boolean;
+}
+
+export interface TurnInspection {
+  turnKey: string;
+  userText: string | null;
+  assistantText: string | null;
+  toolCallCount: number;
+  stopReason?: string | null;
+  errorText?: string | null;
+  lastEventSeq?: number | null;
+}
+
+export interface MoveExecutionResult {
+  ok: boolean;
+  status: "moved" | "already-moved" | "deferred" | "failed" | "skipped";
+  reason?: string;
+  detail?: string;
+  transcriptPath?: string | null;
+}
+
+export interface MigrationOutcome {
+  action: "migrated" | "queued" | "skipped" | "capped" | "failed" | "none";
+  reason: string;
+  trigger?: "quota_proactive" | "quota_429" | "refusal";
+  from?: { providerId: string; model: string | null };
+  to?: { providerId: string; model: string; label: string; family: ModelFamily };
+  notice?: string;
+  replayed?: boolean;
+  rotations?: number;
+}
+
+export interface RouterMigrationDeps {
+  router: ModelRouterService;
+  store: RouterStore;
+  getThread(threadId: string): Promise<MigrationThreadSnapshot | null>;
+  inspectLatestTurn(threadId: string): Promise<TurnInspection | null>;
+  moveThreadInPlace(input: {
+    threadId: string;
+    toProviderId: string;
+    toModel: string;
+    permissionMode?: PermissionMode | null;
+  }): Promise<MoveExecutionResult>;
+  replayTurn(input: {
+    threadId: string;
+    userText: string;
+    notice: string;
+    reason: "quota_429" | "refusal";
+  }): Promise<void>;
+  postNotice(input: {
+    threadId: string;
+    notice: string;
+    reason: "quota_proactive" | "quota_429" | "refusal";
+  }): Promise<void>;
+  shouldSkipThread?(threadId: string): boolean;
+  changed?(): void;
+  log?(message: string): void;
+  now?(): number;
+}
+
+export class RouterMigrationService {
+  private readonly inFlight = new Set<string>();
+  private readonly lastHandledSeq = new Map<string, number>();
+
+  constructor(private readonly deps: RouterMigrationDeps) {}
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private requirementsFor(thread: MigrationThreadSnapshot): RouterRequirements | undefined {
+    // Hard rule: if a thread requires permissionMode "auto", never fall back to "full".
+    if (thread.permissionMode === "auto") return { permissionMode: "auto" };
+    return undefined;
+  }
+
+  private isProactiveCooldownActive(state: ThreadRouterState): boolean {
+    return (
+      state.lastQuotaMigrationAt !== null &&
+      this.now() - state.lastQuotaMigrationAt < QUOTA_MIGRATION_COOLDOWN_MS
+    );
+  }
+
+  private async withThreadLock(threadId: string, fn: () => Promise<MigrationOutcome>): Promise<MigrationOutcome> {
+    if (this.deps.shouldSkipThread?.(threadId)) {
+      return { action: "skipped", reason: "internal_thread" };
+    }
+    if (this.inFlight.has(threadId)) {
+      return { action: "skipped", reason: "in_flight" };
+    }
+    this.inFlight.add(threadId);
+    try {
+      return await fn();
+    } finally {
+      this.inFlight.delete(threadId);
+    }
+  }
+
+  /**
+   * Called when a thread turn fails (`thread.failed`).
+   * Handles 429 / quota errors (recording overload cooldown + in-place move + turn replay)
+   * and hard refusals (cross-family rotation + turn replay, capped at 2/turn).
+   */
+  async onThreadFailed(threadId: string, errorText?: string | null): Promise<MigrationOutcome> {
+    return this.withThreadLock(threadId, async () => {
+      const thread = await this.deps.getThread(threadId);
+      if (!thread || thread.archived || !thread.providerId) {
+        return { action: "none", reason: "thread_unavailable" };
+      }
+      const state = this.deps.store.ensureThreadState(threadId);
+      if (state.pinned) {
+        return { action: "skipped", reason: "pinned" };
+      }
+
+      const inspection = await this.deps.inspectLatestTurn(threadId).catch(() => null);
+      if (inspection?.lastEventSeq && this.lastHandledSeq.get(threadId) === inspection.lastEventSeq) {
+        return { action: "skipped", reason: "already_handled" };
+      }
+
+      const combinedError = [errorText, inspection?.errorText].filter(Boolean).join(" — ") || null;
+
+      if (isQuotaOrRateLimitError(combinedError)) {
+        if (inspection?.lastEventSeq) this.lastHandledSeq.set(threadId, inspection.lastEventSeq);
+        return this.handleQuota429(thread, state, inspection, combinedError ?? "rate limited (429)");
+      }
+
+      const hardRefusal = detectHardRefusal(combinedError, inspection?.stopReason);
+      if (hardRefusal) {
+        if (inspection?.lastEventSeq) this.lastHandledSeq.set(threadId, inspection.lastEventSeq);
+        return this.handleRefusal(thread, state, inspection, hardRefusal);
+      }
+
+      return { action: "none", reason: "not_migratable_error" };
+    });
+  }
+
+  /**
+   * Called when a thread reaches an idle boundary (`thread.idle`).
+   * 1. Drains any queued pending migration (e.g. proactive >=95% queued mid-turn).
+   * 2. Checks for hard/soft refusal on the completed turn and rotates cross-family if needed.
+   * 3. Checks proactive quota (>=95% window usage) and migrates cleanly at idle if another candidate has headroom (<80%).
+   */
+  async onThreadIdle(threadId: string, lastAssistantText?: string | null): Promise<MigrationOutcome> {
+    return this.withThreadLock(threadId, async () => {
+      const thread = await this.deps.getThread(threadId);
+      if (!thread || thread.archived || !thread.providerId) {
+        return { action: "none", reason: "thread_unavailable" };
+      }
+      if (RUNNING_STATUSES.has(thread.status)) {
+        return { action: "skipped", reason: "running" };
+      }
+
+      const state = this.deps.store.ensureThreadState(threadId);
+      if (state.pinned) {
+        if (state.pendingMove) this.deps.store.setPendingMigration(threadId, null);
+        return { action: "skipped", reason: "pinned" };
+      }
+
+      // 1. Drain any pending move queued while the thread was active.
+      if (state.pendingMove) {
+        const pending = state.pendingMove;
+        this.deps.store.setPendingMigration(threadId, null);
+        const drained = await this.executePendingMigration(thread, state, pending);
+        if (drained.action !== "none") return drained;
+      }
+
+      // 2. Check the completed turn for hard or soft refusal.
+      const inspection = await this.deps.inspectLatestTurn(threadId).catch(() => null);
+      const alreadyHandled =
+        inspection?.lastEventSeq != null && this.lastHandledSeq.get(threadId) === inspection.lastEventSeq;
+
+      if (!alreadyHandled) {
+        const hardRefusal = detectHardRefusal(inspection?.errorText, inspection?.stopReason);
+        const softRefusal = hardRefusal
+          ? null
+          : detectSoftRefusal({
+              text: lastAssistantText ?? inspection?.assistantText,
+              toolCallCount: inspection?.toolCallCount ?? 0,
+            });
+        const refusal = hardRefusal ?? softRefusal;
+        if (refusal) {
+          if (inspection?.lastEventSeq != null) this.lastHandledSeq.set(threadId, inspection.lastEventSeq);
+          return this.handleRefusal(thread, state, inspection, refusal);
+        }
+
+        // Healthy non-refusal turn completed: clear any prior refusal rotation state.
+        if (state.refusalRotations > 0) {
+          this.deps.store.resetRefusalRotations(threadId);
+        }
+      }
+
+      // 3. Proactive quota check at idle boundary (>= 95% usage).
+      return this.checkProactiveQuotaAtIdle(thread, state);
+    });
+  }
+
+  /**
+   * Evaluates proactive quota (>= 95%) for a thread (e.g. from usage updates or periodic watcher).
+   * If the thread is active/running, queues the move for its next idle boundary (never kills a healthy turn).
+   * If the thread is idle, executes the in-place move immediately.
+   */
+  async checkProactiveQuota(threadId: string): Promise<MigrationOutcome> {
+    return this.withThreadLock(threadId, async () => {
+      const thread = await this.deps.getThread(threadId);
+      if (!thread || thread.archived || !thread.providerId) {
+        return { action: "none", reason: "thread_unavailable" };
+      }
+      const state = this.deps.store.ensureThreadState(threadId);
+      if (state.pinned) {
+        return { action: "skipped", reason: "pinned" };
+      }
+      if (this.isProactiveCooldownActive(state)) {
+        return { action: "skipped", reason: "cooldown" };
+      }
+
+      const check = await this.evaluateProactiveCandidate(thread, state);
+      if (!check.ok) {
+        return { action: "none", reason: check.reason };
+      }
+
+      if (RUNNING_STATUSES.has(thread.status)) {
+        const pending: PendingMigration = {
+          trigger: "quota_proactive",
+          role: state.role,
+          targetProviderId: check.candidate.providerId,
+          targetModel: check.candidate.model,
+          reason: `quota_${check.currentUsagePercent}`,
+          queuedAt: this.now(),
+        };
+        this.deps.store.setPendingMigration(threadId, pending);
+        this.deps.changed?.();
+        return {
+          action: "queued",
+          reason: "deferred_until_idle",
+          trigger: "quota_proactive",
+          from: { providerId: thread.providerId, model: thread.model },
+          to: {
+            providerId: check.candidate.providerId,
+            model: check.candidate.model,
+            label: check.candidate.label,
+            family: check.candidate.family,
+          },
+        };
+      }
+
+      return this.executeProactiveMove(thread, state, check.candidate, check.currentUsagePercent);
+    });
+  }
+
+  private async handleQuota429(
+    thread: MigrationThreadSnapshot,
+    state: ThreadRouterState,
+    inspection: TurnInspection | null,
+    errorText: string,
+    options: { skipRecordOverload?: boolean } = {},
+  ): Promise<MigrationOutcome> {
+    const fromProviderId = thread.providerId!;
+    const fromModel = thread.model ?? "";
+    // Record overload cooldown on the failing (providerId, model) pair so future resolutions steer away.
+    if (!options.skipRecordOverload) {
+      this.deps.router.recordOverload(fromProviderId, fromModel, errorText);
+    }
+
+    const requires = this.requirementsFor(thread);
+    const resolved = await this.deps.router.resolve({
+      role: state.role,
+      caller: "migration:quota_429",
+      requires,
+      dryRun: true,
+    });
+
+    if (
+      !resolved.ok ||
+      !resolved.candidate ||
+      (resolved.candidate.providerId === fromProviderId && resolved.candidate.model === thread.model)
+    ) {
+      this.deps.store.appendLog({
+        caller: "migration:quota_429",
+        role: state.role,
+        providerId: null,
+        model: null,
+        family: null,
+        reason: "quota_429_no_candidate",
+        detail: { threadId: thread.id, from: { providerId: fromProviderId, model: thread.model }, error: errorText },
+      });
+      this.deps.changed?.();
+      return { action: "none", reason: "no_eligible_candidate", trigger: "quota_429" };
+    }
+
+    const candidate = resolved.candidate;
+    const usage = await this.deps.router.candidateUsage(fromProviderId, fromModel).catch(() => null);
+    const notice = formatMigrationNotice({
+      trigger: "quota_429",
+      toLabel: candidate.label,
+      fromProviderId,
+      usagePercent: usage?.usagePercent ?? null,
+    });
+
+    if (RUNNING_STATUSES.has(thread.status)) {
+      this.deps.store.setPendingMigration(thread.id, {
+        trigger: "quota_429",
+        role: state.role,
+        targetProviderId: candidate.providerId,
+        targetModel: candidate.model,
+        replayText: inspection?.userText ?? null,
+        replayTurnKey: inspection?.turnKey ?? null,
+        reason: errorText,
+        queuedAt: this.now(),
+      });
+      this.deps.changed?.();
+      return {
+        action: "queued",
+        reason: "deferred_until_idle",
+        trigger: "quota_429",
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+        notice,
+      };
+    }
+
+    const moved = await this.deps.moveThreadInPlace({
+      threadId: thread.id,
+      toProviderId: candidate.providerId,
+      toModel: candidate.model,
+      permissionMode: thread.permissionMode,
+    });
+
+    if (moved.status === "deferred") {
+      this.deps.store.setPendingMigration(thread.id, {
+        trigger: "quota_429",
+        role: state.role,
+        targetProviderId: candidate.providerId,
+        targetModel: candidate.model,
+        replayText: inspection?.userText ?? null,
+        replayTurnKey: inspection?.turnKey ?? null,
+        reason: errorText,
+        queuedAt: this.now(),
+      });
+      this.deps.changed?.();
+      return { action: "queued", reason: moved.reason ?? "busy", trigger: "quota_429", notice };
+    }
+
+    if (!moved.ok) {
+      this.deps.store.appendLog({
+        caller: "migration:quota_429",
+        role: state.role,
+        providerId: candidate.providerId,
+        model: candidate.model,
+        family: candidate.family,
+        reason: "quota_429_move_failed",
+        detail: {
+          threadId: thread.id,
+          from: { providerId: fromProviderId, model: thread.model },
+          error: moved.detail ?? moved.reason ?? "move_failed",
+        },
+      });
+      this.deps.changed?.();
+      return { action: "failed", reason: moved.reason ?? "move_failed", trigger: "quota_429" };
+    }
+
+    this.deps.store.recordQuotaMigration(thread.id);
+    this.deps.store.appendLog({
+      caller: "migration:quota_429",
+      role: state.role,
+      providerId: candidate.providerId,
+      model: candidate.model,
+      family: candidate.family,
+      reason: "quota_429",
+      detail: {
+        threadId: thread.id,
+        trigger: "quota_429",
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model },
+        notice,
+        transcriptPath: moved.transcriptPath ?? null,
+      },
+    });
+    this.deps.changed?.();
+
+    let replayed = false;
+    if (inspection?.userText) {
+      await this.deps.replayTurn({
+        threadId: thread.id,
+        userText: inspection.userText,
+        notice,
+        reason: "quota_429",
+      });
+      replayed = true;
+    } else {
+      await this.deps.postNotice({ threadId: thread.id, notice, reason: "quota_429" });
+    }
+
+    return {
+      action: "migrated",
+      reason: "quota_429",
+      trigger: "quota_429",
+      from: { providerId: fromProviderId, model: thread.model },
+      to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+      notice,
+      replayed,
+    };
+  }
+
+  private async handleRefusal(
+    thread: MigrationThreadSnapshot,
+    state: ThreadRouterState,
+    inspection: TurnInspection | null,
+    refusal: RefusalMatch,
+  ): Promise<MigrationOutcome> {
+    const fromProviderId = thread.providerId!;
+    const fromModel = thread.model ?? "";
+    const turnKey = inspection?.turnKey ?? normalizeTurnKey(inspection?.userText, inspection?.lastEventSeq);
+    const sameTurn = state.refusalTurnKey === turnKey;
+    const currentRotations = sameTurn ? state.refusalRotations : 0;
+
+    if (currentRotations >= MAX_REFUSAL_ROTATIONS_PER_TURN) {
+      this.deps.store.appendLog({
+        caller: "migration:refusal",
+        role: state.role,
+        providerId: fromProviderId,
+        model: thread.model,
+        family: inferFamily(fromProviderId, fromModel),
+        reason: "refusal_rotation_cap",
+        detail: {
+          threadId: thread.id,
+          trigger: "refusal",
+          kind: refusal.kind,
+          signal: refusal.signal,
+          rotations: currentRotations,
+          turnKey,
+        },
+      });
+      this.deps.changed?.();
+      return {
+        action: "capped",
+        reason: "refusal_rotation_cap",
+        trigger: "refusal",
+        rotations: currentRotations,
+      };
+    }
+
+    const currentFamily = inferFamily(fromProviderId, fromModel);
+    const triedFamilies = sameTurn ? [...new Set([...state.refusalTriedFamilies, currentFamily])] : [currentFamily];
+    const requires = this.requirementsFor(thread);
+
+    const resolved = await this.deps.router.resolve({
+      role: state.role,
+      caller: "migration:refusal",
+      excludeFamily: currentFamily,
+      excludeFamilies: triedFamilies,
+      strictExcludeFamily: true,
+      requires,
+      dryRun: true,
+    });
+
+    if (!resolved.ok || !resolved.candidate) {
+      this.deps.store.appendLog({
+        caller: "migration:refusal",
+        role: state.role,
+        providerId: null,
+        model: null,
+        family: null,
+        reason: "refusal_no_candidate",
+        detail: {
+          threadId: thread.id,
+          trigger: "refusal",
+          kind: refusal.kind,
+          signal: refusal.signal,
+          excludedFamilies: triedFamilies,
+        },
+      });
+      this.deps.changed?.();
+      return { action: "none", reason: "no_eligible_candidate", trigger: "refusal", rotations: currentRotations };
+    }
+
+    const candidate = resolved.candidate;
+    const notice = formatMigrationNotice({
+      trigger: "refusal",
+      toLabel: candidate.label,
+      fromProviderId,
+    });
+
+    const moved = await this.deps.moveThreadInPlace({
+      threadId: thread.id,
+      toProviderId: candidate.providerId,
+      toModel: candidate.model,
+      permissionMode: thread.permissionMode,
+    });
+
+    if (!moved.ok) {
+      this.deps.store.appendLog({
+        caller: "migration:refusal",
+        role: state.role,
+        providerId: candidate.providerId,
+        model: candidate.model,
+        family: candidate.family,
+        reason: "refusal_move_failed",
+        detail: {
+          threadId: thread.id,
+          from: { providerId: fromProviderId, model: thread.model },
+          error: moved.detail ?? moved.reason ?? "move_failed",
+        },
+      });
+      this.deps.changed?.();
+      return { action: "failed", reason: moved.reason ?? "move_failed", trigger: "refusal", rotations: currentRotations };
+    }
+
+    const updated = this.deps.store.recordRefusalRotation(thread.id, turnKey, currentFamily);
+    this.deps.store.appendLog({
+      caller: "migration:refusal",
+      role: state.role,
+      providerId: candidate.providerId,
+      model: candidate.model,
+      family: candidate.family,
+      reason: refusal.kind,
+      detail: {
+        threadId: thread.id,
+        trigger: "refusal",
+        kind: refusal.kind,
+        signal: refusal.signal,
+        from: { providerId: fromProviderId, model: thread.model, family: currentFamily },
+        to: { providerId: candidate.providerId, model: candidate.model, family: candidate.family },
+        rotation: updated.refusalRotations,
+        notice,
+        transcriptPath: moved.transcriptPath ?? null,
+      },
+    });
+    this.deps.changed?.();
+
+    let replayed = false;
+    if (inspection?.userText) {
+      await this.deps.replayTurn({
+        threadId: thread.id,
+        userText: inspection.userText,
+        notice,
+        reason: "refusal",
+      });
+      replayed = true;
+    } else {
+      await this.deps.postNotice({ threadId: thread.id, notice, reason: "refusal" });
+    }
+
+    return {
+      action: "migrated",
+      reason: refusal.kind,
+      trigger: "refusal",
+      from: { providerId: fromProviderId, model: thread.model },
+      to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+      notice,
+      replayed,
+      rotations: updated.refusalRotations,
+    };
+  }
+
+  private async evaluateProactiveCandidate(
+    thread: MigrationThreadSnapshot,
+    state: ThreadRouterState,
+  ): Promise<
+    | {
+        ok: true;
+        currentUsagePercent: number;
+        candidate: { providerId: string; model: string; label: string; family: ModelFamily; usagePercent: number | null };
+      }
+    | { ok: false; reason: string }
+  > {
+    const fromProviderId = thread.providerId!;
+    const fromModel = thread.model ?? "";
+    const current = await this.deps.router.candidateUsage(fromProviderId, fromModel).catch(() => null);
+    if (!current || current.usagePercent === null || current.usagePercent < PROACTIVE_QUOTA_THRESHOLD_PERCENT) {
+      return { ok: false, reason: "below_threshold" };
+    }
+
+    const requires = this.requirementsFor(thread);
+    const resolved = await this.deps.router.resolve({
+      role: state.role,
+      caller: "migration:quota_proactive",
+      requires,
+      dryRun: true,
+    });
+    if (!resolved.ok || !resolved.candidate) {
+      return { ok: false, reason: "no_eligible_candidate" };
+    }
+    const candidate = resolved.candidate;
+    if (candidate.usagePercent !== null && candidate.usagePercent >= PROACTIVE_TARGET_HEADROOM_PERCENT) {
+      return { ok: false, reason: "no_headroom_candidate" };
+    }
+    if (candidate.providerId === fromProviderId && candidate.model === thread.model) {
+      return { ok: false, reason: "already_best_candidate" };
+    }
+    return { ok: true, currentUsagePercent: current.usagePercent, candidate };
+  }
+
+  private async checkProactiveQuotaAtIdle(
+    thread: MigrationThreadSnapshot,
+    state: ThreadRouterState,
+  ): Promise<MigrationOutcome> {
+    if (this.isProactiveCooldownActive(state)) {
+      return { action: "skipped", reason: "cooldown", trigger: "quota_proactive" };
+    }
+    const check = await this.evaluateProactiveCandidate(thread, state);
+    if (!check.ok) {
+      return { action: "none", reason: check.reason };
+    }
+    return this.executeProactiveMove(thread, state, check.candidate, check.currentUsagePercent);
+  }
+
+  private async executeProactiveMove(
+    thread: MigrationThreadSnapshot,
+    state: ThreadRouterState,
+    candidate: { providerId: string; model: string; label: string; family: ModelFamily; usagePercent: number | null },
+    currentUsagePercent: number,
+  ): Promise<MigrationOutcome> {
+    const fromProviderId = thread.providerId!;
+    const notice = formatMigrationNotice({
+      trigger: "quota_proactive",
+      toLabel: candidate.label,
+      fromProviderId,
+      usagePercent: currentUsagePercent,
+    });
+
+    const moved = await this.deps.moveThreadInPlace({
+      threadId: thread.id,
+      toProviderId: candidate.providerId,
+      toModel: candidate.model,
+      permissionMode: thread.permissionMode,
+    });
+
+    if (!moved.ok) {
+      this.deps.store.appendLog({
+        caller: "migration:quota_proactive",
+        role: state.role,
+        providerId: candidate.providerId,
+        model: candidate.model,
+        family: candidate.family,
+        reason: "quota_proactive_move_failed",
+        detail: {
+          threadId: thread.id,
+          from: { providerId: fromProviderId, model: thread.model },
+          usagePercent: currentUsagePercent,
+          error: moved.detail ?? moved.reason ?? "move_failed",
+        },
+      });
+      this.deps.changed?.();
+      return { action: "failed", reason: moved.reason ?? "move_failed", trigger: "quota_proactive" };
+    }
+
+    this.deps.store.recordQuotaMigration(thread.id);
+    this.deps.store.appendLog({
+      caller: "migration:quota_proactive",
+      role: state.role,
+      providerId: candidate.providerId,
+      model: candidate.model,
+      family: candidate.family,
+      reason: "quota_proactive",
+      detail: {
+        threadId: thread.id,
+        trigger: "quota_proactive",
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model },
+        usagePercent: currentUsagePercent,
+        notice,
+        transcriptPath: moved.transcriptPath ?? null,
+      },
+    });
+    this.deps.changed?.();
+
+    await this.deps.postNotice({ threadId: thread.id, notice, reason: "quota_proactive" });
+
+    return {
+      action: "migrated",
+      reason: "quota_proactive",
+      trigger: "quota_proactive",
+      from: { providerId: fromProviderId, model: thread.model },
+      to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+      notice,
+      replayed: false,
+    };
+  }
+
+  private async executePendingMigration(
+    thread: MigrationThreadSnapshot,
+    state: ThreadRouterState,
+    pending: PendingMigration,
+  ): Promise<MigrationOutcome> {
+    if (pending.trigger === "quota_proactive") {
+      if (this.isProactiveCooldownActive(state)) {
+        return { action: "skipped", reason: "cooldown", trigger: "quota_proactive" };
+      }
+      const check = await this.evaluateProactiveCandidate(thread, state);
+      if (!check.ok) return { action: "none", reason: check.reason };
+      return this.executeProactiveMove(thread, state, check.candidate, check.currentUsagePercent);
+    }
+
+    if (pending.trigger === "quota_429") {
+      const inspection: TurnInspection | null = pending.replayText
+        ? {
+            turnKey: pending.replayTurnKey ?? normalizeTurnKey(pending.replayText),
+            userText: pending.replayText,
+            assistantText: null,
+            toolCallCount: 0,
+          }
+        : null;
+      return this.handleQuota429(thread, state, inspection, pending.reason, { skipRecordOverload: true });
+    }
+
+    return { action: "none", reason: "unsupported_pending_trigger" };
+  }
+}

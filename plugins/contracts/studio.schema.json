@@ -59683,6 +59683,21 @@
               "other"
             ]
           },
+          "excludeFamilies": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "gemini",
+                "gpt",
+                "claude",
+                "deepseek",
+                "qwen",
+                "other"
+              ]
+            }
+          },
           "strictExcludeFamily": {
             "type": "boolean"
           },
@@ -60382,6 +60397,235 @@
         },
         "required": [
           "entries"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.getThreadState": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lastQuotaMigrationAt": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "refusalTurnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusalRotations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "threadId",
+          "role",
+          "pinned",
+          "lastQuotaMigrationAt",
+          "refusalTurnKey",
+          "refusalRotations",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.setThreadPinned": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "pinned"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lastQuotaMigrationAt": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "refusalTurnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusalRotations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "threadId",
+          "role",
+          "pinned",
+          "lastQuotaMigrationAt",
+          "refusalTurnKey",
+          "refusalRotations",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.setThreadRole": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "role"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lastQuotaMigrationAt": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "refusalTurnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusalRotations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "threadId",
+          "role",
+          "pinned",
+          "lastQuotaMigrationAt",
+          "refusalTurnKey",
+          "refusalRotations",
+          "updatedAt"
         ],
         "additionalProperties": false
       }

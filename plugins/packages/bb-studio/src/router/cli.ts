@@ -1,20 +1,23 @@
 import { parseCliArgs } from "../cli-args";
 import type { CandidateStatusView, RouterResolveInput, RouterResolveOutput, RouterStatusOutput } from "./contract";
-import { isRouterRole, MODEL_FAMILIES, ROUTER_ROLES, type ModelFamily } from "./shared";
+import { isRouterRole, MODEL_FAMILIES, ROUTER_ROLES, type ModelFamily, type RouterRole } from "./shared";
+import type { RoutingLogEntry } from "./store";
 
 export const ROUTER_USAGE =
-  "bb studio router <status [--json] | resolve [--role <role>] [--exclude-family <family>] [--require-auto] [--json]>";
+  "bb studio router <status [--json] | resolve [--role <role>] [--exclude-family <family>] [--require-auto] [--json] | log [--role <role>] [--limit <n>] [--json]>";
 
 type CliResult = { exitCode: number; stdout?: string; stderr?: string };
 
 export interface RouterCliService {
   status(refresh?: boolean): Promise<RouterStatusOutput>;
   resolve(input: RouterResolveInput): Promise<RouterResolveOutput>;
+  log?(options?: { limit?: number; role?: RouterRole }): { entries: RoutingLogEntry[] };
 }
 
 const SPECS = {
   status: { flags: ["--json"] },
   resolve: { flags: ["--json", "--require-auto"], options: ["--role", "--exclude-family"] },
+  log: { flags: ["--json"], options: ["--role", "--limit"] },
 } as const;
 
 const STATE_LABELS: Record<CandidateStatusView["state"], string> = {
@@ -59,6 +62,16 @@ export function formatRouterResolve(result: RouterResolveOutput): string {
   return `${result.role}: ${result.candidate.providerId}/${result.candidate.model} (${result.candidate.label}, ${result.candidate.family})${usage} [${result.reason}]\n`;
 }
 
+export function formatRouterLog(entries: readonly RoutingLogEntry[]): string {
+  if (entries.length === 0) return "No routing events.\n";
+  const lines = entries.map((entry) => {
+    const picked = entry.providerId && entry.model ? `${entry.providerId}/${entry.model}` : "none";
+    const notice = typeof entry.detail?.notice === "string" ? `\t${entry.detail.notice}` : "";
+    return `${new Date(entry.createdAt).toISOString()}\t${entry.role}\t${entry.caller}\t${picked}\t${entry.reason}${notice}`;
+  });
+  return `${lines.join("\n")}\n`;
+}
+
 export async function routerCli(argv: readonly string[], service: RouterCliService): Promise<CliResult> {
   const [first, ...more] = argv;
   const command = !first || first.startsWith("--") ? "status" : first;
@@ -81,6 +94,31 @@ export async function routerCli(argv: readonly string[], service: RouterCliServi
       if (parsed.positional.length) return usage();
       const status = await service.status(true);
       return out(status, formatRouterStatus(status));
+    }
+
+    if (command === "log") {
+      if (parsed.positional.length) return usage();
+      const roleRaw = parsed.options.get("--role");
+      let roleFilter: RouterRole | undefined;
+      if (roleRaw !== undefined) {
+        if (!isRouterRole(roleRaw)) {
+          return usage(`Unknown role "${roleRaw}". Valid roles: ${ROUTER_ROLES.join(", ")}.`);
+        }
+        roleFilter = roleRaw;
+      }
+      const limitRaw = parsed.options.get("--limit");
+      let limit = 30;
+      if (limitRaw !== undefined) {
+        const parsedLimit = Number.parseInt(limitRaw, 10);
+        if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 200) {
+          return usage(`Invalid --limit "${limitRaw}". Use an integer between 1 and 200.`);
+        }
+        limit = parsedLimit;
+      }
+      const result = service.log
+        ? service.log({ limit, ...(roleFilter ? { role: roleFilter } : {}) })
+        : { entries: (await service.status(false)).log.filter((e) => !roleFilter || e.role === roleFilter).slice(0, limit) };
+      return out(result, formatRouterLog(result.entries));
     }
 
     if (parsed.positional.length) return usage();

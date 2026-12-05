@@ -15,6 +15,7 @@ import type {
   RouterResolveOutput,
   RouterStatusOutput,
   SkippedCandidate,
+  ThreadRouterStateView,
 } from "./contract";
 import { CooldownTracker } from "./cooldown";
 import {
@@ -31,9 +32,21 @@ import {
   type PermissionMode,
   type RouterRole,
 } from "./shared";
-import type { RouterStore, RoutingLogEntry } from "./store";
+import type { RouterStore, RoutingLogEntry, ThreadRouterState } from "./store";
 
 export const NEW_ASSIGNMENT_HIGH_USAGE_PERCENT = 80;
+
+function toThreadStateView(state: ThreadRouterState): ThreadRouterStateView {
+  return {
+    threadId: state.threadId,
+    role: state.role,
+    pinned: state.pinned,
+    lastQuotaMigrationAt: state.lastQuotaMigrationAt,
+    refusalTurnKey: state.refusalTurnKey,
+    refusalRotations: state.refusalRotations,
+    updatedAt: state.updatedAt,
+  };
+}
 
 export interface LiveProviderModel {
   model: string;
@@ -275,6 +288,34 @@ export class ModelRouterService {
     return { entries: this.deps.store.listLog(options) };
   }
 
+  getThreadState(threadId: string): ThreadRouterStateView {
+    return toThreadStateView(this.deps.store.ensureThreadState(threadId));
+  }
+
+  setThreadPinned(threadId: string, pinned: boolean, role?: RouterRole): ThreadRouterStateView {
+    const next = this.deps.store.setThreadPinned(threadId, pinned, role);
+    this.deps.changed?.();
+    return toThreadStateView(next);
+  }
+
+  setThreadRole(threadId: string, role: RouterRole): ThreadRouterStateView {
+    const next = this.deps.store.setThreadRole(threadId, role);
+    this.deps.changed?.();
+    return toThreadStateView(next);
+  }
+
+  /** Evaluates live quota usage for an active thread's (providerId, model) pair. */
+  async candidateUsage(
+    providerId: string,
+    model: string,
+    refresh = false,
+  ): Promise<{ state: CandidateState; usagePercent: number | null; resetAt: number | null }> {
+    const accounts = await this.deps.accounts(refresh).catch(
+      () => ({ checkedAt: this.now(), sources: [], accounts: [], warnings: [], dismissed: [] } as AccountsStatus),
+    );
+    return this.evaluateAccountHealth(providerId, model, accounts);
+  }
+
   private async evaluateCandidate(
     key: string,
     liveProviders: readonly LiveProviderInfo[],
@@ -443,16 +484,21 @@ export class ModelRouterService {
 
     let pool = eligible;
     let familyNote: string | null = null;
-    if (rawInput.excludeFamily) {
-      const differentFamily = eligible.filter((item) => item.view.family !== rawInput.excludeFamily);
-      const sameFamily = eligible.filter((item) => item.view.family === rawInput.excludeFamily);
+    const excludedFamilies = new Set<ModelFamily>();
+    if (rawInput.excludeFamily) excludedFamilies.add(rawInput.excludeFamily);
+    if (rawInput.excludeFamilies?.length) {
+      for (const fam of rawInput.excludeFamilies) excludedFamilies.add(fam);
+    }
+    if (excludedFamilies.size > 0) {
+      const differentFamily = eligible.filter((item) => !excludedFamilies.has(item.view.family));
+      const sameFamily = eligible.filter((item) => excludedFamilies.has(item.view.family));
       if (differentFamily.length > 0) {
         for (const item of sameFamily) {
           skipped.push({
             key: item.view.key,
             providerId: item.view.liveProviderId ?? item.view.providerId,
             model: item.view.liveModel ?? item.view.model,
-            reason: `excluded_family:${rawInput.excludeFamily}`,
+            reason: `excluded_family:${item.view.family}`,
           });
         }
         pool = differentFamily;
@@ -463,7 +509,7 @@ export class ModelRouterService {
             key: item.view.key,
             providerId: item.view.liveProviderId ?? item.view.providerId,
             model: item.view.liveModel ?? item.view.model,
-            reason: `excluded_family:${rawInput.excludeFamily}`,
+            reason: `excluded_family:${item.view.family}`,
           });
         }
         pool = [];

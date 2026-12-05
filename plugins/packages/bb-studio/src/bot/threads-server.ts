@@ -82,6 +82,8 @@ export interface BotThreadsServerDeps {
   botRole?(botId: string): RouterRole;
   /** Capability & Usage Model Router resolver (src/router/). */
   resolveRole?(input: { role: RouterRole; caller: string; requires?: RouterRequirements }): Promise<{ providerId: string; model: string } | null>;
+  /** Records a newly created thread's router role and manual pin state. */
+  onThreadRouted?(threadId: string, state: { role: RouterRole; pinned: boolean }): void;
   /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
   workerSchedules?(): ReadonlyMap<string, WorkerSchedule>;
   /** An ask's hidden thread (src/ask/): never a worker to push about, nudge for or list. */
@@ -565,9 +567,10 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const permissionMode = rawPermission && (PERMISSION_MODES as readonly string[]).includes(rawPermission)
       ? (rawPermission as PermissionMode)
       : undefined;
+    const role = deps.botRole?.(botId) ?? "primary";
+    const autoRequested = !askedProvider || askedProvider === "auto" || !askedModel;
     // "Auto" or unset provider/model: resolve through the Model Router using the Bot's role.
-    if ((!askedProvider || askedProvider === "auto" || !askedModel) && deps.resolveRole) {
-      const role = deps.botRole?.(botId) ?? "primary";
+    if (autoRequested && deps.resolveRole) {
       const explicitProvider = askedProvider && askedProvider !== "auto" ? askedProvider : undefined;
       const requires: RouterRequirements | undefined =
         permissionMode || explicitProvider
@@ -585,6 +588,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       }
     }
     let thread: { id: string; projectId?: string | null };
+    let usedFallback = false;
     try {
       thread = await bb.sdk.threads.spawn({ ...spawnRequest, pluginMetadata: { botConversation: botId } } as never) as typeof thread;
     } catch (error) {
@@ -595,7 +599,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       if (!preset || asked.providerId !== preset.providerId || asked.model !== preset.model || !modelProblem(error)) throw error;
       const routed = deps.resolveRole
         ? await deps.resolveRole({
-            role: deps.botRole?.(botId) ?? "primary",
+            role,
             caller: "thread:auto-fallback",
             ...(permissionMode ? { requires: { permissionMode } } : {}),
           }).catch(() => null)
@@ -603,7 +607,15 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       deps.log(`The default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using ${routed ? `${routed.providerId}/${routed.model}` : "BB's default"}.`);
       const { providerId: _providerId, model: _model, reasoningLevel: _reasoning, executionInputSources: _sources, ...rest } = spawnRequest;
       thread = await bb.sdk.threads.spawn({ ...rest, ...(routed ? { providerId: routed.providerId, model: routed.model } : {}), pluginMetadata: { botConversation: botId } } as never) as typeof thread;
+      usedFallback = true;
     }
+    // Manual provider/model selection pins the thread so the router never auto-migrates it.
+    const preset = deps.defaultModel(botId);
+    const manualPick =
+      !autoRequested &&
+      !usedFallback &&
+      (!preset || askedProvider !== preset.providerId || askedModel !== preset.model);
+    deps.onThreadRouted?.(thread.id, { role, pinned: manualPick });
     store.recordConversation(thread.id, botId);
     threadChanged(thread.id);
     return { threadId: thread.id, projectId: thread.projectId ?? null };

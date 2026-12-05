@@ -11,6 +11,7 @@ export const PERMISSION_MODES = ["auto", "accept-edits", "full"] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 export const ROUTER_CHANGED_CHANNEL = "studio:router:changed";
+export const ROUTER_NOTICE_CHANNEL = "studio:router:notice";
 
 export const ROLE_LABELS: Record<RouterRole, string> = {
   primary: "Primary",

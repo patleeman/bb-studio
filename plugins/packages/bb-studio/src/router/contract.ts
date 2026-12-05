@@ -62,6 +62,7 @@ export const routerResolveInputSchema = z.object({
   role: routerRoleSchema.default("primary"),
   caller: z.string().min(1).max(120).optional(),
   excludeFamily: modelFamilySchema.optional(),
+  excludeFamilies: z.array(modelFamilySchema).max(16).optional(),
   strictExcludeFamily: z.boolean().optional(),
   requires: routerRequirementsSchema.optional(),
   dryRun: z.boolean().optional(),
@@ -124,6 +125,17 @@ export const routerStatusOutputSchema = z.object({
 });
 export type RouterStatusOutput = z.infer<typeof routerStatusOutputSchema>;
 
+export const threadRouterStateSchema = z.object({
+  threadId: z.string(),
+  role: routerRoleSchema,
+  pinned: z.boolean(),
+  lastQuotaMigrationAt: z.number().nullable(),
+  refusalTurnKey: z.string().nullable(),
+  refusalRotations: z.number().int().min(0),
+  updatedAt: z.number(),
+});
+export type ThreadRouterStateView = z.infer<typeof threadRouterStateSchema>;
+
 export const routerContract = defineRpcContract({
   "router.resolve": {
     experimental_description: "Resolve the best eligible (providerId, model) candidate for a role given live capabilities, quota headroom, health, and cooldowns.",
@@ -166,5 +178,29 @@ export const routerContract = defineRpcContract({
     output: z.object({
       entries: z.array(routingLogEntrySchema),
     }),
+  },
+  "router.getThreadState": {
+    experimental_description: "Read a thread's Model Router state (assigned role, manual pin, quota migration cooldown, refusal rotations).",
+    input: z.object({
+      threadId: z.string().min(1).max(200),
+    }),
+    output: threadRouterStateSchema,
+  },
+  "router.setThreadPinned": {
+    experimental_description: "Pin or unpin a thread so the Model Router never auto-migrates pinned threads.",
+    input: z.object({
+      threadId: z.string().min(1).max(200),
+      pinned: z.boolean(),
+      role: routerRoleSchema.optional(),
+    }),
+    output: threadRouterStateSchema,
+  },
+  "router.setThreadRole": {
+    experimental_description: "Assign a Model Router role to a thread.",
+    input: z.object({
+      threadId: z.string().min(1).max(200),
+      role: routerRoleSchema,
+    }),
+    output: threadRouterStateSchema,
   },
 });
