@@ -1,4 +1,4 @@
-import { AutoModelMenuRow, AutoTriggerIcon, autoTriggerState, type AutoModelPickerConfig } from "./autoModelOption.fork";
+import { AutoModelMenuRow, AutoRunningPrefix, AutoTriggerIcon, autoTriggerState, formatAutoTriggerTitle, shouldClearAutoOnProviderCommit, type AutoModelPickerConfig } from "./autoModelOption.fork";
 import { useRememberedProviderModel } from "./rememberedProviderModel.fork";
 import { SignedOutTabMark, signedInFirst, useBrowseSignedInOnOpen, useSignedOutProviderIds } from "./signedOutProviders.fork";
 import { previewPick, type ProviderModelPickHandler } from "./previewPick.fork";
@@ -319,7 +319,7 @@ export function ModelReasoningPicker({
       : formatUnknownModelLabel(modelValue));
   const autoState = autoTriggerState(autoModel);
   const hasSelectedModel = selectedModelLabel.trim().length > 0;
-  const showLoadingTrigger = !autoState.isAuto && modelIsLoading && !hasSelectedModel;
+  const showLoadingTrigger = !autoState.isBareAuto && modelIsLoading && !hasSelectedModel;
   const selectedProviderLabel = selectedProvider?.label ?? selectedProviderId;
   const selectedModelLoadErrorMatches =
     modelLoadError?.providerId === selectedProviderId;
@@ -349,7 +349,7 @@ export function ModelReasoningPicker({
           providerLabel: selectedProviderLabel,
         })
       : "Could not load models.";
-  const triggerModelLabel = autoState.isAuto
+  const triggerModelLabel = autoState.isBareAuto
     ? "Auto"
     : showLoadingTrigger
     ? "Loading models..."
@@ -377,7 +377,7 @@ export function ModelReasoningPicker({
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel = autoState.isAuto ? "" : forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
+  const triggerReasoningLabel = autoState.isBareAuto ? "" : forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
 
   const isPreviewing =
     previewProviderId !== null && previewProviderId !== selectedProviderId;
@@ -680,7 +680,7 @@ export function ModelReasoningPicker({
         handleHandoffProviderSelect(providerId);
         return;
       }
-      if (commit) { autoModel?.onClear(); onSelectedProviderChange?.(providerId); }
+      if (commit) { if (shouldClearAutoOnProviderCommit(handoff, handoffMode, providerId)) autoModel?.onClear(); onSelectedProviderChange?.(providerId); }
       const nextPreviewProviderId =
         open && providerId !== selectedProviderId ? providerId : null;
       setPreviewProviderId(nextPreviewProviderId);
@@ -982,13 +982,13 @@ export function ModelReasoningPicker({
     : selectedModelLoadFailed
       ? selectedModelLoadErrorText
       : triggerModelLabel;
-  const triggerTitle = autoState.isAuto ? "Auto" : [
+  const triggerTitle = formatAutoTriggerTitle(autoState, [
     `${selectedProviderLabel}: ${triggerTitleModelLabel}`,
     triggerReasoningLabel ? ` · ${triggerReasoningLabel} reasoning` : "",
     selectedServiceTierOption
       ? ` (${selectedServiceTierOption.label} mode)`
       : "",
-  ].join("");
+  ].join(""));
   const trigger = (
     <Button
       ref={triggerRef}
@@ -1050,6 +1050,7 @@ export function ModelReasoningPicker({
         ) : null}
         {showLoadingTrigger ? null : (
           <>
+            <AutoRunningPrefix active={autoState.isRunningAuto} />
             <span
               className={cn(
                 "min-w-0 truncate",
@@ -1229,7 +1230,7 @@ export function ModelReasoningPicker({
           moreModelsOpenedBy={moreModelsOpenedBy}
           onMoreModelsOpenedByChange={setMoreModelsOpenedBy}
           isPreviewing={isPreviewing}
-          modelValue={mixed || autoState.isAuto ? "" : modelValue}
+          modelValue={mixed || autoState.isBareAuto ? "" : modelValue}
           selectionBlocked={previewSelectionBlocked}
           onModelSelect={handleModelSelect}
           showReasoningSection={showReasoningSection}

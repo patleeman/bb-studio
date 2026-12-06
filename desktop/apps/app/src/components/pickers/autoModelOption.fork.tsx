@@ -4,11 +4,12 @@ import { cn } from "@bb/shared-ui/lib/utils";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 
 export const AUTO_PROVIDER_ID = "auto";
-const STUDIO_PLUGIN_ID = "studio";
+export const STUDIO_PLUGIN_ID = "studio";
 
 export interface AutoModelPickerConfig {
   available: boolean;
   selected: boolean;
+  showModel?: boolean;
   onSelect: () => void;
   onClear: () => void;
 }
@@ -38,10 +39,48 @@ export function useStudioRouterAvailable(): boolean {
 
 export function autoTriggerState(auto?: AutoModelPickerConfig): {
   isAuto: boolean;
+  isBareAuto: boolean;
+  isRunningAuto: boolean;
 } {
+  const isAuto = Boolean(auto?.available && auto.selected);
+  const isRunningAuto = isAuto && Boolean(auto?.showModel);
   return {
-    isAuto: Boolean(auto?.available && auto.selected),
+    isAuto,
+    isBareAuto: isAuto && !isRunningAuto,
+    isRunningAuto,
   };
+}
+
+export function formatAutoTriggerTitle(
+  autoState: ReturnType<typeof autoTriggerState>,
+  concreteTitle: string,
+): string {
+  if (autoState.isBareAuto) return "Auto";
+  if (autoState.isRunningAuto) return `Auto · ${concreteTitle}`;
+  return concreteTitle;
+}
+
+export function AutoRunningPrefix({ active }: { active: boolean }) {
+  if (!active) return null;
+  return (
+    <span
+      data-testid="model-picker-auto-prefix"
+      className="shrink-0 text-subtle-foreground"
+    >
+      {"Auto · "}
+    </span>
+  );
+}
+
+export function shouldClearAutoOnProviderCommit(
+  handoff: { sourceProviderId: string } | undefined,
+  handoffMode: boolean,
+  providerId: string,
+): boolean {
+  return (
+    handoff === undefined ||
+    (!handoffMode && providerId === handoff.sourceProviderId)
+  );
 }
 
 export function AutoTriggerIcon() {
