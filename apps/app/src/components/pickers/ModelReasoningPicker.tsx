@@ -1,4 +1,4 @@
-import { AutoModelMenuRow, AutoTriggerIcon, autoTriggerState, type AutoModelPickerConfig } from "./autoModelOption.fork";
+import { AutoModelMenuRow, AutoRunningPrefix, AutoTriggerIcon, autoTriggerState, formatAutoTriggerTitle, type AutoModelPickerConfig } from "./autoModelOption.fork";
 import { useRememberedProviderModel } from "./rememberedProviderModel.fork";
 import { SignedOutTabMark, signedInFirst, useBrowseSignedInOnOpen, useSignedOutProviderIds } from "./signedOutProviders.fork";
 import { previewPick, type ProviderModelPickHandler } from "./previewPick.fork";
@@ -321,7 +321,7 @@ export function ModelReasoningPicker({
       : formatUnknownModelLabel(modelValue));
   const autoState = autoTriggerState(autoModel);
   const hasSelectedModel = selectedModelLabel.trim().length > 0;
-  const showLoadingTrigger = !autoState.isAuto && modelIsLoading && !hasSelectedModel;
+  const showLoadingTrigger = !autoState.isBareAuto && modelIsLoading && !hasSelectedModel;
   const selectedProviderLabel = selectedProvider?.label ?? selectedProviderId;
   const selectedModelLoadErrorMatches =
     modelLoadError?.providerId === selectedProviderId;
@@ -351,7 +351,7 @@ export function ModelReasoningPicker({
           providerLabel: selectedProviderLabel,
         })
       : "Could not load models.";
-  const triggerModelLabel = autoState.isAuto
+  const triggerModelLabel = autoState.isBareAuto
     ? "Auto"
     : showLoadingTrigger
     ? "Loading models..."
@@ -379,7 +379,7 @@ export function ModelReasoningPicker({
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel = autoState.isAuto ? "" : forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
+  const triggerReasoningLabel = autoState.isBareAuto ? "" : forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
 
   const isPreviewing =
     previewProviderId !== null && previewProviderId !== selectedProviderId;
@@ -998,13 +998,13 @@ export function ModelReasoningPicker({
     : selectedModelLoadFailed
       ? selectedModelLoadErrorText
       : triggerModelLabel;
-  const triggerTitle = autoState.isAuto ? "Auto" : [
+  const triggerTitle = formatAutoTriggerTitle(autoState, [
     `${selectedProviderLabel}: ${triggerTitleModelLabel}`,
     triggerReasoningLabel ? ` · ${triggerReasoningLabel} reasoning` : "",
     selectedServiceTierOption
       ? ` (${selectedServiceTierOption.label} mode)`
       : "",
-  ].join("");
+  ].join(""));
   const trigger = (
     <Button
       ref={triggerRef}
@@ -1068,6 +1068,7 @@ export function ModelReasoningPicker({
         ) : null}
         {showLoadingTrigger ? null : (
           <>
+            <AutoRunningPrefix active={autoState.isRunningAuto} />
             <span
               className={cn(
                 "min-w-0 truncate",
