@@ -1029,7 +1029,7 @@ export function createApp(
   registerForkApprovalRoutes(publicApi);
   registerForkProviderMoveRoutes(publicApi, deps, pluginService);
   registerForkRecentlyDeletedRoutes(publicApi, deps, pluginService);
-  setAutoRouterPluginRpc(pluginService);
+  setAutoRouterPluginRpc(deps.db, pluginService);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
     throw new ApiError(404, "not_found", "Not found");

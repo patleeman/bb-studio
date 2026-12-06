@@ -18,7 +18,6 @@ import {
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
 afterEach(() => {
-  setAutoRouterPluginRpc(null);
   setAutoRouterTimeoutMsForTest(null);
 });
 
@@ -126,36 +125,41 @@ function createFakeRouterRpc(handlers: {
   return { rpc, calls };
 }
 
+function resolvedResponse(providerId: string, model: string, role = "primary") {
+  return {
+    ok: true,
+    role,
+    candidate: {
+      key: `${providerId}/${model}`,
+      providerId,
+      model,
+      label: model,
+      family: "anthropic",
+      usagePercent: 12,
+      capabilities: {
+        permissionModes: ["auto", "accept-edits", "full"],
+        fork: true,
+        vision: true,
+        web: true,
+        tools: true,
+        local: true,
+      },
+    },
+    reason: "selected",
+    skipped: [],
+  };
+}
+
 describe("auto router spawn hook", () => {
   it("resolves providerId: auto via Studio router.resolve, forwards prompt and permissionMode, and records pinned: false", async () => {
     await withTestHarness(async (harness) => {
       const project = seed(harness, "host-router-auto-ok");
       const { rpc, calls } = createFakeRouterRpc({
-        resolve: async () => ({
-          ok: true,
-          role: "coding",
-          candidate: {
-            key: "claude-code/claude-sonnet-4-5",
-            providerId: "claude-code",
-            model: "claude-sonnet-4-5",
-            label: "Sonnet 4.5",
-            family: "anthropic",
-            usagePercent: 12,
-            capabilities: {
-              permissionModes: ["auto", "accept-edits", "full"],
-              fork: true,
-              vision: true,
-              web: true,
-              tools: true,
-              local: true,
-            },
-          },
-          reason: "selected",
-          skipped: [],
-        }),
+        resolve: async () =>
+          resolvedResponse("claude-code", "claude-sonnet-4-5", "primary"),
         setThreadPinned: async (input) => input,
       });
-      setAutoRouterPluginRpc(rpc);
+      setAutoRouterPluginRpc(harness.db, rpc);
 
       const response = await createThread(harness, project.id, {
         providerId: "auto",
@@ -205,17 +209,143 @@ describe("auto router spawn hook", () => {
           input: {
             threadId: thread.id,
             pinned: false,
-            role: "coding",
+            role: "primary",
           },
         },
       ]);
     });
   });
 
+  it("never widens an untouched accept-edits permissionMode on a cross-provider Auto route", async () => {
+    await withTestHarness(async (harness) => {
+      const project = seed(harness, "host-router-auto-perm");
+      const { rpc } = createFakeRouterRpc({
+        resolve: async () =>
+          resolvedResponse("claude-code", "claude-sonnet-4-5", "primary"),
+        setThreadPinned: async (input) => input,
+      });
+      setAutoRouterPluginRpc(harness.db, rpc);
+
+      const response = await createThread(harness, project.id, {
+        providerId: "auto",
+        permissionMode: "accept-edits",
+        executionInputSources: {
+          providerId: "explicit",
+        },
+      });
+
+      expect(
+        response.status,
+        JSON.stringify(await readJson(response.clone())),
+      ).toBe(201);
+      const thread = threadSchema.parse(await readJson(response));
+      expect(thread.providerId).toBe("claude-code");
+      expect(getLastExecutionOptions(harness.deps, thread.id)).toMatchObject({
+        model: "claude-sonnet-4-5",
+        permissionMode: "accept-edits",
+      });
+    });
+  });
+
+  it("clamps classification prompt length to 100,000 chars without truncating thread input", async () => {
+    await withTestHarness(async (harness) => {
+      const project = seed(harness, "host-router-auto-clamp");
+      const { rpc, calls } = createFakeRouterRpc({
+        resolve: async () =>
+          resolvedResponse("claude-code", "claude-sonnet-4-5", "primary"),
+        setThreadPinned: async (input) => input,
+      });
+      setAutoRouterPluginRpc(harness.db, rpc);
+
+      const oversized = "a".repeat(120_000);
+      const response = await createThread(harness, project.id, {
+        providerId: "auto",
+        input: [{ type: "text", text: oversized, mentions: [] }],
+      });
+
+      expect(
+        response.status,
+        JSON.stringify(await readJson(response.clone())),
+      ).toBe(201);
+      const resolveCall = calls.find(
+        (call) => call.method === "router.resolve",
+      );
+      expect((resolveCall?.input as { prompt?: string }).prompt?.length).toBe(
+        100_000,
+      );
+    });
+  });
+
+  it("falls back cleanly to BB default provider and model for unknown or unavailable resolved providers", async () => {
+    await withTestHarness(async (harness) => {
+      const project = seed(harness, "host-router-auto-bad-provider");
+
+      const unknownProvider = createFakeRouterRpc({
+        resolve: async () =>
+          resolvedResponse("nonexistent-provider", "ghost-1", "primary"),
+        setThreadPinned: vi.fn(),
+      });
+      setAutoRouterPluginRpc(harness.db, unknownProvider.rpc);
+      const resUnknown = await createThread(harness, project.id, {
+        providerId: "auto",
+        executionInputSources: { providerId: "explicit" },
+      });
+      expect(
+        resUnknown.status,
+        JSON.stringify(await readJson(resUnknown.clone())),
+      ).toBe(201);
+      const threadUnknown = threadSchema.parse(await readJson(resUnknown));
+      expect(threadUnknown.providerId).toBe("codex");
+      expect(
+        getLastExecutionOptions(harness.deps, threadUnknown.id),
+      ).toMatchObject({ model: "gpt-5.4" });
+      expect(
+        unknownProvider.calls.some(
+          (call) => call.method === "router.setThreadPinned",
+        ),
+      ).toBe(false);
+
+      const claudeReg = harness.deps.providerRegistry.get("claude-code");
+      expect(claudeReg).not.toBeNull();
+      const origAvailable = claudeReg!.info.available;
+      claudeReg!.info.available = false;
+      try {
+        const unavailableProvider = createFakeRouterRpc({
+          resolve: async () =>
+            resolvedResponse("claude-code", "claude-sonnet-4-5", "primary"),
+          setThreadPinned: vi.fn(),
+        });
+        setAutoRouterPluginRpc(harness.db, unavailableProvider.rpc);
+        const resUnavailable = await createThread(harness, project.id, {
+          providerId: "auto",
+          executionInputSources: { providerId: "explicit" },
+        });
+        expect(
+          resUnavailable.status,
+          JSON.stringify(await readJson(resUnavailable.clone())),
+        ).toBe(201);
+        const threadUnavailable = threadSchema.parse(
+          await readJson(resUnavailable),
+        );
+        expect(threadUnavailable.providerId).toBe("codex");
+        expect(
+          getLastExecutionOptions(harness.deps, threadUnavailable.id),
+        ).toMatchObject({ model: "gpt-5.4" });
+        expect(
+          unavailableProvider.calls.some(
+            (call) => call.method === "router.setThreadPinned",
+          ),
+        ).toBe(false);
+      } finally {
+        claudeReg!.info.available = origAvailable;
+      }
+    });
+  });
+
   it("falls back cleanly to BB default provider/model when Studio is not installed", async () => {
     await withTestHarness(async (harness) => {
       const project = seed(harness, "host-router-auto-no-studio");
-      setAutoRouterPluginRpc(null);
+      setAutoRouterPluginRpc(harness.db, null);
 
       const response = await createThread(harness, project.id, {
         providerId: "auto",
@@ -227,8 +357,10 @@ describe("auto router spawn hook", () => {
         JSON.stringify(await readJson(response.clone())),
       ).toBe(201);
       const thread = threadSchema.parse(await readJson(response));
-      expect(thread.providerId).not.toBe("auto");
-      expect(thread.providerId.length).toBeGreaterThan(0);
+      expect(thread.providerId).toBe("codex");
+      expect(getLastExecutionOptions(harness.deps, thread.id)).toMatchObject({
+        model: "gpt-5.4",
+      });
     });
   });
 
@@ -246,13 +378,16 @@ describe("auto router spawn hook", () => {
         }),
         setThreadPinned: vi.fn(),
       });
-      setAutoRouterPluginRpc(noCandidate.rpc);
+      setAutoRouterPluginRpc(harness.db, noCandidate.rpc);
       const res1 = await createThread(harness, project.id, {
         providerId: "auto",
       });
       expect(res1.status).toBe(201);
       const thread1 = threadSchema.parse(await readJson(res1));
-      expect(thread1.providerId).not.toBe("auto");
+      expect(thread1.providerId).toBe("codex");
+      expect(getLastExecutionOptions(harness.deps, thread1.id)).toMatchObject({
+        model: "gpt-5.4",
+      });
       expect(
         noCandidate.calls.some(
           (call) => call.method === "router.setThreadPinned",
@@ -264,25 +399,25 @@ describe("auto router spawn hook", () => {
           throw new Error("router boom");
         },
       });
-      setAutoRouterPluginRpc(throwing.rpc);
+      setAutoRouterPluginRpc(harness.db, throwing.rpc);
       const res2 = await createThread(harness, project.id, {
         providerId: "auto",
       });
       expect(res2.status).toBe(201);
       const thread2 = threadSchema.parse(await readJson(res2));
-      expect(thread2.providerId).not.toBe("auto");
+      expect(thread2.providerId).toBe("codex");
 
       setAutoRouterTimeoutMsForTest(25);
       const hanging = createFakeRouterRpc({
         resolve: async () => new Promise(() => {}),
       });
-      setAutoRouterPluginRpc(hanging.rpc);
+      setAutoRouterPluginRpc(harness.db, hanging.rpc);
       const res3 = await createThread(harness, project.id, {
         providerId: "auto",
       });
       expect(res3.status).toBe(201);
       const thread3 = threadSchema.parse(await readJson(res3));
-      expect(thread3.providerId).not.toBe("auto");
+      expect(thread3.providerId).toBe("codex");
     });
   });
 
@@ -290,31 +425,11 @@ describe("auto router spawn hook", () => {
     await withTestHarness(async (harness) => {
       const project = seed(harness, "host-router-auto-explicit");
       const { rpc, calls } = createFakeRouterRpc({
-        resolve: async () => ({
-          ok: true,
-          role: "primary",
-          candidate: {
-            key: "claude-code/claude-sonnet-4-5",
-            providerId: "claude-code",
-            model: "claude-sonnet-4-5",
-            label: "Sonnet 4.5",
-            family: "anthropic",
-            usagePercent: 10,
-            capabilities: {
-              permissionModes: ["auto", "accept-edits", "full"],
-              fork: true,
-              vision: true,
-              web: true,
-              tools: true,
-              local: true,
-            },
-          },
-          reason: "selected",
-          skipped: [],
-        }),
+        resolve: async () =>
+          resolvedResponse("claude-code", "claude-sonnet-4-5", "primary"),
         setThreadPinned: async (input) => input,
       });
-      setAutoRouterPluginRpc(rpc);
+      setAutoRouterPluginRpc(harness.db, rpc);
 
       const response = await createThread(harness, project.id, {
         providerId: "codex",
