@@ -682,8 +682,8 @@ it("won't adopt a runner's thread before the runner has saved its id: Studio's m
   expect(await server.rpc.bot_conversation_adopt({ threadId: plain.id, botId: "dot" })).toMatchObject({ threadId: plain.id, renamed: false });
 });
 
-it("bot_conversation_start with botId: null spawns a plain non-bot thread preserving attachments and composer settings", async () => {
-  const { server, spawn } = await setup();
+it("bot_conversation_start with botId: null spawns a plain non-bot thread preserving attachments and composer settings, and thread.created never adopts it", async () => {
+  const { server, harness, spawn } = await setup();
   const req = {
     ...(newRequest("sonnet") as Record<string, unknown>),
     projectId: "proj_studio",
@@ -700,7 +700,12 @@ it("bot_conversation_start with botId: null spawns a plain non-bot thread preser
   expect(spawnArg.permissionMode).toBe("full");
   expect(spawnArg.model).toBe("sonnet");
   expect(spawnArg.input).toEqual(req.input);
-  expect(spawnArg.pluginMetadata).toBeUndefined();
+  expect(spawnArg.pluginMetadata).toEqual({ studioPlainThread: true });
+  // Emit thread.created through the real classifier with the in-memory DB: must NOT be adopted by any bot.
+  await harness.emitThreadEvent("thread.created", {
+    thread: { id: made.threadId, title: "Plain chat", projectId: "proj_studio", createdAt: 99, status: "idle" } as never,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
   expect(server.store.get(made.threadId)).toBeNull();
 });
 

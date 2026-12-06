@@ -15,7 +15,7 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import { callText, clipLine, nextLine, pageSections, staleCursor } from "../paging";
 import type { ThreadSeeds } from "../thread-seeds";
-import { BotThreads, botOwnThread, forkUndecided, studioHelperFork, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./threads";
+import { BotThreads, botOwnThread, forkUndecided, PLAIN_THREAD_METADATA, studioHelperFork, botActivity, botNeedsYou, conversationsPage, conversationTitle, conversationWorkers, latestLine, needsYouOf, olderView, repoTag, staleRaises, threadsView, workerStatus, type BotThreadRecord, type Signals, type ThreadFacts } from "./threads";
 import type { WorkerSchedule } from "../worker-order";
 import { ConversationText, plainLine, queryWords, snippetOf, summaryBody, summaryPreview } from "../conversation-text";
 import { isWorkerApproval, viewOf, waitingOn, workerApprovalPush, type Interaction, type WorkerApprovalPush } from "../worker-approvals";
@@ -617,7 +617,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     }
     let thread: { id: string; projectId?: string | null };
     let usedFallback = false;
-    const metadata = botId !== null ? { pluginMetadata: { botConversation: botId } } : {};
+    const metadata = botId !== null ? { pluginMetadata: { botConversation: botId } } : { pluginMetadata: { ...PLAIN_THREAD_METADATA } };
     try {
       thread = await bb.sdk.threads.spawn({ ...spawnRequest, ...metadata } as never) as typeof thread;
     } catch (error) {

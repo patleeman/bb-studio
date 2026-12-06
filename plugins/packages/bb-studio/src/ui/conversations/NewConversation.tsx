@@ -168,7 +168,10 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     setNewPagePicker({ profiles: settings.profiles, current: profile, pick: setPicked });
     return () => setNewPagePicker(null);
   }, [settings, profile]);
-  const readOnly = !!profile && isReadOnly(profile);
+  const profileReadOnly = !!profile && isReadOnly(profile);
+  const explicitBot = selectedBot !== undefined && selectedBot !== null;
+  // An explicit bot pick (from the inline picker or a bot's sidebar + button) always targets that bot even if only read-only profiles exist.
+  const readOnly = profileReadOnly && !explicitBot;
   const defaultBot = profileBot(profile, botId);
   const bot = selectedBot !== undefined ? selectedBot : defaultBot;
   const pickerBotId = selectedBot !== undefined ? selectedBot : (profile?.bot === "none" && !readOnly ? null : (bot ?? botId));
@@ -180,19 +183,21 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       readOnly,
       pick: (nextBotId) => {
         setSelectedBot(nextBotId);
-        if (nextBotId !== null && readOnly && settings) {
+        if (nextBotId !== null && profileReadOnly && settings) {
           const work = settings.profiles.find((each) => !isReadOnly(each));
           if (work) setPicked(work.id);
         }
       },
     });
     return () => setNewPageBotPicker(null);
-  }, [bots, pickerBotId, readOnly, settings]);
+  }, [bots, pickerBotId, readOnly, profileReadOnly, settings]);
   const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
-  const targetThreads = useLive("bot_threads_view", bot ? { botId: bot } : {}, { enabled: !!bot && bot !== botId, pollMs: 0 });
+  const needProjectLookup = !!bot && (bot !== botId || !projectId);
+  const targetThreads = useLive("bot_threads_view", bot ? { botId: bot } : {}, { enabled: needProjectLookup, pollMs: 0 });
+  const targetThreadsReady = !needProjectLookup || (targetThreads.data?.botId === bot) || !!targetThreads.error;
   const selectedProjectId = bot === null
     ? null
-    : bot === botId
+    : bot === botId && projectId
       ? projectId
       : (targetThreads.data && targetThreads.data.botId === bot
           ? targetThreads.data.conversations.find((row) => row.isMain)?.projectId ?? null
@@ -213,7 +218,15 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
         navigate.toThread(started.threadId);
         return;
       }
-      const { threadId } = await call("bot_conversation_start", { botId: bot, request: { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) } });
+      let finalRequest = { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) };
+      if (bot !== null && !targetThreadsReady) {
+        const loaded = await call("bot_threads_view", { botId: bot }).catch(() => null);
+        const mainProject = loaded?.conversations.find((row) => row.isMain)?.projectId ?? null;
+        if (mainProject && (!finalRequest.projectId || finalRequest.projectId === projectId)) {
+          finalRequest = { ...finalRequest, projectId: mainProject };
+        }
+      }
+      const { threadId } = await call("bot_conversation_start", { botId: bot, request: finalRequest });
       navigate.toThread(threadId);
     } catch (cause) {
       setError(errorMessage(cause));

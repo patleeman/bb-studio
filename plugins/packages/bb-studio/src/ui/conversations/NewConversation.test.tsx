@@ -353,3 +353,46 @@ it("publishes an inline bot picker defaulting to active bot, updating defaultPro
   await act(async () => { await state.composer!.submit(request("opus")); });
   expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
 });
+
+it("resolves Main project for collapsed-bot + (null route projectId), quick bot switch while lookup is pending, and read-only-only profile sets", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
+      { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, primary: false, mainThreadId: "thr_b", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_a",
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  // Collapsed bot + passes projectId=null: NewConversationPage fetches bot_threads_view for bot_a even when bot === routeBotId.
+  state.threadsByBot = {
+    bot_a: { botId: "bot_a", conversations: [{ threadId: "thr_a", isMain: true, projectId: "proj_alpha_collapsed" }], workers: [] },
+  };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId={null} /><Spy /></>); });
+  expect(state.composer!.props.defaultProjectId).toBe("proj_alpha_collapsed");
+
+  // Quick switch to bot_b while bot_b's live bot_threads_view is still pending (not in threadsByBot yet):
+  // submit resolves bot_b's Main project via RPC before calling bot_conversation_start.
+  state.call.mockImplementation(async (method: string) => {
+    if (method === "bot_threads_view") return { botId: "bot_b", conversations: [{ threadId: "thr_b", isMain: true, projectId: "proj_beta_fresh" }], workers: [] };
+    return { threadId: "thr_new", projectId: "proj_beta_fresh" };
+  });
+  await act(async () => { botPicker!.pick("bot_b"); });
+  await act(async () => { await state.composer!.submit({ ...request("opus"), projectId: "" }); });
+  expect(state.call).toHaveBeenCalledWith("bot_threads_view", { botId: "bot_b" });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", {
+    botId: "bot_b",
+    request: expect.objectContaining({ projectId: "proj_beta_fresh" }),
+  });
+
+  // Read-only-only profile set: clicking bot_b's + still routes through bot_conversation_start({ botId: "bot_b" }) instead of an unowned Instant chat.
+  const onlyInstant = defaultProfiles().profiles.filter((p) => p.changes === "off");
+  state.profiles = { profiles: onlyInstant, newDefault: onlyInstant[0]!.id };
+  state.call.mockClear();
+  await act(async () => { requestNew(null, "bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
+  expect(botPicker!.readOnly).toBe(false);
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
+});

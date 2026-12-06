@@ -23,10 +23,12 @@ export function NewBotPicker() {
         <button type="button" data-testid="new-bot-picker" data-bot-neutral={neutral ? "" : undefined}
           aria-label={neutral ? "Bot: none (Instant)" : `Bot: ${current ? current.name : "Plain thread"}`}
           className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${neutral ? "text-muted-foreground opacity-75 hover:opacity-100" : "text-foreground"}`}>
-          {current
-            ? <BotAvatar emoji={current.avatar} shape={current.shape} color={current.color} size={16} />
-            : <Icon name="MessageSquare" className="size-3.5 text-muted-foreground" />}
-          <span className="max-w-[140px] truncate">{current ? current.name : "Plain thread"}</span>
+          {neutral
+            ? <Icon name="MessageSquare" className="size-3.5 text-muted-foreground" />
+            : current
+              ? <BotAvatar emoji={current.avatar} shape={current.shape} color={current.color} size={16} />
+              : <Icon name="MessageSquare" className="size-3.5 text-muted-foreground" />}
+          <span className="max-w-[140px] truncate">{neutral ? "No bot" : current ? current.name : "Plain thread"}</span>
           <Icon name="ChevronDown" className="size-3 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>

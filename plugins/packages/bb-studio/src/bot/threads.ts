@@ -174,6 +174,14 @@ export interface ThreadFacts {
   environmentPath?: string | null;
   /** Studio's own fact: a thread mirrored from bb waits on these in bb (src/mirror-live.ts); BB Studio's record has none. */
   mirroredPending?: { id: string; status?: string; payload?: unknown }[];
+  /** The thread's Studio plugin metadata, when already loaded. */
+  pluginMetadata?: Record<string, unknown> | null;
+}
+
+export const PLAIN_THREAD_METADATA = { studioPlainThread: true } as const;
+
+export function isPlainThreadMetadata(meta: unknown): boolean {
+  return typeof meta === "object" && meta !== null && (meta as { studioPlainThread?: unknown }).studioPlainThread === true;
 }
 
 /** The message a fork was cut at, where BB says (the fork's field names, feature-detected); null where it doesn't. */
@@ -253,6 +261,7 @@ function ownerFrom(parent: NonNullable<ReturnType<Known>>, parentId: string): st
  * row yet; classify that one first.
  */
 export function classifyThread(thread: ThreadFacts, signals: Signals, known: Known): Classification | "parent-unknown" | null {
+  if (isPlainThreadMetadata(thread.pluginMetadata)) return null;
   const chain = signals.bots.find((bot) => bot.chain.includes(thread.id));
   if (chain) return { botId: chain.id, kind: "conversation", isMain: chain.threadId === thread.id, forkedFrom: null, ownerConversationId: null, archived: chain.threadId !== thread.id, authoritative: true };
   if (!signals.bots.length) return null;
@@ -895,6 +904,15 @@ export class BotThreads {
    * that it is a worker of the current Bot's Main.
    */
   async classify(thread: ThreadFacts, source: BotThreadSource = "created", depth = 0): Promise<BotThreadRecord | null> {
+    if (isPlainThreadMetadata(thread.pluginMetadata)) return null;
+    if (typeof this.deps.sdk.threads.getPluginMetadata === "function") {
+      try {
+        const meta = await this.deps.sdk.threads.getPluginMetadata({ threadId: thread.id });
+        if (isPlainThreadMetadata(meta)) return null;
+      } catch {
+        /* unstubbed or unavailable metadata */
+      }
+    }
     const signals = this.signals();
     let found = classifyThread(thread, signals, this.known);
     if (found === "parent-unknown") {
