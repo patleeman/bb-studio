@@ -127,9 +127,9 @@ function enqueueThreadPinWrite(
     if (next !== null) {
       queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, next);
     } else {
-      queryClient.setQueryData<ThreadAutoRouterStateView | null | undefined>(
+      queryClient.setQueryData<ThreadAutoRouterStateView | null>(
         key,
-        previous,
+        previous ?? null,
       );
       await queryClient.invalidateQueries({ queryKey: key });
     }
@@ -180,6 +180,23 @@ export function useThreadAutoRouter({
     const key = threadAutoRouterQueryKey(threadId);
     const current =
       queryClient.getQueryData<ThreadAutoRouterStateView | null>(key);
+    if (current === undefined) {
+      const tracker = getThreadWriteTracker(queryClient, threadId);
+      const seqAtClear = tracker.latestSeq;
+      void queryClient
+        .fetchQuery({
+          queryKey: key,
+          queryFn: () => fetchThreadRouterState(threadId),
+          staleTime: 10_000,
+        })
+        .then((resolved) => {
+          if (tracker.latestSeq !== seqAtClear) return;
+          if (!isThreadAutoManaged(resolved)) return;
+          enqueueThreadPinWrite(queryClient, threadId, true);
+        })
+        .catch(() => undefined);
+      return;
+    }
     if (!isThreadAutoManaged(current)) {
       return;
     }
