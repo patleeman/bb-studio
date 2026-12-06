@@ -1,3 +1,4 @@
+import { setAutoRouterPluginRpc } from "./services/threads/router-auto.fork.js";
 import { registerForkHeadless } from "./services/fork-headless/index.js";
 import {
   getOrCreateServerId,
@@ -1057,6 +1058,7 @@ export function createApp(
   registerForkApprovalRoutes(publicApi);
   registerForkProviderMoveRoutes(publicApi, deps, pluginService);
   registerForkRecentlyDeletedRoutes(publicApi, deps, pluginService);
+  setAutoRouterPluginRpc(pluginService);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
     throw new ApiError(404, "not_found", "Not found");
