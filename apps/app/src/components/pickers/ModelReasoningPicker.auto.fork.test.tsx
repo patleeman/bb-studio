@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -8,7 +9,9 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { registerActiveComposerCandidate } from "@/lib/active-composer";
 import type { ReasoningLevel } from "@bb/domain";
 import type { NewThreadRequest } from "@get-bb/plugin-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -394,14 +397,37 @@ describe("useNewThreadAutoRouter and request shaping", () => {
   });
 });
 
+function ComposerShell({ children }: { children: ReactNode }) {
+  const shellRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      registerActiveComposerCandidate({
+        shell: () => shellRef.current,
+        surface: null,
+        host: null,
+        handle: () => null,
+      }),
+    [],
+  );
+  return (
+    <div ref={shellRef} data-app-composer="">
+      {children}
+    </div>
+  );
+}
+
 function RunningThreadPickerHarness({
   threadId,
   lockedProvider = false,
   onModelChange = vi.fn(),
+  onSelectedProviderChange = vi.fn(),
+  withHandoff = false,
 }: {
   threadId: string | undefined;
   lockedProvider?: boolean;
   onModelChange?: (model: string) => void;
+  onSelectedProviderChange?: (providerId: string) => void;
+  withHandoff?: boolean;
 }) {
   const { auto } = useThreadAutoRouter({ threadId, lockedProvider });
   return (
@@ -409,7 +435,7 @@ function RunningThreadPickerHarness({
       autoModel={auto}
       providerOptions={providerOptions}
       selectedProviderId="codex"
-      onSelectedProviderChange={vi.fn()}
+      onSelectedProviderChange={onSelectedProviderChange}
       hasMultipleProviders
       modelValue="gpt-5.4"
       modelOptions={[
@@ -425,6 +451,17 @@ function RunningThreadPickerHarness({
       serviceTierValue={undefined}
       serviceTierOptions={[]}
       onServiceTierChange={vi.fn()}
+      handoff={
+        withHandoff
+          ? {
+              sourceProviderId: "codex",
+              active: false,
+              onStart: vi.fn(),
+              onExit: vi.fn(),
+              onSelect: vi.fn(),
+            }
+          : undefined
+      }
     />
   );
 }
@@ -496,8 +533,8 @@ describe("running thread Auto badge and picker toggle", () => {
     callPluginRpcMock.mockResolvedValueOnce({
       threadId: "thr_untracked_1",
       role: "primary",
-      tracked: false,
-      pinned: false,
+      pinned: true,
+      updatedAt: 0,
     });
     const untrackedHarness = createQueryClientTestHarness();
     render(<RunningThreadPickerHarness threadId="thr_untracked_1" />, {
@@ -509,6 +546,25 @@ describe("running thread Auto badge and picker toggle", () => {
         "studio",
         "router.getThreadState",
         { threadId: "thr_untracked_1" },
+      );
+    });
+    expect(screen.queryByTestId("model-picker-auto-prefix")).toBeNull();
+    cleanup();
+
+    callPluginRpcMock.mockResolvedValueOnce({
+      threadId: "thr_invalid_1",
+      role: "primary",
+    });
+    const invalidHarness = createQueryClientTestHarness();
+    render(<RunningThreadPickerHarness threadId="thr_invalid_1" />, {
+      wrapper: invalidHarness.wrapper,
+    });
+    await waitFor(() => {
+      expect(callPluginRpcMock).toHaveBeenCalledWith(
+        fetch,
+        "studio",
+        "router.getThreadState",
+        { threadId: "thr_invalid_1" },
       );
     });
     expect(screen.queryByTestId("model-picker-auto-prefix")).toBeNull();
@@ -685,5 +741,267 @@ describe("running thread Auto badge and picker toggle", () => {
     fireEvent.click(trigger);
     expect(screen.queryByTestId("model-picker-auto-option")).toBeNull();
     expect(callPluginRpcMock).not.toHaveBeenCalled();
+  });
+
+  it("rolls back optimistic state and invalidates getThreadState when setThreadPinned fails", async () => {
+    setStudioRouterAvailableForTest(true);
+    let getStateCalls = 0;
+    callPluginRpcMock.mockImplementation(async (_fetch, _plugin, method) => {
+      if (method === "router.getThreadState") {
+        getStateCalls += 1;
+        return {
+          threadId: "thr_rollback",
+          role: "primary",
+          pinned: true,
+          updatedAt: 0,
+        };
+      }
+      if (method === "router.setThreadPinned") {
+        throw new Error("RPC failed");
+      }
+      return null;
+    });
+    const { wrapper } = createQueryClientTestHarness();
+
+    render(<RunningThreadPickerHarness threadId="thr_rollback" />, {
+      wrapper,
+    });
+    await waitFor(() => {
+      expect(getStateCalls).toBe(1);
+    });
+
+    const trigger = screen.getByRole("button", {
+      name: /Provider, model and reasoning/i,
+    });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("model-picker-auto-option"));
+
+    await waitFor(() => {
+      expect(getStateCalls).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.queryByTestId("model-picker-auto-prefix")).toBeNull();
+  });
+
+  it("cancels an in-flight getThreadState so a delayed read cannot overwrite a toggle", async () => {
+    setStudioRouterAvailableForTest(true);
+    let resolveDelayedRead: ((value: unknown) => void) | undefined;
+    callPluginRpcMock.mockImplementation((_fetch, _plugin, method) => {
+      if (method === "router.getThreadState") {
+        return new Promise((resolve) => {
+          resolveDelayedRead = resolve;
+        });
+      }
+      if (method === "router.setThreadPinned") {
+        return Promise.resolve({
+          threadId: "thr_delayed_read",
+          role: "primary",
+          pinned: false,
+          updatedAt: 1_700_000_000_010,
+        });
+      }
+      return Promise.resolve(null);
+    });
+    const { wrapper } = createQueryClientTestHarness();
+
+    render(<RunningThreadPickerHarness threadId="thr_delayed_read" />, {
+      wrapper,
+    });
+    await waitFor(() => {
+      expect(resolveDelayedRead).toBeDefined();
+    });
+
+    const trigger = screen.getByRole("button", {
+      name: /Provider, model and reasoning/i,
+    });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("model-picker-auto-option"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("model-picker-auto-prefix")).toBeDefined();
+    });
+
+    await act(async () => {
+      resolveDelayedRead?.({
+        threadId: "thr_delayed_read",
+        role: "primary",
+        pinned: true,
+        updatedAt: 0,
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("model-picker-auto-prefix")).toBeDefined();
+  });
+
+  it("serializes writes per thread so rapid thread switches do not suppress reconciliation across threads", async () => {
+    setStudioRouterAvailableForTest(true);
+    const pendingWrites = new Map<string, (value: unknown) => void>();
+    callPluginRpcMock.mockImplementation((_fetch, _plugin, method, input) => {
+      const payload = input as { threadId: string; pinned?: boolean };
+      if (method === "router.getThreadState") {
+        return Promise.resolve({
+          threadId: payload.threadId,
+          role: "primary",
+          pinned: true,
+          updatedAt: 0,
+        });
+      }
+      if (method === "router.setThreadPinned") {
+        return new Promise((resolve) => {
+          pendingWrites.set(payload.threadId, resolve);
+        });
+      }
+      return Promise.resolve(null);
+    });
+    const { wrapper } = createQueryClientTestHarness();
+
+    const { rerender } = render(
+      <RunningThreadPickerHarness threadId="thr_a" />,
+      { wrapper },
+    );
+    await waitFor(() => {
+      expect(callPluginRpcMock).toHaveBeenCalledWith(
+        fetch,
+        "studio",
+        "router.getThreadState",
+        { threadId: "thr_a" },
+      );
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Provider, model and reasoning/i }),
+    );
+    fireEvent.click(screen.getByTestId("model-picker-auto-option"));
+    await waitFor(() => {
+      expect(pendingWrites.has("thr_a")).toBe(true);
+    });
+
+    rerender(<RunningThreadPickerHarness threadId="thr_b" />);
+    await waitFor(() => {
+      expect(callPluginRpcMock).toHaveBeenCalledWith(
+        fetch,
+        "studio",
+        "router.getThreadState",
+        { threadId: "thr_b" },
+      );
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Provider, model and reasoning/i }),
+    );
+    fireEvent.click(screen.getByTestId("model-picker-auto-option"));
+    await waitFor(() => {
+      expect(pendingWrites.has("thr_b")).toBe(true);
+    });
+
+    await act(async () => {
+      pendingWrites.get("thr_a")?.({
+        threadId: "thr_a",
+        role: "primary",
+        pinned: true,
+        updatedAt: 1_700_000_000_020,
+      });
+      pendingWrites.get("thr_b")?.({
+        threadId: "thr_b",
+        role: "primary",
+        pinned: false,
+        updatedAt: 1_700_000_000_021,
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("model-picker-auto-prefix")).toBeDefined();
+
+    rerender(<RunningThreadPickerHarness threadId="thr_a" />);
+    await waitFor(() => {
+      expect(screen.queryByTestId("model-picker-auto-prefix")).toBeNull();
+    });
+  });
+
+  it("skips setThreadPinned on concrete model pick while initial getThreadState is still loading", async () => {
+    setStudioRouterAvailableForTest(true);
+    const onModelChange = vi.fn();
+    callPluginRpcMock.mockImplementation((_fetch, _plugin, method) => {
+      if (method === "router.getThreadState") {
+        return new Promise<never>(() => undefined);
+      }
+      return Promise.resolve(null);
+    });
+    const { wrapper } = createQueryClientTestHarness();
+
+    render(
+      <RunningThreadPickerHarness
+        threadId="thr_loading"
+        onModelChange={onModelChange}
+      />,
+      { wrapper },
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: /Provider, model and reasoning/i,
+    });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText("5.3"));
+
+    expect(onModelChange).toHaveBeenCalledWith("gpt-5.3");
+    expect(callPluginRpcMock).not.toHaveBeenCalledWith(
+      fetch,
+      "studio",
+      "router.setThreadPinned",
+      expect.anything(),
+    );
+  });
+
+  it("does not pin the source thread when closed-picker provider cycling triggers handoff and keeps active model checked in menu", async () => {
+    setStudioRouterAvailableForTest(true);
+    const onSelectedProviderChange = vi.fn();
+    callPluginRpcMock.mockResolvedValueOnce({
+      threadId: "thr_handoff_cycle",
+      role: "primary",
+      pinned: false,
+      updatedAt: 1_700_000_000_000,
+    });
+    const { wrapper } = createQueryClientTestHarness();
+
+    render(
+      <ComposerShell>
+        <RunningThreadPickerHarness
+          threadId="thr_handoff_cycle"
+          onSelectedProviderChange={onSelectedProviderChange}
+          withHandoff
+        />
+      </ComposerShell>,
+      { wrapper },
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: /Provider, model and reasoning/i,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("model-picker-auto-prefix")).toBeDefined();
+    });
+
+    const cycleProvider = indexedHandlers.get("modelPicker.cycleProvider");
+    expect(cycleProvider).toBeDefined();
+    act(() => {
+      cycleProvider?.(0, { target: trigger });
+    });
+
+    expect(onSelectedProviderChange).toHaveBeenCalledWith("claude-code");
+    expect(callPluginRpcMock).not.toHaveBeenCalledWith(
+      fetch,
+      "studio",
+      "router.setThreadPinned",
+      expect.anything(),
+    );
+    expect(screen.getByTestId("model-picker-auto-prefix")).toBeDefined();
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    const activeModelButton = within(dialog).getByRole("button", {
+      name: /5\.4/,
+    });
+    const checkIcon = activeModelButton.querySelector('[data-icon="Check"]');
+    expect(checkIcon?.getAttribute("class")).toContain("opacity-100");
   });
 });
