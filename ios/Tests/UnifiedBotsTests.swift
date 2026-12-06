@@ -233,4 +233,80 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertEqual(router.shownBotId, "bot_c")
         XCTAssertEqual(router.path.last, .newConversation(text: "", botId: "bot_c"))
     }
+
+    // MARK: Review fixes coverage
+
+    @MainActor
+    func testBotCollapseStoreReloadUpdatesKeyAndIsolatesServers() throws {
+        let suite = "UnifiedBotsTests.reload.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let serverA = URL(string: "https://server-a-\(UUID().uuidString.lowercased()).invalid")!
+        let serverB = URL(string: "https://server-b-\(UUID().uuidString.lowercased()).invalid")!
+
+        let store = BotCollapseStore(serverURL: serverA, defaults: defaults)
+        store.setCollapsed("bot_a", true)
+        XCTAssertTrue(store.isCollapsed("bot_a"))
+
+        // Switch to server B: loads B's empty state and subsequent writes go to B, not A.
+        store.reload(serverURL: serverB)
+        XCTAssertFalse(store.isCollapsed("bot_a"))
+        store.setCollapsed("bot_b", true)
+        XCTAssertTrue(store.isCollapsed("bot_b"))
+
+        // Reloading A still has only bot_a; reloading B still has only bot_b.
+        XCTAssertEqual(BotCollapseStore(serverURL: serverA, defaults: defaults).collapsed, ["bot_a"])
+        XCTAssertEqual(BotCollapseStore(serverURL: serverB, defaults: defaults).collapsed, ["bot_b"])
+    }
+
+    @MainActor
+    func testSyncWatchedUnwatchesRemovedBots() throws {
+        let spaces = try Self.makeSpaces()
+        let store = BotSpacesStore(serverURL: server)
+        store.seedForDemo(spaces, views: [:])
+        store.syncWatched(bots: spaces.bots, collapsed: [])
+        XCTAssertEqual(store.watched, ["bot_a", "bot_b", "bot_c"])
+
+        // bot_c removed from server spaces
+        let remaining = Array(spaces.bots.prefix(2))
+        store.syncWatched(bots: remaining, collapsed: [])
+        XCTAssertEqual(store.watched, ["bot_a", "bot_b"])
+    }
+
+    func testHomeFeedSectionReconcilesStaleFilters() {
+        XCTAssertNil(HomeFeedSection.reconcileFilter(current: nil, available: ["email"]))
+        XCTAssertEqual(HomeFeedSection.reconcileFilter(current: "email", available: ["email", "calendar"]), "email")
+        XCTAssertNil(HomeFeedSection.reconcileFilter(current: "home_ops", available: ["email", "calendar"]),
+                     "stale filter dropped when switching to a bot without it")
+        XCTAssertNil(HomeFeedSection.reconcileFilter(current: "email", available: []))
+    }
+
+    func testNewThreadBotPickerInstantReadOnlySafety() throws {
+        let instantJSON = #"{"id":"instant","name":"Instant","icon":"ϟ","description":"","model":{"kind":"auto","fast":"","strong":""},"webSearch":true,"changes":"off","bot":"none","workspace":"none","inSidebar":false,"handOffTo":"work"}"#
+        let workJSON = #"{"id":"work","name":"Work","icon":"✳","description":"","model":{"kind":"bot"},"webSearch":true,"changes":"default","bot":"primary","workspace":"bot","inSidebar":true,"handOffTo":null}"#
+        let instant = try JSONDecoder().decode(AskProfile.self, from: Data(instantJSON.utf8))
+        let work = try JSONDecoder().decode(AskProfile.self, from: Data(workJSON.utf8))
+
+        XCTAssertEqual(NewThreadView.botChipTitle(instant: true, botName: "Ada"), "No bot")
+        XCTAssertEqual(NewThreadView.botChipTitle(instant: false, botName: "Ada"), "Ada")
+        XCTAssertEqual(NewThreadView.botChipTitle(instant: false, botName: nil), "Plain thread")
+
+        // Picking Plain thread ("") from Instant switches to Work
+        let plainFromInstant = NewThreadView.resolveBotPick(next: "", currentBotId: "bot_a", instant: true, profiles: [instant, work])
+        XCTAssertTrue(plainFromInstant.allowed)
+        XCTAssertEqual(plainFromInstant.botId, "")
+        XCTAssertEqual(plainFromInstant.switchToProfileId, "work")
+
+        // Re-picking the already-held bot ("bot_a") from Instant still exits Instant into Work
+        let sameBotFromInstant = NewThreadView.resolveBotPick(next: "bot_a", currentBotId: "bot_a", instant: true, profiles: [instant, work])
+        XCTAssertTrue(sameBotFromInstant.allowed)
+        XCTAssertEqual(sameBotFromInstant.botId, "bot_a")
+        XCTAssertEqual(sameBotFromInstant.switchToProfileId, "work")
+
+        // If only read-only profiles exist, stay strictly read-only
+        let readOnlyOnly = NewThreadView.resolveBotPick(next: "bot_a", currentBotId: "", instant: true, profiles: [instant])
+        XCTAssertFalse(readOnlyOnly.allowed)
+        XCTAssertNil(readOnlyOnly.switchToProfileId)
+    }
 }

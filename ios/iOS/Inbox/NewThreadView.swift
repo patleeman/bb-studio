@@ -173,12 +173,18 @@ struct NewThreadView: View {
         restoreDraft()
         await profileStore.load(client)
         // That profile's Bot, once (a draft's picks stay): New opens with it.
-        // When opened from a bot's `+` button, switch out of a read-only default (Instant) to the first writable profile.
+        // When opened from a bot's `+` button (`explicitBot`), keep that botId and switch out of read-only Instant if a writable profile exists.
         guard !appliedProfile, let profile else { return }
         appliedProfile = true
-        if explicitBot, profile.readOnly, let writable = profileSettings?.profiles.first(where: { !$0.readOnly }) {
-            profileId = writable.id
-            apply(writable, resetPicks: false)
+        if explicitBot {
+            if profile.readOnly {
+                if let writable = profileSettings?.profiles.first(where: { !$0.readOnly }) {
+                    profileId = writable.id
+                    apply(writable, resetPicks: false, preserveBot: true)
+                }
+            } else {
+                apply(profile, resetPicks: false, preserveBot: true)
+            }
         } else {
             apply(profile, resetPicks: false)
         }
@@ -220,9 +226,9 @@ struct NewThreadView: View {
         }
     }
 
-    private func apply(_ profile: AskProfile, resetPicks: Bool) {
+    private func apply(_ profile: AskProfile, resetPicks: Bool, preserveBot: Bool = false) {
         if resetPicks { picks = ExecutionChoice() }
-        guard !profile.readOnly else { return }
+        guard !profile.readOnly, !preserveBot else { return }
         let wanted = NewConversationProfile.botId(profile, shown: shownBotId)
         // A Bot this server doesn't list: stay with the one shown.
         guard wanted.isEmpty || bots.isEmpty || bots.contains(where: { $0.id == wanted }) else { return }
@@ -438,32 +444,37 @@ struct NewThreadView: View {
     }
 
     /// Compact inline bot picker: any active Bot, or `Plain thread` (`botId: null`).
-    /// Picking a bot while on a read-only profile (Instant) switches to the first writable profile.
+    /// When `instant` is active, displays "No bot" and uses Menu Buttons so tapping ANY bot
+    /// (including the previously selected one) or `Plain thread` exits Instant into the first
+    /// writable profile; if no writable profile exists, stays strictly read-only.
     private var withChip: some View {
-        let selection = Binding<String>(
-            get: { botId },
-            set: { next in
-                if !next.isEmpty, instant, let writable = profileSettings?.profiles.first(where: { !$0.readOnly }) {
-                    profileId = writable.id
-                    picks = ExecutionChoice()
-                }
-                botId = next
-            }
-        )
+        let labelText = Self.botChipTitle(instant: instant, botName: bot?.name)
         return Menu {
-            Picker("Bot", selection: selection) {
-                ForEach(bots) { each in Text(each.name).tag(each.id) }
-                Text("Plain thread").tag("")
+            ForEach(bots) { each in
+                Button { pickBot(each.id) } label: {
+                    if !instant && botId == each.id {
+                        Label(each.name, systemImage: "checkmark")
+                    } else {
+                        Text(each.name)
+                    }
+                }
             }
-            .pickerStyle(.inline)
+            Divider()
+            Button { pickBot("") } label: {
+                if !instant && botId.isEmpty {
+                    Label("Plain thread", systemImage: "checkmark")
+                } else {
+                    Text("Plain thread")
+                }
+            }
         } label: {
             HStack(spacing: 5) {
-                if let bot {
+                if !instant, let bot {
                     BotAvatar(BotLook(shape: bot.shape, color: bot.color, emoji: bot.avatar), size: 18)
                 } else {
                     Image(systemName: "bubble.left").font(.caption)
                 }
-                Text(bot?.name ?? "Plain thread").lineLimit(1)
+                Text(labelText).lineLimit(1)
                 Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
             }
             .font(.subheadline)
@@ -472,8 +483,34 @@ struct NewThreadView: View {
             .frame(height: 32)
             .background(.fill.tertiary, in: .capsule)
         }
-        .accessibilityLabel("With \(bot?.name ?? "Plain thread")")
+        .accessibilityLabel("With \(labelText)")
         .accessibilityIdentifier("newConversationBot")
+    }
+
+    private func pickBot(_ next: String) {
+        let resolution = Self.resolveBotPick(next: next, currentBotId: botId, instant: instant, profiles: profileSettings?.profiles ?? [])
+        guard resolution.allowed else { return }
+        if let nextProfileId = resolution.switchToProfileId {
+            profileId = nextProfileId
+            picks = ExecutionChoice()
+        }
+        botId = resolution.botId
+    }
+
+    /// Display label for the inline bot picker chip.
+    static func botChipTitle(instant: Bool, botName: String?) -> String {
+        if instant { return "No bot" }
+        return botName ?? "Plain thread"
+    }
+
+    /// Pure transition for picking a bot (or `""` for Plain thread) in the inline bot picker.
+    static func resolveBotPick(next: String, currentBotId: String, instant: Bool, profiles: [AskProfile]) -> (allowed: Bool, botId: String, switchToProfileId: String?) {
+        guard instant else { return (true, next, nil) }
+        guard let writable = profiles.first(where: { !$0.readOnly }) else {
+            // No writable profile exists: remain strictly read-only.
+            return (false, currentBotId, nil)
+        }
+        return (true, next, writable.id)
     }
 
     private var projectChip: some View {

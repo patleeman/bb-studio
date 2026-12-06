@@ -49,16 +49,51 @@ struct HomeFeedSection: View {
     @State private var now = Date()
 
     var body: some View {
-        if store.loaded {
-            let sections = FeedHomeSections.make(next: store.next, later: store.later, inbox: store.inbox, tomorrowEnd: store.day?.tomorrowEnd,
-                                                 filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
-            FeedHomeHeader(store: store, bots: bots, scope: $scope, filter: $filter, now: $now)
-            if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
-                FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
+        Group {
+            if store.loaded {
+                let sections = FeedHomeSections.make(next: store.next, later: store.later, inbox: store.inbox, tomorrowEnd: store.day?.tomorrowEnd,
+                                                     filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
+                FeedHomeHeader(store: store, bots: bots, scope: $scope, filter: $filter, now: $now)
+                if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
+                    FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
+                }
+                FeedInboxSection(store: store, rows: sections.inbox, filtered: filter != nil, now: now)
+                if !store.handled.isEmpty { FeedHandledSection(store: store) }
+            } else if bots.count > 1 {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        BotScopePills(bots: bots, selection: $scope, includeAll: true, showNeedsYou: true)
+                        if let error = store.error {
+                            HStack(spacing: 10) {
+                                Text(error).font(.footnote).foregroundStyle(.secondary)
+                                Spacer(minLength: 4)
+                                Button("Retry") { Task { await store.load() } }
+                                    .font(.footnote.weight(.semibold))
+                                    .accessibilityIdentifier("feedScopeRetry")
+                            }
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
+                    .listRowBackground(Color.clear)
+                }
             }
-            FeedInboxSection(store: store, rows: sections.inbox, filtered: filter != nil, now: now)
-            if !store.handled.isEmpty { FeedHandledSection(store: store) }
         }
+        .onChange(of: store.botId) { _, _ in reconcileFilter() }
+        .onChange(of: store.filters.map(\.id)) { _, _ in reconcileFilter() }
+    }
+
+    private func reconcileFilter() {
+        filter = Self.reconcileFilter(current: filter, available: store.filters.compactMap(\.id))
+    }
+
+    /// Drops `current` when it is no longer present in `available` publisher filters.
+    static func reconcileFilter(current: String?, available: [String]) -> String? {
+        guard let current else { return nil }
+        return available.contains(current) ? current : nil
     }
 }
 
@@ -98,8 +133,6 @@ struct FeedHomeHeader: View {
             }
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
             .listRowBackground(Color.clear)
-            .onChange(of: store.botId) { _, _ in clearStaleFilter() }
-            .onChange(of: store.filters.map(\.id)) { _, _ in clearStaleFilter() }
             .task {
                 // The now-line and "in 12m" move with the clock.
                 while !Task.isCancelled {
@@ -108,11 +141,6 @@ struct FeedHomeHeader: View {
                 }
             }
         }
-    }
-
-    private func clearStaleFilter() {
-        guard let current = filter else { return }
-        if !store.filters.contains(where: { $0.id == current }) { filter = nil }
     }
 }
 

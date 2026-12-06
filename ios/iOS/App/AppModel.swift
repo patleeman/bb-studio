@@ -150,6 +150,7 @@ final class AppModel: ObservableObject {
         BBClient.storedServerURL = url
         StudioStore.shared = StudioStore()
         BotSpacesStore.shared = BotSpacesStore(serverURL: url)
+        BotCollapseStore.shared.reload(serverURL: url)
         PagesStore.shared = PagesStore()
         MutedThreads.shared = MutedThreads()
         ThreadTitles.store.titles = [:]

@@ -123,9 +123,9 @@ struct MemoryAllBotsList: View {
                 Section {
                     switch layer {
                     case .core:
-                        CoreLayerContent(store: botStore, showInlineLoad: true)
+                        CoreLayerContent(store: botStore, showInlineLoad: true, inSection: true)
                     case .skills:
-                        SkillsLayerContent(store: botStore, newSkillRow: true, showInlineLoad: true)
+                        SkillsLayerContent(store: botStore, newSkillRow: true, showInlineLoad: true, inSection: true)
                     case .history:
                         HistoryLayerContent(store: botStore, mode: .summaries, query: "", open: { item in
                             Router.shared.shownBotId = each.id
@@ -238,13 +238,12 @@ struct MemoryPages: View {
     }
 
     private var pages: some View {
-        let store = MemoryStore.shared(botId: targetBotId, client: app.client)
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             Group {
                 if isAll {
                     MemoryAllBotsList(bots: bots, layer: .core, open: open)
                 } else {
-                    CoreLayerView(store: store)
+                    CoreLayerView(store: MemoryStore.shared(botId: targetBotId, client: app.client))
                 }
             }
             .frame(width: split.conversation)
@@ -257,7 +256,7 @@ struct MemoryPages: View {
                 if isAll {
                     MemoryAllBotsList(bots: bots, layer: layer, open: open)
                 } else {
-                    MemoryBrowsePage(store: store, layer: $layer, searching: $searching, open: open)
+                    MemoryBrowsePage(store: MemoryStore.shared(botId: targetBotId, client: app.client), layer: $layer, searching: $searching, open: open)
                 }
             }
             .frame(maxWidth: .infinity)

@@ -81,7 +81,11 @@ struct ShellRoot: View {
     }
 
     /// Home first; Conversations' column (two pages) on the last conversation shown.
+    /// Also watches all expanded bots as soon as spaces load so Search and the Conversations tab badge stay complete.
     private func land() {
+        if let bots = store.spaces?.bots, bots.count > 1 {
+            store.syncWatched(bots: bots, collapsed: BotCollapseStore.shared.collapsed)
+        }
         router.land(store) { bot, main in ShellMemory.opening(main: main, botId: bot.id, store: store) }
         #if DEBUG
         if !ShellMemory.qaOpened, let id = ShellMemory.qaConversation, router.path.isEmpty, store.spaces != nil {
@@ -412,10 +416,11 @@ struct ShellDestination: View {
 }
 
 extension ShellDestination {
-    /// New conversation started: sync active bot context without wiping the stack, then open the conversation.
+    /// New conversation started: sync active bot context without wiping the stack, auto-expand if collapsed, then open the conversation.
     private func started(_ id: String, botId: String?) {
         Task {
             if let botId {
+                BotCollapseStore.shared.setCollapsed(botId, false)
                 store.watch(botId, fetch: false)
                 router.shownBotId = botId
             }

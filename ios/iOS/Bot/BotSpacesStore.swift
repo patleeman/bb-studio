@@ -88,12 +88,12 @@ final class BotSpacesStore: ObservableObject {
     }
 
     /// Watches every expanded Bot so the unified Conversations list stays live,
-    /// and unwatches collapsed Bots to avoid unnecessary refreshes.
+    /// and unwatches collapsed or removed Bots to avoid unnecessary refreshes.
     func syncWatched(bots: [BotSpace], collapsed: Set<String>) {
         guard !bots.isEmpty else { return }
         let expanded = Set(bots.map(\.id)).subtracting(collapsed)
         for id in expanded { watch(id) }
-        for id in collapsed where watched.contains(id) { unwatch(id) }
+        for id in watched.subtracting(expanded) { unwatch(id) }
     }
 
     /// Whether a thread is one of the Bots' conversations or workers: nil while
@@ -332,7 +332,7 @@ final class BotCollapseStore: ObservableObject {
 
     @Published private(set) var collapsed: Set<String>
     private let defaults: UserDefaults
-    private let key: String
+    private var key: String
 
     init(serverURL: URL = ServerScope.selectedURL, defaults: UserDefaults = AppGroup.defaults) {
         self.defaults = defaults
@@ -361,7 +361,7 @@ final class BotCollapseStore: ObservableObject {
     }
 
     func reload(serverURL: URL) {
-        let nextKey = ServerScope.key("collapsedBots", serverURL: serverURL)
-        collapsed = Set(defaults.stringArray(forKey: nextKey) ?? [])
+        key = ServerScope.key("collapsedBots", serverURL: serverURL)
+        collapsed = Set(defaults.stringArray(forKey: key) ?? [])
     }
 }
