@@ -3706,8 +3706,9 @@ public enum Studio {
     public var madeIn: BotLibraryOutputItemsItemMadeIn?
     public var starred: Bool?
     public var byBot: Bool?
+    public var botId: String?
 
-    public init(pluginId: String? = nil, id: String? = nil, title: String? = nil, kind: BotLibraryOutputItemsItemKind? = nil, type: String? = nil, format: String? = nil, href: String? = nil, updatedAt: Double? = nil, createdAt: Double? = nil, madeIn: BotLibraryOutputItemsItemMadeIn? = nil, starred: Bool? = nil, byBot: Bool? = nil) {
+    public init(pluginId: String? = nil, id: String? = nil, title: String? = nil, kind: BotLibraryOutputItemsItemKind? = nil, type: String? = nil, format: String? = nil, href: String? = nil, updatedAt: Double? = nil, createdAt: Double? = nil, madeIn: BotLibraryOutputItemsItemMadeIn? = nil, starred: Bool? = nil, byBot: Bool? = nil, botId: String? = nil) {
       self.pluginId = pluginId
       self.id = id
       self.title = title
@@ -3720,6 +3721,7 @@ public enum Studio {
       self.madeIn = madeIn
       self.starred = starred
       self.byBot = byBot
+      self.botId = botId
     }
   }
 

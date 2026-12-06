@@ -4,6 +4,7 @@
 // BB's composer) and Next profile, which switches it, and the composer's draft (the Instant chats under it filter by
 // it).
 import { useSyncExternalStore } from "react";
+import type { BotSpace } from "../../bot/threads-contract";
 import type { Profile } from "../profiles";
 
 type Listener = () => void;
@@ -18,14 +19,28 @@ function store<T>(initial: T) {
   };
 }
 
-/** A request to show New with a profile (null: the default for New); `n` counts requests, so the same one twice still lands. */
-export interface NewRequest { profileId: string | null; n: number }
-const request = store<NewRequest>({ profileId: null, n: 0 });
+/** A request to show New with a profile (null: the default for New) and optional pre-selected botId; `n` counts requests, so the same one twice still lands. */
+export interface NewRequest { profileId: string | null; botId: string | null; n: number }
+const request = store<NewRequest>({ profileId: null, botId: null, n: 0 });
 
-/** BB's Mod+N, the New row: New opens (again) with this profile, or the default. */
-export function requestNew(profileId: string | null = null): void { request.set({ profileId, n: request.get().n + 1 }); }
+/** BB's Mod+N, the New row, or a bot's + button: New opens (again) with this profile/bot, or the default. */
+export function requestNew(profileId: string | null = null, botId: string | null = null): void {
+  request.set({ profileId, botId, n: request.get().n + 1 });
+}
 export function newRequest(): NewRequest { return request.get(); }
 export function useNewRequest(): NewRequest { return useSyncExternalStore(request.subscribe, request.get, request.get); }
+
+/** What the open New page offers the composer's inline bot picker; null while no New page is open. */
+export type NewPageBotOption = Pick<BotSpace, "id" | "name" | "avatar" | "shape" | "color">;
+export interface NewPageBotPicker {
+  bots: readonly NewPageBotOption[];
+  /** Selected bot id, or null for a plain thread (no bot). */
+  botId: string | null;
+  pick(botId: string | null): void;
+}
+const botPicker = store<NewPageBotPicker | null>(null);
+export function setNewPageBotPicker(next: NewPageBotPicker | null): void { botPicker.set(next); }
+export function useNewPageBotPicker(): NewPageBotPicker | null { return useSyncExternalStore(botPicker.subscribe, botPicker.get, botPicker.get); }
 
 /** What the open New page offers the composer's picker; null while no New page is open. */
 export interface NewPagePicker { profiles: readonly Profile[]; current: Profile; pick(profileId: string): void }
@@ -65,4 +80,4 @@ export function setNewPageDraft(text: string): void { draft.set(text); }
 export function useNewPageDraft(): string { return useSyncExternalStore(draft.subscribe, draft.get, draft.get); }
 
 /** For tests. */
-export function resetNewPage(): void { request.set({ profileId: null, n: 0 }); picker.set(null); draft.set(""); }
+export function resetNewPage(): void { request.set({ profileId: null, botId: null, n: 0 }); picker.set(null); botPicker.set(null); draft.set(""); }

@@ -27020,6 +27020,12 @@
                 },
                 "byBot": {
                   "type": "boolean"
+                },
+                "botId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

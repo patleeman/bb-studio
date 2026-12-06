@@ -11,6 +11,8 @@ import { detail, itemLine } from "./home-format";
 
 const state = vi.hoisted(() => ({
   overview: null as unknown,
+  spaces: null as unknown,
+  liveCalls: [] as [string, unknown][],
   answers: {} as Record<string, unknown>,
   call: vi.fn(async (method: string, _input: unknown) => (method in state.answers ? state.answers[method] : { probation: false }) as unknown),
   refresh: vi.fn(),
@@ -24,11 +26,14 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
 vi.mock("../../kit/ui/icon", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
 vi.mock("../../ui/live", () => ({
   useCall: () => state.call,
-  useLive: () => ({ data: state.overview, error: null, loading: false, refresh: state.refresh }),
+  useLive: (method: string, input?: unknown) => {
+    state.liveCalls.push([method, input]);
+    return { data: method === "bot_spaces" ? state.spaces : state.overview, error: null, loading: false, refresh: state.refresh };
+  },
 }));
 vi.mock("../../kit/app/index", () => ({ openAppPath: state.navigate, studioPath: (kind: string) => `/studio/${kind}` }));
 vi.mock("../../links/open", () => ({ useOpenLink: () => state.open }));
-vi.mock("../../ui/bot-page", () => ({ BotPageLayout: ({ children, testId, actions }: { children?: ReactNode; testId?: string; actions?: ReactNode }) => <div data-testid={testId}>{actions}{children}</div> }));
+vi.mock("../../ui/bot-page", () => ({ BotPageLayout: ({ children, testId, actions, toolbar }: { children?: ReactNode; testId?: string; actions?: ReactNode; toolbar?: ReactNode }) => <div data-testid={testId}>{actions}{toolbar}{children}</div> }));
 vi.mock("../../ask/ui/AskView", () => ({ AskView: ({ id }: { id: string }) => <div data-testid="ask-pane" data-ask={id} data-ask-id={id}><button type="button" data-testid="ask-pane-inner" /></div> }));
 vi.mock("../../kit/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children, open }: { children?: ReactNode; open?: boolean }) => <div data-open={open ? "" : undefined}>{children}</div>,
@@ -61,6 +66,8 @@ beforeEach(() => {
   // mockReset puts back vi.fn's own implementation, which answers from state.answers.
   state.call.mockReset(); state.refresh.mockClear(); state.open.mockClear(); state.navigate.mockClear();
   state.answers = {};
+  state.spaces = null;
+  state.liveCalls = [];
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
 
@@ -1174,5 +1181,36 @@ describe("a text card's HTML body", () => {
     card(update());
     expect($("[data-testid=feed-primary]")?.textContent).toBe("OK");
     expect(update().actions.map((action) => action.id)).toEqual(["read", "save_page", "snooze", "wont_do"]);
+  });
+});
+
+describe("Home bot-scope pill bar", () => {
+  it("hides the pill bar with one bot, defaults to All with multiple bots, and filters by bot on click", () => {
+    const now = Date.UTC(2026, 11, 1, 15);
+    const day = homeDay(now, "UTC");
+    state.overview = { botId: "*", now, day, held: [], ...homeView({ items: [], snoozed: [], handled: [], filters: [], now, day }) };
+    state.spaces = { bots: [{ id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, needsYou: false }], currentBotId: "bot_a" };
+    render(<FeedPage />);
+    expect($("[data-testid=bot-scope-pills]")).toBeNull();
+
+    state.liveCalls = [];
+    state.spaces = {
+      bots: [
+        { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, needsYou: false },
+        { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, needsYou: true },
+      ],
+      currentBotId: "bot_a",
+    };
+    render(<FeedPage key="multi" />);
+    const pills = [...container.querySelectorAll<HTMLButtonElement>("[data-testid=bot-scope-pill]")];
+    expect(pills.map((p) => p.dataset.botScope)).toEqual(["all", "bot_a", "bot_b"]);
+    expect(pills.map((p) => p.textContent?.trim())).toEqual(["All", "⚡Alpha", "★Beta"]);
+    expect(pills[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(state.liveCalls.some(([method, input]) => method === "feed.home" && (input as { botId?: string })?.botId === "*")).toBe(true);
+
+    state.liveCalls = [];
+    click(pills[2]!);
+    expect(pills[2]!.getAttribute("aria-pressed")).toBe("true");
+    expect(state.liveCalls.some(([method, input]) => method === "feed.home" && (input as { botId?: string })?.botId === "bot_b")).toBe(true);
   });
 });

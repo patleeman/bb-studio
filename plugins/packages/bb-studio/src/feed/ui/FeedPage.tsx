@@ -14,12 +14,13 @@ import { Icon } from "../../kit/ui/icon";
 import { SIGNALS_PATH } from "../../signals/ui/route";
 import { errorMessage } from "../../kit/format";
 import { BotPageLayout } from "../../ui/bot-page";
+import { ALL_BOTS_SCOPE, BotScopePills, type BotScopeValue } from "../../ui/BotScopePills";
 import { useCall, useLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
 import { keyInScope } from "../../ui/typing-target";
 import { SAFE_HREF } from "../validate";
 import { outcomeWords } from "../actions";
-import { FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
+import { ALL_BOTS_ID, FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
 import { AskChat } from "./AskChat";
 import { AskView } from "../../ask/ui/AskView";
 import { closeHomeAsk, useHomeAsk } from "../../ask/ui/state";
@@ -53,15 +54,24 @@ function useNow(stepMs = 30_000): number {
 
 export default function FeedPage({ botId }: { botId?: string }) {
   const [timeZone] = useState(userZone);
-  const home = useLive("feed.home", { ...(botId ? { botId } : {}), timeZone }, { pollMs: 60_000 });
+  const spaces = useLive("bot_spaces", {}, { pollMs: 120_000 });
+  const bots = useMemo(() => (Array.isArray(spaces.data?.bots) ? spaces.data.bots : []), [spaces.data]);
+  const [scope, setScope] = useState<BotScopeValue | null>(botId ?? null);
+  useEffect(() => { setScope(botId ?? null); }, [botId]);
+  const multiBot = bots.length >= 2;
+  const effectiveScope: BotScopeValue = scope ?? (multiBot ? ALL_BOTS_SCOPE : (botId ?? bots[0]?.id ?? ALL_BOTS_SCOPE));
+  const queryBotId = multiBot
+    ? (effectiveScope === ALL_BOTS_SCOPE ? ALL_BOTS_ID : effectiveScope)
+    : botId;
+  const home = useLive("feed.home", { ...(queryBotId ? { botId: queryBotId } : {}), timeZone }, { pollMs: 60_000 });
   const call = useCall();
   // Deep views go through the link router, as a Bot page's rows do: beside the page in the workbench, URLs outside.
   const open = useOpenLink();
   const { refresh } = home;
-  const target = home.data?.botId ?? botId ?? null;
+  const target = queryBotId ?? home.data?.botId ?? null;
   useRealtime(FEED_CHANGED_CHANNEL, useCallback((event: unknown) => {
     const changed = event as FeedChanged | null;
-    if (!changed || !target || changed.botId === target) refresh();
+    if (!changed || !target || target === ALL_BOTS_ID || changed.botId === target) refresh();
   }, [refresh, target]));
   const now = useNow();
 
@@ -291,7 +301,9 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const meeting = focused && (focused.kind === "event" || focused.kind === "invite");
 
   return (
-    <BotPageLayout title="Home" testId="feed-page" fill actions={
+    <BotPageLayout title="Home" testId="feed-page" fill
+      toolbar={multiBot ? <div className="mb-2 flex items-center"><BotScopePills bots={bots} value={effectiveScope} onChange={setScope} showNeedsYou /></div> : undefined}
+      actions={
       <>
         <span className="hidden items-center gap-1 text-xs text-muted-foreground @3xl/bot-page:flex">Search <Kbd>/</Kbd> · Filter <Kbd>⌘K</Kbd> · Keys <Kbd>?</Kbd></span>
         <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}

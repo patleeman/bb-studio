@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   bot: null as unknown,
+  spaces: null as unknown,
   call: vi.fn(async (_method: string, _input: unknown): Promise<unknown> => ({ threadId: "thr_new", projectId: "proj_personal" })),
   toThread: vi.fn(),
   composer: null as null | { props: Record<string, unknown>; submit(request: unknown): Promise<void> },
@@ -18,7 +19,7 @@ vi.mock("../../ask/ui/use-profiles", () => ({ useProfiles: () => ({ value: state
 vi.mock("../../ask/ui/use-ask", () => ({ useAskList: () => state.asks }));
 vi.mock("../live", () => ({
   useCall: () => state.call,
-  useLive: () => ({ data: state.bot, error: null, loading: false, refresh: () => {} }),
+  useLive: (method: string) => ({ data: method === "bot_spaces" ? state.spaces : state.bot, error: null, loading: false, refresh: () => {} }),
 }));
 vi.mock("../../kit/app/index", () => ({ StudioBar: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("../page-bar", () => ({ PageBar: ({ title, detail }: { title: string; detail?: string }) => <div data-testid="page-bar"><h1 data-testid="page-bar-title">{title}</h1>{detail ? <span data-testid="page-bar-detail">{detail}</span> : null}</div> }));
@@ -37,7 +38,7 @@ vi.mock("@get-bb/plugin-sdk/app", async () => {
 });
 
 import { defaultProfiles } from "../../ask/profiles";
-import { nextProfileId, requestNew, resetNewPage, setNewPageDraft, useNewPagePicker, type NewPagePicker } from "../../ask/ui/new-page";
+import { nextProfileId, requestNew, resetNewPage, setNewPageDraft, useNewPageBotPicker, useNewPagePicker, type NewPageBotPicker, type NewPagePicker } from "../../ask/ui/new-page";
 import { isNextProfileKey, NewConversationPage, profilePreset, READ_ONLY_CSS, REFOCUS_AFTER_MS, requestText, START_PAGE_CSS } from "./NewConversation";
 import { newConversationPath, newConversationRoute } from "./new-conversation";
 
@@ -51,6 +52,7 @@ beforeEach(() => {
   state.call.mockClear();
   state.toThread.mockClear();
   state.composer = null;
+  state.spaces = null;
   // Most of these are about Work: the Bot's conversation.
   state.profiles = { ...defaultProfiles(), newDefault: "work" };
   state.asks = [];
@@ -289,4 +291,37 @@ it("picks the next profile, wrapping, and the first for an unknown one", () => {
   expect(nextProfileId(profiles, "a", -1)).toBe("c");
   expect(nextProfileId(profiles, "gone")).toBe("a");
   expect(nextProfileId([{ id: "a" }], "a")).toBeNull();
+});
+
+it("publishes an inline bot picker defaulting to active bot, respecting per-bot + pre-selection, and switching target bot or plain thread", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
+      { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, primary: false, mainThreadId: "thr_b", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_a",
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_personal" /><Spy /></>); });
+  // Defaults to the active bot, with no extra heading above the composer.
+  expect(botPicker!.botId).toBe("bot_a");
+  expect(botPicker!.bots.map((b) => b.id)).toEqual(["bot_a", "bot_b"]);
+
+  // Switch target bot in one click.
+  await act(async () => { botPicker!.pick("bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
+
+  // Switch to plain thread (no bot) -> submits via ask.start.
+  await act(async () => { botPicker!.pick(null); });
+  expect(botPicker!.botId).toBeNull();
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ text: "Hi", origin: "new" }));
+
+  // Respects per-bot + button pre-selection.
+  await act(async () => { requestNew(null, "bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
 });

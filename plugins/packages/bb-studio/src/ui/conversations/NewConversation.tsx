@@ -23,7 +23,7 @@
 // main view draws no page card (START_PAGE_CSS), so the composer's own glass
 // card is alone on the scene.
 import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { StudioBar } from "../../kit/app/index";
 import { PageBar } from "../page-bar";
 import { errorMessage } from "../../kit/format";
@@ -34,7 +34,7 @@ import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
 import { shortAge } from "./model";
 import { isReadOnly, parseAutoModel, profileById, type Profile } from "../../ask/profiles";
-import { cycleNewPageProfile, setNewPagePicker, useNewPageDraft, useNewRequest } from "../../ask/ui/new-page";
+import { cycleNewPageProfile, setNewPageBotPicker, setNewPagePicker, useNewPageDraft, useNewRequest } from "../../ask/ui/new-page";
 import { useAskList } from "../../ask/ui/use-ask";
 import { useProfiles } from "../../ask/ui/use-profiles";
 import type { AskView } from "../../ask/contract";
@@ -116,8 +116,11 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const settings = useProfiles().value;
   const asked = useNewRequest();
   const [picked, setPicked] = useState<string | null>(asked.profileId);
+  const [selectedBot, setSelectedBot] = useState<string | null | undefined>(asked.botId ?? undefined);
   const [focus, setFocus] = useState(1);
   const pageRef = useRef<HTMLDivElement>(null);
+  const spaces = useLive("bot_spaces", {}, { pollMs: 120_000 });
+  const bots = useMemo(() => (Array.isArray(spaces.data?.bots) ? spaces.data.bots : []), [spaces.data]);
   // Focus the composer now, and again once painted and once landing is done, unless it has focus by then.
   const settleFocus = useCallback(() => {
     setFocus((n) => n + 1);
@@ -129,8 +132,12 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     const timer = setTimeout(again, REFOCUS_AFTER_MS);
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, []);
-  // Mod+N and the New row (again): back to the profile they ask for (the default), the composer focused.
-  useEffect(() => { setPicked(asked.profileId); }, [asked.n, asked.profileId]);
+  // Mod+N, the New row, or a bot's + button: back to the profile/bot they ask for (or the default), the composer focused.
+  useEffect(() => {
+    setPicked(asked.profileId);
+    setSelectedBot(asked.botId ?? undefined);
+  }, [asked.n, asked.profileId, asked.botId]);
+  useEffect(() => { setSelectedBot(asked.botId ?? undefined); }, [botId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => settleFocus(), [asked.n, settleFocus]);
   const profile = settings ? profileById(settings, picked) ?? profileById(settings, settings.newDefault) ?? settings.profiles[0] ?? null : null;
   // Another profile remounts the composer (and the picker's menu, closing, hands focus back to its button): focus stays in the composer.
@@ -149,7 +156,24 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     return () => setNewPagePicker(null);
   }, [settings, profile]);
   const readOnly = !!profile && isReadOnly(profile);
-  const bot = profileBot(profile, botId);
+  const defaultBot = profileBot(profile, botId);
+  const bot = selectedBot !== undefined ? selectedBot : defaultBot;
+  const pickerBotId = selectedBot !== undefined ? selectedBot : (profile?.bot === "none" && !readOnly ? null : (bot ?? botId));
+  useEffect(() => {
+    if (!bots.length) { setNewPageBotPicker(null); return; }
+    setNewPageBotPicker({
+      bots,
+      botId: pickerBotId,
+      pick: (nextBotId) => {
+        setSelectedBot(nextBotId);
+        if (nextBotId !== null && readOnly && settings) {
+          const work = settings.profiles.find((each) => !isReadOnly(each));
+          if (work) setPicked(work.id);
+        }
+      },
+    });
+    return () => setNewPageBotPicker(null);
+  }, [bots, pickerBotId, readOnly, settings]);
   const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
   const [error, setError] = useState<string | null>(null);
   const botView = view.data?.bot ?? null;
@@ -176,7 +200,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   };
 
   return (
-    <div ref={pageRef} onKeyDown={onKeyDown} data-testid="new-conversation-page" data-profile={profile?.id ?? ""} {...{ [START_PAGE_ATTRIBUTE]: "" }} {...(readOnly ? { "data-read-only": "" } : {})} className="flex h-full min-h-0 flex-col text-foreground">
+    <div ref={pageRef} onKeyDown={onKeyDown} data-testid="new-conversation-page" data-profile={profile?.id ?? ""} data-bot={bot ?? ""} {...{ [START_PAGE_ATTRIBUTE]: "" }} {...(readOnly ? { "data-read-only": "" } : {})} className="flex h-full min-h-0 flex-col text-foreground">
       <style>{`${START_PAGE_CSS}\n${READ_ONLY_CSS}`}</style>
       {glass ? <StudioBar slotOnly><span hidden /></StudioBar> : <PageBar title="New" detail={profile ? profile.name : botView?.name} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -185,10 +209,10 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
             <NewThreadComposer
-              key={`${botId}:${profile?.id ?? ""}`}
+              key={`${bot ?? "none"}:${profile?.id ?? ""}`}
               className="studio-conversation-composer"
               layout="document"
-              draftKey={`studio-bot-new:${botId}`}
+              draftKey={`studio-bot-new:${bot ?? "none"}`}
               focusRequest={focus}
               placeholder={readOnly ? "Ask anything…" : undefined}
               {...(projectId && !readOnly ? { defaultProjectId: projectId } : {})}

@@ -151,6 +151,8 @@ export type PublishResult =
 
 const FEED_REPLY_KEEP_MS = 7 * 24 * 60 * 60_000;
 
+import { ALL_BOTS_ID } from "./contract";
+
 export class FeedStore {
   private readonly legacyCloses: LegacyCloses;
 
@@ -474,22 +476,33 @@ export class FeedStore {
     })();
   }
 
-  /** Items in these states for a Bot, high priority first, then newest. */
+  /** Items in these states for a Bot (or all Bots when botId is "*"), high priority first, then newest. */
   list(botId: string, states: FeedState[]): FeedItem[] {
     const marks = states.map(() => "?").join(",");
     const order = states.length === 1 && states[0] === "snoozed" ? "snooze_until ASC" : `${PRIORITY_ORDER}, created_at DESC`;
     const now = this.now();
+    if (botId === ALL_BOTS_ID) {
+      return (this.db.prepare(`SELECT * FROM feed_items WHERE state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) AND (ends_at IS NULL OR ends_at > ?) ORDER BY ${order}`).all(...states, now, now) as Row[]).map(this.toItem);
+    }
     return (this.db.prepare(`SELECT * FROM feed_items WHERE bot_id = ? AND state IN (${marks}) AND (expires_at IS NULL OR expires_at > ?) AND (ends_at IS NULL OR ends_at > ?) ORDER BY ${order}`).all(botId, ...states, now, now) as Row[]).map(this.toItem);
   }
 
   /** Open (new) items for the sidebar's count, held publishers' left out. */
   count(botId: string): number {
+    if (botId === ALL_BOTS_ID) {
+      return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items i LEFT JOIN feed_publishers p ON p.bot_id = i.bot_id AND p.publisher_type = i.publisher_type AND p.publisher_id = i.publisher_id
+        WHERE i.state = 'new' AND (i.expires_at IS NULL OR i.expires_at > @now) AND (i.ends_at IS NULL OR i.ends_at > @now) AND p.probation_since IS NULL AND i.kind <> 'digest'`).get({ now: this.now() }) as { n: number }).n;
+    }
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM feed_items i LEFT JOIN feed_publishers p ON p.bot_id = i.bot_id AND p.publisher_type = i.publisher_type AND p.publisher_id = i.publisher_id
       WHERE i.bot_id = ? AND i.state = 'new' AND (i.expires_at IS NULL OR i.expires_at > @now) AND (i.ends_at IS NULL OR i.ends_at > @now) AND p.probation_since IS NULL AND i.kind <> 'digest'`).get(botId, { now: this.now() }) as { n: number }).n;
   }
 
-  /** "type:id" of a Bot's publishers on probation, in one query. */
+  /** "type:id" of a Bot's publishers on probation, in one query (or "botId:type:id" for "*"). */
   onProbationSet(botId: string): Set<string> {
+    if (botId === ALL_BOTS_ID) {
+      return new Set((this.db.prepare("SELECT bot_id, publisher_type, publisher_id FROM feed_publishers WHERE probation_since IS NOT NULL").all() as { bot_id: string; publisher_type: string; publisher_id: string }[])
+        .map((row) => `${row.bot_id}:${row.publisher_type}:${row.publisher_id}`));
+    }
     return new Set((this.db.prepare("SELECT publisher_type, publisher_id FROM feed_publishers WHERE bot_id = ? AND probation_since IS NOT NULL").all(botId) as { publisher_type: string; publisher_id: string }[])
       .map((row) => `${row.publisher_type}:${row.publisher_id}`));
   }
@@ -502,6 +515,9 @@ export class FeedStore {
 
   /** Items done since `since` (Done, a close action, or resolved); Won't do and Dismiss don't count. */
   doneSince(botId: string, since: number): number {
+    if (botId === ALL_BOTS_ID) {
+      return (this.db.prepare("SELECT COUNT(*) AS n FROM feed_items WHERE state = 'done' AND closed_at >= ?").get(since) as { n: number }).n;
+    }
     return (this.db.prepare("SELECT COUNT(*) AS n FROM feed_items WHERE bot_id = ? AND state = 'done' AND closed_at >= ?").get(botId, since) as { n: number }).n;
   }
 
@@ -531,8 +547,11 @@ export class FeedStore {
 
   /** Items closed since `since`, counted by how they ended (archived, sent, wont_do, dismissed…). */
   outcomesSince(botId: string, since: number): Record<string, number> {
-    const rows = this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
-      WHERE bot_id = ? AND state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? AND COALESCE(closed_as, '') != 'moved' GROUP BY 1`).all(botId, since) as { outcome: string; n: number }[];
+    const rows = (botId === ALL_BOTS_ID
+      ? this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
+          WHERE state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? AND COALESCE(closed_as, '') != 'moved' GROUP BY 1`).all(since)
+      : this.db.prepare(`SELECT COALESCE(closed_as, state) AS outcome, COUNT(*) AS n FROM feed_items
+          WHERE bot_id = ? AND state IN ('done','dismissed','expired','wont_do') AND closed_at >= ? AND COALESCE(closed_as, '') != 'moved' GROUP BY 1`).all(botId, since)) as { outcome: string; n: number }[];
     // A script's "already_archived" (done before the user got to it) counts as archived.
     const counts: Record<string, number> = {};
     for (const row of rows) {
@@ -602,6 +621,9 @@ export class FeedStore {
 
   /** A Bot's handled rows since `since` that the user hasn't cleared, newest first. */
   handledSince(botId: string, since: number): HandledRow[] {
+    if (botId === ALL_BOTS_ID) {
+      return (this.db.prepare("SELECT * FROM feed_handled WHERE at >= ? AND cleared_at IS NULL ORDER BY at DESC").all(since) as HandledDbRow[]).map(handledRow);
+    }
     return (this.db.prepare("SELECT * FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL ORDER BY at DESC").all(botId, since) as HandledDbRow[]).map(handledRow);
   }
 

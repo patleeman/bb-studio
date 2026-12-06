@@ -1207,9 +1207,11 @@ export class FeedService {
     const items: FeedItem[] = [];
     const held = new Map<string, { publisher: FeedItem["publisher"]; items: FeedItem[] }>();
     const probation = this.deps.store.onProbationSet(target);
+    const allBots = target === "*";
     for (const item of open) {
-      if (!probation.has(`${item.publisher.type}:${item.publisher.id}`)) { items.push(item); continue; }
-      const key = `${item.publisher.type}:${item.publisher.id}`;
+      const probKey = allBots ? `${item.botId}:${item.publisher.type}:${item.publisher.id}` : `${item.publisher.type}:${item.publisher.id}`;
+      if (!probation.has(probKey)) { items.push(item); continue; }
+      const key = allBots ? probKey : `${item.publisher.type}:${item.publisher.id}`;
       const group = held.get(key) ?? { publisher: item.publisher, items: [] };
       group.items.push(item);
       held.set(key, group);

@@ -167,6 +167,8 @@ const libraryItem = z.object({
   madeIn: z.object({ threadId: z.string(), title: z.string(), kind, conversationId: z.string().nullable(), conversationTitle: z.string().nullable() }).nullable(),
   starred: z.boolean().optional(),
   byBot: z.boolean().optional(),
+  /** The Bot that owns this item (used for subtle bot badges in All-bot Library view). */
+  botId: z.string().nullable().optional(),
 });
 
 /** A conversation in Recently deleted (src/bot-trash.ts): BB deletes it for good at `purgeAt`. */

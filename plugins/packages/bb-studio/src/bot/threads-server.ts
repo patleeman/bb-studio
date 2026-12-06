@@ -175,7 +175,7 @@ export function libraryItems(input: {
     const rec = origin ? input.record(origin) : null;
     const maker = origin ? null : input.botItems?.get(key) ?? null;
     const owner = rec?.botId ?? maker ?? input.primaryId;
-    if (owner !== input.botId) continue;
+    if (input.botId !== "*" && owner !== input.botId) continue;
     const conversationId = rec ? (rec.kind === "conversation" ? rec.threadId : rec.ownerConversationId) : null;
     const info = itemType(item.type);
     result.push({
@@ -184,6 +184,7 @@ export function libraryItems(input: {
       madeIn: origin ? { threadId: origin, title: input.title(origin), kind: rec?.kind ?? "conversation", conversationId, conversationTitle: conversationId ? input.title(conversationId) : null } : null,
       starred: input.starred?.has(key) ?? false,
       byBot: !!maker,
+      botId: owner ?? null,
     });
   }
   return result.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -738,7 +739,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   };
 
   const library = async (botId: string | undefined) => {
-    const id = botOrCurrent(botId);
+    const id = botId === "*" ? "*" : botOrCurrent(botId);
     if (!id) return { botId: null, items: [] };
     const origins = deps.originThreads();
     const creators = deps.creatorThreads?.() ?? new Map<string, string>();
