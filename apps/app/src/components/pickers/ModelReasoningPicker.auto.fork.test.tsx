@@ -308,11 +308,11 @@ describe("useNewThreadAutoRouter and request shaping", () => {
           resetKey: "proj_1\0",
           seedProviderId: undefined,
           seedModel: undefined,
-          isProviderLocked: () => true,
         }),
       { wrapper },
     );
-    expect(locked.result.current.isAutoActive()).toBe(false);
+    expect(locked.result.current.isAutoActive(true)).toBe(false);
+    expect(locked.result.current.isAutoActive(false)).toBe(true);
 
     const seeded = renderHook(
       () =>
