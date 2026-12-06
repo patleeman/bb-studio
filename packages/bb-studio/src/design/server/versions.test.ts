@@ -67,7 +67,7 @@ describe("screen versions", () => {
 
   it("makes each screen that exists before the migration its version 1", async () => {
     const { MIGRATIONS: STUDIO } = await import("../../migrations");
-    const last = STUDIO.at(-1)!;
+    const last = STUDIO.find((sql) => sql?.includes("design_screen_versions"))!;
     expect(last).toContain("design_screen_versions");
     expect(MIGRATIONS.at(-1)).toBe(last);
     const db = new Database(":memory:");

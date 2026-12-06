@@ -58,6 +58,8 @@ import { resumeLog } from "./auto-resume";
 import { compileSchedule, describeSchedule, endOfDay, fromHeartbeat, localZone, type Schedule, type Trigger } from "./schedule";
 import { isScheduleId, scheduleKey, type EngineScheduler } from "./triggers/scheduler";
 import { threadModel } from "./thread-model";
+import type { RouterRequirements } from "./router/contract";
+import type { RouterRole } from "./router/shared";
 
 type Sdk = BbPluginApi["sdk"];
 export type AutomationKind = "checkin" | "runner" | "reminder" | "watcher";
@@ -87,7 +89,7 @@ export const WATCHER_GONE = "Its bb automation was deleted in bb; turn it off an
 type Row = {
   id: string; bot_id: string; kind: "checkin" | "reminder" | "watcher"; name: string; instruction: string;
   script: string | null; interpreter: string | null; timeout_ms: number | null; env_json: string | null; working_dir: string | null;
-  target: string; schedule_json: string; provider_id: string | null; model: string | null; reasoning: string | null;
+  target: string; schedule_json: string; provider_id: string | null; model: string | null; reasoning: string | null; router_role?: string | null;
   state: "active" | "paused" | "done" | "ended"; project_id: string; bb_ids: string; target_thread_id: string | null;
   resources: string | null; provision_pending: number; cleanup_pending: number; seen_ids: string; seen_until: number; last_fired_at: number | null; last_fire: string | null; created_at: number; updated_at: number;
 };
@@ -194,6 +196,8 @@ export interface AutomationDeps {
     setPaused(botId: string, paused: boolean): Promise<void>;
     run(botId: string): Promise<void>;
   };
+  /** Capability & Usage Model Router resolver (src/router/). */
+  resolveRole?(input: { role: RouterRole; caller: string; requires?: RouterRequirements }): Promise<{ providerId: string; model: string } | null>;
 }
 
 export type ScriptInput = { body: string; interpreter: Interpreter; timeoutMs?: number; env?: Record<string, string>; workingDirectory?: string | null };
@@ -429,12 +433,26 @@ export class Automations {
     return { status, output: result.output || null, error: result.error };
   }
 
-  /** Checks that the Bot's Main conversation has a provider and model (or the automation picks one). */
-  private async requireAgentModel(threadId: string, model: string | null): Promise<void> {
+  /** Checks that the Bot's Main conversation has a provider and model (or the automation picks one / resolves via router). */
+  private async requireAgentModel(threadId: string, model: string | null, role?: RouterRole): Promise<void> {
     const [thread, defaults] = await Promise.all([this.deps.sdk.threads.get({ threadId }), threadModel(this.deps.sdk, threadId, this.deps.scheduler.preferredModel?.(threadId)).catch(() => null)]);
-    if (!thread.providerId || !(model ?? defaults?.model)) {
-      throw new Error("The Bot's Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again.");
+    if (thread.providerId && (model ?? defaults?.model)) return;
+    if (this.deps.resolveRole) {
+      const requires: RouterRequirements = {
+        permissionMode: "auto",
+        ...(thread.providerId ? { allowedProviders: [thread.providerId] } : {}),
+      };
+      const routed = await this.deps.resolveRole({ role: role ?? "cheap-fast", caller: "automation", requires }).catch(() => null);
+      if (routed && (!thread.providerId || routed.providerId === thread.providerId)) {
+        await this.deps.sdk.threads.update({
+          threadId,
+          ...(thread.providerId ? {} : { providerId: routed.providerId }),
+          model: routed.model,
+        } as never);
+        return;
+      }
     }
+    throw new Error("The Bot's Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again.");
   }
 
   private scriptExecution(row: Row) {

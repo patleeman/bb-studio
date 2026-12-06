@@ -59650,6 +59650,985 @@
         ],
         "additionalProperties": false
       }
+    },
+    "router.resolve": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "role": {
+            "default": "primary",
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "caller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "excludeFamily": {
+            "type": "string",
+            "enum": [
+              "gemini",
+              "gpt",
+              "claude",
+              "deepseek",
+              "qwen",
+              "other"
+            ]
+          },
+          "excludeFamilies": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "gemini",
+                "gpt",
+                "claude",
+                "deepseek",
+                "qwen",
+                "other"
+              ]
+            }
+          },
+          "strictExcludeFamily": {
+            "type": "boolean"
+          },
+          "requires": {
+            "type": "object",
+            "properties": {
+              "permissionMode": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "accept-edits",
+                  "full"
+                ]
+              },
+              "fork": {
+                "type": "boolean"
+              },
+              "vision": {
+                "type": "boolean"
+              },
+              "web": {
+                "type": "boolean"
+              },
+              "tools": {
+                "type": "boolean"
+              },
+              "local": {
+                "type": "boolean"
+              },
+              "allowedProviders": {
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                }
+              }
+            }
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "providerId": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "family": {
+                    "type": "string",
+                    "enum": [
+                      "gemini",
+                      "gpt",
+                      "claude",
+                      "deepseek",
+                      "qwen",
+                      "other"
+                    ]
+                  },
+                  "usagePercent": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "capabilities": {
+                    "type": "object",
+                    "properties": {
+                      "permissionModes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "auto",
+                            "accept-edits",
+                            "full"
+                          ]
+                        }
+                      },
+                      "fork": {
+                        "type": "boolean"
+                      },
+                      "vision": {
+                        "type": "boolean"
+                      },
+                      "web": {
+                        "type": "boolean"
+                      },
+                      "tools": {
+                        "type": "boolean"
+                      },
+                      "local": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "permissionModes",
+                      "fork",
+                      "vision",
+                      "web",
+                      "tools",
+                      "local"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "providerId",
+                  "model",
+                  "label",
+                  "family",
+                  "usagePercent",
+                  "capabilities"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "providerId": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "providerId",
+                "model",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "role",
+          "candidate",
+          "reason",
+          "skipped"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.status": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean"
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "checkedAt": {
+            "type": "number"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "design",
+                    "second-opinion",
+                    "cheap-fast",
+                    "bulk-tokens"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "customized": {
+                  "type": "boolean"
+                },
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "providerId": {
+                        "type": "string"
+                      },
+                      "liveProviderId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "liveModel": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "family": {
+                        "type": "string",
+                        "enum": [
+                          "gemini",
+                          "gpt",
+                          "claude",
+                          "deepseek",
+                          "qwen",
+                          "other"
+                        ]
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "providerEnabled": {
+                        "type": "boolean"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "ready",
+                          "high_usage",
+                          "disabled",
+                          "not_installed",
+                          "signed_out",
+                          "error",
+                          "limited",
+                          "cooldown",
+                          "unreachable"
+                        ]
+                      },
+                      "usagePercent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "resetAt": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "cooldownUntil": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "cooldownReason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "capabilities": {
+                        "type": "object",
+                        "properties": {
+                          "permissionModes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "auto",
+                                "accept-edits",
+                                "full"
+                              ]
+                            }
+                          },
+                          "fork": {
+                            "type": "boolean"
+                          },
+                          "vision": {
+                            "type": "boolean"
+                          },
+                          "web": {
+                            "type": "boolean"
+                          },
+                          "tools": {
+                            "type": "boolean"
+                          },
+                          "local": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "permissionModes",
+                          "fork",
+                          "vision",
+                          "web",
+                          "tools",
+                          "local"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "providerId",
+                      "liveProviderId",
+                      "model",
+                      "liveModel",
+                      "label",
+                      "family",
+                      "enabled",
+                      "providerEnabled",
+                      "state",
+                      "usagePercent",
+                      "resetAt",
+                      "cooldownUntil",
+                      "cooldownReason",
+                      "capabilities"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "role",
+                "label",
+                "customized",
+                "candidates"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "disabledTargets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "log": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "caller": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "design",
+                    "second-opinion",
+                    "cheap-fast",
+                    "bulk-tokens"
+                  ]
+                },
+                "providerId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "family": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "gemini",
+                        "gpt",
+                        "claude",
+                        "deepseek",
+                        "qwen",
+                        "other"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "detail": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "caller",
+                "role",
+                "providerId",
+                "model",
+                "family",
+                "reason",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "checkedAt",
+          "roles",
+          "disabledTargets",
+          "log"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.setRoleOrder": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "candidates": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
+        "required": [
+          "role",
+          "candidates"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "role",
+          "candidates"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.setProviderEnabled": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "enabled"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.log": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "caller": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "design",
+                    "second-opinion",
+                    "cheap-fast",
+                    "bulk-tokens"
+                  ]
+                },
+                "providerId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "family": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "gemini",
+                        "gpt",
+                        "claude",
+                        "deepseek",
+                        "qwen",
+                        "other"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "detail": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "caller",
+                "role",
+                "providerId",
+                "model",
+                "family",
+                "reason",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.getThreadState": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lastQuotaMigrationAt": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "refusalTurnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusalRotations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "threadId",
+          "role",
+          "pinned",
+          "lastQuotaMigrationAt",
+          "refusalTurnKey",
+          "refusalRotations",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.setThreadPinned": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "pinned"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lastQuotaMigrationAt": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "refusalTurnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusalRotations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "threadId",
+          "role",
+          "pinned",
+          "lastQuotaMigrationAt",
+          "refusalTurnKey",
+          "refusalRotations",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "router.setThreadRole": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "role"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "design",
+              "second-opinion",
+              "cheap-fast",
+              "bulk-tokens"
+            ]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lastQuotaMigrationAt": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "refusalTurnKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refusalRotations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "threadId",
+          "role",
+          "pinned",
+          "lastQuotaMigrationAt",
+          "refusalTurnKey",
+          "refusalRotations",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "events": {

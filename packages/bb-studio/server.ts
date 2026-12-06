@@ -41,6 +41,7 @@ import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
 import { registerWindowRelay } from "./src/windows/server";
+import type { ModelRouterService } from "./src/router/service";
 
 export default async function plugin(bb: BbPluginApi) {
   // 1. Storage, migrations, indexes, trigger engine, scheduler, and services --
@@ -59,6 +60,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   let runnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null> = async () => null;
   let voiceSearch: ((query: string, limit: number) => SearchHit[]) | null = null;
+  let routerService: ModelRouterService | null = null;
 
   const builtins = await setupBuiltins({
     bb, db, services, changes, itemIndex, notifyBuiltin, recordActivity, setTypeIsOn,
@@ -121,6 +123,7 @@ export default async function plugin(bb: BbPluginApi) {
     getResumeSweep: () => botCare.resumeSweep,
     getThreadResumeSweep: () => botCare.threadResumeSweep,
     getMaintenance: () => botCare.maintenance,
+    getRouter: () => routerService,
   });
 
   // An ask (src/ask/) is the user's quick question to their Bot: for the Bot's
@@ -159,6 +162,7 @@ export default async function plugin(bb: BbPluginApi) {
     recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
     isDisposed, getActing: () => acting,
     asks,
+    getRouter: () => routerService,
   });
 
   // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
@@ -263,7 +267,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // 9. Health, auth, accounts, platform RPCs, scheduler startup, CLI & merge --
-  const { health, auth, accounts, forestWeather, setup, backups, moveProvider } = setupPlatformLifecycle({
+  const { health, auth, accounts, router, forestWeather, setup, backups, moveProvider } = setupPlatformLifecycle({
     bb, db, changes, itemIndex, searchIndex: hubWiring.searchIndex, kindSettings: builtins.kindSettings,
     refreshRoutes: builtins.refreshRoutes, reactionsImport: builtins.reactionsImport,
     pages: builtins.pages, artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
@@ -273,10 +277,11 @@ export default async function plugin(bb: BbPluginApi) {
     moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier, isAsk: (threadId) => asks.hidden(threadId), lockedAsks: (threadIds) => askGuard.lockedOf(threadIds),
     tagsChanged: hubWiring.tagsChanged, leadsReady: botThreadExtras.leadsReady, isDisposed,
   });
+  routerService = router.service;
 
   registerStudioCli({
     bb, hub: builtins.hub, moveProvider, toolDelivery: agentConfig.toolDelivery,
-    studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts,
+    studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts, router,
     artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
     minis: builtins.minis, recordings: builtins.recordings, presenceService: botsCore.presenceService,
     themeService: botsCore.themeService, forestWeather,
@@ -316,7 +321,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   botThreadsWiring.attachSignals(signalsWiring.signals);
 
-  setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs });
+  setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs, router: router.service });
 
   agentConfig.registerMergedTools();
 

@@ -36,6 +36,8 @@ import { familyHref, itemType } from "../item-model";
 import type { Recording } from "../kit/talk-contract";
 import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "../talk/shared/format";
 import type { RefuseAsk } from "../ask/lock";
+import type { RouterRequirements } from "../router/contract";
+import { PERMISSION_MODES, type PermissionMode, type RouterRole } from "../router/shared";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
 
@@ -76,6 +78,12 @@ export interface BotThreadsServerDeps {
   seeds?: ThreadSeeds;
   /** A Bot's default model (src/bot.ts): what its new conversations start on; null when it has none. */
   defaultModel(botId: string): { providerId: string; model: string; reasoning: ReasoningLevel | null } | null;
+  /** A Bot's Model Router role when no explicit model is pinned (defaults to "primary"). */
+  botRole?(botId: string): RouterRole;
+  /** Capability & Usage Model Router resolver (src/router/). */
+  resolveRole?(input: { role: RouterRole; caller: string; requires?: RouterRequirements }): Promise<{ providerId: string; model: string } | null>;
+  /** Records a newly created thread's router role and manual pin state. */
+  onThreadRouted?(threadId: string, state: { role: RouterRole; pinned: boolean }): void;
   /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
   workerSchedules?(): ReadonlyMap<string, WorkerSchedule>;
   /** An ask's hidden thread (src/ask/): never a worker to push about, nudge for or list. */
@@ -552,19 +560,62 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   const startConversation = async ({ botId, request }: { botId: string; request: NewConversationRequest }) => {
     if (!deps.bots().some((bot) => bot.id === botId)) throw new Error(`No Bot "${botId}".`);
     store.setFocus(botId);
+    let spawnRequest = request as Record<string, unknown>;
+    const askedProvider = typeof spawnRequest.providerId === "string" ? spawnRequest.providerId : undefined;
+    const askedModel = typeof spawnRequest.model === "string" ? spawnRequest.model : undefined;
+    const rawPermission = typeof spawnRequest.permissionMode === "string" ? spawnRequest.permissionMode : undefined;
+    const permissionMode = rawPermission && (PERMISSION_MODES as readonly string[]).includes(rawPermission)
+      ? (rawPermission as PermissionMode)
+      : undefined;
+    const role = deps.botRole?.(botId) ?? "primary";
+    const autoRequested = !askedProvider || askedProvider === "auto" || !askedModel;
+    // "Auto" or unset provider/model: resolve through the Model Router using the Bot's role.
+    if (autoRequested && deps.resolveRole) {
+      const explicitProvider = askedProvider && askedProvider !== "auto" ? askedProvider : undefined;
+      const requires: RouterRequirements | undefined =
+        permissionMode || explicitProvider
+          ? {
+              ...(permissionMode ? { permissionMode } : {}),
+              ...(explicitProvider ? { allowedProviders: [explicitProvider] } : {}),
+            }
+          : undefined;
+      const routed = await deps.resolveRole({ role, caller: "thread:auto", ...(requires ? { requires } : {}) }).catch(() => null);
+      if (routed) {
+        spawnRequest = { ...spawnRequest, providerId: routed.providerId, model: routed.model };
+      } else if (askedProvider === "auto") {
+        const { providerId: _auto, ...withoutAuto } = spawnRequest;
+        spawnRequest = withoutAuto;
+      }
+    }
     let thread: { id: string; projectId?: string | null };
+    let usedFallback = false;
     try {
-      thread = await bb.sdk.threads.spawn({ ...request, pluginMetadata: { botConversation: botId } } as never) as typeof thread;
+      thread = await bb.sdk.threads.spawn({ ...spawnRequest, pluginMetadata: { botConversation: botId } } as never) as typeof thread;
     } catch (error) {
       // The composer was seeded with the Bot's default model, which can't start now (its provider signed out, the model gone):
-      // BB's default instead, so + New still works. A model the user picked themselves fails as BB says.
+      // try the Model Router first, then BB's default, so + New still works. A model the user picked themselves fails as BB says.
       const preset = deps.defaultModel(botId);
-      const asked = request as { providerId?: string; model?: string };
+      const asked = spawnRequest as { providerId?: string; model?: string };
       if (!preset || asked.providerId !== preset.providerId || asked.model !== preset.model || !modelProblem(error)) throw error;
-      deps.log(`The default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using BB's default.`);
-      const { providerId: _providerId, model: _model, reasoningLevel: _reasoning, executionInputSources: _sources, ...rest } = request as Record<string, unknown>;
-      thread = await bb.sdk.threads.spawn({ ...rest, pluginMetadata: { botConversation: botId } } as never) as typeof thread;
+      const routed = deps.resolveRole
+        ? await deps.resolveRole({
+            role,
+            caller: "thread:auto-fallback",
+            ...(permissionMode ? { requires: { permissionMode } } : {}),
+          }).catch(() => null)
+        : null;
+      deps.log(`The default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using ${routed ? `${routed.providerId}/${routed.model}` : "BB's default"}.`);
+      const { providerId: _providerId, model: _model, reasoningLevel: _reasoning, executionInputSources: _sources, ...rest } = spawnRequest;
+      thread = await bb.sdk.threads.spawn({ ...rest, ...(routed ? { providerId: routed.providerId, model: routed.model } : {}), pluginMetadata: { botConversation: botId } } as never) as typeof thread;
+      usedFallback = true;
     }
+    // Manual provider/model selection pins the thread so the router never auto-migrates it.
+    const preset = deps.defaultModel(botId);
+    const manualPick =
+      !autoRequested &&
+      !usedFallback &&
+      (!preset || askedProvider !== preset.providerId || askedModel !== preset.model);
+    deps.onThreadRouted?.(thread.id, { role, pinned: manualPick });
     store.recordConversation(thread.id, botId);
     threadChanged(thread.id);
     return { threadId: thread.id, projectId: thread.projectId ?? null };
@@ -592,9 +643,13 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     // A Bot's conversations live in the personal project; a Main that is gone (being replaced) doesn't stop a new one.
     const projectId = (await botProject(bot.id)) ?? PERSONAL_PROJECT_ID;
     const preset = deps.defaultModel(bot.id);
-    const model = preset ? {
-      providerId: preset.providerId, model: preset.model, ...(preset.reasoning ? { reasoningLevel: preset.reasoning } : {}),
-      executionInputSources: { providerId: "explicit", model: "explicit", ...(preset.reasoning ? { reasoningLevel: "explicit" } : {}) },
+    const routed = !preset && deps.resolveRole
+      ? await deps.resolveRole({ role: deps.botRole?.(bot.id) ?? "primary", caller: `bot:${bot.id}` }).catch(() => null)
+      : null;
+    const chosen = preset ?? (routed ? { providerId: routed.providerId, model: routed.model, reasoning: null } : null);
+    const model = chosen ? {
+      providerId: chosen.providerId, model: chosen.model, ...(chosen.reasoning ? { reasoningLevel: chosen.reasoning } : {}),
+      executionInputSources: { providerId: "explicit", model: "explicit", ...(chosen.reasoning ? { reasoningLevel: "explicit" } : {}) },
     } : {};
     store.setFocus(bot.id);
     const input = [{ type: "text", text, mentions: [] }];
