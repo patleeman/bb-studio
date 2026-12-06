@@ -72,6 +72,17 @@ export function AutoRunningPrefix({ active }: { active: boolean }) {
   );
 }
 
+export function shouldClearAutoOnProviderCommit(
+  handoff: { sourceProviderId: string } | undefined,
+  handoffMode: boolean,
+  providerId: string,
+): boolean {
+  return (
+    handoff === undefined ||
+    (!handoffMode && providerId === handoff.sourceProviderId)
+  );
+}
+
 export function AutoTriggerIcon() {
   return (
     <Icon
