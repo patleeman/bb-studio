@@ -918,32 +918,155 @@ describe("running thread Auto badge and picker toggle", () => {
     });
   });
 
-  it("skips setThreadPinned on concrete model pick while initial getThreadState is still loading", async () => {
+  it("rolls back optimistic state when Auto is clicked before initial getThreadState finishes and setThreadPinned fails", async () => {
     setStudioRouterAvailableForTest(true);
-    const onModelChange = vi.fn();
+    let getStateCalls = 0;
     callPluginRpcMock.mockImplementation((_fetch, _plugin, method) => {
       if (method === "router.getThreadState") {
+        getStateCalls += 1;
         return new Promise<never>(() => undefined);
+      }
+      if (method === "router.setThreadPinned") {
+        return Promise.reject(new Error("RPC failed"));
       }
       return Promise.resolve(null);
     });
     const { wrapper } = createQueryClientTestHarness();
 
-    render(
-      <RunningThreadPickerHarness
-        threadId="thr_loading"
-        onModelChange={onModelChange}
-      />,
-      { wrapper },
-    );
+    render(<RunningThreadPickerHarness threadId="thr_rollback_cold" />, {
+      wrapper,
+    });
+    await waitFor(() => {
+      expect(getStateCalls).toBe(1);
+    });
 
     const trigger = screen.getByRole("button", {
       name: /Provider, model and reasoning/i,
     });
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId("model-picker-auto-option"));
+
+    await waitFor(() => {
+      expect(callPluginRpcMock).toHaveBeenCalledWith(
+        fetch,
+        "studio",
+        "router.setThreadPinned",
+        { threadId: "thr_rollback_cold", pinned: false },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("model-picker-auto-prefix")).toBeNull();
+    });
+  });
+
+  it("defers onClear during initial getThreadState load: pins if resolved Auto, skips if resolved pinned", async () => {
+    setStudioRouterAvailableForTest(true);
+    const onModelChangeAuto = vi.fn();
+    let resolveAutoRead: ((value: unknown) => void) | undefined;
+    callPluginRpcMock.mockImplementation((_fetch, _plugin, method) => {
+      if (method === "router.getThreadState") {
+        return new Promise((resolve) => {
+          resolveAutoRead = resolve;
+        });
+      }
+      if (method === "router.setThreadPinned") {
+        return Promise.resolve({
+          threadId: "thr_loading_auto",
+          role: "primary",
+          pinned: true,
+          updatedAt: 1_700_000_000_030,
+        });
+      }
+      return Promise.resolve(null);
+    });
+    const autoHarness = createQueryClientTestHarness();
+
+    render(
+      <RunningThreadPickerHarness
+        threadId="thr_loading_auto"
+        onModelChange={onModelChangeAuto}
+      />,
+      { wrapper: autoHarness.wrapper },
+    );
+    await waitFor(() => {
+      expect(resolveAutoRead).toBeDefined();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Provider, model and reasoning/i }),
+    );
     fireEvent.click(await screen.findByText("5.3"));
 
-    expect(onModelChange).toHaveBeenCalledWith("gpt-5.3");
+    expect(onModelChangeAuto).toHaveBeenCalledWith("gpt-5.3");
+    expect(callPluginRpcMock).not.toHaveBeenCalledWith(
+      fetch,
+      "studio",
+      "router.setThreadPinned",
+      expect.anything(),
+    );
+
+    await act(async () => {
+      resolveAutoRead?.({
+        threadId: "thr_loading_auto",
+        role: "primary",
+        pinned: false,
+        updatedAt: 1_700_000_000_000,
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(callPluginRpcMock).toHaveBeenCalledWith(
+        fetch,
+        "studio",
+        "router.setThreadPinned",
+        { threadId: "thr_loading_auto", pinned: true },
+      );
+    });
+    expect(screen.queryByTestId("model-picker-auto-prefix")).toBeNull();
+    cleanup();
+
+    callPluginRpcMock.mockReset();
+    const onModelChangePinned = vi.fn();
+    let resolvePinnedRead: ((value: unknown) => void) | undefined;
+    callPluginRpcMock.mockImplementation((_fetch, _plugin, method) => {
+      if (method === "router.getThreadState") {
+        return new Promise((resolve) => {
+          resolvePinnedRead = resolve;
+        });
+      }
+      return Promise.resolve(null);
+    });
+    const pinnedHarness = createQueryClientTestHarness();
+
+    render(
+      <RunningThreadPickerHarness
+        threadId="thr_loading_pinned"
+        onModelChange={onModelChangePinned}
+      />,
+      { wrapper: pinnedHarness.wrapper },
+    );
+    await waitFor(() => {
+      expect(resolvePinnedRead).toBeDefined();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Provider, model and reasoning/i }),
+    );
+    fireEvent.click(await screen.findByText("5.3"));
+
+    expect(onModelChangePinned).toHaveBeenCalledWith("gpt-5.3");
+
+    await act(async () => {
+      resolvePinnedRead?.({
+        threadId: "thr_loading_pinned",
+        role: "primary",
+        pinned: true,
+        updatedAt: 0,
+      });
+      await Promise.resolve();
+    });
+
     expect(callPluginRpcMock).not.toHaveBeenCalledWith(
       fetch,
       "studio",
