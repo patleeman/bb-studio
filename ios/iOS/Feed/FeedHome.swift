@@ -10,13 +10,22 @@ import SwiftUI
 /// waits on the user is marked on its conversation (Conversations).
 struct FeedHomeView: View {
     let botId: String
+    @ObservedObject private var spaces = BotSpacesStore.shared
+    @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
 
-    private var feed: FeedStore { FeedStore.shared(botId: botId, client: app.client) }
+    private var bots: [BotSpace] { spaces.spaces?.bots ?? [] }
+    private var effectiveBotId: String {
+        BotScope.defaultAll(chosen: router.feedScope, bots: bots, fallback: botId)
+    }
+    private var scopeBinding: Binding<String> {
+        Binding(get: { effectiveBotId }, set: { router.feedScope = $0 })
+    }
+    private var feed: FeedStore { FeedStore.shared(botId: effectiveBotId, client: app.client) }
 
     var body: some View {
         List {
-            HomeFeedSection(store: feed)
+            HomeFeedSection(store: feed, bots: bots, scope: scopeBinding)
         }
         .modifier(ShellListStyle())
         .scrollContentBackground(.hidden)
@@ -32,22 +41,59 @@ struct FeedHomeView: View {
 /// The feed's sections, in Home's list. A server without the feed shows none of it.
 struct HomeFeedSection: View {
     let store: FeedStore
+    var bots: [BotSpace] = []
+    @Binding var scope: String
     @State private var filter: String?
     @State private var nextOpen = false
     @State private var tomorrowOpen = false
     @State private var now = Date()
 
     var body: some View {
-        if store.loaded {
-            let sections = FeedHomeSections.make(next: store.next, later: store.later, inbox: store.inbox, tomorrowEnd: store.day?.tomorrowEnd,
-                                                 filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
-            FeedHomeHeader(store: store, filter: $filter, now: $now)
-            if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
-                FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
+        Group {
+            if store.loaded {
+                let sections = FeedHomeSections.make(next: store.next, later: store.later, inbox: store.inbox, tomorrowEnd: store.day?.tomorrowEnd,
+                                                     filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
+                FeedHomeHeader(store: store, bots: bots, scope: $scope, filter: $filter, now: $now)
+                if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
+                    FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
+                }
+                FeedInboxSection(store: store, rows: sections.inbox, filtered: filter != nil, now: now)
+                if !store.handled.isEmpty { FeedHandledSection(store: store) }
+            } else if bots.count > 1 {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        BotScopePills(bots: bots, selection: $scope, includeAll: true, showNeedsYou: true)
+                        if let error = store.error {
+                            HStack(spacing: 10) {
+                                Text(error).font(.footnote).foregroundStyle(.secondary)
+                                Spacer(minLength: 4)
+                                Button("Retry") { Task { await store.load() } }
+                                    .font(.footnote.weight(.semibold))
+                                    .accessibilityIdentifier("feedScopeRetry")
+                            }
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
+                    .listRowBackground(Color.clear)
+                }
             }
-            FeedInboxSection(store: store, rows: sections.inbox, filtered: filter != nil, now: now)
-            if !store.handled.isEmpty { FeedHandledSection(store: store) }
         }
+        .onChange(of: store.botId) { _, _ in reconcileFilter() }
+        .onChange(of: store.filters.map(\.id)) { _, _ in reconcileFilter() }
+    }
+
+    private func reconcileFilter() {
+        filter = Self.reconcileFilter(current: filter, available: store.filters.compactMap(\.id))
+    }
+
+    /// Drops `current` when it is no longer present in `available` publisher filters.
+    static func reconcileFilter(current: String?, available: [String]) -> String? {
+        guard let current else { return nil }
+        return available.contains(current) ? current : nil
     }
 }
 
@@ -68,9 +114,11 @@ struct FeedLoader: ViewModifier {
     }
 }
 
-/// "Wednesday, Dec 2", and the chips.
+/// "Wednesday, Dec 2", optional bot scope pills, and the publisher filter chips.
 struct FeedHomeHeader: View {
     let store: FeedStore
+    var bots: [BotSpace] = []
+    @Binding var scope: String
     @Binding var filter: String?
     @Binding var now: Date
 
@@ -80,6 +128,7 @@ struct FeedHomeHeader: View {
                 Text(FeedHomeFormat.dayTitle(Int(now.timeIntervalSince1970 * 1000), timeZone: store.day?.zone ?? .current))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("feedDay")
+                BotScopePills(bots: bots, selection: $scope, includeAll: true, showNeedsYou: true)
                 FeedChips(store: store, filter: $filter)
             }
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))

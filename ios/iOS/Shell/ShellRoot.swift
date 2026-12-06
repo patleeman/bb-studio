@@ -81,7 +81,11 @@ struct ShellRoot: View {
     }
 
     /// Home first; Conversations' column (two pages) on the last conversation shown.
+    /// Also watches all expanded bots as soon as spaces load so Search and the Conversations tab badge stay complete.
     private func land() {
+        if let bots = store.spaces?.bots, bots.count > 1 {
+            store.syncWatched(bots: bots, collapsed: BotCollapseStore.shared.collapsed)
+        }
         router.land(store) { bot, main in ShellMemory.opening(main: main, botId: bot.id, store: store) }
         #if DEBUG
         if !ShellMemory.qaOpened, let id = ShellMemory.qaConversation, router.path.isEmpty, store.spaces != nil {
@@ -153,7 +157,7 @@ private struct ShellTabs: View {
             Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: ShellTab.conversations) {
                 ConversationsTab(bot: bot, store: store, width: width)
             }
-            .badge(BotShell.needingYou(store.view(for: bot.id)))
+            .badge(BotShell.needingYou(bots: store.spaces?.bots ?? [bot], views: store.views))
             Tab("Library", systemImage: BotPage.library.symbol, value: ShellTab.library) {
                 ShellListDetail(path: $router.libraryPath, bot: bot, store: store, width: width, title: "Library", empty: "No item open") {
                     LibraryPageView(botId: bot.id)
@@ -319,7 +323,7 @@ private struct ShellNoBotDestination: View {
         case .conversation(let id), .thread(let id): ConversationScreen(threadId: id)
         case .studio: StudioView()
         case .settings: SettingsView()
-        case .newConversation(let text): NewThreadView(text: text, keepsDraft: true)
+        case .newConversation(let text, _): NewThreadView(text: text, keepsDraft: true)
         default: RouteDestination(route: route)
         }
     }
@@ -356,16 +360,29 @@ struct ShellDestination: View {
     @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
 
+    private func ownerBot(for threadId: String) -> BotSpace {
+        guard let ownerId = store.botId(forThreadId: threadId),
+              let match = store.spaces?.bots.first(where: { $0.id == ownerId })
+        else { return bot }
+        return match
+    }
+
+    private var effectiveFeedBotId: String {
+        BotScope.defaultAll(chosen: router.feedScope, bots: store.spaces?.bots ?? [bot], fallback: bot.id)
+    }
+
     var body: some View {
         Group {
             switch route {
             case .conversation(let id):
+                let owner = ownerBot(for: id)
                 ConversationScreen(threadId: id, pane: pane)
-                    .environment(\.botConversation, ShellContext.make(id, kind: .conversation, bot: bot, store: store))
+                    .environment(\.botConversation, ShellContext.make(id, kind: .conversation, bot: owner, store: store))
             case .thread(let id):
+                let owner = ownerBot(for: id)
                 ConversationScreen(threadId: id, pane: pane)
-                    .environment(\.botConversation, ShellContext.make(id, kind: ShellContext.kind(id, bot: bot, store: store),
-                                                                     bot: bot, store: store))
+                    .environment(\.botConversation, ShellContext.make(id, kind: ShellContext.kind(id, bot: owner, store: store),
+                                                                     bot: owner, store: store))
             default:
                 other
             }
@@ -384,10 +401,12 @@ struct ShellDestination: View {
         case .settings: SettingsView()
         case .memorySkill(let botId, let name): MemorySkillRoute(botId: botId, name: name)
         case .memoryNewSkill(let botId): NewSkillScreen(store: MemoryStore.shared(botId: botId, client: app.client))
-        case .feedItem(let id): FeedItemScreen(itemId: id, store: FeedStore.shared(botId: bot.id, client: app.client))
-        case .feedSnoozed: FeedSnoozedScreen(store: FeedStore.shared(botId: bot.id, client: app.client))
-        case .newConversation(let text):
-            NewThreadView(text: text, botId: bot.id, keepsDraft: true) { id, botId in started(id, botId: botId) }
+        case .feedItem(let id): FeedItemScreen(itemId: id, store: FeedStore.shared(botId: effectiveFeedBotId, client: app.client))
+        case .feedSnoozed: FeedSnoozedScreen(store: FeedStore.shared(botId: effectiveFeedBotId, client: app.client))
+        case .newConversation(let text, let targetBotId):
+            NewThreadView(text: text, botId: targetBotId ?? bot.id, explicitBot: targetBotId != nil, keepsDraft: true) { id, botId in
+                started(id, botId: botId)
+            }
         default:
             RouteDestination(route: route)
                 .environment(\.botConversation, ShellContext.make(BotShell.mainThreadId(bot, view: store.view(for: bot.id)) ?? "",
@@ -397,12 +416,15 @@ struct ShellDestination: View {
 }
 
 extension ShellDestination {
-    /// New conversation started: with this Bot it opens here; with another, that Bot's Conversations open on it.
+    /// New conversation started: sync active bot context without wiping the stack, auto-expand if collapsed, then open the conversation.
     private func started(_ id: String, botId: String?) {
         Task {
-            if let botId, botId != bot.id { store.watch(botId, fetch: false) }
+            if let botId {
+                BotCollapseStore.shared.setCollapsed(botId, false)
+                store.watch(botId, fetch: false)
+                router.shownBotId = botId
+            }
             await store.refresh()
-            if let botId, botId != bot.id { router.show(botId, store: store) }
             router.openConversation(id)
             router.focusInput()
         }

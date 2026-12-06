@@ -12,18 +12,27 @@ struct ConversationsView: View {
     /// Narrow (the open Duo's list column, 9e): a plain list, the Bot on one small row.
     var column = false
     @ObservedObject private var router = Router.shared
+    @ObservedObject private var collapse = BotCollapseStore.shared
     @EnvironmentObject private var app: AppModel
     @State private var removed: Set<String> = []
     @StateObject private var projects = HomeProjects()
     @State private var projectsOpen = false
 
+    private var bots: [BotSpace] { store.spaces?.bots ?? [bot] }
+    private var multiBot: Bool { bots.count > 1 }
     private var view: BotThreadsView? { store.view(for: bot.id) }
 
     var body: some View {
         List {
-            Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
-                .listRowBackground(Color.clear)
-            conversations
+            if multiBot {
+                ForEach(bots) { sectionBot in
+                    botSection(for: sectionBot)
+                }
+            } else {
+                Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
+                    .listRowBackground(Color.clear)
+                conversations(for: bot)
+            }
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
             Section {
                 HomePlaceRow(title: "Archive", symbol: "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
@@ -37,40 +46,90 @@ struct ConversationsView: View {
             await store.refresh()
             if projects.loaded { await loadProjects() }
         }
+        .onAppear { syncWatched() }
+        .onChange(of: bots.map(\.id)) { _, _ in syncWatched() }
+        .onChange(of: collapse.collapsed) { _, _ in syncWatched() }
         .task(id: projectsOpen) {
             if projectsOpen && !projects.loaded { await loadProjects() }
         }
-        .onChange(of: view?.conversations.map(\.threadId)) { _, ids in removed.formIntersection(ids ?? []) }
+        .onChange(of: allConversationIds) { _, ids in removed.formIntersection(ids) }
         .accessibilityIdentifier("conversationsList")
     }
 
-    @ViewBuilder private var conversations: some View {
-        let lines = BotShell.lines(view).filter { !removed.contains($0.threadId) }
-        let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: view?.workers ?? [])
+    private var allConversationIds: [String] {
+        bots.flatMap { store.view(for: $0.id)?.conversations.map(\.threadId) ?? [] }
+    }
+
+    private func syncWatched() {
+        if multiBot {
+            store.syncWatched(bots: bots, collapsed: collapse.collapsed)
+        } else {
+            store.watch(bot.id)
+        }
+    }
+
+    @ViewBuilder private func botSection(for sectionBot: BotSpace) -> some View {
+        let sectionView = store.view(for: sectionBot.id)
+        let isCollapsed = collapse.isCollapsed(sectionBot.id)
+        let lines = BotShell.lines(sectionView).filter { !removed.contains($0.threadId) }
+        let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
+        Section {
+            BotGroupHeaderRow(
+                bot: sectionBot,
+                isPrimaryShown: sectionBot.id == bot.id,
+                view: sectionView,
+                compact: column,
+                collapsed: isCollapsed,
+                onToggle: { withAnimation(.snappy) { collapse.toggle(sectionBot.id) } },
+                onNew: { router.newConversation(botId: sectionBot.id) },
+                refresh: { await store.refresh() }
+            )
+            if !isCollapsed {
+                ForEach(lines) { line in
+                    HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
+                        .contextMenu { archiveAction(line.threadId, in: sectionView) }
+                    if let nest = nests.nests[line.threadId] {
+                        HomeWorkerLines(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
+                    }
+                }
+                if let other = nests.other, !other.nodes.isEmpty {
+                    HomeWorkerLines(nest: other, parent: "\(sectionBot.id):other") { open($0, botId: sectionBot.id) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func conversations(for sectionBot: BotSpace) -> some View {
+        let sectionView = store.view(for: sectionBot.id)
+        let lines = BotShell.lines(sectionView).filter { !removed.contains($0.threadId) }
+        let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
         Section {
             ForEach(lines) { line in
-                HomeConversationRow(line: line, current: line.threadId == router.conversation, open: open)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId) }
-                    .contextMenu { archiveAction(line.threadId) }
+                HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
+                    .contextMenu { archiveAction(line.threadId, in: sectionView) }
                 // Its workers are rows of their own: the conversation's Archive isn't theirs.
-                if let nest = nests.nests[line.threadId] { HomeWorkerLines(nest: nest, parent: line.threadId, open: open) }
+                if let nest = nests.nests[line.threadId] {
+                    HomeWorkerLines(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
+                }
             }
             if let other = nests.other, !other.nodes.isEmpty {
-                HomeWorkerLines(nest: other, parent: "other", open: open)
+                HomeWorkerLines(nest: other, parent: "other") { open($0, botId: sectionBot.id) }
             }
         } header: {
             Text("Conversations").accessibilityIdentifier("homeConversations")
         }
     }
 
-    private func open(_ item: BotShellItem) {
-        router.open(item: item)
+    private func open(_ item: BotShellItem, botId: String) {
+        router.open(item: item, botId: botId)
     }
 
     /// Archive is the row's one action, behind a swipe or a long press. Delete
     /// is only in the conversation's ⋯ menu, behind a confirm with a pause.
-    @ViewBuilder private func archiveAction(_ threadId: String) -> some View {
-        if let conversation = view?.conversations.first(where: { $0.threadId == threadId }), ConversationFinish.canRemove(conversation) {
+    @ViewBuilder private func archiveAction(_ threadId: String, in sectionView: BotThreadsView?) -> some View {
+        if let conversation = sectionView?.conversations.first(where: { $0.threadId == threadId }), ConversationFinish.canRemove(conversation) {
             Button { archive(threadId) } label: { Label("Archive", systemImage: "archivebox") }
                 .tint(.indigo)
                 .accessibilityIdentifier("homeArchive-\(threadId)")
@@ -92,7 +151,7 @@ struct ConversationsView: View {
     }
 
     private func loadProjects() async {
-        await projects.load(client: app.client, bots: store.spaces?.bots ?? [bot])
+        await projects.load(client: app.client, bots: bots)
     }
 }
 
@@ -136,7 +195,10 @@ struct MemoryMenuItem: View {
         let memory = MemoryStore.shared(botId: botId, client: app.client)
         let line = MemoryBudget.menuLine(core: memory.core.value, skills: memory.skills.value)
         // A menu item's title, its subtitle, then its glyph.
-        Button { Router.shared.show(.memory) } label: {
+        Button {
+            Router.shared.shownBotId = botId
+            Router.shared.show(.memory)
+        } label: {
             Text(BotPage.memory.title)
             if let line { Text(line) }
             Image(systemName: MemoryBudget.warning(memory.core.value) == nil ? BotPage.memory.symbol : "exclamationmark.triangle")
@@ -164,16 +226,124 @@ struct ShellListStyle: ViewModifier {
     }
 }
 
-/// The Bot (8a): its still, its name (a menu: switch Bot, Memory, Schedules,
+/// A collapsible bot group header in the multi-bot Conversations list:
+/// avatar, name (opens that Bot's menu), live status, compact + button,
+/// optional ⋯ controls, and collapse/expand chevron.
+struct BotGroupHeaderRow: View {
+    let bot: BotSpace
+    let isPrimaryShown: Bool
+    let view: BotThreadsView?
+    var compact = false
+    let collapsed: Bool
+    let onToggle: () -> Void
+    let onNew: () -> Void
+    var refresh: () async -> Void
+    @ObservedObject private var router = Router.shared
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        HStack(spacing: compact ? 8 : 10) {
+            PresenceView(bot: bot, state: bot.presenceState(live: view),
+                         workers: view?.workers.filter { $0.status == .running }.count ?? bot.activity.workers,
+                         size: compact ? 26 : 32, stillOnly: true)
+            Menu { menu } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(bot.name).font(compact ? .subheadline.weight(.semibold) : .headline).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    Text(HomeBotHeader.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityIdentifier("botGroupStatus-\(bot.id)")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .menuOrder(.fixed)
+            .tint(.primary)
+            .accessibilityLabel("\(bot.name), Bot menu")
+            .accessibilityIdentifier(isPrimaryShown ? "botSwitcher" : "botGroupMenu-\(bot.id)")
+
+            Button(action: onNew) {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: compact ? 28 : 32, height: 32)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New conversation with \(bot.name)")
+            .accessibilityIdentifier("botGroupNew-\(bot.id)")
+
+            if !compact {
+                BotControlsMenu(bot: bot, view: view, refresh: refresh,
+                                identifier: isPrimaryShown ? "botControls" : "botControls-\(bot.id)")
+            }
+
+            Button(action: onToggle) {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: compact ? 26 : 30, height: 32)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(bot.name)")
+            .accessibilityIdentifier("botGroupToggle-\(bot.id)")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("botGroupHeader-\(bot.id)")
+        .task(id: bot.id) { MemoryStore.shared(botId: bot.id, client: app.client).loadSummary() }
+    }
+
+    @ViewBuilder private var menu: some View {
+        Section {
+            MemoryMenuItem(botId: bot.id, id: isPrimaryShown ? "homeMenuMemory" : "homeMenuMemory-\(bot.id)")
+            Button {
+                router.shownBotId = bot.id
+                router.path = [.place(.automations)]
+            } label: { Label("Schedules", systemImage: BotPage.automations.symbol) }
+                .accessibilityIdentifier(isPrimaryShown ? "homeSchedules" : "homeSchedules-\(bot.id)")
+            Button {
+                router.shownBotId = bot.id
+                router.path = [.theme]
+            } label: { Label("Theme", systemImage: "paintpalette") }
+                .accessibilityIdentifier(isPrimaryShown ? "homeTheme" : "homeTheme-\(bot.id)")
+            Button { router.path = [.settings] } label: { Label("Settings", systemImage: "gearshape") }
+                .accessibilityIdentifier(isPrimaryShown ? "homeSettings" : "homeSettings-\(bot.id)")
+        }
+        Section {
+            if bot.paused {
+                Button { setState(.resume) } label: { Label("Resume \(bot.name)", systemImage: "play") }
+            } else {
+                Button { setState(.pause) } label: { Label("Pause \(bot.name)", systemImage: "pause") }
+            }
+        }
+    }
+
+    private func setState(_ action: BotInfo.Action) {
+        let client = app.client
+        Task {
+            do {
+                try await client.setBotSpaceState(action, botId: bot.id)
+                await refresh()
+            } catch {
+                app.flash((action == .resume ? "It didn't resume: " : "It didn't pause: ") + BBClient.describe(error, server: client.baseURL))
+            }
+        }
+    }
+}
+
+/// The Bot (8a): its still, its name (a menu: Memory, Schedules,
 /// Theme, Settings), the one status line and its controls (⋯, Memory first).
-/// It asks for Memory's usage once per Bot, for the menus' Memory item.
+/// Used for single-bot installs so they stay uncluttered.
 struct HomeBotHeader: View {
     let bot: BotSpace
     let view: BotThreadsView?
     /// The flat Duo's narrow column: a small still, and the controls only in the name's menu.
     var compact = false
     var refresh: () async -> Void
-    @ObservedObject private var spaces = BotSpacesStore.shared
     @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
 
@@ -196,7 +366,7 @@ struct HomeBotHeader: View {
                 .tint(.primary)
                 .accessibilityLabel("\(bot.name), Bot menu")
                 .accessibilityIdentifier("botSwitcher")
-                Text(Self.status(view, paused: bot.paused ? bot.state : nil))
+                Text(Self.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
                     .font(compact ? .footnote : .subheadline).foregroundStyle(.secondary).lineLimit(1)
                     .accessibilityIdentifier("homeBotStatus")
             }
@@ -209,15 +379,6 @@ struct HomeBotHeader: View {
     }
 
     @ViewBuilder private var menu: some View {
-        let bots = spaces.spaces?.bots ?? []
-        if bots.count > 1 {
-            Picker("Bot", selection: Binding(get: { bot.id }, set: { id in
-                if id != bot.id { router.show(id, store: spaces) }
-            })) {
-                ForEach(bots) { each in Text(each.name).tag(each.id).accessibilityIdentifier("botSwitch-\(each.id)") }
-            }
-            .pickerStyle(.inline)
-        }
         Section {
             MemoryMenuItem(botId: bot.id, id: "homeMenuMemory")
             Button { router.path = [.place(.automations)] } label: { Label("Schedules", systemImage: BotPage.automations.symbol) }
@@ -230,9 +391,16 @@ struct HomeBotHeader: View {
     }
 
     /// "2 running", "Paused", or "Idle": the only status line.
-    static func status(_ view: BotThreadsView?, paused: String? = nil) -> String {
+    static func status(_ view: BotThreadsView?, bot: BotSpace? = nil, paused: String? = nil) -> String {
         if let paused { return paused == "stopped" ? "Stopped" : "Paused" }
-        let running = (view?.workers.filter { $0.status == .running }.count ?? 0) + (view?.conversations.filter(\.running).count ?? 0)
+        let running: Int
+        if let view {
+            running = view.workers.filter { $0.status == .running }.count + view.conversations.filter(\.running).count
+        } else if let bot {
+            running = (bot.activity.turn ? 1 : 0) + bot.activity.workers
+        } else {
+            running = 0
+        }
         return running > 0 ? "\(running) running" : "Idle"
     }
 }
