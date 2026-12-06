@@ -824,6 +824,7 @@ export function ModelReasoningPicker({
         if (handoffMode) {
           handleModelSelect(next);
         } else {
+          autoModel?.onClear();
           onModelChange(next);
           setPreviewProviderId(null);
         }
@@ -876,6 +877,7 @@ export function ModelReasoningPicker({
         if (handoffMode) {
           handleReasoningSelect(next);
         } else {
+          autoModel?.onClear();
           onReasoningChange(next);
           setPreviewProviderId(null);
         }
