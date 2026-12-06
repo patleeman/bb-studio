@@ -171,6 +171,8 @@ export interface MigrationThreadSnapshot {
 
 export interface TurnInspection {
   turnKey: string;
+  /** Event sequence number of the latest `client/turn/requested` or `client/thread/start` event. */
+  turnStartSeq?: number | null;
   userText: string | null;
   /** Original non-agent-only user input parts (preserves images/attachments/mentions on replay). */
   userInput?: readonly Record<string, unknown>[] | null;
@@ -451,6 +453,9 @@ export class RouterMigrationService {
       if (this.isProactiveCooldownActive(state)) {
         return { action: "skipped", reason: "cooldown" };
       }
+      if (state.pendingMove?.trigger === "self_swap" || state.pendingMove?.trigger === "role_shift") {
+        return { action: "skipped", reason: "pending_role_shift", trigger: "quota_proactive" };
+      }
 
       const check = await this.evaluateProactiveCandidate(thread, state);
       if (!check.ok) {
@@ -525,7 +530,10 @@ export class RouterMigrationService {
       if (trigger === "self_swap") {
         if (!turnKey) {
           const inspection = await this.deps.inspectLatestTurn(thread.id).catch(() => null);
-          turnKey = inspection?.turnKey ?? normalizeTurnKey(inspection?.userText, inspection?.lastEventSeq);
+          turnKey =
+            inspection?.turnStartSeq != null
+              ? `turn:${inspection.turnStartSeq}`
+              : inspection?.turnKey ?? normalizeTurnKey(inspection?.userText, inspection?.lastEventSeq);
         }
         if (state.selfSwapTurnKey === turnKey || state.pendingMove?.trigger === "self_swap") {
           this.deps.store.appendLog({
@@ -573,9 +581,16 @@ export class RouterMigrationService {
     const fromProviderId = thread.providerId!;
     const effectiveRequires = this.requirementsFor(thread, input.requires);
     const caller = `migration:${input.trigger}`;
+    const currentFamily = inferFamily(fromProviderId, thread.model ?? "");
+    const effectiveExcludeFamily: ModelFamily | undefined =
+      input.excludeFamily ??
+      (input.targetRole === "second-opinion" && currentFamily !== "other" ? currentFamily : undefined);
 
-    // 1. Same-provider switch first: prefer a healthy candidate on the current provider
+    // 1. Same-provider switch first: prefer a *different* healthy model on the current provider
     //    (unless caller explicitly restricted allowedProviders to exclude it).
+    //    If the same provider only resolves to the currently running model (e.g. a shared fallback
+    //    across primary/design/second-opinion), fall through to cross-provider resolution so
+    //    specialty role shifts actually move to the role's preferred provider.
     const allowedAllowsCurrent =
       !effectiveRequires?.allowedProviders?.length ||
       effectiveRequires.allowedProviders.includes(fromProviderId);
@@ -584,13 +599,14 @@ export class RouterMigrationService {
       const sameProvider = await this.deps.router.resolve({
         role: input.targetRole,
         caller,
-        excludeFamily: input.excludeFamily,
+        excludeFamily: effectiveExcludeFamily,
         requires: { ...effectiveRequires, allowedProviders: [fromProviderId] },
         dryRun: true,
       });
       if (
         sameProvider.ok &&
         sameProvider.candidate &&
+        sameProvider.candidate.model !== thread.model &&
         (sameProvider.candidate.usagePercent === null || sameProvider.candidate.usagePercent < NEW_ASSIGNMENT_HIGH_USAGE_PERCENT)
       ) {
         return { candidate: sameProvider.candidate, mode: "same_provider" };
@@ -601,7 +617,7 @@ export class RouterMigrationService {
     const crossProvider = await this.deps.router.resolve({
       role: input.targetRole,
       caller,
-      excludeFamily: input.excludeFamily,
+      excludeFamily: effectiveExcludeFamily,
       requires: effectiveRequires,
       dryRun: true,
     });

@@ -135,6 +135,7 @@ export function isReplayableUserTurn(data: Record<string, unknown>): boolean {
 export function inspectLatestTurnFromEvents(descEvents: readonly RawThreadEvent[]): TurnInspection | null {
   if (descEvents.length === 0) return null;
   let lastEventSeq: number | null = null;
+  let turnStartSeq: number | null = null;
   let userText: string | null = null;
   let userInput: Record<string, unknown>[] | null = null;
   let replayable = false;
@@ -150,6 +151,7 @@ export function inspectLatestTurnFromEvents(descEvents: readonly RawThreadEvent[
     }
     const data = asRecord(row.data);
     if (row.type === "client/turn/requested" || row.type === "client/thread/start") {
+      if (seq !== null && Number.isFinite(seq)) turnStartSeq = seq;
       const extracted = extractUserInput(data.input);
       userText = extracted.text;
       userInput = extracted.parts.length > 0 ? extracted.parts : null;
@@ -189,6 +191,7 @@ export function inspectLatestTurnFromEvents(descEvents: readonly RawThreadEvent[
 
   return {
     turnKey: normalizeTurnKey(userText, lastEventSeq),
+    turnStartSeq,
     userText,
     userInput,
     replayable,

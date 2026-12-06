@@ -59,7 +59,7 @@ const SECOND_OPINION_STRONG_RE =
 
 // High-token, low-complexity batch / scan / log / summary cues.
 const BULK_TOKENS_STRONG_RE =
-  /\b(scan (?:all )?(?:these |the )?logs|parse (?:all )?(?:these |the )?logs|summarize (?:all|these|every|the following)|batch[- ]process|bulk[- ](?:extract|classify|summarize|tag|triage|process)|triage (?:all )?(?:these )?(?:\d+\s+)?(?:items|tickets|emails|logs|issues|rows)|extract (?:all |every )?.*from (?:these|all|the)|go through all (?:these|the) (?:logs|files|entries|records)|digest of (?:all )?(?:these |the )?)\b/i;
+  /\b(scan (?:all )?(?:these |the )?logs|parse (?:all )?(?:these |the )?logs|summarize (?:all|these|every|the following)|batch[- ]process|bulk[- ](?:extract|classify|summarize|tag|triage|process)|triage (?:all )?(?:these )?(?:\d+\s+)?(?:items|tickets|emails|logs|issues|rows)|extract (?:all |every )?(?:the )?(?:errors?|emails?|urls?|links?|ids?|rows?|fields?|entries|lines?|items?|records?|metrics?|dates?|names?|numbers?|values?|events?|logs?|warnings?|failures?|matches?) from (?:these|all|the)|go through all (?:these|the) (?:logs|files|entries|records)|digest of (?:all )?(?:these |the )?)\b/i;
 
 const BULK_TOKENS_INTENT_RE =
   /\b(summarize|summary|extract|scan|parse|classify|triage|categorize|deduplicate|count|list all|digest|log|logs|csv|jsonl|ndjson|transcript)\b/i;
@@ -68,7 +68,7 @@ const LARGE_PASTE_CHARS = 10_000;
 
 // Quick, simple, bounded asks suitable for cheap-fast.
 const CHEAP_FAST_STRONG_RE =
-  /^(?:quick question|quick check|tldr|tl;dr|one[- ]liner|convert|format this json|prettify|minify|what'?s the (?:flag|command|syntax|shortcut) (?:for|to)|how do i (?:rename|delete|list|find|check|convert))\b/i;
+  /^(?:quick question|quick check|tldr|tl;dr|one[- ]liner|convert (?:this |these )?(?:json|yaml|yml|csv|tsv|xml|toml|html|markdown|base64|hex|epoch|timestamp|unix time|utc|date|time|bytes|kb|mb|gb|celsius|fahrenheit|km|miles|pounds|kg|\d)|format this json|prettify|minify|what'?s the (?:flag|command|syntax|shortcut) (?:for|to)|how do i (?:rename|delete|list|find|check|convert))\b/i;
 
 const COMPLEX_WORK_RE =
   /\b(implement|build|refactor|architect|migrate|debug|investigate|fix the bug|write tests|pull request|multi[- ]step|end[- ]to[- ]end|phase \d|full[- ]stack|production|security)\b/i;
@@ -171,13 +171,9 @@ export async function classifyTurn1Role(
 
     try {
       const modelResult = await Promise.race([
-        Promise.resolve()
-          .then(() => options.modelClassifier!({ prompt: prompt.slice(0, 4000), signal: controller.signal }))
-          .catch(() => null),
+        Promise.resolve().then(() => options.modelClassifier!({ prompt: prompt.slice(0, 4000), signal: controller.signal })),
         timeoutPromise,
       ]);
-
-      if (timer) clearTimeout(timer);
 
       if (timedOut) {
         return {
@@ -214,7 +210,6 @@ export async function classifyTurn1Role(
         };
       }
     } catch {
-      if (timer) clearTimeout(timer);
       return {
         role: "primary",
         confidence: 0,
@@ -223,6 +218,8 @@ export async function classifyTurn1Role(
         elapsedMs: Math.max(0, now() - startedAt),
         timedOut: false,
       };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

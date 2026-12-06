@@ -15,6 +15,7 @@ import {
   type MigrationThreadSnapshot,
   type TurnInspection,
 } from "./migration";
+import { inspectLatestTurnFromEvents } from "./register";
 import { ModelRouterService, type LiveProviderInfo } from "./service";
 import { RouterStore } from "./store";
 import { runRouterDelegate, runRouterSwap, type RouterToolsDeps } from "./tools";
@@ -102,9 +103,11 @@ describe("Model Router Phase 3 — Turn-1 Role Classifier", () => {
     expect(heuristicClassifyTurn1("Summarize all 40 release notes into a digest").role).toBe("bulk-tokens");
     expect(heuristicClassifyTurn1("Quick question: what's the flag for git log one line?").role).toBe("cheap-fast");
 
-    // Backend/system/API design and general engineering stay on primary.
+    // Backend/system/API design, refactoring, and general engineering stay on primary.
     expect(heuristicClassifyTurn1("Let's do a system design for the distributed job queue").role).toBe("primary");
     expect(heuristicClassifyTurn1("Help me with the database schema design for billing").role).toBe("primary");
+    expect(heuristicClassifyTurn1("Extract the helper function from the auth module").role).toBe("primary");
+    expect(heuristicClassifyTurn1("Convert this Python service to Rust").role).toBe("primary");
     expect(heuristicClassifyTurn1("Fix the race condition in the SQLite migration runner").role).toBe("primary");
     expect(heuristicClassifyTurn1("Hello").role).toBe("primary");
   });
@@ -154,6 +157,7 @@ describe("Model Router Phase 3 — Turn-1 Role Classifier", () => {
     });
     expect(errored.role).toBe("primary");
     expect(errored.source).toBe("fallback");
+    expect(errored.reason).toBe("classifier_error");
   });
 
   it("wires Turn-1 classification into ModelRouterService.resolve when role is omitted and into Auto startConversation", async () => {
@@ -723,5 +727,215 @@ describe("Model Router Phase 3 — Delegation-First & router_swap Guardrails", (
         permissionMode: "auto",
       }),
     );
+  });
+
+  it("router_swap from primary -> design and primary -> second-opinion switches cross-provider instead of no-oping on shared fallback", async () => {
+    // antigravity/gemini-4-neon appears as a fallback in both design and second-opinion rosters.
+    // Swapping primary -> design must move cross-provider to claude-code/claude-opus-5-5.
+    const designHarness = createToolsHarness({
+      thread: {
+        id: "thr_to_design",
+        providerId: "antigravity",
+        model: "gemini-4-neon",
+        permissionMode: "auto",
+        status: "idle",
+      },
+    });
+    const toDesign = JSON.parse(
+      await runRouterSwap(designHarness.deps, { role: "design", reason: "entire thread is now UI design" }, "thr_to_design"),
+    );
+    expect(toDesign.ok).toBe(true);
+    expect(toDesign.action).toBe("migrated");
+    expect(toDesign.mode).toBe("move_provider");
+    expect(toDesign.to).toMatchObject({ providerId: "claude-code", model: "claude-opus-5-5" });
+    expect(designHarness.moveThreadInPlace).toHaveBeenCalledTimes(1);
+    expect(designHarness.updateThreadModel).not.toHaveBeenCalled();
+
+    // Swapping primary (gemini) -> second-opinion must exclude gemini family and move to codex/gpt-6.2-astra.
+    const reviewHarness = createToolsHarness({
+      thread: {
+        id: "thr_to_review",
+        providerId: "antigravity",
+        model: "gemini-4-neon",
+        permissionMode: "auto",
+        status: "idle",
+      },
+    });
+    const toReview = JSON.parse(
+      await runRouterSwap(reviewHarness.deps, { role: "second-opinion", reason: "need independent critique" }, "thr_to_review"),
+    );
+    expect(toReview.ok).toBe(true);
+    expect(toReview.action).toBe("migrated");
+    expect(toReview.mode).toBe("move_provider");
+    expect(toReview.to).toMatchObject({ providerId: "codex", model: "gpt-6.2-astra", family: "gpt" });
+    expect(reviewHarness.moveThreadInPlace).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys self-swap turn cap by turnStartSeq so repeated identical user text across turns does not falsely cap", async () => {
+    // Verify inspectLatestTurnFromEvents captures turnStartSeq from client/turn/requested.
+    const inspected = inspectLatestTurnFromEvents([
+      { seq: 28, type: "item/completed", data: { item: { type: "agentMessage", text: "ok" } } },
+      { seq: 25, type: "client/turn/requested", data: { input: [{ type: "text", text: "continue" }] } },
+    ]);
+    expect(inspected?.turnStartSeq).toBe(25);
+
+    let clock = 1_700_000_000_000;
+    let turnStartSeq = 10;
+    const db = makeDb();
+    const store = new RouterStore(db, () => clock);
+    store.ensureThreadState("thr_repeat_text", { role: "primary", pinned: false });
+    const currentThread: MigrationThreadSnapshot = {
+      id: "thr_repeat_text",
+      providerId: "antigravity",
+      model: "gemini-4-neon",
+      permissionMode: "auto",
+      status: "idle",
+    };
+    const router = new ModelRouterService({
+      store,
+      providers: async () => ALL_PROVIDERS,
+      accounts: async () =>
+        makeAccountsStatus([
+          makeAccount({ id: "antigravity", provider: "antigravity" }),
+          makeAccount({ id: "codex", provider: "codex" }),
+          makeAccount({ id: "claude-code", provider: "claude" }),
+        ]),
+      now: () => clock,
+    });
+    const migration = new RouterMigrationService({
+      router,
+      store,
+      getThread: async () => ({ ...currentThread }),
+      inspectLatestTurn: async () => ({
+        turnKey: "text:continue",
+        turnStartSeq,
+        userText: "continue",
+        assistantText: null,
+        toolCallCount: 1,
+        lastEventSeq: turnStartSeq + 2,
+      }),
+      updateThreadModel: async ({ model }) => {
+        currentThread.model = model;
+        return { ok: true };
+      },
+      moveThreadInPlace: async ({ toProviderId, toModel }) => {
+        currentThread.providerId = toProviderId;
+        currentThread.model = toModel;
+        return { ok: true, status: "moved" as const };
+      },
+      replayTurn: async () => {},
+      postNotice: async () => {},
+      now: () => clock,
+    });
+    const deps: RouterToolsDeps = {
+      router,
+      getMigration: () => migration,
+      getThreadModel: async () => ({ providerId: currentThread.providerId, model: currentThread.model }),
+    };
+
+    // Turn 1 ("continue", seq 10): self-swap succeeds.
+    const first = JSON.parse(await runRouterSwap(deps, { role: "bulk-tokens", reason: "scan logs" }, "thr_repeat_text"));
+    expect(first.ok).toBe(true);
+    expect(store.getThreadState("thr_repeat_text")?.selfSwapTurnKey).toBe("turn:10");
+
+    // Advance past 5-minute cooldown, new turn with identical user text ("continue", seq 25).
+    clock += SELF_SWAP_COOLDOWN_MS + 1000;
+    turnStartSeq = 25;
+    const second = JSON.parse(await runRouterSwap(deps, { role: "primary", reason: "back to architecture" }, "thr_repeat_text"));
+    expect(second.ok).toBe(true);
+    expect(second.action).toBe("migrated");
+    expect(store.getThreadState("thr_repeat_text")?.selfSwapTurnKey).toBe("turn:25");
+  });
+
+  it("refuses untracked threads in shiftThreadRole / router_swap and preserves queued self_swap during checkProactiveQuota", async () => {
+    // 1. Untracked thread (no router_thread_state row) is refused.
+    const db = makeDb();
+    const store = new RouterStore(db);
+    const router = new ModelRouterService({
+      store,
+      providers: async () => ALL_PROVIDERS,
+      accounts: async () =>
+        makeAccountsStatus([
+          makeAccount({
+            id: "antigravity",
+            provider: "antigravity",
+            windows: [{ id: "session", label: "Session", percent: 97, resetAt: null, rejected: false }],
+          }),
+          makeAccount({
+            id: "codex",
+            provider: "codex",
+            windows: [{ id: "5h", label: "5h", percent: 10, resetAt: null, rejected: false }],
+          }),
+          makeAccount({
+            id: "claude-code",
+            provider: "claude",
+            windows: [{ id: "5h", label: "5h", percent: 10, resetAt: null, rejected: false }],
+          }),
+        ]),
+    });
+    const updateThreadModel = vi.fn(async () => ({ ok: true }));
+    const moveThreadInPlace = vi.fn(async () => ({ ok: true, status: "moved" as const }));
+    const threads: Record<string, MigrationThreadSnapshot> = {
+      thr_untracked: {
+        id: "thr_untracked",
+        providerId: "antigravity",
+        model: "gemini-4-neon",
+        permissionMode: "auto",
+        status: "idle",
+      },
+      thr_queued_swap: {
+        id: "thr_queued_swap",
+        providerId: "antigravity",
+        model: "gemini-4-neon",
+        permissionMode: "auto",
+        status: "running",
+      },
+    };
+    const migration = new RouterMigrationService({
+      router,
+      store,
+      getThread: async (id) => threads[id] ?? null,
+      inspectLatestTurn: async () => ({
+        turnKey: "text:work",
+        turnStartSeq: 40,
+        userText: "work",
+        assistantText: null,
+        toolCallCount: 1,
+        lastEventSeq: 41,
+      }),
+      updateThreadModel,
+      moveThreadInPlace,
+      replayTurn: async () => {},
+      postNotice: async () => {},
+    });
+    const deps: RouterToolsDeps = {
+      router,
+      getMigration: () => migration,
+      getThreadModel: async (id) => ({ providerId: threads[id]?.providerId ?? null, model: threads[id]?.model ?? null }),
+    };
+
+    const untrackedRes = JSON.parse(await runRouterSwap(deps, { role: "design", reason: "UI work" }, "thr_untracked"));
+    expect(untrackedRes.ok).toBe(false);
+    expect(untrackedRes.action).toBe("skipped");
+    expect(untrackedRes.reason).toBe("pinned");
+    expect(moveThreadInPlace).not.toHaveBeenCalled();
+
+    // 2. Queued self_swap must NOT be overwritten by checkProactiveQuota when usage >= 95%.
+    store.ensureThreadState("thr_queued_swap", { role: "primary", pinned: false });
+    const queuedSwap = await migration.shiftThreadRole({
+      threadId: "thr_queued_swap",
+      targetRole: "design",
+      reason: "switching to UI design",
+      trigger: "self_swap",
+    });
+    expect(queuedSwap.action).toBe("queued");
+    expect(store.getThreadState("thr_queued_swap")?.pendingMove?.trigger).toBe("self_swap");
+    expect(store.getThreadState("thr_queued_swap")?.pendingMove?.role).toBe("design");
+
+    const proactive = await migration.checkProactiveQuota("thr_queued_swap");
+    expect(proactive.action).toBe("skipped");
+    expect(proactive.reason).toBe("pending_role_shift");
+    expect(store.getThreadState("thr_queued_swap")?.pendingMove?.trigger).toBe("self_swap");
+    expect(store.getThreadState("thr_queued_swap")?.pendingMove?.role).toBe("design");
   });
 });
