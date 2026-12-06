@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { NewThreadRequest } from "@get-bb/plugin-sdk";
 import { callPluginRpc } from "@/lib/plugin-sdk-hooks";
 import {
@@ -10,16 +10,34 @@ import {
 } from "@/components/pickers/autoModelOption.fork";
 
 export interface ThreadAutoRouterStateView {
-  threadId?: string;
-  role?: string;
-  pinned?: boolean;
-  tracked?: boolean;
+  threadId: string;
+  role: string;
+  pinned: boolean;
+  updatedAt: number;
+}
+
+function parseThreadRouterState(
+  result: unknown,
+): ThreadAutoRouterStateView | null {
+  if (typeof result !== "object" || result === null) {
+    return null;
+  }
+  const record = result as Record<string, unknown>;
+  if (typeof record.pinned !== "boolean") {
+    return null;
+  }
+  return {
+    threadId: typeof record.threadId === "string" ? record.threadId : "",
+    role: typeof record.role === "string" ? record.role : "primary",
+    pinned: record.pinned,
+    updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : 0,
+  };
 }
 
 export function isThreadAutoManaged(
   state: ThreadAutoRouterStateView | null | undefined,
 ): boolean {
-  return Boolean(state && state.tracked !== false && state.pinned === false);
+  return Boolean(state && state.pinned === false);
 }
 
 export function threadAutoRouterQueryKey(threadId: string) {
@@ -36,10 +54,7 @@ async function fetchThreadRouterState(
       "router.getThreadState",
       { threadId },
     );
-    if (typeof result !== "object" || result === null) {
-      return null;
-    }
-    return result as ThreadAutoRouterStateView;
+    return parseThreadRouterState(result);
   } catch {
     return null;
   }
@@ -53,12 +68,73 @@ function setThreadRouterPinned(
     threadId,
     pinned,
   })
-    .then((result) =>
-      typeof result === "object" && result !== null
-        ? (result as ThreadAutoRouterStateView)
-        : null,
-    )
+    .then((result) => parseThreadRouterState(result))
     .catch(() => null);
+}
+
+interface ThreadWriteTracker {
+  tail: Promise<void>;
+  latestSeq: number;
+}
+
+const threadWriteTrackersByClient = new WeakMap<
+  QueryClient,
+  Map<string, ThreadWriteTracker>
+>();
+
+function getThreadWriteTracker(
+  queryClient: QueryClient,
+  threadId: string,
+): ThreadWriteTracker {
+  let map = threadWriteTrackersByClient.get(queryClient);
+  if (!map) {
+    map = new Map();
+    threadWriteTrackersByClient.set(queryClient, map);
+  }
+  let tracker = map.get(threadId);
+  if (!tracker) {
+    tracker = { tail: Promise.resolve(), latestSeq: 0 };
+    map.set(threadId, tracker);
+  }
+  return tracker;
+}
+
+function enqueueThreadPinWrite(
+  queryClient: QueryClient,
+  threadId: string,
+  pinned: boolean,
+): void {
+  const key = threadAutoRouterQueryKey(threadId);
+  const tracker = getThreadWriteTracker(queryClient, threadId);
+  const seq = ++tracker.latestSeq;
+  const previous = queryClient.getQueryData<ThreadAutoRouterStateView | null>(
+    key,
+  );
+
+  void queryClient.cancelQueries({ queryKey: key });
+  queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, (prev) => ({
+    threadId,
+    role: prev?.role ?? "primary",
+    pinned,
+    updatedAt: prev?.updatedAt ?? 0,
+  }));
+
+  const run = tracker.tail.then(async () => {
+    const next = await setThreadRouterPinned(threadId, pinned);
+    if (tracker.latestSeq !== seq) {
+      return;
+    }
+    if (next !== null) {
+      queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, next);
+    } else {
+      queryClient.setQueryData<ThreadAutoRouterStateView | null | undefined>(
+        key,
+        previous,
+      );
+      await queryClient.invalidateQueries({ queryKey: key });
+    }
+  });
+  tracker.tail = run.catch(() => undefined);
 }
 
 export interface UseThreadAutoRouterArgs {
@@ -79,7 +155,6 @@ export function useThreadAutoRouter({
 }: UseThreadAutoRouterArgs): ThreadAutoRouterState {
   const studioAvailable = useStudioRouterAvailable();
   const queryClient = useQueryClient();
-  const mutationSeqRef = useRef(0);
   const available = Boolean(
     enabled && !lockedProvider && studioAvailable && threadId,
   );
@@ -97,19 +172,7 @@ export function useThreadAutoRouter({
 
   const onSelect = useCallback(() => {
     if (!available || !threadId) return;
-    const seq = ++mutationSeqRef.current;
-    const key = threadAutoRouterQueryKey(threadId);
-    queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, (prev) => ({
-      ...prev,
-      threadId,
-      tracked: true,
-      pinned: false,
-    }));
-    void setThreadRouterPinned(threadId, false).then((next) => {
-      if (next && mutationSeqRef.current === seq) {
-        queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, next);
-      }
-    });
+    enqueueThreadPinWrite(queryClient, threadId, false);
   }, [available, queryClient, threadId]);
 
   const onClear = useCallback(() => {
@@ -117,20 +180,10 @@ export function useThreadAutoRouter({
     const key = threadAutoRouterQueryKey(threadId);
     const current =
       queryClient.getQueryData<ThreadAutoRouterStateView | null>(key);
-    if (current !== undefined && !isThreadAutoManaged(current)) {
+    if (!isThreadAutoManaged(current)) {
       return;
     }
-    const seq = ++mutationSeqRef.current;
-    queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, (prev) => ({
-      ...prev,
-      threadId,
-      pinned: true,
-    }));
-    void setThreadRouterPinned(threadId, true).then((next) => {
-      if (next && mutationSeqRef.current === seq) {
-        queryClient.setQueryData<ThreadAutoRouterStateView | null>(key, next);
-      }
-    });
+    enqueueThreadPinWrite(queryClient, threadId, true);
   }, [available, queryClient, threadId]);
 
   const auto = useMemo<AutoModelPickerConfig>(
