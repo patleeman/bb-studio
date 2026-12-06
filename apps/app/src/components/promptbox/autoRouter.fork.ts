@@ -7,23 +7,26 @@ import {
 } from "@/components/pickers/autoModelOption.fork";
 
 export interface UseNewThreadAutoRouterArgs {
+  enabled: boolean;
   resetKey: string;
   seedProviderId: string | undefined;
   seedModel: string | undefined;
-  lockedProvider: boolean;
+  isProviderLocked?: () => boolean;
 }
 
 export interface NewThreadAutoRouterState {
   auto: AutoModelPickerConfig;
   isAutoSelected: boolean;
+  isAutoActive: () => boolean;
   onManualPick: () => void;
 }
 
 export function useNewThreadAutoRouter({
+  enabled,
   resetKey,
   seedProviderId,
   seedModel,
-  lockedProvider,
+  isProviderLocked,
 }: UseNewThreadAutoRouterArgs): NewThreadAutoRouterState {
   const studioAvailable = useStudioRouterAvailable();
   const [trackedResetKey, setTrackedResetKey] = useState(resetKey);
@@ -34,7 +37,7 @@ export function useNewThreadAutoRouter({
     setManualOverride(null);
   }
 
-  const available = studioAvailable && !lockedProvider;
+  const available = enabled && studioAvailable;
   const defaultAuto = seedProviderId === undefined && seedModel === undefined;
   const isAutoSelected = available && (manualOverride ?? defaultAuto);
 
@@ -46,6 +49,11 @@ export function useNewThreadAutoRouter({
     setManualOverride(false);
   }, []);
 
+  const isAutoActive = useCallback(
+    () => isAutoSelected && isProviderLocked?.() !== true,
+    [isAutoSelected, isProviderLocked],
+  );
+
   const auto = useMemo<AutoModelPickerConfig>(
     () => ({
       available,
@@ -56,7 +64,7 @@ export function useNewThreadAutoRouter({
     [available, isAutoSelected, onClear, onSelect],
   );
 
-  return { auto, isAutoSelected, onManualPick: onClear };
+  return { auto, isAutoSelected, isAutoActive, onManualPick: onClear };
 }
 
 export function autoRouterReadyCheck(
@@ -80,12 +88,12 @@ export function applyAutoRouterToRequest(
     reasoningLevel: _reasoningLevel,
     serviceTier: _serviceTier,
     sessionOptions: _sessionOptions,
-    executionInputSources,
+    executionInputSources: _sources,
     ...rest
   } = request;
   const nextSources = {
-    ...(executionInputSources?.permissionMode !== undefined
-      ? { permissionMode: executionInputSources.permissionMode }
+    ...(rest.permissionMode !== undefined
+      ? { permissionMode: "explicit" as const }
       : {}),
     providerId: "explicit" as const,
   };
