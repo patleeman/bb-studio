@@ -261,7 +261,8 @@ extension BBClient {
     }
 
     /// `explicit`: the fields of `choice` BB is to take as asked (`studioExecutionRequest`).
-    public func startConversation(botId: String, projectId: String, text: String, choice: ExecutionChoice, explicit: Set<ExecutionField>,
+    /// Pass `botId: nil` to start a plain thread via `bot_conversation_start` (falling back to `createThread` on older servers).
+    public func startConversation(botId: String?, projectId: String, text: String, choice: ExecutionChoice, explicit: Set<ExecutionField>,
                                   attachments: [JSONValue] = [], workspace: NewThreadWorkspace = .projectDefault) async throws -> String {
         var request = try Self.studioExecutionRequest(projectId: projectId, text: text, mentions: [], choice: choice, explicit: explicit)
         if case .object(var fields) = request {
@@ -269,11 +270,19 @@ extension BBClient {
             fields["environment"] = workspace.request
             request = .object(fields)
         }
-        let output: Studio.BotConversationStartOutput = try await rpc("studio", Studio.Method.bot_conversation_start,
-                                                                      ["botId": .string(botId), "request": request])
-        guard let id = output.threadId, !id.isEmpty else { throw BBError(status: 200, message: "Studio didn't start the conversation.") }
-        PhoneTurns.record(id, serverURL: baseURL)
-        return id
+        do {
+            let output: Studio.BotConversationStartOutput = try await rpc(
+                "studio",
+                Studio.Method.bot_conversation_start,
+                ["botId": botId.map(JSONValue.string) ?? .null, "request": request]
+            )
+            guard let id = output.threadId, !id.isEmpty else { throw BBError(status: 200, message: "Studio didn't start the conversation.") }
+            PhoneTurns.record(id, serverURL: baseURL)
+            return id
+        } catch where botId == nil && (BBClient.isUnknownRPC(error) || (error as? BBError)?.status == 400) {
+            return try await createThread(
+                projectId: projectId, text: text, attachments: attachments, options: choice.only(explicit), workspace: workspace).id
+        }
     }
 
     /// On the Bot's default model, which BB takes as asked; else on the

@@ -5,7 +5,9 @@ import SwiftUI
 /// its title, its kind and when. An item opens pushed, in its own viewer.
 struct LibraryPageView: View {
     let botId: String?
+    @ObservedObject private var spaces = BotSpacesStore.shared
     @EnvironmentObject private var app: AppModel
+    @State private var selectedScope: String?
     @State private var load = PageLoad<[BotLibraryItem]>()
     @State private var query = ""
     @State private var filter: LibraryPage.Filter = .all
@@ -13,17 +15,38 @@ struct LibraryPageView: View {
     @State private var making = false
     @Environment(\.shellColumn) private var column
 
-    private var scope: String { "\(app.client.baseURL.absoluteString)|\(botId ?? "")" }
+    private var bots: [BotSpace] { spaces.spaces?.bots ?? [] }
+    private var multiBot: Bool { bots.count > 1 }
+    private var effectiveBotId: String? {
+        guard multiBot else { return botId }
+        return BotScope.defaultAll(chosen: selectedScope, bots: bots, fallback: botId ?? "")
+    }
+    private var isAll: Bool { multiBot && effectiveBotId == BotScope.all }
+    private var botNames: [String: String] {
+        guard isAll else { return [:] }
+        return Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0.name) })
+    }
+    private var scopeBinding: Binding<String> {
+        Binding(get: { effectiveBotId ?? BotScope.all }, set: { selectedScope = $0 })
+    }
+    private var scope: String { "\(app.client.baseURL.absoluteString)|\(effectiveBotId ?? "")" }
 
     var body: some View {
         List {
             if column { LibraryColumnTop(query: $query, making: making) { Task { await makePage() } } }
+            if multiBot {
+                BotScopePills(bots: bots, selection: scopeBinding, includeAll: true)
+                    .padding(.horizontal, 16)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             BotPageChips(choices: LibraryPage.Filter.allCases.map { ($0, $0.title) }, selection: $filter)
             if load.value != nil, let error = load.error {
                 PageLoadErrorRow(message: error, id: "libraryRowRetry") { load.retry() }
             }
             if let items = load.value {
-                LibrarySections(sections: LibraryPage.sections(items, query: query, filter: filter), empty: items.isEmpty)
+                LibrarySections(sections: LibraryPage.sections(items, query: query, filter: filter), empty: items.isEmpty, botNames: botNames)
             }
         }
         .listStyle(.plain)
@@ -36,7 +59,7 @@ struct LibraryPageView: View {
         .sensoryFeedback(.selection, trigger: filter)
         .sensoryFeedback(.impact(weight: .light), trigger: refreshed)
         .task(id: scope) { start() }
-        .onChange(of: botId) { _, _ in
+        .onChange(of: effectiveBotId) { _, _ in
             query = ""
             filter = .all
         }
@@ -47,9 +70,9 @@ struct LibraryPageView: View {
         #if DEBUG
         RenderCount.bump("library.open")
         #endif
-        let (client, botId) = (app.client, botId)
+        let (client, targetBotId) = (app.client, effectiveBotId)
         load.describe = { BBClient.describe($0, server: client.baseURL) }
-        load.run(key: scope) { try await client.botLibrary(botId: botId) }
+        load.run(key: scope) { try await client.botLibrary(botId: targetBotId) }
     }
 
     /// + New page: a blank page, opened pushed for writing.
@@ -68,6 +91,7 @@ struct LibraryPageView: View {
 private struct LibrarySections: View {
     let sections: [LibraryPage.Section]
     let empty: Bool
+    var botNames: [String: String] = [:]
 
     var body: some View {
         if sections.isEmpty {
@@ -77,7 +101,9 @@ private struct LibrarySections: View {
         }
         ForEach(sections) { section in
             Section(section.title) {
-                ForEach(section.items) { LibraryRow(item: $0) }
+                ForEach(section.items) { item in
+                    LibraryRow(item: item, botName: item.botId.flatMap { botNames[$0] })
+                }
             }
         }
     }
@@ -85,6 +111,7 @@ private struct LibrarySections: View {
 
 private struct LibraryRow: View {
     let item: BotLibraryItem
+    var botName: String? = nil
     @ObservedObject private var router = Router.shared
     @Environment(\.shellColumn) private var column
 
@@ -92,7 +119,7 @@ private struct LibraryRow: View {
         if let route = item.route {
             Button { router.tab == .library ? router.select(route) : router.push(route) } label: {
                 HStack {
-                    LibraryRowLabel(item: item)
+                    LibraryRowLabel(item: item, botName: botName)
                     Spacer(minLength: 0)
                     if !column { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                 }
@@ -102,16 +129,17 @@ private struct LibraryRow: View {
             .listRowBackground(column && router.libraryPath.first == route ? Rectangle().fill(.fill.secondary) : nil)
             .accessibilityIdentifier("library-row-\(item.itemId)")
         } else {
-            LibraryRowLabel(item: item).opacity(0.6)
+            LibraryRowLabel(item: item, botName: botName).opacity(0.6)
                 .accessibilityHint("Opens in BB on your Mac")
                 .accessibilityIdentifier("library-row-\(item.itemId)")
         }
     }
 }
 
-/// The kind's glyph, the title, and "Kind · when" under it.
+/// The kind's glyph, the title (with subtle bot badge in All view), and "Kind · when" under it.
 private struct LibraryRowLabel: View {
     let item: BotLibraryItem
+    var botName: String? = nil
 
     var body: some View {
         let kind = StudioKind.of(item.studioKind)
@@ -123,7 +151,18 @@ private struct LibraryRowLabel: View {
                 .background(kind.tint.opacity(0.12), in: .rect(cornerRadius: 8))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(item.title).lineLimit(1)
+                    if let botName {
+                        Text(botName)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.fill.tertiary, in: .rect(cornerRadius: 4))
+                            .accessibilityIdentifier("libraryBotBadge-\(item.itemId)")
+                    }
+                }
                 Text(LibraryPage.meta(item)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
         }

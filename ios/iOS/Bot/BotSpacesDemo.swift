@@ -210,6 +210,14 @@ enum BotSpacesDemo {
             conversations["bot_research"] = [
                 Conversation(id: "thr_research_main", title: "Main", main: true, at: now - 86_400_000, latest: "Three papers worth reading"),
             ]
+            threads["thr_home_main"] = Thread(title: "Main", rows: [
+                Self.row("home-u1", "user", "Check the plumber quote.", now - 660_000, seq: 1),
+                Self.row("home-a1", "assistant", "Groceries are ordered. Plumber quote is ready for your OK.", now - 600_000, seq: 2),
+            ])
+            threads["thr_research_main"] = Thread(title: "Main", rows: [
+                Self.row("res-u1", "user", "Summarize this week's papers.", now - 86_500_000, seq: 1),
+                Self.row("res-a1", "assistant", "Three papers worth reading on compact reasoning models.", now - 86_400_000, seq: 2),
+            ])
             workers = [
                 Worker(id: "thr_demo_w1", title: "Studio-native BB fork", status: needs ? "needs-you" : "done", owner: main, ago: 60_000,
                        branch: "bb-studio-native", waitingOn: needs ? "approval" : nil),
@@ -493,6 +501,7 @@ enum BotSpacesDemo {
                 let request = input["request"] as? [String: Any]
                 let text = ((request?["input"] as? [[String: Any]])?.first?["text"] as? String) ?? "New conversation"
                 let model = Self.startedModel(request)
+                let targetBotId = input["botId"] as? String
                 return lock.withLock {
                     made += 1
                     let id = "thr_demo_new\(made)"
@@ -501,8 +510,10 @@ enum BotSpacesDemo {
                     startedModels[id] = model
                     startedExecutions[id] = ["providerId": request?["providerId"] ?? NSNull(), "model": request?["model"] ?? NSNull(),
                                              "reasoningLevel": request?["reasoningLevel"] ?? NSNull()]
-                    conversations[input["botId"] as? String ?? "bot_juniper", default: []].insert(
-                        Conversation(id: id, title: title, at: Self.now, latest: text, model: model), at: 1)
+                    if let targetBotId, !targetBotId.isEmpty {
+                        conversations[targetBotId, default: []].insert(
+                            Conversation(id: id, title: title, at: Self.now, latest: text, model: model), at: 1)
+                    }
                     return ok(["threadId": id, "projectId": request?["projectId"] as? String ?? "proj_personal"])
                 }
             case "thread_model":
@@ -580,7 +591,8 @@ enum BotSpacesDemo {
                     return ok(["approval": approvalView(decision == "deny" ? "denied" : "approved")])
                 }
             case "bot_library":
-                return ok(["botId": "bot_juniper", "items": libraryJSON()])
+                let requested = input["botId"] as? String ?? "bot_juniper"
+                return ok(["botId": requested, "items": libraryJSON(botId: requested)])
             case "bot_threads_older":
                 return lock.withLock {
                     let now = Self.now
@@ -886,27 +898,31 @@ enum BotSpacesDemo {
             }
         }
 
-        private func libraryJSON() -> [[String: Any]] {
+        private func libraryJSON(botId: String = "bot_juniper") -> [[String: Any]] {
             let now = Self.now
-            func item(_ plugin: String, _ id: String, _ title: String, _ kind: String, _ type: String, _ ago: Double, madeIn: (String, String, String, String?, String?)?) -> [String: Any] {
+            func item(_ plugin: String, _ id: String, _ title: String, _ kind: String, _ type: String, _ ago: Double, botId owner: String, madeIn: (String, String, String, String?, String?)?) -> [String: Any] {
                 let segment = ["page", "whiteboard", "design"].contains(kind) ? "pages" : "apps"
                 return ["pluginId": plugin, "id": id, "title": title, "kind": kind, "type": type, "href": "/plugins/studio/studio/\(segment)/\(id)",
-                        "updatedAt": now - ago, "createdAt": now - ago - 60_000,
+                        "updatedAt": now - ago, "createdAt": now - ago - 60_000, "botId": owner,
                         "madeIn": madeIn.map { m -> Any in ["threadId": m.0, "title": m.1, "kind": m.2, "conversationId": m.3.map { $0 as Any } ?? NSNull(), "conversationTitle": m.4.map { $0 as Any } ?? NSNull()] } ?? NSNull()]
             }
             let main = (BotDemo.threadId, "Main", "conversation", Optional(BotDemo.threadId), Optional("Main"))
             let worker = ("thr_demo_w2", "Theme stills renderer", "worker", Optional(BotDemo.threadId), Optional("Main"))
             let interview = ("thr_demo_interview", "Launch prep", "conversation", Optional("thr_demo_interview"), Optional("Launch prep"))
-            return [
-                item("pages", "pg_demo_trip", "Lisbon itinerary", "page", "doc", 600_000, madeIn: main),
-                item("artifacts", "art_demo_still1", "Event Horizon still 1.png", "artifact", "artifact", 1_200_000, madeIn: worker),
-                item("artifacts", "art_demo_still2", "Event Horizon still 2.png", "artifact", "artifact", 1_300_000, madeIn: worker),
-                item("artifacts", "art_demo_still3", "Event Horizon still 3.png", "artifact", "artifact", 1_400_000, madeIn: worker),
-                item("design", "dsn_demo_home", "Phone home screen", "design", "design", 5_000_000, madeIn: main),
-                item("pages", "pg_demo_questions", "Mock interview questions", "page", "doc", 7_000_000, madeIn: interview),
-                item("excalidraw", "drw_demo_arch", "System design sketch", "whiteboard", "whiteboard", 8_000_000, madeIn: interview),
-                item("minis", "mini_demo_pack", "Packing list", "app", "mini", 100_000_000, madeIn: nil),
+            let homeMain = ("thr_home_main", "Main", "conversation", Optional("thr_home_main"), Optional("Main"))
+            let all: [[String: Any]] = [
+                item("pages", "pg_demo_trip", "Lisbon itinerary", "page", "doc", 600_000, botId: "bot_juniper", madeIn: main),
+                item("pages", "pg_demo_groceries", "Weekly groceries", "page", "doc", 900_000, botId: "bot_home", madeIn: homeMain),
+                item("artifacts", "art_demo_still1", "Event Horizon still 1.png", "artifact", "artifact", 1_200_000, botId: "bot_juniper", madeIn: worker),
+                item("artifacts", "art_demo_still2", "Event Horizon still 2.png", "artifact", "artifact", 1_300_000, botId: "bot_juniper", madeIn: worker),
+                item("artifacts", "art_demo_still3", "Event Horizon still 3.png", "artifact", "artifact", 1_400_000, botId: "bot_juniper", madeIn: worker),
+                item("design", "dsn_demo_home", "Phone home screen", "design", "design", 5_000_000, botId: "bot_juniper", madeIn: main),
+                item("pages", "pg_demo_questions", "Mock interview questions", "page", "doc", 7_000_000, botId: "bot_juniper", madeIn: interview),
+                item("excalidraw", "drw_demo_arch", "System design sketch", "whiteboard", "whiteboard", 8_000_000, botId: "bot_juniper", madeIn: interview),
+                item("minis", "mini_demo_pack", "Packing list", "app", "mini", 100_000_000, botId: "bot_juniper", madeIn: nil),
             ]
+            if botId == "*" { return all }
+            return all.filter { ($0["botId"] as? String) == botId }
         }
 
         private static func row(_ id: String, _ role: String, _ text: String, _ at: Double, seq: Int) -> [String: Any] {

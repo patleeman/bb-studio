@@ -9,22 +9,52 @@ struct SkillsLayerView: View {
 
     var body: some View {
         List {
-            if let learning = store.learning.value {
-                AutoLearnSection(store: store, learning: learning)
-            }
-            if let notice = store.notice {
-                Label(notice, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("memoryNotice")
-            }
-            if let skills = store.skills.value {
-                SkillRows(store: store, skills: skills.filter(\.listed), newSkillRow: newSkillRow)
-            }
+            SkillsLayerContent(store: store, newSkillRow: newSkillRow, showInlineLoad: false)
         }
         .listStyle(.plain)
         .overlay { MemoryLoadState(load: store.skills) { store.loadSkills(force: true) } }
         .refreshable { await store.refresh(.skills) }
         .task(id: ObjectIdentifier(store)) { store.loadSkills() }
         .accessibilityIdentifier("memory-skills")
+    }
+}
+
+/// Skills rows for one Bot: used directly by `SkillsLayerView` and per-bot in `MemoryAllBotsView`.
+struct SkillsLayerContent: View {
+    let store: MemoryStore
+    var newSkillRow = true
+    var showInlineLoad = true
+    var inSection = false
+
+    var body: some View {
+        if let learning = store.learning.value {
+            AutoLearnSection(store: store, learning: learning, inSection: inSection)
+        }
+        if let notice = store.notice {
+            Label(notice, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("memoryNotice")
+        }
+        if let skills = store.skills.value {
+            SkillRows(store: store, skills: skills.filter(\.listed), newSkillRow: newSkillRow)
+        } else if showInlineLoad {
+            if let error = store.skills.error {
+                if inSection {
+                    HStack(spacing: 12) {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("Retry") { store.loadSkills(force: true) }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityIdentifier("memorySkillsRetry")
+                    }
+                } else {
+                    PageLoadErrorRow(message: error, id: "memorySkillsRetry") { store.loadSkills(force: true) }
+                }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .task(id: ObjectIdentifier(store)) { store.loadSkills() }
+            }
+        }
     }
 }
 
@@ -82,32 +112,39 @@ private struct SkillRow: View {
 private struct AutoLearnSection: View {
     let store: MemoryStore
     let learning: SkillLearning
+    var inSection = false
     /// The switch's state until the reload after it lands.
     @State private var pending: Bool?
 
     var body: some View {
+        if inSection {
+            rows
+        } else {
+            Section { rows }
+                .listSectionSeparator(.hidden)
+        }
+    }
+
+    @ViewBuilder private var rows: some View {
         let enabled = pending ?? learning.enabled
-        Section {
-            Toggle(isOn: Binding(get: { enabled }, set: { next in pending = next; Task { await store.setLearning(next); pending = nil } })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Auto-learn")
-                    Text("Daily + on archive").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .disabled(store.busy && pending == nil)
-            .sensoryFeedback(.selection, trigger: enabled)
-            .accessibilityIdentifier("memoryAutoLearn")
-            HStack {
-                Text(learning.status()).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    .accessibilityIdentifier("memoryAutoLearnStatus")
-                Spacer(minLength: 8)
-                Button("Run now") { Task { await store.runLearning() } }
-                    .buttonStyle(.bordered)
-                    .disabled(store.busy || !enabled || learning.reviewing)
-                    .accessibilityIdentifier("memoryAutoLearnRun")
+        Toggle(isOn: Binding(get: { enabled }, set: { next in pending = next; Task { await store.setLearning(next); pending = nil } })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Auto-learn")
+                Text("Daily + on archive").font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .listSectionSeparator(.hidden)
+        .disabled(store.busy && pending == nil)
+        .sensoryFeedback(.selection, trigger: enabled)
+        .accessibilityIdentifier("memoryAutoLearn")
+        HStack {
+            Text(learning.status()).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                .accessibilityIdentifier("memoryAutoLearnStatus")
+            Spacer(minLength: 8)
+            Button("Run now") { Task { await store.runLearning() } }
+                .buttonStyle(.bordered)
+                .disabled(store.busy || !enabled || learning.reviewing)
+                .accessibilityIdentifier("memoryAutoLearnRun")
+        }
     }
 }
 

@@ -14,15 +14,11 @@ struct HistoryLayerView: View {
     @State private var query = ""
 
     var body: some View {
-        let words = MemoryHistory.words(query)
         List {
             ShellSearchField(text: $query, prompt: mode == .summaries ? "Search summaries" : "Search every message", id: "memoryHistorySearch")
                 .listRowSeparator(.hidden)
             BotPageChips(choices: Mode.allCases.map { ($0, $0.title) }, selection: $mode)
-            switch mode {
-            case .summaries: SummaryRows(store: store, words: words, open: open)
-            case .conversations: ConversationRows(store: store, query: query, words: words, open: open)
-            }
+            HistoryLayerContent(store: store, mode: mode, query: query, open: open, showInlineLoad: false)
         }
         .listStyle(.plain)
         .overlay {
@@ -36,6 +32,41 @@ struct HistoryLayerView: View {
         .task(id: ObjectIdentifier(store)) { store.loadHistory() }
         .sensoryFeedback(.selection, trigger: mode)
         .accessibilityIdentifier("memory-history")
+    }
+}
+
+/// History rows for one Bot: used directly by `HistoryLayerView` and per-bot in `MemoryAllBotsView`.
+struct HistoryLayerContent: View {
+    let store: MemoryStore
+    let mode: HistoryLayerView.Mode
+    let query: String
+    var open: (BotShellItem) -> Void
+    var showInlineLoad = true
+
+    var body: some View {
+        let words = MemoryHistory.words(query)
+        let loaded = mode == .summaries ? store.summaries.value != nil : store.conversations.value != nil
+        let loadError = mode == .summaries ? store.summaries.error : store.conversations.error
+        if loaded {
+            switch mode {
+            case .summaries: SummaryRows(store: store, words: words, open: open)
+            case .conversations: ConversationRows(store: store, query: query, words: words, open: open)
+            }
+        } else if showInlineLoad {
+            if let loadError {
+                HStack(spacing: 12) {
+                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Retry") { store.loadHistory(force: true) }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityIdentifier("memoryHistoryRetry")
+                }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .task(id: ObjectIdentifier(store)) { store.loadHistory() }
+            }
+        }
     }
 }
 

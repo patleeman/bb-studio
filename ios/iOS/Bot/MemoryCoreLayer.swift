@@ -4,25 +4,59 @@ import SwiftUI
 /// in place, under the budget all always-on skills share.
 struct CoreLayerView: View {
     let store: MemoryStore
-    /// The section being edited ("skill:heading").
-    @State private var editing: String?
 
     var body: some View {
         List {
-            if let core = store.core.value {
-                CoreBudgetRow(chars: core.chars, cap: core.cap)
-                if let error = store.core.error {
-                    PageLoadErrorRow(message: error, id: "memoryCoreRetry") { store.loadCore(force: true) }
-                }
-                CoreSections(store: store, core: core, editing: $editing)
-                if !core.warnings.isEmpty { CoreWarnings(warnings: core.warnings) }
-            }
+            CoreLayerContent(store: store, showInlineLoad: false)
         }
         .listStyle(.plain)
         .overlay { MemoryLoadState(load: store.core) { store.loadCore(force: true) } }
         .refreshable { await store.refresh(.core) }
         .task(id: ObjectIdentifier(store)) { store.loadCore() }
         .accessibilityIdentifier("memory-core")
+    }
+}
+
+/// Core rows for one Bot: used directly by `CoreLayerView` and per-bot in `MemoryAllBotsView`.
+struct CoreLayerContent: View {
+    let store: MemoryStore
+    var showInlineLoad = true
+    /// True when embedded inside an outer `Section` (such as `MemoryAllBotsList`), avoiding nested `Section`s.
+    var inSection = false
+    /// The section being edited ("skill:heading").
+    @State private var editing: String?
+
+    var body: some View {
+        if let core = store.core.value {
+            CoreBudgetRow(chars: core.chars, cap: core.cap)
+            if let error = store.core.error {
+                errorRow(message: error)
+            }
+            CoreSections(store: store, core: core, editing: $editing)
+            if !core.warnings.isEmpty { CoreWarnings(warnings: core.warnings, inSection: inSection) }
+        } else if showInlineLoad {
+            if let error = store.core.error {
+                errorRow(message: error)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .task(id: ObjectIdentifier(store)) { store.loadCore() }
+            }
+        }
+    }
+
+    @ViewBuilder private func errorRow(message: String) -> some View {
+        if inSection {
+            HStack(spacing: 12) {
+                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Retry") { store.loadCore(force: true) }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("memoryCoreRetry")
+            }
+        } else {
+            PageLoadErrorRow(message: message, id: "memoryCoreRetry") { store.loadCore(force: true) }
+        }
     }
 }
 
@@ -254,16 +288,23 @@ private struct CoreEditorButtons: View {
 
 private struct CoreWarnings: View {
     let warnings: [String]
+    var inSection = false
     @Environment(\.look) private var look
 
     var body: some View {
-        Section {
-            ForEach(warnings, id: \.self) { warning in
-                Label(warning, systemImage: "exclamationmark.triangle").font(.footnote)
-                    .foregroundStyle(look.warningText)
-            }
+        if inSection {
+            rows
+        } else {
+            Section { rows }
+                .accessibilityIdentifier("memoryCoreWarnings")
         }
-        .accessibilityIdentifier("memoryCoreWarnings")
+    }
+
+    private var rows: some View {
+        ForEach(warnings, id: \.self) { warning in
+            Label(warning, systemImage: "exclamationmark.triangle").font(.footnote)
+                .foregroundStyle(look.warningText)
+        }
     }
 }
 

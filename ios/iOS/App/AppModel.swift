@@ -20,8 +20,8 @@ enum Route: Hashable {
     case mini(id: String)
     /// A Bot conversation, over Home (in Chat or its Workbench).
     case conversation(id: String)
-    /// New conversation with the shown Bot, over Home, its message prefilled.
-    case newConversation(text: String)
+    /// New conversation with the shown (or target) Bot, over Home, its message prefilled.
+    case newConversation(text: String, botId: String? = nil)
     /// One of the Bot's places: Memory, Library, Schedules, Archive.
     case place(BotPage)
     /// A Memory skill, or a new one: pushed on the shown tab's stack.
@@ -150,6 +150,7 @@ final class AppModel: ObservableObject {
         BBClient.storedServerURL = url
         StudioStore.shared = StudioStore()
         BotSpacesStore.shared = BotSpacesStore(serverURL: url)
+        BotCollapseStore.shared.reload(serverURL: url)
         PagesStore.shared = PagesStore()
         MutedThreads.shared = MutedThreads()
         ThreadTitles.store.titles = [:]

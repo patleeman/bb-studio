@@ -76,6 +76,26 @@ final class BotSpacesStore: ObservableObject {
 
     func view(for botId: String) -> BotThreadsView? { views[botId] }
 
+    /// Which Bot owns `threadId` (Main, a conversation, or a worker), if known.
+    func botId(forThreadId threadId: String) -> String? {
+        if let match = spaces?.bots.first(where: { $0.mainThreadId == threadId }) { return match.id }
+        for (botId, view) in views {
+            if view.conversations.contains(where: { $0.threadId == threadId }) || view.workers.contains(where: { $0.threadId == threadId }) {
+                return botId
+            }
+        }
+        return nil
+    }
+
+    /// Watches every expanded Bot so the unified Conversations list stays live,
+    /// and unwatches collapsed or removed Bots to avoid unnecessary refreshes.
+    func syncWatched(bots: [BotSpace], collapsed: Set<String>) {
+        guard !bots.isEmpty else { return }
+        let expanded = Set(bots.map(\.id)).subtracting(collapsed)
+        for id in expanded { watch(id) }
+        for id in watched.subtracting(expanded) { unwatch(id) }
+    }
+
     /// Whether a thread is one of the Bots' conversations or workers: nil while
     /// nothing is loaded to tell.
     func knows(threadId: String) -> Bool? {
@@ -304,3 +324,44 @@ extension BotSpacesStore {
     }
 }
 #endif
+
+/// Collapsed bot section IDs for the unified Conversations list, persisted per server in UserDefaults.
+@MainActor
+final class BotCollapseStore: ObservableObject {
+    static var shared = BotCollapseStore()
+
+    @Published private(set) var collapsed: Set<String>
+    private let defaults: UserDefaults
+    private var key: String
+
+    init(serverURL: URL = ServerScope.selectedURL, defaults: UserDefaults = AppGroup.defaults) {
+        self.defaults = defaults
+        self.key = ServerScope.key("collapsedBots", serverURL: serverURL)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-qaExpandAllBots") {
+            defaults.removeObject(forKey: self.key)
+        }
+        #endif
+        self.collapsed = Set(defaults.stringArray(forKey: self.key) ?? [])
+    }
+
+    func isCollapsed(_ botId: String) -> Bool { collapsed.contains(botId) }
+
+    func toggle(_ botId: String) {
+        setCollapsed(botId, !collapsed.contains(botId))
+    }
+
+    func setCollapsed(_ botId: String, _ isCollapsed: Bool) {
+        if isCollapsed {
+            collapsed.insert(botId)
+        } else {
+            collapsed.remove(botId)
+        }
+        defaults.set(Array(collapsed).sorted(), forKey: key)
+    }
+
+    func reload(serverURL: URL) {
+        key = ServerScope.key("collapsedBots", serverURL: serverURL)
+        collapsed = Set(defaults.stringArray(forKey: key) ?? [])
+    }
+}
