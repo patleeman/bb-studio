@@ -1,4 +1,4 @@
-import { AutoModelMenuRow, AutoRunningPrefix, AutoTriggerIcon, autoTriggerState, formatAutoTriggerTitle, type AutoModelPickerConfig } from "./autoModelOption.fork";
+import { AutoModelMenuRow, AutoRunningPrefix, AutoTriggerIcon, autoTriggerState, formatAutoTriggerTitle, shouldClearAutoOnProviderCommit, type AutoModelPickerConfig } from "./autoModelOption.fork";
 import { useRememberedProviderModel } from "./rememberedProviderModel.fork";
 import { SignedOutTabMark, signedInFirst, useBrowseSignedInOnOpen, useSignedOutProviderIds } from "./signedOutProviders.fork";
 import { previewPick, type ProviderModelPickHandler } from "./previewPick.fork";
@@ -696,7 +696,7 @@ export function ModelReasoningPicker({
         handleHandoffProviderSelect(providerId);
         return;
       }
-      if (commit) { autoModel?.onClear(); onSelectedProviderChange?.(providerId); }
+      if (commit) { if (shouldClearAutoOnProviderCommit(handoff, handoffMode, providerId)) autoModel?.onClear(); onSelectedProviderChange?.(providerId); }
       const nextPreviewProviderId =
         open && providerId !== selectedProviderId ? providerId : null;
       setPreviewProviderId(nextPreviewProviderId);
@@ -1248,7 +1248,7 @@ export function ModelReasoningPicker({
           moreModelsOpenedBy={moreModelsOpenedBy}
           onMoreModelsOpenedByChange={setMoreModelsOpenedBy}
           isPreviewing={isPreviewing}
-          modelValue={mixed || autoState.isAuto ? "" : modelValue}
+          modelValue={mixed || autoState.isBareAuto ? "" : modelValue}
           selectionBlocked={previewSelectionBlocked}
           onModelSelect={handleModelSelect}
           showReasoningSection={showReasoningSection}
