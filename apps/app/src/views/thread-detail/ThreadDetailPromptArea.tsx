@@ -1,5 +1,6 @@
 import { forkPlaceholder, type ForkPlaceholderState } from "@/components/promptbox/follow-up-placeholder.fork";
 import { signInRecoveryExitDraft, signInRecoveryHandoffDraft, signInRecoveryTitle, type SignInRecovery } from "./signInRecovery.fork";
+import { useThreadAutoRouter } from "@/components/promptbox/autoRouter.fork";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import { visibleQueuedMessages } from "@/lib/queued-system-notice";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
@@ -1711,8 +1712,10 @@ export function ThreadDetailPromptArea({
     sentMessageEdit,
     sentMessageEditInput,
   ]);
+  const { auto: threadAutoModel } = useThreadAutoRouter({ threadId: thread.id, enabled: !isHandoffSelection });
   const bottomExecutionConfig = useMemo(
     () => ({
+      autoModel: isHandoffSelection ? undefined : threadAutoModel,
       providerRouting:
         thread.environmentId === null
           ? executionOptionsRouting
@@ -1795,10 +1798,12 @@ export function ThreadDetailPromptArea({
       serviceTierOptions,
       thread.environmentId,
       thread.providerId,
+      threadAutoModel,
     ],
   );
   const compactExecutionConfig = useMemo(() => {
     const {
+      autoModel: _autoModel,
       handoff: _handoff,
       provider: { onChange: _onProviderChange, ...lockedProvider },
       ...lockedExecution
