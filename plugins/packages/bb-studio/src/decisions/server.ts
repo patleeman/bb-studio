@@ -196,7 +196,10 @@ export async function registerDecisions(bb: BbPluginApi, settings: { get(): Prom
   /** The two public asks, also for Studio's own callers in this process, with the caller's deadline. */
   const askJevFor = ({ caller, state, questions }: SystemOneInput, signal?: AbortSignal) =>
     answer(caller, "Jev", async () => {
-      return tracked(askSystemOne(await config(), { state, questions }, AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000), ...(signal ? [signal] : [])])));
+      return tracked(
+        askSystemOne(await config(), { state, questions }, AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000), ...(signal ? [signal] : [])])),
+        signal,
+      );
     });
   const askModelFor = ({ caller, requestId, hostId, prompt, providerId, modelSelection }: ModelInput, signal?: AbortSignal) =>
     answer(caller, "Fallback model", async () => {

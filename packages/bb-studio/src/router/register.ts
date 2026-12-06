@@ -9,6 +9,7 @@ import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { isPermissionMode } from "../provider-move/core";
 import { realTurnInput } from "../provider-move/register";
 import type { MoveProviderService } from "../provider-move/service";
+import { createJevTurn1Classifier, type JevClassifierDecisions } from "./jev-classifier";
 import { routerContract } from "./contract";
 import {
   normalizeTurnKey,
@@ -229,7 +230,12 @@ function lookupManagedRouterRole(db: Database.Database, threadId: string): Route
   return null;
 }
 
-export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts: AccountsService): RouterRuntime {
+export function registerRouter(
+  bb: BbPluginApi,
+  db: Database.Database,
+  accounts: AccountsService,
+  decisions?: JevClassifierDecisions | null,
+): RouterRuntime {
   const store = new RouterStore(db);
   let cachedCatalog: { at: number; providers: LiveProviderInfo[] } | null = null;
   let loadingCatalog: Promise<LiveProviderInfo[]> | null = null;
@@ -293,6 +299,7 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
     providers: loadProviders,
     accounts: (refresh) => accounts.status(refresh),
     changed: notifyChanged,
+    ...(decisions ? { classifyTurn1: createJevTurn1Classifier(decisions) } : {}),
   });
 
   bb.rpc.register(routerContract, {

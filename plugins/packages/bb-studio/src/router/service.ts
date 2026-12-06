@@ -75,7 +75,7 @@ export interface ModelRouterDeps {
   providers(refresh?: boolean): Promise<readonly LiveProviderInfo[]>;
   accounts(refresh?: boolean): Promise<AccountsStatus>;
   checkLocalReachable?(providerId: string): Promise<boolean>;
-  /** Optional pluggable fast-model Turn-1 classifier (raced against a strict 500 ms timeout). */
+  /** Optional pluggable fast-model Turn-1 classifier (raced against a 1500 ms default timeout). */
   classifyTurn1?: FastModelClassifier | null;
   changed?(): void;
   now?(): number;
@@ -461,7 +461,7 @@ export class ModelRouterService {
     return { state: "ready", usagePercent: null, resetAt: null };
   }
 
-  /** Fast Turn-1 role classifier for Auto threads (strict 500 ms latency budget, falls back to primary). */
+  /** Fast Turn-1 role classifier for Auto threads (1500 ms default latency budget, falls back to medium heuristic or primary). */
   async classifyTurn1(prompt: string): Promise<Turn1Classification> {
     return classifyTurn1Role(prompt, {
       modelClassifier: this.deps.classifyTurn1,

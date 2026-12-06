@@ -1,11 +1,13 @@
 // Phase 3: Fast Turn-1 role classifier for Auto threads.
 // Classifies an opening prompt into a Model Router role (design, second-opinion,
-// bulk-tokens, cheap-fast, or primary) under a strict 500 ms latency budget.
-// Uses a fast deterministic heuristic pass plus an optional pluggable fast-model
-// classifier that races a 500 ms timeout and falls back cleanly to "primary".
+// bulk-tokens, cheap-fast, or primary) under a snappy latency budget (1500 ms default).
+// Uses a fast deterministic heuristic pass (high-confidence >= 0.85 fast-returns in < 1 ms)
+// plus an optional pluggable fast-model classifier (Jev) that races the timeout and falls
+// back cleanly to a medium-confidence heuristic or "primary".
 import { isRouterRole, type RouterRole } from "./shared";
 
-export const CLASSIFY_TIMEOUT_MS = 500;
+export const CLASSIFY_TIMEOUT_MS = 1_500;
+export const CLASSIFY_MAX_TIMEOUT_MS = 5_000;
 export const CLASSIFY_MIN_CONFIDENCE = 0.65;
 export const HEURISTIC_FAST_RETURN_CONFIDENCE = 0.85;
 
@@ -23,7 +25,7 @@ export type FastModelClassifier = (input: {
 export interface ClassifyTurn1Options {
   /** Optional pluggable fast-model classifier (e.g. cheap-fast / bulk-tokens). */
   modelClassifier?: FastModelClassifier | null;
-  /** Strict latency budget in milliseconds (defaults to 500 ms, capped at 500 ms). */
+  /** Latency budget in milliseconds (defaults to 1500 ms, capped at 5000 ms). */
   timeoutMs?: number;
   /** Minimum confidence required to override "primary" (defaults to 0.65). */
   minConfidence?: number;
@@ -120,8 +122,9 @@ export function heuristicClassifyTurn1(rawPrompt: string): {
 
 /**
  * Classifies an Auto thread's Turn-1 opening prompt into a Model Router role
- * within a strict 500 ms latency budget. Falls back cleanly to `"primary"` on
- * timeout, error, or low confidence.
+ * within a snappy latency budget (default 1500 ms). High-confidence heuristics
+ * fast-return immediately; timeout, error, or low confidence falls back cleanly
+ * to a medium-confidence heuristic or `"primary"`.
  */
 export async function classifyTurn1Role(
   rawPrompt: string,
@@ -130,7 +133,7 @@ export async function classifyTurn1Role(
   const now = options.now ?? Date.now;
   const startedAt = now();
   const minConfidence = options.minConfidence ?? CLASSIFY_MIN_CONFIDENCE;
-  const timeoutMs = Math.max(1, Math.min(CLASSIFY_TIMEOUT_MS, options.timeoutMs ?? CLASSIFY_TIMEOUT_MS));
+  const timeoutMs = Math.max(1, Math.min(CLASSIFY_MAX_TIMEOUT_MS, options.timeoutMs ?? CLASSIFY_TIMEOUT_MS));
   const prompt = (rawPrompt ?? "").trim();
 
   if (!prompt) {
@@ -170,12 +173,25 @@ export async function classifyTurn1Role(
     });
 
     try {
-      const modelResult = await Promise.race([
-        Promise.resolve().then(() => options.modelClassifier!({ prompt: prompt.slice(0, 4000), signal: controller.signal })),
-        timeoutPromise,
-      ]);
+      const modelPromise = Promise.resolve().then(() =>
+        options.modelClassifier!({ prompt: prompt.slice(0, 4000), signal: controller.signal }),
+      );
+      // Swallow late rejections after timeout/abort so Node never emits unhandledRejection.
+      modelPromise.catch(() => {});
+
+      const modelResult = await Promise.race([modelPromise, timeoutPromise]);
 
       if (timedOut) {
+        if (heuristic.role !== "primary" && heuristic.confidence >= minConfidence) {
+          return {
+            role: heuristic.role,
+            confidence: heuristic.confidence,
+            source: "heuristic",
+            reason: heuristic.reason,
+            elapsedMs: Math.max(0, now() - startedAt),
+            timedOut: true,
+          };
+        }
         return {
           role: "primary",
           confidence: 0,
@@ -188,7 +204,7 @@ export async function classifyTurn1Role(
 
       if (modelResult && typeof modelResult.role === "string" && isRouterRole(modelResult.role)) {
         const confidence = typeof modelResult.confidence === "number" && Number.isFinite(modelResult.confidence)
-          ? modelResult.confidence
+          ? Math.max(0, Math.min(1, modelResult.confidence))
           : 0.75;
         if (confidence >= minConfidence) {
           return {
@@ -196,6 +212,16 @@ export async function classifyTurn1Role(
             confidence,
             source: "model",
             reason: modelResult.reason?.trim() || `model_${modelResult.role}`,
+            elapsedMs: Math.max(0, now() - startedAt),
+            timedOut: false,
+          };
+        }
+        if (heuristic.role !== "primary" && heuristic.confidence >= minConfidence) {
+          return {
+            role: heuristic.role,
+            confidence: heuristic.confidence,
+            source: "heuristic",
+            reason: heuristic.reason,
             elapsedMs: Math.max(0, now() - startedAt),
             timedOut: false,
           };
@@ -210,6 +236,16 @@ export async function classifyTurn1Role(
         };
       }
     } catch {
+      if (heuristic.role !== "primary" && heuristic.confidence >= minConfidence) {
+        return {
+          role: heuristic.role,
+          confidence: heuristic.confidence,
+          source: "heuristic",
+          reason: heuristic.reason,
+          elapsedMs: Math.max(0, now() - startedAt),
+          timedOut: false,
+        };
+      }
       return {
         role: "primary",
         confidence: 0,
