@@ -18,6 +18,7 @@ import type {
   ThreadRouterStateView,
 } from "./contract";
 import { CooldownTracker } from "./cooldown";
+import { classifyTurn1Role, type FastModelClassifier, type Turn1Classification } from "./classify";
 import {
   BUILTIN_CANDIDATES,
   candidateKey,
@@ -74,6 +75,8 @@ export interface ModelRouterDeps {
   providers(refresh?: boolean): Promise<readonly LiveProviderInfo[]>;
   accounts(refresh?: boolean): Promise<AccountsStatus>;
   checkLocalReachable?(providerId: string): Promise<boolean>;
+  /** Optional pluggable fast-model Turn-1 classifier (raced against a strict 500 ms timeout). */
+  classifyTurn1?: FastModelClassifier | null;
   changed?(): void;
   now?(): number;
 }
@@ -458,8 +461,25 @@ export class ModelRouterService {
     return { state: "ready", usagePercent: null, resetAt: null };
   }
 
+  /** Fast Turn-1 role classifier for Auto threads (strict 500 ms latency budget, falls back to primary). */
+  async classifyTurn1(prompt: string): Promise<Turn1Classification> {
+    return classifyTurn1Role(prompt, {
+      modelClassifier: this.deps.classifyTurn1,
+      now: this.deps.now,
+    });
+  }
+
   async resolve(rawInput: RouterResolveInput = {}): Promise<RouterResolveOutput> {
-    const role: RouterRole = rawInput.role ?? "primary";
+    let classification: Turn1Classification | null = null;
+    let role: RouterRole;
+    if (rawInput.role) {
+      role = rawInput.role;
+    } else if (rawInput.prompt && rawInput.prompt.trim().length > 0) {
+      classification = await this.classifyTurn1(rawInput.prompt);
+      role = classification.role;
+    } else {
+      role = "primary";
+    }
     const caller = rawInput.caller?.trim() || "router";
     const [liveProviders, accounts] = await Promise.all([
       this.deps.providers(false).catch(() => [] as LiveProviderInfo[]),
@@ -551,6 +571,7 @@ export class ModelRouterService {
             excludeFamily: rawInput.excludeFamily ?? null,
             requires: rawInput.requires ?? null,
             skippedCount: skipped.length,
+            ...(classification ? { classified: { role: classification.role, source: classification.source, reason: classification.reason, elapsedMs: classification.elapsedMs, timedOut: classification.timedOut } } : {}),
           },
         });
         this.deps.changed?.();
@@ -595,6 +616,7 @@ export class ModelRouterService {
           usagePercent: candidate.usagePercent,
           excludeFamily: rawInput.excludeFamily ?? null,
           skippedCount: skipped.length,
+          ...(classification ? { classified: { role: classification.role, source: classification.source, reason: classification.reason, elapsedMs: classification.elapsedMs, timedOut: classification.timedOut } } : {}),
         },
       });
       this.deps.changed?.();

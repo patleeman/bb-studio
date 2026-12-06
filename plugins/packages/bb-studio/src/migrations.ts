@@ -1565,4 +1565,7 @@ export const MIGRATIONS: string[] = [
        updated_at INTEGER NOT NULL
      );
    CREATE INDEX IF NOT EXISTS router_thread_state_pending ON router_thread_state (updated_at DESC) WHERE pending_move_json IS NOT NULL;`,
+  // Capability & Usage Model Router Phase 3 (src/router/): per-thread self-swap turn cap and anti-flapping cooldown.
+  `ALTER TABLE router_thread_state ADD COLUMN last_self_swap_at INTEGER;
+   ALTER TABLE router_thread_state ADD COLUMN self_swap_turn_key TEXT;`,
 ];
