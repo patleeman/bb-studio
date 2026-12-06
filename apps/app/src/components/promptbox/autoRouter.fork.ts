@@ -11,13 +11,12 @@ export interface UseNewThreadAutoRouterArgs {
   resetKey: string;
   seedProviderId: string | undefined;
   seedModel: string | undefined;
-  isProviderLocked?: () => boolean;
 }
 
 export interface NewThreadAutoRouterState {
   auto: AutoModelPickerConfig;
   isAutoSelected: boolean;
-  isAutoActive: () => boolean;
+  isAutoActive: (providerLocked?: boolean) => boolean;
   onManualPick: () => void;
 }
 
@@ -26,7 +25,6 @@ export function useNewThreadAutoRouter({
   resetKey,
   seedProviderId,
   seedModel,
-  isProviderLocked,
 }: UseNewThreadAutoRouterArgs): NewThreadAutoRouterState {
   const studioAvailable = useStudioRouterAvailable();
   const [trackedResetKey, setTrackedResetKey] = useState(resetKey);
@@ -50,8 +48,8 @@ export function useNewThreadAutoRouter({
   }, []);
 
   const isAutoActive = useCallback(
-    () => isAutoSelected && isProviderLocked?.() !== true,
-    [isAutoSelected, isProviderLocked],
+    (providerLocked = false) => isAutoSelected && !providerLocked,
+    [isAutoSelected],
   );
 
   const auto = useMemo<AutoModelPickerConfig>(
