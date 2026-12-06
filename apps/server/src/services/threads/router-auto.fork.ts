@@ -9,6 +9,7 @@ const ROUTER_RESOLVE_METHOD = "router.resolve";
 const ROUTER_SET_THREAD_PINNED_METHOD = "router.setThreadPinned";
 const ROUTER_CALLER = "composer:auto";
 const DEFAULT_ROUTER_RPC_TIMEOUT_MS = 5_000;
+const MAX_ROUTER_PROMPT_CHARS = 100_000;
 
 const ROUTER_PERMISSION_MODES = new Set(["auto", "accept-edits", "full"]);
 
@@ -23,13 +24,18 @@ export interface AutoRouteDecision {
   model: string;
 }
 
-let activePluginRpc: AutoRouterPluginRpc | null = null;
+const pluginRpcByDb = new WeakMap<object, AutoRouterPluginRpc>();
 let rpcTimeoutMs = DEFAULT_ROUTER_RPC_TIMEOUT_MS;
 
 export function setAutoRouterPluginRpc(
+  db: object,
   plugins: AutoRouterPluginRpc | null,
 ): void {
-  activePluginRpc = plugins;
+  if (plugins === null) {
+    pluginRpcByDb.delete(db);
+  } else {
+    pluginRpcByDb.set(db, plugins);
+  }
 }
 
 export function setAutoRouterTimeoutMsForTest(timeoutMs: number | null): void {
@@ -44,14 +50,15 @@ function extractInitialPromptText(input: readonly PromptInput[]): string {
       parts.push(item.text.trim());
     }
   }
-  return parts.join("\n");
+  return parts.join("\n").slice(0, MAX_ROUTER_PROMPT_CHARS);
 }
 
 async function invokeStudioRouterRpc(
+  db: object,
   method: string,
   input: Record<string, unknown>,
 ): Promise<{ ok: true; result: unknown } | { ok: false; reason: string }> {
-  const plugins = activePluginRpc;
+  const plugins = pluginRpcByDb.get(db) ?? null;
   if (plugins === null) {
     return { ok: false, reason: "plugin_service_unavailable" };
   }
@@ -134,6 +141,7 @@ function parseResolvedDecision(raw: unknown): AutoRouteDecision | null {
 
 function clearAutoSentinel(
   requestInput: ThreadCreateServiceRequestInput,
+  permissionMode: string | undefined,
 ): void {
   requestInput.providerId = undefined;
   requestInput.model = undefined;
@@ -143,14 +151,17 @@ function clearAutoSentinel(
       model: _modelSource,
       ...rest
     } = requestInput.executionInputSources;
-    requestInput.executionInputSources = rest;
+    requestInput.executionInputSources = {
+      ...rest,
+      ...(permissionMode !== undefined ? { permissionMode: "explicit" } : {}),
+    };
   }
 }
 
 export async function resolveAutoRouterForCreate(
   deps: Pick<
     LoggedPendingInteractionWorkSessionDeps,
-    "logger" | "providerRegistry"
+    "db" | "logger" | "providerRegistry"
   >,
   requestInput: ThreadCreateServiceRequestInput,
 ): Promise<AutoRouteDecision | null> {
@@ -169,12 +180,16 @@ export async function resolveAutoRouterForCreate(
     ...(permissionMode !== undefined ? { requires: { permissionMode } } : {}),
   };
 
-  const outcome = await invokeStudioRouterRpc(ROUTER_RESOLVE_METHOD, rpcInput);
+  const outcome = await invokeStudioRouterRpc(
+    deps.db,
+    ROUTER_RESOLVE_METHOD,
+    rpcInput,
+  );
   if (!outcome.ok) {
     deps.logger.debug(
       `Auto router fallback: ${ROUTER_RESOLVE_METHOD} unavailable (${outcome.reason})`,
     );
-    clearAutoSentinel(requestInput);
+    clearAutoSentinel(requestInput, permissionMode);
     return null;
   }
 
@@ -183,18 +198,20 @@ export async function resolveAutoRouterForCreate(
     deps.logger.debug(
       `Auto router fallback: ${ROUTER_RESOLVE_METHOD} returned no candidate`,
     );
-    clearAutoSentinel(requestInput);
+    clearAutoSentinel(requestInput, permissionMode);
     return null;
   }
 
+  const registration = deps.providerRegistry.get(decision.providerId);
   const providerAvailable =
     !deps.providerRegistry.disabledProviderIds().has(decision.providerId) &&
-    deps.providerRegistry.get(decision.providerId) !== undefined;
+    registration !== null &&
+    registration.info.available === true;
   if (!providerAvailable) {
     deps.logger.warn(
       `Auto router fallback: resolved provider "${decision.providerId}" is unavailable`,
     );
-    clearAutoSentinel(requestInput);
+    clearAutoSentinel(requestInput, permissionMode);
     return null;
   }
 
@@ -205,22 +222,27 @@ export async function resolveAutoRouterForCreate(
       ...requestInput.executionInputSources,
       providerId: "explicit",
       model: "explicit",
+      ...(permissionMode !== undefined ? { permissionMode: "explicit" } : {}),
     };
   }
   return decision;
 }
 
 export async function recordAutoRouterThread(
-  deps: Pick<LoggedPendingInteractionWorkSessionDeps, "logger">,
+  deps: Pick<LoggedPendingInteractionWorkSessionDeps, "db" | "logger">,
   threadId: string,
   decision: AutoRouteDecision | null,
 ): Promise<void> {
   if (decision === null) return;
-  const outcome = await invokeStudioRouterRpc(ROUTER_SET_THREAD_PINNED_METHOD, {
-    threadId,
-    pinned: false,
-    role: decision.role,
-  });
+  const outcome = await invokeStudioRouterRpc(
+    deps.db,
+    ROUTER_SET_THREAD_PINNED_METHOD,
+    {
+      threadId,
+      pinned: false,
+      role: decision.role,
+    },
+  );
   if (!outcome.ok) {
     deps.logger.warn(
       `Auto router state update failed for thread ${threadId}: ${outcome.reason}`,
