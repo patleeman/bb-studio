@@ -1903,7 +1903,7 @@ export function NewThreadComposer({
         : (selectedEnvironment ??
           (selectionScope === "new-thread" ? seed?.environment : undefined) ??
           null);
-  const autoRouter = useNewThreadAutoRouter({ resetKey: `${projectId}\0${seedSignature}`, seedProviderId: seed?.providerId, seedModel: seed?.model, lockedProvider: false });
+  const autoRouter = useNewThreadAutoRouter({ enabled: selectionScope === "new-thread", resetKey: `${projectId}\0${seedSignature}`, seedProviderId: seed?.providerId, seedModel: seed?.model, isProviderLocked: () => pickerLocksRef.current.provider === true });
   const submissionBlocker = resolveNewThreadBlocker({
     environmentProviderInputsBlocker:
       serverPlacedProvider !== null
@@ -1938,6 +1938,7 @@ export function NewThreadComposer({
       blockedReason: string | null,
       { sendAt, pluginSubmission }: ComposerSubmitExtras,
     ) => {
+      const autoActive = autoRouter.isAutoActive();
       const submittedDraft = promptDraft.getCurrent();
       const input = promptDraftToInput(submittedDraft);
       if (
@@ -1947,7 +1948,7 @@ export function NewThreadComposer({
         isSubmittingRef.current ||
         projectDefaultsUnavailable ||
         submissionEnvironment === null ||
-        !autoRouterReadyCheck(autoRouter.isAutoSelected, selectedProviderId, selectedThreadModel)
+        !autoRouterReadyCheck(autoActive, selectedProviderId, selectedThreadModel)
       ) {
         throw new Error(
           blockedReason ??
@@ -1981,7 +1982,7 @@ export function NewThreadComposer({
         ...(pluginSubmission === undefined ? {} : { pluginSubmission }),
       };
       await submitNewThreadRequest({
-        request: applyAutoRouterToRequest(request, autoRouter.isAutoSelected),
+        request: applyAutoRouterToRequest(request, autoActive),
         submittedDraft,
         promptDraft,
         onSubmit,
@@ -1992,7 +1993,7 @@ export function NewThreadComposer({
       });
     },
     [
-      autoRouter.isAutoSelected,
+      autoRouter.isAutoActive,
       clearReuseEnvironment,
       executionInputSources,
       onSubmit,
