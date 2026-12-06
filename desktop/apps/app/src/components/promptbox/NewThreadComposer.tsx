@@ -1,3 +1,4 @@
+import { applyAutoRouterToRequest, autoRouterReadyCheck, useNewThreadAutoRouter } from "./autoRouter.fork";
 import { useProviderModelPick, useSignedInProviderDefault } from "@/hooks/useSignedInProviderDefault.fork";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import {
@@ -1902,6 +1903,7 @@ export function NewThreadComposer({
         : (selectedEnvironment ??
           (selectionScope === "new-thread" ? seed?.environment : undefined) ??
           null);
+  const { auto: autoModelConfig, isAutoSelected, isAutoActive } = useNewThreadAutoRouter({ enabled: selectionScope === "new-thread", resetKey: `${projectId}\0${seedSignature}`, seedProviderId: seed?.providerId, seedModel: seed?.model });
   const submissionBlocker = resolveNewThreadBlocker({
     environmentProviderInputsBlocker:
       serverPlacedProvider !== null
@@ -1914,16 +1916,16 @@ export function NewThreadComposer({
         : (environmentSetupRequiredReason ?? machineServerAccessReason),
     signInRequiredMessage: serverPlacedSignInPrompt?.description ?? null,
     isCopyingAttachments,
-    isLoadingModels,
+    isLoadingModels: isAutoSelected ? false : isLoadingModels,
     isSubmitting,
     isUploading,
-    modelLoadError,
+    modelLoadError: isAutoSelected ? null : modelLoadError,
     projectDefaultsStatus: projectDefaultsState.status,
     projectDefaultsUnavailable,
     promptInputEmpty: false,
     providerDisplayName: selectedProviderDisplayName,
-    selectedProviderId,
-    selectedThreadModel,
+    selectedProviderId: isAutoSelected ? "auto" : selectedProviderId,
+    selectedThreadModel: isAutoSelected ? "auto" : selectedThreadModel,
     submissionEnvironmentUnavailable: submissionEnvironment === null,
   });
   const submissionReadinessReason = submissionBlocker?.message ?? null;
@@ -1935,7 +1937,9 @@ export function NewThreadComposer({
     async (
       blockedReason: string | null,
       { sendAt, pluginSubmission }: ComposerSubmitExtras,
+      providerLocked = false,
     ) => {
+      const autoActive = isAutoActive(providerLocked);
       const submittedDraft = promptDraft.getCurrent();
       const input = promptDraftToInput(submittedDraft);
       if (
@@ -1945,8 +1949,7 @@ export function NewThreadComposer({
         isSubmittingRef.current ||
         projectDefaultsUnavailable ||
         submissionEnvironment === null ||
-        !selectedProviderId ||
-        !selectedThreadModel
+        !autoRouterReadyCheck(autoActive, selectedProviderId, selectedThreadModel)
       ) {
         throw new Error(
           blockedReason ??
@@ -1980,7 +1983,7 @@ export function NewThreadComposer({
         ...(pluginSubmission === undefined ? {} : { pluginSubmission }),
       };
       await submitNewThreadRequest({
-        request,
+        request: applyAutoRouterToRequest(request, autoActive),
         submittedDraft,
         promptDraft,
         onSubmit,
@@ -1991,6 +1994,7 @@ export function NewThreadComposer({
       });
     },
     [
+      isAutoActive,
       clearReuseEnvironment,
       executionInputSources,
       onSubmit,
@@ -2013,8 +2017,8 @@ export function NewThreadComposer({
   );
 
   const handleSubmit = useCallback(
-    (blockedReason: string | null, extras: ComposerSubmitExtras = {}) =>
-      submitDraft(blockedReason, extras),
+    (blockedReason: string | null, extras: ComposerSubmitExtras = {}, providerLocked = false) =>
+      submitDraft(blockedReason, extras, providerLocked),
     [submitDraft],
   );
 
@@ -2181,7 +2185,7 @@ export function NewThreadComposer({
           id={options.id}
           focusRequest={promptBoxFocusRequest}
           onSubmit={(extras) =>
-            handleSubmit(options.blocker?.message ?? null, extras)
+            handleSubmit(options.blocker?.message ?? null, extras, locks.provider === true)
           }
           isSubmitting={isSubmitting}
           disabled={disabledReason !== null}
@@ -2335,6 +2339,7 @@ export function NewThreadComposer({
             showChevronWhenDisabled: !locks.project,
           }}
           execution={{
+            autoModel: locks.provider ? undefined : autoModelConfig,
             providerRouting: executionOptionsRouting,
             provider: {
               options: providerOptions,
@@ -2454,6 +2459,7 @@ export function NewThreadComposer({
       pickerSessionOptionSections,
       placedSessionOptions.footer,
       setSessionOption,
+      autoModelConfig,
     ],
   );
 
