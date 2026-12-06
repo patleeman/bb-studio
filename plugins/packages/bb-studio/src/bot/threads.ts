@@ -898,14 +898,14 @@ export class BotThreads {
 
   private known = (threadId: string) => this.get(threadId);
 
-  private async isPlainThread(thread: ThreadFacts): Promise<boolean> {
+  private async isPlainThread(thread: ThreadFacts, failClosed = false): Promise<boolean> {
     if (isPlainThreadMetadata(thread.pluginMetadata)) return true;
     if (typeof this.deps.sdk.threads.getPluginMetadata === "function") {
       try {
         const meta = await this.deps.sdk.threads.getPluginMetadata({ threadId: thread.id });
         if (isPlainThreadMetadata(meta)) return true;
-      } catch {
-        /* unstubbed or unavailable metadata */
+      } catch (error) {
+        if (failClosed && !(error instanceof Error && error.message.includes("is not stubbed"))) return true;
       }
     }
     return false;
@@ -978,7 +978,7 @@ export class BotThreads {
     const threads: ThreadFacts[] = [];
     for (const thread of listed) {
       if (this.get(thread.id)) { threads.push(thread); continue; }
-      if (await this.isPlainThread(thread)) continue;
+      if (await this.isPlainThread(thread, true)) continue;
       threads.push(forkUndecided(thread) ? await this.forkFacts(thread) : thread);
     }
     if (!this.signals().bots.length) return { conversations: 0, workers: 0, archived: 0 };

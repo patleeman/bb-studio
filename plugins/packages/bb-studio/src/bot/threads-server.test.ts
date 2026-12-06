@@ -43,6 +43,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
   const models = new Map<string, string>();
   /** Studio's metadata on each thread (threads.getPluginMetadata reads it). */
   const metadata = new Map<string, Record<string, unknown>>();
+  const getPluginMetadata = vi.fn(async ({ threadId, pluginId }: { threadId: string; pluginId?: string }) => ((!pluginId || pluginId === "studio") ? metadata.get(threadId) : undefined) ?? {});
   const update = vi.fn(async ({ threadId, model }: { threadId: string; model?: string }) => { if (model) models.set(threadId, model); return {}; });
   /** Each Bot's default model (src/bot.ts). */
   const defaults = new Map<string, { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null }>();
@@ -60,7 +61,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
       send: send as never,
       fork: fork as never,
       spawn: spawn as never,
-      getPluginMetadata: (async ({ threadId, pluginId }: { threadId: string; pluginId: string }) => (pluginId === "studio" ? metadata.get(threadId) : undefined) ?? {}) as never,
+      getPluginMetadata: getPluginMetadata as never,
       update: update as never,
       interactions: { list: (async ({ threadId }: { threadId: string }) => interactions.get(threadId) ?? []) as never } as never,
       // Each thread's latest real event: now, unless a test says otherwise.
@@ -88,7 +89,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
     ...(options.refuseAsk ? { refuseAsk: options.refuseAsk } : {}),
   });
   await server.start();
-  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
+  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved };
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
@@ -710,6 +711,17 @@ it("bot_conversation_start with botId: null spawns a plain non-bot thread preser
   // Running backfill(true) must ALSO skip the plain thread and leave it unowned.
   await server.store.backfill(true);
   expect(server.store.get(made.threadId)).toBeNull();
+});
+
+it("backfill fails closed and skips a thread when getPluginMetadata throws a runtime error", async () => {
+  const { server, threads, getPluginMetadata } = await setup();
+  threads.set("thr_err_meta", { id: "thr_err_meta", title: "Unreadable metadata", projectId: "proj_studio", createdAt: 100, status: "idle" });
+  getPluginMetadata.mockImplementation(async ({ threadId }: { threadId: string }) => {
+    if (threadId === "thr_err_meta") throw new Error("transient metadata read failure");
+    return {};
+  });
+  await server.store.backfill(true);
+  expect(server.store.get("thr_err_meta")).toBeNull();
 });
 
 it("bot_library('*') returns the union of configured bots' libraries and excludes orphaned or absent-bot items", async () => {

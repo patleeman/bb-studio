@@ -14,9 +14,10 @@ const state = vi.hoisted(() => ({
   toThread: vi.fn(),
   composer: null as null | { props: Record<string, unknown>; submit(request: unknown): Promise<void> },
   profiles: null as unknown,
+  profilesError: null as string | null,
   asks: null as unknown,
 }));
-vi.mock("../../ask/ui/use-profiles", () => ({ useProfiles: () => ({ value: state.profiles, error: null, save: async () => {} }) }));
+vi.mock("../../ask/ui/use-profiles", () => ({ useProfiles: () => ({ value: state.profiles, error: state.profilesError, save: async () => {} }) }));
 vi.mock("../../ask/ui/use-ask", () => ({ useAskList: () => state.asks }));
 vi.mock("../live", () => ({
   useCall: () => state.call,
@@ -68,6 +69,7 @@ beforeEach(() => {
   state.threadsByBot = {};
   // Most of these are about Work: the Bot's conversation.
   state.profiles = { ...defaultProfiles(), newDefault: "work" };
+  state.profilesError = null;
   state.asks = [];
   resetNewPage();
 });
@@ -408,4 +410,55 @@ it("resolves Main project for collapsed-bot + (null route projectId), quick bot 
   expect(botPicker!.botId).toBeNull();
   await act(async () => { await state.composer!.submit(request("opus")); });
   expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ profileId: "instant", origin: "new" }));
+});
+
+it("fails closed on submit when bot_threads_view rejects during a pending bot switch or when profiles are pending/failed", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
+      { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, primary: false, mainThreadId: "thr_b", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_a",
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+
+  // 1. bot_threads_view rejects while !targetThreadsReady -> aborts submit and never spawns in proj_alpha.
+  state.call.mockImplementation(async (method: string) => {
+    if (method === "bot_threads_view") throw new Error("Couldn't load Beta's project");
+    return { threadId: "thr_should_not_happen", projectId: "proj_alpha" };
+  });
+  await act(async () => { botPicker!.pick("bot_b"); });
+  let firstError: unknown = null;
+  await act(async () => {
+    try { await state.composer!.submit({ ...request("opus"), projectId: "proj_alpha" }); } catch (e) { firstError = e; }
+  });
+  expect(firstError).toBeInstanceOf(Error);
+  expect((firstError as Error).message).toBe("Couldn't load Beta's project");
+  expect(state.call).not.toHaveBeenCalledWith("bot_conversation_start", expect.anything());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load Beta's project");
+
+  // 2. Profiles still loading (profile === null) -> blocks submit instead of falling through to bot_conversation_start.
+  state.profiles = null;
+  state.profilesError = null;
+  state.call.mockClear();
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+  let pendingError: unknown = null;
+  await act(async () => {
+    try { await state.composer!.submit(request("opus")); } catch (e) { pendingError = e; }
+  });
+  expect((pendingError as Error)?.message).toBe("Profiles are still loading.");
+  expect(state.call).not.toHaveBeenCalled();
+
+  // 3. Profiles failed to load -> surfaces the error and aborts submit.
+  state.profilesError = "Couldn't read profiles.";
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+  let failedError: unknown = null;
+  await act(async () => {
+    try { await state.composer!.submit(request("opus")); } catch (e) { failedError = e; }
+  });
+  expect((failedError as Error)?.message).toBe("Couldn't read profiles.");
+  expect(state.call).not.toHaveBeenCalled();
 });

@@ -113,7 +113,8 @@ function RecentChats({ onOpen }: { onOpen(threadId: string): void }) {
 export function NewConversationPage({ botId, projectId }: { botId: string; projectId: string | null }) {
   const call = useCall();
   const navigate = useBbNavigate();
-  const settings = useProfiles().value;
+  const profilesState = useProfiles();
+  const settings = profilesState.value;
   const asked = useNewRequest();
   const [picked, setPicked] = useState<string | null>(asked.profileId);
   const [selectedBot, setSelectedBot] = useState<string | null | undefined>(asked.botId ?? undefined);
@@ -210,7 +211,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
   const needProjectLookup = !!bot && (bot !== botId || !projectId);
   const targetThreads = useLive("bot_threads_view", bot ? { botId: bot } : {}, { enabled: needProjectLookup, pollMs: 0 });
-  const targetThreadsReady = !needProjectLookup || (targetThreads.data?.botId === bot) || !!targetThreads.error;
+  const targetThreadsReady = !needProjectLookup || targetThreads.data?.botId === bot;
   const selectedProjectId = bot === null
     ? null
     : bot === botId && projectId
@@ -228,7 +229,11 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const submit = async (request: NewThreadRequest) => {
     setError(null);
     try {
-      if (profile && readOnly) {
+      if (!profile) {
+        const message = profilesState.error || "Profiles are still loading.";
+        throw new Error(message);
+      }
+      if (readOnly) {
         const text = requestText(request);
         const started = await call("ask.start", { text, profileId: profile.id, origin: "new" });
         navigate.toThread(started.threadId);
@@ -236,7 +241,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       }
       let finalRequest = { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) };
       if (bot !== null && !targetThreadsReady) {
-        const loaded = await call("bot_threads_view", { botId: bot }).catch(() => null);
+        const loaded = await call("bot_threads_view", { botId: bot });
         const mainProject = loaded?.conversations.find((row) => row.isMain)?.projectId ?? null;
         if (mainProject) finalRequest = { ...finalRequest, projectId: mainProject };
       }
