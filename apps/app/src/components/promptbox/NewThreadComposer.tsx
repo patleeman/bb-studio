@@ -1903,7 +1903,7 @@ export function NewThreadComposer({
         : (selectedEnvironment ??
           (selectionScope === "new-thread" ? seed?.environment : undefined) ??
           null);
-  const autoRouter = useNewThreadAutoRouter({ enabled: selectionScope === "new-thread", resetKey: `${projectId}\0${seedSignature}`, seedProviderId: seed?.providerId, seedModel: seed?.model, isProviderLocked: () => pickerLocksRef.current.provider === true });
+  const { auto: autoModelConfig, isAutoSelected, isAutoActive } = useNewThreadAutoRouter({ enabled: selectionScope === "new-thread", resetKey: `${projectId}\0${seedSignature}`, seedProviderId: seed?.providerId, seedModel: seed?.model });
   const submissionBlocker = resolveNewThreadBlocker({
     environmentProviderInputsBlocker:
       serverPlacedProvider !== null
@@ -1916,16 +1916,16 @@ export function NewThreadComposer({
         : (environmentSetupRequiredReason ?? machineServerAccessReason),
     signInRequiredMessage: serverPlacedSignInPrompt?.description ?? null,
     isCopyingAttachments,
-    isLoadingModels: autoRouter.isAutoSelected ? false : isLoadingModels,
+    isLoadingModels: isAutoSelected ? false : isLoadingModels,
     isSubmitting,
     isUploading,
-    modelLoadError: autoRouter.isAutoSelected ? null : modelLoadError,
+    modelLoadError: isAutoSelected ? null : modelLoadError,
     projectDefaultsStatus: projectDefaultsState.status,
     projectDefaultsUnavailable,
     promptInputEmpty: false,
     providerDisplayName: selectedProviderDisplayName,
-    selectedProviderId: autoRouter.isAutoSelected ? "auto" : selectedProviderId,
-    selectedThreadModel: autoRouter.isAutoSelected ? "auto" : selectedThreadModel,
+    selectedProviderId: isAutoSelected ? "auto" : selectedProviderId,
+    selectedThreadModel: isAutoSelected ? "auto" : selectedThreadModel,
     submissionEnvironmentUnavailable: submissionEnvironment === null,
   });
   const submissionReadinessReason = submissionBlocker?.message ?? null;
@@ -1937,8 +1937,9 @@ export function NewThreadComposer({
     async (
       blockedReason: string | null,
       { sendAt, pluginSubmission }: ComposerSubmitExtras,
+      providerLocked = false,
     ) => {
-      const autoActive = autoRouter.isAutoActive();
+      const autoActive = isAutoActive(providerLocked);
       const submittedDraft = promptDraft.getCurrent();
       const input = promptDraftToInput(submittedDraft);
       if (
@@ -1993,7 +1994,7 @@ export function NewThreadComposer({
       });
     },
     [
-      autoRouter.isAutoActive,
+      isAutoActive,
       clearReuseEnvironment,
       executionInputSources,
       onSubmit,
@@ -2016,8 +2017,8 @@ export function NewThreadComposer({
   );
 
   const handleSubmit = useCallback(
-    (blockedReason: string | null, extras: ComposerSubmitExtras = {}) =>
-      submitDraft(blockedReason, extras),
+    (blockedReason: string | null, extras: ComposerSubmitExtras = {}, providerLocked = false) =>
+      submitDraft(blockedReason, extras, providerLocked),
     [submitDraft],
   );
 
@@ -2184,7 +2185,7 @@ export function NewThreadComposer({
           id={options.id}
           focusRequest={promptBoxFocusRequest}
           onSubmit={(extras) =>
-            handleSubmit(options.blocker?.message ?? null, extras)
+            handleSubmit(options.blocker?.message ?? null, extras, locks.provider === true)
           }
           isSubmitting={isSubmitting}
           disabled={disabledReason !== null}
@@ -2338,7 +2339,7 @@ export function NewThreadComposer({
             showChevronWhenDisabled: !locks.project,
           }}
           execution={{
-            autoModel: locks.provider ? undefined : autoRouter.auto,
+            autoModel: locks.provider ? undefined : autoModelConfig,
             providerRouting: executionOptionsRouting,
             provider: {
               options: providerOptions,
@@ -2458,6 +2459,7 @@ export function NewThreadComposer({
       pickerSessionOptionSections,
       placedSessionOptions.footer,
       setSessionOption,
+      autoModelConfig,
     ],
   );
 

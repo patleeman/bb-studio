@@ -644,6 +644,7 @@ export function ModelReasoningPicker({
       previewQuery.data,
       onSelectedProviderChange,
       activeProviderId,
+      autoModel,
       handoff,
       handoffMode,
       handoffReasoningLevel,
@@ -687,6 +688,7 @@ export function ModelReasoningPicker({
       setActiveIndex(-1);
     },
     [
+      autoModel,
       handoff,
       handoffMode,
       handleHandoffProviderSelect,
@@ -731,6 +733,7 @@ export function ModelReasoningPicker({
     },
     [
       activeProviderId,
+      autoModel,
       onProviderModelChange,
       onSelectedProviderChange,
       previewQuery.data,
