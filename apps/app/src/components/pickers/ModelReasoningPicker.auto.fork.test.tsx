@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   renderHook,
   screen,
-  act,
 } from "@testing-library/react";
 import type { ReasoningLevel } from "@bb/domain";
 import type { NewThreadRequest } from "@get-bb/plugin-sdk";
@@ -25,6 +25,11 @@ import {
 } from "@/components/promptbox/autoRouter.fork";
 import type { PickerOption } from "@bb/shared-ui/option-picker";
 import type { ProviderPickerOption } from "./model-brand-prefix";
+
+const indexedHandlers = new Map<
+  string,
+  (index: number, ctx: { target: EventTarget | null }) => boolean
+>();
 
 vi.mock("@/lib/sdk", () => ({
   sdk: {
@@ -47,7 +52,14 @@ vi.mock("@/lib/sdk", () => ({
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandContext: () => undefined,
   useAppCommandHandler: () => undefined,
-  useIndexedAppCommandHandlers: () => undefined,
+  useIndexedAppCommandHandlers: (
+    commands: readonly string[],
+    handler: (index: number, ctx: { target: EventTarget | null }) => boolean,
+  ) => {
+    for (const command of commands) {
+      indexedHandlers.set(command, handler);
+    }
+  },
   useAppCommandShortcut: () => null,
   useIsAppCommandModifierHeld: () => false,
 }));
@@ -92,6 +104,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  indexedHandlers.clear();
   setStudioRouterAvailableForTest(null);
 });
 
@@ -188,6 +201,39 @@ describe("ModelReasoningPicker Auto option", () => {
     expect(onModelChange).toHaveBeenCalledWith("gpt-5.3");
   });
 
+  it("clears Auto when cycling model or reasoning via keyboard shortcuts", () => {
+    const onClear = vi.fn();
+    const { onModelChange, onReasoningChange } = renderPicker({
+      autoModel: {
+        available: true,
+        selected: true,
+        onSelect: vi.fn(),
+        onClear,
+      },
+    });
+
+    const trigger = screen.getByRole("button", {
+      name: /Provider, model and reasoning/i,
+    });
+    fireEvent.click(trigger);
+    const cycleModel = indexedHandlers.get("modelPicker.cycleModel");
+    const cycleReasoning = indexedHandlers.get("modelPicker.cycleReasoning");
+    expect(cycleModel).toBeDefined();
+    expect(cycleReasoning).toBeDefined();
+
+    act(() => {
+      cycleModel?.(0, { target: trigger });
+    });
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(onModelChange).toHaveBeenCalledWith("gpt-5.3");
+
+    act(() => {
+      cycleReasoning?.(0, { target: trigger });
+    });
+    expect(onClear).toHaveBeenCalledTimes(2);
+    expect(onReasoningChange).toHaveBeenCalledWith("high");
+  });
+
   it("hides the Auto option when Studio router is unavailable", () => {
     renderPicker({
       autoModel: {
@@ -207,23 +253,24 @@ describe("ModelReasoningPicker Auto option", () => {
 });
 
 describe("useNewThreadAutoRouter and request shaping", () => {
-  it("defaults to Auto when Studio router is available and no explicit seed is present", () => {
+  it("defaults to Auto when enabled, Studio router is available, and no explicit seed is present", () => {
     setStudioRouterAvailableForTest(true);
     const { wrapper } = createQueryClientTestHarness();
 
     const { result } = renderHook(
       () =>
         useNewThreadAutoRouter({
+          enabled: true,
           resetKey: "proj_1\0",
           seedProviderId: undefined,
           seedModel: undefined,
-          lockedProvider: false,
         }),
       { wrapper },
     );
 
     expect(result.current.auto.available).toBe(true);
     expect(result.current.isAutoSelected).toBe(true);
+    expect(result.current.isAutoActive()).toBe(true);
 
     act(() => {
       result.current.auto.onClear();
@@ -236,17 +283,44 @@ describe("useNewThreadAutoRouter and request shaping", () => {
     expect(result.current.isAutoSelected).toBe(true);
   });
 
-  it("does not default to Auto when a concrete provider or model is seeded or Studio is unavailable", () => {
+  it("disables Auto for plugin-hosted composers, locked providers, explicit seeds, or when Studio is unavailable", () => {
     setStudioRouterAvailableForTest(true);
     const { wrapper } = createQueryClientTestHarness();
+
+    const pluginHosted = renderHook(
+      () =>
+        useNewThreadAutoRouter({
+          enabled: false,
+          resetKey: "proj_1\0",
+          seedProviderId: undefined,
+          seedModel: undefined,
+        }),
+      { wrapper },
+    );
+    expect(pluginHosted.result.current.auto.available).toBe(false);
+    expect(pluginHosted.result.current.isAutoSelected).toBe(false);
+    expect(pluginHosted.result.current.isAutoActive()).toBe(false);
+
+    const locked = renderHook(
+      () =>
+        useNewThreadAutoRouter({
+          enabled: true,
+          resetKey: "proj_1\0",
+          seedProviderId: undefined,
+          seedModel: undefined,
+          isProviderLocked: () => true,
+        }),
+      { wrapper },
+    );
+    expect(locked.result.current.isAutoActive()).toBe(false);
 
     const seeded = renderHook(
       () =>
         useNewThreadAutoRouter({
+          enabled: true,
           resetKey: "proj_1\0codex",
           seedProviderId: "codex",
           seedModel: "gpt-5.4",
-          lockedProvider: false,
         }),
       { wrapper },
     );
@@ -257,10 +331,10 @@ describe("useNewThreadAutoRouter and request shaping", () => {
     const unavailable = renderHook(
       () =>
         useNewThreadAutoRouter({
+          enabled: true,
           resetKey: "proj_1\0",
           seedProviderId: undefined,
           seedModel: undefined,
-          lockedProvider: false,
         }),
       { wrapper },
     );
@@ -268,18 +342,14 @@ describe("useNewThreadAutoRouter and request shaping", () => {
     expect(unavailable.result.current.isAutoSelected).toBe(false);
   });
 
-  it("shapes NewThreadRequest with providerId: auto and preserves permissionMode when Auto is active", () => {
+  it("shapes NewThreadRequest with providerId: auto and marks untouched permissionMode explicit", () => {
     const baseRequest: NewThreadRequest = {
       projectId: "proj_1",
       providerId: "codex",
       model: "gpt-5.4",
       reasoningLevel: "medium",
       permissionMode: "accept-edits",
-      executionInputSources: {
-        providerId: "explicit",
-        model: "explicit",
-        permissionMode: "explicit",
-      },
+      executionInputSources: {},
       environment: { type: "project-default" },
       input: [{ type: "text", text: "Hello", mentions: [] }],
     };
