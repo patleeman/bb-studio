@@ -1119,7 +1119,8 @@ export class FeedService {
       if (at > 0) entries.set(id.slice(0, at), [...(entries.get(id.slice(0, at)) ?? []), id.slice(at + 1)]);
     }
     for (const [itemId, entryIds] of entries) {
-      if (this.deps.store.get(itemId)?.botId !== target) continue;
+      const item = this.deps.store.get(itemId);
+      if (!item || (target !== "*" && item.botId !== target)) continue;
       const cleared = this.deps.store.digestCleared(itemId);
       this.deps.store.markDigestCleared(itemId, entryIds, false);
       restored += entryIds.filter((entry) => cleared.includes(entry)).length;
@@ -1207,9 +1208,11 @@ export class FeedService {
     const items: FeedItem[] = [];
     const held = new Map<string, { publisher: FeedItem["publisher"]; items: FeedItem[] }>();
     const probation = this.deps.store.onProbationSet(target);
+    const allBots = target === "*";
     for (const item of open) {
-      if (!probation.has(`${item.publisher.type}:${item.publisher.id}`)) { items.push(item); continue; }
-      const key = `${item.publisher.type}:${item.publisher.id}`;
+      const probKey = allBots ? `${item.botId}:${item.publisher.type}:${item.publisher.id}` : `${item.publisher.type}:${item.publisher.id}`;
+      if (!probation.has(probKey)) { items.push(item); continue; }
+      const key = allBots ? probKey : `${item.publisher.type}:${item.publisher.id}`;
       const group = held.get(key) ?? { publisher: item.publisher, items: [] };
       group.items.push(item);
       held.set(key, group);

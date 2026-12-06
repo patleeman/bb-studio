@@ -23,6 +23,8 @@ import { cn } from "../../kit/ui/index";
 import { errorMessage, relativeTime } from "../../kit/format";
 import { CORE_SECTIONS, bulletCount, canonicalSection, sectionCap, sectionText, withSection } from "../../core-skill";
 import { BotPageEmpty, BotPageGroup, BotPageLayout, BotPageRow, noMatch, useRowOpen } from "../../ui/bot-page";
+import { ALL_BOTS_SCOPE, BotScopePills, type BotScopeValue } from "../../ui/BotScopePills";
+import { BotAvatar } from "../../ui/bot/BotAvatar";
 import { useCall, useLive } from "../../ui/live";
 import { lastBot } from "../../ui/bot/selection";
 import { SkillDetail } from "../../ui/skills/SkillsPage";
@@ -62,14 +64,40 @@ export function coreSections(body: string): { heading: string; text: string; mis
 /** The view for the Bot the route names, else the Bot last picked in this window, else the one on screen. */
 export default function MemoryView({ botId: routeBot }: { botId: string | null }) {
   const spaces = useLive("bot_spaces", {}, { pollMs: 120_000 });
-  const botId = routeBot ?? lastBot() ?? spaces.data?.currentBotId ?? null;
-  const bot = spaces.data?.bots?.find((each) => each.id === botId) ?? null;
-  if (!botId) return <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground" data-testid="memory-view">{spaces.error ?? "Loading memory…"}</div>;
+  const bots = useMemo(() => (Array.isArray(spaces.data?.bots) ? spaces.data.bots : []), [spaces.data]);
+  const defaultBotId = routeBot ?? lastBot() ?? spaces.data?.currentBotId ?? bots[0]?.id ?? null;
+  const [scope, setScope] = useState<BotScopeValue | null>(null);
+  useEffect(() => { setScope(null); }, [routeBot]);
+  const activeScope = scope ?? defaultBotId;
+  const multiBot = bots.length >= 2;
+  const isAll = multiBot && activeScope === ALL_BOTS_SCOPE;
+  const botId = isAll ? null : (activeScope ?? defaultBotId);
+  const bot = botId ? bots.find((each) => each.id === botId) ?? null : null;
+  if (!isAll && !botId) return <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground" data-testid="memory-view">{spaces.error ?? "Loading memory…"}</div>;
   return (
-    <BotPageLayout testId="memory-view" title="Memory" bot={bot?.name} botId={bot?.id}>
-      <CoreLayer key={`core-${botId}`} botId={botId} />
-      <SkillsLayer key={`skills-${botId}`} botId={botId} />
-      <HistoryLayer key={`history-${botId}`} botId={botId} />
+    <BotPageLayout testId="memory-view" title="Memory" bot={isAll ? undefined : bot?.name} botId={isAll ? undefined : bot?.id}
+      toolbar={multiBot ? <div className="flex items-center"><BotScopePills bots={bots} value={activeScope ?? ALL_BOTS_SCOPE} onChange={setScope} /></div> : undefined}>
+      {isAll ? (
+        <div data-testid="memory-all-bots" className="flex flex-col gap-8">
+          {bots.map((each) => (
+            <section key={each.id} data-testid="memory-bot-section" data-bot-id={each.id} aria-label={each.name} className="flex flex-col gap-5">
+              <div className="flex items-center gap-2 border-b border-border pb-2">
+                {each.avatar ? <BotAvatar emoji={each.avatar} shape={each.shape ?? null} color={each.color ?? null} size={18} /> : null}
+                <h2 className="text-sm font-semibold text-foreground">{each.name}</h2>
+              </div>
+              <CoreLayer key={`core-${each.id}`} botId={each.id} />
+              <SkillsLayer key={`skills-${each.id}`} botId={each.id} />
+              <HistoryLayer key={`history-${each.id}`} botId={each.id} />
+            </section>
+          ))}
+        </div>
+      ) : botId ? (
+        <>
+          <CoreLayer key={`core-${botId}`} botId={botId} />
+          <SkillsLayer key={`skills-${botId}`} botId={botId} />
+          <HistoryLayer key={`history-${botId}`} botId={botId} />
+        </>
+      ) : null}
     </BotPageLayout>
   );
 }

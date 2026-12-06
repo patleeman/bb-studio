@@ -8,12 +8,12 @@ import { Bots } from "../../bot/bot";
 import { CORE_TEMPLATE } from "../../core-skill";
 
 const SUMMARY = "**Decisions**\n- Ship on Friday.\n\n**Left open**\n- Who writes the post?\n\n**Made**\n- The launch page.";
-const store = vi.hoisted(() => ({ bots: null as null | import("../../bot/bot").Bots, learning: { enabled: true }, calls: [] as [string, Record<string, unknown>][], searched: [] as string[], coreReads: 0, beforeWrite: null as null | (() => void), frozenCore: null as unknown, fresh: false }));
+const store = vi.hoisted(() => ({ db: null as null | import("better-sqlite3").Database, bots: null as null | import("../../bot/bot").Bots, spaces: [{ id: "bot_main", name: "Dot", avatar: "🟣", shape: null, color: null }] as unknown[], learning: { enabled: true }, calls: [] as [string, Record<string, unknown>][], searched: [] as string[], coreReads: 0, beforeWrite: null as null | (() => void), frozenCore: null as unknown, fresh: false }));
 vi.mock("../../ui/live", () => {
   const read = (method: string, input: Record<string, unknown>) => {
     const bots = store.bots!;
     const botId = input.botId as string;
-    if (method === "bot_spaces") return { bots: [{ id: "bot_main", name: "Dot" }], currentBotId: "bot_main" };
+    if (method === "bot_spaces") return { bots: store.spaces, currentBotId: "bot_main" };
     if (method === "bot_core" && store.frozenCore && !store.fresh) return store.frozenCore;
     if (method === "bot_core") { store.coreReads++; return { skills: bots.alwaysOnSkills(botId).map((skill) => ({ ...skill, warnings: bots.skillLint({ ...skill, alwaysOn: true }, botId) })), ...bots.skillBudget(botId) }; }
     if (method === "bot_skills") return { skills: bots.skills(botId) };
@@ -55,9 +55,11 @@ beforeEach(() => {
   const { bb, harness } = createFakePluginHost({ pluginId: "studio" });
   dispose = () => harness.lifecycle.dispose();
   const db = bb.storage.database();
+  store.db = db;
   bb.storage.migrate(db, MIGRATIONS);
   db.prepare("INSERT INTO bots (id, name, avatar, state, thread_id, heartbeat_was_on, created_at, updated_at) VALUES ('bot_main', 'Dot', '🟣', 'active', NULL, 0, 1, 1)").run();
   store.bots = new Bots({ db, sdk: bb.sdk, leads: null as never, changed: () => {}, presenceChanged: () => {}, memory: { exists: () => false }, userSkillsDir: "/nonexistent" } as never);
+  store.spaces = [{ id: "bot_main", name: "Dot", avatar: "🟣", shape: null, color: null }];
   store.calls = [];
   store.searched = [];
   store.learning = { enabled: true };
@@ -211,4 +213,33 @@ it("orders the core sections: the three defaults, then any others the moved prof
   expect(coreSections("## Who the user is\n\nSam.\n\n## Check-ins\n\n- Inbox.").map((each) => [each.heading, each.text, each.missing])).toEqual([
     ["Preferences", "", true], ["Right now", "", true], ["Check-ins", "- Inbox.", false], ["Who the user is", "Sam.", false],
   ]);
+});
+
+it("hides bot-scope pills with one bot and switches isolated bot memory when multiple bots exist", async () => {
+  render(<MemoryView botId="bot_main" />);
+  expect($("[data-testid=bot-scope-pills]")).toBeNull();
+
+  store.db!.prepare("INSERT INTO bots (id, name, avatar, state, thread_id, heartbeat_was_on, created_at, updated_at) VALUES ('bot_two', 'Spark', '✨', 'active', NULL, 0, 2, 2)").run();
+  store.spaces = [
+    { id: "bot_main", name: "Dot", avatar: "🟣", shape: null, color: null },
+    { id: "bot_two", name: "Spark", avatar: "✨", shape: null, color: null },
+  ];
+  render(<MemoryView botId="bot_main" />);
+  const pills = qa("[data-testid=bot-scope-pill]");
+  expect(pills.map((p) => p.dataset.botScope)).toEqual(["all", "bot_main", "bot_two"]);
+  expect(pills.map((p) => p.textContent?.trim())).toEqual(["All", "🟣Dot", "✨Spark"]);
+  // Defaults to active bot ("Dot").
+  expect(pills[1]!.getAttribute("aria-pressed")).toBe("true");
+  expect($("[data-testid=memory-all-bots]")).toBeNull();
+
+  // Switch to All: renders isolated sections per bot.
+  await click(pills[0]);
+  expect(pills[0]!.getAttribute("aria-pressed")).toBe("true");
+  expect(qa("[data-testid=memory-bot-section]").map((s) => s.dataset.botId)).toEqual(["bot_main", "bot_two"]);
+
+  // Switch to Spark: shows only Spark's memory.
+  await click(pills[2]);
+  expect(pills[2]!.getAttribute("aria-pressed")).toBe("true");
+  expect($("[data-testid=memory-all-bots]")).toBeNull();
+  expect($("[data-testid=bot-page-bot]")?.textContent).toBe("Spark");
 });

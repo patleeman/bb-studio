@@ -26154,9 +26154,16 @@
         "type": "object",
         "properties": {
           "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "request": {
             "type": "object",
@@ -27020,6 +27027,12 @@
                 },
                 "byBot": {
                   "type": "boolean"
+                },
+                "botId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

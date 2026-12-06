@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 const BOT_KEY = "studio.sidebar.bot";
 const LAST_KEY = "studio.sidebar.last-conversation";
 const NESTS_KEY = "studio.sidebar.open-workers";
+const COLLAPSED_BOTS_KEY = "studio.sidebar.collapsed-bots";
 /** The open-workers list keeps this many conversations, the latest opened last. */
 const NESTS_KEPT = 200;
 
@@ -184,6 +185,23 @@ export function setWorkerNestOpen(threadId: string, open: boolean): Set<string> 
   return new Set(kept);
 }
 
+/** The bots whose sidebar sections the user collapsed. */
+export function collapsedBots(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(COLLAPSED_BOTS_KEY) ?? "[]");
+    return new Set(Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : []);
+  } catch { return new Set(); }
+}
+
+/** Remembers a bot's sidebar section collapsed or expanded. */
+export function setBotCollapsed(botId: string, collapsed: boolean): Set<string> {
+  const next = collapsedBots();
+  if (collapsed) next.add(botId);
+  else next.delete(botId);
+  try { localStorage.setItem(COLLAPSED_BOTS_KEY, JSON.stringify([...next])); } catch { /* private mode */ }
+  return next;
+}
+
 /**
  * Opens BB's sidebar if it is folded. BB's plugin API has no call for it, so
  * this presses BB's own sidebar button (`data-sidebar="trigger"`) when that
@@ -206,6 +224,6 @@ export function resetSidebarState(): void {
   threadOpener = null;
   conversationStarter = null;
   switcher = null;
-  try { for (const key of [BOT_KEY, LAST_KEY, NESTS_KEY]) { sessionStorage.removeItem(key); localStorage.removeItem(key); } } catch { /* private mode */ }
+  try { for (const key of [BOT_KEY, LAST_KEY, NESTS_KEY, COLLAPSED_BOTS_KEY]) { sessionStorage.removeItem(key); localStorage.removeItem(key); } } catch { /* private mode */ }
   emit();
 }
