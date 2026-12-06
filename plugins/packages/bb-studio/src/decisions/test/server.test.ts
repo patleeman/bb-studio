@@ -409,3 +409,42 @@ test("decisions.jev.check rejects plugin callers and requires the desktop app wi
   const withCmd = await handlers["decisions.jev.check"]!(null, asAppWindow);
   assert.equal(withCmd.ok, true);
 });
+
+test("an aborted ask.systemOne call does not degrade Jev health", async () => {
+  const { bb, handlers } = setup();
+  const decisions = await registerDecisions(bb as never, {
+    get: async () => ({
+      decisions_enabled: false,
+      decisions_jevProvider: "custom",
+      decisions_customJevEndpoint: "https://gw.example.com/v1/systemone",
+      decisions_customJevModel: "jev",
+    }),
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+    new Promise((_resolve, reject) => {
+      const sig = init?.signal;
+      if (sig?.aborted) {
+        reject(sig.reason);
+        return;
+      }
+      sig?.addEventListener("abort", () => reject(sig.reason), { once: true });
+    }),
+  );
+
+  const controller = new AbortController();
+  const pending = decisions.ask.systemOne(
+    {
+      caller: "router.classify",
+      state: { prompt: "Ambiguous prompt" },
+      questions: { role: { type: "choice", instructions: "Pick", criteria: { primary: "a", design: "b" } } },
+    },
+    controller.signal,
+  );
+  controller.abort(new DOMException("Aborted", "AbortError"));
+  const result = await pending;
+  assert.equal(result.ok, false);
+
+  const checks = (await handlers["decisions.studio_health"]!(null)).checks as Array<{ id: string; status: string }>;
+  assert.equal(checks.some((check) => check.id === "jev-failing"), false);
+  assert.equal(checks.some((check) => check.id === "jev-route" && check.status === "ok"), true);
+});
