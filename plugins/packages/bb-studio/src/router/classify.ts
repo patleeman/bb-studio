@@ -216,6 +216,16 @@ export async function classifyTurn1Role(
             timedOut: false,
           };
         }
+        if (heuristic.role !== "primary" && heuristic.confidence >= minConfidence) {
+          return {
+            role: heuristic.role,
+            confidence: heuristic.confidence,
+            source: "heuristic",
+            reason: heuristic.reason,
+            elapsedMs: Math.max(0, now() - startedAt),
+            timedOut: false,
+          };
+        }
         return {
           role: "primary",
           confidence,

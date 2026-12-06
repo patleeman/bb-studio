@@ -135,6 +135,33 @@ describe("Jev Turn-1 Role Classifier", () => {
     });
     expect(primaryFallback.role).toBe("primary");
     expect(primaryFallback.source).toBe("fallback");
+
+    // Low Jev confidence (< minConfidence) -> falls back to medium-confidence heuristic when present, else primary.
+    const { decisions: lowConfDecisions } = makeDecisions(async () => ({
+      ok: true,
+      via: "OpenCode Go",
+      ms: 12,
+      answers: {
+        [TURN1_ROLE_QUESTION]: {
+          type: "choice",
+          choice: "cheap-fast",
+          confidence: 0.4,
+          probabilities: {},
+        },
+      },
+    }));
+    const lowConfMedium = await classifyTurn1Role("Adjust the navbar spacing and font contrast", {
+      modelClassifier: createJevTurn1Classifier(lowConfDecisions),
+    });
+    expect(lowConfMedium.role).toBe("design");
+    expect(lowConfMedium.source).toBe("heuristic");
+
+    const lowConfPrimary = await classifyTurn1Role("Help me think through this idea", {
+      modelClassifier: createJevTurn1Classifier(lowConfDecisions),
+    });
+    expect(lowConfPrimary.role).toBe("primary");
+    expect(lowConfPrimary.source).toBe("fallback");
+    expect(lowConfPrimary.reason).toBe("low_confidence");
   });
 
   it("handles timeout with late rejection after abort without unhandledRejection and falls back cleanly", async () => {
