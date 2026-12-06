@@ -9,22 +9,41 @@ struct SkillsLayerView: View {
 
     var body: some View {
         List {
-            if let learning = store.learning.value {
-                AutoLearnSection(store: store, learning: learning)
-            }
-            if let notice = store.notice {
-                Label(notice, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("memoryNotice")
-            }
-            if let skills = store.skills.value {
-                SkillRows(store: store, skills: skills.filter(\.listed), newSkillRow: newSkillRow)
-            }
+            SkillsLayerContent(store: store, newSkillRow: newSkillRow, showInlineLoad: false)
         }
         .listStyle(.plain)
         .overlay { MemoryLoadState(load: store.skills) { store.loadSkills(force: true) } }
         .refreshable { await store.refresh(.skills) }
         .task(id: ObjectIdentifier(store)) { store.loadSkills() }
         .accessibilityIdentifier("memory-skills")
+    }
+}
+
+/// Skills rows for one Bot: used directly by `SkillsLayerView` and per-bot in `MemoryAllBotsView`.
+struct SkillsLayerContent: View {
+    let store: MemoryStore
+    var newSkillRow = true
+    var showInlineLoad = true
+
+    var body: some View {
+        if let learning = store.learning.value {
+            AutoLearnSection(store: store, learning: learning)
+        }
+        if let notice = store.notice {
+            Label(notice, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("memoryNotice")
+        }
+        if let skills = store.skills.value {
+            SkillRows(store: store, skills: skills.filter(\.listed), newSkillRow: newSkillRow)
+        } else if showInlineLoad {
+            if let error = store.skills.error {
+                PageLoadErrorRow(message: error, id: "memorySkillsRetry") { store.loadSkills(force: true) }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .task(id: ObjectIdentifier(store)) { store.loadSkills() }
+            }
+        }
     }
 }
 

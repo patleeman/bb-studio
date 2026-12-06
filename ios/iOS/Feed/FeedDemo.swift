@@ -35,7 +35,11 @@ enum FeedDemo {
 
     @MainActor static func install() {
         guard let variant else { return }
-        let state = State(items: variant == "empty" ? [] : Fixtures.today() + Fixtures.items(), snoozed: Fixtures.snoozed())
+        var seeded: [JSONValue] = variant == "empty" ? [] : Fixtures.today() + Fixtures.items()
+        if ProcessInfo.processInfo.arguments.contains("-qaMultiBotFeed") {
+            seeded.append(Fixtures.homeBotItem())
+        }
+        let state = State(items: seeded, snoozed: Fixtures.snoozed())
         let previous = BBClient.demoTransport
         BBClient.demoTransport = { method, path, body in
             let prefix = "/api/v1/plugins/studio/rpc/"
@@ -70,7 +74,7 @@ enum FeedDemo {
             return lock.withLock {
                 switch method {
                 case Studio.Method.feed_overview: return ok(overview())
-                case Studio.Method.feed_home: return ok(home())
+                case Studio.Method.feed_home: return ok(home(botId: input["botId"]?.stringValue))
                 case Studio.Method.feed_badge: return ok(["count": 0])
                 case Studio.Method.feed_read:
                     update(id) { $0 = Self.set($0, "unread", false) }
@@ -163,7 +167,7 @@ enum FeedDemo {
 
         /// Home as the server places it (src/feed/home.ts), simplified: when an item happens
         /// (an event's start, a task's due, a snooze's end) puts it in Now & next or after it.
-        private func home() -> JSONValue {
+        private func home(botId: String? = nil) -> JSONValue {
             let calendar = Calendar.current
             let start = calendar.startOfDay(for: Date())
             let ms = { (date: Date) in (date.timeIntervalSince1970 * 1000).rounded() }
@@ -171,6 +175,7 @@ enum FeedDemo {
             let tomorrowEnd = calendar.date(byAdding: .day, value: 2, to: start) ?? start
             var next: [(Double, JSONValue)] = [], later: [(Double, JSONValue)] = [], inbox: [JSONValue] = []
             for item in order.compactMap({ items[$0] }) {
+                if let botId, botId != "*", item["botId"]?.stringValue != botId { continue }
                 let state = item["state"]?.stringValue
                 guard state == "new" || state == "snoozed" else { continue }
                 let kind = item["kind"]?.stringValue ?? ""
@@ -198,17 +203,21 @@ enum FeedDemo {
             let rows = sortedNext + sortedInbox
             let count = { (filter: String) in rows.filter { ($0["filters"]?.arrayValue ?? []).contains(.string(filter)) }.count }
             let tomorrow = later.filter { $0.0 < ms(tomorrowEnd) }.count
+            var filters: [JSONValue] = [
+                ["id": "email", "name": "Email", "icon": "Mail", "count": .number(Double(count("email")))],
+                ["id": "calendar", "name": "Calendar", "icon": "Calendar", "count": .number(Double(count("calendar")))],
+            ]
+            if count("home_ops") > 0 {
+                filters.append(["id": "home_ops", "name": "Home ops", "icon": "House", "count": .number(Double(count("home_ops")))])
+            }
             return [
-                "botId": .string(FeedDemo.botId), "now": .number(State.now),
+                "botId": .string(botId ?? FeedDemo.botId), "now": .number(State.now),
                 "day": ["start": .number(ms(start)), "end": .number(ms(end)), "tomorrowEnd": .number(ms(tomorrowEnd)),
                         "timeZone": .string(TimeZone.current.identifier)],
                 "next": .array(sortedNext), "later": .array(later.sorted { $0.0 < $1.0 }.map(\.1)), "tomorrow": .number(Double(tomorrow)),
                 "inbox": .array(sortedInbox), "held": [],
                 "handled": .array(handled.filter { !cleared.contains($0["id"]?.stringValue ?? "") }),
-                "filters": [
-                    ["id": "email", "name": "Email", "icon": "Mail", "count": .number(Double(count("email")))],
-                    ["id": "calendar", "name": "Calendar", "icon": "Calendar", "count": .number(Double(count("calendar")))],
-                ],
+                "filters": .array(filters),
             ]
         }
 
@@ -224,6 +233,7 @@ enum FeedDemo {
             switch kind {
             case "email": ["email"]
             case "event", "invite": ["calendar"]
+            case "home_ops": ["home_ops"]
             default: []
             }
         }
@@ -604,6 +614,16 @@ extension FeedDemo {
                      title: "A message that didn't parse", summary: "Its payload is missing the sender",
                      payload: ["subject": "No sender"], primary: ("open", "Open"), priority: "low", age: 14 * hour),
             ]
+        }
+
+        /// A second bot's feed item for multi-bot UI tests (`-qaMultiBotFeed`).
+        static func homeBotItem() -> JSONValue {
+            var base = item("fd_home_quote", kind: "text", publisher: "Home ops", reason: "Quote ready",
+                            title: "Plumber quote ready for approval", summary: "Two options attached",
+                            payload: ["markdown": "Two plumber quotes are ready."],
+                            primary: ("read", "OK"), priority: "high", age: 1.5 * hour, actions: briefActions, finish: "read", swipe: ["read"])
+            base = State.set(base, "botId", .string("bot_home"))
+            return base
         }
 
         /// Today's timed items: an overdue task and a meeting in 12 minutes.

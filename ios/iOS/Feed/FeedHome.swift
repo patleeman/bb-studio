@@ -10,13 +10,22 @@ import SwiftUI
 /// waits on the user is marked on its conversation (Conversations).
 struct FeedHomeView: View {
     let botId: String
+    @ObservedObject private var spaces = BotSpacesStore.shared
+    @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
 
-    private var feed: FeedStore { FeedStore.shared(botId: botId, client: app.client) }
+    private var bots: [BotSpace] { spaces.spaces?.bots ?? [] }
+    private var effectiveBotId: String {
+        BotScope.defaultAll(chosen: router.feedScope, bots: bots, fallback: botId)
+    }
+    private var scopeBinding: Binding<String> {
+        Binding(get: { effectiveBotId }, set: { router.feedScope = $0 })
+    }
+    private var feed: FeedStore { FeedStore.shared(botId: effectiveBotId, client: app.client) }
 
     var body: some View {
         List {
-            HomeFeedSection(store: feed)
+            HomeFeedSection(store: feed, bots: bots, scope: scopeBinding)
         }
         .modifier(ShellListStyle())
         .scrollContentBackground(.hidden)
@@ -32,6 +41,8 @@ struct FeedHomeView: View {
 /// The feed's sections, in Home's list. A server without the feed shows none of it.
 struct HomeFeedSection: View {
     let store: FeedStore
+    var bots: [BotSpace] = []
+    @Binding var scope: String
     @State private var filter: String?
     @State private var nextOpen = false
     @State private var tomorrowOpen = false
@@ -41,7 +52,7 @@ struct HomeFeedSection: View {
         if store.loaded {
             let sections = FeedHomeSections.make(next: store.next, later: store.later, inbox: store.inbox, tomorrowEnd: store.day?.tomorrowEnd,
                                                  filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
-            FeedHomeHeader(store: store, filter: $filter, now: $now)
+            FeedHomeHeader(store: store, bots: bots, scope: $scope, filter: $filter, now: $now)
             if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
                 FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
             }
@@ -68,9 +79,11 @@ struct FeedLoader: ViewModifier {
     }
 }
 
-/// "Wednesday, Dec 2", and the chips.
+/// "Wednesday, Dec 2", optional bot scope pills, and the publisher filter chips.
 struct FeedHomeHeader: View {
     let store: FeedStore
+    var bots: [BotSpace] = []
+    @Binding var scope: String
     @Binding var filter: String?
     @Binding var now: Date
 
@@ -80,10 +93,13 @@ struct FeedHomeHeader: View {
                 Text(FeedHomeFormat.dayTitle(Int(now.timeIntervalSince1970 * 1000), timeZone: store.day?.zone ?? .current))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("feedDay")
+                BotScopePills(bots: bots, selection: $scope, includeAll: true, showNeedsYou: true)
                 FeedChips(store: store, filter: $filter)
             }
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
             .listRowBackground(Color.clear)
+            .onChange(of: store.botId) { _, _ in clearStaleFilter() }
+            .onChange(of: store.filters.map(\.id)) { _, _ in clearStaleFilter() }
             .task {
                 // The now-line and "in 12m" move with the clock.
                 while !Task.isCancelled {
@@ -92,6 +108,11 @@ struct FeedHomeHeader: View {
                 }
             }
         }
+    }
+
+    private func clearStaleFilter() {
+        guard let current = filter else { return }
+        if !store.filters.contains(where: { $0.id == current }) { filter = nil }
     }
 }
 

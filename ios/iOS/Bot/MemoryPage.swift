@@ -7,37 +7,58 @@ enum MemoryLayer: String, CaseIterable, Identifiable {
 }
 
 /// Memory on one page, pushed on Home (designs 8d, 8g, 9g): Core | Skills |
-/// History, its large title, the layer switch under the bar, and Search in
-/// the bar. Where the open Duo's stack fits two pages, `MemoryPages` instead.
+/// History, its large title, optional BotScopePills when multiple bots exist,
+/// the layer switch under the bar, and Search in the bar.
 struct MemoryPageView: View {
     let botId: String?
     var open: (BotShellItem) -> Void
+    @ObservedObject private var spaces = BotSpacesStore.shared
     @EnvironmentObject private var app: AppModel
+    @State private var selectedScope: String?
     @State private var store: MemoryStore?
+
+    private var bots: [BotSpace] { spaces.spaces?.bots ?? [] }
+    private var multiBot: Bool { bots.count > 1 }
+    private var activeScope: String? {
+        BotScope.defaultActive(chosen: selectedScope, bots: bots, activeBotId: botId)
+    }
+    private var isAll: Bool { multiBot && activeScope == BotScope.all }
+    private var targetBotId: String? { isAll ? nil : activeScope }
+    private var scopeBinding: Binding<String> {
+        Binding(get: { activeScope ?? BotScope.all }, set: { selectedScope = $0 })
+    }
 
     var body: some View {
         Group {
-            if let store, store.botId == botId {
-                MemoryLayeredPage(store: store, open: open)
+            if isAll {
+                MemoryAllBotsLayeredPage(bots: bots, scope: scopeBinding, open: open)
+            } else if let store, store.botId == targetBotId {
+                MemoryLayeredPage(store: store, bots: bots, scope: scopeBinding, open: open)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: "\(app.client.baseURL.absoluteString)|\(botId ?? "")") {
+        .task(id: "\(app.client.baseURL.absoluteString)|\(targetBotId ?? "")|\(isAll)") {
             #if DEBUG
             RenderCount.bump("memory.open")
             #endif
+            guard !isAll else { return }
             // Kept across pushes and pops: only another Bot or server makes a new one.
-            if store?.botId != botId || store?.client !== app.client { store = MemoryStore.shared(botId: botId, client: app.client) }
+            if store?.botId != targetBotId || store?.client !== app.client {
+                store = MemoryStore.shared(botId: targetBotId, client: app.client)
+            }
         }
+        .onChange(of: botId) { _, _ in selectedScope = nil }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("memory-page")
     }
 }
 
-/// The page on one screen: the layer switch under the bar, Search in it.
+/// The page on one screen: optional BotScopePills + layer switch under the bar, Search in it.
 private struct MemoryLayeredPage: View {
     let store: MemoryStore
+    var bots: [BotSpace] = []
+    @Binding var scope: String
     var open: (BotShellItem) -> Void
     @State private var layer: MemoryLayer = .core
     @State private var searching = false
@@ -46,13 +67,88 @@ private struct MemoryLayeredPage: View {
         MemoryPageContent(store: store, layer: $layer, searching: $searching, open: open)
             .sensoryFeedback(.selection, trigger: layer)
             .safeAreaInset(edge: .top, spacing: 0) {
-                MemoryLayerPicker(layer: $layer)
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
+                VStack(spacing: 6) {
+                    if bots.count > 1 {
+                        BotScopePills(bots: bots, selection: $scope, includeAll: true)
+                            .padding(.horizontal, 16)
+                    }
+                    MemoryLayerPicker(layer: $layer)
+                        .padding(.horizontal, 16)
+                        .frame(height: 36)
+                }
+                .padding(.vertical, 6)
             }
             .navigationTitle("Memory")
             .navigationBarTitleDisplayMode(.large)
             .toolbar { ToolbarItem(placement: .primaryAction) { MemorySearchButton(searching: $searching) } }
+    }
+}
+
+/// All-bots Memory on one screen: renders per-bot sections so every write/edit targets that specific bot.
+private struct MemoryAllBotsLayeredPage: View {
+    let bots: [BotSpace]
+    @Binding var scope: String
+    var open: (BotShellItem) -> Void
+    @State private var layer: MemoryLayer = .core
+
+    var body: some View {
+        MemoryAllBotsList(bots: bots, layer: layer, open: open)
+            .sensoryFeedback(.selection, trigger: layer)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 6) {
+                    BotScopePills(bots: bots, selection: $scope, includeAll: true)
+                        .padding(.horizontal, 16)
+                    MemoryLayerPicker(layer: $layer)
+                        .padding(.horizontal, 16)
+                        .frame(height: 36)
+                }
+                .padding(.vertical, 6)
+            }
+            .navigationTitle("Memory")
+            .navigationBarTitleDisplayMode(.large)
+    }
+}
+
+/// Per-bot sections for `All` scope in Memory: every edit, toggle, and tap targets its own bot's `MemoryStore`.
+struct MemoryAllBotsList: View {
+    let bots: [BotSpace]
+    let layer: MemoryLayer
+    var open: (BotShellItem) -> Void
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        List {
+            ForEach(bots) { each in
+                let botStore = MemoryStore.shared(botId: each.id, client: app.client)
+                Section {
+                    switch layer {
+                    case .core:
+                        CoreLayerContent(store: botStore, showInlineLoad: true)
+                    case .skills:
+                        SkillsLayerContent(store: botStore, newSkillRow: true, showInlineLoad: true)
+                    case .history:
+                        HistoryLayerContent(store: botStore, mode: .summaries, query: "", open: { item in
+                            Router.shared.shownBotId = each.id
+                            open(item)
+                        }, showInlineLoad: true)
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        BotAvatar(BotLook(shape: each.shape, color: each.color, emoji: each.avatar), size: 16)
+                        Text(each.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    }
+                    .textCase(nil)
+                    .accessibilityIdentifier("memoryBotSection-\(each.id)")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .refreshable {
+            for each in bots {
+                await MemoryStore.shared(botId: each.id, client: app.client).refresh(layer)
+            }
+        }
+        .accessibilityIdentifier("memoryAllBots")
     }
 }
 
@@ -115,40 +211,76 @@ struct MemoryPages: View {
     /// The stack's room as `ShellPanes` splits it: Core's width, then page two's.
     let split: ShellSplit
     var open: (BotShellItem) -> Void
+    @ObservedObject private var spaces = BotSpacesStore.shared
     @EnvironmentObject private var app: AppModel
+    @State private var selectedScope: String?
     @State private var layer: MemoryLayer = .skills
     @State private var searching = false
+
+    private var bots: [BotSpace] { spaces.spaces?.bots ?? [] }
+    private var multiBot: Bool { bots.count > 1 }
+    private var activeScope: String? {
+        BotScope.defaultActive(chosen: selectedScope, bots: bots, activeBotId: botId)
+    }
+    private var isAll: Bool { multiBot && activeScope == BotScope.all }
+    private var targetBotId: String? { isAll ? nil : activeScope }
+    private var scopeBinding: Binding<String> {
+        Binding(get: { activeScope ?? BotScope.all }, set: { selectedScope = $0 })
+    }
 
     var body: some View {
         if split.side > 0 {
             pages
+                .onChange(of: botId) { _, _ in selectedScope = nil }
         } else {
             MemoryPageView(botId: botId, open: open)
         }
     }
 
     private var pages: some View {
-        let store = MemoryStore.shared(botId: botId, client: app.client)
+        let store = MemoryStore.shared(botId: targetBotId, client: app.client)
         return HStack(spacing: 0) {
-            CoreLayerView(store: store)
-                .frame(width: split.conversation)
-                // A page left of another: SwiftUI hands it the window's trailing inset, a page away.
-                .ignoresSafeArea(.container, edges: .trailing)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("memory-page")
-            MemoryBrowsePage(store: store, layer: $layer, searching: $searching, open: open)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
+            Group {
+                if isAll {
+                    MemoryAllBotsList(bots: bots, layer: .core, open: open)
+                } else {
+                    CoreLayerView(store: store)
+                }
+            }
+            .frame(width: split.conversation)
+            // A page left of another: SwiftUI hands it the window's trailing inset, a page away.
+            .ignoresSafeArea(.container, edges: .trailing)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("memory-page")
+
+            Group {
+                if isAll {
+                    MemoryAllBotsList(bots: bots, layer: layer, open: open)
+                } else {
+                    MemoryBrowsePage(store: store, layer: $layer, searching: $searching, open: open)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if multiBot {
+                BotScopePills(bots: bots, selection: scopeBinding, includeAll: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+            }
         }
         .navigationTitle("Memory")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { MemoryPagesTitle(layer: $layer, split: split) }
-            ToolbarItem(placement: .primaryAction) { MemorySearchButton(searching: $searching) }
-            if layer == .skills, !searching {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { Router.shared.push(.memoryNewSkill(botId: botId)) } label: { Label("New skill", systemImage: "plus") }
-                        .accessibilityIdentifier("memorySkillNew")
+            if !isAll {
+                ToolbarItem(placement: .primaryAction) { MemorySearchButton(searching: $searching) }
+                if layer == .skills, !searching {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { Router.shared.push(.memoryNewSkill(botId: targetBotId)) } label: { Label("New skill", systemImage: "plus") }
+                            .accessibilityIdentifier("memorySkillNew")
+                    }
                 }
             }
         }

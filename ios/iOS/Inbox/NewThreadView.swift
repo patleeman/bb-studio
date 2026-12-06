@@ -34,6 +34,8 @@ struct NewThreadView: View {
     @State private var chats: [AskChat]?
     /// The Bot New was opened for: a profile's "primary" Bot.
     private let shownBotId: String
+    /// True when opened from a specific bot's `+` button in the sidebar (switches out of read-only Instant).
+    private let explicitBot: Bool
     /// Bumped to put the keyboard back in the composer after a profile switch.
     @State private var focusRequest = 0
     /// The profile New opened on (the draft's, else the default) was applied: once.
@@ -80,10 +82,11 @@ struct NewThreadView: View {
     @State private var reasoning = ""
     @State private var permissionMode = ""
 
-    init(text: String = "", botId: String? = nil, keepsDraft: Bool = false, started: ((String, String?) -> Void)? = nil) {
+    init(text: String = "", botId: String? = nil, explicitBot: Bool = false, keepsDraft: Bool = false, started: ((String, String?) -> Void)? = nil) {
         _text = State(initialValue: text)
         _botId = State(initialValue: botId ?? "")
         shownBotId = botId ?? ""
+        self.explicitBot = explicitBot
         self.keepsDraft = keepsDraft
         self.started = started
     }
@@ -170,10 +173,15 @@ struct NewThreadView: View {
         restoreDraft()
         await profileStore.load(client)
         // That profile's Bot, once (a draft's picks stay): New opens with it.
-        // Its stage and chips replace the ones drawn before it came, which can take the keyboard: settle it again.
+        // When opened from a bot's `+` button, switch out of a read-only default (Instant) to the first writable profile.
         guard !appliedProfile, let profile else { return }
         appliedProfile = true
-        apply(profile, resetPicks: false)
+        if explicitBot, profile.readOnly, let writable = profileSettings?.profiles.first(where: { !$0.readOnly }) {
+            profileId = writable.id
+            apply(writable, resetPicks: false)
+        } else {
+            apply(profile, resetPicks: false)
+        }
         settleFocus()
     }
 
@@ -362,9 +370,9 @@ struct NewThreadView: View {
                 if let settings = profileSettings, let profile {
                     NewProfileChip(settings: settings, current: profile, pick: pick)
                 }
-                // A read-only chat has no Bot, project or workspace to pick: Studio runs it.
+                if !bots.isEmpty { withChip }
+                // A read-only chat has no project or workspace to pick: Studio runs it.
                 if !instant {
-                    if !bots.isEmpty { withChip }
                     projectChip
                     workspaceChip
                 }
@@ -429,12 +437,23 @@ struct NewThreadView: View {
             && !dictation.blocksSend && choice.model != nil
     }
 
-    /// Who the conversation is with: any of the Bots, or none (a plain thread in a project).
+    /// Compact inline bot picker: any active Bot, or `Plain thread` (`botId: null`).
+    /// Picking a bot while on a read-only profile (Instant) switches to the first writable profile.
     private var withChip: some View {
-        Menu {
-            Picker("With", selection: $botId) {
+        let selection = Binding<String>(
+            get: { botId },
+            set: { next in
+                if !next.isEmpty, instant, let writable = profileSettings?.profiles.first(where: { !$0.readOnly }) {
+                    profileId = writable.id
+                    picks = ExecutionChoice()
+                }
+                botId = next
+            }
+        )
+        return Menu {
+            Picker("Bot", selection: selection) {
                 ForEach(bots) { each in Text(each.name).tag(each.id) }
-                Text("No Bot: a thread in a project").tag("")
+                Text("Plain thread").tag("")
             }
             .pickerStyle(.inline)
         } label: {
@@ -444,8 +463,8 @@ struct NewThreadView: View {
                 } else {
                     Image(systemName: "bubble.left").font(.caption)
                 }
-                Text(bot?.name ?? "No Bot").lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.secondary)
+                Text(bot?.name ?? "Plain thread").lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
             }
             .font(.subheadline)
             .foregroundStyle(.primary)
@@ -453,7 +472,7 @@ struct NewThreadView: View {
             .frame(height: 32)
             .background(.fill.tertiary, in: .capsule)
         }
-        .accessibilityLabel("With \(bot?.name ?? "no Bot")")
+        .accessibilityLabel("With \(bot?.name ?? "Plain thread")")
         .accessibilityIdentifier("newConversationBot")
     }
 
@@ -673,7 +692,7 @@ struct NewThreadView: View {
                 let choice = self.choice
                 let explicit = self.explicit
                 let inputs = try await PendingAttachment.upload(attachments, projectId: projectId, client: client)
-                if let botId {
+                if botId != nil || !self.bots.isEmpty {
                     return try await client.startConversation(botId: botId, projectId: projectId, text: text, choice: choice,
                                                               explicit: explicit, attachments: inputs, workspace: selectedWorkspace)
                 }

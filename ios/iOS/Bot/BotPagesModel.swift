@@ -11,8 +11,10 @@ struct BotLibraryItem: Equatable, Identifiable {
     var type: String?
     var href: String?
     var updatedAt: Double
+    var botId: String?
 
-    init(pluginId: String, itemId: String, title: String, kind: Kind, type: String? = nil, href: String? = nil, updatedAt: Double) {
+    init(pluginId: String, itemId: String, title: String, kind: Kind, type: String? = nil, href: String? = nil, updatedAt: Double,
+         botId: String? = nil) {
         self.pluginId = pluginId
         self.itemId = itemId
         self.title = title
@@ -20,6 +22,7 @@ struct BotLibraryItem: Equatable, Identifiable {
         self.type = type
         self.href = href
         self.updatedAt = updatedAt
+        self.botId = botId
     }
 
     init?(_ wire: Studio.BotLibraryOutputItemsItem) {
@@ -34,7 +37,7 @@ struct BotLibraryItem: Equatable, Identifiable {
         case .other, .unknown, nil: .other
         }
         self.init(pluginId: pluginId, itemId: id, title: MemoryFormat.title(wire.title), kind: kind, type: wire.type, href: wire.href,
-                  updatedAt: wire.updatedAt ?? 0)
+                  updatedAt: wire.updatedAt ?? 0, botId: wire.botId)
     }
 
     /// Where it opens, pushed with the same bar.

@@ -29,6 +29,7 @@ struct BotControlsMenu: View {
     let bot: BotSpace
     let view: BotThreadsView?
     var refresh: () async -> Void
+    var identifier: String = "botControls"
     @EnvironmentObject private var app: AppModel
     @State private var stopping = false
     @State private var startingMain = false
@@ -70,7 +71,7 @@ struct BotControlsMenu: View {
             Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(.rect)
         }
         .accessibilityLabel("\(bot.name) settings")
-        .accessibilityIdentifier("botControls")
+        .accessibilityIdentifier(identifier)
         .confirmationDialog("Stop \(bot.name)?", isPresented: $stopping, titleVisibility: .visible) {
             Button("Stop", role: .destructive) { act(.stop) }
         } message: {

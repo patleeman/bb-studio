@@ -112,7 +112,7 @@ final class FeedStore {
         listener = realtime.listen { [weak self] event in
             switch event {
             case .pluginSignal("studio", Studio.Channel.feed_changed, let payload):
-                if let changed = payload["botId"]?.stringValue, changed != botId { return }
+                if botId != BotScope.all, let changed = payload["botId"]?.stringValue, changed != botId { return }
                 self?.scheduleReload()
             case .connected:
                 self?.scheduleReload()
@@ -144,7 +144,7 @@ final class FeedStore {
         do {
             return try await client.feedHome(botId: botId)
         } catch where BBClient.isUnknownRPC(error) {
-            return FeedHomeRow.home(fromOverview: try await client.feedOverview(botId: botId))
+            return FeedHomeRow.home(fromOverview: try await client.feedOverview(botId: botId == BotScope.all ? nil : botId))
         }
     }
 

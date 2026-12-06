@@ -22,8 +22,8 @@ struct HomeSearchView: View {
                     .listRowSeparator(.hidden)
             }
             if !trimmed.isEmpty {
-                HomeSearchResults(bot: bot, view: store.view(for: bot.id), query: query, studio: studio,
-                                  projects: projects.groups(query: query), open: router.open(item:))
+                HomeSearchResults(bot: bot, store: store, query: query, studio: studio,
+                                  projects: projects.groups(query: query))
             }
         }
         .modifier(ShellListStyle())
@@ -74,26 +74,38 @@ private struct SearchChrome: ViewModifier {
 /// What a search finds: conversations, workers, places, Studio's items and project threads.
 struct HomeSearchResults: View {
     let bot: BotSpace
-    let view: BotThreadsView?
+    @ObservedObject var store: BotSpacesStore
     let query: String
     let studio: [Studio.SearchAllOutputItem]
     let projects: [ProjectThreads.Group]
-    let open: (BotShellItem) -> Void
     @ObservedObject private var router = Router.shared
 
     var body: some View {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        let lines = BotShell.lines(view).filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
-        let workers = (view?.workers ?? []).filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+        let bots = store.spaces?.bots ?? [bot]
+        let lines: [(botId: String, line: BotConversationLine)] = bots.flatMap { each in
+            BotShell.lines(store.view(for: each.id))
+                .filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+                .map { (each.id, $0) }
+        }
+        let workers: [(botId: String, worker: BotWorker)] = bots.flatMap { each in
+            (store.view(for: each.id)?.workers ?? [])
+                .filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+                .map { (each.id, $0) }
+        }
         let places = [BotPage.memory, .library, .automations, .archive].filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
         if !lines.isEmpty {
             Section("Conversations") {
-                ForEach(lines) { HomeConversationRow(line: $0, current: false, open: open) }
+                ForEach(lines, id: \.line.threadId) { entry in
+                    HomeConversationRow(line: entry.line, current: false) { router.open(item: $0, botId: entry.botId) }
+                }
             }
         }
         if !workers.isEmpty {
             Section("Workers") {
-                ForEach(workers, id: \.threadId) { HomeWorkerRow(worker: $0, depth: 0, open: open) }
+                ForEach(workers, id: \.worker.threadId) { entry in
+                    HomeWorkerRow(worker: entry.worker, depth: 0) { router.open(item: $0, botId: entry.botId) }
+                }
             }
         }
         if !places.isEmpty {

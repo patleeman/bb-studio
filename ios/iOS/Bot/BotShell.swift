@@ -91,6 +91,22 @@ enum BotShell {
         view?.conversations.filter { $0.needsYou != nil }.count ?? 0
     }
 
+    /// Aggregated needs-you count across all active Bots for the unified Conversations tab badge.
+    static func needingYou(bots: [BotSpace], views: [String: BotThreadsView]) -> Int {
+        guard bots.count > 1 else {
+            return needingYou(bots.first.flatMap { views[$0.id] })
+        }
+        var total = 0
+        for bot in bots {
+            if let view = views[bot.id] {
+                total += needingYou(view)
+            } else if bot.needsYou {
+                total += 1
+            }
+        }
+        return total
+    }
+
     static func lines(_ view: BotThreadsView?) -> [BotConversationLine] {
         guard let view else { return [] }
         var out: [BotConversationLine] = []

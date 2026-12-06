@@ -70,6 +70,8 @@ final class Router: ObservableObject {
     @Published var shownBotId: String? {
         didSet { BotSpacesStore.shared.shownBotId = shownBotId }
     }
+    /// Active bot scope for Home (Feed): "*" (all bots) or a specific botId. Nil resolves to "*" when multi-bot.
+    @Published var feedScope: String?
     @Published var themeOverride: [String: String] = [:]
     /// The Conversations list's pane beside the conversation on the open Duo.
     @Published var listPane = ShellListPane()
@@ -169,8 +171,10 @@ final class Router: ObservableObject {
         landed = true
         switch destination {
         case .conversation(let id):
+            if let owner = store.botId(forThreadId: id) { shownBotId = owner }
             if Self.isConversation(id, store: store) { openConversation(id) } else { conversations([.thread(id: id)]) }
         case .worker(let id):
+            if let owner = store.botId(forThreadId: id) { shownBotId = owner }
             conversations([.thread(id: id)])
         case .place(let page, let botId):
             // Every place is a Bot's: with none, a link to one has nothing to open.
@@ -227,6 +231,12 @@ final class Router: ObservableObject {
         }
     }
 
+    /// Opens an item belonging to a specific Bot, syncing `shownBotId` automatically.
+    func open(item: BotShellItem, botId: String) {
+        shownBotId = botId
+        open(item: item)
+    }
+
     /// The conversation a stack shows, for the column beside two pages.
     func shown(_ threadId: String) {
         if conversation != threadId { conversation = threadId }
@@ -259,10 +269,11 @@ final class Router: ObservableObject {
     }
 
     /// New conversation, pushed over what Conversations' stack shows: Back returns there, and its draft waits.
-    func newConversation() {
+    func newConversation(botId: String? = nil) {
+        if let botId { shownBotId = botId }
         newRequests += 1
         tab = .conversations
-        push(.newConversation(text: ""))
+        push(.newConversation(text: "", botId: botId))
     }
 
     func focusInput() {
@@ -276,6 +287,7 @@ final class Router: ObservableObject {
         replyThreadId = nil
         pending = nil
         shownBotId = nil
+        feedScope = nil
         conversation = nil
         tab = .home
         feedPath = []
