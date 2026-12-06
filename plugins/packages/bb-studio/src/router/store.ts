@@ -1,11 +1,12 @@
 // SQLite persistence for Model Router overrides (role order, provider/model toggles),
 // per-thread routing/migration state, and the bounded routing log.
 import type Database from "better-sqlite3";
-import { isRouterRole, MODEL_FAMILIES, ROUTER_ROLES, type ModelFamily, type RouterRole } from "./shared";
+import type { RouterRequirements } from "./contract";
+import { isRouterRole, MODEL_FAMILIES, PERMISSION_MODES, ROUTER_ROLES, type ModelFamily, type PermissionMode, type RouterRole } from "./shared";
 
 const MAX_LOG_ENTRIES = 200;
 
-export type PendingMigrationTrigger = "quota_proactive" | "quota_429" | "refusal";
+export type PendingMigrationTrigger = "quota_proactive" | "quota_429" | "refusal" | "role_shift" | "self_swap";
 
 export interface PendingMigration {
   trigger: PendingMigrationTrigger;
@@ -13,6 +14,8 @@ export interface PendingMigration {
   targetProviderId?: string | null;
   targetModel?: string | null;
   excludeFamily?: ModelFamily | null;
+  requires?: RouterRequirements | null;
+  swapTurnKey?: string | null;
   replayText?: string | null;
   replayInput?: readonly Record<string, unknown>[] | null;
   replayTurnKey?: string | null;
@@ -25,6 +28,8 @@ export interface ThreadRouterState {
   role: RouterRole;
   pinned: boolean;
   lastQuotaMigrationAt: number | null;
+  lastSelfSwapAt: number | null;
+  selfSwapTurnKey: string | null;
   refusalTurnKey: string | null;
   refusalRotations: number;
   refusalTriedFamilies: ModelFamily[];
@@ -37,6 +42,8 @@ interface ThreadStateRow {
   role: string;
   pinned: number;
   last_quota_migration_at: number | null;
+  last_self_swap_at?: number | null;
+  self_swap_turn_key?: string | null;
   refusal_turn_key: string | null;
   refusal_rotations: number;
   refusal_tried_families_json: string | null;
@@ -55,13 +62,40 @@ function parseFamilies(raw: string | null): ModelFamily[] {
   }
 }
 
+function parseRequirements(raw: unknown): RouterRequirements | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const out: RouterRequirements = {};
+  if (typeof rec.permissionMode === "string" && (PERMISSION_MODES as readonly string[]).includes(rec.permissionMode)) {
+    out.permissionMode = rec.permissionMode as PermissionMode;
+  }
+  if (typeof rec.fork === "boolean") out.fork = rec.fork;
+  if (typeof rec.vision === "boolean") out.vision = rec.vision;
+  if (typeof rec.web === "boolean") out.web = rec.web;
+  if (typeof rec.tools === "boolean") out.tools = rec.tools;
+  if (typeof rec.local === "boolean") out.local = rec.local;
+  if (Array.isArray(rec.allowedProviders)) {
+    const providers = rec.allowedProviders.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    if (providers.length > 0) out.allowedProviders = providers;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function parsePendingMove(raw: string | null): PendingMigration | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const rec = parsed as Record<string, unknown>;
-    if (rec.trigger !== "quota_proactive" && rec.trigger !== "quota_429" && rec.trigger !== "refusal") return null;
+    if (
+      rec.trigger !== "quota_proactive" &&
+      rec.trigger !== "quota_429" &&
+      rec.trigger !== "refusal" &&
+      rec.trigger !== "role_shift" &&
+      rec.trigger !== "self_swap"
+    ) {
+      return null;
+    }
     if (typeof rec.role !== "string" || !isRouterRole(rec.role)) return null;
     if (typeof rec.reason !== "string" || typeof rec.queuedAt !== "number") return null;
     return {
@@ -72,6 +106,8 @@ function parsePendingMove(raw: string | null): PendingMigration | null {
       excludeFamily: typeof rec.excludeFamily === "string" && (MODEL_FAMILIES as readonly string[]).includes(rec.excludeFamily)
         ? (rec.excludeFamily as ModelFamily)
         : null,
+      requires: parseRequirements(rec.requires),
+      swapTurnKey: typeof rec.swapTurnKey === "string" ? rec.swapTurnKey : null,
       replayText: typeof rec.replayText === "string" ? rec.replayText : null,
       replayInput: Array.isArray(rec.replayInput)
         ? rec.replayInput.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
@@ -91,6 +127,8 @@ function rowToThreadState(row: ThreadStateRow): ThreadRouterState {
     role: isRouterRole(row.role) ? row.role : "primary",
     pinned: row.pinned !== 0,
     lastQuotaMigrationAt: row.last_quota_migration_at ?? null,
+    lastSelfSwapAt: row.last_self_swap_at ?? null,
+    selfSwapTurnKey: row.self_swap_turn_key ?? null,
     refusalTurnKey: row.refusal_turn_key ?? null,
     refusalRotations: Math.max(0, Number(row.refusal_rotations) || 0),
     refusalTriedFamilies: parseFamilies(row.refusal_tried_families_json),
@@ -278,6 +316,8 @@ export class RouterStore {
       role,
       pinned: Boolean(pinned),
       lastQuotaMigrationAt: null,
+      lastSelfSwapAt: null,
+      selfSwapTurnKey: null,
       refusalTurnKey: null,
       refusalRotations: 0,
       refusalTriedFamilies: [],
@@ -319,6 +359,26 @@ export class RouterStore {
     this.db
       .prepare("UPDATE router_thread_state SET last_quota_migration_at = ?, updated_at = ? WHERE thread_id = ?")
       .run(ts, ts, cleaned);
+    return this.getThreadState(cleaned)!;
+  }
+
+  recordSelfSwap(threadId: string, turnKey: string, at?: number): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const ts = at ?? this.now();
+    this.ensureThreadState(cleaned);
+    this.db
+      .prepare("UPDATE router_thread_state SET last_self_swap_at = ?, self_swap_turn_key = ?, updated_at = ? WHERE thread_id = ?")
+      .run(ts, turnKey, ts, cleaned);
+    return this.getThreadState(cleaned)!;
+  }
+
+  markSelfSwapTurn(threadId: string, turnKey: string): ThreadRouterState {
+    const cleaned = threadId.trim();
+    const ts = this.now();
+    this.ensureThreadState(cleaned);
+    this.db
+      .prepare("UPDATE router_thread_state SET self_swap_turn_key = ?, updated_at = ? WHERE thread_id = ?")
+      .run(turnKey, ts, cleaned);
     return this.getThreadState(cleaned)!;
   }
 

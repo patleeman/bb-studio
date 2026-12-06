@@ -37,6 +37,7 @@ import type { Recording } from "../kit/talk-contract";
 import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "../talk/shared/format";
 import type { RefuseAsk } from "../ask/lock";
 import type { RouterRequirements } from "../router/contract";
+import { classifyTurn1Role, type Turn1Classification } from "../router/classify";
 import { PERMISSION_MODES, type PermissionMode, type RouterRole } from "../router/shared";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
@@ -82,6 +83,8 @@ export interface BotThreadsServerDeps {
   botRole?(botId: string): RouterRole;
   /** Capability & Usage Model Router resolver (src/router/). */
   resolveRole?(input: { role: RouterRole; caller: string; requires?: RouterRequirements }): Promise<{ providerId: string; model: string } | null>;
+  /** Optional Turn-1 role classifier for Auto threads (strict 500 ms budget). */
+  classifyTurn1?(prompt: string): Promise<Turn1Classification>;
   /** Records a newly created thread's router role and manual pin state. */
   onThreadRouted?(threadId: string, state: { role: RouterRole; pinned: boolean }): void;
   /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
@@ -567,9 +570,25 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const permissionMode = rawPermission && (PERMISSION_MODES as readonly string[]).includes(rawPermission)
       ? (rawPermission as PermissionMode)
       : undefined;
-    const role = deps.botRole?.(botId) ?? "primary";
+    const configuredRole = deps.botRole?.(botId) ?? "primary";
     const autoRequested = !askedProvider || askedProvider === "auto" || !askedModel;
-    // "Auto" or unset provider/model: resolve through the Model Router using the Bot's role.
+    let role: RouterRole = configuredRole;
+    if (autoRequested && configuredRole === "primary" && Array.isArray(spawnRequest.input)) {
+      const openingText = spawnRequest.input
+        .filter((part): part is { type: string; text: string; visibility?: string } =>
+          Boolean(part) && typeof part === "object" && (part as { visibility?: string }).visibility !== "agent-only" && (part as { type?: string }).type === "text" && typeof (part as { text?: string }).text === "string",
+        )
+        .map((part) => part.text.trim())
+        .filter(Boolean)
+        .join("\n");
+      if (openingText) {
+        const classified = deps.classifyTurn1
+          ? await deps.classifyTurn1(openingText).catch(() => null)
+          : await classifyTurn1Role(openingText).catch(() => null);
+        if (classified?.role) role = classified.role;
+      }
+    }
+    // "Auto" or unset provider/model: resolve through the Model Router using the resolved role.
     if (autoRequested && deps.resolveRole) {
       const explicitProvider = askedProvider && askedProvider !== "auto" ? askedProvider : undefined;
       const requires: RouterRequirements | undefined =

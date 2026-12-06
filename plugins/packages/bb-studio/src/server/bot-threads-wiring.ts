@@ -244,6 +244,12 @@ export function setupBotThreads({
       const res = await router.resolve(input);
       return res.ok && res.candidate ? { providerId: res.candidate.providerId, model: res.candidate.model } : null;
     },
+    classifyTurn1: async (prompt) => {
+      const router = getRouter?.();
+      if (router) return router.classifyTurn1(prompt);
+      const { classifyTurn1Role } = await import("../router/classify");
+      return classifyTurn1Role(prompt);
+    },
     onThreadRouted: (threadId, state) => {
       const router = getRouter?.();
       if (!router) return;

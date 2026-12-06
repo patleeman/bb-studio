@@ -59,7 +59,8 @@ export const skippedCandidateSchema = z.object({
 export type SkippedCandidate = z.infer<typeof skippedCandidateSchema>;
 
 export const routerResolveInputSchema = z.object({
-  role: routerRoleSchema.default("primary"),
+  role: routerRoleSchema.optional(),
+  prompt: z.string().max(100_000).optional(),
   caller: z.string().min(1).max(120).optional(),
   excludeFamily: modelFamilySchema.optional(),
   excludeFamilies: z.array(modelFamilySchema).max(16).optional(),

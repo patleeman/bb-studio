@@ -59657,7 +59657,6 @@
         "type": "object",
         "properties": {
           "role": {
-            "default": "primary",
             "type": "string",
             "enum": [
               "primary",
@@ -59666,6 +59665,10 @@
               "cheap-fast",
               "bulk-tokens"
             ]
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 100000
           },
           "caller": {
             "type": "string",

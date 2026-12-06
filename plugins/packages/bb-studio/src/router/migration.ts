@@ -5,14 +5,19 @@
 // and respects pinned threads, permission-mode hard rules, and 5-minute anti-flapping
 // cooldowns for proactive quota moves.
 import type { RouterRequirements } from "./contract";
-import type { ModelRouterService } from "./service";
-import { inferFamily, type ModelFamily, type PermissionMode, type RouterRole } from "./shared";
+import { NEW_ASSIGNMENT_HIGH_USAGE_PERCENT, type ModelRouterService } from "./service";
+import { inferFamily, ROLE_LABELS, type ModelFamily, type PermissionMode, type RouterRole } from "./shared";
 import type { PendingMigration, RouterStore, ThreadRouterState } from "./store";
 
 export const PROACTIVE_QUOTA_THRESHOLD_PERCENT = 95;
 export const PROACTIVE_TARGET_HEADROOM_PERCENT = 80;
 export const QUOTA_MIGRATION_COOLDOWN_MS = 5 * 60_000;
+export const SELF_SWAP_COOLDOWN_MS = QUOTA_MIGRATION_COOLDOWN_MS;
 export const MAX_REFUSAL_ROTATIONS_PER_TURN = 2;
+export const MAX_SELF_SWAPS_PER_TURN = 1;
+
+export type MigrationTrigger = "quota_proactive" | "quota_429" | "refusal" | "role_shift" | "self_swap";
+export type RoleShiftTrigger = "role_shift" | "self_swap";
 
 const RUNNING_STATUSES = new Set(["active", "running", "starting", "streaming", "in_progress", "queued"]);
 
@@ -117,15 +122,23 @@ export function detectSoftRefusal(input: {
 const MAX_NOTICE_CHARS = 120;
 
 export function formatMigrationNotice(input: {
-  trigger: "quota_proactive" | "quota_429" | "refusal";
+  trigger: MigrationTrigger;
   toLabel: string;
   fromProviderId: string;
   usagePercent?: number | null;
+  targetRole?: RouterRole;
+  mode?: "same_provider" | "move_provider";
+  shiftReason?: string | null;
 }): string {
   const fromName = providerDisplayName(input.fromProviderId);
   let text: string;
   if (input.trigger === "refusal") {
     text = `Rotated to ${input.toLabel} after refusal`;
+  } else if (input.trigger === "role_shift" || input.trigger === "self_swap") {
+    const verb = input.mode === "same_provider" ? "Switched to" : "Moved to";
+    const roleTag = input.targetRole ? ` (${ROLE_LABELS[input.targetRole]})` : "";
+    const why = input.shiftReason?.replace(/[\r\n\t]+/g, " ").trim();
+    text = why ? `${verb} ${input.toLabel}${roleTag} — ${why}` : `${verb} ${input.toLabel}${roleTag}`;
   } else if (typeof input.usagePercent === "number" && Number.isFinite(input.usagePercent)) {
     text = `Moved to ${input.toLabel} — ${fromName} quota at ${Math.round(input.usagePercent)}%`;
   } else {
@@ -178,10 +191,21 @@ export interface MoveExecutionResult {
   transcriptPath?: string | null;
 }
 
+export interface ShiftThreadRoleInput {
+  threadId: string;
+  targetRole: RouterRole;
+  reason: string;
+  requires?: RouterRequirements;
+  trigger?: RoleShiftTrigger;
+  excludeFamily?: ModelFamily;
+  turnKey?: string | null;
+}
+
 export interface MigrationOutcome {
   action: "migrated" | "queued" | "skipped" | "capped" | "failed" | "none";
   reason: string;
-  trigger?: "quota_proactive" | "quota_429" | "refusal";
+  trigger?: MigrationTrigger;
+  mode?: "same_provider" | "move_provider";
   from?: { providerId: string; model: string | null };
   to?: { providerId: string; model: string; label: string; family: ModelFamily };
   notice?: string;
@@ -194,6 +218,8 @@ export interface RouterMigrationDeps {
   store: RouterStore;
   getThread(threadId: string): Promise<MigrationThreadSnapshot | null>;
   inspectLatestTurn(threadId: string): Promise<TurnInspection | null>;
+  /** Fast same-provider model switch via threads.update({ threadId, model }) with zero handoff overhead. */
+  updateThreadModel?(input: { threadId: string; model: string }): Promise<{ ok: boolean; reason?: string; detail?: string }>;
   moveThreadInPlace(input: {
     threadId: string;
     toProviderId: string;
@@ -210,7 +236,7 @@ export interface RouterMigrationDeps {
   postNotice(input: {
     threadId: string;
     notice: string;
-    reason: "quota_proactive" | "quota_429" | "refusal";
+    reason: MigrationTrigger;
   }): Promise<void>;
   shouldSkipThread?(thread: MigrationThreadSnapshot): boolean;
   /** Optional fallback for threads with explicit bot/runner/automation router_role metadata but no router_thread_state row yet. */
@@ -236,10 +262,12 @@ export class RouterMigrationService {
     this.deps.store.deleteThreadState(threadId);
   }
 
-  private requirementsFor(thread: MigrationThreadSnapshot): RouterRequirements | undefined {
-    // Hard rule: if a thread requires permissionMode "auto", never fall back to "full".
-    if (thread.permissionMode === "auto") return { permissionMode: "auto" };
-    return undefined;
+  private requirementsFor(thread: MigrationThreadSnapshot, extra?: RouterRequirements): RouterRequirements | undefined {
+    // Hard rule: if a thread requires permissionMode "auto", never widen/fall back to "full" or "accept-edits".
+    if (thread.permissionMode === "auto") {
+      return { ...extra, permissionMode: "auto" };
+    }
+    return extra;
   }
 
   private isProactiveCooldownActive(state: ThreadRouterState): boolean {
@@ -247,6 +275,11 @@ export class RouterMigrationService {
       state.lastQuotaMigrationAt !== null &&
       this.now() - state.lastQuotaMigrationAt < QUOTA_MIGRATION_COOLDOWN_MS
     );
+  }
+
+  private isSelfSwapCooldownActive(state: ThreadRouterState): boolean {
+    const last = Math.max(state.lastSelfSwapAt ?? 0, state.lastQuotaMigrationAt ?? 0);
+    return last > 0 && this.now() - last < SELF_SWAP_COOLDOWN_MS;
   }
 
   /**
@@ -451,6 +484,362 @@ export class RouterMigrationService {
 
       return this.executeProactiveMove(thread, state, check.candidate, check.currentUsagePercent);
     });
+  }
+
+  /**
+   * Phase 3: Mid-thread role/capability shift (and agent self-swap).
+   * - Refuses pinned/untracked threads.
+   * - For `self_swap`: enforces max 1 self-swap per user turn + 5-minute anti-flapping cooldown.
+   * - Strictly preserves `permissionMode: "auto"` (never widens to `full`).
+   * - Prefers a healthy same-provider model switch (`threads.update`) with zero handoff overhead;
+   *   falls back to in-place `move-provider` (preserving full history) when crossing providers.
+   * - Defers cleanly to the turn boundary if the thread is currently running.
+   */
+  async shiftThreadRole(input: ShiftThreadRoleInput): Promise<MigrationOutcome> {
+    const trigger: RoleShiftTrigger = input.trigger ?? "role_shift";
+    return this.withThreadLock(input.threadId, async () => {
+      const thread = await this.deps.getThread(input.threadId);
+      if (!thread || thread.archived || !thread.providerId) {
+        return { action: "none", reason: "thread_unavailable", trigger };
+      }
+      if (this.deps.shouldSkipThread?.(thread)) {
+        return { action: "skipped", reason: "internal_thread", trigger };
+      }
+
+      const state = this.resolveTrackedState(input.threadId);
+      if (!state || state.pinned) {
+        this.deps.store.appendLog({
+          caller: `migration:${trigger}`,
+          role: input.targetRole,
+          providerId: thread.providerId,
+          model: thread.model,
+          family: inferFamily(thread.providerId, thread.model ?? ""),
+          reason: `${trigger}_pinned_refused`,
+          detail: { threadId: thread.id, trigger, targetRole: input.targetRole, reason: input.reason },
+        });
+        this.deps.changed?.();
+        return { action: "skipped", reason: "pinned", trigger };
+      }
+
+      let turnKey = input.turnKey ?? null;
+      if (trigger === "self_swap") {
+        if (!turnKey) {
+          const inspection = await this.deps.inspectLatestTurn(thread.id).catch(() => null);
+          turnKey = inspection?.turnKey ?? normalizeTurnKey(inspection?.userText, inspection?.lastEventSeq);
+        }
+        if (state.selfSwapTurnKey === turnKey || state.pendingMove?.trigger === "self_swap") {
+          this.deps.store.appendLog({
+            caller: "migration:self_swap",
+            role: input.targetRole,
+            providerId: thread.providerId,
+            model: thread.model,
+            family: inferFamily(thread.providerId, thread.model ?? ""),
+            reason: "self_swap_turn_cap",
+            detail: { threadId: thread.id, trigger, targetRole: input.targetRole, turnKey, reason: input.reason },
+          });
+          this.deps.changed?.();
+          return { action: "capped", reason: "self_swap_turn_cap", trigger: "self_swap" };
+        }
+        if (this.isSelfSwapCooldownActive(state)) {
+          this.deps.store.appendLog({
+            caller: "migration:self_swap",
+            role: input.targetRole,
+            providerId: thread.providerId,
+            model: thread.model,
+            family: inferFamily(thread.providerId, thread.model ?? ""),
+            reason: "self_swap_cooldown",
+            detail: { threadId: thread.id, trigger, targetRole: input.targetRole, reason: input.reason },
+          });
+          this.deps.changed?.();
+          return { action: "skipped", reason: "cooldown", trigger: "self_swap" };
+        }
+      }
+
+      return this.executeRoleShift(thread, state, {
+        ...input,
+        trigger,
+        turnKey,
+      });
+    });
+  }
+
+  private async resolveRoleShiftCandidate(
+    thread: MigrationThreadSnapshot,
+    input: { targetRole: RouterRole; trigger: RoleShiftTrigger; requires?: RouterRequirements; excludeFamily?: ModelFamily },
+  ): Promise<{
+    candidate: { providerId: string; model: string; label: string; family: ModelFamily; usagePercent: number | null };
+    mode: "same_provider" | "move_provider";
+  } | null> {
+    const fromProviderId = thread.providerId!;
+    const effectiveRequires = this.requirementsFor(thread, input.requires);
+    const caller = `migration:${input.trigger}`;
+
+    // 1. Same-provider switch first: prefer a healthy candidate on the current provider
+    //    (unless caller explicitly restricted allowedProviders to exclude it).
+    const allowedAllowsCurrent =
+      !effectiveRequires?.allowedProviders?.length ||
+      effectiveRequires.allowedProviders.includes(fromProviderId);
+
+    if (allowedAllowsCurrent && this.deps.updateThreadModel) {
+      const sameProvider = await this.deps.router.resolve({
+        role: input.targetRole,
+        caller,
+        excludeFamily: input.excludeFamily,
+        requires: { ...effectiveRequires, allowedProviders: [fromProviderId] },
+        dryRun: true,
+      });
+      if (
+        sameProvider.ok &&
+        sameProvider.candidate &&
+        (sameProvider.candidate.usagePercent === null || sameProvider.candidate.usagePercent < NEW_ASSIGNMENT_HIGH_USAGE_PERCENT)
+      ) {
+        return { candidate: sameProvider.candidate, mode: "same_provider" };
+      }
+    }
+
+    // 2. Cross-provider resolution (falls back to same-provider update if winner is still on fromProviderId).
+    const crossProvider = await this.deps.router.resolve({
+      role: input.targetRole,
+      caller,
+      excludeFamily: input.excludeFamily,
+      requires: effectiveRequires,
+      dryRun: true,
+    });
+    if (!crossProvider.ok || !crossProvider.candidate) return null;
+    const mode: "same_provider" | "move_provider" =
+      crossProvider.candidate.providerId === fromProviderId && this.deps.updateThreadModel
+        ? "same_provider"
+        : "move_provider";
+    return { candidate: crossProvider.candidate, mode };
+  }
+
+  private async executeRoleShift(
+    thread: MigrationThreadSnapshot,
+    _state: ThreadRouterState,
+    input: {
+      targetRole: RouterRole;
+      reason: string;
+      requires?: RouterRequirements;
+      trigger: RoleShiftTrigger;
+      excludeFamily?: ModelFamily;
+      turnKey: string | null;
+    },
+    options: { skipRunningCheck?: boolean } = {},
+  ): Promise<MigrationOutcome> {
+    const fromProviderId = thread.providerId!;
+    const trigger = input.trigger;
+    const pick = await this.resolveRoleShiftCandidate(thread, input);
+
+    if (!pick) {
+      this.deps.store.appendLog({
+        caller: `migration:${trigger}`,
+        role: input.targetRole,
+        providerId: null,
+        model: null,
+        family: null,
+        reason: `${trigger}_no_candidate`,
+        detail: {
+          threadId: thread.id,
+          trigger,
+          from: { providerId: fromProviderId, model: thread.model },
+          targetRole: input.targetRole,
+          reason: input.reason,
+        },
+      });
+      this.deps.changed?.();
+      return { action: "none", reason: "no_eligible_candidate", trigger };
+    }
+
+    const { candidate, mode } = pick;
+    if (candidate.providerId === fromProviderId && candidate.model === thread.model) {
+      this.deps.store.setThreadRole(thread.id, input.targetRole);
+      this.deps.changed?.();
+      return {
+        action: "none",
+        reason: "already_on_target_model",
+        trigger,
+        mode: "same_provider",
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+      };
+    }
+
+    const notice = formatMigrationNotice({
+      trigger,
+      toLabel: candidate.label,
+      fromProviderId,
+      targetRole: input.targetRole,
+      mode,
+      shiftReason: input.reason,
+    });
+
+    if (!options.skipRunningCheck && RUNNING_STATUSES.has(thread.status)) {
+      if (trigger === "self_swap" && input.turnKey) {
+        this.deps.store.markSelfSwapTurn(thread.id, input.turnKey);
+      }
+      this.deps.store.setPendingMigration(thread.id, {
+        trigger,
+        role: input.targetRole,
+        targetProviderId: candidate.providerId,
+        targetModel: candidate.model,
+        excludeFamily: input.excludeFamily ?? null,
+        requires: input.requires ?? null,
+        swapTurnKey: input.turnKey ?? null,
+        reason: input.reason,
+        queuedAt: this.now(),
+      });
+      this.deps.changed?.();
+      return {
+        action: "queued",
+        reason: "deferred_until_idle",
+        trigger,
+        mode,
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+        notice,
+      };
+    }
+
+    if (mode === "same_provider" && this.deps.updateThreadModel) {
+      const updated = await this.deps.updateThreadModel({
+        threadId: thread.id,
+        model: candidate.model,
+      });
+      if (!updated.ok) {
+        this.deps.store.appendLog({
+          caller: `migration:${trigger}`,
+          role: input.targetRole,
+          providerId: candidate.providerId,
+          model: candidate.model,
+          family: candidate.family,
+          reason: `${trigger}_update_failed`,
+          detail: {
+            threadId: thread.id,
+            mode,
+            from: { providerId: fromProviderId, model: thread.model },
+            error: updated.detail ?? updated.reason ?? "update_failed",
+          },
+        });
+        this.deps.changed?.();
+        return { action: "failed", reason: updated.reason ?? "update_failed", trigger, mode };
+      }
+
+      this.deps.store.setThreadRole(thread.id, input.targetRole);
+      if (trigger === "self_swap") {
+        this.deps.store.recordSelfSwap(thread.id, input.turnKey ?? "turn:self_swap");
+      }
+      this.deps.store.appendLog({
+        caller: `migration:${trigger}`,
+        role: input.targetRole,
+        providerId: candidate.providerId,
+        model: candidate.model,
+        family: candidate.family,
+        reason: trigger,
+        detail: {
+          threadId: thread.id,
+          trigger,
+          mode,
+          from: { providerId: fromProviderId, model: thread.model },
+          to: { providerId: candidate.providerId, model: candidate.model },
+          shiftReason: input.reason,
+          notice,
+        },
+      });
+      this.deps.changed?.();
+      await this.deps.postNotice({ threadId: thread.id, notice, reason: trigger });
+
+      return {
+        action: "migrated",
+        reason: trigger,
+        trigger,
+        mode,
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+        notice,
+        replayed: false,
+      };
+    }
+
+    const moved = await this.deps.moveThreadInPlace({
+      threadId: thread.id,
+      toProviderId: candidate.providerId,
+      toModel: candidate.model,
+      permissionMode: thread.permissionMode,
+    });
+
+    if (moved.status === "deferred") {
+      if (trigger === "self_swap" && input.turnKey) {
+        this.deps.store.markSelfSwapTurn(thread.id, input.turnKey);
+      }
+      this.deps.store.setPendingMigration(thread.id, {
+        trigger,
+        role: input.targetRole,
+        targetProviderId: candidate.providerId,
+        targetModel: candidate.model,
+        excludeFamily: input.excludeFamily ?? null,
+        requires: input.requires ?? null,
+        swapTurnKey: input.turnKey ?? null,
+        reason: input.reason,
+        queuedAt: this.now(),
+      });
+      this.deps.changed?.();
+      return { action: "queued", reason: moved.reason ?? "busy", trigger, mode: "move_provider", notice };
+    }
+
+    if (!moved.ok) {
+      this.deps.store.appendLog({
+        caller: `migration:${trigger}`,
+        role: input.targetRole,
+        providerId: candidate.providerId,
+        model: candidate.model,
+        family: candidate.family,
+        reason: `${trigger}_move_failed`,
+        detail: {
+          threadId: thread.id,
+          mode: "move_provider",
+          from: { providerId: fromProviderId, model: thread.model },
+          error: moved.detail ?? moved.reason ?? "move_failed",
+        },
+      });
+      this.deps.changed?.();
+      return { action: "failed", reason: moved.reason ?? "move_failed", trigger, mode: "move_provider" };
+    }
+
+    this.deps.store.setThreadRole(thread.id, input.targetRole);
+    if (trigger === "self_swap") {
+      this.deps.store.recordSelfSwap(thread.id, input.turnKey ?? "turn:self_swap");
+    }
+    this.deps.store.appendLog({
+      caller: `migration:${trigger}`,
+      role: input.targetRole,
+      providerId: candidate.providerId,
+      model: candidate.model,
+      family: candidate.family,
+      reason: trigger,
+      detail: {
+        threadId: thread.id,
+        trigger,
+        mode: "move_provider",
+        from: { providerId: fromProviderId, model: thread.model },
+        to: { providerId: candidate.providerId, model: candidate.model },
+        shiftReason: input.reason,
+        notice,
+        transcriptPath: moved.transcriptPath ?? null,
+      },
+    });
+    this.deps.changed?.();
+    await this.deps.postNotice({ threadId: thread.id, notice, reason: trigger });
+
+    return {
+      action: "migrated",
+      reason: trigger,
+      trigger,
+      mode: "move_provider",
+      from: { providerId: fromProviderId, model: thread.model },
+      to: { providerId: candidate.providerId, model: candidate.model, label: candidate.label, family: candidate.family },
+      notice,
+      replayed: false,
+    };
   }
 
   private async handleQuota429(
@@ -955,6 +1344,22 @@ export class RouterMigrationService {
       };
       const kind = pending.reason === "hard_refusal" ? "hard_refusal" : "soft_refusal";
       return this.handleRefusal(thread, state, inspection, { kind, signal: "deferred_refusal" });
+    }
+
+    if (pending.trigger === "role_shift" || pending.trigger === "self_swap") {
+      return this.executeRoleShift(
+        thread,
+        state,
+        {
+          targetRole: pending.role,
+          reason: pending.reason,
+          requires: pending.requires ?? undefined,
+          trigger: pending.trigger,
+          excludeFamily: pending.excludeFamily ?? undefined,
+          turnKey: pending.swapTurnKey ?? null,
+        },
+        { skipRunningCheck: true },
+      );
     }
 
     return { action: "none", reason: "unsupported_pending_trigger" };

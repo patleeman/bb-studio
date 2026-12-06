@@ -14,9 +14,11 @@ import {
   normalizeTurnKey,
   RouterMigrationService,
   type MigrationThreadSnapshot,
+  type MigrationTrigger,
   type MoveExecutionResult,
   type TurnInspection,
 } from "./migration";
+import { registerRouterTools } from "./tools";
 import { isRouterRole, ROUTER_CHANGED_CHANNEL, ROUTER_NOTICE_CHANNEL, type PermissionMode, type RouterRole } from "./shared";
 import { ModelRouterService, type LiveProviderInfo, type LiveProviderModel } from "./service";
 import { RouterStore } from "./store";
@@ -301,6 +303,23 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
     "router.setThreadRole": ({ threadId, role }) => service.setThreadRole(threadId, role),
   });
 
+  let activeMigration: RouterMigrationService | null = null;
+
+  const getThreadModel = async (threadId: string): Promise<{ providerId: string | null; model: string | null } | null> => {
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null) as { providerId?: string | null } | null;
+    if (!thread) return null;
+    const opts = await bb.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null) as { model?: string | null } | null;
+    return { providerId: thread.providerId ?? null, model: opts?.model ?? null };
+  };
+
+  if (typeof (bb.agents as { registerTool?: unknown } | undefined)?.registerTool === "function") {
+    registerRouterTools(bb, {
+      router: service,
+      getMigration: () => activeMigration,
+      getThreadModel,
+    });
+  }
+
   const attachMigration = (options: AttachMigrationOptions) => {
     const sdk = bb.sdk;
     let disposed = false;
@@ -342,6 +361,22 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
         } as never)
         .catch(() => []) as RawThreadEvent[];
       return inspectLatestTurnFromEvents(rows);
+    };
+
+    const updateThreadModel = async (input: {
+      threadId: string;
+      model: string;
+    }): Promise<{ ok: boolean; reason?: string; detail?: string }> => {
+      try {
+        await sdk.threads.update({ threadId: input.threadId, model: input.model } as never);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          reason: "update_failed",
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
     };
 
     const moveThreadInPlace = async (input: {
@@ -414,7 +449,7 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
     const postNotice = async (input: {
       threadId: string;
       notice: string;
-      reason: "quota_proactive" | "quota_429" | "refusal";
+      reason: MigrationTrigger;
     }): Promise<void> => {
       void bb.realtime.publish(ROUTER_NOTICE_CHANNEL, {
         threadId: input.threadId,
@@ -428,6 +463,7 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
       store,
       getThread,
       inspectLatestTurn,
+      updateThreadModel,
       moveThreadInPlace,
       replayTurn,
       postNotice,
@@ -436,6 +472,7 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
       changed: notifyChanged,
       log: (msg) => bb.log.info(msg),
     });
+    activeMigration = migration;
 
     const unsubs: Array<() => void> = [];
     const safeOn = <T>(event: string, handler: (payload: T) => void) => {
@@ -478,6 +515,7 @@ export function registerRouter(bb: BbPluginApi, db: Database.Database, accounts:
       checkRunningThreadsQuota,
       dispose: () => {
         disposed = true;
+        if (activeMigration === migration) activeMigration = null;
         for (const off of unsubs) off();
       },
     };
