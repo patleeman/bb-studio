@@ -7,6 +7,7 @@ import { registerAuth } from "../auth/register";
 import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
+import type { registerDecisions } from "../decisions/server";
 import type { registerDesign } from "../design/server";
 import type { registerDraw } from "../draw/server";
 import { HealthMonitor } from "../health";
@@ -50,6 +51,7 @@ export interface PlatformLifecycleDeps {
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
   minis: ReturnType<typeof registerMinis>;
+  decisions: Awaited<ReturnType<typeof registerDecisions>>;
   triggers: TriggerEngine;
   scheduler: EngineScheduler;
   bots: Bots;
@@ -86,6 +88,7 @@ export function setupPlatformLifecycle({
   designs,
   recordings,
   minis,
+  decisions,
   triggers,
   scheduler,
   bots,
@@ -115,7 +118,7 @@ export function setupPlatformLifecycle({
   const liveBb = createLiveBbPool(bb.server.experimental_dataDir, bb.server.loopbackBaseUrl);
   const auth = registerAuth(bb, undefined, liveBb.signIn());
   const accounts = registerAccounts(bb, db, auth, liveBb);
-  const router = registerRouter(bb, db, accounts.service);
+  const router = registerRouter(bb, db, accounts.service, decisions);
   const { forestWeather, setup, backups } = registerPlatformRpcs({
     bb,
     db,
