@@ -1,3 +1,4 @@
+import { recordAutoRouterThread, resolveAutoRouterForCreate } from "./router-auto.fork.js";
 import { spawnedOnBehalfOf } from "./agent-sender.fork.js";
 import { createsIdleThread, startsIdleThread } from "./idle-thread.fork.js";
 import { forkHostStandsIn } from "./thread-fork-hosts.fork.js";
@@ -783,6 +784,7 @@ export async function createThreadFromRequest(
     }
   }
   await deps.providerRegistry.whenRegistrationsSettled();
+  const autoRoute = await resolveAutoRouterForCreate(deps, requestInput);
   const {
     defaultModel: inheritedDefaultModel,
     providerId,
@@ -803,7 +805,7 @@ export async function createThreadFromRequest(
     ...requestRest
   } = requestInput;
   if (isServerPlacedProvider(deps, providerId)) {
-    return createServerPlacedThread(deps, {
+    const serverThread = await createServerPlacedThread(deps, {
       defaultModel: await resolveServerPlacedDefaultModel(deps, {
         defaultModel: inheritedDefaultModel,
         providerId,
@@ -817,6 +819,8 @@ export async function createThreadFromRequest(
       requestInput,
       requestRest,
     });
+    await recordAutoRouterThread(deps, serverThread.id, autoRoute);
+    return serverThread;
   }
   const inspectGitCheckout = createGitCheckoutInspector(deps);
   const requestedEnvironment = await resolveCreateThreadEnvironment(deps, {
@@ -1004,5 +1008,6 @@ export async function createThreadFromRequest(
       initiator: telemetryInitiator,
     });
   }
+  await recordAutoRouterThread(deps, thread.id, autoRoute);
   return thread;
 }
