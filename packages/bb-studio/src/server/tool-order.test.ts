@@ -78,6 +78,8 @@ const EXPECTED_TOOL_ORDER = [
   "studio_open_items",
   "studio_close_tabs",
   "studio_move_items",
+  "router_delegate",
+  "router_swap",
   "feed_publish",
   "feed_update",
   "feed_resolve",

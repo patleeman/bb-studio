@@ -6,11 +6,19 @@ import type { LibraryItem } from "../../bot/threads-contract";
 
 const NOW = new Date("2026-11-10T15:00:00").getTime();
 const HOUR = 3_600_000;
-const state = vi.hoisted(() => ({ items: [] as unknown[], open: vi.fn(), toThread: vi.fn(), openLink: vi.fn(async (_link: string, _options: unknown) => ({ via: "workbench" })) }));
+const state = vi.hoisted(() => ({ items: [] as unknown[], itemsByBot: {} as Record<string, unknown[]>, bots: [{ id: "bot_main", name: "Chief of Staff", avatar: "⚡", shape: null, color: null, mainThreadId: null }] as unknown[], open: vi.fn(), toThread: vi.fn(), openLink: vi.fn(async (_link: string, _options: unknown) => ({ via: "workbench" })) }));
 vi.mock("../../links/open", () => ({ openLinkFromAnywhere: state.openLink, clickModifiers: (event?: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => ({ meta: !!event?.metaKey, ctrl: !!event?.ctrlKey, shift: !!event?.shiftKey }) }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({ useBbNavigate: () => ({ toThread: state.toThread }) }));
 vi.mock("../live", () => ({
-  useLive: (method: string) => ({ data: method === "bot_library" ? { items: state.items } : method === "bot_spaces" ? { bots: [{ id: "bot_main", name: "Chief of Staff", mainThreadId: null }], currentBotId: "bot_main" } : null, error: null, refresh: () => {} }),
+  useLive: (method: string, input?: { botId?: string }) => ({
+    data: method === "bot_library"
+      ? { items: (input?.botId && input.botId in state.itemsByBot) ? state.itemsByBot[input.botId] : state.items }
+      : method === "bot_spaces"
+        ? { bots: state.bots, currentBotId: "bot_main" }
+        : null,
+    error: null,
+    refresh: () => {},
+  }),
 }));
 vi.mock("../../kit/app/nav", () => ({ openAppPath: state.open }));
 vi.mock("../../kit/ui/icon", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
@@ -33,6 +41,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   try { localStorage.removeItem("studio.library.group"); } catch { /* none */ }
   state.open.mockClear(); state.toThread.mockClear(); state.openLink.mockClear();
+  state.itemsByBot = {};
+  state.bots = [{ id: "bot_main", name: "Chief of Staff", avatar: "⚡", shape: null, color: null, mainThreadId: null }];
   state.items = [item("pg_0123456789abcdef", "Study plan", "page", 2, prep), item("wb_grid", "Grid sketch", "whiteboard", 5, lead), item("pg_mine", "Groceries", "page", 30)];
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
@@ -133,4 +143,29 @@ it("says what is empty and offers one way on: Clear search for a query, Show all
   state.items = [];
   act(() => root.render(<LibraryPage key="fresh" />));
   expect(empty()).toEqual(["No files yet", "Ask in a conversation for a page, a design or an app.", null]);
+});
+
+it("hides the bot-scope pill bar with one bot and shows All | bots with bot badges when multiple bots exist", () => {
+  act(() => root.render(<LibraryPage />));
+  expect(container.querySelector("[data-testid=bot-scope-pills]")).toBeNull();
+
+  state.bots = [
+    { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, mainThreadId: null },
+    { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, mainThreadId: null },
+  ];
+  const itemA = { ...item("pg_a", "Roadmap", "page", 1, prep), botId: "bot_a" };
+  const itemB = { ...item("pg_b", "Design notes", "page", 2), botId: "bot_b" };
+  state.itemsByBot = { "*": [itemA, itemB], bot_a: [itemA], bot_b: [itemB] };
+
+  act(() => root.render(<LibraryPage key="multi" />));
+  const pills = [...container.querySelectorAll<HTMLButtonElement>("[data-testid=bot-scope-pill]")];
+  expect(pills.map((p) => p.dataset.botScope)).toEqual(["all", "bot_a", "bot_b"]);
+  expect(pills.map((p) => p.textContent?.trim())).toEqual(["All", "⚡Alpha", "★Beta"]);
+  expect(pills[0]!.getAttribute("aria-pressed")).toBe("true");
+  expect([...container.querySelectorAll("[data-testid=library-bot-badge]")].map((b) => b.textContent)).toEqual(["Alpha", "Beta"]);
+
+  act(() => pills[2]!.click());
+  expect(pills[2]!.getAttribute("aria-pressed")).toBe("true");
+  expect([...container.querySelectorAll("[data-testid=library-row] [data-testid=bot-page-row-title]")].map((el) => el.textContent)).toEqual(["Design notes"]);
+  expect(container.querySelectorAll("[data-testid=library-bot-badge]")).toHaveLength(0);
 });

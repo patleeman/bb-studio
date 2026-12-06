@@ -27,6 +27,7 @@ import { createMergedShownCache, INTERNAL_RENAMES, mergedTools, presentScope } f
 import { MINI_TOOLS } from "../minis/server";
 import { PAGE_TOOLS } from "../pages/server";
 import { PRESENCE_TOOLS } from "../presence/agent-tools";
+import { ROUTER_TOOLS } from "../router/tools";
 import type { ProjectLeads } from "../project-lead";
 import { isAcpAgent, noteCatalog } from "../provider-family";
 import type { Runners } from "../runners";
@@ -228,7 +229,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...ROUTER_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -285,7 +286,7 @@ export async function setupAgentConfig({
     const which = bot ? conversationNote(context.thread.id) : "";
     // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
     const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
-    const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...ROUTER_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).

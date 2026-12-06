@@ -81,6 +81,34 @@ export interface SpaceMenu {
   newBot(): void;
 }
 
+export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey = null }: {
+  bot: BotSpace | null;
+  glass: boolean;
+  page: SpacePage | null;
+  onPage(page: SpacePage): void;
+  feedCount?: number;
+  newKey?: string | null;
+}) {
+  const row = (id: SpacePage, label: string, glyph: ReactNode, extra?: ReactNode) => (
+    <button key={id} type="button" data-testid={`space-page-${id}`} aria-current={page === id ? "page" : undefined} onClick={() => onPage(id)} className={PAGE_ROW}
+      {...dragSourceProps(bot && id !== "home" && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
+      <span aria-hidden className="flex w-4 shrink-0 justify-center text-muted-foreground">{glyph}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {extra}
+    </button>
+  );
+  return (
+    <header data-studio-no-drag="all" data-testid="bot-sidebar-header" className={glass ? "-mx-1.5 flex shrink-0 flex-col px-2 pb-2 pt-1.5" : "sticky top-0 z-10 -mx-1.5 flex shrink-0 flex-col border-b border-border px-2 pb-2 pt-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }}>
+      <nav aria-label="Bot pages" className="flex flex-col gap-px">
+        {row("home", "Home", <Icon name="studio/home" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
+        {row("memory", "Memory", <span className="text-sm leading-none">◈</span>)}
+        {row("library", "Library", <Icon name="studio/library" className="size-4" />)}
+        {row("new", "New", <Icon name="MessageSquarePlus" className="size-4" />, newKey ? <kbd data-testid="space-page-new-key" className="rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{newKey}</kbd> : null)}
+      </nav>
+    </header>
+  );
+}
+
 export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0, newKey = null }: {
   /** The New row's shortcut hint: BB's New conversation shortcut ("⌘N"); null for none. */
   newKey?: string | null;

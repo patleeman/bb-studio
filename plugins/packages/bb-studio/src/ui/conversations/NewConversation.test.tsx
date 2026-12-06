@@ -8,17 +8,31 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   bot: null as unknown,
+  spaces: null as unknown,
+  threadsByBot: {} as Record<string, unknown>,
   call: vi.fn(async (_method: string, _input: unknown): Promise<unknown> => ({ threadId: "thr_new", projectId: "proj_personal" })),
   toThread: vi.fn(),
   composer: null as null | { props: Record<string, unknown>; submit(request: unknown): Promise<void> },
   profiles: null as unknown,
+  profilesError: null as string | null,
   asks: null as unknown,
 }));
-vi.mock("../../ask/ui/use-profiles", () => ({ useProfiles: () => ({ value: state.profiles, error: null, save: async () => {} }) }));
+vi.mock("../../ask/ui/use-profiles", () => ({ useProfiles: () => ({ value: state.profiles, error: state.profilesError, save: async () => {} }) }));
 vi.mock("../../ask/ui/use-ask", () => ({ useAskList: () => state.asks }));
 vi.mock("../live", () => ({
   useCall: () => state.call,
-  useLive: () => ({ data: state.bot, error: null, loading: false, refresh: () => {} }),
+  useLive: (method: string, input?: { botId?: string }, options?: { enabled?: boolean }) => ({
+    data: options?.enabled === false
+      ? null
+      : method === "bot_spaces"
+        ? state.spaces
+        : method === "bot_threads_view"
+          ? (input?.botId ? state.threadsByBot[input.botId] ?? null : null)
+          : state.bot,
+    error: null,
+    loading: false,
+    refresh: () => {},
+  }),
 }));
 vi.mock("../../kit/app/index", () => ({ StudioBar: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("../page-bar", () => ({ PageBar: ({ title, detail }: { title: string; detail?: string }) => <div data-testid="page-bar"><h1 data-testid="page-bar-title">{title}</h1>{detail ? <span data-testid="page-bar-detail">{detail}</span> : null}</div> }));
@@ -37,7 +51,7 @@ vi.mock("@get-bb/plugin-sdk/app", async () => {
 });
 
 import { defaultProfiles } from "../../ask/profiles";
-import { nextProfileId, requestNew, resetNewPage, setNewPageDraft, useNewPagePicker, type NewPagePicker } from "../../ask/ui/new-page";
+import { nextProfileId, requestNew, resetNewPage, setNewPageDraft, useNewPageBotPicker, useNewPagePicker, type NewPageBotPicker, type NewPagePicker } from "../../ask/ui/new-page";
 import { isNextProfileKey, NewConversationPage, profilePreset, READ_ONLY_CSS, REFOCUS_AFTER_MS, requestText, START_PAGE_CSS } from "./NewConversation";
 import { newConversationPath, newConversationRoute } from "./new-conversation";
 
@@ -51,8 +65,11 @@ beforeEach(() => {
   state.call.mockClear();
   state.toThread.mockClear();
   state.composer = null;
+  state.spaces = null;
+  state.threadsByBot = {};
   // Most of these are about Work: the Bot's conversation.
   state.profiles = { ...defaultProfiles(), newDefault: "work" };
+  state.profilesError = null;
   state.asks = [];
   resetNewPage();
 });
@@ -289,4 +306,159 @@ it("picks the next profile, wrapping, and the first for an unknown one", () => {
   expect(nextProfileId(profiles, "a", -1)).toBe("c");
   expect(nextProfileId(profiles, "gone")).toBe("a");
   expect(nextProfileId([{ id: "a" }], "a")).toBeNull();
+});
+
+it("publishes an inline bot picker defaulting to active bot, updating defaultProjectId on switch, preserving attachments for plain thread, and switching out of Instant on per-bot +", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
+      { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, primary: false, mainThreadId: "thr_b", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_a",
+  };
+  state.threadsByBot = {
+    bot_b: { botId: "bot_b", conversations: [{ threadId: "thr_b", isMain: true, projectId: "proj_beta" }], workers: [] },
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+  // Defaults to the active bot and its project, with no extra heading above the composer.
+  expect(botPicker!.botId).toBe("bot_a");
+  expect(botPicker!.bots.map((b) => b.id)).toEqual(["bot_a", "bot_b"]);
+  expect(state.composer!.props.defaultProjectId).toBe("proj_alpha");
+
+  // Switch target bot in one click -> updates defaultProjectId to Beta's Main project.
+  await act(async () => { botPicker!.pick("bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
+  expect(state.composer!.props.defaultProjectId).toBe("proj_beta");
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
+
+  // Switch to plain thread (no bot) -> clears defaultProjectId and calls bot_conversation_start with botId: null preserving composer request/attachments.
+  await act(async () => { botPicker!.pick(null); });
+  expect(botPicker!.botId).toBeNull();
+  expect(state.composer!.props.defaultProjectId).toBeUndefined();
+  const reqWithAttachment = { ...request("opus"), input: [{ type: "text", text: "Hi", mentions: [] }, { type: "image", url: "data:image/png;base64,AA==" }] };
+  await act(async () => { await state.composer!.submit(reqWithAttachment); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", {
+    botId: null,
+    request: expect.objectContaining({ model: "opus", input: reqWithAttachment.input }),
+  });
+
+  // Per-bot + button when default profile is read-only Instant switches to writable Work profile and submits for bot_b.
+  state.profiles = { ...defaultProfiles(), newDefault: "instant" };
+  await act(async () => { requestNew(null, "bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
+  expect(botPicker!.readOnly).toBe(false);
+  expect(host.querySelector('[data-testid="new-conversation-page"]')?.getAttribute("data-profile")).toBe("work");
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
+});
+
+it("resolves Main project for collapsed-bot + (null route projectId), quick bot switch while lookup is pending, and read-only-only profile sets", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
+      { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, primary: false, mainThreadId: "thr_b", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_a",
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  // Collapsed bot + passes projectId=null: NewConversationPage fetches bot_threads_view for bot_a even when bot === routeBotId.
+  state.threadsByBot = {
+    bot_a: { botId: "bot_a", conversations: [{ threadId: "thr_a", isMain: true, projectId: "proj_alpha_collapsed" }], workers: [] },
+  };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId={null} /><Spy /></>); });
+  expect(state.composer!.props.defaultProjectId).toBe("proj_alpha_collapsed");
+
+  // Quick switch to bot_b while bot_b's live bot_threads_view is still pending (not in threadsByBot yet):
+  // even when the composer sends a non-empty remembered projectId ("proj_A"), submit resolves bot_b's Main project and overwrites it.
+  state.call.mockImplementation(async (method: string) => {
+    if (method === "bot_threads_view") return { botId: "bot_b", conversations: [{ threadId: "thr_b", isMain: true, projectId: "proj_beta_fresh" }], workers: [] };
+    return { threadId: "thr_new", projectId: "proj_beta_fresh" };
+  });
+  await act(async () => { botPicker!.pick("bot_b"); });
+  await act(async () => { await state.composer!.submit({ ...request("opus"), projectId: "proj_A" }); });
+  expect(state.call).toHaveBeenCalledWith("bot_threads_view", { botId: "bot_b" });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", {
+    botId: "bot_b",
+    request: expect.objectContaining({ projectId: "proj_beta_fresh" }),
+  });
+
+  // Switching back to read-only Instant after picking bot_b clears the bot override so Instant stays strictly read-only & bot-neutral.
+  let profilePicker: NewPagePicker | null = null;
+  function ProfileSpy() { profilePicker = useNewPagePicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId={null} /><Spy /><ProfileSpy /></>); });
+  await act(async () => { botPicker!.pick("bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
+  await act(async () => { profilePicker!.pick("instant"); });
+  expect(botPicker!.readOnly).toBe(true);
+  expect(botPicker!.botId).toBeNull();
+  state.call.mockClear();
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ profileId: "instant", origin: "new" }));
+
+  // Read-only-only profile set: clicking bot_b's + keeps Instant strictly read-only & bot-neutral (never displays Instant while submitting bot_conversation_start).
+  const onlyInstant = defaultProfiles().profiles.filter((p) => p.changes === "off");
+  state.profiles = { profiles: onlyInstant, newDefault: onlyInstant[0]!.id };
+  state.call.mockClear();
+  await act(async () => { requestNew(null, "bot_b"); });
+  expect(botPicker!.readOnly).toBe(true);
+  expect(botPicker!.botId).toBeNull();
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ profileId: "instant", origin: "new" }));
+});
+
+it("fails closed on submit when bot_threads_view rejects during a pending bot switch or when profiles are pending/failed", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
+      { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, primary: false, mainThreadId: "thr_b", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_a",
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+
+  // 1. bot_threads_view rejects while !targetThreadsReady -> aborts submit and never spawns in proj_alpha.
+  state.call.mockImplementation(async (method: string) => {
+    if (method === "bot_threads_view") throw new Error("Couldn't load Beta's project");
+    return { threadId: "thr_should_not_happen", projectId: "proj_alpha" };
+  });
+  await act(async () => { botPicker!.pick("bot_b"); });
+  let firstError: unknown = null;
+  await act(async () => {
+    try { await state.composer!.submit({ ...request("opus"), projectId: "proj_alpha" }); } catch (e) { firstError = e; }
+  });
+  expect(firstError).toBeInstanceOf(Error);
+  expect((firstError as Error).message).toBe("Couldn't load Beta's project");
+  expect(state.call).not.toHaveBeenCalledWith("bot_conversation_start", expect.anything());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load Beta's project");
+
+  // 2. Profiles still loading (profile === null) -> blocks submit instead of falling through to bot_conversation_start.
+  state.profiles = null;
+  state.profilesError = null;
+  state.call.mockClear();
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+  let pendingError: unknown = null;
+  await act(async () => {
+    try { await state.composer!.submit(request("opus")); } catch (e) { pendingError = e; }
+  });
+  expect((pendingError as Error)?.message).toBe("Profiles are still loading.");
+  expect(state.call).not.toHaveBeenCalled();
+
+  // 3. Profiles failed to load -> surfaces the error and aborts submit.
+  state.profilesError = "Couldn't read profiles.";
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+  let failedError: unknown = null;
+  await act(async () => {
+    try { await state.composer!.submit(request("opus")); } catch (e) { failedError = e; }
+  });
+  expect((failedError as Error)?.message).toBe("Couldn't read profiles.");
+  expect(state.call).not.toHaveBeenCalled();
 });

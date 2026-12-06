@@ -30,6 +30,8 @@ export const FEED_PROBATION_DOWNS = 3;
 /** Acted-on items in a row that bring a publisher back (one 👍 does too). */
 export const FEED_PROBATION_RECOVERY = 2;
 export const FEED_CHANGED_CHANNEL = "feed-changed";
+/** Sentinel botId for querying across all Bots (Home All-scope and aggregated badge count). */
+export const ALL_BOTS_ID = "*";
 /** The longest reason Won't do takes (one line); longer is refused. */
 export const FEED_WONT_DO_REASON_MAX = 200;
 /** Filters one publisher declares (a Signals source counts as its own publisher); more are refused. */

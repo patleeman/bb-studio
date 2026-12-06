@@ -6,13 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   live: {} as Record<string, unknown>,
+  liveOptions: [] as [string, unknown, { enabled?: boolean }][],
   sidebarThreads: [] as unknown[],
   call: vi.fn(async (_method: string, _input: unknown): Promise<unknown> => ({ ok: true })),
   navigate: { toThread: vi.fn(), toCompose: vi.fn(), toPluginPanel: vi.fn() },
+  openLink: vi.fn(async (_link: string, _options: unknown) => ({ via: "workbench" })),
   windows: false,
   loopsOn: false,
   gone: new Set<string>(),
 }));
+vi.mock("../../links/open", () => ({ openLinkFromAnywhere: state.openLink }));
 vi.mock("../../kit/app/windows", () => ({ get hasHostWindows() { return state.windows; } }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   useRealtime: () => {},
@@ -24,7 +27,10 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_ProviderIcon: ({ provider }: { provider: { id: string } }) => <i data-logo={provider.id} />,
 }));
 vi.mock("../live", () => ({
-  useLive: (method: string, input: { botId?: string }, options: { enabled?: boolean } = {}) => ({ data: options.enabled === false ? null : (state.live[`${method}:${input?.botId ?? ""}`] ?? state.live[method] ?? null), error: null, loading: false, refresh: () => {} }),
+  useLive: (method: string, input: { botId?: string }, options: { enabled?: boolean } = {}) => {
+    state.liveOptions.push([method, input, options]);
+    return { data: options.enabled === false ? null : (state.live[`${method}:${input?.botId ?? ""}`] ?? state.live[method] ?? null), error: null, loading: false, refresh: () => {} };
+  },
   useCall: () => state.call,
 }));
 vi.mock("../../kit/app/index", () => ({
@@ -49,6 +55,7 @@ vi.mock("../../kit/ui/context-menu", () => ({
   ContextMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   ContextMenuContent: ({ children }: { children: ReactNode }) => <div data-testid="context-menu">{children}</div>,
   ContextMenuItem: ({ children, onSelect }: { children: ReactNode; onSelect?: () => void }) => <div role="menuitem" data-testid="context-item" onClick={() => onSelect?.()}>{children}</div>,
+  ContextMenuSeparator: () => null,
   ContextMenuSub: ({ children }: { children: ReactNode }) => <div data-testid="context-sub">{children}</div>,
   ContextMenuSubTrigger: ({ children }: { children: ReactNode }) => <div data-testid="context-sub-trigger">{children}</div>,
   ContextMenuSubContent: ({ children }: { children: ReactNode }) => <div data-testid="context-sub-content">{children}</div>,
@@ -81,6 +88,8 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state.call.mockClear();
+  state.openLink.mockClear();
+  state.liveOptions = [];
   state.gone.clear();
   for (const fn of Object.values(state.navigate)) fn.mockClear();
   state.sidebarThreads = [{ id: "fork", status: "active", runtimeStatus: "active", updatedAt: NOW, projectId: "p", parentThreadId: null, parentNotifications: "auto", archivedAt: null, pinnedAt: null, sectionId: null, isUnread: false, environment: null }];
@@ -128,16 +137,19 @@ it("draws the current Bot: its name, conversations in two lines with the needs-y
   expect(toggles.map((toggle) => toggle && [toggle.dataset.tone, toggle.textContent])).toEqual([["quiet", "1"], ["running", "1"], null]);
   expect($('[data-testid="older-workers"]')).toBeNull();
   expect($('[data-testid="older-conversations"]')).toBeNull();
-  const dots = $$('[data-testid="space-dot"]');
-  expect(dots.map((dot) => [dot.dataset.botId, dot.hasAttribute("data-active"), dot.hasAttribute("data-amber")])).toEqual([["cos", true, false], ["home", false, true]]);
+  const groups = $$('[data-testid="bot-group"]');
+  expect(groups.map((group) => [group.dataset.botId, group.hasAttribute("data-active"), group.hasAttribute("data-amber")])).toEqual([["cos", true, false], ["home", false, true]]);
+  // No redundant bottom-left multi-bot switcher icons.
+  expect($('[data-testid="space-dots"]')).toBeNull();
+  expect($('[data-testid="space-new"]')?.textContent).toContain("New bot");
   // The server hears which Bot is shown.
   expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "cos" });
 });
 
-it("switches Bots with a dot or Studio: Show Bot <n>, landing on that Bot's last conversation, else its Main", async () => {
+it("switches Bots with Studio: Show Bot <n>, landing on that Bot's last conversation, else its Main", async () => {
   expect(canShowBot(1)).toBe(false);
   await mount();
-  await act(async () => { $$('[data-testid="space-dot"]')[1]!.click(); });
+  await act(async () => { expect(showBotNumber(2)).toBe(true); });
   expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
   expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "home" });
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Home");
@@ -147,7 +159,6 @@ it("switches Bots with a dot or Studio: Show Bot <n>, landing on that Bot's last
   await act(async () => { expect(showBotNumber(1)).toBe(true); });
   expect(state.navigate.toThread).toHaveBeenLastCalledWith("fork");
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
-  expect($$('[data-testid="space-dot"]')[0]!.getAttribute("aria-keyshortcuts")).toBe("Control+Alt+1");
   // Ctrl+2 is BB's own "Open thread 2", not a switch.
   state.navigate.toThread.mockClear();
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "2", ctrlKey: true, bubbles: true })); });
@@ -161,12 +172,12 @@ it("skips a deleted last conversation or Main when it switches Bots, and opens t
   await mount();
   rememberConversation("home", "home_old");
   state.gone.add("home_old");
-  await act(async () => { $$('[data-testid="space-dot"]')[1]!.click(); });
+  await act(async () => { showBotNumber(2); });
   expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
-  await act(async () => { $$('[data-testid="space-dot"]')[0]!.click(); });
+  await act(async () => { showBotNumber(1); });
   state.navigate.toThread.mockClear();
   state.gone.add("home_main");
-  await act(async () => { $$('[data-testid="space-dot"]')[1]!.click(); });
+  await act(async () => { showBotNumber(2); });
   expect(state.navigate.toThread).not.toHaveBeenCalled();
   expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home" });
 });
@@ -177,7 +188,7 @@ it("stays on the Bot it switched to while another Bot's thread is still on scree
   state.live["bot_threads_view:home"] = { botId: "home", hiddenWorkers: 0, hiddenToday: 0, olderConversations: 0, conversations: [], workers: [] };
   state.live.bot_thread_info = { info: { threadId: "fork", botId: "cos", archivedAt: null } };
   await mount("fork");
-  await act(async () => { $$('[data-testid="space-dot"]')[1]!.click(); });
+  await act(async () => { showBotNumber(2); });
   await mount("fork");
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Home");
   // A link to another of Chief of Staff's threads shows Chief of Staff again.
@@ -194,7 +205,7 @@ it("opens a row in the main view, and the New row opens New for this Bot in its 
   const before = newRequest();
   await act(async () => { $('[data-testid="space-page-new"]')!.click(); });
   // A fresh request for the default profile: New resets to it even when it's already open.
-  expect(newRequest()).toEqual({ profileId: null, n: before.n + 1 });
+  expect(newRequest()).toEqual({ profileId: null, botId: null, n: before.n + 1 });
   expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "cos" });
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
   expect(state.navigate.toCompose).not.toHaveBeenCalled();
@@ -211,11 +222,12 @@ it("starts BB's Mod+N conversation the way the New row does while the sidebar is
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
 });
 
-it("keeps the header clickable in the desktop app, and with one Bot shows its icon and + for a new one", async () => {
+it("keeps the header clickable in the desktop app, and with one Bot renders cleanly with + New bot", async () => {
   state.live.bot_spaces = { bots: [space("cos", "Chief of Staff", false, "main")], currentBotId: "cos" };
   await mount();
   expect($("header")?.getAttribute("data-studio-no-drag")).toBe("all");
-  expect($$('[data-testid="space-dot"]')).toHaveLength(1);
+  expect($$('[data-testid="bot-group"]')).toHaveLength(1);
+  expect($('[data-testid="space-dots"]')).toBeNull();
   await act(async () => { $('[data-testid="space-new"]')!.click(); });
   expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/new" });
 });
@@ -228,17 +240,17 @@ it("reaches past conversations through Memory; the list ends without an older ro
   expect($('[data-testid="space-page-conversations"]')).toBeNull();
   await act(async () => { $('[data-testid="space-page-memory"]')!.click(); });
   expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "memory/cos" });
-  expect($$('[data-testid="menu"] [role="menuitem"]').map((item) => item.textContent)).not.toContain("Archive");
+  expect($$('[data-testid="context-menu"] [role="menuitem"]').map((item) => item.textContent)).not.toContain("Archive");
 });
 
-it("keeps the space dots pinned to the bottom of a long list: the panel grows with its rows and the footer sticks", async () => {
+it("keeps the footer pinned to the bottom of a long list: the panel grows with its rows and the footer sticks", async () => {
   const view = state.live["bot_threads_view:cos"] as { conversations: unknown[] };
   view.conversations = [...view.conversations, ...Array.from({ length: 60 }, (_, n) => ({ threadId: `c${n}`, title: `Conversation ${n}`, isMain: false, forkedFrom: null, projectId: "p", updatedAt: NOW - n * 60_000, latest: null, running: false, needsYou: null }))];
   await mount();
   const nav = $('[data-testid="bot-sidebar"]')!;
   // BB's sidebar content is a scrolling flex column: a panel that shrinks to its height lets the footer scroll away with the rows.
   expect(nav.className.split(" ")).toEqual(expect.arrayContaining(["shrink-0", "min-h-full", "flex-col"]));
-  const footer = $('[data-testid="space-dots"]')!.closest("footer")!;
+  const footer = $('[data-testid="space-new"]')!.closest("footer")!;
   expect(footer.tagName).toBe("FOOTER");
   expect(footer.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "bottom-0"]));
   expect(nav.lastElementChild).toBe(footer);
@@ -316,10 +328,11 @@ it("draws titles at 13px/500 with the second line and time at 55% ink; a row wit
   expect($$('[data-testid="conversation-row"]')[0]!.querySelector('[data-testid="conversation-line"]')).toBeNull();
 });
 
-it("keeps the Bot header at the top while the list scrolls, and its menu lists the Bot's actions", async () => {
+it("keeps the shared nav header at the top while the list scrolls, and each bot's context menu lists its actions", async () => {
   await mount();
   expect($('[data-testid="bot-sidebar-header"]')?.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "top-0"]));
-  expect($$('[data-testid="menu"] [role="menuitem"]').map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model", "New Bot"]);
+  const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+  expect([...cosMenu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model"]);
 });
 
 it("has no + New beside Conversations; the New row shows BB's New conversation shortcut", async () => {
@@ -350,8 +363,9 @@ it("has the same Bot menu where BB has plugin windows", async () => {
   state.windows = true;
   try {
     await mount();
-    const items = $$('[data-testid="menu"] [role="menuitem"]');
-    expect(items.map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model", "New Bot"]);
+    const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+    const items = [...cosMenu.querySelectorAll('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model"]);
   } finally { state.windows = false; }
 });
 
@@ -392,99 +406,108 @@ it("lists no older-workers row however many there are; the Conversations row is 
 describe("the Bot's space (round 7)", () => {
   afterEach(() => { window.history.replaceState(null, "", "/"); state.loopsOn = false; });
 
-  it("heads the sidebar with the Bot's status only, never a model: running, Paused, Paused · in bb, or nothing", async () => {
+  it("heads each bot group with its status only, never a model: running, Paused, Paused · in bb, or nothing", async () => {
     state.live.bot_list = { bots: [{ id: "cos", state: "active", model: "claude-opus-5-5", modelName: "Opus 5.5", defaultModel: { providerId: "claude", model: "claude-opus-5-5", reasoningLevel: "high", modelName: "Opus 5.5" } }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-line"]')!.textContent).toBe("2 running");
-    expect($('[data-testid="bot-sidebar-header"]')!.textContent).not.toContain("Opus");
+    const cosStatus = () => $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]');
+    expect(cosStatus()!.textContent).toBe("2 running");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-header"]')!.textContent).not.toContain("Opus");
     state.live.bot_list = { bots: [{ id: "cos", state: "paused", modelName: "Opus 5.5" }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-line"]')!.textContent).toBe("Paused");
+    expect(cosStatus()!.textContent).toBe("Paused");
     // A Bot a BB Studio copy imported and doesn't run.
     state.live.bot_list = { bots: [{ id: "cos", state: "stopped", inBb: true }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-line"]')!.textContent).toBe("Paused · in bb");
+    expect(cosStatus()!.textContent).toBe("Paused · in bb");
     // Active with nothing running: no line.
     state.sidebarThreads = [];
     state.live["bot_threads_view:cos"] = { ...(state.live["bot_threads_view:cos"] as object), conversations: [], workers: [] };
     state.live.bot_list = { bots: [{ id: "cos", state: "active" }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-line"]')).toBeNull();
+    expect(cosStatus()).toBeNull();
   });
 
-  it("shows onboarding's problem on the header's line while the first chat can't start, and the status again once it has", async () => {
+  it("shows onboarding's problem on the bot's status while the first chat can't start, and the status again once it has", async () => {
     state.live.bot_list = { bots: [{ id: "cos", state: "active" }] };
     state.live.bot_welcome = { threadId: "fork", opened: false, pending: true, problem: "Your Bot's first chat didn't start yet (Host is not connected). Trying again in 20 s.", bot: null };
     await mount();
-    expect($('[data-testid="bot-sidebar-line"]')!.textContent).toBe("Your Bot's first chat didn't start yet (Host is not connected). Trying again in 20 s.");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Your Bot's first chat didn't start yet (Host is not connected). Trying again in 20 s.");
     state.live.bot_welcome = { threadId: "fork", opened: true, pending: false, problem: null, bot: null };
     await mount();
-    expect($('[data-testid="bot-sidebar-line"]')!.textContent).toBe("2 running");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("2 running");
     delete state.live.bot_welcome;
   });
 
   it("says plainly when a new Main has no model, with Choose a model opening the Bot's Default model; never a raw error", async () => {
     state.live.bot_list = { bots: [{ id: "cos", state: "active", mainProblem: "No model for a new Main", mainNeedsModel: true }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-status"]')!.textContent).toBe("No model for a new Main·Choose a model");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("No model for a new Main");
+    expect($('[data-testid="bot-sidebar-choose-model"]')!.textContent).toBe("Choose a model");
     await act(async () => { $('[data-testid="bot-sidebar-choose-model"]')!.click(); });
     expect($('[data-testid="default-model-dialog"]')?.dataset.botId).toBe("cos");
     await act(async () => { $('[data-testid="default-model-close"]')!.click(); });
     // Another failure: the plain words, and no model action.
     state.live.bot_list = { bots: [{ id: "cos", state: "active", mainProblem: "Couldn't start a new Main yet; trying again", mainNeedsModel: false }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-status"]')!.textContent).toBe("Couldn't start a new Main yet; trying again");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Couldn't start a new Main yet; trying again");
+    expect($('[data-testid="bot-sidebar-choose-model"]')).toBeNull();
   });
 
   it("puts Resume beside a stopped or paused Bot's status and first in its menu; an active Bot has none", async () => {
+    const cosMenuItems = () => [...$('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     state.live.bot_list = { bots: [{ id: "cos", state: "stopped" }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-status"]')!.textContent).toBe("Stopped·Resume");
-    expect($$('[data-testid="menu"] [role="menuitem"]').map((item) => item.textContent)).toEqual(["Resume Chief of Staff", "Edit Chief of Staff…", "Bot settings…", "Default model", "New Bot"]);
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Stopped");
+    expect($('[data-testid="bot-sidebar-resume"]')!.textContent).toBe("Resume");
+    expect(cosMenuItems().map((item) => item.textContent)).toEqual(["Resume Chief of Staff", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
     state.call.mockClear();
     await act(async () => { $('[data-testid="bot-sidebar-resume"]')!.click(); });
     expect(state.call).toHaveBeenCalledWith("bot_resume", { botId: "cos" });
     state.call.mockClear();
-    await act(async () => { $$('[data-testid="menu"] [role="menuitem"]')[0]!.click(); });
+    await act(async () => { cosMenuItems()[0]!.click(); });
     expect(state.call).toHaveBeenCalledWith("bot_resume", { botId: "cos" });
 
     state.live.bot_list = { bots: [{ id: "cos", state: "paused" }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-status"]')!.textContent).toBe("Paused·Resume");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Paused");
+    expect($('[data-testid="bot-sidebar-resume"]')!.textContent).toBe("Resume");
     // One a BB Studio copy imported and bb runs: Run here.
     state.live.bot_list = { bots: [{ id: "cos", state: "stopped", inBb: true }] };
     await mount();
-    expect($('[data-testid="bot-sidebar-status"]')!.textContent).toBe("Paused · in bb·Run here");
-    expect($$('[data-testid="menu"] [role="menuitem"]')[0]!.textContent).toBe("Run Chief of Staff here");
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Paused · in bb");
+    expect($('[data-testid="bot-sidebar-resume"]')!.textContent).toBe("Run here");
+    expect(cosMenuItems()[0]!.textContent).toBe("Run Chief of Staff here");
 
     state.live.bot_list = { bots: [{ id: "cos", state: "active" }] };
     await mount();
     expect($('[data-testid="bot-sidebar-resume"]')).toBeNull();
-    expect($$('[data-testid="menu"] [role="menuitem"]').map((item) => item.textContent)).not.toContain("Resume Chief of Staff");
+    expect(cosMenuItems().map((item) => item.textContent)).not.toContain("Resume Chief of Staff");
   });
 
-  it("opens the shown Bot's Controls from Bot settings… in its menu", async () => {
+  it("opens the shown Bot's Controls from Bot settings… in its context menu", async () => {
     await mount();
-    await act(async () => { $$('[data-testid="menu"] [role="menuitem"]').find((item) => item.textContent === "Bot settings…")!.click(); });
+    const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+    await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Bot settings…")!.click(); });
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/cos/controls" });
   });
 
-  it("opens the Default model picker for the shown Bot from its menu", async () => {
+  it("opens the Default model picker for the shown Bot from its context menu", async () => {
     await mount();
     expect($('[data-testid="default-model-dialog"]')).toBeNull();
-    await act(async () => { $$('[data-testid="menu"] [role="menuitem"]').find((item) => item.textContent === "Default model")!.click(); });
+    const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+    await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Default model")!.click(); });
     expect($('[data-testid="default-model-dialog"]')?.dataset.botId).toBe("cos");
     await act(async () => { $('[data-testid="default-model-close"]')!.click(); });
     expect($('[data-testid="default-model-dialog"]')).toBeNull();
   });
 
-  it("lists the Bot's pages, Home, Memory and Library, then New, opens each, and selects the one on screen", async () => {
-    state.live["feed.count:cos"] = { botId: "cos", count: 2 };
+  it("lists shared Home (with aggregated count), Memory, Library, and New, opens each, and selects the one on screen", async () => {
+    state.live["feed.count:*"] = { botId: "*", count: 5 };
     await mount();
     expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library", "New"]);
-    expect($('[data-testid="space-page-home-count"]')?.textContent).toBe("2");
+    expect($('[data-testid="space-page-home-count"]')?.textContent).toBe("5");
     await act(async () => { $('[data-testid="space-page-home"]')!.click(); });
-    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "home/cos" });
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "home" });
     await act(async () => { $('[data-testid="space-page-memory"]')!.click(); });
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "memory/cos" });
     await act(async () => { $('[data-testid="space-page-library"]')!.click(); });
@@ -503,40 +526,42 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="space-page-automations"]')).toBeNull();
   });
 
-  it("opens Edit space in the sidebar from the menu or a right-click on a Bot, in place of the lists", async () => {
+  it("opens Edit space in the sidebar from a Bot's context menu, in place of the lists", async () => {
     await mount();
-    await act(async () => { $$('[data-testid="menu"] [role="menuitem"]').find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
+    const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+    await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
     expect($('[data-testid="edit-space"]')?.dataset.botId).toBe("cos");
-    expect($('[data-testid="conversations"]')).toBeNull();
+    expect($('[data-testid="bot-groups"]')).toBeNull();
     await act(async () => { $('[data-testid="edit-space-cancel"]')!.click(); });
     expect($('[data-testid="edit-space"]')).toBeNull();
-    await act(async () => { $$('[data-testid="context-item"]')[1]!.click(); });
+    const homeMenu = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="context-menu"]')!;
+    await act(async () => { [...homeMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Home…")!.click(); });
     expect($('[data-testid="edit-space"]')?.dataset.botId).toBe("home");
-    expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
   });
 
-  it("leaves out the Bot switcher while Edit space is in the sidebar, so nothing covers its Cancel and Save", async () => {
+  it("leaves out the sidebar footer while Edit space is in the sidebar, so nothing covers its Cancel and Save", async () => {
     await mount();
-    expect($('[data-testid="space-dots"]')).not.toBeNull();
-    await act(async () => { $$('[data-testid="menu"] [role="menuitem"]').find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
+    expect($('[data-testid="space-new"]')).not.toBeNull();
+    const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+    await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
     expect($('[data-testid="edit-space"]')!.dataset.stage).toBe("");
-    expect($('[data-testid="space-dots"]')).toBeNull();
     expect($('[data-testid="bot-sidebar"]')!.querySelector("footer")).toBeNull();
     await act(async () => { $('[data-testid="edit-space-cancel"]')!.click(); });
-    expect($('[data-testid="space-dots"]')).not.toBeNull();
+    expect($('[data-testid="space-new"]')).not.toBeNull();
   });
 
-  it("opens Edit space over BB's main view where there is one, keeping the lists and the switcher in the sidebar", async () => {
+  it("opens Edit space over BB's main view where there is one, keeping the lists and footer in the sidebar", async () => {
     const main = document.createElement("main");
     main.dataset.sidebar = "inset";
     main.getBoundingClientRect = () => ({ top: 40, left: 300, width: 900, height: 700 }) as DOMRect;
     document.body.append(main);
     try {
       await mount();
-      await act(async () => { $$('[data-testid="menu"] [role="menuitem"]').find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
+      const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+      await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
       expect($('[data-testid="edit-space"]')!.dataset.stage).toBe("300");
-      expect($('[data-testid="conversations"]')).not.toBeNull();
-      expect($('[data-testid="space-dots"]')).not.toBeNull();
+      expect($('[data-testid="bot-groups"]')).not.toBeNull();
+      expect($('[data-testid="space-new"]')).not.toBeNull();
     } finally {
       main.remove();
     }
@@ -552,12 +577,11 @@ describe("the Bot's space (round 7)", () => {
     expect(nav.querySelectorAll("style").length ? [...nav.querySelectorAll("style")].map((each) => each.textContent).join("") : "").not.toContain("accent");
     expect($('[data-testid="bot-sidebar-header"]')!.style.background).toBe("var(--sidebar, var(--background))");
     expect($('[data-testid="bot-sidebar"] footer')!.style.background).toBe("var(--sidebar, var(--background))");
-    expect($$('[data-testid="space-dot-accent"]')).toEqual([]);
   });
 
-  it("marks a Bot that needs the user amber", async () => {
+  it("marks a Bot group that needs the user amber", async () => {
     await mount();
-    expect($$('[data-testid="space-dot"]').map((dot) => !!dot.querySelector('[data-testid="space-dot-amber"]'))).toEqual([false, true]);
+    expect($$('[data-testid="bot-group"]').map((group) => group.hasAttribute("data-amber"))).toEqual([false, true]);
   });
 });
 
@@ -569,12 +593,6 @@ describe("themes (round 8)", () => {
   });
   afterEach(() => resetSceneSignals());
 
-  it("marks each Bot's icon in the switcher with its theme's accent, and none without a theme", async () => {
-    await mount();
-    const accents = $$('[data-testid="space-dot"]').map((dot) => [dot.dataset.botId, dot.querySelector<HTMLElement>('[data-testid="space-dot-accent"]')?.style.background ?? null]);
-    expect(accents).toEqual([["cos", "rgb(95, 246, 255)"], ["home", "rgb(136, 192, 208)"], ["plain", null]]);
-  });
-
   it("gives a running worker the dot of its character in the scene, and hands the scene the Bot's workers and conversations", async () => {
     await mount("lead");
     const running = $('[data-testid="worker-row"][data-status="running"]')!;
@@ -583,15 +601,15 @@ describe("themes (round 8)", () => {
     expect(sceneSignals().conversations.find((row) => row.threadId === "trunc")).toEqual({ threadId: "trunc", running: false, needsYou: true });
   });
 
-  it("is one piece under a scene theme, for the host's single sidebar card: no cards of its own, and the switcher pinned last on the sidebar's glass, with no border", async () => {
+  it("is one piece under a scene theme, for the host's single sidebar card: no cards of its own, and the footer pinned last on the sidebar's glass, with no border", async () => {
     await mount();
     expect($$("[data-fork-card]")).toHaveLength(0);
     const sidebar = $('[data-testid="bot-sidebar"]')!;
     expect(sidebar.textContent).toContain("Memory");
-    for (const id of ["conversations", "space-dots"]) expect(sidebar.querySelector(`[data-testid="${id}"]`)?.closest('[data-testid="bot-sidebar"]')).toBe(sidebar);
+    for (const id of ["conversations", "space-new"]) expect(sidebar.querySelector(`[data-testid="${id}"]`)?.closest('[data-testid="bot-sidebar"]')).toBe(sidebar);
     const footer = $("footer")!;
     expect(sidebar.lastElementChild).toBe(footer);
-    expect(footer.querySelector('[data-testid="space-dots"]')).not.toBeNull();
+    expect(footer.querySelector('[data-testid="space-new"]')).not.toBeNull();
     expect(footer.style.background).toBe("");
     expect(footer.style.backdropFilter).toBe("");
     expect(footer.className).not.toMatch(/border|sticky|bg-/);
@@ -841,14 +859,12 @@ describe("Needs you: Mark handled on the row", () => {
     expect(check.className).toContain("opacity-0");
     expect(check.className).toContain("group-hover/row:opacity-100");
     expect(item("trunc").querySelector('[data-testid="conversation-line"]')!.className).toContain("group-hover/row:pr-5");
-    expect($('[data-testid="space-dot"][data-bot-id="cos"]')!.hasAttribute("data-amber")).toBe(true);
     await act(async () => { check.click(); });
     expect(state.call).toHaveBeenCalledWith("needsYou.handled", { threadId: "trunc" });
     expect(state.navigate.toThread).not.toHaveBeenCalledWith("trunc");
-    // Cleared while the server works: no amber row, no check, a quiet dot.
+    // Cleared while the server works: no amber row, no check.
     expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
     expect(item("trunc").querySelector('[data-testid="needs-you-dismiss"]')).toBeNull();
-    expect($('[data-testid="space-dot"][data-bot-id="cos"]')!.hasAttribute("data-amber")).toBe(false);
     await act(async () => { answer({ ok: true }); });
     expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
   });
@@ -868,5 +884,94 @@ describe("Needs you: Mark handled on the row", () => {
     expect(item("main").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
     // Not held: BB's question marks it at once.
     expect(item("trunc").querySelector('[data-testid="conversation-line"]')!.textContent).toBe("Needs you: Asked you a question");
+  });
+});
+
+describe("Unified All-Bots Sidebar", () => {
+  beforeEach(() => {
+    state.live["bot_threads_view:home"] = {
+      botId: "home", hiddenWorkers: 0, hiddenToday: 0, olderConversations: 0,
+      conversations: [
+        { threadId: "home_main", title: "Main", isMain: true, forkedFrom: null, projectId: "proj_home", updatedAt: NOW - 2 * 60_000, latest: "Checking calendar", running: true, needsYou: null },
+        { threadId: "home_notes", title: "Errands", isMain: false, forkedFrom: null, projectId: "proj_home", updatedAt: NOW - 10 * 60_000, latest: "Done", running: false, needsYou: null },
+      ],
+      workers: [
+        { threadId: "home_worker", title: "Draft summary", status: "running", ownerConversationId: "home_main", ownerTitle: "Main", projectId: "proj_home", updatedAt: NOW, tag: null, branch: null, mirrored: false, sameTitle: 1 },
+      ],
+    };
+  });
+
+  it("renders all active bots as collapsible sections with their conversations visible together", async () => {
+    await mount();
+    const groups = $$('[data-testid="bot-group"]');
+    expect(groups.map((g) => g.dataset.botId)).toEqual(["cos", "home"]);
+    const rows = $$('[data-testid="conversation-row"]');
+    expect(rows.map((r) => r.dataset.threadId)).toEqual(["main", "fork", "trunc", "home_main", "home_notes"]);
+    // Live running counts show per bot.
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
+  });
+
+  it("collapses and expands a bot section and persists the collapsed state", async () => {
+    await mount();
+    const toggle = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { toggle.click(); });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversations"]')).toBeNull();
+    // Remounting preserves collapsed state from localStorage.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount();
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversations"]')).toBeNull();
+    // Clicking again expands it.
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!.click(); });
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversations"]')).not.toBeNull();
+  });
+
+  it("opens a bot's overview when clicking its name/avatar and starts a conversation directly with that bot via its + button", async () => {
+    await mount();
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!.click(); });
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home" });
+    expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "home" });
+
+    const before = newRequest();
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')!.click(); });
+    expect(newRequest()).toEqual({ profileId: null, botId: "cos", n: before.n + 1 });
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
+  });
+
+  it("opens a conversation across bots directly and updates active bot context automatically", async () => {
+    await mount();
+    expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
+    await act(async () => { $('[data-testid="conversation-row"][data-thread-id="home_notes"]')!.click(); });
+    expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_notes");
+    expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "home" });
+    expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Home");
+  });
+
+  it("opens a conversation or worker in BB's second pane on Option/Alt-click", async () => {
+    await mount();
+    const row = $('[data-testid="conversation-row"][data-thread-id="home_main"]')!;
+    await act(async () => { row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
+    expect(state.openLink).toHaveBeenLastCalledWith("bb://conversation/home_main", { source: "botPage", how: "secondPane", title: "Main" });
+    expect(state.navigate.toThread).not.toHaveBeenCalledWith("home_main");
+
+    // Also works on a worker row.
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="workers-toggle"]')!.click(); });
+    const worker = $('[data-testid="worker-row"][data-thread-id="home_worker"]')!;
+    await act(async () => { worker.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
+    expect(state.openLink).toHaveBeenLastCalledWith("bb://worker/home_worker", { source: "botPage", how: "secondPane", title: "Draft summary" });
+  });
+
+  it("skips full bot_threads_view polling for collapsed bot groups while keeping lightweight activity count", async () => {
+    (state.live.bot_spaces as { bots: Record<string, unknown>[] }).bots[1]!.activity = { turn: true, workers: 1 };
+    await mount();
+    state.liveOptions = [];
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!.click(); });
+    const homeCalls = state.liveOptions.filter(([method, input]) => method === "bot_threads_view" && (input as { botId?: string })?.botId === "home");
+    expect(homeCalls.at(-1)?.[2]?.enabled).toBe(false);
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
   });
 });

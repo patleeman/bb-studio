@@ -282,6 +282,29 @@ describe("Clearing Handled for you", () => {
     expect(feedClientContract["feed.handled.restore"].input.safeParse({ ids: hidden }).success).toBe(true);
     expect(feed.clearHandled(undefined, ZONE)).toHaveLength(1);
   });
+
+  it("clears and restores both ordinary handled rows and digests across all bots in All ('*') scope", async () => {
+    const { feed } = setup({
+      botForThread: (threadId) => (threadId.startsWith("thr_side") ? "bot_side" : "bot_main"),
+      botExists: (botId) => botId === "bot_main" || botId === "bot_side",
+    });
+    const digestA = await itemOf(feed.publishFromThread("thr_main_sweep", { ...EXAMPLES.digest, primary: undefined, secondary: undefined, key: "digest:a", payload: { entries: [{ id: "ea", text: "Bot A digest", undoable: false, at: T0 - HOUR }] } }));
+    const digestB = await itemOf(feed.publishFromThread("thr_side_sweep", { ...EXAMPLES.digest, primary: undefined, secondary: undefined, key: "digest:b", payload: { entries: [{ id: "eb", text: "Bot B digest", undoable: false, at: T0 - HOUR }] } }));
+    await feed.handledFromThread("thr_main_sweep", [{ id: "ha", text: "Bot A handled" }]);
+    await feed.handledFromThread("thr_side_sweep", [{ id: "hb", text: "Bot B handled" }]);
+
+    const before = feed.home("*", ZONE).handled.map((row) => row.id).sort();
+    expect(before).toHaveLength(4);
+    expect(before).toContain(`${digestA.id}#ea`);
+    expect(before).toContain(`${digestB.id}#eb`);
+
+    const hidden = feed.clearHandled("*", ZONE);
+    expect([...hidden].sort()).toEqual(before);
+    expect(feed.home("*", ZONE).handled).toEqual([]);
+
+    expect(feed.restoreHandled("*", hidden)).toBe(4);
+    expect(feed.home("*", ZONE).handled.map((row) => row.id).sort()).toEqual(before);
+  });
 });
 
 describe("Ask about this", () => {

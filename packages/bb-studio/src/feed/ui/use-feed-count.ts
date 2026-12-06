@@ -9,7 +9,7 @@ export function useFeedCount(botId: string | null): number {
   const overview = useLive("feed.count", botId ? { botId } : {}, { enabled: !!botId, pollMs: 5 * 60_000 });
   const { refresh } = overview;
   useRealtime(FEED_CHANGED_CHANNEL, useCallback((event: unknown) => {
-    if (!botId || (event as FeedChanged | null)?.botId === botId) refresh();
+    if (!botId || botId === "*" || (event as FeedChanged | null)?.botId === botId) refresh();
   }, [botId, refresh]));
   return overview.data?.count ?? 0;
 }

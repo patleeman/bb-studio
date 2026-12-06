@@ -21,11 +21,11 @@ it("Mod+N asks New for the default profile (Settings › Profiles), even after a
   setCurrentBot("bot_juniper");
   expect(startNewConversation()).toBe(true);
   // A new request (so an open New page resets and refocuses), for no profile in particular: the default.
-  expect(newRequest()).toEqual({ profileId: null, n: before + 1 });
+  expect(newRequest()).toEqual({ profileId: null, botId: null, n: before + 1 });
   // Through the sidebar's New too.
   setConversationStarter(() => true);
   expect(startNewConversation()).toBe(true);
-  expect(newRequest()).toEqual({ profileId: null, n: before + 2 });
+  expect(newRequest()).toEqual({ profileId: null, botId: null, n: before + 2 });
   setConversationStarter(null);
 });
 

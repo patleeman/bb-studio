@@ -43,6 +43,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
   const models = new Map<string, string>();
   /** Studio's metadata on each thread (threads.getPluginMetadata reads it). */
   const metadata = new Map<string, Record<string, unknown>>();
+  const getPluginMetadata = vi.fn(async ({ threadId, pluginId }: { threadId: string; pluginId?: string }) => ((!pluginId || pluginId === "studio") ? metadata.get(threadId) : undefined) ?? {});
   const update = vi.fn(async ({ threadId, model }: { threadId: string; model?: string }) => { if (model) models.set(threadId, model); return {}; });
   /** Each Bot's default model (src/bot.ts). */
   const defaults = new Map<string, { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null }>();
@@ -60,7 +61,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
       send: send as never,
       fork: fork as never,
       spawn: spawn as never,
-      getPluginMetadata: (async ({ threadId, pluginId }: { threadId: string; pluginId: string }) => (pluginId === "studio" ? metadata.get(threadId) : undefined) ?? {}) as never,
+      getPluginMetadata: getPluginMetadata as never,
       update: update as never,
       interactions: { list: (async ({ threadId }: { threadId: string }) => interactions.get(threadId) ?? []) as never } as never,
       // Each thread's latest real event: now, unless a test says otherwise.
@@ -88,7 +89,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
     ...(options.refuseAsk ? { refuseAsk: options.refuseAsk } : {}),
   });
   await server.start();
-  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, models, defaults, changed, lastEvent, replies, interactions, saved };
+  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved };
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
@@ -680,4 +681,81 @@ it("won't adopt a runner's thread before the runner has saved its id: Studio's m
   // A thread with no runner in its metadata is adopted.
   const plain = await bb.sdk.threads.spawn({ projectId: "proj_personal", providerId: "claude", model: "m", input: [], pluginMetadata: { botConversation: "dot" } } as never) as { id: string };
   expect(await server.rpc.bot_conversation_adopt({ threadId: plain.id, botId: "dot" })).toMatchObject({ threadId: plain.id, renamed: false });
+});
+
+it("bot_conversation_start with botId: null spawns a plain non-bot thread preserving attachments and composer settings, and thread.created never adopts it", async () => {
+  const { server, harness, spawn } = await setup();
+  const req = {
+    ...(newRequest("sonnet") as Record<string, unknown>),
+    projectId: "proj_studio",
+    permissionMode: "full",
+    input: [
+      { type: "text", text: "Check this attachment", mentions: [] },
+      { type: "image", url: "data:image/png;base64,AA==", mimeType: "image/png" },
+    ],
+  };
+  const made = await server.rpc.bot_conversation_start({ botId: null, request: req as never });
+  expect(made.threadId).toBeTruthy();
+  const spawnArg = spawn.mock.lastCall?.[0] as Record<string, unknown>;
+  expect(spawnArg.projectId).toBe("proj_studio");
+  expect(spawnArg.permissionMode).toBe("full");
+  expect(spawnArg.model).toBe("sonnet");
+  expect(spawnArg.input).toEqual(req.input);
+  expect(spawnArg.pluginMetadata).toEqual({ studioPlainThread: true });
+  // Emit thread.created through the real classifier with the in-memory DB: must NOT be adopted by any bot.
+  await harness.emitThreadEvent("thread.created", {
+    thread: { id: made.threadId, title: "Plain chat", projectId: "proj_studio", createdAt: 99, status: "idle" } as never,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(server.store.get(made.threadId)).toBeNull();
+  // Running backfill(true) must ALSO skip the plain thread and leave it unowned.
+  await server.store.backfill(true);
+  expect(server.store.get(made.threadId)).toBeNull();
+});
+
+it("backfill fails closed and skips a thread when getPluginMetadata throws a runtime error", async () => {
+  const { server, threads, getPluginMetadata } = await setup();
+  threads.set("thr_err_meta", { id: "thr_err_meta", title: "Unreadable metadata", projectId: "proj_studio", createdAt: 100, status: "idle" });
+  getPluginMetadata.mockImplementation(async ({ threadId }: { threadId: string }) => {
+    if (threadId === "thr_err_meta") throw new Error("transient metadata read failure");
+    return {};
+  });
+  await server.store.backfill(true);
+  expect(server.store.get("thr_err_meta")).toBeNull();
+});
+
+it("bot_library('*') returns the union of configured bots' libraries and excludes orphaned or absent-bot items", async () => {
+  const { libraryItems } = await import("./threads-server");
+  const items = [
+    { pluginId: "studio", id: "pg_a", title: "Alpha doc", type: "page", href: "/pages/pg_a", updatedAt: 30, createdAt: 10, archived: false, template: false },
+    { pluginId: "studio", id: "pg_b", title: "Beta doc", type: "page", href: "/pages/pg_b", updatedAt: 20, createdAt: 10, archived: false, template: false },
+    { pluginId: "studio", id: "pg_orphan", title: "Removed bot doc", type: "page", href: "/pages/pg_orphan", updatedAt: 10, createdAt: 10, archived: false, template: false },
+  ];
+  const records = new Map<string, { botId: string; kind: "conversation"; threadId: string; ownerConversationId: null }>([
+    ["thr_a", { botId: "bot_a", kind: "conversation", threadId: "thr_a", ownerConversationId: null }],
+    ["thr_b", { botId: "bot_b", kind: "conversation", threadId: "thr_b", ownerConversationId: null }],
+    ["thr_gone", { botId: "bot_removed", kind: "conversation", threadId: "thr_gone", ownerConversationId: null }],
+  ]);
+  const origins = new Map([["studio:pg_a", "thr_a"], ["studio:pg_b", "thr_b"], ["studio:pg_orphan", "thr_gone"]]);
+  const out = libraryItems({
+    botId: "*",
+    allowedBotIds: new Set(["bot_a", "bot_b"]),
+    primaryId: "bot_a",
+    items,
+    origins,
+    record: (id) => (records.get(id) as never) ?? null,
+    title: (id) => id,
+  });
+  expect(out.map((item) => [item.id, item.botId])).toEqual([["pg_a", "bot_a"], ["pg_b", "bot_b"]]);
+  // With no configured bots, returns empty.
+  const empty = libraryItems({
+    botId: "*",
+    allowedBotIds: new Set(),
+    primaryId: null,
+    items,
+    origins,
+    record: (id) => (records.get(id) as never) ?? null,
+    title: (id) => id,
+  });
+  expect(empty).toEqual([]);
 });
