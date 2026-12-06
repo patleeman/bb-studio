@@ -16,11 +16,13 @@ export function NewBotPicker() {
   const botPicker = useNewPageBotPicker();
   if (!botPicker || !botPicker.bots.length || composer.scope.kind !== "new-thread") return null;
   const current = botPicker.botId ? botPicker.bots.find((each) => each.id === botPicker.botId) ?? null : null;
+  const neutral = !!botPicker.readOnly;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" data-testid="new-bot-picker" aria-label={`Bot: ${current ? current.name : "Plain thread"}`}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+        <button type="button" data-testid="new-bot-picker" data-bot-neutral={neutral ? "" : undefined}
+          aria-label={neutral ? "Bot: none (Instant)" : `Bot: ${current ? current.name : "Plain thread"}`}
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${neutral ? "text-muted-foreground opacity-75 hover:opacity-100" : "text-foreground"}`}>
           {current
             ? <BotAvatar emoji={current.avatar} shape={current.shape} color={current.color} size={16} />
             : <Icon name="MessageSquare" className="size-3.5 text-muted-foreground" />}

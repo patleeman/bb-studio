@@ -133,10 +133,23 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, []);
   // Mod+N, the New row, or a bot's + button: back to the profile/bot they ask for (or the default), the composer focused.
+  // A per-bot + button switches out of a read-only default (Instant) to the first writable profile, matching manual bot selection.
   useEffect(() => {
-    setPicked(asked.profileId);
+    if (asked.profileId) {
+      setPicked(asked.profileId);
+    } else if (asked.botId && settings) {
+      const fallback = profileById(settings, settings.newDefault) ?? settings.profiles[0] ?? null;
+      if (fallback && isReadOnly(fallback)) {
+        const writable = settings.profiles.find((each) => !isReadOnly(each));
+        setPicked(writable ? writable.id : null);
+      } else {
+        setPicked(null);
+      }
+    } else {
+      setPicked(null);
+    }
     setSelectedBot(asked.botId ?? undefined);
-  }, [asked.n, asked.profileId, asked.botId]);
+  }, [asked.n, asked.profileId, asked.botId, settings]);
   useEffect(() => { setSelectedBot(asked.botId ?? undefined); }, [botId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => settleFocus(), [asked.n, settleFocus]);
   const profile = settings ? profileById(settings, picked) ?? profileById(settings, settings.newDefault) ?? settings.profiles[0] ?? null : null;
@@ -164,6 +177,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     setNewPageBotPicker({
       bots,
       botId: pickerBotId,
+      readOnly,
       pick: (nextBotId) => {
         setSelectedBot(nextBotId);
         if (nextBotId !== null && readOnly && settings) {
@@ -175,6 +189,14 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     return () => setNewPageBotPicker(null);
   }, [bots, pickerBotId, readOnly, settings]);
   const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
+  const targetThreads = useLive("bot_threads_view", bot ? { botId: bot } : {}, { enabled: !!bot && bot !== botId, pollMs: 0 });
+  const selectedProjectId = bot === null
+    ? null
+    : bot === botId
+      ? projectId
+      : (targetThreads.data && targetThreads.data.botId === bot
+          ? targetThreads.data.conversations.find((row) => row.isMain)?.projectId ?? null
+          : null);
   const [error, setError] = useState<string | null>(null);
   const botView = view.data?.bot ?? null;
   const missing = !!view.data && !botView && !!bot;
@@ -185,13 +207,13 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const submit = async (request: NewThreadRequest) => {
     setError(null);
     try {
-      if (profile && (readOnly || !bot)) {
+      if (profile && readOnly) {
         const text = requestText(request);
         const started = await call("ask.start", { text, profileId: profile.id, origin: "new" });
         navigate.toThread(started.threadId);
         return;
       }
-      const { threadId } = await call("bot_conversation_start", { botId: bot ?? botId, request: { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) } });
+      const { threadId } = await call("bot_conversation_start", { botId: bot, request: { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) } });
       navigate.toThread(threadId);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -209,13 +231,13 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
             <NewThreadComposer
-              key={`${bot ?? "none"}:${profile?.id ?? ""}`}
+              key={`${bot ?? "none"}:${selectedProjectId ?? ""}:${profile?.id ?? ""}`}
               className="studio-conversation-composer"
               layout="document"
               draftKey={`studio-bot-new:${bot ?? "none"}`}
               focusRequest={focus}
               placeholder={readOnly ? "Ask anything…" : undefined}
-              {...(projectId && !readOnly ? { defaultProjectId: projectId } : {})}
+              {...(selectedProjectId && !readOnly ? { defaultProjectId: selectedProjectId } : {})}
               {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
               {...(permission ? { defaultPermissionMode: permission } : {})}
               onSubmit={submit}

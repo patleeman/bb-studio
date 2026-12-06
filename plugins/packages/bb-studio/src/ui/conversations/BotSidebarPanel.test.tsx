@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   live: {} as Record<string, unknown>,
+  liveOptions: [] as [string, unknown, { enabled?: boolean }][],
   sidebarThreads: [] as unknown[],
   call: vi.fn(async (_method: string, _input: unknown): Promise<unknown> => ({ ok: true })),
   navigate: { toThread: vi.fn(), toCompose: vi.fn(), toPluginPanel: vi.fn() },
@@ -26,7 +27,10 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_ProviderIcon: ({ provider }: { provider: { id: string } }) => <i data-logo={provider.id} />,
 }));
 vi.mock("../live", () => ({
-  useLive: (method: string, input: { botId?: string }, options: { enabled?: boolean } = {}) => ({ data: options.enabled === false ? null : (state.live[`${method}:${input?.botId ?? ""}`] ?? state.live[method] ?? null), error: null, loading: false, refresh: () => {} }),
+  useLive: (method: string, input: { botId?: string }, options: { enabled?: boolean } = {}) => {
+    state.liveOptions.push([method, input, options]);
+    return { data: options.enabled === false ? null : (state.live[`${method}:${input?.botId ?? ""}`] ?? state.live[method] ?? null), error: null, loading: false, refresh: () => {} };
+  },
   useCall: () => state.call,
 }));
 vi.mock("../../kit/app/index", () => ({
@@ -85,6 +89,7 @@ beforeEach(() => {
   root = createRoot(host);
   state.call.mockClear();
   state.openLink.mockClear();
+  state.liveOptions = [];
   state.gone.clear();
   for (const fn of Object.values(state.navigate)) fn.mockClear();
   state.sidebarThreads = [{ id: "fork", status: "active", runtimeStatus: "active", updatedAt: NOW, projectId: "p", parentThreadId: null, parentNotifications: "auto", archivedAt: null, pinnedAt: null, sectionId: null, isUnread: false, environment: null }];
@@ -958,5 +963,15 @@ describe("Unified All-Bots Sidebar", () => {
     const worker = $('[data-testid="worker-row"][data-thread-id="home_worker"]')!;
     await act(async () => { worker.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
     expect(state.openLink).toHaveBeenLastCalledWith("bb://worker/home_worker", { source: "botPage", how: "secondPane", title: "Draft summary" });
+  });
+
+  it("skips full bot_threads_view polling for collapsed bot groups while keeping lightweight activity count", async () => {
+    (state.live.bot_spaces as { bots: Record<string, unknown>[] }).bots[1]!.activity = { turn: true, workers: 1 };
+    await mount();
+    state.liveOptions = [];
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!.click(); });
+    const homeCalls = state.liveOptions.filter(([method, input]) => method === "bot_threads_view" && (input as { botId?: string })?.botId === "home");
+    expect(homeCalls.at(-1)?.[2]?.enabled).toBe(false);
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
   });
 });

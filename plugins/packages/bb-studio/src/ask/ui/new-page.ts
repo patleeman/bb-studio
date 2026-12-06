@@ -36,6 +36,8 @@ export interface NewPageBotPicker {
   bots: readonly NewPageBotOption[];
   /** Selected bot id, or null for a plain thread (no bot). */
   botId: string | null;
+  /** True when the active profile is read-only (Instant), which is bot-neutral until a bot is chosen. */
+  readOnly?: boolean;
   pick(botId: string | null): void;
 }
 const botPicker = store<NewPageBotPicker | null>(null);

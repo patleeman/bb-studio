@@ -294,12 +294,12 @@ export const botThreadsSchemas = {
     output: z.object({ threadId: z.string(), projectId: z.string().nullable(), created: z.boolean() }),
   },
   /**
-   * A Bot's + New: starts a conversation of that Bot from BB's new-thread
-   * request (experimental_NewThreadComposer's submit, seeded with the Bot's
-   * default model). Answers the new thread.
+   * A Bot's + New: starts a conversation of that Bot (or a plain non-bot thread
+   * when `botId` is null) from BB's new-thread request (experimental_NewThreadComposer's
+   * submit, seeded with the Bot's default model). Answers the new thread.
    */
   bot_conversation_start: {
-    input: z.object({ botId, request: newConversationRequest }),
+    input: z.object({ botId: botId.nullable(), request: newConversationRequest }),
     output: z.object({ threadId: z.string(), projectId: z.string().nullable() }),
   },
   /**

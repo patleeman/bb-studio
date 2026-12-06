@@ -96,6 +96,11 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const askRef = useRef<HTMLInputElement>(null);
 
   const data = home.data;
+  useEffect(() => {
+    if (!filter || !data) return;
+    if (!data.filters.some((chip) => chip.id === filter)) setFilter(null);
+  }, [filter, data]);
+  const botNames = useMemo(() => (multiBot && effectiveScope === ALL_BOTS_SCOPE ? new Map(bots.map((each) => [each.id, each.name])) : undefined), [multiBot, effectiveScope, bots]);
   const view = useMemo(() => homeSections(data ?? { next: [], later: [], inbox: [], day: { tomorrowEnd: 0 } }, { filter, query: query ?? "", nextOpen, tomorrowOpen }), [data, filter, query, nextOpen, tomorrowOpen]);
   const held = useMemo(() => data?.held ?? [], [data]);
   const handled = useMemo(() => data?.handled ?? [], [data]);
@@ -320,7 +325,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
             nextOpen={nextOpen} onNextOpen={setNextOpen} tomorrowOpen={tomorrowOpen} onTomorrowOpen={setTomorrowOpen}
             handled={handled} handledOpen={handledOpen} onHandledOpen={setHandledOpen}
             onUndo={(row) => void undoHandled(row)} onOpenHandled={(row) => row.link && openLink(row.link.href, row.link.label)}
-            held={held} heldOpen={heldOpen} onHeldOpen={setHeldOpen} listRef={listRef} />
+            held={held} heldOpen={heldOpen} onHeldOpen={setHeldOpen} botNames={botNames} listRef={listRef} />
           <section aria-label="Reading pane" data-testid="home-pane" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
             {error ? <p role="alert" className="mx-5 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
             {homeAsk ? (

@@ -1213,4 +1213,41 @@ describe("Home bot-scope pill bar", () => {
     expect(pills[2]!.getAttribute("aria-pressed")).toBe("true");
     expect(state.liveCalls.some(([method, input]) => method === "feed.home" && (input as { botId?: string })?.botId === "bot_b")).toBe(true);
   });
+
+  it("clears a stale publisher filter when switching to a bot scope that lacks it, and renders distinct held publisher groups with bot badges in All scope", () => {
+    const now = Date.UTC(2026, 11, 1, 15);
+    const day = homeDay(now, "UTC");
+    const pub = { type: "plugin" as const, id: "signals", title: "Signals" };
+    const heldA = feedItem("email", { id: "held_a", botId: "bot_a", publisher: pub, title: "Held A" });
+    const heldB = feedItem("email", { id: "held_b", botId: "bot_b", publisher: pub, title: "Held B" });
+    const mailItem = feedItem("email", { id: "m1", botId: "bot_a", publisher: pub, title: "Mail 1", filters: ["mail"] });
+    const allView = {
+      botId: "*", now, day,
+      held: [{ publisher: pub, items: [heldA] }, { publisher: pub, items: [heldB] }],
+      ...homeView({ items: [mailItem], snoozed: [], handled: [], filters: [{ publisher: pub, scopePrefix: null, spec: { id: "mail", name: "Mail", match: { kind: "email" } } }], now, day }),
+    };
+    state.overview = allView;
+    state.spaces = {
+      bots: [
+        { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, needsYou: false },
+        { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, needsYou: false },
+      ],
+      currentBotId: "bot_a",
+    };
+    render(<FeedPage />);
+    // Both bots' held groups for the same publisher render distinctly with their bot badges.
+    const heldGroups = [...container.querySelectorAll("[data-testid=feed-held]")];
+    expect(heldGroups).toHaveLength(2);
+    expect([...container.querySelectorAll("[data-testid=feed-held-bot]")].map((b) => b.textContent)).toEqual(["Alpha", "Beta"]);
+
+    // Activate the "Mail" filter chip, then switch to Beta where no "Mail" filter exists.
+    const mailChip = $<HTMLButtonElement>("[data-testid=home-chip-mail]")!;
+    click(mailChip);
+    expect(mailChip.getAttribute("aria-pressed")).toBe("true");
+    state.overview = { botId: "bot_b", now, day, held: [], ...homeView({ items: [], snoozed: [], handled: [], filters: [], now, day }) };
+    const betaPill = [...container.querySelectorAll<HTMLButtonElement>("[data-testid=bot-scope-pill]")][2]!;
+    click(betaPill);
+    // Stale filter was cleared, so empty state says "Inbox clear." instead of "Nothing matches."
+    expect($("[data-testid=feed-empty]")?.textContent).toBe("Inbox clear.");
+  });
 });

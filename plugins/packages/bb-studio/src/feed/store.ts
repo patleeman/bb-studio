@@ -666,15 +666,23 @@ export class FeedStore {
   /** Clears a Bot's handled rows since `since` (⇧E), `limit` at most, newest first; answers their ids. */
   clearHandled(botId: string, since: number, limit: number): string[] {
     return this.db.transaction(() => {
-      const ids = (this.db.prepare("SELECT id FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL ORDER BY at DESC LIMIT ?").all(botId, since, limit) as { id: string }[]).map((row) => row.id);
+      const ids = (botId === ALL_BOTS_ID
+        ? this.db.prepare("SELECT id FROM feed_handled WHERE at >= ? AND cleared_at IS NULL ORDER BY at DESC LIMIT ?").all(since, limit)
+        : this.db.prepare("SELECT id FROM feed_handled WHERE bot_id = ? AND at >= ? AND cleared_at IS NULL ORDER BY at DESC LIMIT ?").all(botId, since, limit)
+      ) as { id: string }[];
+      const idList = ids.map((row) => row.id);
       const clear = this.db.prepare("UPDATE feed_handled SET cleared_at = ? WHERE id = ?");
-      for (const id of ids) clear.run(this.now(), id);
-      return ids;
+      for (const id of idList) clear.run(this.now(), id);
+      return idList;
     })();
   }
 
   /** Brings a Bot's cleared handled rows back (⇧E's Undo); answers how many. */
   restoreHandled(botId: string, ids: readonly string[]): number {
+    if (botId === ALL_BOTS_ID) {
+      const restore = this.db.prepare("UPDATE feed_handled SET cleared_at = NULL WHERE id = ? AND cleared_at IS NOT NULL");
+      return this.db.transaction(() => ids.reduce((count, id) => count + restore.run(id).changes, 0))();
+    }
     const restore = this.db.prepare("UPDATE feed_handled SET cleared_at = NULL WHERE id = ? AND bot_id = ? AND cleared_at IS NOT NULL");
     return this.db.transaction(() => ids.reduce((count, id) => count + restore.run(id, botId).changes, 0))();
   }

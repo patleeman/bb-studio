@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   bot: null as unknown,
   spaces: null as unknown,
+  threadsByBot: {} as Record<string, unknown>,
   call: vi.fn(async (_method: string, _input: unknown): Promise<unknown> => ({ threadId: "thr_new", projectId: "proj_personal" })),
   toThread: vi.fn(),
   composer: null as null | { props: Record<string, unknown>; submit(request: unknown): Promise<void> },
@@ -19,7 +20,18 @@ vi.mock("../../ask/ui/use-profiles", () => ({ useProfiles: () => ({ value: state
 vi.mock("../../ask/ui/use-ask", () => ({ useAskList: () => state.asks }));
 vi.mock("../live", () => ({
   useCall: () => state.call,
-  useLive: (method: string) => ({ data: method === "bot_spaces" ? state.spaces : state.bot, error: null, loading: false, refresh: () => {} }),
+  useLive: (method: string, input?: { botId?: string }, options?: { enabled?: boolean }) => ({
+    data: options?.enabled === false
+      ? null
+      : method === "bot_spaces"
+        ? state.spaces
+        : method === "bot_threads_view"
+          ? (input?.botId ? state.threadsByBot[input.botId] ?? null : null)
+          : state.bot,
+    error: null,
+    loading: false,
+    refresh: () => {},
+  }),
 }));
 vi.mock("../../kit/app/index", () => ({ StudioBar: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("../page-bar", () => ({ PageBar: ({ title, detail }: { title: string; detail?: string }) => <div data-testid="page-bar"><h1 data-testid="page-bar-title">{title}</h1>{detail ? <span data-testid="page-bar-detail">{detail}</span> : null}</div> }));
@@ -53,6 +65,7 @@ beforeEach(() => {
   state.toThread.mockClear();
   state.composer = null;
   state.spaces = null;
+  state.threadsByBot = {};
   // Most of these are about Work: the Bot's conversation.
   state.profiles = { ...defaultProfiles(), newDefault: "work" };
   state.asks = [];
@@ -293,7 +306,7 @@ it("picks the next profile, wrapping, and the first for an unknown one", () => {
   expect(nextProfileId([{ id: "a" }], "a")).toBeNull();
 });
 
-it("publishes an inline bot picker defaulting to active bot, respecting per-bot + pre-selection, and switching target bot or plain thread", async () => {
+it("publishes an inline bot picker defaulting to active bot, updating defaultProjectId on switch, preserving attachments for plain thread, and switching out of Instant on per-bot +", async () => {
   state.spaces = {
     bots: [
       { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: true, mainThreadId: "thr_a", needsYou: false, appearance: null },
@@ -301,27 +314,42 @@ it("publishes an inline bot picker defaulting to active bot, respecting per-bot 
     ],
     currentBotId: "bot_a",
   };
+  state.threadsByBot = {
+    bot_b: { botId: "bot_b", conversations: [{ threadId: "thr_b", isMain: true, projectId: "proj_beta" }], workers: [] },
+  };
   state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
   let botPicker: NewPageBotPicker | null = null;
   function Spy() { botPicker = useNewPageBotPicker(); return null; }
-  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_personal" /><Spy /></>); });
-  // Defaults to the active bot, with no extra heading above the composer.
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId="proj_alpha" /><Spy /></>); });
+  // Defaults to the active bot and its project, with no extra heading above the composer.
   expect(botPicker!.botId).toBe("bot_a");
   expect(botPicker!.bots.map((b) => b.id)).toEqual(["bot_a", "bot_b"]);
+  expect(state.composer!.props.defaultProjectId).toBe("proj_alpha");
 
-  // Switch target bot in one click.
+  // Switch target bot in one click -> updates defaultProjectId to Beta's Main project.
   await act(async () => { botPicker!.pick("bot_b"); });
   expect(botPicker!.botId).toBe("bot_b");
+  expect(state.composer!.props.defaultProjectId).toBe("proj_beta");
   await act(async () => { await state.composer!.submit(request("opus")); });
   expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
 
-  // Switch to plain thread (no bot) -> submits via ask.start.
+  // Switch to plain thread (no bot) -> clears defaultProjectId and calls bot_conversation_start with botId: null preserving composer request/attachments.
   await act(async () => { botPicker!.pick(null); });
   expect(botPicker!.botId).toBeNull();
-  await act(async () => { await state.composer!.submit(request("opus")); });
-  expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ text: "Hi", origin: "new" }));
+  expect(state.composer!.props.defaultProjectId).toBeUndefined();
+  const reqWithAttachment = { ...request("opus"), input: [{ type: "text", text: "Hi", mentions: [] }, { type: "image", url: "data:image/png;base64,AA==" }] };
+  await act(async () => { await state.composer!.submit(reqWithAttachment); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", {
+    botId: null,
+    request: expect.objectContaining({ model: "opus", input: reqWithAttachment.input }),
+  });
 
-  // Respects per-bot + button pre-selection.
+  // Per-bot + button when default profile is read-only Instant switches to writable Work profile and submits for bot_b.
+  state.profiles = { ...defaultProfiles(), newDefault: "instant" };
   await act(async () => { requestNew(null, "bot_b"); });
   expect(botPicker!.botId).toBe("bot_b");
+  expect(botPicker!.readOnly).toBe(false);
+  expect(host.querySelector('[data-testid="new-conversation-page"]')?.getAttribute("data-profile")).toBe("work");
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
 });

@@ -39,6 +39,7 @@ export interface HomeListProps {
   held: { publisher: FeedItem["publisher"]; items: FeedItem[] }[];
   heldOpen: boolean;
   onHeldOpen(open: boolean): void;
+  botNames?: ReadonlyMap<string, string>;
   listRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -109,11 +110,14 @@ export function HomeList(props: HomeListProps) {
         {view.inbox.map((row) => <Row key={row.item.id} row={row} day={day} now={now} selected={selected === row.item.id} onSelect={props.onSelect} />)}
         {empty ? <p className="px-3.5 py-8 text-center text-[13px] text-muted-foreground" data-testid="feed-empty">{props.query || filter ? "Nothing matches." : "Inbox clear."}</p> : null}
 
-        {props.held.map((group) => (
-          <div key={`${group.publisher.type}:${group.publisher.id}`} className="border-t border-border" data-testid="feed-held">
+        {props.held.map((group) => {
+          const groupBotId = group.items[0]?.botId ?? "";
+          const botName = groupBotId ? props.botNames?.get(groupBotId) : undefined;
+          return (
+          <div key={`${groupBotId}:${group.publisher.type}:${group.publisher.id}`} className="border-t border-border" data-testid="feed-held">
             <div className="flex items-center gap-2.5 px-3.5 py-2 text-[12.5px] text-muted-foreground">
               <Icon name="Pause" className="size-3.5" />
-              <span><b className="font-medium text-foreground/80">{group.publisher.title}</b> · {group.items.length} held</span>
+              <span><b className="font-medium text-foreground/80">{group.publisher.title}</b>{botName ? <span data-testid="feed-held-bot" className="ml-1.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10.5px] font-normal text-muted-foreground">{botName}</span> : null} · {group.items.length} held</span>
               <button type="button" className="ml-auto hover:text-foreground" onClick={() => props.onHeldOpen(!props.heldOpen)}>{props.heldOpen ? "Hide" : "Show"}</button>
             </div>
             {props.heldOpen ? group.items.map((item) => (
@@ -122,7 +126,8 @@ export function HomeList(props: HomeListProps) {
               </div>
             )) : null}
           </div>
-        ))}
+          );
+        })}
 
         {props.handledOpen ? (
           <ul className="border-t border-border py-1" data-testid="home-handled-rows">

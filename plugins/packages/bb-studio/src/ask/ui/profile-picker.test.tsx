@@ -59,4 +59,16 @@ it("renders the inline bot picker right next to the Instant profile picker and s
 
   act(() => options[2]!.click());
   expect(pickBot).toHaveBeenLastCalledWith(null);
+
+  // When read-only (Instant), the bot picker indicates it is bot-neutral.
+  setNewPageBotPicker({
+    bots: [{ id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null }],
+    botId: "bot_a",
+    readOnly: true,
+    pick: pickBot,
+  });
+  act(() => root.render(<ProfilePicker />));
+  const neutralBtn = host.querySelector<HTMLButtonElement>('[data-testid="new-bot-picker"]')!;
+  expect(neutralBtn.hasAttribute("data-bot-neutral")).toBe(true);
+  expect(neutralBtn.getAttribute("aria-label")).toBe("Bot: none (Instant)");
 });

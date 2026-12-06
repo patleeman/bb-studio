@@ -1119,7 +1119,8 @@ export class FeedService {
       if (at > 0) entries.set(id.slice(0, at), [...(entries.get(id.slice(0, at)) ?? []), id.slice(at + 1)]);
     }
     for (const [itemId, entryIds] of entries) {
-      if (this.deps.store.get(itemId)?.botId !== target) continue;
+      const item = this.deps.store.get(itemId);
+      if (!item || (target !== "*" && item.botId !== target)) continue;
       const cleared = this.deps.store.digestCleared(itemId);
       this.deps.store.markDigestCleared(itemId, entryIds, false);
       restored += entryIds.filter((entry) => cleared.includes(entry)).length;

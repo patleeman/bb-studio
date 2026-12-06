@@ -681,3 +681,61 @@ it("won't adopt a runner's thread before the runner has saved its id: Studio's m
   const plain = await bb.sdk.threads.spawn({ projectId: "proj_personal", providerId: "claude", model: "m", input: [], pluginMetadata: { botConversation: "dot" } } as never) as { id: string };
   expect(await server.rpc.bot_conversation_adopt({ threadId: plain.id, botId: "dot" })).toMatchObject({ threadId: plain.id, renamed: false });
 });
+
+it("bot_conversation_start with botId: null spawns a plain non-bot thread preserving attachments and composer settings", async () => {
+  const { server, spawn } = await setup();
+  const req = {
+    ...(newRequest("sonnet") as Record<string, unknown>),
+    projectId: "proj_studio",
+    permissionMode: "full",
+    input: [
+      { type: "text", text: "Check this attachment", mentions: [] },
+      { type: "image", url: "data:image/png;base64,AA==", mimeType: "image/png" },
+    ],
+  };
+  const made = await server.rpc.bot_conversation_start({ botId: null, request: req as never });
+  expect(made.threadId).toBeTruthy();
+  const spawnArg = spawn.mock.lastCall?.[0] as Record<string, unknown>;
+  expect(spawnArg.projectId).toBe("proj_studio");
+  expect(spawnArg.permissionMode).toBe("full");
+  expect(spawnArg.model).toBe("sonnet");
+  expect(spawnArg.input).toEqual(req.input);
+  expect(spawnArg.pluginMetadata).toBeUndefined();
+  expect(server.store.get(made.threadId)).toBeNull();
+});
+
+it("bot_library('*') returns the union of configured bots' libraries and excludes orphaned or absent-bot items", async () => {
+  const { libraryItems } = await import("./threads-server");
+  const items = [
+    { pluginId: "studio", id: "pg_a", title: "Alpha doc", type: "page", href: "/pages/pg_a", updatedAt: 30, createdAt: 10, archived: false, template: false },
+    { pluginId: "studio", id: "pg_b", title: "Beta doc", type: "page", href: "/pages/pg_b", updatedAt: 20, createdAt: 10, archived: false, template: false },
+    { pluginId: "studio", id: "pg_orphan", title: "Removed bot doc", type: "page", href: "/pages/pg_orphan", updatedAt: 10, createdAt: 10, archived: false, template: false },
+  ];
+  const records = new Map<string, { botId: string; kind: "conversation"; threadId: string; ownerConversationId: null }>([
+    ["thr_a", { botId: "bot_a", kind: "conversation", threadId: "thr_a", ownerConversationId: null }],
+    ["thr_b", { botId: "bot_b", kind: "conversation", threadId: "thr_b", ownerConversationId: null }],
+    ["thr_gone", { botId: "bot_removed", kind: "conversation", threadId: "thr_gone", ownerConversationId: null }],
+  ]);
+  const origins = new Map([["studio:pg_a", "thr_a"], ["studio:pg_b", "thr_b"], ["studio:pg_orphan", "thr_gone"]]);
+  const out = libraryItems({
+    botId: "*",
+    allowedBotIds: new Set(["bot_a", "bot_b"]),
+    primaryId: "bot_a",
+    items,
+    origins,
+    record: (id) => (records.get(id) as never) ?? null,
+    title: (id) => id,
+  });
+  expect(out.map((item) => [item.id, item.botId])).toEqual([["pg_a", "bot_a"], ["pg_b", "bot_b"]]);
+  // With no configured bots, returns empty.
+  const empty = libraryItems({
+    botId: "*",
+    allowedBotIds: new Set(),
+    primaryId: null,
+    items,
+    origins,
+    record: (id) => (records.get(id) as never) ?? null,
+    title: (id) => id,
+  });
+  expect(empty).toEqual([]);
+});

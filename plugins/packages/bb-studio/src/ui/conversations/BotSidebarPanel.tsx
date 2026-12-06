@@ -319,7 +319,8 @@ const BotGroupSection = memo(function BotGroupSection({
   live, targets, activeThreadId, pathname, now, providers, cleared, openNests, nestChoices, onToggleNest,
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
 }: BotGroupSectionProps) {
-  const view = useLive("bot_threads_view", { botId: space.id }, { pollMs: 15_000 });
+  // Skip full 15s conversation/worker polling while this bot group is collapsed.
+  const view = useLive("bot_threads_view", { botId: space.id }, { enabled: !collapsed, pollMs: 15_000 });
   const data = view.data && view.data.botId === space.id ? view.data : null;
   useEffect(() => {
     for (const row of [...(data?.conversations ?? []), ...(data?.workers ?? [])]) noteBotThread(row.threadId, true);
@@ -378,7 +379,9 @@ const BotGroupSection = memo(function BotGroupSection({
   const workerRow = useMemo(() => ({ now, onOpen: handleWorker, providers, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, providers, rowTargets, slots]);
   const nestOpen = (threadId: string, nest: WorkerNest<WorkerLine>) => nestChoices.get(threadId) ?? (openNests.has(threadId) || nest.nodes.some((node) => subtree(node).some((each) => each.selected)));
 
-  const running = workers.filter((row) => row.status === "running").length + conversations.filter((row) => row.running).length;
+  const running = collapsed
+    ? (space.activity?.turn ? 1 : 0) + (space.activity?.workers ?? 0)
+    : workers.filter((row) => row.status === "running").length + conversations.filter((row) => row.running).length;
   const line = welcomeProblem ?? botRow?.mainProblem ?? spaceLine(botRow, running);
   const resume = resumeWord(botRow);
   const chooseModel = !!botRow?.mainNeedsModel;
