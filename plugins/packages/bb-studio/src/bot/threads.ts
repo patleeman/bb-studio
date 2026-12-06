@@ -898,21 +898,26 @@ export class BotThreads {
 
   private known = (threadId: string) => this.get(threadId);
 
+  private async isPlainThread(thread: ThreadFacts): Promise<boolean> {
+    if (isPlainThreadMetadata(thread.pluginMetadata)) return true;
+    if (typeof this.deps.sdk.threads.getPluginMetadata === "function") {
+      try {
+        const meta = await this.deps.sdk.threads.getPluginMetadata({ threadId: thread.id });
+        if (isPlainThreadMetadata(meta)) return true;
+      } catch {
+        /* unstubbed or unavailable metadata */
+      }
+    }
+    return false;
+  }
+
   /**
    * Classifies one thread and records it. A thread spawned by one with no row
    * yet classifies its spawner first (read from BB, a few levels up); past
    * that it is a worker of the current Bot's Main.
    */
   async classify(thread: ThreadFacts, source: BotThreadSource = "created", depth = 0): Promise<BotThreadRecord | null> {
-    if (isPlainThreadMetadata(thread.pluginMetadata)) return null;
-    if (typeof this.deps.sdk.threads.getPluginMetadata === "function") {
-      try {
-        const meta = await this.deps.sdk.threads.getPluginMetadata({ threadId: thread.id });
-        if (isPlainThreadMetadata(meta)) return null;
-      } catch {
-        /* unstubbed or unavailable metadata */
-      }
-    }
+    if (await this.isPlainThread(thread)) return null;
     const signals = this.signals();
     let found = classifyThread(thread, signals, this.known);
     if (found === "parent-unknown") {
@@ -969,8 +974,13 @@ export class BotThreads {
   private async runBackfill(): Promise<{ conversations: number; workers: number; archived: number }> {
     const listed = await this.activeThreads();
     // Forks nothing on the fork itself decides who made: read their sources' records and turn events first.
+    // Skip Studio plain threads (pluginMetadata.studioPlainThread === true) so backfill never adopts them.
     const threads: ThreadFacts[] = [];
-    for (const thread of listed) threads.push(forkUndecided(thread) && !this.get(thread.id) ? await this.forkFacts(thread) : thread);
+    for (const thread of listed) {
+      if (this.get(thread.id)) { threads.push(thread); continue; }
+      if (await this.isPlainThread(thread)) continue;
+      threads.push(forkUndecided(thread) ? await this.forkFacts(thread) : thread);
+    }
     if (!this.signals().bots.length) return { conversations: 0, workers: 0, archived: 0 };
     const counts = { conversations: 0, workers: 0, archived: 0 };
     const changes: BotChange[] = [];

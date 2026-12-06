@@ -133,22 +133,32 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, []);
   // Mod+N, the New row, or a bot's + button: back to the profile/bot they ask for (or the default), the composer focused.
-  // A per-bot + button switches out of a read-only default (Instant) to the first writable profile, matching manual bot selection.
+  // A per-bot + button switches out of a read-only default (Instant) to the first writable profile; if only read-only
+  // profiles exist, stay strictly read-only and bot-neutral (never display Instant while submitting a writable thread).
   useEffect(() => {
     if (asked.profileId) {
       setPicked(asked.profileId);
+      const chosen = settings ? profileById(settings, asked.profileId) : null;
+      setSelectedBot(chosen && isReadOnly(chosen) ? undefined : (asked.botId ?? undefined));
     } else if (asked.botId && settings) {
       const fallback = profileById(settings, settings.newDefault) ?? settings.profiles[0] ?? null;
       if (fallback && isReadOnly(fallback)) {
         const writable = settings.profiles.find((each) => !isReadOnly(each));
-        setPicked(writable ? writable.id : null);
+        if (writable) {
+          setPicked(writable.id);
+          setSelectedBot(asked.botId);
+        } else {
+          setPicked(null);
+          setSelectedBot(undefined);
+        }
       } else {
         setPicked(null);
+        setSelectedBot(asked.botId);
       }
     } else {
       setPicked(null);
+      setSelectedBot(asked.botId ?? undefined);
     }
-    setSelectedBot(asked.botId ?? undefined);
   }, [asked.n, asked.profileId, asked.botId, settings]);
   useEffect(() => { setSelectedBot(asked.botId ?? undefined); }, [botId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => settleFocus(), [asked.n, settleFocus]);
@@ -165,16 +175,21 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   };
   useEffect(() => {
     if (!settings || !profile) return;
-    setNewPagePicker({ profiles: settings.profiles, current: profile, pick: setPicked });
+    setNewPagePicker({
+      profiles: settings.profiles,
+      current: profile,
+      pick: (nextProfileId) => {
+        setPicked(nextProfileId);
+        const nextProfile = profileById(settings, nextProfileId);
+        if (nextProfile && isReadOnly(nextProfile)) setSelectedBot(undefined);
+      },
+    });
     return () => setNewPagePicker(null);
   }, [settings, profile]);
-  const profileReadOnly = !!profile && isReadOnly(profile);
-  const explicitBot = selectedBot !== undefined && selectedBot !== null;
-  // An explicit bot pick (from the inline picker or a bot's sidebar + button) always targets that bot even if only read-only profiles exist.
-  const readOnly = profileReadOnly && !explicitBot;
+  const readOnly = !!profile && isReadOnly(profile);
   const defaultBot = profileBot(profile, botId);
-  const bot = selectedBot !== undefined ? selectedBot : defaultBot;
-  const pickerBotId = selectedBot !== undefined ? selectedBot : (profile?.bot === "none" && !readOnly ? null : (bot ?? botId));
+  const bot = readOnly ? null : (selectedBot !== undefined ? selectedBot : defaultBot);
+  const pickerBotId = readOnly ? null : (selectedBot !== undefined ? selectedBot : (profile?.bot === "none" ? null : (bot ?? botId)));
   useEffect(() => {
     if (!bots.length) { setNewPageBotPicker(null); return; }
     setNewPageBotPicker({
@@ -182,15 +197,16 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       botId: pickerBotId,
       readOnly,
       pick: (nextBotId) => {
-        setSelectedBot(nextBotId);
-        if (nextBotId !== null && profileReadOnly && settings) {
-          const work = settings.profiles.find((each) => !isReadOnly(each));
-          if (work) setPicked(work.id);
+        if (nextBotId !== null && readOnly) {
+          const writable = settings?.profiles.find((each) => !isReadOnly(each)) ?? null;
+          if (!writable) { setSelectedBot(undefined); return; }
+          setPicked(writable.id);
         }
+        setSelectedBot(nextBotId);
       },
     });
     return () => setNewPageBotPicker(null);
-  }, [bots, pickerBotId, readOnly, profileReadOnly, settings]);
+  }, [bots, pickerBotId, readOnly, settings]);
   const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
   const needProjectLookup = !!bot && (bot !== botId || !projectId);
   const targetThreads = useLive("bot_threads_view", bot ? { botId: bot } : {}, { enabled: needProjectLookup, pollMs: 0 });
@@ -222,9 +238,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       if (bot !== null && !targetThreadsReady) {
         const loaded = await call("bot_threads_view", { botId: bot }).catch(() => null);
         const mainProject = loaded?.conversations.find((row) => row.isMain)?.projectId ?? null;
-        if (mainProject && (!finalRequest.projectId || finalRequest.projectId === projectId)) {
-          finalRequest = { ...finalRequest, projectId: mainProject };
-        }
+        if (mainProject) finalRequest = { ...finalRequest, projectId: mainProject };
       }
       const { threadId } = await call("bot_conversation_start", { botId: bot, request: finalRequest });
       navigate.toThread(threadId);

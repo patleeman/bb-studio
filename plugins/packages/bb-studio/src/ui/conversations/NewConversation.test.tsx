@@ -373,26 +373,39 @@ it("resolves Main project for collapsed-bot + (null route projectId), quick bot 
   expect(state.composer!.props.defaultProjectId).toBe("proj_alpha_collapsed");
 
   // Quick switch to bot_b while bot_b's live bot_threads_view is still pending (not in threadsByBot yet):
-  // submit resolves bot_b's Main project via RPC before calling bot_conversation_start.
+  // even when the composer sends a non-empty remembered projectId ("proj_A"), submit resolves bot_b's Main project and overwrites it.
   state.call.mockImplementation(async (method: string) => {
     if (method === "bot_threads_view") return { botId: "bot_b", conversations: [{ threadId: "thr_b", isMain: true, projectId: "proj_beta_fresh" }], workers: [] };
     return { threadId: "thr_new", projectId: "proj_beta_fresh" };
   });
   await act(async () => { botPicker!.pick("bot_b"); });
-  await act(async () => { await state.composer!.submit({ ...request("opus"), projectId: "" }); });
+  await act(async () => { await state.composer!.submit({ ...request("opus"), projectId: "proj_A" }); });
   expect(state.call).toHaveBeenCalledWith("bot_threads_view", { botId: "bot_b" });
   expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", {
     botId: "bot_b",
     request: expect.objectContaining({ projectId: "proj_beta_fresh" }),
   });
 
-  // Read-only-only profile set: clicking bot_b's + still routes through bot_conversation_start({ botId: "bot_b" }) instead of an unowned Instant chat.
+  // Switching back to read-only Instant after picking bot_b clears the bot override so Instant stays strictly read-only & bot-neutral.
+  let profilePicker: NewPagePicker | null = null;
+  function ProfileSpy() { profilePicker = useNewPagePicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_a" projectId={null} /><Spy /><ProfileSpy /></>); });
+  await act(async () => { botPicker!.pick("bot_b"); });
+  expect(botPicker!.botId).toBe("bot_b");
+  await act(async () => { profilePicker!.pick("instant"); });
+  expect(botPicker!.readOnly).toBe(true);
+  expect(botPicker!.botId).toBeNull();
+  state.call.mockClear();
+  await act(async () => { await state.composer!.submit(request("opus")); });
+  expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ profileId: "instant", origin: "new" }));
+
+  // Read-only-only profile set: clicking bot_b's + keeps Instant strictly read-only & bot-neutral (never displays Instant while submitting bot_conversation_start).
   const onlyInstant = defaultProfiles().profiles.filter((p) => p.changes === "off");
   state.profiles = { profiles: onlyInstant, newDefault: onlyInstant[0]!.id };
   state.call.mockClear();
   await act(async () => { requestNew(null, "bot_b"); });
-  expect(botPicker!.botId).toBe("bot_b");
-  expect(botPicker!.readOnly).toBe(false);
+  expect(botPicker!.readOnly).toBe(true);
+  expect(botPicker!.botId).toBeNull();
   await act(async () => { await state.composer!.submit(request("opus")); });
-  expect(state.call).toHaveBeenLastCalledWith("bot_conversation_start", expect.objectContaining({ botId: "bot_b" }));
+  expect(state.call).toHaveBeenLastCalledWith("ask.start", expect.objectContaining({ profileId: "instant", origin: "new" }));
 });

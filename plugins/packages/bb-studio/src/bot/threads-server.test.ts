@@ -707,6 +707,9 @@ it("bot_conversation_start with botId: null spawns a plain non-bot thread preser
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(server.store.get(made.threadId)).toBeNull();
+  // Running backfill(true) must ALSO skip the plain thread and leave it unowned.
+  await server.store.backfill(true);
+  expect(server.store.get(made.threadId)).toBeNull();
 });
 
 it("bot_library('*') returns the union of configured bots' libraries and excludes orphaned or absent-bot items", async () => {
