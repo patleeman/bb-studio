@@ -27,7 +27,7 @@ struct ConversationScreen: View {
     @Environment(\.botConversation) private var shell
     @Environment(\.shellPaneAtEdge) private var atEdge
     @Environment(\.shellSplit) private var split
-    @Environment(\.shellPosture) private var posture
+    @Environment(\.shellHidesConversationTabBar) private var hidesTabBar
     @EnvironmentObject private var app: AppModel
 
     init(threadId: String, pane: Bool = false) {
@@ -57,9 +57,9 @@ struct ConversationScreen: View {
             .ignoresSafeArea(.container, edges: pane && !atEdge ? .trailing : [])
             .navigationTitle(title)
             .toolbar { toolbar }
-            // On the iPhone a conversation has the screen to itself, as in a messaging app: the
-            // composer at the bottom, no tab bar under it. The Duo keeps the system's column.
-            .toolbar(posture == .phone ? .hidden : .automatic, for: .tabBar)
+            // Hide the tab bar where iOS would float it at the bottom over the composer
+            // (iPhone, vertical Duo, or folded without the 84 pt right column).
+            .toolbar(hidesTabBar ? .hidden : .automatic, for: .tabBar)
             .sensoryFeedback(.selection, trigger: session.showsWorkbench)
             // A tab you add yourself is one you want to see: the Workbench comes into view.
             .workbenchAdding(threadId, projectId: model.thread?.projectId, request: $adding, reveal: reveal)
