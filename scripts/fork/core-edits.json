@@ -211,6 +211,11 @@
       "intent": "One fork import (withoutForkUiTokenHash, fork-ui-token-env.ts). createDaemonEnv and createCliEnv drop BB_STUDIO_UI_TOKEN_SHA256, so the host daemon (and every agent shell, provider and plugin host it starts) and bb commands never see the bring-over token's hash. createServerEnv keeps it, so every server start by this launcher, restarts included, gets the same hash. A second fork import (guardStudioCliEnv, @bb/config/cli-command) and one call at the start of runBbCli, guardStudioCliEnv(process.env, homedir()): Studio's launcher (bbs) drops stock bb's data folder, server and thread context, and follows BB_CLI only when it is Studio's (a `bbs` sits beside it), so it never runs stock bb's CLI with Studio's data folder.",
       "budget": 9
     },
+    "packages/db/src/connection.ts": {
+      "seam": "sqlite-mmap",
+      "intent": "One fork import (resolveSqliteMmapSize, mmap-size.fork.ts) at the top and one call in createConnection's `mmap_size` pragma, keeping SQLITE_MMAP_SIZE_BYTES everywhere except when BB_SQLITE_MMAP_SIZE overrides it or Linux statfs on the opened main database file reports OVERLAYFS_SUPER_MAGIC (where 0 uses standard pread/pwrite instead of a 1 GiB shared mmap).",
+      "budget": 3
+    },
     "apps/server/src/routes/plugins.ts": {
       "seam": "app-window-caller, secret-redaction",
       "intent": "One fork import (forkAppWindowCaller, fork-app-window-caller.ts) and the caller handed to invokeRpcHandler in POST /plugins/:id/rpc/:method goes through it. A client call that carries the per-launch app token and neither x-bb-caller-thread nor x-bb-cli reaches the handler as { kind: \"client\", studioAppWindow: true }; every other caller is unchanged. GET /plugins/:id/logs returns its lines through redactSecrets (redact-secrets.fork.ts, imported at the top of the file), so log lines written before a plugin redacted its own text (a device token in an Expo error) never print.",
