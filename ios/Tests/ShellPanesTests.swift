@@ -111,6 +111,15 @@ final class ShellPanesTests: XCTestCase {
         XCTAssertEqual(reserved.paneWidth, 951 - 84, "a reserved status column")
     }
 
+    func testHidesConversationTabBarByPostureAndTrailingColumn() {
+        XCTAssertTrue(ShellGeometry.hidesConversationTabBar(posture: .phone, trailingInset: 0))
+        XCTAssertTrue(ShellGeometry.hidesConversationTabBar(posture: .vertical, trailingInset: 0))
+        XCTAssertTrue(ShellGeometry.hidesConversationTabBar(posture: .folded, trailingInset: 0), "portrait folded with no right column")
+        XCTAssertFalse(ShellGeometry.hidesConversationTabBar(posture: .folded, trailingInset: 84), "folded with 84 pt right column")
+        XCTAssertFalse(ShellGeometry.hidesConversationTabBar(posture: .book, trailingInset: 0))
+        XCTAssertFalse(ShellGeometry.hidesConversationTabBar(posture: .flat, trailingInset: 0))
+    }
+
     /// Review SF4: Home over the conversation, closed by a new layout, stays closed.
     func testANewLayoutClosesHomeOverTheConversation() {
         var pane = ShellListPane()
