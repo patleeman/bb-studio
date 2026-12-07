@@ -3,7 +3,7 @@ import XCTest
 /// The app shell (round 8), offline: the native tab bar (Home, Library,
 /// Memory, Search), one stack per tab with native bars in every posture
 /// (iPhone; Duo folded, book, flat, vertical): the system's Back, the
-/// Workbench button and ⋯, the tab menu as the Workbench's title, the sideways flip.
+/// Workbench button and ⋯, the tab menu as the Workbench's title.
 /// Window sizes come from the app's own resize (`bbstudio://qa-duo/…`); the
 /// simulator has no hinge, so `-qaPosture` names book or flat. With
 /// `SHELL_CAPTURE` set, `qa-duo/capture` keeps window PNGs in the app's Documents.
@@ -299,15 +299,19 @@ final class ShellUITests: ServerIsolatedUITestCase {
                       "the tab menu still lists the Mac-only tab")
     }
 
-    func testASidewaysSwipeFlipsChatAndWorkbench() throws {
+    func testASidewaysSwipeDoesNotFlipChatAndWorkbench() throws {
         try XCTSkipIf(isDuo, "the iPhone")
         launchConversation()
         let rows = app.collectionViews.firstMatch
         XCTAssertTrue(rows.waitForExistence(timeout: 10))
         rows.swipeLeft()
-        XCTAssertTrue(app.buttons["workbenchTitle"].waitForExistence(timeout: 10), "a swipe left shows the Workbench")
-        element("workbench").swipeRight()
-        XCTAssertTrue(element("conversationTitle").waitForExistence(timeout: 10), "a swipe right shows the chat")
+        XCTAssertFalse(app.buttons["workbenchTitle"].waitForExistence(timeout: 2), "a swipe left does not open the Workbench")
+        XCTAssertTrue(element("conversationTitle").exists, "the chat stays shown")
+
+        app.buttons["workbenchButton"].tap()
+        XCTAssertTrue(app.buttons["workbenchTitle"].waitForExistence(timeout: 10), "the button opens the Workbench")
+        app.buttons["workbenchButton"].tap()
+        XCTAssertTrue(element("conversationTitle").waitForExistence(timeout: 10), "the button returns to the chat")
     }
 
     func testTheTitleOpensTheTabMenu() throws {
