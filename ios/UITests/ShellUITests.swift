@@ -508,6 +508,7 @@ final class ShellUITests: ServerIsolatedUITestCase {
         XCTAssertFalse(element("workbenchPage").exists, "one column")
         let workbench = element("workbenchButton")
         XCTAssertTrue(workbench.waitForExistence(timeout: 10), "the Workbench button in the bar")
+        XCTAssertFalse(app.tabBars.firstMatch.exists && app.tabBars.firstMatch.isHittable, "no tab bar under the composer on vertical Duo")
         capture("duo-vertical-chat")
         activate("workbenchButton")
         XCTAssertTrue(element("workbenchTitle").waitForExistence(timeout: 10), "the same flip as the iPhone")

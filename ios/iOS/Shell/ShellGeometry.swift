@@ -36,10 +36,19 @@ struct ShellGeometry: Equatable {
     static func isInnerScreen(_ screen: CGSize, phone: Bool) -> Bool {
         phone && screen.width >= 900 && screen.height >= 600 && screen.width > screen.height
     }
+
+    /// Whether a conversation hides the system's tab bar so it doesn't sit
+    /// over the bottom composer: one-column layouts without the Duo's 84 pt
+    /// reserved trailing column.
+    static func hidesConversationTabBar(posture: ShellPosture, trailingInset: CGFloat) -> Bool {
+        !posture.splitsWorkbench && trailingInset < 40
+    }
 }
 
 extension EnvironmentValues {
     @Entry var shellPosture: ShellPosture = .phone
+    /// Whether a conversation hides the system's tab bar (`ShellGeometry.hidesConversationTabBar`).
+    @Entry var shellHidesConversationTabBar = true
     /// A pane beside others whose trailing edge is the window's (`ShellPages`):
     /// the window's trailing inset is really its own there.
     @Entry var shellPaneAtEdge = false
