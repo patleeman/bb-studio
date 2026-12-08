@@ -121,7 +121,7 @@ export type EditorOpen =
 export const codeContract = defineRpcContract({
   get: {
     input: z.object({ id }),
-    output: z.object({ workspace: workspaceSchema.nullable(), status: serverStatusSchema }),
+    output: z.object({ workspace: workspaceSchema.nullable(), status: serverStatusSchema, proxyPath: z.string().nullable().optional() }),
   },
   update: {
     input: z.object({ id, share: z.boolean() }),
