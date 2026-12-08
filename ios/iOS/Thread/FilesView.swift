@@ -271,11 +271,17 @@ struct WorkspaceFileView: View {
     @State private var file: WorkspaceFile?
     @State private var error: String?
     @State private var raw = false
+    @State private var resolvedPath: String?
+    @State private var matches: [WorkspacePath] = []
+    @State private var loading = false
+    @State private var pickTask: Task<Void, Never>?
 
     /// Past this the text view gets slow; the rest is left out.
     private static let maxCharacters = 200_000
 
     @Environment(\.inWorkbench) private var inWorkbench
+
+    private var displayedPath: String { resolvedPath ?? path }
 
     var body: some View {
         if inWorkbench {
@@ -283,7 +289,7 @@ struct WorkspaceFileView: View {
             loaded.screenActions(tabActions)
         } else {
             loaded
-                .navigationTitle(URL(fileURLWithPath: path).lastPathComponent)
+                .navigationTitle(URL(fileURLWithPath: displayedPath).lastPathComponent)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbarActions }
         }
@@ -317,27 +323,159 @@ struct WorkspaceFileView: View {
     private var loaded: some View {
         Group {
             if let file {
-                content(file)
+                VStack(spacing: 0) {
+                    if let resolvedPath {
+                        HStack(spacing: 8) {
+                            Text(resolvedPath)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                            Spacer(minLength: 0)
+                            if matches.count > 1 {
+                                Button("All matches") {
+                                    self.file = nil
+                                    self.resolvedPath = nil
+                                    self.error = nil
+                                    self.raw = false
+                                }
+                                .font(.caption)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 6)
+                        Divider()
+                    }
+                    content(file)
+                }
+            } else if loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !matches.isEmpty {
+                List {
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                    }
+                    Section {
+                        ForEach(matches) { entry in
+                            Button {
+                                pick(entry)
+                            } label: {
+                                PathRow(entry: entry, detail: entry.parent)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text("\(matches.count) files match \"\(path)\"")
+                    }
+                }
             } else if let error {
                 ContentUnavailableView("Couldn't open the file", systemImage: "exclamationmark.triangle", description: Text(error))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: path) {
-            do {
-                let path = await relativePath()
-                if path.hasPrefix("/"), let threadId {
-                    file = try await app.client.hostFile(threadId: threadId, path: path)
-                } else if let environmentId {
-                    file = try await app.client.workspaceFile(environmentId, path: path)
-                } else {
-                    error = "This conversation has no workspace to read the file from."
+        .task(id: "\(environmentId ?? ""):\(threadId ?? ""):\(path)") {
+            await load()
+        }
+        .onDisappear {
+            pickTask?.cancel()
+            pickTask = nil
+        }
+    }
+
+    private func load() async {
+        pickTask?.cancel()
+        pickTask = nil
+        file = nil
+        error = nil
+        resolvedPath = nil
+        matches = []
+        raw = false
+        loading = true
+        defer { loading = false }
+
+        do {
+            let requested = await relativePath()
+            if requested.hasPrefix("/"), let threadId {
+                file = try await app.client.hostFile(threadId: threadId, path: requested)
+            } else if let environmentId {
+                do {
+                    file = try await app.client.workspaceFile(environmentId, path: requested)
+                } catch where !requested.hasPrefix("/") && Self.isNotFound(error) {
+                    let listing = try? await app.client.workspacePaths(environmentId)
+                    try Task.checkCancellation()
+                    let found = Self.matchingPaths(for: requested, in: listing?.paths ?? [])
+                    if found.count == 1, let only = found.first {
+                        file = try await app.client.workspaceFile(environmentId, path: only.path)
+                        resolvedPath = only.path
+                    } else if found.count > 1 {
+                        matches = found
+                    } else {
+                        throw error
+                    }
                 }
+            } else {
+                error = "This conversation has no workspace to read the file from."
+            }
+        } catch where BBClient.isCancellation(error) {
+        } catch {
+            self.error = BBClient.describe(error, server: app.client.baseURL)
+        }
+    }
+
+    private func pick(_ entry: WorkspacePath) {
+        guard let environmentId else { return }
+        pickTask?.cancel()
+        loading = true
+        error = nil
+        pickTask = Task {
+            do {
+                let loadedFile = try await app.client.workspaceFile(environmentId, path: entry.path)
+                guard !Task.isCancelled else { return }
+                resolvedPath = entry.path
+                file = loadedFile
+                loading = false
+            } catch where BBClient.isCancellation(error) {
+                guard !Task.isCancelled else { return }
+                loading = false
             } catch {
+                guard !Task.isCancelled else { return }
                 self.error = BBClient.describe(error, server: app.client.baseURL)
+                loading = false
             }
         }
+    }
+
+    /// True when the server answered 404 or a Not Found message for the file.
+    static func isNotFound(_ error: Error) -> Bool {
+        guard let bbError = error as? BBError else { return false }
+        return bbError.status == 404 || bbError.message.localizedCaseInsensitiveContains("not found")
+    }
+
+    /// Finds non-directory workspace files whose path equals `query` or ends
+    /// with `"/\(query)"`. Tries case-sensitive matching first, falling back
+    /// to case-insensitive matching when nothing matched.
+    static func matchingPaths(for query: String, in paths: [WorkspacePath]) -> [WorkspacePath] {
+        var target = query
+        while target.hasPrefix("./") {
+            target.removeFirst(2)
+        }
+        guard !target.isEmpty, !target.hasPrefix("/") else { return [] }
+        let files = paths.filter { !$0.isDirectory }
+        let suffix = "/" + target
+        let exactCase = files.filter { $0.path == target || $0.path.hasSuffix(suffix) }
+        if !exactCase.isEmpty {
+            return exactCase.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        }
+        let lowerTarget = target.lowercased()
+        let lowerSuffix = "/" + lowerTarget
+        return files
+            .filter {
+                let lower = $0.path.lowercased()
+                return lower == lowerTarget || lower.hasSuffix(lowerSuffix)
+            }
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
     /// Absolute paths inside the workspace become relative; the server reads
@@ -376,7 +514,7 @@ struct WorkspaceFileView: View {
         return out.joined(separator: "\n")
     }
 
-    private var isMarkdown: Bool { path.lowercased().hasSuffix(".md") || path.lowercased().hasSuffix(".markdown") }
+    private var isMarkdown: Bool { displayedPath.lowercased().hasSuffix(".md") || displayedPath.lowercased().hasSuffix(".markdown") }
 
     @ViewBuilder
     private func content(_ file: WorkspaceFile) -> some View {
@@ -385,7 +523,7 @@ struct WorkspaceFileView: View {
             Zoomable {
                 Image(uiImage: image).resizable().scaledToFit()
                     .padding()
-                    .accessibilityLabel(URL(fileURLWithPath: path).lastPathComponent)
+                    .accessibilityLabel(URL(fileURLWithPath: displayedPath).lastPathComponent)
             }
         } else if let text = file.text {
             let shown = String(text.prefix(Self.maxCharacters))
