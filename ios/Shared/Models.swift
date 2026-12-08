@@ -290,6 +290,28 @@ public struct TimelinePage: Codable, Sendable {
     public var activeWorkflows: [BackgroundWork]?
     public var modelFallback: ModelFallback?
     public var contextWindowUsage: ContextUsage?
+
+    private enum CodingKeys: String, CodingKey {
+        case rows, maxSeq, timelinePage, delta, activeThinking, pendingTodos, goal,
+             activePromptMode, activeBackgroundCommands, activeWorkflows, modelFallback, contextWindowUsage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // `threadTimelineDeltaResponseSchema` omits `rows` and sends changes in `delta`.
+        rows = try container.decodeIfPresent([TimelineRow].self, forKey: .rows) ?? []
+        maxSeq = try container.decodeIfPresent(Int.self, forKey: .maxSeq)
+        timelinePage = try container.decodeIfPresent(PageInfo.self, forKey: .timelinePage)
+        delta = try container.decodeIfPresent(Delta.self, forKey: .delta)
+        activeThinking = try container.decodeIfPresent(Thinking.self, forKey: .activeThinking)
+        pendingTodos = try container.decodeIfPresent(Todos.self, forKey: .pendingTodos)
+        goal = try container.decodeIfPresent(Goal.self, forKey: .goal)
+        activePromptMode = try container.decodeIfPresent(PromptMode.self, forKey: .activePromptMode)
+        activeBackgroundCommands = try container.decodeIfPresent([BackgroundWork].self, forKey: .activeBackgroundCommands)
+        activeWorkflows = try container.decodeIfPresent([BackgroundWork].self, forKey: .activeWorkflows)
+        modelFallback = try container.decodeIfPresent(ModelFallback.self, forKey: .modelFallback)
+        contextWindowUsage = try container.decodeIfPresent(ContextUsage.self, forKey: .contextWindowUsage)
+    }
 }
 
 // The thread state BB shows in the shelf above the composer. Timeline top-level fields.
