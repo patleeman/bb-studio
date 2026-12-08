@@ -15,6 +15,8 @@ import { snoozeChoices } from "./snooze";
 
 export const FEED_BTN = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12.5px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
 export const FEED_PRIMARY = "inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 text-[12.5px] font-semibold text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60";
+const COMPACT_BTN = "inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-muted/40 px-2.5 text-[12px] font-medium text-foreground/85 hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50";
+const COMPACT_PRIMARY = "inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-2.5 text-[12px] font-semibold text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60";
 const PANEL = "mx-3.5 mb-3.5 rounded-md border border-border bg-muted/40 px-3.5 py-3";
 const FIELD = "h-8 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -105,6 +107,8 @@ export interface FeedActionBarProps {
   /** Home's "." key opens More. */
   moreOpen?: boolean;
   onMoreOpenChange?(open: boolean): void;
+  /** Compact inline triage card bar: tighter buttons, inline Snooze, and a ⋯ menu for the rest. */
+  compact?: boolean;
 }
 
 /** The key an action answers to on Home: S Snooze, ⌘↵ the primary, E the finish, W Won't do, else the letter it claimed. */
@@ -121,11 +125,31 @@ const HINT = "rounded border border-current/30 px-1 font-sans text-[10.5px] font
 /** How many actions show as buttons: just OK when the primary only acknowledges (isOkPrimary), else `visible`. */
 const barButtons = (item: FeedItem, visible = DESKTOP_BAR) => (isOkPrimary(item.actions[0]) ? 1 : visible);
 
+/** Splits actions for compact triage cards: primary, up to one non-snooze secondary (unless OK primary), Snooze inline, rest in ⋯. */
+function compactSplit(actions: FeedItemAction[]): { shown: FeedItemAction[]; more: FeedItemAction[] } {
+  if (!actions.length) return { shown: [], more: [] };
+  const shown: FeedItemAction[] = [actions[0]!];
+  const rest = actions.slice(1);
+  if (!isOkPrimary(actions[0])) {
+    const second = rest.find((action) => action.type !== "snooze" && action.id !== WONT_DO_ID);
+    if (second) shown.push(second);
+  }
+  const snooze = rest.find((action) => action.type === "snooze");
+  if (snooze) shown.push(snooze);
+  const shownSet = new Set(shown);
+  return { shown, more: actions.filter((action) => !shownSet.has(action)) };
+}
+
 /** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. An OK primary shows alone. */
-export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now, hints = false, moreOpen, onMoreOpenChange }: FeedActionBarProps) {
-  const count = barButtons(item, visible);
-  const shown = item.actions.slice(0, count);
-  const more = item.actions.slice(count);
+export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now, hints = false, moreOpen, onMoreOpenChange, compact = false }: FeedActionBarProps) {
+  const { shown, more } = compact
+    ? compactSplit(item.actions)
+    : (() => {
+      const count = barButtons(item, visible);
+      return { shown: item.actions.slice(0, count), more: item.actions.slice(count) };
+    })();
+  const btnClass = compact ? COMPACT_BTN : FEED_BTN;
+  const primaryClass = compact ? COMPACT_PRIMARY : `${FEED_PRIMARY} mr-1.5`;
   const publisherMore = more.filter((action) => !isStudioAction(action.id));
   const studioMore = more.filter((action) => isStudioAction(action.id));
   // While one action is in flight the others that need the publisher wait; links, closes and Snooze don't.
@@ -155,13 +179,13 @@ export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESK
   );
 
   return (
-    <div className="flex flex-wrap items-center gap-0.5" data-testid="feed-actions">
+    <div className={`flex flex-wrap items-center ${compact ? "gap-1.5" : "gap-0.5"}`} data-testid="feed-actions">
       {shown.map((action, index) => {
         if (action.type === "snooze") {
           return (
             <DropdownMenu key={action.id} open={snoozeOpen} onOpenChange={onSnoozeOpenChange}>
               <DropdownMenuTrigger asChild>
-                <button type="button" className={FEED_BTN} data-testid="feed-snooze">{action.label}{hint(action, index) ?? <Icon name="ChevronDown" className="size-3" />}</button>
+                <button type="button" className={btnClass} data-testid="feed-snooze">{action.label}{hint(action, index) ?? (compact ? null : <Icon name="ChevronDown" className="size-3" />)}</button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">{snoozeItems}</DropdownMenuContent>
             </DropdownMenu>
@@ -169,20 +193,22 @@ export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESK
         }
         if (index === 0) {
           return (
-            <button key={action.id} type="button" data-testid="feed-primary" data-action={action.id} className={`${FEED_PRIMARY} mr-1.5`}
+            <button key={action.id} type="button" data-testid="feed-primary" data-action={action.id} className={primaryClass}
               disabled={waits(action) || !!blocked} title={blocked ?? undefined} onClick={() => run(action)}>
               {busy && waits(action) ? "Working…" : failed ? `Try again: ${action.label}` : action.label}{hint(action, index)}
             </button>
           );
         }
-        return <button key={action.id} type="button" className={FEED_BTN} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}{hint(action, index)}</button>;
+        return <button key={action.id} type="button" className={btnClass} data-testid={`feed-action-${action.id}`} disabled={waits(action)} onClick={() => run(action)}>{action.label}{hint(action, index)}</button>;
       })}
       {more.length ? (
         // Snooze in More still answers S: the view's menu state opens it here.
         <DropdownMenu open={moreOpen || (snoozeOpen && snoozeInMore) ? true : undefined}
           onOpenChange={(open) => { if (snoozeInMore) onSnoozeOpenChange?.(open); onMoreOpenChange?.(open); }}>
           <DropdownMenuTrigger asChild>
-            <button type="button" className={FEED_BTN} data-testid="feed-more" aria-label="More actions">More<Icon name="ChevronDown" className="size-3" /></button>
+            <button type="button" className={btnClass} data-testid="feed-more" aria-label="More actions">
+              {compact ? "⋯" : <>More<Icon name="ChevronDown" className="size-3" /></>}
+            </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             {publisherMore.map(menuItem)}
