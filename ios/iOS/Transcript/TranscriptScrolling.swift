@@ -291,7 +291,10 @@ extension TranscriptController {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { readerRested("fling") }
 
-    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { readerRested("top") }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        readerRested("top")
+        checkNearTop()
+    }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { updatePill() }
 
@@ -327,7 +330,7 @@ extension TranscriptController {
     var pillHasLane: Bool { chrome.pill == .center }
 
     func checkNearTop() {
-        guard nearTopArmed, !ids.isEmpty, collectionView.bounds.height > 0 else { return }
+        guard nearTopArmed, !atEnd, !ids.isEmpty, collectionView.bounds.height > 0 else { return }
         let top = collectionView.contentOffset.y + collectionView.contentInset.top
         guard top < chrome.nearTop else { return }
         nearTopArmed = false

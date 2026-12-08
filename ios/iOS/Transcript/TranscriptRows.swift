@@ -18,15 +18,20 @@ extension TranscriptController {
             let unique = next.filter { seen.insert($0).inserted }
             if unique.count != next.count { log?("v2 dropped \(next.count - unique.count) duplicate ids") }
             let appended = Self.appendedCount(old: ids, new: unique)
+            let isPrepend = Self.prepended(old: ids, new: unique)
             // At the end, new rows (any but older ones paged in above) move the ones on screen.
-            if atEnd, !Self.prepended(old: ids, new: unique) { NotificationCenter.default.post(name: Self.rowsWillMove, object: self) }
-            // Older rows going in above: what the reader sees stays put, in
-            // the update itself. UIKit asks `targetOffset` once the new rows
-            // have frames and before any cell lays out, so none lays out at
-            // the old offset (where the new rows now are) to be measured
-            // there and moved on. The kept row is the reader's: rows above it
-            // grow upward, it and the rows below grow down.
-            if Self.prepended(old: ids, new: unique), let kept = topRow() {
+            if atEnd, !isPrepend { NotificationCenter.default.post(name: Self.rowsWillMove, object: self) }
+            // Older rows going in above: when reading (not pinned at the end),
+            // what the reader sees stays put, in the update itself. UIKit asks
+            // `targetOffset` once the new rows have frames and before any cell
+            // lays out, so none lays out at the old offset (where the new rows
+            // now are) to be measured there and moved on. The kept row is the
+            // reader's: rows above it grow upward, it and the rows below grow
+            // down. When pinned at the end (e.g. initial auto-load), stay at
+            // the bottom (`maxOffset`) instead of anchoring to the top row.
+            let skipFirst: AnyHashable? = if let first = ids.first, ids.count > 1,
+                first == unique.first || !seen.contains(first) { first } else { nil }
+            if !atEnd, isPrepend, let kept = topRow(skipping: skipFirst) {
                 prependAnchor = kept
                 layout.readerRow = kept.id
             }
@@ -99,20 +104,30 @@ extension TranscriptController {
         return new.count - index - 1
     }
 
-    /// Rows went in above the old first row: older history paged in.
+    /// Rows went in above the old first row (or right below a sticky leading
+    /// loader row such as `.older`): older history paged in.
     static func prepended(old: [AnyHashable], new: [AnyHashable]) -> Bool {
-        guard let first = old.first, let index = new.firstIndex(of: first) else { return false }
-        return index > 0
+        guard let first = old.first else { return false }
+        if let index = new.firstIndex(of: first) {
+            if index > 0 { return true }
+            if old.count > 1, let secondIndex = new.firstIndex(of: old[1]) { return secondIndex > 1 }
+            return false
+        }
+        if old.count > 1, let secondIndex = new.firstIndex(of: old[1]) { return secondIndex > 0 }
+        return false
     }
 
     /// The first row whose bottom is below the top of what the reader sees,
-    /// and how far its top is below that.
-    func topRow() -> (id: AnyHashable, distance: CGFloat)? {
+    /// and how far its top is below that. Pass `skipping` to avoid anchoring
+    /// on a leading loader row (`.older`) that stays at index 0 or disappears
+    /// when older rows go in.
+    func topRow(skipping: AnyHashable? = nil) -> (id: AnyHashable, distance: CGFloat)? {
         let top = collectionView.contentOffset.y + collectionView.contentInset.top
         let frames = layout.frames
         guard var index = TranscriptGeometry.firstIndex(endingBelow: top, frames: frames) else { return nil }
         // A row across the top edge is before it: it grows upward.
         if frames[index].minY < top - 0.5, index + 1 < frames.count { index += 1 }
+        if let skipping, layout.ids[index] == skipping, index + 1 < frames.count { index += 1 }
         return (layout.ids[index], frames[index].minY - top)
     }
 

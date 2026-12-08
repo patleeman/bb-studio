@@ -27,13 +27,15 @@ struct ThreadTranscriptActions {
     /// A worker's approval answered inline.
     var decide: (String, WorkerApproval.Decision) -> Void = { _, _ in }
     var threadTitle: (String) -> String? = { _ in nil }
+    /// Tapping the leading "Load earlier messages" control.
+    var loadOlder: () -> Void = {}
 }
 
 /// One row of a thread's transcript, with everything that changes how it
 /// draws, so a changed value is exactly a cell to redraw.
 enum ThreadTranscriptRow: Identifiable, Equatable {
-    /// The spinner above the rows while older ones load.
-    case older
+    /// The control above the rows to load older history, or a spinner while loading.
+    case older(loading: Bool)
     /// A card about a thread the Bot started (the room's conversations).
     case child(BotChildEvent, id: String)
     case item(TimelineItem, ItemState)
@@ -72,7 +74,7 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
 
     static func == (a: Self, b: Self) -> Bool {
         switch (a, b) {
-        case (.older, .older): true
+        case let (.older(x), .older(y)): x == y
         case let (.child(x, i), .child(y, j)): x == y && i == j
         case let (.item(x, s), .item(y, t)): x.id == y.id && x.rows == y.rows && s == t
         case let (.pending(x), .pending(y)): x == y
@@ -85,10 +87,10 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
     }
 
     /// A thread: its messages and activity, the outbox, questions, and the working line.
-    static func thread(items: [TimelineItem], hasOlder: Bool, unread: String?, match: String?, editableId: String?,
+    static func thread(items: [TimelineItem], hasOlder: Bool, loadingOlder: Bool = false, unread: String?, match: String?, editableId: String?,
                        pending: [Outbox.Message], interactions: [PendingInteraction], working: Bool, thinking: String?,
                        sideThreads: [String: BotSideThread] = [:], handoff: HandoffMark? = nil) -> [Self] {
-        var result: [Self] = hasOlder ? [.older] : []
+        var result: [Self] = hasOlder ? [.older(loading: loadingOlder)] : []
         let handoffAt = handoff?.anchor(in: items.flatMap(\.rows), startLoaded: !hasOlder)
         var speaker: Bool?
         var index = items.startIndex
@@ -146,8 +148,8 @@ struct ThreadTranscriptRowView: View {
 
     @ViewBuilder private var content: some View {
         switch row {
-        case .older:
-            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+        case .older(let loading):
+            OlderMessagesRow(loading: loading, action: actions.loadOlder)
         case .child(let event, _):
             BotChildCard(event: event, live: nil) {
                 if let id = event.threadId { actions.openThread(id) }
@@ -193,5 +195,44 @@ struct ThreadTranscriptRowView: View {
         case .notice(let notice):
             TranscriptNoticeRow(notice: notice, act: actions.notice)
         }
+    }
+}
+
+/// Top-of-transcript control when older history exists on the server:
+/// shows a spinner while loading, or a tappable pill so short transcripts
+/// (e.g. consecutive folded heartbeats) clearly expose earlier messages.
+private struct OlderMessagesRow: View {
+    let loading: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Group {
+            if loading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading earlier messages…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Loading earlier messages")
+                .accessibilityIdentifier("loadingOlderMessages")
+            } else {
+                Button(action: action) {
+                    Label("Load earlier messages", systemImage: "arrow.up.circle")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.fill.tertiary, in: .capsule)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("loadOlderMessages")
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
