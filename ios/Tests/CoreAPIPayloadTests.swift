@@ -22,6 +22,7 @@ final class CoreAPIPayloadTests: XCTestCase {
     func testTimelineFullPayload() throws {
         let page = try decodePayload(TimelinePage.self, fixtureId: "timeline-full")
         XCTAssertEqual(page.maxSeq, 16)
+        XCTAssertEqual(page.tag, "tag_contract_16")
         XCTAssertEqual(page.rows.count, 2)
         XCTAssertEqual(page.rows[0].id, "row_user_1")
         XCTAssertTrue(page.rows[0].isUser)
@@ -44,17 +45,26 @@ final class CoreAPIPayloadTests: XCTestCase {
         XCTAssertEqual(page.contextWindowUsage?.usedTokens, 12_400)
         XCTAssertEqual(page.contextWindowUsage?.modelContextWindow, 200_000)
         XCTAssertEqual(page.contextWindowUsage?.estimated, false)
+
+        let goal = try XCTUnwrap(page.goal, "goal should decode from extensionStates[\"provider-codex/goal\"]")
+        XCTAssertEqual(goal.objective, "Ship core API contract alignment")
+        XCTAssertEqual(goal.status, "active")
+        XCTAssertEqual(goal.tokenBudget, 200_000)
+        XCTAssertEqual(goal.tokensUsed, 42_000)
+        XCTAssertEqual(goal.timeUsedSeconds, 185)
     }
 
     func testTimelineDeltaPayload() throws {
         let page = try decodePayload(TimelinePage.self, fixtureId: "timeline-delta")
         XCTAssertTrue(page.rows.isEmpty, "Delta payloads omit top-level rows and decode them as empty")
         XCTAssertEqual(page.maxSeq, 17)
+        XCTAssertEqual(page.tag, "tag_contract_17")
         let delta = try XCTUnwrap(page.delta)
+        XCTAssertEqual(delta.afterTag, "tag_contract_16")
         XCTAssertEqual(delta.upsertRows.count, 1)
         XCTAssertEqual(delta.upsertRows[0].id, "row_asst_1")
         XCTAssertEqual(delta.upsertRows[0].text, "All contract checks passed and committed.")
-        XCTAssertEqual(delta.rowOrder, ["row_user_1", "row_asst_1"])
+        XCTAssertEqual(delta.rowOrder, [.run(start: 0, count: 1), .id("row_asst_1")])
     }
 
     func testThreadsListPayload() throws {

@@ -331,10 +331,6 @@ const MODEL_CHECKS = [
     struct: "TimelinePage",
     schemaName: "threadTimelineReadResponseSchema",
     schemas: [threads.threadTimelineReadResponseSchema],
-    allowlist: {
-      goal:
-        "Legacy top-level goal field removed upstream in favor of extensionStates[\"provider-codex/goal\"]; kept optional for older servers until iOS migrates to extensionStates.",
-    },
   },
   {
     file: "Models.swift",
@@ -351,6 +347,12 @@ const MODEL_CHECKS = [
     struct: "TimelinePage.Delta",
     schemaName: "timelineDeltaSchema",
     schemas: [threads.timelineDeltaSchema],
+  },
+  {
+    file: "Models.swift",
+    struct: "TimelinePage.RowPatch",
+    schemaName: "timelineRowPatchSchema",
+    schemas: [threads.timelineRowPatchSchema],
   },
   {
     file: "Models.swift",

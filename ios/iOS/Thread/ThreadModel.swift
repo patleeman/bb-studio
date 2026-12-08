@@ -66,6 +66,8 @@ final class ThreadModel: ObservableObject {
         var background: [BackgroundWork] = []
         var fallback: ModelFallback?
         var context: ContextUsage?
+        private var workflows: [BackgroundWork] = []
+        private var backgroundCommands: [BackgroundWork] = []
 
         init() {}
 
@@ -75,12 +77,50 @@ final class ThreadModel: ObservableObject {
             goal = page.goal?.status == "complete" ? nil : page.goal
             isPlanning = page.activePromptMode?.mode == "plan"
             planPrompt = page.activePromptMode?.prompt
-            background = (page.activeWorkflows ?? []) + (page.activeBackgroundCommands ?? [])
+            workflows = page.activeWorkflows ?? []
+            backgroundCommands = page.activeBackgroundCommands ?? []
+            background = workflows + backgroundCommands
             fallback = page.modelFallback
             context = page.contextWindowUsage
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-qaShelfDemo") { self = .demo }
             #endif
+        }
+
+        mutating func apply(deltaFields fields: [String: JSONValue]) {
+            if let value = fields["activeThinking"] {
+                thinking = value.decoded(as: Thinking.self)?.text
+            }
+            if let value = fields["pendingTodos"] {
+                todos = value.decoded(as: Todos.self)?.items ?? []
+            }
+            if let value = fields["extensionStates"] {
+                let decodedGoal = value[TimelinePage.codexGoalExtensionKind]?.decoded(as: Goal.self)
+                goal = decodedGoal?.status == "complete" ? nil : decodedGoal
+            }
+            if let value = fields["activePromptMode"] {
+                let mode = value.decoded(as: PromptMode.self)
+                isPlanning = mode?.mode == "plan"
+                planPrompt = mode?.prompt
+            }
+            var backgroundChanged = false
+            if let value = fields["activeWorkflows"] {
+                workflows = value.decoded(as: [BackgroundWork].self) ?? []
+                backgroundChanged = true
+            }
+            if let value = fields["activeBackgroundCommands"] {
+                backgroundCommands = value.decoded(as: [BackgroundWork].self) ?? []
+                backgroundChanged = true
+            }
+            if backgroundChanged {
+                background = workflows + backgroundCommands
+            }
+            if let value = fields["modelFallback"] {
+                fallback = value.decoded(as: ModelFallback.self)
+            }
+            if let value = fields["contextWindowUsage"] {
+                context = value.decoded(as: ContextUsage.self)
+            }
         }
 
         #if DEBUG
@@ -221,9 +261,9 @@ final class ThreadModel: ObservableObject {
     private var refreshRun = 0
     /// Change kinds waiting for the next refresh; nil refreshes everything.
     private var pending: Set<String>? = []
-    /// What the newest page was built from: its `maxSeq`, for asking only for what
+    /// What the newest page was built from: its snapshot `tag`, for asking only for what
     /// changed since, and its first row, where that page starts in `rows`.
-    private var maxSeq: Int?
+    private var timelineTag: String?
     private var windowStart: String?
     private var boundClient: BBClient?
     private weak var realtime: BBRealtime?
@@ -246,7 +286,7 @@ final class ThreadModel: ObservableObject {
 
     /// The last timeline fetch in line. Fetches run one at a time, so a slow,
     /// older page can't land on top of a newer one, and each delta asks from the
-    /// `maxSeq` the previous one left.
+    /// snapshot `tag` the previous one left.
     private var timelineTail: Task<Void, Never>?
 
     private func inTimelineOrder<T>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
@@ -435,7 +475,7 @@ final class ThreadModel: ObservableObject {
                 if shelf != next { shelf = next }
                 olderCursor = page.timelinePage?.olderCursor
                 hasOlder = page.timelinePage?.hasOlder ?? false
-                maxSeq = page.maxSeq
+                timelineTag = page.tag
                 windowStart = page.rows.first?.id
                 return page
             }
@@ -494,6 +534,8 @@ final class ThreadModel: ObservableObject {
     func reloadFromStart() async {
         rows = []
         hasOlder = false
+        timelineTag = nil
+        windowStart = nil
         await load()
     }
 
@@ -532,20 +574,31 @@ final class ThreadModel: ObservableObject {
 
     /// Updates the newest page, as a delta when BB still has the last one. Whether rows changed.
     private func refreshTimeline(_ client: BBClient, rewritten: Bool = false) async throws -> Bool {
-        if rewritten { maxSeq = nil }
-        let page = try await client.timeline(threadId, after: maxSeq)
-        let next = Shelf(page)
-        if shelf != next { shelf = next }
+        if rewritten { timelineTag = nil }
+        let requestedTag = timelineTag
+        let page = try await client.timeline(threadId, afterTag: requestedTag)
         if let delta = page.delta {
-            guard let window = applying(delta) else {
-                // Rows out of step with BB's; start over from a full page.
-                maxSeq = nil
+            // Only accept a delta when we requested one; avoid infinite recursion if a server
+            // returns a delta response when `afterTag` was omitted.
+            guard let requestedTag else {
+                timelineTag = nil
+                return false
+            }
+            guard delta.afterTag == requestedTag, let window = applying(delta) else {
+                // Rows or snapshot tag out of step with BB's; start over from a full page.
+                timelineTag = nil
                 return try await refreshTimeline(client)
             }
-            maxSeq = page.maxSeq
-            return replaceLatest(with: window)
+            timelineTag = page.tag
+            // Update `rows` and `windowStart` before `applyDeltaFields` so pagination
+            // metadata checks reflect the new window boundary.
+            let changed = replaceLatest(with: window)
+            applyDeltaFields(delta.fields)
+            return changed
         }
-        maxSeq = page.maxSeq
+        let next = Shelf(page)
+        if shelf != next { shelf = next }
+        timelineTag = page.tag
         if let first = page.rows.first, rows.lastIndex(where: { $0.id == first.id }) != nil {
             return replaceLatest(with: page.rows)
         }
@@ -556,40 +609,259 @@ final class ThreadModel: ObservableObject {
         return true
     }
 
-    /// The newest page with `delta` applied, or nil when a row it names is missing.
-    private func applying(_ delta: TimelinePage.Delta) -> [TimelineRow]? {
-        let start = windowStart.flatMap { id in rows.lastIndex { $0.id == id } } ?? rows.startIndex
-        var window = Array(rows[start...])
-        if let order = delta.rowOrder {
-            // Almost all delta ids live in the current window (~50 rows); only build the full map on a miss.
-            var known = Dictionary<String, TimelineRow>(minimumCapacity: window.count + delta.upsertRows.count)
-            for row in window { known[row.id] = row }
-            for row in delta.upsertRows { known[row.id] = row }
-            var prefixKnown: [String: TimelineRow]?
-            var ordered: [TimelineRow] = []
-            ordered.reserveCapacity(order.count)
-            for id in order {
-                if let row = known[id] {
-                    ordered.append(row)
+    private func applyDeltaFields(_ fields: [String: JSONValue]?) {
+        guard let fields, !fields.isEmpty else { return }
+        var next = shelf
+        next.apply(deltaFields: fields)
+        if shelf != next { shelf = next }
+        // Only update pagination cursors when no older pages are loaded above `windowStart`.
+        if let pagePatch = fields["timelinePage"], rows.first?.id == windowStart {
+            if let cursorValue = pagePatch["olderCursor"] {
+                olderCursor = cursorValue.decoded(as: TimelineCursor.self)
+                if let hasOlderValue = pagePatch["hasOlderRows"], case .bool(let flag) = hasOlderValue {
+                    hasOlder = flag
                 } else {
-                    if prefixKnown == nil {
-                        var map = Dictionary<String, TimelineRow>(minimumCapacity: start)
-                        for row in rows[..<start] { map[row.id] = row }
-                        prefixKnown = map
-                    }
-                    guard let row = prefixKnown?[id] else { return nil }
-                    ordered.append(row)
+                    hasOlder = olderCursor != nil
                 }
             }
-            window = ordered
-        } else {
-            for row in delta.upsertRows {
-                if let index = window.lastIndex(where: { $0.id == row.id }) { window[index] = row } else { window.append(row) }
-            }
         }
+    }
+
+    /// The newest page with `delta` applied, or nil when a row or run-length slice is invalid.
+    private func applying(_ delta: TimelinePage.Delta) -> [TimelineRow]? {
+        let start: Int
+        if let windowStart {
+            guard let found = rows.lastIndex(where: { $0.id == windowStart }) else { return nil }
+            start = found
+        } else {
+            guard rows.isEmpty else { return nil }
+            start = rows.startIndex
+        }
+        let previousWindow = Array(rows[start...])
+        let prefix = Array(rows[..<start])
+        guard let window = Self.applyDelta(delta, to: previousWindow, prefix: prefix) else { return nil }
         // It has to start on a row already here, to know where the older pages end.
         guard let first = window.first, rows.lastIndex(where: { $0.id == first.id }) != nil else { return nil }
         return window
+    }
+
+    /// Applies `delta` (`upsertRows`, `patchRows`, and string/run-length `rowOrder`)
+    /// to `previousWindow`. Returns `nil` on any out-of-bounds slice, unknown row id,
+    /// duplicate output row, unconsumed upsert/patch, or invalid patch so callers fall
+    /// back to a full-page reload.
+    nonisolated static func applyDelta(
+        _ delta: TimelinePage.Delta,
+        to previousWindow: [TimelineRow],
+        prefix: [TimelineRow] = []
+    ) -> [TimelineRow]? {
+        var upserts = Dictionary<String, TimelineRow>(minimumCapacity: delta.upsertRows.count)
+        for row in delta.upsertRows {
+            guard upserts.updateValue(row, forKey: row.id) == nil else { return nil }
+        }
+
+        let patchList = delta.patchRows ?? []
+        var patches = Dictionary<String, [TimelinePage.RowPatchOperation]>(minimumCapacity: patchList.count)
+        for patch in patchList {
+            guard patches.updateValue(patch.ops, forKey: patch.id) == nil else { return nil }
+        }
+
+        var appliedUpsertIds = Set<String>()
+        var appliedPatchIds = Set<String>()
+        var seenOutputIds = Set<String>()
+
+        func resolve(_ row: TimelineRow) -> TimelineRow? {
+            if let upserted = upserts[row.id] {
+                appliedUpsertIds.insert(row.id)
+                return upserted
+            }
+            guard let ops = patches[row.id] else {
+                return row
+            }
+            appliedPatchIds.insert(row.id)
+            return patchTimelineRow(row, ops: ops)
+        }
+
+        func appendUnique(_ row: TimelineRow, to output: inout [TimelineRow]) -> Bool {
+            guard seenOutputIds.insert(row.id).inserted else { return false }
+            output.append(row)
+            return true
+        }
+
+        let result: [TimelineRow]
+        if let order = delta.rowOrder {
+            var previousById: [String: TimelineRow]?
+            var prefixById: [String: TimelineRow]?
+            var ordered: [TimelineRow] = []
+            ordered.reserveCapacity(order.count)
+
+            for entry in order {
+                switch entry {
+                case .id(let id):
+                    if let row = upserts[id] {
+                        appliedUpsertIds.insert(id)
+                        guard appendUnique(row, to: &ordered) else { return nil }
+                        continue
+                    }
+                    if previousById == nil {
+                        var map = Dictionary<String, TimelineRow>(minimumCapacity: previousWindow.count)
+                        for row in previousWindow { map[row.id] = row }
+                        previousById = map
+                    }
+                    if let existing = previousById?[id] {
+                        guard let resolved = resolve(existing), appendUnique(resolved, to: &ordered) else { return nil }
+                        continue
+                    }
+                    if prefixById == nil {
+                        var map = Dictionary<String, TimelineRow>(minimumCapacity: prefix.count)
+                        for row in prefix { map[row.id] = row }
+                        prefixById = map
+                    }
+                    guard let existing = prefixById?[id],
+                          let resolved = resolve(existing),
+                          appendUnique(resolved, to: &ordered)
+                    else {
+                        return nil
+                    }
+
+                case .run(let runStart, let count):
+                    guard runStart >= 0, count > 0, runStart <= previousWindow.count, count <= previousWindow.count - runStart else {
+                        return nil
+                    }
+                    for index in runStart..<(runStart + count) {
+                        guard let resolved = resolve(previousWindow[index]),
+                              appendUnique(resolved, to: &ordered)
+                        else { return nil }
+                    }
+                }
+            }
+            result = ordered
+        } else {
+            // `rowOrder` is omitted only when row IDs and order are unchanged.
+            var window: [TimelineRow] = []
+            window.reserveCapacity(previousWindow.count)
+            for row in previousWindow {
+                guard let resolved = resolve(row), appendUnique(resolved, to: &window) else { return nil }
+            }
+            result = window
+        }
+
+        guard appliedUpsertIds.count == upserts.count,
+              appliedPatchIds.count == patches.count
+        else { return nil }
+        return result
+    }
+
+    nonisolated static func patchTimelineRow(
+        _ row: TimelineRow,
+        ops: [TimelinePage.RowPatchOperation]
+    ) -> TimelineRow? {
+        // Fast path for the dominant streaming case: appending/setting top-level text or output.
+        var fast = row
+        var handledAllFast = true
+        for op in ops {
+            switch op {
+            case .append(let path, let suffix) where path == [.key("text")]:
+                guard let current = fast.text else { handledAllFast = false; break }
+                fast.text = current + suffix
+            case .set(let path, .string(let next)) where path == [.key("text")]:
+                fast.text = next
+            case .append(let path, let suffix) where path == [.key("output")]:
+                guard let current = fast.output else { handledAllFast = false; break }
+                fast.output = current + suffix
+            case .set(let path, .string(let next)) where path == [.key("output")]:
+                fast.output = next
+            default:
+                handledAllFast = false
+            }
+            if !handledAllFast { break }
+        }
+        if handledAllFast { return fast }
+
+        // General JSONValue patch path matching server-contract's patchTimelineRow.
+        guard let encoded = try? JSONEncoder().encode(row),
+              var json = try? JSONDecoder().decode(JSONValue.self, from: encoded)
+        else { return nil }
+
+        for op in ops {
+            guard let next = applyPatchOperation(json, op: op, depth: 0) else { return nil }
+            json = next
+        }
+
+        guard let patched = json.decoded(as: TimelineRow.self),
+              patched.id == row.id,
+              patched.kind == row.kind
+        else { return nil }
+        return patched
+    }
+
+    private nonisolated static func applyPatchOperation(
+        _ node: JSONValue,
+        op: TimelinePage.RowPatchOperation,
+        depth: Int
+    ) -> JSONValue? {
+        let path: [TimelinePage.RowPatchPathSegment]
+        switch op {
+        case .append(let p, _), .set(let p, _), .delete(let p): path = p
+        }
+        guard depth < path.count else { return nil }
+        let segment = path[depth]
+        let isLeaf = depth == path.count - 1
+
+        switch (node, segment) {
+        case (.array(var array), .index(let index)):
+            guard index >= 0, index <= array.count else { return nil }
+            if isLeaf {
+                if case .delete = op { return nil }
+                let current: JSONValue? = index < array.count ? array[index] : nil
+                guard let leaf = patchLeafValue(current, op: op) else { return nil }
+                if index == array.count {
+                    array.append(leaf)
+                } else {
+                    array[index] = leaf
+                }
+                return .array(array)
+            }
+            guard index < array.count,
+                  let child = applyPatchOperation(array[index], op: op, depth: depth + 1)
+            else { return nil }
+            array[index] = child
+            return .array(array)
+
+        case (.object(var object), .key(let key)):
+            if isLeaf, case .delete = op {
+                guard object[key] != nil else { return nil }
+                object.removeValue(forKey: key)
+                return .object(object)
+            }
+            if isLeaf {
+                guard let leaf = patchLeafValue(object[key], op: op) else { return nil }
+                object[key] = leaf
+                return .object(object)
+            }
+            guard let existing = object[key],
+                  let child = applyPatchOperation(existing, op: op, depth: depth + 1)
+            else { return nil }
+            object[key] = child
+            return .object(object)
+
+        default:
+            return nil
+        }
+    }
+
+    private nonisolated static func patchLeafValue(
+        _ current: JSONValue?,
+        op: TimelinePage.RowPatchOperation
+    ) -> JSONValue? {
+        switch op {
+        case .set(_, let value):
+            return value
+        case .append(_, let suffix):
+            guard case .string(let text)? = current else { return nil }
+            return .string(text + suffix)
+        case .delete:
+            return nil
+        }
     }
 
     /// Swaps in the newest page and keeps the older pages above it. Whether anything changed.
