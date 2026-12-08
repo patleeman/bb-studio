@@ -48,6 +48,11 @@ struct HomeFeedSection: View {
     @State private var tomorrowOpen = false
     @State private var now = Date()
 
+    private var botNames: [String: String] {
+        guard bots.count > 1, scope == BotScope.all else { return [:] }
+        return Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0.name) })
+    }
+
     var body: some View {
         Group {
             if store.loaded {
@@ -55,9 +60,9 @@ struct HomeFeedSection: View {
                                                      filter: filter, nextOpen: nextOpen, tomorrowOpen: tomorrowOpen)
                 FeedHomeHeader(store: store, bots: bots, scope: $scope, filter: $filter, now: $now)
                 if !sections.next.isEmpty || sections.moreToday > 0 || sections.tomorrowCount > 0 {
-                    FeedNextSection(store: store, sections: sections, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
+                    FeedNextSection(store: store, sections: sections, botNames: botNames, now: now, nextOpen: $nextOpen, tomorrowOpen: $tomorrowOpen)
                 }
-                FeedInboxSection(store: store, rows: sections.inbox, filtered: filter != nil, now: now)
+                FeedInboxSection(store: store, rows: sections.inbox, botNames: botNames, filtered: filter != nil, now: now)
                 if !store.handled.isEmpty { FeedHandledSection(store: store) }
             } else if bots.count > 1 {
                 Section {
@@ -188,10 +193,11 @@ struct FeedChip: View {
     }
 }
 
-/// NOW & NEXT: today's timed rows, the now-line among them, "N more today", then "Tomorrow N".
+/// NOW & NEXT: today's timed cards, the now-line among them, "N more today", then "Tomorrow N".
 struct FeedNextSection: View {
     let store: FeedStore
     let sections: FeedHomeSections
+    var botNames: [String: String] = [:]
     let now: Date
     @Binding var nextOpen: Bool
     @Binding var tomorrowOpen: Bool
@@ -201,11 +207,25 @@ struct FeedNextSection: View {
         let line = FeedHomeFormat.nowLineIndex(sections.next, now: nowMs)
         Section {
             ForEach(Array(sections.next.enumerated()), id: \.element.id) { index, row in
-                FeedTimedRow(store: store, row: row, now: nowMs, nowLine: index == line ? .above : line == sections.next.count && index == line - 1 ? .below : nil)
+                FeedTimedRow(
+                    store: store,
+                    row: row,
+                    botName: row.item.botId.flatMap { botNames[$0] },
+                    now: nowMs,
+                    nowLine: index == line ? .above : line == sections.next.count && index == line - 1 ? .below : nil
+                )
             }
             if sections.tomorrowCount > 0 {
                 FeedFoldRow(title: "Tomorrow \(sections.tomorrowCount)", open: tomorrowOpen, id: "feedTomorrow") { tomorrowOpen.toggle() }
-                ForEach(sections.tomorrow) { row in FeedTimedRow(store: store, row: row, now: nowMs, nowLine: nil) }
+                ForEach(sections.tomorrow) { row in
+                    FeedTimedRow(
+                        store: store,
+                        row: row,
+                        botName: row.item.botId.flatMap { botNames[$0] },
+                        now: nowMs,
+                        nowLine: nil
+                    )
+                }
             }
         } header: {
             HStack {
@@ -247,59 +267,44 @@ struct FeedFoldRow: View {
 /// Where the now-line sits on a row: above it, or below the last when everything's past.
 enum FeedNowLine { case above, below }
 
-/// A timed row: the time (or Overdue) with "in 12m", the title with its state, and where or why.
+/// A timed triage card: time (or Overdue) with "in 12m", title, detail preview, and inline actions.
 struct FeedTimedRow: View {
     let store: FeedStore
     let row: FeedHomeRow
+    var botName: String? = nil
     let now: Int
     let nowLine: FeedNowLine?
+    @State private var asks = FeedAsks()
     @ObservedObject private var router = Router.shared
+    @Environment(\.shellColumn) private var column
 
     var body: some View {
         let zone = store.day?.zone ?? .current
-        Button { FeedNav.open(row.id) } label: {
-            VStack(spacing: 6) {
-                if nowLine == .above { FeedNowLineView(now: now, zone: zone) }
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    FeedTimedWhen(row: row, now: now, zone: zone)
-                    VStack(alignment: .leading, spacing: 2) {
-                        FeedRowTitle(text: row.item.title ?? "", progress: FeedHomeFormat.progress(row.item), strong: true)
-                        Text(FeedHomeFormat.detail(row, dayStart: store.day?.start ?? 0, timeZone: zone))
-                            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .opacity(row.snoozed ? 0.6 : 1)
-                if nowLine == .below { FeedNowLineView(now: now, zone: zone) }
-            }
-            .contentShape(.rect)
+        VStack(spacing: 8) {
+            if nowLine == .above { FeedNowLineView(now: now, zone: zone) }
+            FeedTriageCard(
+                store: store,
+                row: row,
+                asks: asks,
+                botName: botName,
+                timedWhen: (
+                    when: FeedHomeFormat.when(row, timeZone: zone),
+                    soon: FeedHomeFormat.soon(row, now: now),
+                    overdue: row.overdue
+                ),
+                detail: FeedHomeFormat.detail(row, dayStart: store.day?.start ?? 0, timeZone: zone),
+                selected: selected,
+                faint: row.snoozed
+            )
+            if nowLine == .below { FeedNowLineView(now: now, zone: zone) }
         }
-        .tint(.primary)
-        .listRowBackground(selected ? Rectangle().fill(.fill.secondary) : nil)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("feedRow-\(row.id)")
-        .modifier(FeedSwipes(item: row.item, store: store))
+        .listRowInsets(EdgeInsets(top: 5, leading: column ? 12 : 0, bottom: 5, trailing: column ? 12 : 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .modifier(FeedSwipes(item: row.item, store: store, asks: asks))
     }
 
     private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
-}
-
-struct FeedTimedWhen: View {
-    let row: FeedHomeRow
-    let now: Int
-    let zone: TimeZone
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(FeedHomeFormat.when(row, timeZone: zone))
-                .font(row.overdue ? .caption.weight(.semibold) : .subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(row.overdue ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-            if let soon = FeedHomeFormat.soon(row, now: now) {
-                Text(soon).font(.caption2.weight(.semibold)).foregroundStyle(.green)
-            }
-        }
-        .frame(width: 50)
-    }
 }
 
 /// The green line at the current time, with the time on its left.
@@ -318,26 +323,6 @@ struct FeedNowLineView: View {
     }
 }
 
-/// A row's first line: its words, then one tag: an action's progress
-/// A row's first line: its text, then where its action is (Working…, Didn't go through), else what's ready ("Reply drafted").
-struct FeedRowTitle: View {
-    let text: String
-    var progress: String? = nil
-    var marker: String? = nil
-    let strong: Bool
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(text).font(.subheadline.weight(strong ? .semibold : .regular)).lineLimit(1)
-            if let progress {
-                FeedRowTag(text: progress)
-            } else if let marker {
-                FeedRowTag(text: marker)
-            }
-        }
-    }
-}
-
 /// A quiet tag after a row's first line.
 struct FeedRowTag: View {
     let text: String
@@ -349,10 +334,11 @@ struct FeedRowTag: View {
     }
 }
 
-/// INBOX: what has no time, who it's from on the left; held publishers and the snoozed link under it.
+/// INBOX: what has no time, compact triage cards; held publishers and the snoozed link under it.
 struct FeedInboxSection: View {
     let store: FeedStore
     let rows: [FeedHomeRow]
+    var botNames: [String: String] = [:]
     let filtered: Bool
     let now: Date
 
@@ -363,7 +349,9 @@ struct FeedInboxSection: View {
                 else if store.next.isEmpty && store.held.isEmpty { FeedEmptyState() }
                 else { Text("Nothing else waiting.").font(.subheadline).foregroundStyle(.secondary) }
             }
-            ForEach(rows) { row in FeedInboxRow(store: store, row: row, now: now) }
+            ForEach(rows) { row in
+                FeedInboxRow(store: store, row: row, botName: row.item.botId.flatMap { botNames[$0] }, now: now)
+            }
             FeedHeldGroups(store: store)
             FeedSnoozedLink(store: store)
         } header: {
@@ -377,40 +365,30 @@ struct FeedInboxSection: View {
     }
 }
 
-/// An Inbox row: who it's from, its state, when; the title under it. Bold until read.
+/// An Inbox triage card: source/meta line, title, 2-3 line preview, draft/brief pills, and inline actions.
 struct FeedInboxRow: View {
     let store: FeedStore
     let row: FeedHomeRow
+    var botName: String? = nil
     let now: Date
+    @State private var asks = FeedAsks()
     @ObservedObject private var router = Router.shared
+    @Environment(\.shellColumn) private var column
 
     var body: some View {
         let item = row.item
-        let unread = item.unread ?? false
-        Button { FeedNav.open(row.id) } label: {
-            HStack(alignment: .top, spacing: 12) {
-                FeedAvatar(name: FeedHomeFormat.sender(item), size: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline) {
-                        FeedRowTitle(text: FeedHomeFormat.sender(item), progress: FeedHomeFormat.progress(item),
-                                     marker: FeedHomeFormat.marker(item), strong: unread)
-                        Spacer(minLength: 6)
-                        Text(age).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    Text(item.title ?? "").font(.subheadline).foregroundStyle(unread ? .primary : .secondary).lineLimit(2)
-                    if let line = FeedHomeFormat.briefLine(item) {
-                        Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-            .contentShape(.rect)
-        }
-        .tint(.primary)
-        .listRowBackground(selected ? Rectangle().fill(.fill.secondary) : nil)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("feedRow-\(row.id)")
-        .modifier(FeedInboxSwipes(item: item, store: store))
+        FeedTriageCard(
+            store: store,
+            row: row,
+            asks: asks,
+            botName: botName,
+            age: age,
+            selected: selected
+        )
+        .listRowInsets(EdgeInsets(top: 5, leading: column ? 12 : 0, bottom: 5, trailing: column ? 12 : 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .modifier(FeedInboxSwipes(item: item, store: store, asks: asks))
     }
 
     private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
@@ -482,7 +460,7 @@ struct FeedHandledRow: View {
 struct FeedInboxSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
-    @State private var asks = FeedAsks()
+    let asks: FeedAsks
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
 
@@ -534,7 +512,7 @@ struct FeedInboxSwipes: ViewModifier {
 struct FeedSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
-    @State private var asks = FeedAsks()
+    let asks: FeedAsks
     @EnvironmentObject private var app: AppModel
 
     func body(content: Content) -> some View {

@@ -51,6 +51,8 @@ export interface FeedCardProps {
   /** The "." key: More's menu. */
   moreOpen?: boolean;
   onMoreOpenChange?(open: boolean): void;
+  /** Optional close handler for Home's detail pane. */
+  onClose?(): void;
   below?: ReactNode;
 }
 
@@ -60,7 +62,7 @@ export interface FeedCardControl {
   key(letter: string): boolean;
 }
 
-export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onFeedback, onOpen, controlRef, now = Date.now(), variant = "card", body, highlight, moreOpen, onMoreOpenChange, below }: FeedCardProps) {
+export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, onSnooze, onPickTime, onFeedback, onOpen, controlRef, now = Date.now(), variant = "card", body, highlight, moreOpen, onMoreOpenChange, onClose, below }: FeedCardProps) {
   const pane = variant === "pane";
   const [edits, setEdits] = useState<Edits>(item.edits);
   const [asking, setAsking] = useState(false);
@@ -133,6 +135,12 @@ export function FeedCard({ item, snoozeOpen, onSnoozeOpenChange, onAct, onEdit, 
       <header className={`flex items-center gap-2 ${x} pt-3.5 text-xs text-muted-foreground`}>
         <span aria-hidden className="grid size-[18px] shrink-0 place-items-center rounded-[5px] bg-muted"><Icon name={KIND_ICONS[item.kind]} className="size-[11px]" /></span>
         <span className="min-w-0 truncate" data-testid="feed-source">{item.publisher.title}{item.reason ? ` · ${item.reason}` : ""}</span>
+        {onClose ? (
+          <button type="button" aria-label="Close detail" data-testid="home-pane-close" onClick={onClose}
+            className="ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground">
+            <Icon name="X" className="size-3.5" />
+          </button>
+        ) : null}
       </header>
       <div className={`${x} pt-2.5`}>
         {pane

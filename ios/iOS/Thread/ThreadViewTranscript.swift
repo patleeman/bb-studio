@@ -34,10 +34,6 @@ extension ThreadView {
                 top: hasTop ? { transcriptV2Top } : nil,
                 pill: { state, jump in TranscriptJumpButton(state: state, jump: jump) },
                 onNearTop: { transcriptV2LoadOlder() },
-                onPage: composerFocused || !flips ? nil : { [session] _, predicted in
-                    guard let predicted, predicted < -ThreadView.flipDistance else { return }
-                    withAnimation(.snappy(duration: 0.25)) { session.showsWorkbench = true }
-                },
                 cover: workbench,
                 log: ScrollLog.on ? { ScrollLog.request($0) } : nil,
                 // Not while the window resizes, which reloads the keyboard mid-transition (crash 3).

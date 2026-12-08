@@ -162,12 +162,14 @@ public enum FilePathLink {
     nonisolated(unsafe) private static let lineSuffixRegex = /(:\d+(-\d+)?(:\d+)?|#L\d+(-L?\d+)?)$/
 
     /// The path in inline code, or nil when it doesn't look like a file.
+    /// Requires a `/` separator so bare filenames like `SKILL.md` or `next.js`
+    /// stay plain inline code instead of broken workspace links.
     public static func path(inCode code: String) -> String? {
         guard code.count >= 3, code.count <= 400, !code.contains(where: \.isWhitespace), !code.contains("://"),
             !code.hasPrefix("~"), !code.hasPrefix("@"), !code.hasSuffix("/")
         else { return nil }
         let path = stripLine(code)
-        guard path.wholeMatch(of: Self.pathRegex) != nil else { return nil }
+        guard path.contains("/"), path.wholeMatch(of: Self.pathRegex) != nil else { return nil }
         let name = path.split(separator: "/").last.map(String.init) ?? path
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else {
             return nil
