@@ -510,14 +510,13 @@ struct FeedMoreMenu: View {
                 Image(systemName: "ellipsis")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 32, minHeight: 30)
+                    .frame(minWidth: 34, minHeight: 34)
                     .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(.rect)
             } else {
                 FeedRoundLabel(symbol: "ellipsis")
             }
         }
-        .buttonStyle(.plain)
         .menuOrder(.fixed)
         .accessibilityLabel("More")
         .accessibilityIdentifier(compact ? "feedCardMore-\(item.id ?? "")" : "feedMore")
@@ -589,7 +588,9 @@ struct FeedDownPrompt: View {
                 .background(.fill.quaternary, in: .rect(cornerRadius: 10))
                 .accessibilityIdentifier("feedDownNote")
             HStack {
-                Button("Cancel", action: cancel).accessibilityIdentifier("feedDownCancel")
+                Button("Cancel", action: cancel)
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("feedDownCancel")
                 Spacer()
                 Button("Send") {
                     let why = reason ?? (note.isEmpty ? nil : .other)
@@ -675,6 +676,14 @@ struct FeedCardActionSet: Equatable {
     }
 }
 
+/// Press-feedback button style for inline card buttons inside a List row.
+private struct FeedInlinePillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
 /// Compact inline action bar at the bottom of a Home triage card:
 /// primary action + secondary/Snooze + trailing ⋯ menu.
 struct FeedInlineActionsRow: View {
@@ -688,16 +697,32 @@ struct FeedInlineActionsRow: View {
     var body: some View {
         let set = FeedCardActionSet.resolve(for: item)
         let id = item.id ?? ""
-        HStack(spacing: 8) {
-            if let primary = set.primary {
-                primaryButton(primary, id: id)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                if let primary = set.primary {
+                    primaryButton(primary, id: id).fixedSize(horizontal: true, vertical: false)
+                }
+                if let secondary = set.secondary {
+                    secondaryButton(secondary, id: id).fixedSize(horizontal: true, vertical: false)
+                }
+                Spacer(minLength: 4)
+                moreMenu(actions: set.more)
             }
-            if let secondary = set.secondary {
-                secondaryButton(secondary, id: id)
+            HStack(spacing: 8) {
+                if let primary = set.primary {
+                    primaryButton(primary, id: id).layoutPriority(1)
+                }
+                Spacer(minLength: 4)
+                moreMenu(actions: set.secondary.map { [$0] + set.more } ?? set.more)
             }
-            Spacer(minLength: 4)
-            FeedMoreMenu(item: item, store: store, actions: set.more, feedback: true, compact: true, runner: runner, askWhy: askWhy)
         }
+    }
+
+    private func moreMenu(actions: [FeedCardAction]) -> some View {
+        FeedMoreMenu(item: item, store: store, actions: actions, feedback: true, compact: true, runner: runner, askWhy: askWhy)
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .layoutPriority(2)
     }
 
     @ViewBuilder
@@ -710,15 +735,15 @@ struct FeedInlineActionsRow: View {
                 .lineLimit(1)
                 .foregroundStyle(disabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(minHeight: 30)
+                .padding(.vertical, 7)
+                .frame(minHeight: 34)
                 .background(
                     disabled ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(tint.opacity(0.18)),
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                 )
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeedInlinePillButtonStyle())
         .disabled(disabled)
         .accessibilityHint(store.primaryBlocked(item) ?? "")
         .accessibilityIdentifier("feedCardPrimary-\(id)")
@@ -743,12 +768,12 @@ struct FeedInlineActionsRow: View {
                     .lineLimit(1)
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: 30)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 34)
                     .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .menuOrder(.fixed)
             .accessibilityIdentifier("feedCardSecond-\(id)")
         } else {
@@ -759,12 +784,12 @@ struct FeedInlineActionsRow: View {
                     .lineLimit(1)
                     .foregroundStyle(disabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                     .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: 30)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 34)
                     .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FeedInlinePillButtonStyle())
             .disabled(disabled)
             .accessibilityIdentifier("feedCardSecond-\(id)")
         }

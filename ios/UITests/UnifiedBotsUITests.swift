@@ -116,4 +116,16 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         for _ in 0..<4 where !homeSection.exists { app.swipeUp() }
         XCTAssertTrue(homeSection.waitForExistence(timeout: 10), "Home section in All Memory")
     }
+
+    /// Tapping an inline card action directly in Home's List triages the item without opening FeedItemScreen.
+    func testInlineCardActionTriagesWithoutOpeningDetail() {
+        launch(["-qaFeedDemo"])
+        XCTAssertTrue(any("feedRow-fd_overdue").waitForExistence(timeout: 30), "Overdue card on Home")
+        let complete = app.buttons["feedCardSecond-fd_overdue"]
+        XCTAssertTrue(complete.waitForExistence(timeout: 5), "Inline Complete button on overdue card")
+        complete.tap()
+        XCTAssertTrue(any("feedRow-fd_overdue").waitForNonExistence(timeout: 10), "Inline Complete clears card from Home")
+        XCTAssertFalse(any("feedItemScreen").exists, "Inline action does not push FeedItemScreen")
+        XCTAssertTrue(any("feedToastUndo").waitForExistence(timeout: 5), "Undo toast appears after inline triage")
+    }
 }

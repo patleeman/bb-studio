@@ -409,6 +409,18 @@ final class FeedHomeTests: XCTestCase {
         let timed = FeedCardPreview.extract(from: reasonOnly, detail: "Zoom · Mara, Rui", overdue: true)
         XCTAssertEqual(timed.body, "Zoom · Mara, Rui")
         XCTAssertTrue(timed.needsAttention)
+
+        let pr = item("pr1", kind: "github_pr", title: "Fix cache key", publisher: "GitHub",
+                      payload: [
+                          "title": .string("Fix cache key"),
+                          "comment": .object(["body": .string("Can we guard against nil host?")]),
+                          "draft": .object(["body": .string("Added a nil check in commit 2.")]),
+                      ],
+                      extra: ["summary": .string("Reply drafted")])
+        let prPreview = FeedCardPreview.extract(from: pr)
+        XCTAssertEqual(prPreview.body, "Can we guard against nil host?", "skips redundant marker summary on github_pr")
+        XCTAssertEqual(prPreview.draftSnippet, "Added a nil check in commit 2.")
+        XCTAssertTrue(prPreview.hasDraft)
     }
 
     func testCardActionSetResolvesPrimarySecondaryAndMore() {

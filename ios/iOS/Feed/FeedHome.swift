@@ -274,6 +274,7 @@ struct FeedTimedRow: View {
     var botName: String? = nil
     let now: Int
     let nowLine: FeedNowLine?
+    @State private var asks = FeedAsks()
     @ObservedObject private var router = Router.shared
     @Environment(\.shellColumn) private var column
 
@@ -284,6 +285,7 @@ struct FeedTimedRow: View {
             FeedTriageCard(
                 store: store,
                 row: row,
+                asks: asks,
                 botName: botName,
                 timedWhen: (
                     when: FeedHomeFormat.when(row, timeZone: zone),
@@ -299,28 +301,10 @@ struct FeedTimedRow: View {
         .listRowInsets(EdgeInsets(top: 5, leading: column ? 12 : 0, bottom: 5, trailing: column ? 12 : 0))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .modifier(FeedSwipes(item: row.item, store: store))
+        .modifier(FeedSwipes(item: row.item, store: store, asks: asks))
     }
 
     private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
-}
-
-struct FeedTimedWhen: View {
-    let row: FeedHomeRow
-    let now: Int
-    let zone: TimeZone
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(FeedHomeFormat.when(row, timeZone: zone))
-                .font(row.overdue ? .caption.weight(.semibold) : .subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(row.overdue ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-            if let soon = FeedHomeFormat.soon(row, now: now) {
-                Text(soon).font(.caption2.weight(.semibold)).foregroundStyle(.green)
-            }
-        }
-        .frame(width: 50)
-    }
 }
 
 /// The green line at the current time, with the time on its left.
@@ -336,26 +320,6 @@ struct FeedNowLineView: View {
         .foregroundStyle(.green)
         .accessibilityLabel("Now, \(FeedHomeFormat.timeOfDay(now, timeZone: zone))")
         .accessibilityIdentifier("feedNowLine")
-    }
-}
-
-/// A row's first line: its words, then one tag: an action's progress
-/// A row's first line: its text, then where its action is (Working…, Didn't go through), else what's ready ("Reply drafted").
-struct FeedRowTitle: View {
-    let text: String
-    var progress: String? = nil
-    var marker: String? = nil
-    let strong: Bool
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(text).font(.subheadline.weight(strong ? .semibold : .regular)).lineLimit(1)
-            if let progress {
-                FeedRowTag(text: progress)
-            } else if let marker {
-                FeedRowTag(text: marker)
-            }
-        }
     }
 }
 
@@ -407,6 +371,7 @@ struct FeedInboxRow: View {
     let row: FeedHomeRow
     var botName: String? = nil
     let now: Date
+    @State private var asks = FeedAsks()
     @ObservedObject private var router = Router.shared
     @Environment(\.shellColumn) private var column
 
@@ -415,6 +380,7 @@ struct FeedInboxRow: View {
         FeedTriageCard(
             store: store,
             row: row,
+            asks: asks,
             botName: botName,
             age: age,
             selected: selected
@@ -422,7 +388,7 @@ struct FeedInboxRow: View {
         .listRowInsets(EdgeInsets(top: 5, leading: column ? 12 : 0, bottom: 5, trailing: column ? 12 : 0))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .modifier(FeedInboxSwipes(item: item, store: store))
+        .modifier(FeedInboxSwipes(item: item, store: store, asks: asks))
     }
 
     private var selected: Bool { router.feedPath.last == .feedItem(id: row.id) }
@@ -494,7 +460,7 @@ struct FeedHandledRow: View {
 struct FeedInboxSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
-    @State private var asks = FeedAsks()
+    let asks: FeedAsks
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
 
@@ -546,7 +512,7 @@ struct FeedInboxSwipes: ViewModifier {
 struct FeedSwipes: ViewModifier {
     let item: Studio.FeedItem
     let store: FeedStore
-    @State private var asks = FeedAsks()
+    let asks: FeedAsks
     @EnvironmentObject private var app: AppModel
 
     func body(content: Content) -> some View {

@@ -294,6 +294,11 @@ struct FeedCardPreview: Equatable {
             if let summary, summary != marker { return summary }
             let what = item.payload?["what"]?.stringValue.map(FeedHomeFormat.plain)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             return what ?? reason ?? summary
+        case .github_pr:
+            if let summary, summary != marker { return summary }
+            let comment = item.payload?["comment"]?.objectValue?["body"]?.stringValue.map(FeedHomeFormat.plain)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            let prTitle = item.payload?["title"]?.stringValue.map(FeedHomeFormat.plain)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            return comment ?? prTitle ?? reason ?? summary
         case .decision:
             let question = item.payload?["question"]?.stringValue.map(FeedHomeFormat.plain)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             return summary ?? question ?? reason
@@ -325,13 +330,13 @@ struct FeedCardPreview: Equatable {
 struct FeedTriageCard: View {
     let store: FeedStore
     let row: FeedHomeRow
+    let asks: FeedAsks
     var botName: String? = nil
     var timedWhen: (when: String, soon: String?, overdue: Bool)? = nil
     var age: String? = nil
     var detail: String? = nil
     var selected = false
     var faint = false
-    @State private var asks = FeedAsks()
     @State private var askingWhy = false
     @EnvironmentObject private var app: AppModel
     @Environment(\.look) private var look
@@ -354,11 +359,13 @@ struct FeedTriageCard: View {
             Button { FeedNav.open(row.id) } label: {
                 VStack(alignment: .leading, spacing: column ? 5 : 6) {
                     metaLine(item: item, preview: preview)
-                    Text(item.title ?? "")
-                        .font((column ? Font.subheadline : Font.callout).weight(.semibold))
-                        .foregroundStyle(titleColor(item))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let title = item.title, !title.isEmpty {
+                        Text(title)
+                            .font((column ? Font.subheadline : Font.callout).weight(.semibold))
+                            .foregroundStyle(titleColor(item))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let body = preview.body {
                         Text(body)
                             .font(.footnote)
@@ -385,7 +392,7 @@ struct FeedTriageCard: View {
             }
 
             if askingWhy {
-                FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false })
+                FeedDownPrompt(item: item, store: store, cancel: { askingWhy = false }, sent: { askingWhy = false })
             } else {
                 FeedInlineActionsRow(
                     item: item,
@@ -405,7 +412,6 @@ struct FeedTriageCard: View {
                 .strokeBorder(borderColor(preview: preview), lineWidth: selected ? 1.5 : 1)
         }
         .opacity(faint ? 0.6 : 1)
-        .modifier(FeedAsksModifier(item: item, store: store, runner: runner))
     }
 
     @ViewBuilder
@@ -420,10 +426,12 @@ struct FeedTriageCard: View {
                 Text(timedWhen.when)
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(timedWhen.overdue ? AnyShapeStyle(look.error) : AnyShapeStyle(.primary))
+                    .fixedSize()
                 if let soon = timedWhen.soon {
                     Text(soon)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(look.success)
+                        .fixedSize()
                 }
                 let pub = FeedHomeFormat.publisher(item)
                 if !pub.isEmpty {
@@ -447,11 +455,13 @@ struct FeedTriageCard: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
                     .background(.fill.tertiary, in: Capsule())
+                    .fixedSize()
                     .accessibilityIdentifier("feedBotBadge-\(row.id)")
             }
 
             if let progress = FeedHomeFormat.progress(item) {
                 FeedRowTag(text: progress)
+                    .fixedSize()
             } else if preview.hasDraft {
                 Text("Draft ready")
                     .font(.caption2.weight(.semibold))
@@ -459,18 +469,24 @@ struct FeedTriageCard: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
                     .background(look.success.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            } else if selected && column {
-                Text("Open →")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(look.accent)
+                    .fixedSize()
             }
 
             Spacer(minLength: 4)
+
+            if selected && column {
+                Text("Open →")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(look.accentText)
+                    .fixedSize()
+                    .accessibilityLabel("Open")
+            }
 
             if let age, !age.isEmpty {
                 Text(age)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
         }
     }
