@@ -292,6 +292,7 @@ struct ThreadView: View {
         case .saveFiles: savingFiles = SaveToStudioRequest(threadId: model.threadId, seq: nil)
         case .sourcePage: if let page = session.sourcePage { push(.page(id: page.id)) }
         case .makeMain: if let conversation { makeMain(conversation) }
+        case .clearNeedsYou: clearNeedsYou()
         case .archive: finish()
         case .delete: deleting = ConversationDeletion(threadId: model.threadId, title: conversation?.conversation?.title ?? model.thread?.displayTitle ?? "")
         case .fork: Task { if let id = await model.fork() { open(.thread(id: id)) } }

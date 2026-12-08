@@ -2,7 +2,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it } from "vitest";
 import { askSpawn } from "../ask/hidden";
 import { migratedPluginDb } from "../test/migrated-db";
-import { ADOPT_RECENT, agentFork, BotThreads, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./threads";
+import { ADOPT_RECENT, agentFork, BotThreads, botActivity, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./threads";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
@@ -624,7 +624,61 @@ it("counts a thread as running only once a turn can be under way", () => {
   expect(threadRunning({ status: "pending", queuedMessageCount: 1 })).toBe(true);
   expect(threadRunning({ status: "active" })).toBe(true);
   expect(threadRunning({ status: "idle" })).toBe(false);
+  expect(threadRunning({ status: "idle", activeBackgroundAgentCount: 0 })).toBe(false);
+  expect(threadRunning({ status: "idle", activeBackgroundAgentCount: undefined })).toBe(false);
+  expect(threadRunning({ status: "idle", activeBackgroundAgentCount: 1 })).toBe(true);
   expect(workerStatus({ status: "pending", queuedMessageCount: 0 })).toBe("done");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: 0 })).toBe("done");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: undefined })).toBe("done");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: 2 })).toBe("running");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: 1, hasPendingInteraction: true })).toBe("needs-you");
+});
+
+it("counts in-thread background work in threadRunning, workerStatus, threadsView, botActivity, and facts()", async () => {
+  const now = 100 * HOUR;
+  const records = [
+    rec({ threadId: "main", isMain: true }),
+    rec({ threadId: "conv_bg" }),
+    rec({ threadId: "conv_idle" }),
+    rec({ threadId: "w_bg", kind: "worker", ownerConversationId: "main" }),
+    rec({ threadId: "w_bg_pending", kind: "worker", ownerConversationId: "main" }),
+    rec({ threadId: "w_idle", kind: "worker", ownerConversationId: "main" }),
+  ];
+  const threads = new Map<string, ThreadFacts>([
+    ["main", { id: "main", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now }],
+    ["conv_bg", { id: "conv_bg", status: "idle", activeBackgroundAgentCount: 1, updatedAt: now - HOUR }],
+    ["conv_idle", { id: "conv_idle", status: "idle", updatedAt: now - HOUR }],
+    ["w_bg", { id: "w_bg", status: "idle", activeBackgroundAgentCount: 2, updatedAt: now - HOUR }],
+    ["w_bg_pending", { id: "w_bg_pending", status: "idle", activeBackgroundAgentCount: 1, hasPendingInteraction: true, updatedAt: now - HOUR }],
+    ["w_idle", { id: "w_idle", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now - HOUR }],
+  ]);
+
+  const view = threadsView("bot_dot", records, threads, now);
+  expect(view.conversations.find((c) => c.threadId === "conv_bg")?.running).toBe(true);
+  expect(view.conversations.find((c) => c.threadId === "conv_idle")?.running).toBe(false);
+  expect(view.conversations.find((c) => c.threadId === "main")?.running).toBe(false);
+  expect(view.workers.find((w) => w.threadId === "w_bg")?.status).toBe("running");
+  expect(view.workers.find((w) => w.threadId === "w_bg_pending")?.status).toBe("needs-you");
+  expect(view.workers.find((w) => w.threadId === "w_idle")?.status).toBe("done");
+
+  expect(botActivity("bot_dot", records, threads)).toEqual({ turn: true, workers: 1 });
+
+  // Zero or undefined activeBackgroundAgentCount preserves idle behavior.
+  const allIdle = new Map<string, ThreadFacts>([
+    ["main", { id: "main", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now }],
+    ["conv_bg", { id: "conv_bg", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now - HOUR }],
+    ["conv_idle", { id: "conv_idle", status: "idle", updatedAt: now - HOUR }],
+    ["w_bg", { id: "w_bg", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now - HOUR }],
+    ["w_bg_pending", { id: "w_bg_pending", status: "idle", updatedAt: now - HOUR }],
+    ["w_idle", { id: "w_idle", status: "idle", updatedAt: now - HOUR }],
+  ]);
+  expect(botActivity("bot_dot", records, allIdle)).toEqual({ turn: false, workers: 0 });
+  expect(threadsView("bot_dot", records, allIdle, now).conversations.every((c) => !c.running)).toBe(true);
+
+  // facts() preserves activeBackgroundAgentCount from sdk.threads.list.
+  const { store } = setup([{ id: "thr_main", status: "idle", activeBackgroundAgentCount: 2 }]);
+  const loaded = await store.facts(["thr_main"]);
+  expect(loaded.get("thr_main")?.activeBackgroundAgentCount).toBe(2);
 });
 
 it("nests the Bot's own threads (runners, automation and check-in runs) in its Main's one list of workers, whatever Main they started under", () => {
@@ -720,4 +774,59 @@ it("won't adopt a Main, a runner, a project's lead or Studio's helper thread as 
   await store.classify({ id: "thr_run" });
   expect(store.workerOf("thr_run")).toBe("bot_scout");
   expect(store.workerOf("thr_main")).toBeNull();
+});
+
+it("repliedSince reads segmentLimit 4 so a worker/system message after a user reply still clears Needs you, and ignores non-user messages", async () => {
+  type Row = { kind: string; role?: string; createdAt: number; text?: string; initiator?: string; senderThreadId?: string | null };
+  let rows: Row[] = [];
+  const calls: { threadId: string; segmentLimit?: string }[] = [];
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "studio",
+    sdk: {
+      threads: {
+        timeline: (async (args: { threadId: string; segmentLimit?: string }) => {
+          calls.push(args);
+          const limit = Number(args.segmentLimit ?? "1");
+          return { rows: rows.slice(-limit) };
+        }) as never,
+      },
+    },
+  });
+  dispose.push(() => harness.lifecycle.dispose());
+  const mem = migratedPluginDb();
+  const db = mem as unknown as ReturnType<typeof bb.storage.database>;
+  bb.storage.database = () => db;
+  dispose.push(async () => { mem.close(); });
+  let now = 1_000;
+  const store = new BotThreads({ db, sdk: bb.sdk, signals: () => signals(), changed: () => {}, now: () => now });
+  db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, source, created_at, updated_at) VALUES ('conv', 'bot_dot', 'conversation', 'created', 1, 1)").run();
+
+  // Automation, system, and relayed messages must NOT clear Needs you.
+  store.setNeedsYou("conv", "Pick an option", "bot");
+  rows = [
+    { kind: "conversation", role: "user", createdAt: 2_000, initiator: "user", text: "[bb automation due:trg_1]\n\nHeartbeat check" },
+    { kind: "conversation", role: "user", createdAt: 2_500, initiator: "user", text: "[bb system]\n\n@thread:thr_w completed" },
+    { kind: "conversation", role: "user", createdAt: 3_000, initiator: "user", text: "[bb message from thread:thr_w]\n\nDone" },
+    { kind: "conversation", role: "user", createdAt: 3_500, initiator: "agent", text: "Worker update" },
+    { kind: "conversation", role: "user", createdAt: 3_600, initiator: "system", text: "System notice" },
+    { kind: "conversation", role: "user", createdAt: 3_700, initiator: "user", senderThreadId: "thr_w", text: "Relayed note" },
+  ];
+  expect(await store.repliedSince("conv")).toBe(false);
+  expect(calls.at(-1)).toEqual({ threadId: "conv", segmentLimit: "4" });
+  expect(store.get("conv")!.needsYou?.reason).toBe("Pick an option");
+
+  // A real user reply followed by system/worker messages (within segmentLimit 4) clears Needs you.
+  rows = [
+    { kind: "conversation", role: "user", createdAt: 4_000, initiator: "user", text: "Go with option A" },
+    { kind: "conversation", role: "user", createdAt: 4_100, initiator: "system", text: "[bb system]\n\n@thread:thr_w completed" },
+    { kind: "conversation", role: "user", createdAt: 4_200, initiator: "agent", text: "[bb message from thread:thr_w]\n\nWorker finished" },
+  ];
+  expect(await store.repliedSince("conv")).toBe(true);
+  expect(store.get("conv")!.needsYou).toBeNull();
+
+  // A newer mark raised after the reply stays set.
+  now = 5_000;
+  store.setNeedsYou("conv", "Confirm step 2", "bot");
+  expect(await store.repliedSince("conv")).toBe(false);
+  expect(store.get("conv")!.needsYou?.reason).toBe("Confirm step 2");
 });

@@ -39,6 +39,11 @@ struct ConversationMenuItems: View {
         if !tabActions.isEmpty {
             Section { ScreenActionItems(actions: tabActions) }
         }
+        if isConversation, conversation?.conversation?.needsYou != nil {
+            Section {
+                item("Clear 'Needs you'", "checkmark.circle", .clearNeedsYou, id: "menuClearNeedsYou")
+            }
+        }
         Section {
             item("Find in conversation", "magnifyingglass", .find, id: "menuFind")
             item("Rename", "pencil", .rename, id: "menuRename")

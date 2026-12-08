@@ -258,7 +258,12 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     void store.nameMentions(thread.id, lastAssistantText).catch(() => {});
   });
   // A turn starting or failing, or a question, is real activity (BB's updated_at isn't: the importer moves it).
-  for (const event of ["thread.active", "thread.failed"] as const) bb.events.on(event, ({ thread }) => { if (known(thread.id)) { store.touched(thread.id); threadChanged(thread.id); } });
+  for (const event of ["thread.active", "thread.failed"] as const) bb.events.on(event, ({ thread }) => {
+    if (!known(thread.id)) return;
+    store.touched(thread.id);
+    void store.repliedSince(thread.id).catch(() => false);
+    threadChanged(thread.id);
+  });
   bb.events.on("interaction.pending", ({ thread }) => { if (known(thread.id)) { store.touched(thread.id); threadChanged(thread.id, store.get(thread.id)?.kind === "conversation" ? ["needs-you"] : []); } });
 
   const facts = async (ids: readonly string[]): Promise<Map<string, ThreadFacts>> => {

@@ -211,8 +211,13 @@ struct ComposerBar<Settings: View, Send: View>: View {
     @ViewBuilder let settings: () -> Settings
     @ViewBuilder let send: () -> Send
 
-    private var oneRow: Bool { compact && attachments.isEmpty && (prominentMic || (!focused && text.isEmpty)) }
-    private var empty: Bool { text.isEmpty && attachments.isEmpty }
+    private var oneRow: Bool {
+        ComposerRow.isOneRow(compact: compact, focused: focused, text: text, hasAttachments: !attachments.isEmpty, hasStop: stop != nil)
+    }
+    private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { !hasText && attachments.isEmpty }
+    private var showMic: Bool { ComposerRow.showsMic(text: text, hasAttachments: !attachments.isEmpty, hasStop: stop != nil, talkActive: talk?.isActive == true) }
+    private var showSend: Bool { !empty || (!prominentMic && stop == nil) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -306,20 +311,22 @@ struct ComposerBar<Settings: View, Send: View>: View {
             .accessibilityLabel("Stop")
             .accessibilityIdentifier("composerStop")
         }
-        if let talk {
-            HoldToTalkMic(talk: talk, prominent: prominentMic && empty && micTint == nil, themeTint: micTint)
-        } else {
-            Button(action: dictate) {
-                Image(systemName: "mic").font(.title3).frame(width: 36, height: 36)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+        if showMic {
+            if let talk {
+                HoldToTalkMic(talk: talk, prominent: prominentMic && empty && micTint == nil, themeTint: micTint)
+            } else {
+                Button(action: dictate) {
+                    Image(systemName: "mic").font(.title3).frame(width: 36, height: 36)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Dictate")
+                .accessibilityIdentifier("composerMic")
             }
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Dictate")
-            .accessibilityIdentifier("composerMic")
         }
         if let dictation { DictationSendStatus(gate: dictation) }
-        if !(prominentMic && empty) { send().frame(minWidth: ComposerRow.button, minHeight: ComposerRow.button) }
+        if showSend { send().frame(minWidth: ComposerRow.button, minHeight: ComposerRow.button) }
     }
 }
 
@@ -330,6 +337,19 @@ enum ComposerRow {
     }
     static var headroom: CGFloat {
         max(0, button - lift - 2 * ComposerField.verticalInset - UIFont.preferredFont(forTextStyle: .body).lineHeight)
+    }
+
+    /// One-row compact layout is used only when idle and empty: no focus, no text, no attachments, and not running.
+    static func isOneRow(compact: Bool, focused: Bool, text: String, hasAttachments: Bool, hasStop: Bool) -> Bool {
+        compact && !hasAttachments && !focused && text.isEmpty && !hasStop
+    }
+
+    /// Hides the Mic while typing (or when attachments + Stop already occupy both right-side slots), keeping HoldToTalk active if in progress.
+    static func showsMic(text: String, hasAttachments: Bool = false, hasStop: Bool = false, talkActive: Bool = false) -> Bool {
+        if talkActive { return true }
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasText { return false }
+        return !(hasAttachments && hasStop)
     }
 }
 

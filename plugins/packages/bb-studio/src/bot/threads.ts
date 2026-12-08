@@ -93,8 +93,10 @@ export const WORKER_LIMIT = 30;
 export const WORKER_FINISHED_SHOWN = 30;
 const BUSY = new Set(["starting", "active", "stopping", "pending", "provisioning"]);
 
-export function threadRunning(thread: { status?: string | null; queuedMessageCount?: number } | null | undefined): boolean {
-  if (!thread || !BUSY.has(thread.status ?? "")) return false;
+export function threadRunning(thread: { status?: string | null; queuedMessageCount?: number; activeBackgroundAgentCount?: number } | null | undefined): boolean {
+  if (!thread) return false;
+  if ((thread.activeBackgroundAgentCount ?? 0) > 0) return true;
+  if (!BUSY.has(thread.status ?? "")) return false;
   return !(thread.status === "pending" && !((thread.queuedMessageCount ?? 0) > 0));
 }
 const LATEST_MAX = 160;
@@ -168,6 +170,7 @@ export interface ThreadFacts {
   modelName?: string | null;
   status?: string;
   queuedMessageCount?: number;
+  activeBackgroundAgentCount?: number;
   hasPendingInteraction?: boolean;
   environmentName?: string | null;
   environmentBranchName?: string | null;
@@ -191,6 +194,26 @@ export function forkMessageIdOf(thread: object): string | null {
     if (typeof value === "string" && value) return value;
   }
   return null;
+}
+
+/** Headers of relayed, automation, or system messages that should not count as a user reply. */
+const NON_USER_MESSAGE = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from [^\]\n]*)\]/u;
+
+type TimelineReplyRow = {
+  kind?: string;
+  role?: string;
+  createdAt?: number;
+  text?: string;
+  initiator?: string;
+  senderThreadId?: string | null;
+};
+
+function isUserReplyRow(row: TimelineReplyRow): boolean {
+  if (row.kind !== "conversation" || row.role !== "user") return false;
+  if (row.initiator !== undefined && row.initiator !== "user") return false;
+  if (row.senderThreadId) return false;
+  if (typeof row.text === "string" && NON_USER_MESSAGE.test(row.text)) return false;
+  return true;
 }
 
 /** The automation whose run started a thread, from its first message's marker. */
@@ -344,7 +367,7 @@ export function forkUndecided(fork: ThreadFacts): boolean {
 
 export type WorkerStatus = "running" | "needs-you" | "failed" | "done";
 
-export function workerStatus(thread: Pick<ThreadFacts, "status" | "hasPendingInteraction" | "queuedMessageCount"> | null | undefined): WorkerStatus {
+export function workerStatus(thread: Pick<ThreadFacts, "status" | "hasPendingInteraction" | "queuedMessageCount" | "activeBackgroundAgentCount"> | null | undefined): WorkerStatus {
   if (!thread) return "done";
   if (thread.hasPendingInteraction) return "needs-you";
   if (threadRunning(thread)) return "running";
@@ -682,7 +705,7 @@ export function foldForks(conversations: readonly ConversationView[], byId: Read
  * that, BB's record (whose updated_at the fork's importer moves) and
  * Studio's own times.
  */
-export function activityOf(rec: Pick<BotThreadRecord, "activityAt" | "latest" | "needsYou" | "createdAt">, thread: Pick<ThreadFacts, "updatedAt" | "status" | "queuedMessageCount"> | null | undefined): number {
+export function activityOf(rec: Pick<BotThreadRecord, "activityAt" | "latest" | "needsYou" | "createdAt">, thread: Pick<ThreadFacts, "updatedAt" | "status" | "queuedMessageCount" | "activeBackgroundAgentCount"> | null | undefined): number {
   // A thread in a turn right now is active now, whatever was read before.
   const live = threadRunning(thread) ? thread?.updatedAt ?? 0 : 0;
   if (rec.activityAt !== null) return Math.max(rec.activityAt, rec.needsYou?.at ?? 0, live);
@@ -1259,11 +1282,16 @@ export class BotThreads {
    * were raised: those marks go (a waiting thread's goes when it stops waiting).
    */
   async repliedSince(threadId: string): Promise<boolean> {
-    const own = (this.deps.db.prepare("SELECT MAX(at) AS at FROM bot_needs_you_flags WHERE thread_id = ? AND source IN ('bot', 'user')").get(threadId) as { at: number | null }).at;
+    const readOwn = () => (this.deps.db.prepare("SELECT MAX(at) AS at FROM bot_needs_you_flags WHERE thread_id = ? AND source IN ('bot', 'user')").get(threadId) as { at: number | null }).at;
+    const own = readOwn();
     if (own === null) return false;
-    const page = await this.deps.sdk.threads.timeline({ threadId, segmentLimit: "1" } as never).catch(() => null) as { rows?: { kind?: string; role?: string; createdAt?: number }[] } | null;
-    const replied = (page?.rows ?? []).some((row) => row.kind === "conversation" && row.role === "user" && (row.createdAt ?? 0) > own);
-    return replied ? this.setNeedsYou(threadId, null) : false;
+    const page = await this.deps.sdk.threads.timeline({ threadId, segmentLimit: "4" } as never).catch(() => null) as { rows?: TimelineReplyRow[] } | null;
+    const latestReplyAt = (page?.rows ?? []).reduce((latest, row) => (isUserReplyRow(row) && (row.createdAt ?? 0) > latest ? (row.createdAt ?? 0) : latest), 0);
+    if (latestReplyAt <= own) return false;
+    // Re-check in case a newer mark was raised while the timeline request was in flight.
+    const currentOwn = readOwn();
+    if (currentOwn === null || latestReplyAt <= currentOwn) return false;
+    return this.setNeedsYou(threadId, null);
   }
 
   /**
