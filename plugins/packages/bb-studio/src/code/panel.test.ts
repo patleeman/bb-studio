@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { canEmbedEditor, editorFrameAllow, editorView, frameIsBlank } from "./panel";
+import { canEmbedEditor, editorFrameAllow, editorView, frameIsBlank, resolveEditorUrl } from "./panel";
 
 // The page shell (its nav, the picker's address) isn't part of these.
 vi.mock("../kit/app/index", () => ({ BAR_BUTTON: "", Icon: () => null }));
@@ -49,16 +49,42 @@ describe("a frame that went blank", () => {
     expect(frameIsBlank({ contentWindow: { location: { href: "about:blank" } } as Window })).toBe(true);
   });
 
-  it("is not one showing another origin's page: the editor", () => {
+  it("is not one showing another origin's page or a loaded same-origin proxied page", () => {
     const editor = { get location(): Location { throw new Error("cross-origin"); } } as Window;
     expect(frameIsBlank({ contentWindow: editor })).toBe(false);
+    const sameOrigin = { location: { href: "https://bb.example.com/_studio-code/cws_1/?workspace=%2Frepo" } } as Window;
+    expect(frameIsBlank({ contentWindow: sameOrigin })).toBe(false);
   });
 });
 
 describe("where VS Code can show", () => {
-  it("embeds only on the computer running BB", () => {
+  it("embeds on loopback, or remotely when a proxy path is configured", () => {
     for (const host of ["localhost", "127.0.0.1", "[::1]"]) expect(canEmbedEditor(host)).toBe(true);
-    for (const host of ["homelab.tailnet.ts.net", "192.168.1.20", "bb.example.com"]) expect(canEmbedEditor(host)).toBe(false);
+    for (const host of ["homelab.tailnet.ts.net", "192.168.1.20", "bb.example.com"]) {
+      expect(canEmbedEditor(host)).toBe(false);
+      expect(canEmbedEditor(host, null)).toBe(false);
+      expect(canEmbedEditor(host, "")).toBe(false);
+      expect(canEmbedEditor(host, "/")).toBe(false);
+      expect(canEmbedEditor(host, "//evil.test")).toBe(false);
+      expect(canEmbedEditor(host, "/a//b")).toBe(false);
+      expect(canEmbedEditor(host, "no-leading-slash")).toBe(false);
+      expect(canEmbedEditor(host, "/_studio-code")).toBe(true);
+    }
+  });
+
+  it("resolves direct loopback URLs locally and proxied URLs remotely", () => {
+    const statusUrl = "http://127.0.0.1:4100/?workspace=%2Ftmp%2Fx.code-workspace&foo=1";
+    expect(resolveEditorUrl(statusUrl, "http://127.0.0.1:3000", "cws_1", "/_studio-code")).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "http://localhost:3000", "cws_1", "/_studio-code")).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", null)).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "/")).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "//evil.test")).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "/_studio-code")).toBe(
+      "https://bb.example.com/_studio-code/cws_1/?workspace=%2Ftmp%2Fx.code-workspace&foo=1",
+    );
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "/_studio-code/")).toBe(
+      "https://bb.example.com/_studio-code/cws_1/?workspace=%2Ftmp%2Fx.code-workspace&foo=1",
+    );
   });
 });
 
@@ -66,6 +92,7 @@ describe("the editor frame's clipboard", () => {
   it("allows clipboard read and write for code-server's origin only", () => {
     expect(editorFrameAllow("http://127.0.0.1:4100/?workspace=%2Ftmp%2Fx.code-workspace")).toBe("clipboard-read http://127.0.0.1:4100; clipboard-write http://127.0.0.1:4100");
     expect(editorFrameAllow("http://localhost:51234/")).toBe("clipboard-read http://localhost:51234; clipboard-write http://localhost:51234");
+    expect(editorFrameAllow("https://bb.example.com/_studio-code/cws_1/?workspace=x")).toBe("clipboard-read https://bb.example.com; clipboard-write https://bb.example.com");
   });
 });
 

@@ -27,6 +27,7 @@ import { sensitiveFolder } from "./server/folders";
 import { applyThemeEverywhere } from "./server/settings";
 import { BASE_THEME, vscodeColors, type BbTheme } from "./theme";
 import { CodeServers } from "./server/runtime";
+import { createCodeProxy, readProxyConfig } from "./server/proxy";
 import { followWorktree, missingWorktreeMessage } from "./server/worktree-sync";
 import { ThreadWatcher } from "./server/watch";
 import { WorkspaceStore } from "./server/store";
@@ -108,6 +109,26 @@ export function registerCode(bb: BbPluginApi, db: import("better-sqlite3").Datab
   });
   bb.onDispose(() => servers.dispose());
   bb.onDispose(() => bridges.closeAll());
+  const proxyConfigPaths = [join(root, "proxy.json")];
+  const hostDataDir = (bb as { server?: { experimental_dataDir?: string } }).server?.experimental_dataDir;
+  if (hostDataDir) {
+    const hostProxyPath = join(hostDataDir, "code", "proxy.json");
+    if (!proxyConfigPaths.includes(hostProxyPath)) proxyConfigPaths.push(hostProxyPath);
+  }
+  const proxyConfig = readProxyConfig({ configPaths: proxyConfigPaths, log: bb.log });
+  const proxy = proxyConfig
+    ? createCodeProxy({
+      port: proxyConfig.port,
+      path: proxyConfig.path,
+      log: bb.log,
+      resolve: (id) => {
+        const port = servers.port(id);
+        if (port !== null) return { status: "ok", port };
+        return store.get(id) ? { status: "unavailable" } : { status: "not_found" };
+      },
+    })
+    : null;
+  if (proxy) bb.onDispose(() => proxy.dispose());
   // A reload stopped every server; open views recheck and start theirs again.
   const reloaded = setTimeout(() => { try { bb.realtime.publish(CHANNEL, { id: "*" }); } catch { /* No views yet. */ } }, 1000);
   bb.onDispose(() => clearTimeout(reloaded));
@@ -217,7 +238,10 @@ export function registerCode(bb: BbPluginApi, db: import("better-sqlite3").Datab
     bridges.send(workspace.id, { type: "show", path: file, startLine, endLine: Math.max(endLine ?? startLine, startLine) });
 
   bb.rpc.register(rpcContract, {
-    "code.get": ({ id }) => ({ workspace: store.get(id), status: servers.status(id) }),
+    "code.get": async ({ id }) => {
+      if (proxy) await proxy.ready.catch(() => null);
+      return { workspace: store.get(id), status: servers.status(id), proxyPath: proxy?.path ?? null };
+    },
     "code.update": ({ id, share }) => {
       must(id);
       const workspace = store.update(id, { share });

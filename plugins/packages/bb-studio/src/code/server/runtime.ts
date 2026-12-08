@@ -110,7 +110,7 @@ export function workspaceFileName(title: string): string {
   return `${name || "Workspace"}.code-workspace`;
 }
 
-type Entry = { status: ServerStatus; child: ChildProcess | null; file: string | null; stopping: boolean };
+type Entry = { status: ServerStatus; child: ChildProcess | null; file: string | null; stopping: boolean; port: number | null };
 type Spawn = (command: string, args: string[], options: Parameters<typeof spawnProcess>[2]) => ChildProcess;
 
 export class CodeServers {
@@ -150,6 +150,12 @@ export class CodeServers {
     return this.entries.get(id)?.status ?? STOPPED;
   }
 
+  /** The loopback port of a running workspace's code-server, or null. */
+  port(id: string): number | null {
+    const entry = this.entries.get(id);
+    return entry?.status.state === "running" ? entry.port : null;
+  }
+
   /** Starts the workspace's server, or returns the running one. */
   open(workspace: Workspace): Promise<ServerStatus> {
     if (this.disposed) return Promise.resolve(STOPPED);
@@ -184,7 +190,7 @@ export class CodeServers {
       entry.stopping = true;
       this.drain(id, entry.child);
     }
-    this.set(id, { status: STOPPED, child: null, file: null, stopping: false });
+    this.set(id, { status: STOPPED, child: null, file: null, stopping: false, port: null });
     return STOPPED;
   }
 
@@ -232,7 +238,7 @@ export class CodeServers {
       check();
       const bin = await this.binary(id, check, signal);
       check();
-      this.set(id, { status: pending("starting"), child: null, file: null, stopping: false });
+      this.set(id, { status: pending("starting"), child: null, file: null, stopping: false, port: null });
       const dir = join(this.options.root, "workspaces", id);
       await mkdir(dir, { recursive: true });
       const file = join(dir, workspaceFileName(workspace.title));
@@ -272,7 +278,7 @@ export class CodeServers {
       const keep = (chunk: Buffer) => { output.push(chunk.toString()); if (output.length > 40) output.shift(); };
       started.stdout?.on("data", keep);
       started.stderr?.on("data", keep);
-      const entry: Entry = { status: pending("starting"), child: started, file, stopping: false };
+      const entry: Entry = { status: pending("starting"), child: started, file, stopping: false, port: null };
       this.set(id, entry);
       started.on("exit", (code, signal) => {
         if (this.entries.get(id)?.child !== started) return;
@@ -280,13 +286,13 @@ export class CodeServers {
         const error = entry.stopping || code === 0 ? null : `code-server exited (${signal ?? `code ${code}`}). ${tail(output)}`.trim();
         if (error) this.options.log.warn(`workspace ${id}: ${error}`);
         else if (!entry.stopping) this.options.log.info(`workspace ${id}: stopped after ${IDLE_TIMEOUT_SECONDS}s idle`);
-        this.set(id, { status: error ? { state: "failed", url: null, password: null, error } : STOPPED, child: null, file: null, stopping: false });
+        this.set(id, { status: error ? { state: "failed", url: null, password: null, error } : STOPPED, child: null, file: null, stopping: false, port: null });
       });
       const port = await waitUntilReady(started, () => listeningPort(output.join("")), check, signal);
       check();
       const origin = `http://127.0.0.1:${port}`;
       const status: ServerStatus = { state: "running", url: `${origin}/?workspace=${encodeURIComponent(file)}`, password, error: null };
-      this.set(id, { ...entry, status });
+      this.set(id, { ...entry, status, port });
       this.options.log.info(`workspace ${id}: code-server on port ${port}`);
       return status;
     } catch (cause) {
@@ -297,7 +303,7 @@ export class CodeServers {
       const current = this.entries.get(id)?.status;
       const error = current?.state === "failed" && current.error ? current.error : cause instanceof Error ? cause.message : String(cause);
       const status: ServerStatus = { state: "failed", url: null, password: null, error };
-      this.set(id, { status, child: null, file: null, stopping: false });
+      this.set(id, { status, child: null, file: null, stopping: false, port: null });
       return status;
     }
   }
@@ -318,7 +324,7 @@ export class CodeServers {
       return bin;
     }
     check();
-    this.set(id, { status: pending("installing"), child: null, file: null, stopping: false });
+    this.set(id, { status: pending("installing"), child: null, file: null, stopping: false, port: null });
     // An aborted install must finish its staging cleanup before a replacement.
     if (this.installing?.controller.signal.aborted) await abortable(this.installing.promise.catch(() => ""), signal);
     check();

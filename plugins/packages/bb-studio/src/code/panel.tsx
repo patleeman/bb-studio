@@ -11,13 +11,38 @@ import { showBbPreview } from "./bb-preview";
 import { useStudioOpen } from "../ui/studio-open";
 import { CHOOSE_PATH, noteWorkspaceTitle } from "./page-title";
 
-/**
- * VS Code answers on the computer running BB, at 127.0.0.1. Only a BB page
- * served from that computer can reach it; phones and other computers get the
- * read-only browser instead.
- */
-export function canEmbedEditor(hostname: string): boolean {
+function isLoopbackHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
+}
+
+function isValidProxyPath(proxyPath?: string | null): proxyPath is string {
+  if (typeof proxyPath !== "string") return false;
+  if (!proxyPath.startsWith("/") || proxyPath.startsWith("//") || /\/{2,}/.test(proxyPath)) return false;
+  if (/[\x00-\x1f\x7f\s?#]/.test(proxyPath) || proxyPath.includes("..")) return false;
+  return proxyPath.replace(/\/+$/, "").length > 0;
+}
+
+/**
+ * VS Code answers on the computer running BB, at 127.0.0.1. A BB page served
+ * from that computer reaches it directly; remote clients can embed it when a
+ * reverse proxy path (e.g. `/_studio-code`) is configured, otherwise they get
+ * the read-only file browser.
+ */
+export function canEmbedEditor(hostname: string, proxyPath?: string | null): boolean {
+  return isLoopbackHost(hostname) || isValidProxyPath(proxyPath);
+}
+
+/**
+ * Resolves the editor URL for the current browser origin. Loopback clients
+ * connect directly to code-server; remote clients go through the configured
+ * reverse proxy prefix while keeping query parameters (such as `?workspace=...`).
+ */
+export function resolveEditorUrl(statusUrl: string, origin: string, workspaceId: string, proxyPath?: string | null): string {
+  const host = new URL(origin).hostname;
+  if (isLoopbackHost(host) || !isValidProxyPath(proxyPath)) return statusUrl;
+  const { search } = new URL(statusUrl);
+  const prefix = proxyPath.replace(/\/+$/, "");
+  return `${origin}${prefix}/${encodeURIComponent(workspaceId)}/${search}`;
 }
 
 export function editorFrameAllow(url: string): string {
@@ -46,9 +71,12 @@ function useShown(ref: RefObject<HTMLElement | null>): boolean {
  */
 export function signIn(url: string, password: string, target: string): void {
   const address = new URL(url);
+  const basePath = address.pathname.replace(/\/+$/, "");
   const form = document.createElement("form");
   form.method = "POST";
-  form.action = `${address.origin}/login?to=${encodeURIComponent(`${address.pathname}${address.search}`)}`;
+  form.action = basePath
+    ? `${address.origin}${basePath}/login?to=${encodeURIComponent(`./${address.search}`)}`
+    : `${address.origin}/login?to=${encodeURIComponent(`${address.pathname}${address.search}`)}`;
   form.target = target;
   form.style.display = "none";
   const field = document.createElement("input");
@@ -143,11 +171,12 @@ export function WorkspaceView({ id, onWorkspace, onChoose: chooseFrom }: { id: s
   const rpc = useRpc<CodeContract>();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [proxyPath, setProxyPath] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
   /** Why the server refused to start VS Code at all (code.open failed). */
   const [openError, setOpenError] = useState("");
   const [version, setVersion] = useState(0);
-  const embed = canEmbedEditor(window.location.hostname);
+  const embed = canEmbedEditor(window.location.hostname, proxyPath);
   useThemeSync(embed);
   // An open editor restyles in place. One too old to reloads, keeping its open files.
   const [frameLoad, setFrameLoad] = useState(0);
@@ -191,7 +220,13 @@ export function WorkspaceView({ id, onWorkspace, onChoose: chooseFrom }: { id: s
   useEffect(() => {
     let live = true;
     rpc.call("code.get", { id }).then(
-      (result) => { if (!live) return; setWorkspace(result.workspace); setStatus(result.status); setLoadError(result.workspace ? "" : "Workspace not found."); },
+      (result) => {
+        if (!live) return;
+        setWorkspace(result.workspace);
+        setStatus(result.status);
+        setProxyPath(result.proxyPath ?? null);
+        setLoadError(result.workspace ? "" : "Workspace not found.");
+      },
       (error) => { if (live) setLoadError(errorMessage(error)); },
     );
     return () => { live = false; };
@@ -249,7 +284,7 @@ export function WorkspaceView({ id, onWorkspace, onChoose: chooseFrom }: { id: s
       </div>
     </div>
   );
-  const url = status?.state === "running" ? status.url : null;
+  const url = status?.state === "running" && status.url ? resolveEditorUrl(status.url, window.location.origin, id, proxyPath) : null;
   const password = status?.state === "running" ? status.password : null;
   return (
     <div data-studio-code-view={view} className="studio-root flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
