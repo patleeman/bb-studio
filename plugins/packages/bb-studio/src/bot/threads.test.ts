@@ -2,7 +2,7 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it } from "vitest";
 import { askSpawn } from "../ask/hidden";
 import { migratedPluginDb } from "../test/migrated-db";
-import { ADOPT_RECENT, agentFork, BotThreads, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./threads";
+import { ADOPT_RECENT, agentFork, BotThreads, botActivity, botNeedsYou, botOwnThread, classifyThread, forkMessageIdOf, latestLine, olderView, repoTag, threadRunning, threadsView, workerStatus, WORKER_FINISHED_SHOWN, type Signals, type ThreadFacts } from "./threads";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
@@ -624,7 +624,61 @@ it("counts a thread as running only once a turn can be under way", () => {
   expect(threadRunning({ status: "pending", queuedMessageCount: 1 })).toBe(true);
   expect(threadRunning({ status: "active" })).toBe(true);
   expect(threadRunning({ status: "idle" })).toBe(false);
+  expect(threadRunning({ status: "idle", activeBackgroundAgentCount: 0 })).toBe(false);
+  expect(threadRunning({ status: "idle", activeBackgroundAgentCount: undefined })).toBe(false);
+  expect(threadRunning({ status: "idle", activeBackgroundAgentCount: 1 })).toBe(true);
   expect(workerStatus({ status: "pending", queuedMessageCount: 0 })).toBe("done");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: 0 })).toBe("done");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: undefined })).toBe("done");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: 2 })).toBe("running");
+  expect(workerStatus({ status: "idle", activeBackgroundAgentCount: 1, hasPendingInteraction: true })).toBe("needs-you");
+});
+
+it("counts in-thread background work in threadRunning, workerStatus, threadsView, botActivity, and facts()", async () => {
+  const now = 100 * HOUR;
+  const records = [
+    rec({ threadId: "main", isMain: true }),
+    rec({ threadId: "conv_bg" }),
+    rec({ threadId: "conv_idle" }),
+    rec({ threadId: "w_bg", kind: "worker", ownerConversationId: "main" }),
+    rec({ threadId: "w_bg_pending", kind: "worker", ownerConversationId: "main" }),
+    rec({ threadId: "w_idle", kind: "worker", ownerConversationId: "main" }),
+  ];
+  const threads = new Map<string, ThreadFacts>([
+    ["main", { id: "main", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now }],
+    ["conv_bg", { id: "conv_bg", status: "idle", activeBackgroundAgentCount: 1, updatedAt: now - HOUR }],
+    ["conv_idle", { id: "conv_idle", status: "idle", updatedAt: now - HOUR }],
+    ["w_bg", { id: "w_bg", status: "idle", activeBackgroundAgentCount: 2, updatedAt: now - HOUR }],
+    ["w_bg_pending", { id: "w_bg_pending", status: "idle", activeBackgroundAgentCount: 1, hasPendingInteraction: true, updatedAt: now - HOUR }],
+    ["w_idle", { id: "w_idle", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now - HOUR }],
+  ]);
+
+  const view = threadsView("bot_dot", records, threads, now);
+  expect(view.conversations.find((c) => c.threadId === "conv_bg")?.running).toBe(true);
+  expect(view.conversations.find((c) => c.threadId === "conv_idle")?.running).toBe(false);
+  expect(view.conversations.find((c) => c.threadId === "main")?.running).toBe(false);
+  expect(view.workers.find((w) => w.threadId === "w_bg")?.status).toBe("running");
+  expect(view.workers.find((w) => w.threadId === "w_bg_pending")?.status).toBe("needs-you");
+  expect(view.workers.find((w) => w.threadId === "w_idle")?.status).toBe("done");
+
+  expect(botActivity("bot_dot", records, threads)).toEqual({ turn: true, workers: 1 });
+
+  // Zero or undefined activeBackgroundAgentCount preserves idle behavior.
+  const allIdle = new Map<string, ThreadFacts>([
+    ["main", { id: "main", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now }],
+    ["conv_bg", { id: "conv_bg", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now - HOUR }],
+    ["conv_idle", { id: "conv_idle", status: "idle", updatedAt: now - HOUR }],
+    ["w_bg", { id: "w_bg", status: "idle", activeBackgroundAgentCount: 0, updatedAt: now - HOUR }],
+    ["w_bg_pending", { id: "w_bg_pending", status: "idle", updatedAt: now - HOUR }],
+    ["w_idle", { id: "w_idle", status: "idle", updatedAt: now - HOUR }],
+  ]);
+  expect(botActivity("bot_dot", records, allIdle)).toEqual({ turn: false, workers: 0 });
+  expect(threadsView("bot_dot", records, allIdle, now).conversations.every((c) => !c.running)).toBe(true);
+
+  // facts() preserves activeBackgroundAgentCount from sdk.threads.list.
+  const { store } = setup([{ id: "thr_main", status: "idle", activeBackgroundAgentCount: 2 }]);
+  const loaded = await store.facts(["thr_main"]);
+  expect(loaded.get("thr_main")?.activeBackgroundAgentCount).toBe(2);
 });
 
 it("nests the Bot's own threads (runners, automation and check-in runs) in its Main's one list of workers, whatever Main they started under", () => {

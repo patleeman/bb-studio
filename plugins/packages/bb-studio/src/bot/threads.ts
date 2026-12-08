@@ -93,8 +93,10 @@ export const WORKER_LIMIT = 30;
 export const WORKER_FINISHED_SHOWN = 30;
 const BUSY = new Set(["starting", "active", "stopping", "pending", "provisioning"]);
 
-export function threadRunning(thread: { status?: string | null; queuedMessageCount?: number } | null | undefined): boolean {
-  if (!thread || !BUSY.has(thread.status ?? "")) return false;
+export function threadRunning(thread: { status?: string | null; queuedMessageCount?: number; activeBackgroundAgentCount?: number } | null | undefined): boolean {
+  if (!thread) return false;
+  if ((thread.activeBackgroundAgentCount ?? 0) > 0) return true;
+  if (!BUSY.has(thread.status ?? "")) return false;
   return !(thread.status === "pending" && !((thread.queuedMessageCount ?? 0) > 0));
 }
 const LATEST_MAX = 160;
@@ -168,6 +170,7 @@ export interface ThreadFacts {
   modelName?: string | null;
   status?: string;
   queuedMessageCount?: number;
+  activeBackgroundAgentCount?: number;
   hasPendingInteraction?: boolean;
   environmentName?: string | null;
   environmentBranchName?: string | null;
@@ -344,7 +347,7 @@ export function forkUndecided(fork: ThreadFacts): boolean {
 
 export type WorkerStatus = "running" | "needs-you" | "failed" | "done";
 
-export function workerStatus(thread: Pick<ThreadFacts, "status" | "hasPendingInteraction" | "queuedMessageCount"> | null | undefined): WorkerStatus {
+export function workerStatus(thread: Pick<ThreadFacts, "status" | "hasPendingInteraction" | "queuedMessageCount" | "activeBackgroundAgentCount"> | null | undefined): WorkerStatus {
   if (!thread) return "done";
   if (thread.hasPendingInteraction) return "needs-you";
   if (threadRunning(thread)) return "running";
@@ -682,7 +685,7 @@ export function foldForks(conversations: readonly ConversationView[], byId: Read
  * that, BB's record (whose updated_at the fork's importer moves) and
  * Studio's own times.
  */
-export function activityOf(rec: Pick<BotThreadRecord, "activityAt" | "latest" | "needsYou" | "createdAt">, thread: Pick<ThreadFacts, "updatedAt" | "status" | "queuedMessageCount"> | null | undefined): number {
+export function activityOf(rec: Pick<BotThreadRecord, "activityAt" | "latest" | "needsYou" | "createdAt">, thread: Pick<ThreadFacts, "updatedAt" | "status" | "queuedMessageCount" | "activeBackgroundAgentCount"> | null | undefined): number {
   // A thread in a turn right now is active now, whatever was read before.
   const live = threadRunning(thread) ? thread?.updatedAt ?? 0 : 0;
   if (rec.activityAt !== null) return Math.max(rec.activityAt, rec.needsYou?.at ?? 0, live);
