@@ -75,8 +75,6 @@ struct ThreadView: View {
     @ObservedObject private var router = Router.shared
     /// The Workbench over the rows (between the title and the composer); nil shows the chat.
     let workbench: (() -> AnyView)?
-    /// One column: a sideways swipe on the chat flips to the Workbench.
-    let flips: Bool
     @State var sideThreads: [String: BotSideThread] = [:]
     /// Forks made here this session, kept on their message until Studio lists them.
     @State var madeForks: [String: String] = [:]
@@ -114,9 +112,8 @@ struct ThreadView: View {
     /// re-assigning `composerHost`/`topHost` rootViews.
     @State var chromeTick = ChromeTick()
 
-    init(session: ConversationSession, workbench: (() -> AnyView)? = nil, flips: Bool = false) {
+    init(session: ConversationSession, workbench: (() -> AnyView)? = nil) {
         self.session = session
-        self.flips = flips
         model = session.model
         talk = session.talk
         self.workbench = workbench
@@ -507,9 +504,6 @@ struct ThreadView: View {
     func push(_ route: Route) {
         if let shell { shell.push(route) } else { app.push(route) }
     }
-
-    /// A swipe this far (or flung this far) flips Chat and Workbench.
-    static let flipDistance: CGFloat = 60
 
     /// Lines past this get hard to follow on an iPad or a wide window.
     private static let readableWidth: CGFloat = 760

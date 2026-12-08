@@ -6,8 +6,8 @@ import SwiftUI
 /// (round 8). A long press on the Workbench button opens the Workbench
 /// menu: the tabs, the desktop's New page, New whiteboard, New design, New
 /// app, Open link and New tab…; what it adds opens shown. The Workbench shows in the chat's place with the composer
-/// kept; its title is then the tab, which opens the tab menu. The button or
-/// a sideways swipe flips Chat and Workbench.
+/// kept; its title is then the tab, which opens the tab menu. The button
+/// flips Chat and Workbench.
 ///
 /// Beside two pages (`pane`, the open Duo) the chat is alone: the Workbench
 /// is the side pane's, its tab's actions first in ⋯, and the Workbench
@@ -50,7 +50,7 @@ struct ConversationScreen: View {
     private var showsTabActions: Bool { showsWorkbench || (pane && !atEdge) }
 
     var body: some View {
-        ThreadView(session: session, workbench: showsWorkbench ? { AnyView(workbenchView) } : nil, flips: !pane)
+        ThreadView(session: session, workbench: showsWorkbench ? { AnyView(workbenchView) } : nil)
             .id(threadId)
             // A pane left of another: its stack still hands it the window's
             // trailing inset (the status column, a screen away), which it never reaches.
@@ -164,11 +164,6 @@ struct ConversationScreen: View {
                       projectId: model.thread?.projectId,
                       openThread: { router.push(.thread(id: $0)) },
                       actionsChanged: { if session.tabActions != $0 { session.tabActions = $0 } })
-            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
-                // A swipe to the right, back to the chat; not a scroll.
-                let dx = drag.predictedEndTranslation.width
-                if dx > ThreadView.flipDistance * 2, abs(drag.translation.width) > abs(drag.translation.height) * 2 { flip(to: false) }
-            })
     }
 
     /// The Workbench button's name, with its tab count: SwiftUI's toolbar items take no badge.
