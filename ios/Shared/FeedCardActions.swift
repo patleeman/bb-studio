@@ -21,6 +21,18 @@ public struct FeedCardAction: Identifiable, Equatable, Sendable {
     /// Done, or an event's call link), since its `feed.act` can't.
     public var viaDone = false
 
+    public init(id: String, label: String, kind: Kind, href: String? = nil, outcome: String? = nil,
+                confirm: String? = nil, ask: Ask? = nil, viaDone: Bool = false) {
+        self.id = id
+        self.label = label
+        self.kind = kind
+        self.href = href
+        self.outcome = outcome
+        self.confirm = confirm
+        self.ask = ask
+        self.viaDone = viaDone
+    }
+
     public static let snoozeId = "snooze"
     public static let wontDoId = "wont_do"
 

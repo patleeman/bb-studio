@@ -77,9 +77,8 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
     /// BotScopePills on Home (defaults to All), Library (defaults to All with bot badges), and Memory (defaults to active bot, switches to All).
     func testBotScopePillsAcrossHomeLibraryAndMemory() {
         launch(["-qaFeedDemo", "-qaMultiBotFeed"])
-        // Home defaults to All: both Juniper and Home items show
+        // Home defaults to All: Juniper item visible at top and BotScopePills present
         XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 30), "Juniper item in All")
-        XCTAssertTrue(any("feedRow-fd_home_quote").waitForExistence(timeout: 10), "Home item in All")
         XCTAssertTrue(any("botScopePills").exists, "BotScopePills on Home")
 
         // Filter Home to Home bot only
@@ -89,9 +88,12 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(any("feedRow-fd_home_quote").waitForExistence(timeout: 10), "Home item remains")
         XCTAssertTrue(any("feedRow-fd_email").waitForNonExistence(timeout: 10), "Juniper item filtered out")
 
-        // Back to All
+        // Back to All: Juniper item returns and scrolling reaches the Home item in All
         app.buttons["botScopePill-all"].tap()
         XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 10), "Juniper item back in All")
+        let homeItem = any("feedRow-fd_home_quote")
+        for _ in 0..<8 where !homeItem.exists { app.swipeUp() }
+        XCTAssertTrue(homeItem.waitForExistence(timeout: 10), "Home item in All")
 
         // Library defaults to All: both Juniper and Home items show
         app.tab("Library").tap()
@@ -113,5 +115,17 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         let homeSection = any("memoryBotSection-bot_home")
         for _ in 0..<4 where !homeSection.exists { app.swipeUp() }
         XCTAssertTrue(homeSection.waitForExistence(timeout: 10), "Home section in All Memory")
+    }
+
+    /// Tapping an inline card action directly in Home's List triages the item without opening FeedItemScreen.
+    func testInlineCardActionTriagesWithoutOpeningDetail() {
+        launch(["-qaFeedDemo"])
+        XCTAssertTrue(any("feedRow-fd_overdue").waitForExistence(timeout: 30), "Overdue card on Home")
+        let complete = app.buttons["feedCardSecond-fd_overdue"]
+        XCTAssertTrue(complete.waitForExistence(timeout: 5), "Inline Complete button on overdue card")
+        complete.tap()
+        XCTAssertTrue(any("feedRow-fd_overdue").waitForNonExistence(timeout: 10), "Inline Complete clears card from Home")
+        XCTAssertFalse(any("feedItemScreen").exists, "Inline action does not push FeedItemScreen")
+        XCTAssertTrue(any("feedToastUndo").waitForExistence(timeout: 5), "Undo toast appears after inline triage")
     }
 }

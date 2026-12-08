@@ -483,6 +483,7 @@ struct FeedMoreMenu: View {
     let store: FeedStore
     let actions: [FeedCardAction]
     var feedback = true
+    var compact = false
     let runner: FeedActionRunner
     let askWhy: () -> Void
 
@@ -505,11 +506,20 @@ struct FeedMoreMenu: View {
                 }
             }
         } label: {
-            FeedRoundLabel(symbol: "ellipsis")
+            if compact {
+                Image(systemName: "ellipsis")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 34, minHeight: 34)
+                    .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(.rect)
+            } else {
+                FeedRoundLabel(symbol: "ellipsis")
+            }
         }
         .menuOrder(.fixed)
         .accessibilityLabel("More")
-        .accessibilityIdentifier("feedMore")
+        .accessibilityIdentifier(compact ? "feedCardMore-\(item.id ?? "")" : "feedMore")
     }
 
     @ViewBuilder private func menuItem(_ action: FeedCardAction) -> some View {
@@ -578,7 +588,9 @@ struct FeedDownPrompt: View {
                 .background(.fill.quaternary, in: .rect(cornerRadius: 10))
                 .accessibilityIdentifier("feedDownNote")
             HStack {
-                Button("Cancel", action: cancel).accessibilityIdentifier("feedDownCancel")
+                Button("Cancel", action: cancel)
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("feedDownCancel")
                 Spacer()
                 Button("Send") {
                     let why = reason ?? (note.isEmpty ? nil : .other)
@@ -624,5 +636,162 @@ struct FlowChips: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen == reason ? .isSelected : [])
         .accessibilityIdentifier("feedReason-\(reason.rawValue)")
+    }
+}
+
+// MARK: Inline triage card actions
+
+/// Resolved inline actions for a Home triage card: primary button, inline
+/// secondary button (second action or Snooze), and remaining actions for ⋯.
+struct FeedCardActionSet: Equatable {
+    let primary: FeedCardAction?
+    let secondary: FeedCardAction?
+    let more: [FeedCardAction]
+
+    static func resolve(for item: Studio.FeedItem) -> FeedCardActionSet {
+        let actions = item.cardActions
+        let primary: FeedCardAction?
+        if let first = actions.first {
+            primary = first
+        } else if let link = item.link, let href = link.href {
+            primary = FeedCardAction(id: "open_link", label: link.label?.nilIfEmpty ?? "Open thread", kind: .link, href: href)
+        } else {
+            primary = nil
+        }
+
+        let secondary: FeedCardAction?
+        if let second = item.secondAction {
+            secondary = second
+        } else if let snooze = actions.first(where: { $0.kind == .snooze }), snooze.id != primary?.id {
+            secondary = snooze
+        } else if primary?.kind != .snooze {
+            secondary = FeedCardAction(id: FeedCardAction.snoozeId, label: "Snooze", kind: .snooze)
+        } else {
+            secondary = nil
+        }
+
+        let shownIds = Set([primary?.id, secondary?.id].compactMap(\.self))
+        let more = actions.filter { !shownIds.contains($0.id) }
+        return FeedCardActionSet(primary: primary, secondary: secondary, more: more)
+    }
+}
+
+/// Press-feedback button style for inline card buttons inside a List row.
+private struct FeedInlinePillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// Compact inline action bar at the bottom of a Home triage card:
+/// primary action + secondary/Snooze + trailing ⋯ menu.
+struct FeedInlineActionsRow: View {
+    let item: Studio.FeedItem
+    let store: FeedStore
+    let needsAttention: Bool
+    let runner: FeedActionRunner
+    let askWhy: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let set = FeedCardActionSet.resolve(for: item)
+        let id = item.id ?? ""
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                if let primary = set.primary {
+                    primaryButton(primary, id: id).fixedSize(horizontal: true, vertical: false)
+                }
+                if let secondary = set.secondary {
+                    secondaryButton(secondary, id: id).fixedSize(horizontal: true, vertical: false)
+                }
+                Spacer(minLength: 4)
+                moreMenu(actions: set.more)
+            }
+            HStack(spacing: 8) {
+                if let primary = set.primary {
+                    primaryButton(primary, id: id).layoutPriority(1)
+                }
+                Spacer(minLength: 4)
+                moreMenu(actions: set.secondary.map { [$0] + set.more } ?? set.more)
+            }
+        }
+    }
+
+    private func moreMenu(actions: [FeedCardAction]) -> some View {
+        FeedMoreMenu(item: item, store: store, actions: actions, feedback: true, compact: true, runner: runner, askWhy: askWhy)
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .layoutPriority(2)
+    }
+
+    @ViewBuilder
+    private func primaryButton(_ action: FeedCardAction, id: String) -> some View {
+        let disabled = (action.needsPublisher && store.busy(item)) || store.primaryBlocked(item) != nil
+        let tint = needsAttention ? look.needsYou : look.success
+        Button { runner.run(action) } label: {
+            Text(FeedPrimaryButton.label(action, item: item, store: store))
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(disabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .frame(minHeight: 34)
+                .background(
+                    disabled ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(tint.opacity(0.18)),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .contentShape(.rect)
+        }
+        .buttonStyle(FeedInlinePillButtonStyle())
+        .disabled(disabled)
+        .accessibilityHint(store.primaryBlocked(item) ?? "")
+        .accessibilityIdentifier("feedCardPrimary-\(id)")
+    }
+
+    @ViewBuilder
+    private func secondaryButton(_ action: FeedCardAction, id: String) -> some View {
+        if action.kind == .snooze {
+            Menu {
+                ForEach(FeedSnooze.choices(now: Date())) { choice in
+                    Button { store.snooze(item, until: choice.until) } label: {
+                        Text(choice.title)
+                        Text(FeedSnooze.menuTime(choice.until, now: Date()))
+                    }
+                    .accessibilityIdentifier("feedCardSnooze-\(choice.id)")
+                }
+                Button("Pick a time…") { runner.asks.step = .snooze }
+                    .accessibilityIdentifier("feedCardSnoozePick")
+            } label: {
+                Text(action.label)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 34)
+                    .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.borderless)
+            .menuOrder(.fixed)
+            .accessibilityIdentifier("feedCardSecond-\(id)")
+        } else {
+            let disabled = action.needsPublisher && store.busy(item)
+            Button { runner.run(action) } label: {
+                Text(action.label)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .foregroundStyle(disabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 34)
+                    .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(FeedInlinePillButtonStyle())
+            .disabled(disabled)
+            .accessibilityIdentifier("feedCardSecond-\(id)")
+        }
     }
 }
