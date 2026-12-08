@@ -32,6 +32,7 @@ vi.mock("./file-browser", () => ({ FileBrowser: () => <p>Files</p> }));
 
 import WorkspaceRoute from "./route";
 import { CHOOSE_PATH, useCodePageTitle } from "./page-title";
+import { signIn } from "./panel";
 
 const workspace = (over: object = {}) => ({ id: "cws_1", title: "bb-studio", projectId: "proj_1", threadId: null, folderKey: "project:proj_1", trusted: true, share: true, folders: ["/repo"], archived: false, createdAt: 1, updatedAt: 1, ...over });
 const stopped = { state: "stopped", url: null, password: null, error: null };
@@ -204,5 +205,49 @@ describe("the picker, when there is nothing to open", () => {
     state.call = async () => ({ workspaces: [] });
     await show("choose");
     expect(text()).toContain("Nothing to open");
+  });
+});
+
+describe("remote embedding via reverse proxy", () => {
+  it("posts sign-in to /login?to=... for root URLs and <subpath>/login?to=./... for proxied URLs", () => {
+    const actions: string[] = [];
+    submit.mockImplementation(function (this: HTMLFormElement) { actions.push(this.action); });
+    signIn("http://127.0.0.1:4100/?workspace=x", "pw", "frame_1");
+    signIn("https://remote.example.test/_studio-code/cws_1/?workspace=x", "pw", "frame_2");
+    expect(actions).toEqual([
+      "http://127.0.0.1:4100/login?to=%2F%3Fworkspace%3Dx",
+      "https://remote.example.test/_studio-code/cws_1/login?to=.%2F%3Fworkspace%3Dx",
+    ]);
+  });
+
+  it("embeds the proxied editor on a remote host when proxyPath is set, and falls back to the file browser when not", async () => {
+    const originalLocation = window.location;
+    const setLocation = (href: string) => {
+      const url = new URL(href);
+      Object.defineProperty(window, "location", { configurable: true, value: url });
+    };
+    try {
+      setLocation("https://remote.example.test/plugins/studio/vscode/cws_1");
+      state.call = async (method) => {
+        if (method === "code.get") return { workspace: workspace(), status: running, proxyPath: null };
+        throw new Error(`unexpected ${method}`);
+      };
+      await show("cws_1");
+      expect(frame()).toBeNull();
+      expect(text()).toContain("Files");
+
+      const actions: string[] = [];
+      submit.mockImplementation(function (this: HTMLFormElement) { actions.push(this.action); });
+      state.call = async (method) => {
+        if (method === "code.get") return { workspace: workspace(), status: running, proxyPath: "/_studio-code" };
+        throw new Error(`unexpected ${method}`);
+      };
+      await show("cws_2");
+      expect(frame()).not.toBeNull();
+      expect(frame()!.getAttribute("allow")).toBe("clipboard-read https://remote.example.test; clipboard-write https://remote.example.test");
+      expect(actions).toEqual(["https://remote.example.test/_studio-code/cws_2/login?to=.%2F%3Fworkspace%3Dx"]);
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
   });
 });
