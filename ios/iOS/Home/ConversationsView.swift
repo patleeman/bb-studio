@@ -88,7 +88,11 @@ struct ConversationsView: View {
                 ForEach(lines) { line in
                     HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
-                        .contextMenu { archiveAction(line.threadId, in: sectionView) }
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) { clearNeedsYouAction(line) }
+                        .contextMenu {
+                            clearNeedsYouAction(line)
+                            archiveAction(line.threadId, in: sectionView)
+                        }
                     if let nest = nests.nests[line.threadId] {
                         HomeWorkerLines(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
                     }
@@ -108,7 +112,11 @@ struct ConversationsView: View {
             ForEach(lines) { line in
                 HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
-                    .contextMenu { archiveAction(line.threadId, in: sectionView) }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) { clearNeedsYouAction(line) }
+                    .contextMenu {
+                        clearNeedsYouAction(line)
+                        archiveAction(line.threadId, in: sectionView)
+                    }
                 // Its workers are rows of their own: the conversation's Archive isn't theirs.
                 if let nest = nests.nests[line.threadId] {
                     HomeWorkerLines(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
@@ -126,7 +134,27 @@ struct ConversationsView: View {
         router.open(item: item, botId: botId)
     }
 
-    /// Archive is the row's one action, behind a swipe or a long press. Delete
+    @ViewBuilder private func clearNeedsYouAction(_ line: BotConversationLine) -> some View {
+        if line.needsYou != nil {
+            Button { clearNeedsYou(line.threadId) } label: { Label("Clear", systemImage: "checkmark.circle") }
+                .tint(.green)
+                .accessibilityIdentifier("homeClearNeedsYou-\(line.threadId)")
+        }
+    }
+
+    private func clearNeedsYou(_ threadId: String) {
+        let client = app.client
+        Task {
+            do {
+                try await client.clearNeedsYou(threadId: threadId)
+                await store.refresh()
+            } catch {
+                app.flash("It didn't clear: " + BBClient.describe(error, server: client.baseURL))
+            }
+        }
+    }
+
+    /// Archive is the row's trailing action, behind a swipe or a long press. Delete
     /// is only in the conversation's ⋯ menu, behind a confirm with a pause.
     @ViewBuilder private func archiveAction(_ threadId: String, in sectionView: BotThreadsView?) -> some View {
         if let conversation = sectionView?.conversations.first(where: { $0.threadId == threadId }), ConversationFinish.canRemove(conversation) {

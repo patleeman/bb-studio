@@ -310,7 +310,7 @@ struct FeedAskEditChoice: View {
     }
 }
 
-/// "Ask [Comms ▾] about this…" and send.
+/// Two-row Ask composer: full-width question field on top, target picker and send button underneath.
 struct FeedAskField: View {
     let item: Studio.FeedItem
     let store: FeedStore
@@ -320,24 +320,30 @@ struct FeedAskField: View {
 
     var body: some View {
         @Bindable var chat = chat
-        HStack(spacing: 8) {
-            Text("Ask").foregroundStyle(.secondary)
-            FeedAskPicker(chat: chat)
-            TextField("about this…", text: $chat.question, axis: .vertical)
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Ask about this…", text: $chat.question, axis: .vertical)
                 .lineLimit(1...4)
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(send)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
                 .accessibilityIdentifier("feedAskField")
-            Button(action: send) { Image(systemName: "arrow.up").font(.footnote.weight(.bold)).frame(width: 28, height: 28) }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.circle)
-                .disabled(sending || chat.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("Ask")
-                .accessibilityIdentifier("feedAskSend")
+            HStack(spacing: 8) {
+                FeedAskPicker(chat: chat)
+                Spacer(minLength: 4)
+                Button(action: send) { Image(systemName: "arrow.up").font(.footnote.weight(.bold)).frame(width: 28, height: 28) }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+                    .disabled(sending || chat.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Ask")
+                    .accessibilityIdentifier("feedAskSend")
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .padding(.bottom, 6)
         }
         .font(.subheadline)
-        .padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 5)
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20))
         .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.separator, lineWidth: 0.5) }
     }

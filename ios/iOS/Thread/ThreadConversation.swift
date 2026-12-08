@@ -189,4 +189,18 @@ extension ThreadView {
             }
         }
     }
+
+    /// Clears a conversation's "Needs you" mark (`needsYou.handled`) and refreshes the list.
+    func clearNeedsYou() {
+        let threadId = model.threadId
+        let client = app.client
+        Task {
+            do {
+                try await client.clearNeedsYou(threadId: threadId)
+                shell?.refresh()
+            } catch {
+                app.flash("It didn't clear: " + BBClient.describe(error, server: client.baseURL))
+            }
+        }
+    }
 }
