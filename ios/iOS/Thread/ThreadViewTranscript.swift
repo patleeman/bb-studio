@@ -129,7 +129,8 @@ extension ThreadView {
         guard model.loaded else { return [] }
         let pending = outbox.messages(for: model.threadId)
         let items = conversation != nil ? ConversationText.clean(model.shownItems) : model.shownItems
-        let rows = ThreadTranscriptRow.thread(items: items, hasOlder: model.hasOlder, unread: unreadItem(in: items), match: currentMatch,
+        let rows = ThreadTranscriptRow.thread(items: items, hasOlder: model.hasOlder, loadingOlder: model.loadingOlder,
+            unread: unreadItem(in: items), match: currentMatch,
             editableId: worker == nil ? lastUserRowId : nil, pending: pending, interactions: shownInteractions,
             working: showsWorking, thinking: model.shelf.thinking, sideThreads: conversation != nil ? sideThreads : [:],
             handoff: session.ask?.handoff)
@@ -161,7 +162,8 @@ extension ThreadView {
                 if id == conversation.mainThreadId { return "Main" }
                 if id == conversation.threadId { return conversation.conversation?.title }
                 return conversation.allWorkers.first { $0.threadId == id }?.title
-            })
+            },
+            loadOlder: { transcriptV2LoadOlder() })
     }
 
     private var transcriptV2Chrome: TranscriptChrome {

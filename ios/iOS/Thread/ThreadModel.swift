@@ -105,7 +105,12 @@ final class ThreadModel: ObservableObject {
     }
 
     private var olderCursor: TimelineCursor?
-    private var loadingOlder = false
+    private(set) var loadingOlder = false {
+        didSet { if loadingOlder != oldValue { rowsBox.version &+= 1 } }
+    }
+    /// Maximum number of older pages auto-fetched on initial load when the
+    /// newest page contains only folded/silent turns (e.g. overnight `[PASS]` heartbeats).
+    static let maxInitialOlderPages = 5
 
     // MARK: The Bot's handoff chain
 
@@ -441,6 +446,7 @@ final class ThreadModel: ObservableObject {
             unreadFrom = Self.firstUnread(in: page.rows, thread: fresh)
             self.thread = fresh
             error = nil
+            await loadOlderUntilVisible()
             cache(force: true)
             let rowTexts = rows.compactMap(\.text)
             async let markReadTask: Void = { _ = try? await client.markRead(self.threadId) }()
@@ -695,6 +701,44 @@ final class ThreadModel: ObservableObject {
             self.error = error.localizedDescription
         }
         return .failed
+    }
+
+    /// Whether `rows` contains at least one real visible conversation message
+    /// (not just folded relayed/automation prompts, `[PASS]` or `✓` silent replies,
+    /// or tool/system activity).
+    static func hasVisibleConversationMessage(in rows: [TimelineRow]) -> Bool {
+        rows.contains { row in
+            guard row.isConversation, !(row.text ?? "").isEmpty || row.hasAttachments else { return false }
+            if row.isUser {
+                if RelayedMessage.of(row) != nil { return false }
+                if let initiator = row.initiator, initiator != "user" { return false }
+                return true
+            }
+            if row.isPassReply { return false }
+            if !row.hasAttachments, row.text?.trimmingCharacters(in: .whitespacesAndNewlines) == "✓" { return false }
+            return true
+        }
+    }
+
+    /// When the initial page contains only folded/silent turns, auto-fetch
+    /// earlier pages up to `maxInitialOlderPages` so prior conversation history
+    /// is visible on open without requiring a scroll gesture.
+    private func loadOlderUntilVisible() async {
+        var pages = 0
+        while pages < Self.maxInitialOlderPages,
+              !Task.isCancelled,
+              canLoadOlder,
+              !Self.hasVisibleConversationMessage(in: chainRows) {
+            let result = await loadOlder()
+            switch result {
+            case .added:
+                pages += 1
+            case .busy:
+                try? await Task.sleep(for: .milliseconds(50))
+            case .nothing, .failed:
+                return
+            }
+        }
     }
 
     /// The whole thread, so find in thread sees every message.

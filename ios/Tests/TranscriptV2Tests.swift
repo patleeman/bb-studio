@@ -40,6 +40,10 @@ final class TranscriptFollowTests: XCTestCase {
     @MainActor
     func testPrependedOnlyWhenRowsGoInAboveTheFirst() {
         XCTAssertTrue(TranscriptController.prepended(old: ["a", "b"], new: ["y", "z", "a", "b"]))
+        XCTAssertTrue(TranscriptController.prepended(old: ["transcript:older", "a", "b"], new: ["transcript:older", "y", "z", "a", "b"]),
+                      "Rows inserted right below a sticky .older row count as a prepend")
+        XCTAssertTrue(TranscriptController.prepended(old: ["transcript:older", "a", "b"], new: ["y", "z", "a", "b"]),
+                      "Rows replacing a disappearing .older row above the first message count as a prepend")
         XCTAssertFalse(TranscriptController.prepended(old: ["a", "b"], new: ["a", "b", "c"]), "An append isn't")
         XCTAssertFalse(TranscriptController.prepended(old: ["a", "b"], new: ["c", "d"]), "A newer page replacing them isn't")
         XCTAssertFalse(TranscriptController.prepended(old: [], new: ["a"]))
@@ -207,6 +211,46 @@ final class TranscriptPrependTests: XCTestCase {
         let after = try XCTUnwrap(controller.layout.frame(of: kept))
         XCTAssertEqual(after.minY - view.contentOffset.y, before, accuracy: 1, "the kept row moved")
         XCTAssertTrue(controller.misfitRows().isEmpty, "every row on screen measured")
+    }
+
+    /// Initial auto-load prepending older rows while `atEnd == true` must stay
+    /// pinned at the bottom instead of jumping away to the top row.
+    func testPrependWhileAtEndStaysAtBottom() async throws {
+        XCTAssertTrue(controller.atEnd)
+        let older = (0..<20).map { "auto\($0)" }
+        for id in older { heights[id] = 100 }
+        controller.setRows(older.map(AnyHashable.init) + controller.ids)
+        await settle()
+
+        XCTAssertTrue(controller.atEnd)
+        XCTAssertLessThanOrEqual(abs(controller.distanceToEnd), TranscriptController.atEndSlack,
+                                 "prepending while at the end must stay pinned to the bottom")
+    }
+
+    /// When a sticky `.older` row sits at index 0 and the reader scrolled to the
+    /// top, prepending older rows right below `.older` anchors on the first real
+    /// message rather than on `.older` itself.
+    func testPrependBelowStickyOlderRowAnchorsFirstMessage() async throws {
+        let view = try XCTUnwrap(controller.collectionView)
+        heights["transcript:older"] = 44
+        controller.setRows([AnyHashable("transcript:older")] + controller.ids)
+        await settle()
+
+        controller.simulateReaderScroll(to: -view.contentInset.top)
+        await settle()
+        XCTAssertFalse(controller.atEnd)
+        let r0Before = try XCTUnwrap(controller.layout.frame(of: "r0"))
+        let screenYBefore = r0Before.minY - view.contentOffset.y
+
+        let older = (0..<15).map { "o\($0)" }
+        for id in older { heights[id] = 100 }
+        let tail = controller.ids.dropFirst()
+        controller.setRows([AnyHashable("transcript:older")] + older.map(AnyHashable.init) + tail)
+        await settle()
+
+        let r0After = try XCTUnwrap(controller.layout.frame(of: "r0"))
+        XCTAssertEqual(r0After.minY - view.contentOffset.y, screenYBefore, accuracy: 1,
+                       "r0 should stay anchored on screen when rows insert below .older")
     }
 
     private func assertRowsOnScreenAre(_ height: CGFloat, _ where: String, line: UInt = #line) {

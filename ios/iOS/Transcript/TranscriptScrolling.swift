@@ -327,7 +327,7 @@ extension TranscriptController {
     var pillHasLane: Bool { chrome.pill == .center }
 
     func checkNearTop() {
-        guard nearTopArmed, !ids.isEmpty, collectionView.bounds.height > 0 else { return }
+        guard nearTopArmed, !atEnd, !ids.isEmpty, collectionView.bounds.height > 0 else { return }
         let top = collectionView.contentOffset.y + collectionView.contentInset.top
         guard top < chrome.nearTop else { return }
         nearTopArmed = false
