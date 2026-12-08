@@ -17,7 +17,8 @@
     "check:marketplace": "node scripts/check-marketplace.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm test:scripts && pnpm check:compat && pnpm check:docs && pnpm check:marketplace && pnpm check:icons && pnpm check:contracts && pnpm check:native-payloads",
     "gen:contracts": "tsx scripts/gen-contracts.mjs",
-    "check:contracts": "tsx scripts/gen-contracts.mjs --check",
+    "check:contracts": "tsx scripts/gen-contracts.mjs --check && pnpm check:core-api",
+    "check:core-api": "tsx scripts/check-core-api-compat.mjs",
     "check:native-payloads": "node scripts/check-native-payload-fixtures.mjs",
     "check:icons": "node scripts/check-icons.mjs"
   },
