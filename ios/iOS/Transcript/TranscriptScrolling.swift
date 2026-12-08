@@ -291,7 +291,10 @@ extension TranscriptController {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { readerRested("fling") }
 
-    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { readerRested("top") }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        readerRested("top")
+        checkNearTop()
+    }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { updatePill() }
 

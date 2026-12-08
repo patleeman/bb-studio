@@ -229,7 +229,7 @@ extension ThreadView {
     /// Older pages while the top is near: the container keeps the reader's
     /// row in place as they go in above, and asks again while still near.
     private func transcriptV2LoadOlder() {
-        guard model.hasOlder else { return }
+        guard model.hasOlder, !model.loadingOlder else { return }
         Task {
             var failures = 0
             while !Task.isCancelled {

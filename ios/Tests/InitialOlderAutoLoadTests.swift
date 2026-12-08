@@ -18,7 +18,7 @@ final class InitialOlderAutoLoadTests: XCTestCase {
 
     private static func threadJSON(_ id: String) -> Data {
         Data(#"""
-            {"id":"\#(id)","projectId":"proj_1","title":"Pip","status":"idle","createdAt":500,"updatedAt":1000}
+            {"id":"\#(id)","projectId":"proj_1","title":"Assistant","status":"idle","createdAt":500,"updatedAt":1000}
             """#.utf8)
     }
 
@@ -31,7 +31,7 @@ final class InitialOlderAutoLoadTests: XCTestCase {
         }
         return Data(#"""
             {"rows":[
-                {"id":"\#(prefix)_u","kind":"conversation","role":"user","text":"[bb automation due:aut_hb] Check-in \"Pip heartbeat\": check inbox"},
+                {"id":"\#(prefix)_u","kind":"conversation","role":"user","text":"[bb automation due:aut_hb] Check-in \"Heartbeat\": check inbox"},
                 {"id":"\#(prefix)_w","kind":"work","role":"assistant","text":"checked"},
                 {"id":"\#(prefix)_a","kind":"conversation","role":"assistant","text":"[PASS]"}
             ],"maxSeq":100,"timelinePage":{"hasOlderRows":\#(hasOlder)\#(older)}}
@@ -58,7 +58,7 @@ final class InitialOlderAutoLoadTests: XCTestCase {
     /// stops as soon as the real message arrives and does not fetch page 3.
     @MainActor
     func testInitialLoadWithOnlyFoldedPassTurnsAutoFetchesUntilVisibleMessage() async {
-        let tid = "thr_pip_auto_\(UUID().uuidString)"
+        let tid = "thr_auto_auto_\(UUID().uuidString)"
         let client = BBClient(baseURL: server)
         let timelineCalls = CallCounter()
         client.transport = { _, path, _ in
@@ -91,7 +91,7 @@ final class InitialOlderAutoLoadTests: XCTestCase {
     /// so the user sees the "Load earlier messages" control.
     @MainActor
     func testInitialLoadCapsAutoFetchAtMaxInitialOlderPages() async {
-        let tid = "thr_pip_cap_\(UUID().uuidString)"
+        let tid = "thr_auto_cap_\(UUID().uuidString)"
         let client = BBClient(baseURL: server)
         let timelineCalls = CallCounter()
         client.transport = { _, path, _ in
@@ -118,7 +118,7 @@ final class InitialOlderAutoLoadTests: XCTestCase {
     /// no extra `loadOlder()` calls are made even when `hasOlder == true`.
     @MainActor
     func testInitialLoadWithVisibleMessageDoesNotFetchOlderPages() async {
-        let tid = "thr_pip_vis_\(UUID().uuidString)"
+        let tid = "thr_auto_vis_\(UUID().uuidString)"
         let client = BBClient(baseURL: server)
         let timelineCalls = CallCounter()
         client.transport = { _, path, _ in
@@ -142,7 +142,7 @@ final class InitialOlderAutoLoadTests: XCTestCase {
     /// surfacing a cancellation error or fetching further pages.
     @MainActor
     func testInitialLoadCancellationStopsAutoFetchCleanly() async {
-        let tid = "thr_pip_cancel_\(UUID().uuidString)"
+        let tid = "thr_auto_cancel_\(UUID().uuidString)"
         let client = BBClient(baseURL: server)
         let timelineCalls = CallCounter()
         client.transport = { _, path, _ in

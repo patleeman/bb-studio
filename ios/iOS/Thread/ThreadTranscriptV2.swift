@@ -226,10 +226,10 @@ private struct OlderMessagesRow: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(.fill.tertiary, in: .capsule)
-                        .contentShape(.capsule)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, 6)
                 .accessibilityIdentifier("loadOlderMessages")
             }
         }
