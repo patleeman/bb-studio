@@ -397,9 +397,14 @@ function TriageCard({
         <span className="shrink-0 tabular-nums">{timeLabel}</span>
       </div>
 
-      <div data-testid="triage-title" className={`text-[14px] leading-snug ${read || row.snoozed ? "font-medium text-foreground/85" : "font-semibold text-foreground"}`}>
+      <button
+        type="button"
+        data-testid="triage-title"
+        onClick={(event) => { event.stopPropagation(); onExpand(item.id); }}
+        className={`block w-full rounded-sm text-left text-[14px] leading-snug focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${read || row.snoozed ? "font-medium text-foreground/85" : "font-semibold text-foreground"}`}
+      >
         {item.title}
-      </div>
+      </button>
 
       {body && body !== item.title ? (
         <p data-testid="triage-body" className="line-clamp-3 text-[13px] leading-relaxed text-muted-foreground">

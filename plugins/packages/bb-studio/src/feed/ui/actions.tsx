@@ -140,6 +140,16 @@ function compactSplit(actions: FeedItemAction[]): { shown: FeedItemAction[]; mor
   return { shown, more: actions.filter((action) => !shownSet.has(action)) };
 }
 
+/** Whether FeedActionBar will render a More / ⋯ menu for this item in the given layout mode. */
+export function hasMoreMenu(item: FeedItem, compact = false, visible = DESKTOP_BAR): boolean {
+  return compact ? compactSplit(item.actions).more.length > 0 : item.actions.length > barButtons(item, visible);
+}
+
+/** Whether this item has a Snooze action (inline or inside More). */
+export function hasSnoozeAction(item: FeedItem): boolean {
+  return item.actions.some((action) => action.type === "snooze");
+}
+
 /** The first actions as buttons (the first is the primary), the rest in More, Studio's own last under a line. An OK primary shows alone. */
 export function FeedActionBar({ item, run, busy, failed, blocked, visible = DESKTOP_BAR, snoozeOpen, onSnoozeOpenChange, onSnooze, onPickTime, now, hints = false, moreOpen, onMoreOpenChange, compact = false }: FeedActionBarProps) {
   const { shown, more } = compact

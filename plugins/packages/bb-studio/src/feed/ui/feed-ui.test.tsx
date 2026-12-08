@@ -1114,6 +1114,105 @@ describe("FeedPage (Home)", () => {
       expect(open()).toBe("fd_soon");
     });
   });
+
+  describe("triage card review fixes", () => {
+    it("cold deep-link keeps detailOpen while loading and opens the item once data arrives", () => {
+      state.overview = null;
+      act(() => requestHomeFocus("fd_m2", false));
+      render(<FeedPage />);
+      // Still loading: detail pane stays open waiting for the target item.
+      expect($("[data-testid=home-pane]")).not.toBeNull();
+      state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      render(<FeedPage />);
+      expect(open()).toBe("fd_m2");
+    });
+
+    it("Snooze -> Pick a time on a non-focused card while detail or Ask is open shows the modal picker and keeps shortcuts alive", async () => {
+      const { showHomeAsk, closeHomeAsk } = await import("../../ask/ui/state");
+      state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      render(<FeedPage />);
+      // Expand first card, then click Pick a time on the second (non-focused) card.
+      click($("[data-row=fd_m1]"));
+      expect(open()).toBe("fd_m1");
+      click($("[data-row=fd_m2] [data-testid=feed-snooze-pick]"));
+      expect($("[data-testid=feed-pick-time]")).not.toBeNull();
+      key({ key: "Escape" });
+      expect($("[data-testid=feed-pick-time]")).toBeNull();
+      // Shortcuts still work after closing the modal picker.
+      key({ key: "j" });
+      expect(open()).toBe("fd_m2");
+
+      // Also works while Home Ask is open.
+      act(() => showHomeAsk("thr_ask"));
+      click($("[data-row=fd_m1] [data-testid=feed-snooze-pick]"));
+      expect($("[data-testid=feed-pick-time]")).not.toBeNull();
+      act(() => closeHomeAsk());
+    });
+
+    it("pressing . or s on a card without that menu does not lock out shortcuts, and Esc clears open menus", () => {
+      const bare = feedItem("text", {
+        id: "fd_bare",
+        surfacedAt: NOW,
+        actions: [{ id: "complete", label: "Complete", type: "close", outcome: "done" }],
+      });
+      state.overview = home([bare, mail("fd_m2", "Rui Costa", { surfacedAt: NOW - MIN })]);
+      render(<FeedPage />);
+      expect(focusedId()).toBe("fd_bare");
+      // Neither More nor Snooze exists on fd_bare: pressing . and s must not freeze navigation.
+      key({ key: "." });
+      key({ key: "s" });
+      key({ key: "j" });
+      expect(focusedId()).toBe("fd_m2");
+      // On fd_m2 (which has Snooze), s opens it and Esc clears it so navigation resumes.
+      key({ key: "s" });
+      expect($("[data-open]")).not.toBeNull();
+      key({ key: "Escape" });
+      key({ key: "k" });
+      expect(focusedId()).toBe("fd_bare");
+    });
+
+    it("closing detail re-focuses the current card so pressing ↵ immediately re-expands it", () => {
+      state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
+      render(<FeedPage />);
+      click($("[data-row=fd_m1]"));
+      expect(open()).toBe("fd_m1");
+      // Move focus inside the detail pane, then close detail with the close button.
+      const closeBtn = $<HTMLButtonElement>("[data-testid=home-pane-close]")!;
+      act(() => closeBtn.focus());
+      click(closeBtn);
+      expect($("[data-testid=home-pane]")).toBeNull();
+      expect(document.activeElement).toBe($("[data-row=fd_m1]"));
+      key({ key: "Enter" });
+      expect(open()).toBe("fd_m1");
+    });
+
+    it("renders each card title as an accessible button that expands the card", () => {
+      state.overview = home([mail("fd_m1", "Ines Varga")]);
+      render(<FeedPage />);
+      const titleBtn = $("[data-row=fd_m1] [data-testid=triage-title]")!;
+      expect(titleBtn.tagName).toBe("BUTTON");
+      expect(titleBtn.getAttribute("type")).toBe("button");
+      click(titleBtn);
+      expect(open()).toBe("fd_m1");
+    });
+
+    it("closes the detail pane when switching BotScopePills scope", () => {
+      state.spaces = {
+        bots: [
+          { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, needsYou: false },
+          { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null, needsYou: false },
+        ],
+        currentBotId: "bot_a",
+      };
+      state.overview = home([mail("fd_m1", "Ines Varga", { botId: "bot_a" })]);
+      render(<FeedPage />);
+      click($("[data-row=fd_m1]"));
+      expect(open()).toBe("fd_m1");
+      const betaPill = [...container.querySelectorAll<HTMLButtonElement>("[data-testid=bot-scope-pill]")][2]!;
+      click(betaPill);
+      expect($("[data-testid=home-pane]")).toBeNull();
+    });
+  });
 });
 
 describe("brief card", () => {

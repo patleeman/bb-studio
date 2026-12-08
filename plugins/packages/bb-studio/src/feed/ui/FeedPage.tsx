@@ -22,6 +22,7 @@ import { AskChat } from "./AskChat";
 import { AskView } from "../../ask/ui/AskView";
 import { closeHomeAsk, useHomeAsk } from "../../ask/ui/state";
 import { FeedCard, type DownReason, type FeedCardControl } from "./FeedCard";
+import { hasMoreMenu, hasSnoozeAction } from "./actions";
 import { HomeList, Kbd } from "./HomeList";
 import { MeetingBody, type StripMeeting } from "./MeetingBody";
 import { setHomeCommands } from "./home-commands";
@@ -125,8 +126,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
     return () => clearTimeout(timer);
   }, [left, waiting, focus, current]);
   useEffect(() => {
-    if (!ids.length && detailOpen) setDetailOpen(false);
-  }, [ids.length, detailOpen]);
+    if (data != null && !waiting && !ids.length && detailOpen) setDetailOpen(false);
+  }, [data, waiting, ids.length, detailOpen]);
   const focusedRow = rows.find((row) => row.item.id === current) ?? null;
   const focused = focusedRow?.item ?? null;
   const focusedHandled = focused ? null : handled.find((row) => row.id === current) ?? null;
@@ -164,6 +165,14 @@ export default function FeedPage({ botId }: { botId?: string }) {
     setPickingItem(null);
   }, []);
 
+  const prevDetailOpen = useRef(detailOpen);
+  useEffect(() => {
+    const wasOpen = prevDetailOpen.current;
+    prevDetailOpen.current = detailOpen;
+    if (wasOpen && !detailOpen && current) {
+      listRef.current?.querySelector<HTMLElement>(`[data-row="${current}"]`)?.focus({ preventScroll: true });
+    }
+  }, [detailOpen, current]);
   // The focused row stays in view, also when it arrives before its list has loaded, and
   // takes the keyboard focus unless the user is somewhere else (Ask, search, the draft).
   useEffect(() => {
@@ -260,6 +269,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
         if (state.help) { event.preventDefault(); setHelp(false); }
         else if (askRef.current && document.activeElement === askRef.current) askRef.current.blur();
         else if (state.pickingItem) { event.preventDefault(); setPickingItem(null); }
+        else if (state.snoozeOpen || state.moreOpen) { event.preventDefault(); setSnoozeOpen(false); setMoreOpen(false); }
         else if (state.detailOpen) { event.preventDefault(); setDetailOpen(false); }
         return;
       }
@@ -302,8 +312,14 @@ export default function FeedPage({ botId }: { botId?: string }) {
         else { setDetailOpen(true); setAskFor(item.id); }
         return;
       }
-      if (key === "more") { event.preventDefault(); setMoreOpen(true); return; }
-      if (key === "snooze") { event.preventDefault(); setSnoozeOpen(true); return; }
+      if (key === "more") {
+        if (hasMoreMenu(item, !state.detailOpen)) { event.preventDefault(); setMoreOpen(true); }
+        return;
+      }
+      if (key === "snooze") {
+        if (hasSnoozeAction(item)) { event.preventDefault(); setSnoozeOpen(true); }
+        return;
+      }
       if (key === "primary") { event.preventDefault(); controlRef.current?.primary(); return; }
       // E, W and the letters actions claimed; a letter no action has does nothing.
       if (typeof key === "object" && controlRef.current?.key(key.letter)) event.preventDefault();
@@ -333,7 +349,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
 
   return (
     <BotPageLayout title="Home" testId="feed-page" fill
-      toolbar={multiBot ? <div className="mb-2 flex items-center"><BotScopePills bots={bots} value={effectiveScope} onChange={setScope} showNeedsYou /></div> : undefined}
+      toolbar={multiBot ? <div className="mb-2 flex items-center"><BotScopePills bots={bots} value={effectiveScope} onChange={(next) => { setScope(next); closeDetail(); }} showNeedsYou /></div> : undefined}
       actions={
         <>
           <span className="hidden items-center gap-1 text-xs text-muted-foreground @3xl/bot-page:flex">Search <Kbd>/</Kbd> · Filter <Kbd>⌘K</Kbd> · Keys <Kbd>?</Kbd></span>
@@ -392,7 +408,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
             </section>
           ) : null}
         </div>
-        {!paneOpen && pickingItem ? (
+        {pickingItem && (!paneOpen || !!homeAsk || pickingItem.id !== focused?.id) ? (
           <div className="fixed inset-0 z-50 grid place-items-center bg-black/40" onClick={() => setPickingItem(null)}>
             <div className="w-[380px] max-w-[92vw]" onClick={(event) => event.stopPropagation()}>
               <PickTime now={now} onCancel={() => setPickingItem(null)} onPick={(until) => { const item = pickingItem; setPickingItem(null); void snooze(item, until); }} />
