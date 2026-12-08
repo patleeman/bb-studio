@@ -49,6 +49,13 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
   const defaults = new Map<string, { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null }>();
   const lastEvent = new Map<string, number>();
   const interactions = new Map<string, unknown[]>();
+  /** Timeline rows per thread, oldest first (threads.timeline returns the last segmentLimit rows). */
+  const timelineRows = new Map<string, { kind: string; role?: string; createdAt: number; text?: string; initiator?: string; senderThreadId?: string | null }[]>();
+  const timeline = vi.fn(async ({ threadId, segmentLimit }: { threadId: string; segmentLimit?: string }) => {
+    const rows = timelineRows.get(threadId) ?? [];
+    const limit = Number(segmentLimit ?? "1");
+    return { rows: Number.isFinite(limit) && limit > 0 ? rows.slice(-limit) : rows };
+  });
   /** The summaries saved to memory, by conversation (bot-finish's records). */
   const saved = new Map<string, string>();
   /** Each thread's replies, newest first (item/completed agentMessage events). */
@@ -63,6 +70,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
       spawn: spawn as never,
       getPluginMetadata: getPluginMetadata as never,
       update: update as never,
+      timeline: timeline as never,
       interactions: { list: (async ({ threadId }: { threadId: string }) => interactions.get(threadId) ?? []) as never } as never,
       // Each thread's latest real event: now, unless a test says otherwise.
       events: { list: (async ({ threadId, types }: { threadId: string; types?: string[] }) => types?.includes("item/completed") && replies.has(threadId)
@@ -89,7 +97,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
     ...(options.refuseAsk ? { refuseAsk: options.refuseAsk } : {}),
   });
   await server.start();
-  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved };
+  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved, timelineRows, timeline };
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
@@ -758,4 +766,38 @@ it("bot_library('*') returns the union of configured bots' libraries and exclude
     title: (id) => id,
   });
   expect(empty).toEqual([]);
+});
+
+it("clears Needs you immediately on thread.active and on thread.failed after a real user reply, but not on automation/system/relayed messages", async () => {
+  const { harness, server, threads, timelineRows, timeline } = await setup();
+
+  // 1. User reply clears Needs you immediately on thread.active (before thread.idle).
+  server.store.setNeedsYou("redesign", "Approve the layout", "bot");
+  const markedAt = server.store.get("redesign")!.needsYou!.at;
+  timelineRows.set("redesign", [
+    { kind: "conversation", role: "user", createdAt: markedAt + 500, initiator: "user", text: "Looks good, ship it" },
+    { kind: "conversation", role: "user", createdAt: markedAt + 600, initiator: "system", text: "[bb system]\n\n@thread:lead completed" },
+  ]);
+  await harness.emitThreadEvent("thread.active", { thread: threads.get("redesign") as never });
+  await vi.waitFor(() => expect(server.store.get("redesign")!.needsYou).toBeNull());
+  expect(timeline).toHaveBeenCalledWith({ threadId: "redesign", segmentLimit: "4" });
+
+  // 2. Automation / system / relayed messages on thread.active do NOT clear Needs you.
+  server.store.setNeedsYou("redesign", "Pick a color", "bot");
+  const markedAt2 = server.store.get("redesign")!.needsYou!.at;
+  timelineRows.set("redesign", [
+    { kind: "conversation", role: "user", createdAt: markedAt2 + 500, initiator: "user", text: "[bb automation due:trg_hb]\n\nCheck status" },
+    { kind: "conversation", role: "user", createdAt: markedAt2 + 600, initiator: "user", text: "[bb system]\n\nNotice" },
+    { kind: "conversation", role: "user", createdAt: markedAt2 + 700, initiator: "user", text: "[bb message from thread:lead]\n\nUpdate" },
+  ]);
+  await harness.emitThreadEvent("thread.active", { thread: threads.get("redesign") as never });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(server.store.get("redesign")!.needsYou?.reason).toBe("Pick a color");
+
+  // 3. thread.failed after a user reply also clears Needs you (even when thread.idle never fires).
+  timelineRows.set("redesign", [
+    { kind: "conversation", role: "user", createdAt: markedAt2 + 1_000, initiator: "user", text: "Use warm gray" },
+  ]);
+  await harness.emitThreadEvent("thread.failed", { thread: threads.get("redesign") as never, error: "cancelled" });
+  await vi.waitFor(() => expect(server.store.get("redesign")!.needsYou).toBeNull());
 });

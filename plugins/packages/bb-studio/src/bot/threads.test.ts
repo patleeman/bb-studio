@@ -721,3 +721,58 @@ it("won't adopt a Main, a runner, a project's lead or Studio's helper thread as 
   expect(store.workerOf("thr_run")).toBe("bot_scout");
   expect(store.workerOf("thr_main")).toBeNull();
 });
+
+it("repliedSince reads segmentLimit 4 so a worker/system message after a user reply still clears Needs you, and ignores non-user messages", async () => {
+  type Row = { kind: string; role?: string; createdAt: number; text?: string; initiator?: string; senderThreadId?: string | null };
+  let rows: Row[] = [];
+  const calls: { threadId: string; segmentLimit?: string }[] = [];
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "studio",
+    sdk: {
+      threads: {
+        timeline: (async (args: { threadId: string; segmentLimit?: string }) => {
+          calls.push(args);
+          const limit = Number(args.segmentLimit ?? "1");
+          return { rows: rows.slice(-limit) };
+        }) as never,
+      },
+    },
+  });
+  dispose.push(() => harness.lifecycle.dispose());
+  const mem = migratedPluginDb();
+  const db = mem as unknown as ReturnType<typeof bb.storage.database>;
+  bb.storage.database = () => db;
+  dispose.push(async () => { mem.close(); });
+  let now = 1_000;
+  const store = new BotThreads({ db, sdk: bb.sdk, signals: () => signals(), changed: () => {}, now: () => now });
+  db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, source, created_at, updated_at) VALUES ('conv', 'bot_dot', 'conversation', 'created', 1, 1)").run();
+
+  // Automation, system, and relayed messages must NOT clear Needs you.
+  store.setNeedsYou("conv", "Pick an option", "bot");
+  rows = [
+    { kind: "conversation", role: "user", createdAt: 2_000, initiator: "user", text: "[bb automation due:trg_1]\n\nHeartbeat check" },
+    { kind: "conversation", role: "user", createdAt: 2_500, initiator: "user", text: "[bb system]\n\n@thread:thr_w completed" },
+    { kind: "conversation", role: "user", createdAt: 3_000, initiator: "user", text: "[bb message from thread:thr_w]\n\nDone" },
+    { kind: "conversation", role: "user", createdAt: 3_500, initiator: "agent", text: "Worker update" },
+    { kind: "conversation", role: "user", createdAt: 3_600, initiator: "system", text: "System notice" },
+    { kind: "conversation", role: "user", createdAt: 3_700, initiator: "user", senderThreadId: "thr_w", text: "Relayed note" },
+  ];
+  expect(await store.repliedSince("conv")).toBe(false);
+  expect(calls.at(-1)).toEqual({ threadId: "conv", segmentLimit: "4" });
+  expect(store.get("conv")!.needsYou?.reason).toBe("Pick an option");
+
+  // A real user reply followed by system/worker messages (within segmentLimit 4) clears Needs you.
+  rows = [
+    { kind: "conversation", role: "user", createdAt: 4_000, initiator: "user", text: "Go with option A" },
+    { kind: "conversation", role: "user", createdAt: 4_100, initiator: "system", text: "[bb system]\n\n@thread:thr_w completed" },
+    { kind: "conversation", role: "user", createdAt: 4_200, initiator: "agent", text: "[bb message from thread:thr_w]\n\nWorker finished" },
+  ];
+  expect(await store.repliedSince("conv")).toBe(true);
+  expect(store.get("conv")!.needsYou).toBeNull();
+
+  // A newer mark raised after the reply stays set.
+  now = 5_000;
+  store.setNeedsYou("conv", "Confirm step 2", "bot");
+  expect(await store.repliedSince("conv")).toBe(false);
+  expect(store.get("conv")!.needsYou?.reason).toBe("Confirm step 2");
+});

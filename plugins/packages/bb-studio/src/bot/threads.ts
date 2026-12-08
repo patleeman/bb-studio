@@ -193,6 +193,26 @@ export function forkMessageIdOf(thread: object): string | null {
   return null;
 }
 
+/** Headers of relayed, automation, or system messages that should not count as a user reply. */
+const NON_USER_MESSAGE = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from [^\]\n]*)\]/u;
+
+type TimelineReplyRow = {
+  kind?: string;
+  role?: string;
+  createdAt?: number;
+  text?: string;
+  initiator?: string;
+  senderThreadId?: string | null;
+};
+
+function isUserReplyRow(row: TimelineReplyRow): boolean {
+  if (row.kind !== "conversation" || row.role !== "user") return false;
+  if (row.initiator !== undefined && row.initiator !== "user") return false;
+  if (row.senderThreadId) return false;
+  if (typeof row.text === "string" && NON_USER_MESSAGE.test(row.text)) return false;
+  return true;
+}
+
 /** The automation whose run started a thread, from its first message's marker. */
 const AUTOMATION_DUE = /^\[bb automation due:([^\]\s]+)\]/;
 export function automationRun(thread: ThreadFacts): boolean {
@@ -1259,11 +1279,16 @@ export class BotThreads {
    * were raised: those marks go (a waiting thread's goes when it stops waiting).
    */
   async repliedSince(threadId: string): Promise<boolean> {
-    const own = (this.deps.db.prepare("SELECT MAX(at) AS at FROM bot_needs_you_flags WHERE thread_id = ? AND source IN ('bot', 'user')").get(threadId) as { at: number | null }).at;
+    const readOwn = () => (this.deps.db.prepare("SELECT MAX(at) AS at FROM bot_needs_you_flags WHERE thread_id = ? AND source IN ('bot', 'user')").get(threadId) as { at: number | null }).at;
+    const own = readOwn();
     if (own === null) return false;
-    const page = await this.deps.sdk.threads.timeline({ threadId, segmentLimit: "1" } as never).catch(() => null) as { rows?: { kind?: string; role?: string; createdAt?: number }[] } | null;
-    const replied = (page?.rows ?? []).some((row) => row.kind === "conversation" && row.role === "user" && (row.createdAt ?? 0) > own);
-    return replied ? this.setNeedsYou(threadId, null) : false;
+    const page = await this.deps.sdk.threads.timeline({ threadId, segmentLimit: "4" } as never).catch(() => null) as { rows?: TimelineReplyRow[] } | null;
+    const latestReplyAt = (page?.rows ?? []).reduce((latest, row) => (isUserReplyRow(row) && (row.createdAt ?? 0) > latest ? (row.createdAt ?? 0) : latest), 0);
+    if (latestReplyAt <= own) return false;
+    // Re-check in case a newer mark was raised while the timeline request was in flight.
+    const currentOwn = readOwn();
+    if (currentOwn === null || latestReplyAt <= currentOwn) return false;
+    return this.setNeedsYou(threadId, null);
   }
 
   /**
