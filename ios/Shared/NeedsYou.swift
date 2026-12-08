@@ -26,6 +26,11 @@ extension BBClient {
         let _: Studio.NeedsYouHandledOutput = try await rpc("studio", Studio.Method.needsYou_handled, .object(input))
     }
 
+    /// Clears a conversation's "Needs you" mark (`needsYou.handled` with `{ threadId }`).
+    public func clearNeedsYou(threadId: String) async throws {
+        try await needsYouHandled(threadId: threadId)
+    }
+
     /// The lock screen's Snooze: the push about the conversation comes again at `until` if it still needs the user.
     public func needsYouSnooze(threadId: String, until: Date) async throws {
         let _: Studio.NeedsYouSnoozeOutput = try await rpc("studio", Studio.Method.needsYou_snooze,

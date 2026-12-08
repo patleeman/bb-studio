@@ -13,6 +13,41 @@ final class ComposerTests: XCTestCase {
                        "one line is a 44-point row from fixed padding, so the row grows with every line")
     }
 
+    func testComposerOneRowAndMicVisibility() {
+        // Idle and empty: compact uses one row.
+        XCTAssertTrue(ComposerRow.isOneRow(compact: true, focused: false, text: "", hasAttachments: false, hasStop: false))
+        // Non-compact never uses one row.
+        XCTAssertFalse(ComposerRow.isOneRow(compact: false, focused: false, text: "", hasAttachments: false, hasStop: false))
+        // Focused, typing, attachments, or running (stop != nil) always expand to two rows.
+        XCTAssertFalse(ComposerRow.isOneRow(compact: true, focused: true, text: "", hasAttachments: false, hasStop: false))
+        XCTAssertFalse(ComposerRow.isOneRow(compact: true, focused: false, text: "Hello", hasAttachments: false, hasStop: false))
+        XCTAssertFalse(ComposerRow.isOneRow(compact: true, focused: false, text: "", hasAttachments: true, hasStop: false))
+        XCTAssertFalse(ComposerRow.isOneRow(compact: true, focused: false, text: "", hasAttachments: false, hasStop: true))
+
+        // Mic shows when empty (or whitespace-only), hides when typing non-whitespace text, and stays visible during active talk.
+        XCTAssertTrue(ComposerRow.showsMic(text: ""))
+        XCTAssertTrue(ComposerRow.showsMic(text: "   \n "))
+        XCTAssertFalse(ComposerRow.showsMic(text: "Draft reply"))
+        XCTAssertTrue(ComposerRow.showsMic(text: "Draft reply", talkActive: true))
+        XCTAssertFalse(ComposerRow.showsMic(text: "", hasAttachments: true, hasStop: true))
+        XCTAssertTrue(ComposerRow.showsMic(text: "", hasAttachments: false, hasStop: true))
+    }
+
+    func testClearNeedsYouSendsHandledRPC() async throws {
+        let client = BBClient(baseURL: URL(string: "https://client.invalid")!)
+        var capturedPath: String?
+        var capturedBody: JSONValue?
+        client.transport = { _, path, body in
+            capturedPath = path
+            capturedBody = try JSONDecoder().decode(JSONValue.self, from: body ?? Data())
+            return (200, Data(#"{"ok":true,"result":{"ok":true}}"#.utf8))
+        }
+        try await client.clearNeedsYou(threadId: "thr_sample123")
+        XCTAssertEqual(capturedPath, "/api/v1/plugins/studio/rpc/needsYou.handled")
+        XCTAssertEqual(capturedBody?["threadId"]?.stringValue, "thr_sample123")
+        XCTAssertNil(capturedBody?["askRef"])
+    }
+
     func testSmartReactionRules() {
         XCTAssertEqual(Directive.reactions(in: "Answer\n::reactions{items=\"👍 Ship it|🧪 Tests, then ship\"}"),
             ["👍 Ship it", "🧪 Tests, then ship"])

@@ -5,7 +5,7 @@ import SwiftUI
 /// takes the command and presents what it needs (a sheet, an alert, a push).
 enum ConversationCommand: Equatable {
     case find, rename, model, files, history, saveFiles, sourcePage
-    case makeMain, archive, delete, fork
+    case makeMain, clearNeedsYou, archive, delete, fork
     case contextUsage, compact, clearContext
     case toggleMute, openWeb, copyId
 }
