@@ -294,4 +294,290 @@ final class TimelineDeltaTests: XCTestCase {
         XCTAssertTrue(timelinePaths[1].contains("afterTag=tag_1"))
         XCTAssertFalse(timelinePaths[2].contains("afterTag="), "Fallback retry must omit afterTag")
     }
+
+    // MARK: - Review regression tests
+
+    func testApplyDeltaRejectsDuplicateOutputIdsAndUnconsumedUpserts() {
+        let previous = [
+            Self.makeRow("r0", role: "user", text: "Zero"),
+            Self.makeRow("r1", text: "One"),
+            Self.makeRow("r2", text: "Two"),
+        ]
+
+        // Overlapping run-length slices producing duplicate row IDs.
+        let overlapping = TimelinePage.Delta(
+            afterTag: "tag_1",
+            upsertRows: [],
+            rowOrder: [.run(start: 0, count: 2), .run(start: 1, count: 2)]
+        )
+        XCTAssertNil(ThreadModel.applyDelta(overlapping, to: previous))
+
+        // Duplicate explicit `.id` entries.
+        let dupId = TimelinePage.Delta(
+            afterTag: "tag_1",
+            upsertRows: [Self.makeRow("r3", text: "Three")],
+            rowOrder: [.run(start: 0, count: 3), .id("r3"), .id("r3")]
+        )
+        XCTAssertNil(ThreadModel.applyDelta(dupId, to: previous))
+
+        // Unconsumed upsert omitted from `rowOrder`.
+        let unconsumedWithOrder = TimelinePage.Delta(
+            afterTag: "tag_1",
+            upsertRows: [Self.makeRow("r3", text: "Orphan")],
+            rowOrder: [.run(start: 0, count: 3)]
+        )
+        XCTAssertNil(ThreadModel.applyDelta(unconsumedWithOrder, to: previous))
+
+        // `rowOrder == nil` with an unseen upsert row must return nil instead of appending.
+        let unseenWithoutOrder = TimelinePage.Delta(
+            afterTag: "tag_1",
+            upsertRows: [Self.makeRow("r3", text: "Unseen")],
+            rowOrder: nil
+        )
+        XCTAssertNil(ThreadModel.applyDelta(unseenWithoutOrder, to: previous))
+    }
+
+    @MainActor
+    func testPatchFailureFallsBackToFullPageReload() async {
+        let tid = "thr_patch_fail_\(UUID().uuidString)"
+        let client = BBClient(baseURL: server)
+        let recorded = RecordedPaths()
+        client.transport = { _, path, _ in
+            recorded.append(path)
+            if path == "/api/v1/threads/\(tid)" {
+                return (200, Data(#"{"id":"\#(tid)","projectId":"proj_1","title":"PatchFail","status":"active","createdAt":1,"updatedAt":2}"#.utf8))
+            }
+            if path.hasPrefix("/api/v1/threads/\(tid)/timeline") {
+                let items = URLComponents(string: path)?.queryItems ?? []
+                if items.first(where: { $0.name == "afterTag" })?.value == "tag_1" {
+                    // Delete an unmodeled field so patchTimelineRow fails and returns nil.
+                    return (200, Data(#"""
+                        {
+                          "maxSeq": 2,
+                          "tag": "tag_2",
+                          "delta": {
+                            "afterTag": "tag_1",
+                            "upsertRows": [],
+                            "patchRows": [
+                              {"id":"r0","ops":[["delete",["unmodeledField"]]]}
+                            ],
+                            "fields": {}
+                          }
+                        }
+                        """#.utf8))
+                }
+                let count = recorded.all.filter { $0.hasPrefix("/api/v1/threads/\(tid)/timeline") }.count
+                let text = count >= 3 ? "Recovered after bad patch" : "Initial"
+                let tag = count >= 3 ? "tag_2" : "tag_1"
+                return (200, Data(#"""
+                    {
+                      "rows": [
+                        {"id":"r0","kind":"conversation","role":"assistant","text":"\#(text)"}
+                      ],
+                      "maxSeq": 2,
+                      "tag": "\#(tag)"
+                    }
+                    """#.utf8))
+            }
+            return (200, Data("[]".utf8))
+        }
+
+        let model = ThreadModel(threadId: tid, client: client)
+        await model.load()
+        XCTAssertEqual(model.rows.first?.text, "Initial")
+
+        await model.refreshLatest()
+        XCTAssertEqual(model.rows.first?.text, "Recovered after bad patch")
+        let timelinePaths = recorded.all.filter { $0.hasPrefix("/api/v1/threads/\(tid)/timeline") }
+        XCTAssertEqual(timelinePaths.count, 3)
+        XCTAssertTrue(timelinePaths[1].contains("afterTag=tag_1"))
+        XCTAssertFalse(timelinePaths[2].contains("afterTag="))
+    }
+
+    @MainActor
+    func testDeltaNullCodexGoalClearsActiveGoalInShelf() async {
+        let tid = "thr_goal_null_\(UUID().uuidString)"
+        let client = BBClient(baseURL: server)
+        client.transport = { _, path, _ in
+            if path == "/api/v1/threads/\(tid)" {
+                return (200, Data(#"{"id":"\#(tid)","projectId":"proj_1","title":"GoalClear","status":"idle","createdAt":1,"updatedAt":2}"#.utf8))
+            }
+            if path.hasPrefix("/api/v1/threads/\(tid)/timeline") {
+                let items = URLComponents(string: path)?.queryItems ?? []
+                if items.first(where: { $0.name == "afterTag" })?.value == "tag_1" {
+                    return (200, Data(#"""
+                        {
+                          "maxSeq": 2,
+                          "tag": "tag_2",
+                          "delta": {
+                            "afterTag": "tag_1",
+                            "upsertRows": [],
+                            "fields": {
+                              "extensionStates": {
+                                "provider-codex/goal": null
+                              }
+                            }
+                          }
+                        }
+                        """#.utf8))
+                }
+                return (200, Data(#"""
+                    {
+                      "rows": [
+                        {"id":"r0","kind":"conversation","role":"user","text":"Start"}
+                      ],
+                      "maxSeq": 1,
+                      "tag": "tag_1",
+                      "extensionStates": {
+                        "provider-codex/goal": {
+                          "objective": "Clear me via null",
+                          "status": "active",
+                          "tokenBudget": null,
+                          "tokensUsed": 50,
+                          "timeUsedSeconds": 5
+                        }
+                      }
+                    }
+                    """#.utf8))
+            }
+            return (200, Data("[]".utf8))
+        }
+
+        let model = ThreadModel(threadId: tid, client: client)
+        await model.load()
+        XCTAssertEqual(model.shelf.goal?.objective, "Clear me via null")
+
+        await model.refreshLatest()
+        XCTAssertNil(model.shelf.goal, "extensionStates[\"provider-codex/goal\"]: null must clear shelf.goal")
+    }
+
+    @MainActor
+    func testOlderPagesPreservedAndNoPhantomHasOlderWhenWindowSlides() async {
+        let tid = "thr_older_slide_\(UUID().uuidString)"
+        let client = BBClient(baseURL: server)
+        client.transport = { _, path, _ in
+            if path == "/api/v1/threads/\(tid)" {
+                return (200, Data(#"{"id":"\#(tid)","projectId":"proj_1","title":"OlderSlide","status":"idle","createdAt":1,"updatedAt":2}"#.utf8))
+            }
+            if path.hasPrefix("/api/v1/threads/\(tid)/timeline") {
+                let items = URLComponents(string: path)?.queryItems ?? []
+                if items.first(where: { $0.name == "beforeAnchorId" })?.value == "w0" {
+                    // Older page reaches the start of the thread (no more older rows).
+                    return (200, Data(#"""
+                        {
+                          "rows": [
+                            {"id":"old0","kind":"conversation","role":"user","text":"Earlier question"}
+                          ],
+                          "maxSeq": 10,
+                          "tag": "tag_old",
+                          "timelinePage": {
+                            "olderCursor": null
+                          }
+                        }
+                        """#.utf8))
+                }
+                if items.first(where: { $0.name == "afterTag" })?.value == "tag_1" {
+                    // Live window slides forward past `w0` to `[w1, w2]`, so the server's
+                    // window metadata reports a non-nil `olderCursor` pointing at `w1`.
+                    // Because `old0` and `w0` are already loaded above `windowStart`,
+                    // iOS must keep `hasOlder == false` and preserve `[old0, w0]`.
+                    return (200, Data(#"""
+                        {
+                          "maxSeq": 11,
+                          "tag": "tag_2",
+                          "delta": {
+                            "afterTag": "tag_1",
+                            "upsertRows": [
+                              {"id":"w2","kind":"conversation","role":"assistant","text":"New reply"}
+                            ],
+                            "rowOrder": [[1, 1], "w2"],
+                            "fields": {
+                              "timelinePage": {
+                                "olderCursor": {"anchorSeq": 10, "anchorId": "w1"}
+                              }
+                            }
+                          }
+                        }
+                        """#.utf8))
+                }
+                return (200, Data(#"""
+                    {
+                      "rows": [
+                        {"id":"w0","kind":"conversation","role":"user","text":"Window start"},
+                        {"id":"w1","kind":"conversation","role":"assistant","text":"Window second"}
+                      ],
+                      "maxSeq": 10,
+                      "tag": "tag_1",
+                      "timelinePage": {
+                        "olderCursor": {"anchorSeq": 5, "anchorId": "w0"}
+                      }
+                    }
+                    """#.utf8))
+            }
+            return (200, Data("[]".utf8))
+        }
+
+        let model = ThreadModel(threadId: tid, client: client)
+        await model.load()
+        XCTAssertTrue(model.hasOlder)
+        XCTAssertEqual(model.rows.map(\.id), ["w0", "w1"])
+
+        let olderResult = await model.loadOlder()
+        XCTAssertEqual(olderResult, .added)
+        XCTAssertFalse(model.hasOlder, "Reached thread start after loading older page")
+        XCTAssertEqual(model.rows.map(\.id), ["old0", "w0", "w1"])
+
+        await model.refreshLatest()
+        XCTAssertEqual(model.rows.map(\.id), ["old0", "w0", "w1", "w2"])
+        XCTAssertFalse(model.hasOlder, "Sliding live window must not set phantom hasOlder when older prefix is already loaded")
+    }
+
+    @MainActor
+    func testMissingAfterTagFallsBackWithoutInfiniteRecursion() async {
+        let tid = "thr_no_aftertag_\(UUID().uuidString)"
+        let client = BBClient(baseURL: server)
+        let recorded = RecordedPaths()
+        client.transport = { _, path, _ in
+            recorded.append(path)
+            if path == "/api/v1/threads/\(tid)" {
+                return (200, Data(#"{"id":"\#(tid)","projectId":"proj_1","title":"NoAfterTag","status":"idle","createdAt":1,"updatedAt":2}"#.utf8))
+            }
+            if path.hasPrefix("/api/v1/threads/\(tid)/timeline") {
+                let count = recorded.all.filter { $0.hasPrefix("/api/v1/threads/\(tid)/timeline") }.count
+                if count == 1 {
+                    return (200, Data(#"""
+                        {
+                          "rows": [
+                            {"id":"r0","kind":"conversation","role":"user","text":"Initial"}
+                          ],
+                          "maxSeq": 1,
+                          "tag": "tag_1"
+                        }
+                        """#.utf8))
+                }
+                // Buggy server returns delta with missing `afterTag` even on the retry
+                // when `afterTag` query param was omitted.
+                return (200, Data(#"""
+                    {
+                      "maxSeq": 2,
+                      "tag": "tag_2",
+                      "delta": {
+                        "upsertRows": [],
+                        "fields": {}
+                      }
+                    }
+                    """#.utf8))
+            }
+            return (200, Data("[]".utf8))
+        }
+
+        let model = ThreadModel(threadId: tid, client: client)
+        await model.load()
+        await model.refreshLatest()
+
+        let timelinePaths = recorded.all.filter { $0.hasPrefix("/api/v1/threads/\(tid)/timeline") }
+        XCTAssertEqual(timelinePaths.count, 3, "Initial load + rejected delta without afterTag + single full-page retry (no infinite recursion)")
+        XCTAssertTrue(timelinePaths[1].contains("afterTag=tag_1"))
+        XCTAssertFalse(timelinePaths[2].contains("afterTag="))
+    }
 }

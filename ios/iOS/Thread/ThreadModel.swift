@@ -578,18 +578,23 @@ final class ThreadModel: ObservableObject {
         let requestedTag = timelineTag
         let page = try await client.timeline(threadId, afterTag: requestedTag)
         if let delta = page.delta {
-            if let afterTag = delta.afterTag, afterTag != requestedTag {
+            // Only accept a delta when we requested one; avoid infinite recursion if a server
+            // returns a delta response when `afterTag` was omitted.
+            guard let requestedTag else {
                 timelineTag = nil
-                return try await refreshTimeline(client)
+                return false
             }
-            guard let window = applying(delta) else {
-                // Rows out of step with BB's; start over from a full page.
+            guard delta.afterTag == requestedTag, let window = applying(delta) else {
+                // Rows or snapshot tag out of step with BB's; start over from a full page.
                 timelineTag = nil
                 return try await refreshTimeline(client)
             }
             timelineTag = page.tag
+            // Update `rows` and `windowStart` before `applyDeltaFields` so pagination
+            // metadata checks reflect the new window boundary.
+            let changed = replaceLatest(with: window)
             applyDeltaFields(delta.fields)
-            return replaceLatest(with: window)
+            return changed
         }
         let next = Shelf(page)
         if shelf != next { shelf = next }
@@ -624,7 +629,14 @@ final class ThreadModel: ObservableObject {
 
     /// The newest page with `delta` applied, or nil when a row or run-length slice is invalid.
     private func applying(_ delta: TimelinePage.Delta) -> [TimelineRow]? {
-        let start = windowStart.flatMap { id in rows.lastIndex { $0.id == id } } ?? rows.startIndex
+        let start: Int
+        if let windowStart {
+            guard let found = rows.lastIndex(where: { $0.id == windowStart }) else { return nil }
+            start = found
+        } else {
+            guard rows.isEmpty else { return nil }
+            start = rows.startIndex
+        }
         let previousWindow = Array(rows[start...])
         let prefix = Array(rows[..<start])
         guard let window = Self.applyDelta(delta, to: previousWindow, prefix: prefix) else { return nil }
@@ -635,22 +647,31 @@ final class ThreadModel: ObservableObject {
 
     /// Applies `delta` (`upsertRows`, `patchRows`, and string/run-length `rowOrder`)
     /// to `previousWindow`. Returns `nil` on any out-of-bounds slice, unknown row id,
-    /// or invalid patch so callers fall back to a full-page reload.
+    /// duplicate output row, unconsumed upsert/patch, or invalid patch so callers fall
+    /// back to a full-page reload.
     nonisolated static func applyDelta(
         _ delta: TimelinePage.Delta,
         to previousWindow: [TimelineRow],
         prefix: [TimelineRow] = []
     ) -> [TimelineRow]? {
         var upserts = Dictionary<String, TimelineRow>(minimumCapacity: delta.upsertRows.count)
-        for row in delta.upsertRows { upserts[row.id] = row }
+        for row in delta.upsertRows {
+            guard upserts.updateValue(row, forKey: row.id) == nil else { return nil }
+        }
 
         let patchList = delta.patchRows ?? []
         var patches = Dictionary<String, [TimelinePage.RowPatchOperation]>(minimumCapacity: patchList.count)
-        for patch in patchList { patches[patch.id] = patch.ops }
+        for patch in patchList {
+            guard patches.updateValue(patch.ops, forKey: patch.id) == nil else { return nil }
+        }
 
+        var appliedUpsertIds = Set<String>()
         var appliedPatchIds = Set<String>()
+        var seenOutputIds = Set<String>()
+
         func resolve(_ row: TimelineRow) -> TimelineRow? {
             if let upserted = upserts[row.id] {
+                appliedUpsertIds.insert(row.id)
                 return upserted
             }
             guard let ops = patches[row.id] else {
@@ -658,6 +679,12 @@ final class ThreadModel: ObservableObject {
             }
             appliedPatchIds.insert(row.id)
             return patchTimelineRow(row, ops: ops)
+        }
+
+        func appendUnique(_ row: TimelineRow, to output: inout [TimelineRow]) -> Bool {
+            guard seenOutputIds.insert(row.id).inserted else { return false }
+            output.append(row)
+            return true
         }
 
         let result: [TimelineRow]
@@ -671,7 +698,8 @@ final class ThreadModel: ObservableObject {
                 switch entry {
                 case .id(let id):
                     if let row = upserts[id] {
-                        ordered.append(row)
+                        appliedUpsertIds.insert(id)
+                        guard appendUnique(row, to: &ordered) else { return nil }
                         continue
                     }
                     if previousById == nil {
@@ -680,8 +708,7 @@ final class ThreadModel: ObservableObject {
                         previousById = map
                     }
                     if let existing = previousById?[id] {
-                        guard let resolved = resolve(existing) else { return nil }
-                        ordered.append(resolved)
+                        guard let resolved = resolve(existing), appendUnique(resolved, to: &ordered) else { return nil }
                         continue
                     }
                     if prefixById == nil {
@@ -689,38 +716,38 @@ final class ThreadModel: ObservableObject {
                         for row in prefix { map[row.id] = row }
                         prefixById = map
                     }
-                    guard let existing = prefixById?[id], let resolved = resolve(existing) else {
+                    guard let existing = prefixById?[id],
+                          let resolved = resolve(existing),
+                          appendUnique(resolved, to: &ordered)
+                    else {
                         return nil
                     }
-                    ordered.append(resolved)
 
                 case .run(let runStart, let count):
                     guard runStart >= 0, count > 0, runStart <= previousWindow.count, count <= previousWindow.count - runStart else {
                         return nil
                     }
                     for index in runStart..<(runStart + count) {
-                        guard let resolved = resolve(previousWindow[index]) else { return nil }
-                        ordered.append(resolved)
+                        guard let resolved = resolve(previousWindow[index]),
+                              appendUnique(resolved, to: &ordered)
+                        else { return nil }
                     }
                 }
             }
             result = ordered
         } else {
+            // `rowOrder` is omitted only when row IDs and order are unchanged.
             var window: [TimelineRow] = []
             window.reserveCapacity(previousWindow.count)
-            var seenUpserts = Set<String>()
             for row in previousWindow {
-                if upserts[row.id] != nil { seenUpserts.insert(row.id) }
-                guard let resolved = resolve(row) else { return nil }
-                window.append(resolved)
-            }
-            for row in delta.upsertRows where !seenUpserts.contains(row.id) {
-                window.append(row)
+                guard let resolved = resolve(row), appendUnique(resolved, to: &window) else { return nil }
             }
             result = window
         }
 
-        guard appliedPatchIds.count == patches.count else { return nil }
+        guard appliedUpsertIds.count == upserts.count,
+              appliedPatchIds.count == patches.count
+        else { return nil }
         return result
     }
 
