@@ -20,8 +20,8 @@ import { useReadOnly } from "../../ui/conversations/ReadOnlyComposer";
 
 const SETTINGS_HREF = `/settings/plugins/${PLUGIN_ID}`;
 
-const CHIP = "inline-flex h-6 items-center gap-1.5 border border-border bg-transparent px-2 text-xs text-foreground hover:bg-state-hover";
-/** Replies are round; things the agent does (Ask for and the notes' buttons) are dashed squares. */
+const CHIP = "inline-flex min-h-6 items-center gap-1.5 border border-border bg-transparent px-2 py-0.5 text-left text-xs leading-4 text-foreground hover:bg-state-hover";
+/** Replies are round; things the agent does (Ask for and By the way) are dashed squares. */
 const REPLY_CHIP = `${CHIP} rounded-full`;
 const ACTION_CHIP = `${CHIP} rounded-md border-dashed`;
 
@@ -33,7 +33,7 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
     () => [
       ...items.reply.map((item) => ({ kind: "reply" as const, emoji: item.emoji, label: item.label })),
       ...items.do.map((item) => ({ kind: "do" as const, emoji: item.emoji, label: item.label })),
-      ...items.btw.filter(isBug).map((note) => ({ kind: "fix" as const, emoji: note.emoji, label: note.label })),
+      ...items.btw.map((note) => ({ kind: (isBug(note) ? "fix" : "more") as NextKind, emoji: note.emoji, label: note.label })),
     ],
     [items],
   );
@@ -93,7 +93,7 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
         <NextSection label="By the way">
           <BtwNotes
             notes={items.btw}
-            onFix={(note) => draft("fix", note, `${BUG_EMOJI} Fix this: ${note.text}`)}
+            onPick={(note) => draft(isBug(note) ? "fix" : "more", note, `${note.emoji} ${note.text}`)}
           />
         </NextSection>
       ) : null}
@@ -115,31 +115,21 @@ function NextSection({ label, children }: { label: string; children: ReactNode }
 
 const isBug = (note: BtwNote) => note.emoji === BUG_EMOJI;
 
-/** Notes back to the user, with Fix this for 🐛 notes. */
-function BtwNotes({ notes, onFix }: { notes: readonly BtwNote[]; onFix(note: BtwNote): void }) {
+/** Clickable notes back to the user, styled like Ask for chips so every item drafts into the composer. */
+function BtwNotes({ notes, onPick }: { notes: readonly BtwNote[]; onPick(note: BtwNote): void }) {
   return (
-    <ul className="space-y-1.5" aria-label="Things the agent noticed">
-      {notes.map((note) => {
-        const key = labelKey(note.label);
-        return (
-          <li key={key} className="flex gap-2 pt-0.5 text-sm">
-            <span aria-hidden className="w-4 shrink-0 text-center leading-5">
-              {note.emoji}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="leading-5 text-foreground">{note.text}</p>
-              {isBug(note) ? (
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  <button type="button" onClick={() => onFix(note)} className={ACTION_CHIP}>
-                    <span aria-hidden="true">🔧</span>
-                    <span>Fix this</span>
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex flex-wrap gap-1.5" aria-label="Things the agent noticed">
+      {notes.map((note) => (
+        <button
+          key={labelKey(note.label)}
+          type="button"
+          onClick={() => onPick(note)}
+          className={ACTION_CHIP}
+        >
+          <span aria-hidden="true" className="shrink-0">{note.emoji}</span>
+          <span>{note.text}</span>
+        </button>
+      ))}
+    </div>
   );
 }
