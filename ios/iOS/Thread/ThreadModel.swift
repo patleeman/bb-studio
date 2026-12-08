@@ -195,7 +195,7 @@ final class ThreadModel: ObservableObject {
                 guard chainBefore == chain, earlierPages.first?.threadId == first.threadId else { return .nothing }
                 let known = Set(first.rows.map(\.id))
                 let added = page.rows.filter { !known.contains($0.id) }
-                earlierCursor = page.timelinePage?.hasOlderRows == true ? page.timelinePage?.olderCursor : nil
+                earlierCursor = page.timelinePage?.hasOlder == true ? page.timelinePage?.olderCursor : nil
                 let index = chainBefore.firstIndex(of: first.threadId) ?? 0
                 earlierPages[0] = BotChain.Page(threadId: first.threadId, rows: added + first.rows,
                                                 continuation: index > 0 && earlierCursor == nil)
@@ -205,7 +205,7 @@ final class ThreadModel: ObservableObject {
             guard chainBefore.indices.contains(next) else { return .nothing }
             let page = try await client.timeline(chainBefore[next])
             guard chainBefore == chain else { return .nothing }
-            earlierCursor = page.timelinePage?.hasOlderRows == true ? page.timelinePage?.olderCursor : nil
+            earlierCursor = page.timelinePage?.hasOlder == true ? page.timelinePage?.olderCursor : nil
             earlierPages.insert(BotChain.Page(threadId: chainBefore[next], rows: page.rows, continuation: next > 0 && earlierCursor == nil), at: 0)
             // Another thread of the chain is in, even an empty one: the chain moved on.
             return .added
@@ -434,7 +434,7 @@ final class ThreadModel: ObservableObject {
                 let next = Shelf(page)
                 if shelf != next { shelf = next }
                 olderCursor = page.timelinePage?.olderCursor
-                hasOlder = page.timelinePage?.hasOlderRows ?? false
+                hasOlder = page.timelinePage?.hasOlder ?? false
                 maxSeq = page.maxSeq
                 windowStart = page.rows.first?.id
                 return page
@@ -552,7 +552,7 @@ final class ThreadModel: ObservableObject {
         rows = page.rows
         windowStart = page.rows.first?.id
         olderCursor = page.timelinePage?.olderCursor
-        hasOlder = page.timelinePage?.hasOlderRows ?? false
+        hasOlder = page.timelinePage?.hasOlder ?? false
         return true
     }
 
@@ -686,7 +686,7 @@ final class ThreadModel: ObservableObject {
                     let page = try await client.timeline(threadId, before: cursor)
                     let added = page.rows.filter { !known.contains($0.id) }
                     olderCursor = page.timelinePage?.olderCursor
-                    hasOlder = page.timelinePage?.hasOlderRows ?? false
+                    hasOlder = page.timelinePage?.hasOlder ?? false
                     if !added.isEmpty { rows = added + rows }
                     guard added.isEmpty, hasOlder, let next = olderCursor, next != cursor else { return (page, added.count) }
                     cursor = next

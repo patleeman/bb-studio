@@ -185,4 +185,14 @@ final class InitialOlderAutoLoadTests: XCTestCase {
         XCTAssertNotEqual(idle.first, loading.first)
         XCTAssertTrue(none.isEmpty)
     }
+
+    /// Newer bb servers omit `hasOlderRows` and signal older pages solely via
+    /// a non-nil `olderCursor`.
+    func testPageInfoHasOlderFallsBackToOlderCursor() {
+        let cursor = TimelineCursor(anchorSeq: 42, anchorId: "timeline-v3:abc")
+        XCTAssertTrue(TimelinePage.PageInfo(hasOlderRows: nil, olderCursor: cursor).hasOlder)
+        XCTAssertFalse(TimelinePage.PageInfo(hasOlderRows: nil, olderCursor: nil).hasOlder)
+        XCTAssertTrue(TimelinePage.PageInfo(hasOlderRows: true, olderCursor: nil).hasOlder)
+        XCTAssertFalse(TimelinePage.PageInfo(hasOlderRows: false, olderCursor: cursor).hasOlder)
+    }
 }
