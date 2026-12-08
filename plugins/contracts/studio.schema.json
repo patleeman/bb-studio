@@ -485,6 +485,12 @@
               "error"
             ],
             "additionalProperties": false
+          },
+          "proxyPath": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
