@@ -238,7 +238,10 @@ export function registerCode(bb: BbPluginApi, db: import("better-sqlite3").Datab
     bridges.send(workspace.id, { type: "show", path: file, startLine, endLine: Math.max(endLine ?? startLine, startLine) });
 
   bb.rpc.register(rpcContract, {
-    "code.get": ({ id }) => ({ workspace: store.get(id), status: servers.status(id), proxyPath: proxy?.path ?? null }),
+    "code.get": async ({ id }) => {
+      if (proxy) await proxy.ready.catch(() => null);
+      return { workspace: store.get(id), status: servers.status(id), proxyPath: proxy?.path ?? null };
+    },
     "code.update": ({ id, share }) => {
       must(id);
       const workspace = store.update(id, { share });

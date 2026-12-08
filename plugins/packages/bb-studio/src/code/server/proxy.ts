@@ -33,7 +33,13 @@ const WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 export function normalizeProxyPath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || /[\s?#]/.test(trimmed) || trimmed.includes("..")) return null;
+  if (
+    !trimmed.startsWith("/")
+    || trimmed.startsWith("//")
+    || /\/{2,}/.test(trimmed)
+    || /[\x00-\x1f\x7f\s?#]/.test(trimmed)
+    || trimmed.includes("..")
+  ) return null;
   const clean = trimmed.replace(/\/+$/, "");
   return clean.length > 0 ? clean : null;
 }
@@ -111,6 +117,7 @@ export function readProxyConfig(options: {
  * from either `/<proxyPath>/<workspaceId>/...` or `/<workspaceId>/...`.
  */
 export function parseProxyRequest(rawUrl: string, proxyPath: string): ParsedProxyRequest | null {
+  if (/[\r\n]/.test(rawUrl)) return null;
   const q = rawUrl.indexOf("?");
   const pathname = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
   const search = q >= 0 ? rawUrl.slice(q) : "";
@@ -144,10 +151,19 @@ export function rewriteLocation(location: string, publicPrefix: string, targetPo
     return `${publicPrefix}${location}`;
   }
   const loopbackOrigin = `http://127.0.0.1:${targetPort}`;
+  if (location === loopbackOrigin) return `${publicPrefix}/`;
   if (location.startsWith(`${loopbackOrigin}/`)) {
     return `${publicPrefix}${location.slice(loopbackOrigin.length)}`;
   }
+  if (location.startsWith(`${loopbackOrigin}?`)) {
+    return `${publicPrefix}/${location.slice(loopbackOrigin.length)}`;
+  }
   return location;
+}
+
+/** Scopes root `Path=/` cookies to `Path=${publicPrefix}` so workspace cookies stay isolated. */
+export function rewriteSetCookie(cookie: string, publicPrefix: string): string {
+  return cookie.replace(/(;\s*path=)\/(?=\s*(?:;|$))/gi, `$1${publicPrefix}`);
 }
 
 function rewriteReferer(referer: string, publicPrefix: string, workspaceId: string, targetPort: number): string {
@@ -173,17 +189,40 @@ const STRIPPED_FORWARDED_HEADERS = new Set([
   "forwarded",
 ]);
 
+const HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
+function connectionHeaderNames(connection: string | string[] | undefined): Set<string> {
+  const names = new Set<string>();
+  const values = Array.isArray(connection) ? connection : connection ? [connection] : [];
+  for (const raw of values) {
+    for (const part of raw.split(",")) {
+      const name = part.trim().toLowerCase();
+      if (name) names.add(name);
+    }
+  }
+  return names;
+}
+
 function buildForwardHeaders(
   incoming: IncomingMessage["headers"],
   publicPrefix: string,
   workspaceId: string,
   targetPort: number,
 ): http.OutgoingHttpHeaders {
+  const extraHop = connectionHeaderNames(incoming.connection);
   const headers: http.OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(incoming)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (STRIPPED_FORWARDED_HEADERS.has(lower)) continue;
+    if (STRIPPED_FORWARDED_HEADERS.has(lower) || HOP_BY_HOP_HEADERS.has(lower) || extraHop.has(lower)) continue;
     if (lower === "host") continue;
     if (lower === "origin") {
       headers.origin = `http://127.0.0.1:${targetPort}`;
@@ -239,6 +278,7 @@ export function createCodeProxy(options: {
 }): CodeProxy {
   const proxyPath = normalizeProxyPath(options.path) ?? DEFAULT_PROXY_PATH;
   const sockets = new Set<Socket | Duplex>();
+  let listening = false;
   let failed = false;
   let disposed = false;
 
@@ -279,11 +319,21 @@ export function createCodeProxy(options: {
         headers,
       },
       (proxyRes) => {
+        proxyRes.on("error", () => {
+          if (!res.destroyed) res.destroy();
+        });
+        const extraHop = connectionHeaderNames(proxyRes.headers.connection);
         const resHeaders: http.OutgoingHttpHeaders = {};
         for (const [key, value] of Object.entries(proxyRes.headers)) {
           if (value === undefined) continue;
-          if (key.toLowerCase() === "location" && typeof value === "string") {
+          const lower = key.toLowerCase();
+          if (HOP_BY_HOP_HEADERS.has(lower) || extraHop.has(lower)) continue;
+          if (lower === "location" && typeof value === "string") {
             resHeaders[key] = rewriteLocation(value, publicPrefix, target.port);
+          } else if (lower === "set-cookie") {
+            resHeaders[key] = Array.isArray(value)
+              ? value.map((cookie) => rewriteSetCookie(cookie, publicPrefix))
+              : rewriteSetCookie(value, publicPrefix);
           } else {
             resHeaders[key] = value;
           }
@@ -302,6 +352,10 @@ export function createCodeProxy(options: {
       }
     });
 
+    req.on("error", () => {
+      proxyReq.destroy();
+    });
+
     res.on("close", () => {
       if (!res.writableEnded) proxyReq.destroy();
     });
@@ -310,7 +364,15 @@ export function createCodeProxy(options: {
   };
 
   const handleUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    let upstream: Socket | null = null;
+    const cleanup = () => {
+      if (!socket.destroyed) socket.destroy();
+      if (upstream && !upstream.destroyed) upstream.destroy();
+    };
+    socket.on("error", cleanup);
+    socket.on("close", cleanup);
     track(socket);
+
     const rejectUpgrade = (status: string) => {
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`, () => {
         if (!socket.destroyed) socket.destroy();
@@ -333,8 +395,10 @@ export function createCodeProxy(options: {
       return;
     }
 
-    const upstream = net.connect(target.port, "127.0.0.1");
+    upstream = net.connect(target.port, "127.0.0.1");
     track(upstream);
+    upstream.on("error", cleanup);
+    upstream.on("close", cleanup);
 
     const requestHead = buildUpgradeRequestHead(req, parsed.targetPath, target.port);
     upstream.write(requestHead);
@@ -342,15 +406,6 @@ export function createCodeProxy(options: {
 
     upstream.pipe(socket);
     socket.pipe(upstream);
-
-    const cleanup = () => {
-      if (!socket.destroyed) socket.destroy();
-      if (!upstream.destroyed) upstream.destroy();
-    };
-    upstream.on("error", cleanup);
-    upstream.on("close", cleanup);
-    socket.on("error", cleanup);
-    socket.on("close", cleanup);
   };
 
   const server = http.createServer(handleHttp);
@@ -358,16 +413,25 @@ export function createCodeProxy(options: {
   server.on("upgrade", handleUpgrade);
 
   const ready = new Promise<number>((resolve, reject) => {
+    let settled = false;
     server.once("listening", () => {
+      listening = true;
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : options.port;
       options.log?.info(`studio-code proxy listening on 127.0.0.1:${boundPort} (path ${proxyPath})`);
-      resolve(boundPort);
+      if (!settled) {
+        settled = true;
+        resolve(boundPort);
+      }
     });
-    server.once("error", (error) => {
+    server.on("error", (error) => {
       failed = true;
+      listening = false;
       options.log?.warn(`studio-code proxy failed on 127.0.0.1:${options.port}: ${error.message}`);
-      reject(error);
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
     });
   });
   // Prevent unhandled rejection when callers don't await `ready` (e.g. plugin startup).
@@ -379,6 +443,7 @@ export function createCodeProxy(options: {
   const dispose = (): Promise<void> => {
     if (closing) return closing;
     disposed = true;
+    listening = false;
     closing = new Promise<void>((resolve) => {
       for (const socket of sockets) socket.destroy();
       sockets.clear();
@@ -394,7 +459,7 @@ export function createCodeProxy(options: {
 
   return {
     get path() {
-      return failed || disposed ? null : proxyPath;
+      return listening && !failed && !disposed ? proxyPath : null;
     },
     ready,
     dispose,

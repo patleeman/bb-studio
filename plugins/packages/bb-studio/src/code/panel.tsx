@@ -15,6 +15,13 @@ function isLoopbackHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 }
 
+function isValidProxyPath(proxyPath?: string | null): proxyPath is string {
+  if (typeof proxyPath !== "string") return false;
+  if (!proxyPath.startsWith("/") || proxyPath.startsWith("//") || /\/{2,}/.test(proxyPath)) return false;
+  if (/[\x00-\x1f\x7f\s?#]/.test(proxyPath) || proxyPath.includes("..")) return false;
+  return proxyPath.replace(/\/+$/, "").length > 0;
+}
+
 /**
  * VS Code answers on the computer running BB, at 127.0.0.1. A BB page served
  * from that computer reaches it directly; remote clients can embed it when a
@@ -22,7 +29,7 @@ function isLoopbackHost(hostname: string): boolean {
  * the read-only file browser.
  */
 export function canEmbedEditor(hostname: string, proxyPath?: string | null): boolean {
-  return isLoopbackHost(hostname) || (typeof proxyPath === "string" && proxyPath.length > 0 && proxyPath.startsWith("/"));
+  return isLoopbackHost(hostname) || isValidProxyPath(proxyPath);
 }
 
 /**
@@ -32,7 +39,7 @@ export function canEmbedEditor(hostname: string, proxyPath?: string | null): boo
  */
 export function resolveEditorUrl(statusUrl: string, origin: string, workspaceId: string, proxyPath?: string | null): string {
   const host = new URL(origin).hostname;
-  if (isLoopbackHost(host) || !proxyPath || !proxyPath.startsWith("/")) return statusUrl;
+  if (isLoopbackHost(host) || !isValidProxyPath(proxyPath)) return statusUrl;
   const { search } = new URL(statusUrl);
   const prefix = proxyPath.replace(/\/+$/, "");
   return `${origin}${prefix}/${encodeURIComponent(workspaceId)}/${search}`;

@@ -7,9 +7,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createCodeProxy,
   DEFAULT_PROXY_PATH,
+  normalizeProxyPath,
   parseProxyRequest,
   readProxyConfig,
   rewriteLocation,
+  rewriteSetCookie,
   type CodeProxy,
 } from "./proxy";
 
@@ -39,7 +41,7 @@ function startTargetServer(): Promise<{ port: number; server: http.Server }> {
         if (url.startsWith("/cookies")) {
           res.writeHead(200, {
             "content-type": "application/json",
-            "set-cookie": ["a=1; Path=/; HttpOnly", "b=2; Path=/; SameSite=Lax"],
+            "set-cookie": ["a=1; Path=/; HttpOnly", "b=2; path=/; SameSite=Lax", "c=3; Path=/custom"],
           });
           res.end(JSON.stringify({ ok: true }));
           return;
@@ -174,12 +176,28 @@ describe("proxy config and path parsing", () => {
     });
     expect(parseProxyRequest("/_studio-code", "/_studio-code")).toBeNull();
     expect(parseProxyRequest("/../etc/passwd", "/_studio-code")).toBeNull();
+    expect(parseProxyRequest("/%2e%2e/etc/passwd", "/_studio-code")).toBeNull();
+    expect(parseProxyRequest("/_studio-code/%2e%2e/foo", "/_studio-code")).toBeNull();
+    expect(parseProxyRequest("/_studio-code/cws%2f1/", "/_studio-code")).toBeNull();
+    expect(parseProxyRequest("/_studio-code/cws_1/\r\nX-Injected: 1", "/_studio-code")).toBeNull();
+
+    expect(normalizeProxyPath("/")).toBeNull();
+    expect(normalizeProxyPath("//evil.test")).toBeNull();
+    expect(normalizeProxyPath("/a//b")).toBeNull();
+    expect(normalizeProxyPath("/_studio-code\x00")).toBeNull();
+    expect(normalizeProxyPath("/_studio-code/")).toBe("/_studio-code");
 
     expect(rewriteLocation("/login", "/_studio-code/cws_1", 4100)).toBe("/_studio-code/cws_1/login");
     expect(rewriteLocation("/?workspace=x", "/_studio-code/cws_1", 4100)).toBe("/_studio-code/cws_1/?workspace=x");
     expect(rewriteLocation("./?workspace=x", "/_studio-code/cws_1", 4100)).toBe("./?workspace=x");
+    expect(rewriteLocation("http://127.0.0.1:4100", "/_studio-code/cws_1", 4100)).toBe("/_studio-code/cws_1/");
+    expect(rewriteLocation("http://127.0.0.1:4100?workspace=x", "/_studio-code/cws_1", 4100)).toBe("/_studio-code/cws_1/?workspace=x");
     expect(rewriteLocation("http://127.0.0.1:4100/login", "/_studio-code/cws_1", 4100)).toBe("/_studio-code/cws_1/login");
     expect(rewriteLocation("https://example.test/other", "/_studio-code/cws_1", 4100)).toBe("https://example.test/other");
+
+    expect(rewriteSetCookie("sid=1; Path=/; HttpOnly", "/_studio-code/cws_1")).toBe("sid=1; Path=/_studio-code/cws_1; HttpOnly");
+    expect(rewriteSetCookie("sid=1; path=/", "/_studio-code/cws_1")).toBe("sid=1; path=/_studio-code/cws_1");
+    expect(rewriteSetCookie("sid=1; Path=/other; HttpOnly", "/_studio-code/cws_1")).toBe("sid=1; Path=/other; HttpOnly");
   });
 });
 
@@ -209,6 +227,9 @@ describe("loopback HTTP + WebSocket reverse proxy", () => {
         referer: "https://remote.example.test/_studio-code/cws_live/login?to=.%2F",
         "x-forwarded-host": "remote.example.test",
         "x-forwarded-proto": "https",
+        connection: "keep-alive, x-hop-secret",
+        "x-hop-secret": "drop-me",
+        "keep-alive": "timeout=5",
       },
     });
     expect(getRes.status).toBe(200);
@@ -220,6 +241,8 @@ describe("loopback HTTP + WebSocket reverse proxy", () => {
     expect(getData.headers.referer).toBe(`http://127.0.0.1:${target.port}/login?to=.%2F`);
     expect(getData.headers["x-forwarded-host"]).toBeUndefined();
     expect(getData.headers["x-forwarded-proto"]).toBeUndefined();
+    expect(getData.headers["x-hop-secret"]).toBeUndefined();
+    expect(getData.headers["keep-alive"]).toBeUndefined();
 
     const postRes = await rawHttpRequest(port, "/cws_live/login?to=.%2F%3Fworkspace%3Dx", {
       method: "POST",
@@ -250,8 +273,9 @@ describe("loopback HTTP + WebSocket reverse proxy", () => {
     const cookies = await rawHttpRequest(port, "/_studio-code/cws_live/cookies");
     expect(cookies.status).toBe(200);
     expect(cookies.headers["set-cookie"]).toEqual([
-      "a=1; Path=/; HttpOnly",
-      "b=2; Path=/; SameSite=Lax",
+      "a=1; Path=/_studio-code/cws_live; HttpOnly",
+      "b=2; path=/_studio-code/cws_live; SameSite=Lax",
+      "c=3; Path=/custom",
     ]);
   });
 
@@ -330,5 +354,21 @@ describe("loopback HTTP + WebSocket reverse proxy", () => {
     });
     cleanups.push(() => second.dispose());
     expect(await second.ready).toBe(boundPort);
+  });
+
+  it("leaves proxy.path null on EADDRINUSE bind failure without unhandled rejection", async () => {
+    const blocker = await startTargetServer();
+    const warn = vi.fn();
+    const proxy = createCodeProxy({
+      port: blocker.port,
+      path: "/_studio-code",
+      log: { info: () => {}, warn },
+      resolve: () => ({ status: "not_found" }),
+    });
+    cleanups.push(() => proxy.dispose());
+    expect(proxy.path).toBeNull();
+    await expect(proxy.ready).rejects.toThrow();
+    expect(proxy.path).toBeNull();
+    expect(warn).toHaveBeenCalled();
   });
 });

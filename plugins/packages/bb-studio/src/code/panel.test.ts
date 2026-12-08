@@ -49,9 +49,11 @@ describe("a frame that went blank", () => {
     expect(frameIsBlank({ contentWindow: { location: { href: "about:blank" } } as Window })).toBe(true);
   });
 
-  it("is not one showing another origin's page: the editor", () => {
+  it("is not one showing another origin's page or a loaded same-origin proxied page", () => {
     const editor = { get location(): Location { throw new Error("cross-origin"); } } as Window;
     expect(frameIsBlank({ contentWindow: editor })).toBe(false);
+    const sameOrigin = { location: { href: "https://bb.example.com/_studio-code/cws_1/?workspace=%2Frepo" } } as Window;
+    expect(frameIsBlank({ contentWindow: sameOrigin })).toBe(false);
   });
 });
 
@@ -62,6 +64,9 @@ describe("where VS Code can show", () => {
       expect(canEmbedEditor(host)).toBe(false);
       expect(canEmbedEditor(host, null)).toBe(false);
       expect(canEmbedEditor(host, "")).toBe(false);
+      expect(canEmbedEditor(host, "/")).toBe(false);
+      expect(canEmbedEditor(host, "//evil.test")).toBe(false);
+      expect(canEmbedEditor(host, "/a//b")).toBe(false);
       expect(canEmbedEditor(host, "no-leading-slash")).toBe(false);
       expect(canEmbedEditor(host, "/_studio-code")).toBe(true);
     }
@@ -72,6 +77,8 @@ describe("where VS Code can show", () => {
     expect(resolveEditorUrl(statusUrl, "http://127.0.0.1:3000", "cws_1", "/_studio-code")).toBe(statusUrl);
     expect(resolveEditorUrl(statusUrl, "http://localhost:3000", "cws_1", "/_studio-code")).toBe(statusUrl);
     expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", null)).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "/")).toBe(statusUrl);
+    expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "//evil.test")).toBe(statusUrl);
     expect(resolveEditorUrl(statusUrl, "https://bb.example.com", "cws_1", "/_studio-code")).toBe(
       "https://bb.example.com/_studio-code/cws_1/?workspace=%2Ftmp%2Fx.code-workspace&foo=1",
     );
