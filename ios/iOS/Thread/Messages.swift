@@ -420,8 +420,7 @@ struct ImageViewer: View {
 
 /// Pages' Next row as a "What next?" card, as in BB web: labeled rows of
 /// replies, requests, and notes on what the agent noticed. Every tap drafts
-/// text. A note's Tell me more and Fix this draft the same requests as on the
-/// web.
+/// text into the composer.
 struct NextCard: View {
     let next: Directive.Next
     let react: (String) -> Void
@@ -439,19 +438,7 @@ struct NextCard: View {
             }
             if !next.notes.isEmpty {
                 section("By the way") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(next.notes, id: \.self) { note in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("\(note.emoji) \(note.text)")
-                                    .font(.subheadline)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                ReactionChips(items: Self.actions(for: note).map(\.label), request: true) { label in
-                                    if let action = Self.actions(for: note).first(where: { $0.label == label }) { react(action.draft) }
-                                }
-                            }
-                            .accessibilityElement(children: .contain)
-                        }
-                    }
+                    ReactionChips(items: Self.noteChips(for: next.notes), request: true, react: react)
                 }
             }
         }
@@ -472,19 +459,17 @@ struct NextCard: View {
         }
     }
 
-    /// A note's buttons, and what each drafts.
-    static func actions(for note: Directive.Note) -> [(label: String, draft: String)] {
-        var actions = [(label: "💬 Tell me more", draft: "💬 Tell me more: \(note.text)")]
-        if note.isBug { actions.append((label: "🔧 Fix this", draft: "🐛 Fix this: \(note.text)")) }
-        return actions
+    /// Chip labels and draft text for By the way notes, matching BB web.
+    static func noteChips(for notes: [Directive.Note]) -> [String] {
+        notes.map { "\($0.emoji) \($0.text)" }
     }
 }
 
 /// Suggested replies under an assistant message. A tap drafts the reply.
 struct ReactionChips: View {
     let items: [String]
-    /// Things the agent does (the Next row's requests and note actions), drawn
-    /// as dashed rounded squares as in BB web; replies are capsules.
+    /// Things the agent does (the Next row's Ask for and By the way items),
+    /// drawn as dashed rounded squares as in BB web; replies are capsules.
     var request = false
     let react: (String) -> Void
     @State private var taps = 0
@@ -500,6 +485,8 @@ struct ReactionChips: View {
                 } label: {
                     Text(item)
                         .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(.fill.secondary, in: shape)
@@ -515,7 +502,7 @@ struct ReactionChips: View {
 }
 
 /// Lays children out left to right, wrapping onto new lines. A child wider
-/// than `maxItemWidth` (or the row) is offered that width, so its text truncates.
+/// than `maxItemWidth` (or the row) is constrained to that width so it wraps or truncates.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
     var maxItemWidth: CGFloat = .infinity
@@ -551,7 +538,7 @@ struct FlowLayout: Layout {
         var row = Row()
         for index in subviews.indices {
             let ideal = subviews[index].sizeThatFits(.unspecified)
-            let size = ideal.width > limit ? subviews[index].sizeThatFits(ProposedViewSize(width: limit, height: ideal.height)) : ideal
+            let size = ideal.width > limit ? subviews[index].sizeThatFits(ProposedViewSize(width: limit, height: nil)) : ideal
             let needed = row.items.isEmpty ? size.width : row.width + spacing + size.width
             if !row.items.isEmpty, needed > width {
                 rows.append(row)

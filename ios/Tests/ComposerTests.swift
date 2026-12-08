@@ -66,9 +66,17 @@ final class ComposerTests: XCTestCase {
         let long = Directive.parseNotes("🔗 " + String(repeating: "word ", count: 80), max: 3)
         XCTAssertLessThanOrEqual(long[0].text.count, 281)
         XCTAssertTrue(long[0].text.hasSuffix("…"))
-        // 🐛 notes offer Fix this, drafted as on the web; every note offers Tell me more.
-        XCTAssertEqual(NextCard.actions(for: next.notes[0]).map(\.draft), ["💬 Tell me more: \(sentence)", "🐛 Fix this: \(sentence)"])
-        XCTAssertEqual(NextCard.actions(for: next.notes[1]).map(\.label), ["💬 Tell me more"])
+        // By the way items render as clickable chips that draft "<emoji> <text>", matching BB web.
+        XCTAssertEqual(NextCard.noteChips(for: next.notes), ["🐛 \(sentence)", "🏗️ I noticed a thing."])
+    }
+
+    func testNextCardByTheWayChips() {
+        let next = Directive.next(in: "::next{btw=\"🔎 Focus first on ingesting open design systems|🐛 Retry loop has no backoff|Check the cache invalidation path\"}")
+        XCTAssertEqual(NextCard.noteChips(for: next.notes), [
+            "🔎 Focus first on ingesting open design systems",
+            "🐛 Retry loop has no backoff",
+            "🔎 Check the cache invalidation path",
+        ])
     }
 
     func testCommandAndReactionParsing() {
