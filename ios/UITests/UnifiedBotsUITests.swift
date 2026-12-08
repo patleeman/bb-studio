@@ -77,9 +77,8 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
     /// BotScopePills on Home (defaults to All), Library (defaults to All with bot badges), and Memory (defaults to active bot, switches to All).
     func testBotScopePillsAcrossHomeLibraryAndMemory() {
         launch(["-qaFeedDemo", "-qaMultiBotFeed"])
-        // Home defaults to All: both Juniper and Home items show
+        // Home defaults to All: Juniper item visible at top and BotScopePills present
         XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 30), "Juniper item in All")
-        XCTAssertTrue(any("feedRow-fd_home_quote").waitForExistence(timeout: 10), "Home item in All")
         XCTAssertTrue(any("botScopePills").exists, "BotScopePills on Home")
 
         // Filter Home to Home bot only
@@ -89,9 +88,12 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(any("feedRow-fd_home_quote").waitForExistence(timeout: 10), "Home item remains")
         XCTAssertTrue(any("feedRow-fd_email").waitForNonExistence(timeout: 10), "Juniper item filtered out")
 
-        // Back to All
+        // Back to All: Juniper item returns and scrolling reaches the Home item in All
         app.buttons["botScopePill-all"].tap()
         XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 10), "Juniper item back in All")
+        let homeItem = any("feedRow-fd_home_quote")
+        for _ in 0..<8 where !homeItem.exists { app.swipeUp() }
+        XCTAssertTrue(homeItem.waitForExistence(timeout: 10), "Home item in All")
 
         // Library defaults to All: both Juniper and Home items show
         app.tab("Library").tap()

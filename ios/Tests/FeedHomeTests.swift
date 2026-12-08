@@ -331,6 +331,121 @@ final class FeedHomeTests: XCTestCase {
         let entries = NowNextProvider.entries(NowNextEntry(date: now, facts: .empty), now: now)
         XCTAssertEqual(entries.map { $0.date.timeIntervalSince(now) }, [0, 300, 600, 900, 1200, 1500])
     }
+
+    // MARK: Inline triage card previews & action resolution
+
+    func testCardPreviewExtractsEmailDraftSnippetAndBodyFallback() {
+        let mail = item("e1", kind: "email", title: "Move Thursday sync?", publisher: "Comms",
+                        payload: [
+                            "from": .object(["name": .string("Alex Rivera")]),
+                            "body": .string("Could we move Thursday's sync to **3:30 PM**?"),
+                            "draft": .object(["body": .string("3:30 PM Thursday works great — I'll update the invite.")]),
+                        ],
+                        extra: ["summary": .string("Reply drafted"), "priority": .string("high")])
+
+        let preview = FeedCardPreview.extract(from: mail)
+        XCTAssertEqual(preview.body, "Could we move Thursday's sync to 3:30 PM?", "skips redundant marker summary and falls back to email body")
+        XCTAssertEqual(preview.draftSnippet, "3:30 PM Thursday works great — I'll update the invite.")
+        XCTAssertTrue(preview.hasDraft)
+        XCTAssertTrue(preview.needsAttention)
+        XCTAssertEqual(FeedCardPreview.sourceLabel(for: mail), "Mail · Alex Rivera")
+
+        let edited = FeedCardPreview.extract(from: mail, editedDraft: "Let's do 4:00 PM instead.")
+        XCTAssertEqual(edited.draftSnippet, "Let's do 4:00 PM instead.")
+
+        let blankDraft = item("e2", kind: "email", title: "FYI", payload: [
+            "from": .object(["name": .string("Sam")]),
+            "draft": .object(["body": .string("   \n ")]),
+        ], extra: ["summary": .string("Quick update on the rollout")])
+        let blankPreview = FeedCardPreview.extract(from: blankDraft)
+        XCTAssertEqual(blankPreview.body, "Quick update on the rollout")
+        XCTAssertNil(blankPreview.draftSnippet)
+        XCTAssertFalse(blankPreview.hasDraft)
+    }
+
+    func testCardPreviewExtractsBriefSectionPillsAndLeadFallback() {
+        let sections: StudioJSONValue = .array([
+            .object(["label": .string("AI labs"), "accent": .string("violet"), "items": .array([
+                .object(["title": .string("1")]), .object(["title": .string("2")]), .object(["title": .string("3")]), .object(["title": .string("4")]),
+            ])]),
+            .object(["label": .string("Engineering"), "accent": .string("green"), "items": .array([
+                .object(["title": .string("1")]), .object(["title": .string("2")]), .object(["title": .string("3")]),
+            ])]),
+            .object(["label": .string("Empty"), "accent": .string("gray"), "items": .array([])]),
+            .object(["label": .string("Calendar"), "accent": .string("blue"), "items": .array([.object(["title": .string("1")])])]),
+            .object(["label": .string("Markets"), "accent": .string("amber"), "items": .array([.object(["title": .string("1")])])]),
+        ])
+        let brief = item("b1", kind: "brief", title: "Morning brief", publisher: "Morning desk",
+                         payload: ["lead": .string("An open 70B model tops **3 of 4** suites."), "sections": sections])
+
+        let preview = FeedCardPreview.extract(from: brief)
+        XCTAssertEqual(preview.body, "An open 70B model tops 3 of 4 suites.")
+        XCTAssertEqual(preview.briefPills.map(\.title), ["AI labs · 4", "Engineering · 3", "Calendar · 1"])
+        XCTAssertEqual(preview.briefPills.first?.accent, .violet)
+        XCTAssertEqual(preview.briefOverflow, 1, "4 non-empty sections capped to 3 with +1 overflow")
+        XCTAssertEqual(FeedCardPreview.sourceLabel(for: brief), "Daily Brief · Morning desk")
+
+        let noLeadNoSummary = item("b2", kind: "brief", title: "Brief", payload: ["sections": sections], extra: ["summary": .string("")])
+        XCTAssertEqual(FeedCardPreview.extract(from: noLeadNoSummary).body, "9 items across 5 sections")
+    }
+
+    func testCardPreviewSummaryFallbacksAndTimedDetail() {
+        let textOnlyMarkdown = item("t1", kind: "text", title: "Release notes",
+                                    payload: ["markdown": .string("## Highlights\n- **Faster** boot")],
+                                    extra: ["summary": .string("")])
+        XCTAssertEqual(FeedCardPreview.extract(from: textOnlyMarkdown).body, "Highlights Faster boot")
+
+        let decision = item("d1", kind: "decision", title: "Grouping",
+                            payload: ["question": .string("Group by area or week?")],
+                            extra: ["summary": .string("")])
+        let decisionPreview = FeedCardPreview.extract(from: decision)
+        XCTAssertEqual(decisionPreview.body, "Group by area or week?")
+        XCTAssertTrue(decisionPreview.needsAttention)
+
+        let reasonOnly = item("r1", kind: "custom", title: "Package",
+                              extra: ["summary": .string(""), "reason": .string("Signature needed")])
+        XCTAssertEqual(FeedCardPreview.extract(from: reasonOnly).body, "Signature needed")
+
+        let timed = FeedCardPreview.extract(from: reasonOnly, detail: "Zoom · Mara, Rui", overdue: true)
+        XCTAssertEqual(timed.body, "Zoom · Mara, Rui")
+        XCTAssertTrue(timed.needsAttention)
+    }
+
+    func testCardActionSetResolvesPrimarySecondaryAndMore() {
+        let emailActions: StudioJSONValue = .array([
+            .object(["id": .string("send"), "label": .string("Send reply"), "type": .string("agent")]),
+            .object(["id": .string("archive"), "label": .string("Archive"), "type": .string("agent")]),
+            .object(["id": .string("forward"), "label": .string("Forward"), "type": .string("agent")]),
+            .object(["id": .string("snooze"), "label": .string("Snooze"), "type": .string("snooze")]),
+            .object(["id": .string("wont_do"), "label": .string("Won't reply"), "type": .string("close")]),
+        ])
+        let mail = item("e1", kind: "email", extra: ["actions": emailActions])
+        let mailSet = FeedCardActionSet.resolve(for: mail)
+        XCTAssertEqual(mailSet.primary?.label, "Send reply")
+        XCTAssertEqual(mailSet.secondary?.label, "Archive")
+        XCTAssertEqual(mailSet.more.map(\.id), ["forward", "snooze", "wont_do"])
+
+        let okActions: StudioJSONValue = .array([
+            .object(["id": .string("read"), "label": .string("OK"), "type": .string("close"), "outcome": .string("read")]),
+            .object(["id": .string("save_page"), "label": .string("Save as page"), "type": .string("agent")]),
+            .object(["id": .string("snooze"), "label": .string("Snooze"), "type": .string("snooze")]),
+        ])
+        let brief = item("b1", kind: "brief", extra: ["actions": okActions])
+        let briefSet = FeedCardActionSet.resolve(for: brief)
+        XCTAssertEqual(briefSet.primary?.label, "OK")
+        XCTAssertEqual(briefSet.secondary?.kind, .snooze, "OK primary pairs with Snooze inline")
+        XCTAssertEqual(briefSet.more.map(\.id), ["save_page"])
+
+        let linkOnly = item("l1", kind: "text", extra: [
+            "actions": .array([]),
+            "link": .object(["label": .string("Open thread"), "href": .string("bb://thread/thr_1")]),
+        ])
+        let linkSet = FeedCardActionSet.resolve(for: linkOnly)
+        XCTAssertEqual(linkSet.primary?.label, "Open thread")
+        XCTAssertEqual(linkSet.primary?.kind, .link)
+        XCTAssertEqual(linkSet.secondary?.kind, .snooze)
+        XCTAssertTrue(linkSet.more.isEmpty)
+    }
 }
 
 /// A server for the lock-screen actions: which Studio RPCs ran, with what,
