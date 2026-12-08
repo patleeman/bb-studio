@@ -265,6 +265,11 @@ public struct TimelinePage: Codable, Sendable {
     public struct PageInfo: Codable, Sendable {
         public var hasOlderRows: Bool?
         public var olderCursor: TimelineCursor?
+
+        /// Newer bb servers omit `hasOlderRows` and signal older history via a non-nil `olderCursor`.
+        public var hasOlder: Bool {
+            hasOlderRows ?? (olderCursor != nil)
+        }
     }
 
     /// Only the rows that changed since `afterSequence`, when the server still has that snapshot.
