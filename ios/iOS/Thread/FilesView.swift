@@ -274,6 +274,7 @@ struct WorkspaceFileView: View {
     @State private var resolvedPath: String?
     @State private var matches: [WorkspacePath] = []
     @State private var loading = false
+    @State private var pickTask: Task<Void, Never>?
 
     /// Past this the text view gets slow; the rest is left out.
     private static let maxCharacters = 200_000
@@ -374,12 +375,18 @@ struct WorkspaceFileView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: path) {
+        .task(id: "\(environmentId ?? ""):\(threadId ?? ""):\(path)") {
             await load()
+        }
+        .onDisappear {
+            pickTask?.cancel()
+            pickTask = nil
         }
     }
 
     private func load() async {
+        pickTask?.cancel()
+        pickTask = nil
         file = nil
         error = nil
         resolvedPath = nil
@@ -397,6 +404,7 @@ struct WorkspaceFileView: View {
                     file = try await app.client.workspaceFile(environmentId, path: requested)
                 } catch where !requested.hasPrefix("/") && Self.isNotFound(error) {
                     let listing = try? await app.client.workspacePaths(environmentId)
+                    try Task.checkCancellation()
                     let found = Self.matchingPaths(for: requested, in: listing?.paths ?? [])
                     if found.count == 1, let only = found.first {
                         file = try await app.client.workspaceFile(environmentId, path: only.path)
@@ -418,17 +426,21 @@ struct WorkspaceFileView: View {
 
     private func pick(_ entry: WorkspacePath) {
         guard let environmentId else { return }
+        pickTask?.cancel()
         loading = true
         error = nil
-        Task {
+        pickTask = Task {
             do {
                 let loadedFile = try await app.client.workspaceFile(environmentId, path: entry.path)
+                guard !Task.isCancelled else { return }
                 resolvedPath = entry.path
                 file = loadedFile
                 loading = false
             } catch where BBClient.isCancellation(error) {
+                guard !Task.isCancelled else { return }
                 loading = false
             } catch {
+                guard !Task.isCancelled else { return }
                 self.error = BBClient.describe(error, server: app.client.baseURL)
                 loading = false
             }

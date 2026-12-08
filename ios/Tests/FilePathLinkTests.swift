@@ -14,6 +14,7 @@ final class FilePathLinkTests: XCTestCase {
     func testInlineCodeAcceptsRealPaths() {
         XCTAssertEqual(FilePathLink.path(inCode: "evals/LEADERBOARD.md"), "evals/LEADERBOARD.md")
         XCTAssertEqual(FilePathLink.path(inCode: "./measure.mjs"), "./measure.mjs")
+        XCTAssertEqual(FilePathLink.path(inCode: "../foo.swift"), "../foo.swift")
         XCTAssertEqual(FilePathLink.path(inCode: "src/app.ts"), "src/app.ts")
         XCTAssertEqual(FilePathLink.path(inCode: "/tmp/foo.md"), "/tmp/foo.md")
         XCTAssertEqual(FilePathLink.path(inCode: "Sources/App.swift:42"), "Sources/App.swift")
@@ -74,9 +75,11 @@ final class FilePathLinkTests: XCTestCase {
             ["plugins/a/SKILL.md", "plugins/b/SKILL.md"]
         )
 
-        // Zero matches (including partial filename that doesn't match a path segment boundary)
+        // Zero matches (including partial filename that doesn't match a path segment boundary, and absolute paths)
         XCTAssertTrue(WorkspaceFileView.matchingPaths(for: "missing.md", in: entries).isEmpty)
         XCTAssertTrue(WorkspaceFileView.matchingPaths(for: "app.ts", in: entries).isEmpty)
+        XCTAssertTrue(WorkspaceFileView.matchingPaths(for: "/README.md", in: entries).isEmpty)
+        XCTAssertTrue(WorkspaceFileView.matchingPaths(for: "/bench/evals/LEADERBOARD.md", in: entries).isEmpty)
 
         // Directories excluded
         XCTAssertTrue(WorkspaceFileView.matchingPaths(for: "evals", in: entries).isEmpty)
