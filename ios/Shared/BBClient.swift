@@ -296,15 +296,17 @@ extension BBClient {
         try await get("/api/v1/projects")
     }
 
-    /// `after` asks for a delta against the page that had that `maxSeq`; the server
-    /// answers with a full page when it no longer has it.
-    public func timeline(_ threadId: String, before cursor: TimelineCursor? = nil, after: Int? = nil, segments: Int = 8)
+    /// `afterTag` asks for a delta against the snapshot with that `tag`; the server
+    /// answers with a full page when it no longer has that snapshot.
+    public func timeline(_ threadId: String, before cursor: TimelineCursor? = nil, afterTag: String? = nil, segments: Int = 8)
         async throws -> TimelinePage
     {
         var parts = URLComponents()
         parts.path = "/api/v1/threads/\(threadId)/timeline"
         parts.queryItems = [URLQueryItem(name: "segmentLimit", value: String(segments))]
-        if let after { parts.queryItems?.append(URLQueryItem(name: "afterSequence", value: String(after))) }
+        if let afterTag, !afterTag.isEmpty {
+            parts.queryItems?.append(URLQueryItem(name: "afterTag", value: afterTag))
+        }
         if let cursor {
             parts.queryItems?.append(URLQueryItem(name: "beforeAnchorSeq", value: String(cursor.anchorSeq)))
             parts.queryItems?.append(URLQueryItem(name: "beforeAnchorId", value: cursor.anchorId))

@@ -1,0 +1,344 @@
+[
+  {
+    "id": "timeline-full",
+    "endpoint": "GET /api/v1/threads/:id/timeline",
+    "schema": "threadTimelineResponseSchema",
+    "payload": {
+      "rows": [
+        {
+          "id": "row_user_1",
+          "threadId": "thr_contract01",
+          "turnId": "turn_contract01",
+          "sourceSeqStart": 14,
+          "sourceSeqEnd": 14,
+          "startedAt": 1700000001000,
+          "createdAt": 1700000001000,
+          "kind": "conversation",
+          "role": "user",
+          "messageSeq": 14,
+          "text": "Check the build status.",
+          "attachments": null,
+          "mentions": [],
+          "initiator": "user",
+          "senderThreadId": null,
+          "systemMessageKind": "unlabeled",
+          "systemMessageSubject": null,
+          "turnRequest": {
+            "isGrouped": false,
+            "kind": "message",
+            "status": "accepted"
+          }
+        },
+        {
+          "id": "row_asst_1",
+          "threadId": "thr_contract01",
+          "turnId": "turn_contract01",
+          "sourceSeqStart": 15,
+          "sourceSeqEnd": 16,
+          "startedAt": 1700000002000,
+          "createdAt": 1700000002500,
+          "kind": "conversation",
+          "role": "assistant",
+          "messageSeq": 16,
+          "text": "All contract checks passed.",
+          "attachments": null,
+          "status": "completed",
+          "turnRequest": null
+        }
+      ],
+      "contextBoundarySeq": null,
+      "completedTurnDisplay": "collapse",
+      "activePromptMode": {
+        "mode": "plan",
+        "prompt": "Review the diff before editing.",
+        "providerId": "codex"
+      },
+      "activeThinking": {
+        "id": "think_contract01",
+        "text": "Inspecting schema exports",
+        "startedAt": 1700000002000,
+        "updatedAt": 1700000002200
+      },
+      "activeWorkflows": [],
+      "activeBackgroundCommands": [],
+      "pendingSteers": [],
+      "pendingTodos": {
+        "sourceSeq": 15,
+        "updatedAt": 1700000002100,
+        "items": [
+          {
+            "id": "todo_1",
+            "text": "Verify core API contracts",
+            "status": "completed"
+          }
+        ]
+      },
+      "extensionStates": {
+        "provider-codex/goal": {
+          "objective": "Ship core API contract alignment",
+          "status": "active",
+          "tokenBudget": 200000,
+          "tokensUsed": 42000,
+          "timeUsedSeconds": 185
+        }
+      },
+      "providerCommands": null,
+      "sessionOptions": null,
+      "modelFallback": {
+        "sourceSeq": 15,
+        "detectedAt": 1700000002050,
+        "originalModel": "model-alpha",
+        "fallbackModel": "model-beta",
+        "reason": "provider",
+        "message": "Switched to fallback model"
+      },
+      "timelinePage": {
+        "returnedSegmentCount": 2,
+        "olderCursor": {
+          "anchorSeq": 14,
+          "anchorId": "row_user_1"
+        },
+        "historySnapshot": "snap_contract_v1",
+        "olderRowsSourceSeqEnd": 13
+      },
+      "contextWindowUsage": {
+        "usedTokens": 12400,
+        "modelContextWindow": 200000,
+        "estimated": false
+      },
+      "maxSeq": 16,
+      "tag": "tag_contract_16"
+    }
+  },
+  {
+    "id": "timeline-delta",
+    "endpoint": "GET /api/v1/threads/:id/timeline?afterTag=...",
+    "schema": "threadTimelineDeltaResponseSchema",
+    "payload": {
+      "maxSeq": 17,
+      "tag": "tag_contract_17",
+      "delta": {
+        "afterTag": "tag_contract_16",
+        "upsertRows": [
+          {
+            "id": "row_asst_1",
+            "threadId": "thr_contract01",
+            "turnId": "turn_contract01",
+            "sourceSeqStart": 15,
+            "sourceSeqEnd": 17,
+            "startedAt": 1700000002000,
+            "createdAt": 1700000003000,
+            "kind": "conversation",
+            "role": "assistant",
+            "messageSeq": 17,
+            "text": "All contract checks passed and committed.",
+            "attachments": null,
+            "status": "completed",
+            "turnRequest": null
+          }
+        ],
+        "rowOrder": [
+          [0, 1],
+          "row_asst_1"
+        ],
+        "fields": {
+          "timelinePage": {
+            "olderCursor": {
+              "anchorSeq": 14,
+              "anchorId": "row_user_1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "threads-list",
+    "endpoint": "GET /api/v1/threads",
+    "schema": "threadListResponseSchema",
+    "payload": [
+      {
+        "id": "thr_contract01",
+        "projectId": "proj_contract01",
+        "environmentId": "env_contract01",
+        "providerId": "codex",
+        "title": "Contract Verification",
+        "titleFallback": null,
+        "status": "idle",
+        "statusChangedAt": 1700000002500,
+        "parentThreadId": null,
+        "sourceThreadId": null,
+        "lifecycleOwnerThreadId": null,
+        "originKind": null,
+        "originPluginId": null,
+        "visibility": "visible",
+        "parentNotifications": "off",
+        "sectionId": null,
+        "pinnedAt": null,
+        "pinSortKey": null,
+        "archivedAt": null,
+        "deletedAt": null,
+        "lastReadAt": 1700000002000,
+        "latestAttentionAt": 1700000002500,
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000002500,
+        "hasPendingInteraction": false,
+        "queuedWork": "none",
+        "environmentName": "main",
+        "environmentPath": "/workspace/example-repo",
+        "environmentBranchName": "main",
+        "environmentStatus": "ready",
+        "environmentProviderId": "project-checkout",
+        "environmentIsWorktree": false,
+        "environmentWorkspaceDisplayKind": "other",
+        "environmentHostId": "host_contract01",
+        "environmentHostLifecycle": null,
+        "activity": {
+          "activeWorkflowCount": 0,
+          "activeBackgroundAgentCount": 0,
+          "activeBackgroundCommandCount": 0,
+          "activePlanModeCount": 0
+        },
+        "runtime": {
+          "displayStatus": "idle",
+          "failure": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "projects-list",
+    "endpoint": "GET /api/v1/projects",
+    "schema": "projectListResponseSchema",
+    "payload": [
+      {
+        "id": "proj_contract01",
+        "name": "Example Workspace",
+        "kind": "standard",
+        "gitRemoteUrl": "https://example.invalid/org/repo.git",
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000001000
+      }
+    ]
+  },
+  {
+    "id": "queued-messages",
+    "endpoint": "GET /api/v1/threads/:id/queued-messages",
+    "schema": "threadQueuedMessageListResponseSchema",
+    "payload": [
+      {
+        "id": "qm_contract01",
+        "threadId": "thr_contract01",
+        "state": "queued",
+        "origin": "app",
+        "originPluginId": null,
+        "initiator": "user",
+        "senderThreadId": null,
+        "content": [
+          {
+            "type": "text",
+            "text": "Run the test suite next.",
+            "mentions": []
+          }
+        ],
+        "model": "model-alpha",
+        "reasoningLevel": "medium",
+        "permissionMode": "auto",
+        "serviceTier": "default",
+        "sendAt": null,
+        "groupWithNext": false,
+        "editable": true,
+        "waitingOn": {
+          "kind": "thread-busy"
+        },
+        "payload": {
+          "kind": "inline"
+        },
+        "failureReason": null,
+        "systemNotice": null,
+        "createdAt": 1700000003000,
+        "updatedAt": 1700000003000
+      }
+    ]
+  },
+  {
+    "id": "threads-search",
+    "endpoint": "GET /api/v1/threads/search",
+    "schema": "threadSearchResponseSchema",
+    "payload": {
+      "active": {
+        "total": 1,
+        "totalCapped": false,
+        "results": [
+          {
+            "thread": {
+              "id": "thr_contract01",
+              "projectId": "proj_contract01",
+              "environmentId": "env_contract01",
+              "providerId": "codex",
+              "title": "Contract Verification",
+              "titleFallback": null,
+              "status": "idle",
+              "statusChangedAt": 1700000002500,
+              "parentThreadId": null,
+              "sourceThreadId": null,
+              "lifecycleOwnerThreadId": null,
+              "originKind": null,
+              "originPluginId": null,
+              "visibility": "visible",
+              "parentNotifications": "off",
+              "sectionId": null,
+              "pinnedAt": null,
+              "pinSortKey": null,
+              "archivedAt": null,
+              "deletedAt": null,
+              "lastReadAt": 1700000002000,
+              "latestAttentionAt": 1700000002500,
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000002500,
+              "hasPendingInteraction": false,
+              "queuedWork": "none",
+              "environmentName": "main",
+              "environmentPath": "/workspace/example-repo",
+              "environmentBranchName": "main",
+              "environmentStatus": "ready",
+              "environmentProviderId": "project-checkout",
+              "environmentIsWorktree": false,
+              "environmentWorkspaceDisplayKind": "other",
+              "environmentHostId": "host_contract01",
+              "environmentHostLifecycle": null,
+              "activity": {
+                "activeWorkflowCount": 0,
+                "activeBackgroundAgentCount": 0,
+                "activeBackgroundCommandCount": 0,
+                "activePlanModeCount": 0
+              },
+              "runtime": {
+                "displayStatus": "idle",
+                "failure": null
+              }
+            },
+            "matches": [
+              {
+                "sourceKind": "assistant_message",
+                "sourceSeq": 16,
+                "text": "All contract checks passed.",
+                "highlightRanges": [
+                  {
+                    "start": 4,
+                    "end": 12
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "archived": {
+        "total": 0,
+        "totalCapped": false,
+        "results": []
+      }
+    }
+  }
+]
