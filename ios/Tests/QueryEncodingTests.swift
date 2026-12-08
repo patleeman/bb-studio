@@ -16,11 +16,12 @@ final class QueryEncodingTests: XCTestCase {
                     return (200, Data(#"{"active":{"total":0,"results":[]},"archived":{"total":0,"results":[]}}"#.utf8))
                 }
                 XCTAssertEqual(items.first { $0.name == "beforeAnchorId" }?.value, value)
+                XCTAssertEqual(items.first { $0.name == "afterTag" }?.value, value)
                 XCTAssertEqual(items.count, 4)
                 return (200, Data(#"{"rows":[],"maxSeq":0}"#.utf8))
             }
             _ = try await client.search(value)
-            _ = try await client.timeline("thread", before: TimelineCursor(anchorSeq: 4, anchorId: value), after: 2)
+            _ = try await client.timeline("thread", before: TimelineCursor(anchorSeq: 4, anchorId: value), afterTag: value)
         }
     }
 }

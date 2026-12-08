@@ -73,7 +73,15 @@
           }
         ]
       },
-      "extensionStates": {},
+      "extensionStates": {
+        "provider-codex/goal": {
+          "objective": "Ship core API contract alignment",
+          "status": "active",
+          "tokenBudget": 200000,
+          "tokensUsed": 42000,
+          "timeUsedSeconds": 185
+        }
+      },
       "providerCommands": null,
       "sessionOptions": null,
       "modelFallback": {
@@ -130,7 +138,7 @@
           }
         ],
         "rowOrder": [
-          "row_user_1",
+          [0, 1],
           "row_asst_1"
         ],
         "fields": {

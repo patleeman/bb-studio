@@ -262,9 +262,16 @@ public struct TimelineCursor: Codable, Hashable, Sendable {
 }
 
 public struct TimelinePage: Codable, Sendable {
+    public static let codexGoalExtensionKind = "provider-codex/goal"
+
     public struct PageInfo: Codable, Sendable {
         public var hasOlderRows: Bool?
         public var olderCursor: TimelineCursor?
+
+        public init(hasOlderRows: Bool? = nil, olderCursor: TimelineCursor? = nil) {
+            self.hasOlderRows = hasOlderRows
+            self.olderCursor = olderCursor
+        }
 
         /// Newer bb servers omit `hasOlderRows` and signal older history via a non-nil `olderCursor`.
         public var hasOlder: Bool {
@@ -272,27 +279,162 @@ public struct TimelinePage: Codable, Sendable {
         }
     }
 
-    /// Only the rows that changed since `afterSequence`, when the server still has that snapshot.
+    /// An entry in `delta.rowOrder`: either a row id string (for an upserted row)
+    /// or a `[startIndex, count]` run-length slice referencing the previous window's rows.
+    public enum RowOrderEntry: Codable, Hashable, Sendable {
+        case id(String)
+        case run(start: Int, count: Int)
+
+        public init(from decoder: Decoder) throws {
+            let single = try decoder.singleValueContainer()
+            if let id = try? single.decode(String.self) {
+                self = .id(id)
+                return
+            }
+            let tuple = try single.decode([Int].self)
+            guard tuple.count == 2 else {
+                throw DecodingError.dataCorruptedError(
+                    in: single,
+                    debugDescription: "Expected [start, count] run-length tuple in rowOrder, got \(tuple.count) elements"
+                )
+            }
+            self = .run(start: tuple[0], count: tuple[1])
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var single = encoder.singleValueContainer()
+            switch self {
+            case .id(let id):
+                try single.encode(id)
+            case .run(let start, let count):
+                try single.encode([start, count])
+            }
+        }
+    }
+
+    /// A JSON path segment inside `delta.patchRows[].ops[]`: object key or array index.
+    public enum RowPatchPathSegment: Codable, Hashable, Sendable {
+        case key(String)
+        case index(Int)
+
+        public init(from decoder: Decoder) throws {
+            let single = try decoder.singleValueContainer()
+            if let key = try? single.decode(String.self) {
+                self = .key(key)
+            } else {
+                self = .index(try single.decode(Int.self))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var single = encoder.singleValueContainer()
+            switch self {
+            case .key(let key): try single.encode(key)
+            case .index(let index): try single.encode(index)
+            }
+        }
+    }
+
+    /// One operation in `delta.patchRows[].ops[]`:
+    /// `["append", path, string]`, `["set", path, value]`, or `["delete", path]`.
+    public enum RowPatchOperation: Codable, Hashable, Sendable {
+        case append(path: [RowPatchPathSegment], value: String)
+        case set(path: [RowPatchPathSegment], value: JSONValue)
+        case delete(path: [RowPatchPathSegment])
+
+        public init(from decoder: Decoder) throws {
+            var container = try decoder.unkeyedContainer()
+            let op = try container.decode(String.self)
+            let path = try container.decode([RowPatchPathSegment].self)
+            switch op {
+            case "append":
+                let value = try container.decode(String.self)
+                self = .append(path: path, value: value)
+            case "set":
+                let value = try container.decode(JSONValue.self)
+                self = .set(path: path, value: value)
+            case "delete":
+                self = .delete(path: path)
+            default:
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Unknown timeline row patch operation: \(op)"
+                )
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.unkeyedContainer()
+            switch self {
+            case .append(let path, let value):
+                try container.encode("append")
+                try container.encode(path)
+                try container.encode(value)
+            case .set(let path, let value):
+                try container.encode("set")
+                try container.encode(path)
+                try container.encode(value)
+            case .delete(let path):
+                try container.encode("delete")
+                try container.encode(path)
+            }
+        }
+    }
+
+    public struct RowPatch: Codable, Hashable, Sendable {
+        public var id: String
+        public var ops: [RowPatchOperation]
+
+        public init(id: String, ops: [RowPatchOperation]) {
+            self.id = id
+            self.ops = ops
+        }
+    }
+
+    /// Only the rows and window fields that changed since `afterTag`, when the server still has that snapshot.
     public struct Delta: Codable, Sendable {
+        public var afterTag: String?
         public var upsertRows: [TimelineRow]
-        public var rowOrder: [String]?
+        public var patchRows: [RowPatch]?
+        public var rowOrder: [RowOrderEntry]?
+        public var fields: [String: JSONValue]?
+
+        public init(
+            afterTag: String? = nil,
+            upsertRows: [TimelineRow] = [],
+            patchRows: [RowPatch]? = nil,
+            rowOrder: [RowOrderEntry]? = nil,
+            fields: [String: JSONValue]? = nil
+        ) {
+            self.afterTag = afterTag
+            self.upsertRows = upsertRows
+            self.patchRows = patchRows
+            self.rowOrder = rowOrder
+            self.fields = fields
+        }
     }
 
     public var rows: [TimelineRow]
     public var maxSeq: Int?
+    public var tag: String?
     public var timelinePage: PageInfo?
     public var delta: Delta?
     public var activeThinking: Thinking?
     public var pendingTodos: Todos?
-    public var goal: Goal?
+    public var extensionStates: [String: JSONValue]?
     public var activePromptMode: PromptMode?
     public var activeBackgroundCommands: [BackgroundWork]?
     public var activeWorkflows: [BackgroundWork]?
     public var modelFallback: ModelFallback?
     public var contextWindowUsage: ContextUsage?
 
+    /// Durable goal extracted from `extensionStates["provider-codex/goal"]`.
+    public var goal: Goal? {
+        extensionStates?[Self.codexGoalExtensionKind]?.decoded(as: Goal.self)
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case rows, maxSeq, timelinePage, delta, activeThinking, pendingTodos, goal,
+        case rows, maxSeq, tag, timelinePage, delta, activeThinking, pendingTodos, extensionStates,
              activePromptMode, activeBackgroundCommands, activeWorkflows, modelFallback, contextWindowUsage
     }
 
@@ -301,11 +443,12 @@ public struct TimelinePage: Codable, Sendable {
         // `threadTimelineDeltaResponseSchema` omits `rows` and sends changes in `delta`.
         rows = try container.decodeIfPresent([TimelineRow].self, forKey: .rows) ?? []
         maxSeq = try container.decodeIfPresent(Int.self, forKey: .maxSeq)
+        tag = try container.decodeIfPresent(String.self, forKey: .tag)
         timelinePage = try container.decodeIfPresent(PageInfo.self, forKey: .timelinePage)
         delta = try container.decodeIfPresent(Delta.self, forKey: .delta)
         activeThinking = try container.decodeIfPresent(Thinking.self, forKey: .activeThinking)
         pendingTodos = try container.decodeIfPresent(Todos.self, forKey: .pendingTodos)
-        goal = try container.decodeIfPresent(Goal.self, forKey: .goal)
+        extensionStates = try container.decodeIfPresent([String: JSONValue].self, forKey: .extensionStates)
         activePromptMode = try container.decodeIfPresent(PromptMode.self, forKey: .activePromptMode)
         activeBackgroundCommands = try container.decodeIfPresent([BackgroundWork].self, forKey: .activeBackgroundCommands)
         activeWorkflows = try container.decodeIfPresent([BackgroundWork].self, forKey: .activeWorkflows)
@@ -347,16 +490,24 @@ public struct Todos: Codable, Hashable, Sendable {
 
 public struct Goal: Codable, Hashable, Sendable {
     public var objective: String
-    /// `active`, `paused`, `budgetLimited` or `complete`.
+    /// `active`, `paused`, `blocked`, `usageLimited`, `budgetLimited` or `complete`.
     public var status: String
     public var tokenBudget: Double?
     public var tokensUsed: Double?
+    public var timeUsedSeconds: Double?
 
-    public init(objective: String, status: String, tokenBudget: Double? = nil, tokensUsed: Double? = nil) {
+    public init(
+        objective: String,
+        status: String,
+        tokenBudget: Double? = nil,
+        tokensUsed: Double? = nil,
+        timeUsedSeconds: Double? = nil
+    ) {
         self.objective = objective
         self.status = status
         self.tokenBudget = tokenBudget
         self.tokensUsed = tokensUsed
+        self.timeUsedSeconds = timeUsedSeconds
     }
 }
 
