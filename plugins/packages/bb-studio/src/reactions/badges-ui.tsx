@@ -460,6 +460,27 @@ function setMessageBadges(
   notify(entry);
 }
 
+function useHasCachedMessageReactions(threadId: string, messageId: string): boolean {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const entry = getEntry(threadId);
+      entry.listeners.add(listener);
+      return () => {
+        entry.listeners.delete(listener);
+        if (entry.listeners.size === 0) {
+          evictEntry(threadId, entry);
+        }
+      };
+    },
+    [threadId],
+  );
+  const getSnapshot = useCallback(
+    () => (threadCache.get(threadId)?.reactions[messageId]?.length ?? 0) > 0,
+    [threadId, messageId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 function useThreadMessageReactions(threadId: string, messageId: string) {
   const call = useCall();
   const callRef = useRef(call);
@@ -1153,8 +1174,9 @@ function OpenMessageReactionActionPicker({
   );
 }
 
-/** Hover action-row trigger so the user can add the first reaction to any message in 1 click. */
+/** Hover action-row trigger so the user can add the first reaction to any unreacted message in 1 click. */
 export function MessageReactionAction({ message }: ExperimentalMessageMetadataProps) {
+  const hasReactions = useHasCachedMessageReactions(message.threadId, message.id);
   const [pickerOpen, setPickerOpen] = useState(false);
   const actionButtonRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef(false);
@@ -1172,6 +1194,7 @@ export function MessageReactionAction({ message }: ExperimentalMessageMetadataPr
   }, []);
 
   if (!pickerOpen) {
+    if (hasReactions) return null;
     return (
       <button
         ref={actionButtonRef}

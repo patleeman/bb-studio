@@ -361,8 +361,9 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     );
     await settle();
 
-    // 1. MessageReactionAction: Escape restores focus to [data-studio-reaction-action]
-    const actionBtn = container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!;
+    // Reacted message hides hover [data-studio-reaction-action] and uses [data-studio-reaction-bar-add]
+    expect(container.querySelector("[data-studio-reaction-action]")).toBeNull();
+    const actionBtn = container.querySelector<HTMLButtonElement>("[data-studio-reaction-bar-add]")!;
     await act(async () => {
       actionBtn.click();
     });
@@ -374,22 +375,22 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     });
     await settle();
     expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
-    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-action]"));
+    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-bar-add]"));
 
-    // 2. MessageReactionAction: picking a reaction restores focus to [data-studio-reaction-action]
+    // 2. Picking a reaction restores focus to [data-studio-reaction-bar-add]
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-bar-add]")!.click();
     });
     await settle();
     await act(async () => {
       document.body.querySelector<HTMLButtonElement>('button[aria-label="React with bufo-approve"]')!.click();
     });
     await settle();
-    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-action]"));
+    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-bar-add]"));
 
-    // 3. MessageReactionAction: outside pointer click does NOT steal focus back
+    // 3. Outside pointer click does NOT steal focus back
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-bar-add]")!.click();
     });
     await settle();
     const outsideBtn = container.querySelector<HTMLButtonElement>("[data-outside-target]")!;
@@ -529,9 +530,14 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     };
 
     await render(
-      <MessageReactionAction
-        message={{ id: "m1", threadId: "thr_picker", createdAt: 1, turnId: "t1", role: "assistant" }}
-      />,
+      <div>
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_picker", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+        <MessageReactionAction
+          message={{ id: "m1", threadId: "thr_picker", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+      </div>,
     );
     await settle();
 
@@ -567,9 +573,10 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     expect(document.body.querySelector("[data-studio-emoji-search]")).toBeNull();
     expect(JSON.parse(localStorage.getItem(RECENT_EMOJIS_STORAGE_KEY) ?? "[]")).toEqual(["🔥"]);
 
-    // Reopen picker -> 🔥 now appears in the top quick-react row alongside the 6 defaults
+    // Reopen picker via reaction bar's add button -> 🔥 now appears in the top quick-react row alongside the 6 defaults
+    expect(container.querySelector("[data-studio-reaction-action]")).toBeNull();
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-bar-add]")!.click();
     });
     await settle();
     const quickRow = document.body.querySelector('[role="group"][aria-label="Quick reactions"]')!;
