@@ -22,6 +22,7 @@ export interface AcpBridgeOptions {
   bridgeUrl?: string;
   apiKey?: string;
   channel?: string;
+  threadId?: string;
   write?: (line: string) => void;
   fetchImpl?: typeof fetch;
 }
@@ -126,6 +127,7 @@ export function createAcpBridgeHandler(options: AcpBridgeOptions = {}) {
   ).replace(/\/+$/u, "");
   const apiKey = options.apiKey ?? process.env.BB_DOT_BRIDGE_API_KEY ?? "";
   const defaultChannel = options.channel ?? "default";
+  const threadId = (options.threadId ?? process.env.BB_THREAD_ID)?.trim() || undefined;
   const write =
     options.write ?? ((line: string) => process.stdout.write(line));
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -232,6 +234,7 @@ export function createAcpBridgeHandler(options: AcpBridgeOptions = {}) {
           metadata: {
             sessionId,
             ...(sessionMeta?.cwd ? { cwd: sessionMeta.cwd } : {}),
+            ...(threadId ? { threadId } : {}),
           },
           stream: true,
         }),

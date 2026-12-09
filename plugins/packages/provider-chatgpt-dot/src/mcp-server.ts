@@ -68,7 +68,11 @@ const DOT_MCP_INSTRUCTIONS = [
   "Use get_message to retrieve the original request by request_id.",
   "Only call cancel_request when a newer request clearly supersedes an unfinished earlier request on the same channel.",
   "When the owner authorizes proactive messages, call send_to_app with a unique idempotency_key.",
+  "Use studio_tool_search, studio_tool_describe, and studio_tool_call for BB Studio actions (presence, bot profile, pages, feed, emoji reactions, etc.).",
 ].join(" ");
+
+const MAX_STUDIO_TOOL_DESCRIBE = 8;
+const MAX_STUDIO_TOOL_QUERY_LENGTH = 500;
 
 export interface McpToolDefinition {
   name: string;
@@ -76,6 +80,8 @@ export interface McpToolDefinition {
   requiredScope?: string;
   inputSchema: Record<string, unknown>;
   annotations?: Record<string, unknown>;
+  /** When true, handler already returns an MCP tool call result ({ content, isError }). */
+  rawResult?: boolean;
   handler: (args: Record<string, unknown>) => Promise<unknown>;
 }
 
@@ -218,6 +224,22 @@ function isLoopbackAddress(address: string | undefined): boolean {
   );
 }
 
+export interface StudioToolsAdapter {
+  search(input: {
+    threadId: string;
+    query?: string;
+  }): Promise<{ text: string; isError?: boolean }>;
+  describe(input: {
+    threadId: string;
+    ids: string[];
+  }): Promise<{ text: string; isError?: boolean }>;
+  call(input: {
+    threadId: string;
+    id: string;
+    args?: Record<string, unknown>;
+  }): Promise<{ text: string; isError?: boolean }>;
+}
+
 export interface DotBridgeServerOptions {
   store: DotBridgeStore;
   host?: string;
@@ -225,6 +247,7 @@ export interface DotBridgeServerOptions {
   allowLoopbackWebhooks?: boolean;
   webhookPost?: WebhookPostFn;
   sseTimeoutMs?: number;
+  studioTools?: StudioToolsAdapter;
   onError?: (error: Error) => void;
 }
 
@@ -237,6 +260,7 @@ export class DotBridgeServer {
   private readonly allowLoopbackWebhooks: boolean;
   private readonly webhookPost: WebhookPostFn;
   private readonly sseTimeoutMs: number;
+  private readonly studioTools?: StudioToolsAdapter;
   private readonly onError?: (error: Error) => void;
   private readonly sockets = new Set<Socket>();
   private readonly activeCleanups = new Set<() => void>();
@@ -257,9 +281,13 @@ export class DotBridgeServer {
           allowLoopbackHttp: this.allowLoopbackWebhooks,
         }));
     this.sseTimeoutMs = options.sseTimeoutMs ?? 10 * 60 * 1000;
+    this.studioTools = options.studioTools;
     this.onError = options.onError;
 
     this.registerCoreTools();
+    if (this.studioTools) {
+      this.registerStudioTools(this.studioTools);
+    }
   }
 
   get port(): number {
@@ -570,6 +598,205 @@ export class DotBridgeServer {
           metadata,
           idempotencyKey,
         });
+      },
+    });
+  }
+
+  private registerStudioTools(adapter: StudioToolsAdapter): void {
+    const noThreadError = () => ({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "No active BB Studio thread found. Pass request_id from the incoming app.message.created event.",
+        },
+      ],
+    });
+
+    const resolveThread = (args: Record<string, unknown>): string | null => {
+      const requestId =
+        args.request_id !== undefined
+          ? this.requireNonEmptyString(args.request_id, "request_id", 200).trim()
+          : undefined;
+      return this.store.resolveThreadId(requestId);
+    };
+
+    const toMcpResult = (result: { text: string; isError?: boolean }) => ({
+      content: [{ type: "text", text: result.text }],
+      isError: result.isError === true,
+    });
+
+    this.tools.register({
+      name: "studio_tool_search",
+      description:
+        "Search all BB Studio tools available in the active BB thread (presence, bot profile, pages, memory/skills, feed, schedules, themes, emoji reactions, etc.). Omit query to list all available tools. Follow up with studio_tool_describe and studio_tool_call.",
+      requiredScope: "events:read",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            maxLength: MAX_STUDIO_TOOL_QUERY_LENGTH,
+            description:
+              "Optional words to match against tool names and descriptions; omit to list all.",
+          },
+          request_id: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description:
+              "Optional request_id from the incoming app.message.created event.",
+          },
+        },
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const threadId = resolveThread(args);
+        if (!threadId) return noThreadError();
+        let query: string | undefined;
+        if (args.query !== undefined) {
+          if (
+            typeof args.query !== "string" ||
+            args.query.length > MAX_STUDIO_TOOL_QUERY_LENGTH
+          ) {
+            throw new BridgeError(
+              "invalid_query",
+              `query must be a string up to ${MAX_STUDIO_TOOL_QUERY_LENGTH} characters.`,
+              422,
+            );
+          }
+          query = args.query;
+        }
+        return toMcpResult(
+          await adapter.search({
+            threadId,
+            ...(query !== undefined ? { query } : {}),
+          }),
+        );
+      },
+    });
+
+    this.tools.register({
+      name: "studio_tool_describe",
+      description: `Return input schemas for up to ${MAX_STUDIO_TOOL_DESCRIBE} BB Studio tool IDs discovered with studio_tool_search.`,
+      requiredScope: "events:read",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          ids: {
+            type: "array",
+            items: { type: "string", minLength: 1, maxLength: 100 },
+            minItems: 1,
+            maxItems: MAX_STUDIO_TOOL_DESCRIBE,
+            description: "Tool IDs from studio_tool_search.",
+          },
+          request_id: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description:
+              "Optional request_id from the incoming app.message.created event.",
+          },
+        },
+        required: ["ids"],
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const threadId = resolveThread(args);
+        if (!threadId) return noThreadError();
+        if (
+          !Array.isArray(args.ids) ||
+          args.ids.length === 0 ||
+          args.ids.length > MAX_STUDIO_TOOL_DESCRIBE ||
+          !args.ids.every(
+            (id) =>
+              typeof id === "string" &&
+              id.trim().length > 0 &&
+              id.length <= 100,
+          )
+        ) {
+          throw new BridgeError(
+            "invalid_ids",
+            `ids must be a non-empty array of 1-${MAX_STUDIO_TOOL_DESCRIBE} tool ID strings.`,
+            422,
+          );
+        }
+        return toMcpResult(
+          await adapter.describe({
+            threadId,
+            ids: args.ids as string[],
+          }),
+        );
+      },
+    });
+
+    this.tools.register({
+      name: "studio_tool_call",
+      description:
+        "Execute a BB Studio tool by ID in the active BB thread, passing arguments that match its input schema from studio_tool_describe.",
+      requiredScope: "messages:reply",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            minLength: 1,
+            maxLength: 100,
+            description: "Tool ID from studio_tool_search.",
+          },
+          args: {
+            type: "object",
+            additionalProperties: true,
+            description:
+              "Tool arguments matching the schema from studio_tool_describe.",
+          },
+          request_id: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description:
+              "Optional request_id from the incoming app.message.created event.",
+          },
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      handler: async (args) => {
+        const threadId = resolveThread(args);
+        if (!threadId) return noThreadError();
+        const id = this.requireNonEmptyString(args.id, "id", 100);
+        let callArgs: Record<string, unknown> | undefined;
+        if (args.args !== undefined) {
+          if (
+            typeof args.args !== "object" ||
+            args.args === null ||
+            Array.isArray(args.args)
+          ) {
+            throw new BridgeError(
+              "invalid_args",
+              "args must be a JSON object when provided.",
+              422,
+            );
+          }
+          callArgs = args.args as Record<string, unknown>;
+        }
+        return toMcpResult(
+          await adapter.call({
+            threadId,
+            id,
+            ...(callArgs !== undefined ? { args: callArgs } : {}),
+          }),
+        );
       },
     });
   }
@@ -890,6 +1117,9 @@ export class DotBridgeServer {
             : {};
         try {
           const structured = await tool.handler(toolArgs);
+          if (tool.rawResult) {
+            return structured;
+          }
           return {
             content: [{ type: "text", text: JSON.stringify(structured) }],
             structuredContent: structured,

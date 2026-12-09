@@ -213,9 +213,9 @@ export async function setupAgentConfig({
     return { entries: scopeEntries({ ...scope, loaded: presented.loaded, onDemand: presented.onDemand }, shown), onDemand: presented.onDemand };
   };
   /** A fixed list (a skill review fork, a paused Bot): remembered as its scope, offered under the merged names. */
-  const fixedTools = (context: { thread: { id: string }; provider: { id: string; model: string } }, names: readonly string[]) => {
+  const fixedTools = (context: { thread: { id: string }; project?: { id?: string }; provider: { id: string; model: string } }, names: readonly string[]) => {
     const scope: Scope = { kind: "worker", loaded: [...names], onDemand: [], delivery: "none" };
-    scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model });
+    scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project?.id ? { projectId: context.project.id } : {}) });
     return presentedEntries(scope).entries as never;
   };
   /** Which conversation a Bot's session is in (src/bot-threads.ts conversationInstructions); "" before Studio has placed it. */
@@ -234,7 +234,7 @@ export async function setupAgentConfig({
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
-    if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model }); return { tools: [], skills: [], instructions: "" }; }
+    if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     // An ask (src/ask/): no persona, no skills, its own short instructions; of a Bot conversation's tools, only the
@@ -244,7 +244,7 @@ export async function setupAgentConfig({
       const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
       const build = (extra: readonly string[]) => {
         const scope = scopeTools({ kind: "ask", full: [...askTools, ...extra], providerId: context.provider.id, lean, deferSupported, extras: ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
-        scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model });
+        scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) });
         const presented = presentedEntries(scope);
         const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand) : "";
         return { tools: presented.entries as never, instructions: [ASK_INSTRUCTIONS, trio].filter(Boolean).join("\n\n") };
@@ -300,7 +300,7 @@ export async function setupAgentConfig({
     // `extra`: tools a wrapper adds to this session's scope (none today; src/memory/service.ts adds instructions only).
     const build = (extra: readonly string[]) => {
       const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: kind === "runner" ? [] : ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
-      scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model });
+      scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) });
       const presented = presentedEntries(scope);
       const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand) : "";
       return { tools: presented.entries as never, instructions: [instructions, trio].filter(Boolean).join("\n\n").trim() };
@@ -355,7 +355,7 @@ export async function setupAgentConfig({
     } catch { return null; }
     return scopes.get(threadId) ?? null;
   };
-  registerScopedTools(bb as never, {
+  const studioTools = registerScopedTools(bb as never, {
     book: toolBook as never,
     scopes,
     schemaFor: (name, ops) => mergedShown(name, ops) ?? slimFor(name) ?? fullSchema(name) ?? {},
@@ -381,5 +381,6 @@ export async function setupAgentConfig({
     toolDelivery,
     isClassifier,
     registerMergedTools,
+    studioTools,
   };
 }

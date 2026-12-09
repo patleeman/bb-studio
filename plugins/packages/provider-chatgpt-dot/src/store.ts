@@ -656,6 +656,41 @@ export class DotBridgeStore {
     return record ? this.cloneRequest(record) : null;
   }
 
+  /**
+   * Resolves a BB Studio threadId from a specific request_id, or falls back to
+   * the most recent active request with a threadId, then the most recent request
+   * overall with a threadId.
+   */
+  resolveThreadId(requestId?: string): string | null {
+    const extract = (record: RequestRecord | undefined): string | null => {
+      const raw = record?.metadata?.threadId;
+      return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+    };
+
+    if (requestId !== undefined) {
+      const record = this.state.requests.find((r) => r.request_id === requestId);
+      return extract(record);
+    }
+
+    const now = Date.now();
+    for (let i = this.state.requests.length - 1; i >= 0; i--) {
+      const record = this.state.requests[i]!;
+      const isActive =
+        (record.status === "queued" || record.status === "accepted") &&
+        record.expires_at > now;
+      if (!isActive) continue;
+      const found = extract(record);
+      if (found) return found;
+    }
+
+    for (let i = this.state.requests.length - 1; i >= 0; i--) {
+      const found = extract(this.state.requests[i]);
+      if (found) return found;
+    }
+
+    return null;
+  }
+
   saveProgress(
     requestId: string,
     text: string,

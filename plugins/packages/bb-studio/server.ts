@@ -214,6 +214,7 @@ export default async function plugin(bb: BbPluginApi) {
     cacheThread: views.cacheThread, recentThreads: hubWiring.recentThreads, studioChanged: hubWiring.studioChanged,
     listed: hubWiring.listed, readSidebar: views.readSidebar, tabData: views.tabData, tabViews: views.tabViews,
     itemForPath: views.itemForPath, addonPanels: views.addonPanels, recordActivity,
+    studioTools: agentConfig.studioTools,
   });
 
   // 8. Agent tools & hands-free voice -----------------------------------------

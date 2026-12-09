@@ -45,6 +45,7 @@ import type { ThemeStore } from "../theme/store";
 import { workerApprovalRpc } from "../worker-approvals";
 import { createThreadFooter } from "../thread-footer";
 import type { WorkspacePresence } from "../workspace-presence";
+import type { ScopedToolsApi } from "../tool-scope-tools";
 
 const ORDER_KEY = "sidebar.pluginPanelOrder";
 const VISIBLE_KEY = "sidebar.visiblePluginPanels";
@@ -107,6 +108,7 @@ export interface StudioRpcDeps {
   itemForPath: (path: string) => Promise<HubItem | null>;
   addonPanels: () => Promise<{ id: string }[]>;
   recordActivity: (event: Parameters<StudioServices["recordActivity"]>[0]) => number;
+  studioTools: ScopedToolsApi;
 }
 
 /** Registers Studio's main `rpcContract` handler table. */
@@ -166,6 +168,7 @@ export function registerStudioRpc({
   itemForPath,
   addonPanels,
   recordActivity,
+  studioTools,
 }: StudioRpcDeps): void {
   const threadFooter = createThreadFooter(bb.sdk);
   bb.rpc.register(rpcContract, {
@@ -508,5 +511,8 @@ export function registerStudioRpc({
       if (ok) { changes.append(null); bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }); }
       return { ok };
     },
+    "studio_tools.search": (input) => studioTools.search(input),
+    "studio_tools.describe": (input) => studioTools.describe(input),
+    "studio_tools.call": (input) => studioTools.call(input),
   });
 }

@@ -62,9 +62,30 @@ export default async function chatgptDotProviderPlugin(
     process.env.BB_DOT_BRIDGE_DATA_DIR?.trim() ||
     join(bb.server.experimental_dataDir, "chatgpt-dot");
 
+  const studioToolResultSchema = z.object({
+    text: z.string(),
+    isError: z.boolean().optional(),
+  });
+  type StudioToolResult = z.infer<typeof studioToolResultSchema>;
+  const callStudioToolsRpc = (
+    method: "studio_tools.search" | "studio_tools.describe" | "studio_tools.call",
+    input: Record<string, unknown>,
+  ): Promise<StudioToolResult> =>
+    bb.sdk.plugins.callRpc<StudioToolResult>({
+      pluginId: "studio",
+      method,
+      input: input as never,
+      outputSchema: studioToolResultSchema as never,
+    });
+
   const store = new DotBridgeStore({ dataDir });
   const bridgeServer = new DotBridgeServer({
     store,
+    studioTools: {
+      search: (input) => callStudioToolsRpc("studio_tools.search", input),
+      describe: (input) => callStudioToolsRpc("studio_tools.describe", input),
+      call: (input) => callStudioToolsRpc("studio_tools.call", input),
+    },
     onError: (error) => {
       bb.log.error(`ChatGPT Dot MCP Events bridge server error: ${error.message}`);
     },
