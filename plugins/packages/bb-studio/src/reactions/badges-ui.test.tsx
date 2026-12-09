@@ -57,6 +57,8 @@ const {
   MessageReactionsRealtimeBridge,
   resetThreadReactionsCache,
 } = await import("./badges-ui");
+const { registerReactionsApp } = await import("./app");
+const { RECENT_EMOJIS_STORAGE_KEY } = await import("./emoji-catalog");
 
 let root: Root;
 let container: HTMLDivElement;
@@ -76,6 +78,7 @@ beforeEach(() => {
   host.reactionsByThread = {};
   host.toggleHandler = null;
   host.realtimeListeners.clear();
+  localStorage.clear();
   resetThreadReactionsCache();
   container = document.createElement("div");
   document.body.append(container);
@@ -85,6 +88,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  localStorage.clear();
   resetThreadReactionsCache();
   vi.unstubAllGlobals();
 });
@@ -363,30 +367,136 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     await settle();
     expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
     expect(document.activeElement).toBe(outsideBtn);
+  });
 
-    // 4. MessageReactionBarPills: Escape restores focus to [data-studio-reaction-add]
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-studio-reaction-add]")!.click();
-    });
+  it("renders SmilePlus as a local SVG icon instead of falling back to experimental_Icon", async () => {
+    await render(
+      <MessageReactionAction
+        message={{ id: "m1", threadId: "thr_icon", createdAt: 1, turnId: "t1", role: "assistant" }}
+      />,
+    );
     await settle();
-    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).not.toBeNull();
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    await settle();
-    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
-    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-add]"));
 
-    // 5. MessageReactionBarPills: picking an emoji restores focus to [data-studio-reaction-add]
+    const trigger = container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!;
+    const svg = trigger.querySelector('svg[data-icon-name="SmilePlus"]');
+    expect(svg).not.toBeNull();
+    expect(trigger.querySelector("[data-icon]")).toBeNull();
+  });
+
+  it("registers message reaction pills and add trigger in actionRow and omits redundant + button from pill row", async () => {
+    const metadataSlots: Array<{ id: string; placement?: string }> = [];
+    const fakeApp = {
+      slots: {
+        messageAction: vi.fn(),
+        messageDirective: vi.fn(),
+        experimental_appOverlay: vi.fn(),
+        experimental_messageMetadata: vi.fn((reg: { id: string; placement?: string }) => {
+          metadataSlots.push(reg);
+        }),
+      },
+      contentScripts: { register: vi.fn() },
+    };
+
+    registerReactionsApp(fakeApp as never);
+    expect(metadataSlots).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "message-reactions", placement: "actionRow" }),
+        expect.objectContaining({ id: "message-reactions-add", placement: "actionRow" }),
+      ]),
+    );
+    expect(metadataSlots.some((slot) => slot.placement === "above")).toBe(false);
+
+    host.reactionsByThread.thr_noplus = {
+      m1: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
+    };
+    await render(
+      <MessageReactionBar
+        message={{ id: "m1", threadId: "thr_noplus", createdAt: 1, turnId: "t1", role: "assistant" }}
+      />,
+    );
+    await settle();
+
+    expect(container.querySelector('[data-studio-reaction-pill="👍"]')).not.toBeNull();
+    expect(container.querySelector("[data-studio-reaction-add]")).toBeNull();
+  });
+
+  it("supports searchable emoji filtering, category tabs, recent persistence, and raw emoji Enter fallback", async () => {
+    host.reactionsByThread.thr_picker = {};
+    host.toggleHandler = async ({ messageId, emoji }) => ({
+      messageId,
+      added: true,
+      reactions: [{ emoji, count: 1, actors: ["user"], userReacted: true }],
+    });
+
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    await render(
+      <MessageReactionAction
+        message={{ id: "m1", threadId: "thr_picker", createdAt: 1, turnId: "t1", role: "assistant" }}
+      />,
+    );
+    await settle();
+
+    // Open picker -> search input auto-focused
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-studio-reaction-add]")!.click();
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
     });
     await settle();
+
+    const searchInput = document.body.querySelector<HTMLInputElement>("[data-studio-emoji-search]")!;
+    expect(searchInput).not.toBeNull();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Switch category tab to "objects" -> rocket appears in grid
     await act(async () => {
-      document.body.querySelector<HTMLButtonElement>('button[aria-label="React with 😂"]')!.click();
+      document.body.querySelector<HTMLButtonElement>('[data-studio-emoji-tab="objects"]')!.click();
+    });
+    expect(document.body.querySelector('[data-studio-emoji-option="🚀"]')).not.toBeNull();
+
+    // Filter by keyword "fire" -> 🔥 appears, unrelated smileys filtered out
+    await act(async () => {
+      setInputValue(searchInput, "fire");
+    });
+    expect(document.body.querySelector('[data-studio-emoji-option="🔥"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-studio-emoji-option="😀"]')).toBeNull();
+
+    // Clicking 🔥 toggles immediately, closes picker, and stores in localStorage recents
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-studio-emoji-option="🔥"]')!.click();
     });
     await settle();
-    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-add]"));
+    expect(host.toggleCalls).toEqual([{ threadId: "thr_picker", messageId: "m1", emoji: "🔥" }]);
+    expect(document.body.querySelector("[data-studio-emoji-search]")).toBeNull();
+    expect(JSON.parse(localStorage.getItem(RECENT_EMOJIS_STORAGE_KEY) ?? "[]")).toEqual(["🔥"]);
+
+    // Reopen picker -> 🔥 now appears in the top quick-react row alongside the 6 defaults
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+    });
+    await settle();
+    const quickRow = document.body.querySelector('[role="group"][aria-label="Quick reactions"]')!;
+    expect(quickRow.querySelector('button[aria-label="React with 🔥"]')).not.toBeNull();
+
+    // Type a raw Unicode emoji not in the catalog ("🦖") -> shows fallback button and Enter reacts
+    const searchInput2 = document.body.querySelector<HTMLInputElement>("[data-studio-emoji-search]")!;
+    await act(async () => {
+      setInputValue(searchInput2, "🦖");
+    });
+    expect(document.body.querySelector("[data-studio-emoji-custom]")?.textContent).toContain("🦖");
+
+    await act(async () => {
+      searchInput2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
+    expect(host.toggleCalls).toEqual([
+      { threadId: "thr_picker", messageId: "m1", emoji: "🔥" },
+      { threadId: "thr_picker", messageId: "m1", emoji: "🦖" },
+    ]);
+    expect(document.body.querySelector("[data-studio-emoji-search]")).toBeNull();
   });
 
   it("renders the hover action trigger so any unreacted message can receive a quick reaction", async () => {

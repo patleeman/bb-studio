@@ -12,6 +12,16 @@ import {
   type MessageReactionBadge,
   type MessageReactionsChangedEvent,
 } from "./contract";
+import {
+  EMOJI_CATEGORIES,
+  buildQuickReactionEmojis,
+  emojisForCategory,
+  isLikelyRawEmoji,
+  readRecentEmojis,
+  recordRecentEmoji,
+  searchEmojis,
+  type EmojiCategoryId,
+} from "./emoji-catalog";
 
 export const QUICK_REACTION_EMOJIS = ["🩷", "👍", "👎", "‼️", "😂", "✅"] as const;
 
@@ -321,15 +331,39 @@ function ReactionPickerPopover({
   onSelect,
   trigger,
 }: ReactionPickerPopoverProps) {
-  const [customEmoji, setCustomEmoji] = useState("");
+  const [query, setQuery] = useState("");
+  const [activeCategory, setActiveCategory] = useState<EmojiCategoryId>("smileys");
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() => readRecentEmojis());
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const outsideDismissRef = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      setRecentEmojis(readRecentEmojis());
+      searchInputRef.current?.focus();
+    }
+  }, [open]);
+
+  const quickEmojis = useMemo(
+    () => buildQuickReactionEmojis(QUICK_REACTION_EMOJIS, recentEmojis),
+    [recentEmojis],
+  );
+
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery.length > 0;
+  const visibleEmojis = useMemo(
+    () => (isSearching ? searchEmojis(trimmedQuery) : emojisForCategory(activeCategory)),
+    [activeCategory, isSearching, trimmedQuery],
+  );
+  const canReactWithRaw = isSearching && visibleEmojis.length === 0 && isLikelyRawEmoji(trimmedQuery);
 
   const pick = (emoji: string) => {
     const trimmed = emoji.trim();
     if (!trimmed) return;
+    setRecentEmojis(recordRecentEmoji(trimmed));
     outsideDismissRef.current = false;
     onClose(true);
-    setCustomEmoji("");
+    setQuery("");
     onSelect(trimmed);
   };
 
@@ -349,7 +383,11 @@ function ReactionPickerPopover({
         align={align}
         side="top"
         sideOffset={6}
-        className="w-auto p-1.5"
+        className="w-[264px] p-2"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+        }}
         onEscapeKeyDown={() => {
           outsideDismissRef.current = false;
         }}
@@ -360,8 +398,12 @@ function ReactionPickerPopover({
           outsideDismissRef.current = true;
         }}
       >
-        <div className="flex items-center gap-1" role="group" aria-label="Quick reactions">
-          {QUICK_REACTION_EMOJIS.map((emoji) => {
+        <div
+          className="grid grid-cols-8 gap-0.5 pb-1.5"
+          role="group"
+          aria-label="Quick reactions"
+        >
+          {quickEmojis.map((emoji) => {
             const active = activeEmojis.has(emoji);
             return (
               <button
@@ -380,37 +422,113 @@ function ReactionPickerPopover({
             );
           })}
         </div>
-        <form
-          className="mt-1.5 flex items-center gap-1 border-t border-border/60 pt-1.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            pick(customEmoji);
-          }}
-        >
+
+        <div className="border-t border-border/60 pt-1.5">
           <input
+            ref={searchInputRef}
             type="text"
-            value={customEmoji}
-            onChange={(event) => setCustomEmoji(event.target.value)}
-            placeholder="Emoji"
-            aria-label="Custom emoji"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              if (!isSearching) return;
+              event.preventDefault();
+              if (visibleEmojis.length > 0) {
+                pick(visibleEmojis[0]!.emoji);
+              } else if (canReactWithRaw) {
+                pick(trimmedQuery);
+              }
+            }}
+            placeholder="Search emoji…"
+            aria-label="Search emoji"
+            data-studio-emoji-search=""
             maxLength={32}
-            className="h-6 w-24 rounded border border-border bg-background px-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="h-7 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
-          <button
-            type="submit"
-            disabled={!customEmoji.trim()}
-            className="inline-flex h-6 cursor-pointer items-center justify-center rounded border border-border bg-muted/60 px-2 text-xs text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
-          >
-            Add
-          </button>
-        </form>
+        </div>
+
+        <div
+          className="mt-1.5 flex items-center gap-0.5 border-b border-border/60 pb-1"
+          role="tablist"
+          aria-label="Emoji categories"
+        >
+          {EMOJI_CATEGORIES.map((category) => {
+            const selected = !isSearching && activeCategory === category.id;
+            return (
+              <button
+                key={category.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-label={category.label}
+                title={category.label}
+                data-studio-emoji-tab={category.id}
+                onClick={() => {
+                  setQuery("");
+                  setActiveCategory(category.id);
+                }}
+                className={cn(
+                  "inline-flex h-6 flex-1 cursor-pointer items-center justify-center rounded text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  selected && "bg-muted text-foreground",
+                )}
+              >
+                <span aria-hidden="true">{category.icon}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className="mt-1.5 max-h-52 overflow-y-auto"
+          role="tabpanel"
+          aria-label="Emoji picker"
+          data-studio-emoji-grid=""
+        >
+          {visibleEmojis.length > 0 ? (
+            <div className="grid grid-cols-8 gap-0.5">
+              {visibleEmojis.map((entry) => {
+                const active = activeEmojis.has(entry.emoji);
+                return (
+                  <button
+                    key={`${entry.category}-${entry.emoji}`}
+                    type="button"
+                    title={entry.name}
+                    aria-label={`React with ${entry.emoji}`}
+                    aria-pressed={active}
+                    data-studio-emoji-option={entry.emoji}
+                    onClick={() => pick(entry.emoji)}
+                    className={cn(
+                      "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      active && "bg-primary/15 ring-1 ring-primary/40",
+                    )}
+                  >
+                    <span aria-hidden="true">{entry.emoji}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : canReactWithRaw ? (
+            <button
+              type="button"
+              data-studio-emoji-custom=""
+              onClick={() => pick(trimmedQuery)}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <span aria-hidden="true" className="text-sm">
+                {trimmedQuery}
+              </span>
+              <span>React with {trimmedQuery}</span>
+            </button>
+          ) : (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              No matching emoji
+            </p>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );
 }
-
-const ADD_BUTTON_CLASS =
-  "inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border/70 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 const ACTION_BUTTON_CLASS =
   "inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -427,31 +545,12 @@ function MessageReactionBarPills({
   reactions: readonly MessageReactionBadge[];
 }) {
   const toggle = useToggleMessageReaction(threadId, messageId);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const addButtonRef = useRef<HTMLButtonElement>(null);
-  const restoreFocusRef = useRef(false);
-  const activeEmojis = useMemo(
-    () => new Set(reactions.filter((badge) => badge.userReacted).map((badge) => badge.emoji)),
-    [reactions],
-  );
-
-  useEffect(() => {
-    if (!pickerOpen && restoreFocusRef.current) {
-      restoreFocusRef.current = false;
-      addButtonRef.current?.focus();
-    }
-  }, [pickerOpen]);
-
-  const closePicker = useCallback((restoreFocus: boolean) => {
-    restoreFocusRef.current = restoreFocus;
-    setPickerOpen(false);
-  }, []);
 
   return (
     <div
       data-studio-message-reactions=""
       className={cn(
-        "flex flex-wrap items-center gap-1 py-0.5",
+        "inline-flex flex-wrap items-center gap-1",
         isUser ? "justify-end" : "justify-start",
       )}
       role="group"
@@ -470,13 +569,13 @@ function MessageReactionBarPills({
           }
           onClick={() => void toggle(badge.emoji)}
           className={cn(
-            "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-1.5 text-xs leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             badge.userReacted
               ? "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15"
               : "border-border/70 bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >
-          <span aria-hidden="true" className="text-[13px] leading-none">
+          <span aria-hidden="true" className="text-[12px] leading-none">
             {badge.emoji}
           </span>
           {badge.count > 1 ? (
@@ -484,38 +583,6 @@ function MessageReactionBarPills({
           ) : null}
         </button>
       ))}
-      {pickerOpen ? (
-        <ReactionPickerPopover
-          open
-          onClose={closePicker}
-          activeEmojis={activeEmojis}
-          align={isUser ? "end" : "start"}
-          onSelect={(emoji) => void toggle(emoji)}
-          trigger={
-            <button
-              type="button"
-              aria-label="Add reaction"
-              data-studio-reaction-add=""
-              className={ADD_BUTTON_CLASS}
-            >
-              <Icon name="Plus" className="size-3" />
-            </button>
-          }
-        />
-      ) : (
-        <button
-          ref={addButtonRef}
-          type="button"
-          aria-label="Add reaction"
-          aria-haspopup="dialog"
-          aria-expanded={false}
-          data-studio-reaction-add=""
-          onClick={() => setPickerOpen(true)}
-          className={ADD_BUTTON_CLASS}
-        >
-          <Icon name="Plus" className="size-3" />
-        </button>
-      )}
     </div>
   );
 }
