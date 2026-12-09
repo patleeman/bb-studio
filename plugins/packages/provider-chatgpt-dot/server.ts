@@ -138,6 +138,24 @@ export default async function chatgptDotProviderPlugin(
   const config = store.getConfig();
   let localUrl = bridgeServer.localUrl;
 
+  // BB reloads plugins blue-green: the new instance's activate() runs before
+  // the previous instance's onDispose(). Close any previous in-process bridge
+  // bound to the same host:port before binding so reloads never hit EADDRINUSE.
+  const handoffKey = Symbol.for("bb.provider-chatgpt-dot.bridgeHandoff");
+  type BridgeHandoff = Map<string, { server: DotBridgeServer; close: () => Promise<void> }>;
+  const handoffRoot = globalThis as Record<symbol, BridgeHandoff | undefined>;
+  const handoffs: BridgeHandoff = (handoffRoot[handoffKey] ??= new Map());
+  const bindKey = bridgeServer.localUrl;
+  const previous = handoffs.get(bindKey);
+  if (previous) {
+    handoffs.delete(bindKey);
+    try {
+      await previous.close();
+    } catch {
+      // Best-effort handoff before rebinding.
+    }
+  }
+
   const startWithRetry = async () => {
     const delays = [0, 50, 100, 200, 400, 800, 1000, 1500];
     let lastError: unknown;
@@ -162,6 +180,7 @@ export default async function chatgptDotProviderPlugin(
   try {
     const started = await startWithRetry();
     localUrl = started.url;
+    handoffs.set(bindKey, { server: bridgeServer, close: () => bridgeServer.close() });
     bb.log.info(
       `ChatGPT Dot MCP Events bridge listening on ${localUrl} (public: ${config.publicBaseUrl})`,
     );
@@ -234,6 +253,9 @@ export default async function chatgptDotProviderPlugin(
   bb.onDispose(async () => {
     expiryMonitor.stop();
     disposeProvider();
+    if (handoffs.get(bindKey)?.server === bridgeServer) {
+      handoffs.delete(bindKey);
+    }
     await bridgeServer.close();
   });
 }
