@@ -532,6 +532,18 @@
     {
       "file": "ios/Shared/BotSpaces.swift",
       "plugin": "studio",
+      "method": "bot_archive",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/BotSpaces.swift",
+      "plugin": "studio",
+      "method": "bot_unarchive",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/BotSpaces.swift",
+      "plugin": "studio",
       "method": "bot_remove",
       "coverage": "generated method"
     },

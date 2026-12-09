@@ -66,11 +66,12 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
         app.launchOffline()
         XCTAssertTrue(app.openConversations(timeout: 30), "Conversations tab opens")
 
-        // Primary Bot (Juniper) controls must NOT show Delete Bot
+        // Primary Bot (Juniper) controls must NOT show Archive Bot or Delete Bot
         let primaryControls = app.buttons["botControls"]
         XCTAssertTrue(primaryControls.waitForExistence(timeout: 10), "Juniper controls button")
         primaryControls.tap()
         XCTAssertTrue(app.buttons["botStop"].waitForExistence(timeout: 5), "Juniper controls menu opened")
+        XCTAssertFalse(app.buttons["botArchive"].exists, "primary Bot must not show Archive Bot")
         XCTAssertFalse(app.buttons["botDelete"].exists, "primary Bot must not show Delete Bot")
         // Dismiss menu
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
@@ -102,7 +103,71 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["Delete Bot"].firstMatch.tap()
         XCTAssertTrue(homeHeader.waitForNonExistence(timeout: 10), "deleted Bot disappears from the list")
-        XCTAssertTrue(any("botGroupHeader-bot_juniper").exists, "primary Bot remains visible")
+        let juniperHeader = any("botGroupHeader-bot_juniper")
+        for _ in 0..<4 where !juniperHeader.exists { app.swipeDown() }
+        XCTAssertTrue(juniperHeader.waitForExistence(timeout: 5), "primary Bot remains visible")
+    }
+
+    func testArchiveAndRestoreSecondaryBotFlow() {
+        app.launchArguments = ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list", "-qaExpandAllBots"]
+        app.launchOffline()
+        XCTAssertTrue(app.openConversations(timeout: 30), "Conversations tab opens")
+
+        // Primary Bot hides both Archive Bot and Delete Bot
+        let primaryControls = app.buttons["botControls"]
+        XCTAssertTrue(primaryControls.waitForExistence(timeout: 10), "Juniper controls button")
+        primaryControls.tap()
+        XCTAssertTrue(app.buttons["botStop"].waitForExistence(timeout: 5), "Juniper controls menu opened")
+        XCTAssertFalse(app.buttons["botArchive"].exists, "primary Bot must not show Archive Bot")
+        XCTAssertFalse(app.buttons["botDelete"].exists, "primary Bot must not show Delete Bot")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["botStop"].waitForNonExistence(timeout: 5))
+
+        // Secondary Bot (Home) shows Archive Bot and asks for confirmation
+        let homeHeader = any("botGroupHeader-bot_home")
+        app.scrollConversations(to: homeHeader)
+        XCTAssertTrue(homeHeader.exists, "Home Bot section visible")
+        let homeControls = app.buttons["botControls-bot_home"]
+        XCTAssertTrue(homeControls.waitForExistence(timeout: 5), "Home controls button")
+        homeControls.tap()
+        let archiveButton = app.buttons["botArchive"]
+        XCTAssertTrue(archiveButton.waitForExistence(timeout: 5), "secondary Bot shows Archive Bot")
+        archiveButton.tap()
+
+        // Confirmation alert appears; Cancel keeps the Bot active
+        let alert = app.alerts["Archive Home?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Archive Bot confirmation alert")
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "restore it anytime")).firstMatch.exists)
+        alert.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(homeHeader.exists, "Cancel keeps Home Bot active")
+        XCTAssertFalse(app.buttons["archivedBotsToggle"].exists, "Archived bots disclosure hidden when none archived")
+
+        // Confirming Archive Bot hides Home from active list and reveals collapsed Archived bots disclosure
+        homeControls.tap()
+        XCTAssertTrue(archiveButton.waitForExistence(timeout: 5))
+        archiveButton.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Archive Bot"].firstMatch.tap()
+        XCTAssertTrue(homeHeader.waitForNonExistence(timeout: 10), "archived Bot disappears from active list")
+
+        // Archived bots disclosure is collapsed by default; expanding shows Home with Restore and Delete
+        let archivedToggle = app.buttons["archivedBotsToggle"]
+        app.scrollConversations(to: archivedToggle)
+        XCTAssertTrue(archivedToggle.waitForExistence(timeout: 10), "Archived bots disclosure appears")
+        let archivedRow = any("archivedBotRow-bot_home")
+        XCTAssertFalse(archivedRow.exists, "Archived bots disclosure starts collapsed")
+        archivedToggle.tap()
+        XCTAssertTrue(archivedRow.waitForExistence(timeout: 5), "Home appears under Archived bots")
+        let restoreButton = app.buttons["archivedBotRestore-bot_home"]
+        XCTAssertTrue(restoreButton.waitForExistence(timeout: 5), "Restore button visible")
+        XCTAssertTrue(app.buttons["archivedBotDelete-bot_home"].exists, "Delete button visible on archived Bot")
+
+        // Restoring brings Home back into the active list and hides Archived bots disclosure
+        restoreButton.tap()
+        XCTAssertTrue(archivedToggle.waitForNonExistence(timeout: 10), "Archived bots disclosure hides when empty")
+        app.scrollConversations(to: homeHeader)
+        XCTAssertTrue(homeHeader.waitForExistence(timeout: 10), "restored Bot reappears in active list")
     }
 
     private func shot(_ name: String) {

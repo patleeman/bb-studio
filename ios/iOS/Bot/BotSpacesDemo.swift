@@ -348,14 +348,14 @@ enum BotSpacesDemo {
         func spacesJSON() -> Data {
             let oneBot = ProcessInfo.processInfo.arguments.contains("-qaOneBot")
             let singleThreadResearch = ProcessInfo.processInfo.arguments.contains("-qaSingleThreadResearch")
-            let (approval, state, order, theme, deleted) = lock.withLock { (approvalPending, juniperState, botOrder, chosenTheme, deletedBots) }
+            let (approval, state, order, theme, deleted, archived) = lock.withLock { (approvalPending, juniperState, botOrder, chosenTheme, deletedBots, archivedBots) }
             let singleThreadSuffix = singleThreadResearch ? #","singleThread":true"# : ""
             let entries: [(id: String, json: String)] = [
                 ("bot_juniper", ##"{"id":"bot_juniper","name":"Juniper","avatar":"🌿","shape":"blob","color":"#2ba59a","primary":true,"mainThreadId":"\##(BotDemo.threadId)","needsYou":\##(approval),"activity":{"turn":false,"workers":1},"state":"\##(state)"}"##),
                 ("bot_home", ##"{"id":"bot_home","name":"Home","avatar":"🏠","shape":"star","color":"#e0803a","primary":false,"mainThreadId":"thr_home_main","needsYou":true,"activity":{"turn":false,"workers":0}}"##),
                 ("bot_research", ##"{"id":"bot_research","name":"Research","avatar":"🔭","shape":"hexagon","color":"#5b6ee1","primary":false,"mainThreadId":"thr_research_main","needsYou":false,"activity":{"turn":false,"workers":0}\##(singleThreadSuffix)}"##),
             ]
-            let filtered = (oneBot ? [entries[0]] : entries).filter { !deleted.contains($0.id) }
+            let filtered = (oneBot ? [entries[0]] : entries).filter { !deleted.contains($0.id) && archived[$0.id] == nil }
             let byId = Dictionary(uniqueKeysWithValues: filtered.map { ($0.id, $0.json) })
             var orderedJSON: [String] = []
             var seen: Set<String> = []
@@ -370,10 +370,36 @@ enum BotSpacesDemo {
             return Data(BotSpacesDemo.themed(json, chosen: theme).utf8)
         }
 
+        private func botRecord(_ botId: String, state: String, archivedAt: Double?) -> [String: Any]? {
+            switch botId {
+            case "bot_juniper":
+                return [
+                    "id": "bot_juniper", "name": "Juniper", "avatar": "🌿", "shape": "blob", "color": "#2ba59a",
+                    "primary": true, "state": state, "threadId": BotDemo.threadId, "archivedAt": archivedAt ?? NSNull(),
+                ]
+            case "bot_home":
+                return [
+                    "id": "bot_home", "name": "Home", "avatar": "🏠", "shape": "star", "color": "#e0803a",
+                    "primary": false, "state": archivedAt != nil ? "stopped" : "active", "threadId": "thr_home_main",
+                    "archivedAt": archivedAt ?? NSNull(),
+                ]
+            case "bot_research":
+                return [
+                    "id": "bot_research", "name": "Research", "avatar": "🔭", "shape": "hexagon", "color": "#5b6ee1",
+                    "primary": false, "state": archivedAt != nil ? "stopped" : "active", "threadId": "thr_research_main",
+                    "archivedAt": archivedAt ?? NSNull(),
+                ]
+            default:
+                return nil
+            }
+        }
+
         private var chosenTheme: String?
         private var botOrder: [String] = []
         /// Bots deleted via `bot_remove` during a demo session.
         private var deletedBots: Set<String> = []
+        /// Bots archived via `bot_archive` during a demo session (`botId -> archivedAtMs`).
+        private var archivedBots: [String: Double] = [:]
         /// Juniper's state for Pause, Resume and Stop (`-qaSpacesDemo`).
         private var juniperState = "active"
         private(set) var mainMadeFrom: String?
@@ -588,6 +614,53 @@ enum BotSpacesDemo {
             case "bot_pause", "bot_resume", "bot_stop":
                 lock.withLock { juniperState = name == "bot_resume" ? "active" : name == "bot_pause" ? "paused" : "stopped" }
                 return ok(["id": "bot_juniper", "name": "Juniper", "state": lock.withLock { juniperState }])
+            case "bot_list":
+                let includeArchived = input["includeArchived"] as? Bool ?? false
+                let oneBot = ProcessInfo.processInfo.arguments.contains("-qaOneBot")
+                return lock.withLock {
+                    let ids = oneBot ? ["bot_juniper"] : ["bot_juniper", "bot_home", "bot_research"]
+                    let bots: [[String: Any]] = ids.compactMap { id in
+                        guard !deletedBots.contains(id) else { return nil }
+                        let archivedAt = archivedBots[id]
+                        if archivedAt != nil && !includeArchived { return nil }
+                        return botRecord(id, state: juniperState, archivedAt: archivedAt)
+                    }
+                    return ok(["bots": bots])
+                }
+            case "bot_archive":
+                let botId = (input["botId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !botId.isEmpty else {
+                    return (400, Data(#"{"ok":false,"error":{"message":"botId is required."}}"#.utf8))
+                }
+                if botId == "bot_juniper" {
+                    return (400, Data(#"{"ok":false,"error":{"message":"The primary Bot cannot be archived."}}"#.utf8))
+                }
+                return lock.withLock {
+                    guard ["bot_home", "bot_research"].contains(botId), !deletedBots.contains(botId) else {
+                        return (404, Data(#"{"ok":false,"error":{"message":"Bot not found."}}"#.utf8))
+                    }
+                    let archivedAt = Self.now
+                    archivedBots[botId] = archivedAt
+                    guard let bot = botRecord(botId, state: juniperState, archivedAt: archivedAt) else {
+                        return (404, Data(#"{"ok":false,"error":{"message":"Bot not found."}}"#.utf8))
+                    }
+                    return ok(["bot": bot, "run": NSNull()])
+                }
+            case "bot_unarchive":
+                let botId = (input["botId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !botId.isEmpty else {
+                    return (400, Data(#"{"ok":false,"error":{"message":"botId is required."}}"#.utf8))
+                }
+                return lock.withLock {
+                    guard ["bot_home", "bot_research"].contains(botId), !deletedBots.contains(botId) else {
+                        return (404, Data(#"{"ok":false,"error":{"message":"Bot not found."}}"#.utf8))
+                    }
+                    archivedBots.removeValue(forKey: botId)
+                    guard let bot = botRecord(botId, state: juniperState, archivedAt: nil) else {
+                        return (404, Data(#"{"ok":false,"error":{"message":"Bot not found."}}"#.utf8))
+                    }
+                    return ok(["bot": bot, "run": NSNull()])
+                }
             case "bot_remove":
                 let botId = (input["botId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !botId.isEmpty else {
@@ -601,6 +674,7 @@ enum BotSpacesDemo {
                         return (404, Data(#"{"ok":false,"error":{"message":"Bot not found."}}"#.utf8))
                     }
                     deletedBots.insert(botId)
+                    archivedBots.removeValue(forKey: botId)
                     conversations.removeValue(forKey: botId)
                     return ok(["deleted": true, "botId": botId, "archivedThreads": 1])
                 }

@@ -475,6 +475,29 @@ extension BBClient {
         }
     }
 
+    /// Archives a non-primary Bot (`bot_archive`): stops it and hides it from active
+    /// surfaces while keeping all its data so it can be restored anytime.
+    @discardableResult
+    public func archiveBot(botId: String) async throws -> BotInfo? {
+        let output: BotWire = try await rpc(
+            "studio",
+            Studio.Method.bot_archive,
+            ["botId": .string(botId)]
+        )
+        return output.info
+    }
+
+    /// Restores an archived Bot (`bot_unarchive`) back into active surfaces (kept stopped until resumed).
+    @discardableResult
+    public func unarchiveBot(botId: String) async throws -> BotInfo? {
+        let output: BotWire = try await rpc(
+            "studio",
+            Studio.Method.bot_unarchive,
+            ["botId": .string(botId)]
+        )
+        return output.info
+    }
+
     /// Permanently removes a non-primary Bot (`bot_remove`): stops it, archives its
     /// conversations in BB, removes its Feed items, and keeps Library items.
     @discardableResult

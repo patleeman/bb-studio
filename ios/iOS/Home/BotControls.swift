@@ -24,8 +24,8 @@ extension BBClient {
 
 /// The Bot's controls, as on the desktop's header and Bot settings: Memory
 /// (with its usage), Pause or Resume, Stop… (it also stops the threads the
-/// Bot started and its schedules), Delete Bot (non-primary Bots only), the Main
-/// conversation picker, and New Main.
+/// Bot started and its schedules), Archive Bot and Delete Bot (non-primary Bots
+/// only), the Main conversation picker, and New Main.
 struct BotControlsMenu: View {
     let bot: BotSpace
     let view: BotThreadsView?
@@ -36,11 +36,15 @@ struct BotControlsMenu: View {
     @EnvironmentObject private var app: AppModel
     @State private var stopping = false
     @State private var startingMain = false
+    @State private var archiving = false
+    @State private var archivingInFlight = false
+    @State private var archiveError: String?
     @State private var deleting = false
     @State private var deletingInFlight = false
     @State private var deleteError: String?
 
     private var mainId: String? { view?.main?.threadId ?? bot.mainThreadId }
+    private var actionInFlight: Bool { archivingInFlight || deletingInFlight }
 
     var body: some View {
         Menu {
@@ -60,6 +64,8 @@ struct BotControlsMenu: View {
             Button(role: .destructive) { stopping = true } label: { Label("Stop…", systemImage: "stop") }
                 .accessibilityIdentifier("botStop")
             if !bot.primary {
+                Button { archiving = true } label: { Label("Archive Bot", systemImage: "archivebox") }
+                    .accessibilityIdentifier("botArchive")
                 Button(role: .destructive) { deleting = true } label: { Label("Delete Bot", systemImage: "trash") }
                     .accessibilityIdentifier("botDelete")
             }
@@ -86,7 +92,7 @@ struct BotControlsMenu: View {
         } label: {
             Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(.rect)
         }
-        .disabled(deletingInFlight)
+        .disabled(actionInFlight)
         .accessibilityLabel("\(bot.name) settings")
         .accessibilityIdentifier(identifier)
         .confirmationDialog("Stop \(bot.name)?", isPresented: $stopping, titleVisibility: .visible) {
@@ -98,6 +104,18 @@ struct BotControlsMenu: View {
             Button("New Main") { run("It didn't start a new Main") { try await app.client.newMain(botId: bot.id) } }
         } message: {
             Text("A fresh conversation becomes the Main. The current one stays as an ordinary conversation.")
+        }
+        .alert("Archive \(bot.name)?", isPresented: $archiving) {
+            Button("Cancel", role: .cancel) {}
+            Button("Archive Bot") { archiveBot() }
+                .accessibilityIdentifier("botArchiveConfirm")
+        } message: {
+            Text("Stops \(bot.name) and hides it from your Bot list. All its data is kept and you can restore it anytime.")
+        }
+        .alert("Couldn't archive \(bot.name)", isPresented: Binding(get: { archiveError != nil }, set: { if !$0 { archiveError = nil } })) {
+            Button("OK", role: .cancel) { archiveError = nil }
+        } message: {
+            Text(archiveError ?? "")
         }
         .alert("Delete \(bot.name)?", isPresented: $deleting) {
             Button("Cancel", role: .cancel) {}
@@ -119,8 +137,28 @@ struct BotControlsMenu: View {
         }
     }
 
+    private func archiveBot() {
+        guard !actionInFlight else { return }
+        archivingInFlight = true
+        let botId = bot.id
+        let botName = bot.name
+        let serverURL = app.client.baseURL
+        Task {
+            do {
+                _ = try await store.archiveBot(botId: botId)
+                Router.shared.didArchiveBot(botId, store: store)
+                BotCollapseStore.shared.setCollapsed(botId, false)
+            } catch {
+                let message = BBClient.describe(error, server: serverURL)
+                archiveError = message
+                app.flash("It didn't archive \(botName): \(message)")
+            }
+            archivingInFlight = false
+        }
+    }
+
     private func removeBot() {
-        guard !deletingInFlight else { return }
+        guard !actionInFlight else { return }
         deletingInFlight = true
         let botId = bot.id
         let botName = bot.name

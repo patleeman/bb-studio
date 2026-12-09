@@ -24,6 +24,8 @@ public enum Studio {
     public static let bot_make_main = "bot_make_main"
     public static let bot_new_main = "bot_new_main"
     public static let bot_stop = "bot_stop"
+    public static let bot_archive = "bot_archive"
+    public static let bot_unarchive = "bot_unarchive"
     public static let bot_remove = "bot_remove"
     public static let bot_activity = "bot_activity"
     public static let bot_attention = "bot_attention"
