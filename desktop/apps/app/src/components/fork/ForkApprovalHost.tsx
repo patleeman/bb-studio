@@ -85,9 +85,8 @@ export function ForkApprovalHost() {
       pollState.inFlight = true;
       clearTimer();
       let hasPending = false;
-      try {
-        const approvals = await listPendingApprovals();
-        if (!pollState.live) return;
+      const approvals = await listPendingApprovals().catch(() => []);
+      if (pollState.live) {
         hasPending = approvals.length > 0;
         setPending((previous) =>
           previous.length === 0 && approvals.length === 0
@@ -99,7 +98,8 @@ export function ForkApprovalHost() {
               ? previous
               : approvals,
         );
-        const answer = getBbDesktopInfo()?.experimental_answerApproval;
+        const desktopInfo = getBbDesktopInfo();
+        const answer = desktopInfo ? desktopInfo.experimental_answerApproval : undefined;
         if (answer !== undefined) {
           for (const approval of approvals) {
             if (sentToDesktop.current.has(approval.id)) continue;
@@ -112,10 +112,9 @@ export function ForkApprovalHost() {
             });
           }
         }
-      } finally {
-        pollState.inFlight = false;
-        schedule(hasPending);
       }
+      pollState.inFlight = false;
+      schedule(hasPending);
     };
 
     const handleVisibilityOrFocus = () => {
