@@ -111,7 +111,7 @@ async function generateImagen(
   fetchFn: FetchFn,
 ): Promise<GeneratedImage[]> {
   if (request.editFrom) {
-    throw new Error("Image editing (`editFrom`) requires a Gemini image model (such as gemini-2.5-flash-image); Imagen models only support text-to-image.");
+    throw new Error("Image editing (`editFrom`) requires a Gemini image model (such as gemini-nano-banana-3); Imagen models only support text-to-image.");
   }
 
   const url = `${GOOGLE_API_BASE}/${encodeURIComponent(model)}:predict`;

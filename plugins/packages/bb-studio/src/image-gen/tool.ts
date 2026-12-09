@@ -248,7 +248,7 @@ export function registerImageGenTool(
   bb.agents.registerTool({
     name: MAKE_IMAGE_TOOL,
     description:
-      "Generate or edit images and save them as Studio Artifacts. Uses OpenAI (gpt-image-1) or Google (gemini-2.5-flash-image / Imagen) per Studio Settings. " +
+      "Generate or edit images and save them as Studio Artifacts. Uses OpenAI (gpt-image-1) or Google (gemini-nano-banana-3 / Imagen) per Studio Settings. " +
       "Pass `editFrom` with an existing Studio artifact ID (`art_...`) to edit an image. " +
       'Returns artifact IDs and `::artifact{id="..."}` directives to put on their own lines in your reply.',
     parameters: makeImageInputSchema,

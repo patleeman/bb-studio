@@ -243,7 +243,7 @@ describe("make_image — Google provider", () => {
         getSettings: () => ({
           geminiApiKey: "gem-key-123",
           imageGenProvider: "google",
-          imageGenGoogleModel: " gemini-2.5-flash-image ",
+          imageGenGoogleModel: " gemini-nano-banana-3 ",
         }),
         env: {},
         fetchFn: fetchMock,
@@ -253,7 +253,7 @@ describe("make_image — Google provider", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent");
     expect((init?.headers as Record<string, string>)["x-goog-api-key"]).toBe("gem-key-123");
     expect(JSON.parse(String(init?.body))).toEqual({
       contents: [{ parts: [{ text: "Mountain lake at dawn" }] }],
@@ -263,7 +263,7 @@ describe("make_image — Google provider", () => {
       },
     });
     expect(result.provider).toBe("google");
-    expect(result.model).toBe("gemini-2.5-flash-image");
+    expect(result.model).toBe("gemini-nano-banana-3");
     expect(result.artifacts).toHaveLength(2);
     expect(result.artifacts.map((a) => a.title)).toEqual(["Lake (1)", "Lake (2)"]);
   });

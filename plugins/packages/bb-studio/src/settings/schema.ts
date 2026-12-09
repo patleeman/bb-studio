@@ -86,7 +86,7 @@ export const STUDIO_SETTINGS = {
   // Images
   imageGenProvider: { group: "images", type: "select", label: "Provider", options: ["openai", "google"], optionLabels: { openai: "OpenAI", google: "Google" }, default: "openai" },
   imageGenOpenaiModel: { group: "images", type: "string", label: "OpenAI model", description: "gpt-image-1 family model. Default: gpt-image-1.", default: "gpt-image-1", maxLength: 100 },
-  imageGenGoogleModel: { group: "images", type: "string", label: "Google model", description: "Gemini or Imagen model. Default: gemini-2.5-flash-image.", default: "gemini-2.5-flash-image", maxLength: 100 },
+  imageGenGoogleModel: { group: "images", type: "string", label: "Google model", description: "Gemini or Imagen model. Default: gemini-nano-banana-3.", default: "gemini-nano-banana-3", maxLength: 100 },
 
   // Advanced
   decisions_batchConfidence: { group: "advanced", type: "number", label: "Smart Queue batch confidence", description: "From 0 to 1. When a thread frees up, queued follow-ups the decision model is this sure belong together go as one turn. 1 sends each on its own.", default: 0.5, min: 0, max: 1 },

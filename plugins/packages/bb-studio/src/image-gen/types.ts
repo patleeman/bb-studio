@@ -4,7 +4,7 @@ export type ImageGenQuality = "low" | "medium" | "high";
 
 export const DEFAULT_IMAGE_GEN_PROVIDER: ImageGenProvider = "openai";
 export const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-1";
-export const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-2.5-flash-image";
+export const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-nano-banana-3";
 export const DEFAULT_IMAGE_GEN_TIMEOUT_MS = 90_000;
 
 export interface EditSource {
