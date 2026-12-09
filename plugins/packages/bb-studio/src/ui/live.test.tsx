@@ -2,7 +2,7 @@
 import { act, Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, expectTypeOf, it, vi } from "vitest";
-import { peekLive, useCall, useLive } from "./live";
+import { LIVE_IDLE_TTL_MS, peekLive, resetLiveCache, useCall, useLive } from "./live";
 
 const rpc = vi.hoisted(() => ({ call: vi.fn() }));
 const realtime = vi.hoisted(() => ({ listeners: new Set<() => void>(), connection: "connected" }));
@@ -18,9 +18,10 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-it("shares the initial load, one polling timer, and releases everything with the last reader", async () => {
+it("shares the initial load, one polling timer, retains briefly after unmount, and evicts after the grace period", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
+  resetLiveCache();
   const pending = deferred<unknown>();
   rpc.call.mockReset().mockReturnValueOnce(pending.promise).mockResolvedValue({ botId: "fresh" });
   let api!: ReturnType<typeof useLive<"bot_thread_owner">>;
@@ -36,13 +37,23 @@ it("shares the initial load, one polling timer, and releases everything with the
     expect(api.data?.botId).toBe("first");
     await act(async () => vi.advanceTimersByTimeAsync(1250));
     expect(rpc.call).toHaveBeenCalledTimes(2);
+    expect(api.data?.botId).toBe("fresh");
     await act(async () => root.render(null));
-    expect(vi.getTimerCount()).toBe(0);
+    // Polling and realtime listeners stop immediately; only the idle eviction timer remains.
+    expect(vi.getTimerCount()).toBe(1);
     expect(realtime.listeners.size).toBe(0);
+    // Remounting within the freshness window reuses cached data without a refetch.
     await act(async () => root.render(<Reader />));
-    // No idle cache or callback survives the last reader.
+    expect(api.data?.botId).toBe("fresh");
+    expect(rpc.call).toHaveBeenCalledTimes(2);
+    // Unmounting and waiting out the grace period evicts the entry completely.
+    await act(async () => root.render(null));
+    await act(async () => vi.advanceTimersByTimeAsync(LIVE_IDLE_TTL_MS));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(peekLive("bot_thread_owner", { threadId: "shared" })).toBeNull();
+    await act(async () => root.render(<Reader />));
     expect(rpc.call).toHaveBeenCalledTimes(3);
-  } finally { act(() => root.unmount()); vi.useRealTimers(); }
+  } finally { act(() => root.unmount()); resetLiveCache(); vi.useRealTimers(); }
 });
 
 it("disabled readers do not subscribe or load, and abandoned responses cannot populate a new entry", async () => {

@@ -20,8 +20,8 @@ import { localSnapshots, WorkspaceSync, type WorkspaceClient } from "./sync";
 
 /** How often the selected tab is checked for a new mark to take off. */
 const MARK_CHECK_MS = 1000;
-/** Every how many checks the window reports the conversations it shows (well inside the server's 12 s). */
-const SHOWN_EVERY = 4;
+/** Steady-state heartbeat cadence (in ticks) when the shown thread list is unchanged (well inside the server's 12 s). */
+const SHOWN_EVERY = 9;
 
 export interface BridgeDeps {
   workbench(threadId: string): WorkbenchLike | null;
@@ -131,6 +131,8 @@ export function WorkbenchAgentBridge() {
   useEffect(() => setTabNavigator(navigate), [navigate]);
   useEffect(() => {
     let tick = 0;
+    let lastShownKey = "";
+    let lastShownTick = -SHOWN_EVERY;
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       tick++;
@@ -143,9 +145,18 @@ export function WorkbenchAgentBridge() {
         if (rename) clearSeenMark(wb, (tab) => { rename({ tab: { id: tab.tabId }, ...(tab.params !== null ? { params: tab.params } : {}), title: tab.title }); });
         syncThread(wb.threadId);
       }
-      // Every few seconds: which conversations this window shows, so the agent tools can say whether a change is on screen.
+      // Report immediately when the shown threads change, and heartbeat every SHOWN_EVERY ticks while steady.
       const shown = [...seen].filter((threadId) => !threadId.startsWith("page:")).slice(0, 50);
-      if (shown.length && tick % SHOWN_EVERY === 1) void latest.current.rpc.call("threadWorkbenchShown", { threadIds: shown, origin: WINDOW_ORIGIN }).catch(() => {});
+      if (!shown.length) {
+        lastShownKey = "";
+        return;
+      }
+      const shownKey = shown.join("\0");
+      if (shownKey !== lastShownKey || tick - lastShownTick >= SHOWN_EVERY) {
+        lastShownKey = shownKey;
+        lastShownTick = tick;
+        void latest.current.rpc.call("threadWorkbenchShown", { threadIds: shown, origin: WINDOW_ORIGIN }).catch(() => {});
+      }
     }, MARK_CHECK_MS);
     return () => clearInterval(timer);
   }, []);

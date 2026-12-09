@@ -27,10 +27,13 @@ import { markHandledAction, snoozeAction } from "../needs-you/ui/dismiss";
 /** Header actions sort among themselves by group. */
 const HEADER_GROUP = "studio";
 const LOOKUP_POLL_MS = 120_000;
+const LOOKUP_CACHE_TTL_MS = 60_000;
+const LOOKUP_CACHE_MAX = 64;
 
 /**
  * One value per thread whose header is on screen, loaded with `load` for ids
- * not loaded yet and refreshed every `pollMs`. A failed load reads as null.
+ * not loaded yet (or stale past the cache TTL) and refreshed every `pollMs`.
+ * A failed load reads as null.
  */
 /** Every mounted lookup's reload, for a change that moves a thread (Make a conversation): menus show the new state at once. */
 const lookupReloads = new Set<() => void>();
@@ -41,21 +44,58 @@ export function reloadThreadLookups(): void {
 export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId: string) => Promise<T | null>, options: { enabled?: boolean; pollMs?: number } = {}): ReadonlyMap<string, T | null> {
   const { enabled = true, pollMs = LOOKUP_POLL_MS } = options;
   const [values, setValues] = useState<ReadonlyMap<string, T | null>>(() => new Map());
-  const loaded = useRef(new Set<string>());
+  const loaded = useRef(new Map<string, number>());
   const key = threadIds.join("\n");
   useEffect(() => {
     if (!enabled || !key) return;
     let stopped = false;
     const ids = key.split("\n");
     const active = new Set(ids);
-    for (const id of loaded.current) if (!active.has(id)) loaded.current.delete(id);
+    const prune = (now: number) => {
+      const evicted: string[] = [];
+      for (const [id, at] of loaded.current) {
+        if (!active.has(id) && now - at >= LOOKUP_CACHE_TTL_MS) {
+          loaded.current.delete(id);
+          evicted.push(id);
+        }
+      }
+      if (loaded.current.size > LOOKUP_CACHE_MAX) {
+        for (const id of loaded.current.keys()) {
+          if (loaded.current.size <= LOOKUP_CACHE_MAX) break;
+          if (!active.has(id)) {
+            loaded.current.delete(id);
+            evicted.push(id);
+          }
+        }
+      }
+      if (evicted.length && !stopped) {
+        setValues((previous) => {
+          let next: Map<string, T | null> | null = null;
+          for (const id of evicted) {
+            if (!previous.has(id)) continue;
+            next ??= new Map(previous);
+            next.delete(id);
+          }
+          return next ?? previous;
+        });
+      }
+    };
     const fetch = (all: boolean) => {
+      const now = Date.now();
+      prune(now);
       for (const id of ids) {
-        if (!all && loaded.current.has(id)) continue;
-        loaded.current.add(id);
+        const at = loaded.current.get(id);
+        if (!all && at !== undefined && now - at < LOOKUP_CACHE_TTL_MS) {
+          loaded.current.delete(id);
+          loaded.current.set(id, at);
+          continue;
+        }
+        loaded.current.delete(id);
+        loaded.current.set(id, now);
         const settle = (value: T | null) => { if (!stopped) setValues((previous) => previous.get(id) === value ? previous : new Map(previous).set(id, value)); };
         load(id).then(settle, () => settle(null));
       }
+      prune(now);
     };
     fetch(false);
     const stop = visiblePoll(() => fetch(true), pollMs);

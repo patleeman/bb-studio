@@ -24,12 +24,13 @@ vi.mock("../../kit/ui/index", () => ({
   cn: (...parts: unknown[]) => parts.filter(Boolean).join(" "),
 }));
 
-import { NextDirective } from "./next";
+import { NextDirective, resetNextShownCache } from "./next";
 
 let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  resetNextShownCache();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -89,5 +90,25 @@ describe("NextDirective", () => {
       emoji: "🐛",
       label: "Retry loop has no backoff",
     });
+  });
+
+  it("deduplicates explore.nextShown across unmount and remount for the same card", () => {
+    const props = {
+      attributes: { reply: "👍 Looks good", do: "🔎 Check logs" },
+      message: { id: "msg_dedup", threadId: "thr_dedup", role: "assistant" },
+    } as unknown as PluginMessageDirectiveProps;
+
+    act(() => root.render(<NextDirective {...props} />));
+    expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(1);
+
+    // Unmount and remount (e.g. thread switch A -> B -> A) must not re-fire nextShown.
+    act(() => root.render(null));
+    act(() => root.render(<NextDirective {...props} />));
+    expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(1);
+
+    // A different message still reports once.
+    const other = { ...props, message: { id: "msg_dedup_2", threadId: "thr_dedup", role: "assistant" } } as unknown as PluginMessageDirectiveProps;
+    act(() => root.render(<NextDirective {...other} />));
+    expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(2);
   });
 });
