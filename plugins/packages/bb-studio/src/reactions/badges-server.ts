@@ -66,6 +66,28 @@ export function latestUserMessageId(rows: readonly TimelineRowLike[] | undefined
   return null;
 }
 
+const SINGLE_LINE_UNSAFE = /[\r\n\u2028\u2029\x00-\x1f\x7f]+/g;
+
+function sanitizeSingleLine(value: string): string {
+  return value.replace(SINGLE_LINE_UNSAFE, " ").trim();
+}
+
+/** Concise next-turn instruction block summarizing recent user reactions in a thread. */
+export function recentReactionsContext(
+  store: Pick<MessageReactionStore, "listRecentUserReactions">,
+  threadId: string,
+  limit = 8,
+): string | null {
+  const cleanThreadId = threadId?.trim();
+  if (!cleanThreadId) return null;
+  const recent = store.listRecentUserReactions(cleanThreadId, limit);
+  if (recent.length === 0) return null;
+  const lines = recent.map(
+    (item) => `- ${sanitizeSingleLine(item.emoji)} on message ${sanitizeSingleLine(item.messageId)}`,
+  );
+  return `Recent user reactions in this thread:\n${lines.join("\n")}`;
+}
+
 export interface MessageReactionsWiringDeps {
   bb: BbPluginApi;
   db: Database.Database;
@@ -204,5 +226,9 @@ export function setupMessageReactions({
     },
   });
 
-  return { store, bufoPack };
+  return {
+    store,
+    bufoPack,
+    recentReactionsContext: (threadId: string) => recentReactionsContext(store, threadId),
+  };
 }

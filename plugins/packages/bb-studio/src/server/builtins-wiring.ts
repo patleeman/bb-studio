@@ -45,6 +45,7 @@ export interface BuiltinsWiringDeps {
   getBots: () => Bots;
   getEntryTitle: (kind: "automation" | "todo", id: string) => Promise<string | null>;
   getRunnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null>;
+  getExtraInstructions?: (context: { threadId: string; projectId: string }) => string | null;
 }
 
 /**
@@ -66,6 +67,7 @@ export async function setupBuiltins({
   getBots,
   getEntryTitle,
   getRunnerDispatch,
+  getExtraInstructions,
 }: BuiltinsWiringDeps) {
   // Kinds built into Studio (docs/merging-add-ons.md); the hub calls them in-process.
   let appCards = false;
@@ -103,7 +105,9 @@ export async function setupBuiltins({
   // both under the keys Talk, Pages, Explore, Reactions, Decisions,
   // thread resume, hands-free voice and Todos always used.
   const { settings, store: studioSettings } = await registerSettings(bb, STUDIO_PLUGIN_ID);
-  const code = registerCode(bb, db);
+  const code = registerCode(bb, db, {
+    extraInstructions: (ctx) => getExtraInstructions?.(ctx) ?? null,
+  });
   // Talk recordings live in TalkStore, not ItemIndex; assign once registerTalk initializes.
   let recordingTitle: (id: string) => string | null = () => null;
   const threadWorkspace = registerWorkbenchAgent(bb, db, {

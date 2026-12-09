@@ -27,7 +27,7 @@ import { Button } from "../kit/ui/index";
 import { parseEmojiItems } from "./emoji-items";
 import { menuSettings, setAppliedMenuSettings, type MenuSettings } from "./settings";
 import { readStudioSettingsNow } from "../settings/ui/use-settings";
-import { mountActionDecoration } from "./action-decoration";
+import { mountActionDecoration, mountReactionBarStyles } from "./action-decoration";
 import { composerFor } from "../kit/composer";
 import {
   appendQuote,
@@ -174,6 +174,10 @@ export function registerReactionsApp(app: PluginAppBuilder) {
     id: "emoji-glyph-actions",
     mount: ({ signal }) => mountActionDecoration(snapshot, signal),
   });
+  app.contentScripts.register({
+    id: "message-reactions-bar-style",
+    mount: ({ signal }) => mountReactionBarStyles(signal),
+  });
 
   // Persistent emoji reaction badges (Dots-style tapbacks) on user and assistant messages.
   app.slots.experimental_appOverlay?.({
@@ -182,7 +186,7 @@ export function registerReactionsApp(app: PluginAppBuilder) {
   });
   app.slots.experimental_messageMetadata?.({
     id: "message-reactions",
-    placement: "actionRow",
+    placement: "above",
     component: MessageReactionBar,
   });
   app.slots.experimental_messageMetadata?.({

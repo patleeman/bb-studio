@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../migrations";
-import { latestUserMessageId, setupMessageReactions } from "./badges-server";
+import { latestUserMessageId, recentReactionsContext, setupMessageReactions } from "./badges-server";
 import { BUFO_DATA_URL, BUFO_SMOL_BASE_URL, BufoPackService } from "./bufo-pack";
 import { BUFO_IMAGE_HTTP_ROUTE, MESSAGE_REACTIONS_CHANNEL, type ReactionPackId } from "./contract";
 
@@ -27,6 +27,7 @@ function createServerFixture(options?: {
   resolveActor?: (threadId: string) => string | null | undefined;
   defaultPack?: ReactionPackId;
   bufoPack?: BufoPackService;
+  now?: () => number;
 }) {
   const timeline = vi.fn(async () => ({ rows: options?.timelineRows ?? [] }));
   const host = createFakePluginHost({
@@ -47,12 +48,13 @@ function createServerFixture(options?: {
     return origPublish(channel, payload);
   }) as typeof host.bb.realtime.publish;
 
-  const { store, bufoPack } = setupMessageReactions({
+  const { store, bufoPack, recentReactionsContext: recentContext } = setupMessageReactions({
     bb: host.bb,
     db,
     resolveActor: options?.resolveActor ?? (() => "bot_main"),
     getDefaultPack: () => options?.defaultPack ?? "bufo",
     bufoPack: options?.bufoPack,
+    now: options?.now,
   });
 
   const tools = (host.harness.registrations as unknown as { agentTools: RegisteredTool[] }).agentTools;
@@ -62,7 +64,7 @@ function createServerFixture(options?: {
   const fetchHttp = (method: string, path: string) =>
     host.harness.behavior.fetchHttp(method, path);
 
-  return { store, bufoPack, reactTool, callRpc, fetchHttp, published, timeline };
+  return { store, bufoPack, recentContext, reactTool, callRpc, fetchHttp, published, timeline };
 }
 
 describe("message reactions server RPCs and message_react tool", () => {
@@ -257,5 +259,34 @@ describe("message reactions server RPCs and message_react tool", () => {
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
     }
+  });
+
+  it("formats recent user reactions context newest-first and returns null when empty", () => {
+    let tick = 100;
+    const { store, recentContext } = createServerFixture({ now: () => ++tick });
+
+    expect(recentContext("thr_ctx")).toBeNull();
+    expect(recentReactionsContext(store, "   ")).toBeNull();
+
+    // Bot reaction alone does not appear in user reaction context
+    store.set({ threadId: "thr_ctx", messageId: "msg_bot", actor: "bot_main", emoji: "🐸" });
+    expect(recentContext("thr_ctx")).toBeNull();
+
+    store.set({ threadId: "thr_ctx", messageId: "msg_1", actor: "user", emoji: "👍" });
+    store.set({ threadId: "thr_ctx", messageId: "msg_2", actor: "user", emoji: ":bufo-approve:" });
+
+    expect(recentContext("thr_ctx")).toBe(
+      "Recent user reactions in this thread:\n- :bufo-approve: on message msg_2\n- 👍 on message msg_1",
+    );
+
+    // Sanitizes Unicode line/paragraph separators to single line
+    const customStore = {
+      listRecentUserReactions: () => [
+        { messageId: "msg\u2028a\u2029b", emoji: "👍\u2028🔥", createdAt: 1 },
+      ],
+    };
+    expect(recentReactionsContext(customStore, "thr_sep")).toBe(
+      "Recent user reactions in this thread:\n- 👍 🔥 on message msg a b",
+    );
   });
 });

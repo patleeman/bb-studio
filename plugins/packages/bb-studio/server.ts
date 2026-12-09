@@ -65,6 +65,7 @@ export default async function plugin(bb: BbPluginApi) {
   let voiceSearch: ((query: string, limit: number) => SearchHit[]) | null = null;
   let routerService: ModelRouterService | null = null;
   let askWiring: ReturnType<typeof setupAsk> | null = null;
+  let recentReactionsContext: ((threadId: string) => string | null) | null = null;
 
   const builtins = await setupBuiltins({
     bb, db, services, changes, itemIndex, notifyBuiltin, recordActivity, setTypeIsOn,
@@ -72,6 +73,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getEntryTitle: (kind, id) => views.entryTitle(kind, id),
     getRunnerDispatch: (context) => runnerDispatch(context),
+    getExtraInstructions: ({ threadId }) => recentReactionsContext?.(threadId) ?? null,
   });
 
   const agentConfig = await setupAgentConfig({
@@ -328,12 +330,12 @@ export default async function plugin(bb: BbPluginApi) {
   botThreadsWiring.attachSignals(signalsWiring.signals);
 
   askWiring = setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs, router: router.service });
-  setupMessageReactions({
+  ({ recentReactionsContext } = setupMessageReactions({
     bb,
     db,
     resolveActor: (threadId) => botsCore.bots.forThread(threadId)?.id ?? conversationBot(threadId) ?? "bot",
     getDefaultPack: () => (builtins.getSettingValues().reactionDefaultPack === "emoji" ? "emoji" : "bufo"),
-  });
+  }));
   registerImageGenTool(bb, {
     artifacts: builtins.artifacts,
     getSettings: builtins.getSettingValues,

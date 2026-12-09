@@ -987,8 +987,9 @@ function MessageReactionBarPills({
   return (
     <div
       data-studio-message-reactions=""
+      data-studio-reaction-bar=""
       className={cn(
-        "inline-flex flex-wrap items-center gap-1",
+        "inline-flex flex-wrap items-center gap-1.5",
         isUser ? "justify-end" : "justify-start",
       )}
       role="group"
@@ -1011,7 +1012,7 @@ function MessageReactionBarPills({
             }
             onClick={() => void toggle(badge.emoji)}
             className={cn(
-              "inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-1.5 text-xs leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-xs leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
               badge.userReacted
                 ? "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15"
                 : "border-border/70 bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1022,16 +1023,16 @@ function MessageReactionBarPills({
                 src={bufoEntry.imageUrl}
                 alt={badge.emoji}
                 title={bufoEntry.id}
-                className="size-4 object-contain"
+                className="h-[22px] w-[22px] object-contain"
                 onError={() => markImageFailed(badge.emoji)}
               />
             ) : (
-              <span aria-hidden="true" className="text-[12px] leading-none">
+              <span aria-hidden="true" className="text-base leading-none">
                 {badge.emoji}
               </span>
             )}
             {badge.count > 1 ? (
-              <span className="tabular-nums text-[11px] font-medium">{badge.count}</span>
+              <span className="text-xs font-medium tabular-nums">{badge.count}</span>
             ) : null}
           </button>
         );

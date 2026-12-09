@@ -1,6 +1,68 @@
 import { parseEmojiItems } from "./emoji-items";
 import type { MenuSettings } from "./settings";
 
+const REACTION_BAR_STYLE_ID = "bb-studio-reaction-bar-style";
+const reactionBarStyleMounts = new WeakMap<Document, number>();
+
+export const REACTION_BAR_CSS = `
+[data-timeline-row-id]:has(> [aria-label="Message metadata"] [data-studio-reaction-bar]) {
+  display: flex;
+  flex-direction: column;
+}
+[data-timeline-row-id] > [aria-label="Message metadata"]:has([data-studio-reaction-bar]) {
+  order: 2;
+  margin-top: 2px;
+  margin-bottom: 0;
+}
+`.trim();
+
+/** Injects a scoped <style> rule that positions the always-visible reaction bar below the message. */
+export function mountReactionBarStyles(signal: AbortSignal): () => void {
+  let disposed = false;
+  let mountedDoc: Document | null = null;
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    signal.removeEventListener("abort", dispose);
+    if (mountedDoc) {
+      const next = Math.max(0, (reactionBarStyleMounts.get(mountedDoc) ?? 1) - 1);
+      if (next === 0) {
+        reactionBarStyleMounts.delete(mountedDoc);
+        const el = mountedDoc.getElementById(REACTION_BAR_STYLE_ID);
+        if (el instanceof HTMLStyleElement && el.parentNode) {
+          el.remove();
+        }
+      } else {
+        reactionBarStyleMounts.set(mountedDoc, next);
+      }
+      mountedDoc = null;
+    }
+  };
+
+  if (signal.aborted) {
+    disposed = true;
+    return dispose;
+  }
+
+  if (typeof document !== "undefined") {
+    mountedDoc = document;
+    reactionBarStyleMounts.set(mountedDoc, (reactionBarStyleMounts.get(mountedDoc) ?? 0) + 1);
+    const existing = mountedDoc.getElementById(REACTION_BAR_STYLE_ID);
+    if (existing instanceof HTMLStyleElement) {
+      existing.textContent = REACTION_BAR_CSS;
+    } else {
+      const styleEl = mountedDoc.createElement("style");
+      styleEl.id = REACTION_BAR_STYLE_ID;
+      styleEl.textContent = REACTION_BAR_CSS;
+      (mountedDoc.head ?? mountedDoc.documentElement).append(styleEl);
+    }
+  }
+
+  signal.addEventListener("abort", dispose, { once: true });
+  return dispose;
+}
+
 // Studio's plugin icon. BB serves it at /api/v1/plugins/studio/assets/icon
 // (the manifest icon) or, in some surfaces, at .../assets/icons/studio.svg.
 const ICON = 'span[data-plugin-icon-asset*="/plugins/studio/assets/icon"]';
