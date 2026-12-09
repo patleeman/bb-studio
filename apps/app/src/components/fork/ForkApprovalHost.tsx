@@ -22,7 +22,8 @@ import {
   type PendingApproval,
 } from "./fork-approvals";
 
-const POLL_MS = 3_000;
+export const IDLE_POLL_MS = 15_000;
+export const ACTIVE_POLL_MS = 3_000;
 const CLAIM_POLL_MS = 2_000;
 
 type Pairing = { pairingId: string; secret: string; approvalId: string };
@@ -40,37 +41,98 @@ export function ForkApprovalHost() {
   );
 
   useEffect(() => {
-    let live = true;
-    const load = async () => {
-      if (document.visibilityState !== "visible") return;
-      const approvals = await listPendingApprovals();
-      if (!live) return;
-      setPending((previous) =>
-        previous.length === 0 && approvals.length === 0
-          ? previous
-          : previous.length === approvals.length &&
-              previous.every((item, index) => item.id === approvals[index]?.id)
-            ? previous
-            : approvals,
-      );
-      const answer = getBbDesktopInfo()?.experimental_answerApproval;
-      if (answer === undefined) return;
-      for (const approval of approvals) {
-        if (sentToDesktop.current.has(approval.id)) continue;
-        sentToDesktop.current.add(approval.id);
-        setDesktopHandled(new Set(sentToDesktop.current));
-        void answer(approval.id).then((result) => {
-          if (result === "answered" || !live) return;
-          sentToDesktop.current.delete(approval.id);
-          setDesktopHandled(new Set(sentToDesktop.current));
-        });
+    const pollState: {
+      live: boolean;
+      inFlight: boolean;
+      timer: ReturnType<typeof setTimeout> | null;
+    } = {
+      live: true,
+      inFlight: false,
+      timer: null,
+    };
+
+    const clearTimer = () => {
+      if (pollState.timer !== null) {
+        clearTimeout(pollState.timer);
+        pollState.timer = null;
       }
     };
+
+    const schedule = (hasPending: boolean) => {
+      clearTimer();
+      if (
+        !pollState.live ||
+        document.hidden ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      pollState.timer = setTimeout(
+        () => void load(),
+        hasPending ? ACTIVE_POLL_MS : IDLE_POLL_MS,
+      );
+    };
+
+    const load = async () => {
+      if (
+        !pollState.live ||
+        pollState.inFlight ||
+        document.hidden ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      pollState.inFlight = true;
+      clearTimer();
+      let hasPending = false;
+      const approvals = await listPendingApprovals().catch(() => []);
+      if (pollState.live) {
+        hasPending = approvals.length > 0;
+        setPending((previous) =>
+          previous.length === 0 && approvals.length === 0
+            ? previous
+            : previous.length === approvals.length &&
+                previous.every(
+                  (item, index) => item.id === approvals[index]?.id,
+                )
+              ? previous
+              : approvals,
+        );
+        const desktopInfo = getBbDesktopInfo();
+        const answer = desktopInfo ? desktopInfo.experimental_answerApproval : undefined;
+        if (answer !== undefined) {
+          for (const approval of approvals) {
+            if (sentToDesktop.current.has(approval.id)) continue;
+            sentToDesktop.current.add(approval.id);
+            setDesktopHandled(new Set(sentToDesktop.current));
+            void answer(approval.id).then((result) => {
+              if (result === "answered" || !pollState.live) return;
+              sentToDesktop.current.delete(approval.id);
+              setDesktopHandled(new Set(sentToDesktop.current));
+            });
+          }
+        }
+      }
+      pollState.inFlight = false;
+      schedule(hasPending);
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.hidden || document.visibilityState !== "visible") {
+        clearTimer();
+        return;
+      }
+      void load();
+    };
+
     void load();
-    const timer = setInterval(() => void load(), POLL_MS);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
     return () => {
-      live = false;
-      clearInterval(timer);
+      pollState.live = false;
+      clearTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
     };
   }, []);
 
