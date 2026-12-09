@@ -45,7 +45,8 @@ const ITEM_TABS = ["studio_workspace", "studio_open_items", "studio_close_tabs"]
 const ITEM_CHANGES = ["studio_delete_items", "studio_move_items"];
 
 /**
- * Everything an ask may reach: reads only. The Bot (profile, activity, conversations, a thread, its skills, history and
+ * Everything an ask may reach: reads plus bounded image generation (`make_image`, capped at 8 per thread).
+ * The Bot (profile, activity, conversations, a thread, its skills, history and
  * schedules, areas), the user's items, pages, designs, apps and recordings. No bot_state (its only use is pause, stop,
  * resume), no comments tools that also write, no mini app data (it writes too), nothing on the user's screen.
  */
@@ -57,6 +58,7 @@ export const ASK_READS: readonly string[] = [
   "design_styles", "design_comments",
   "apps_list", "apps_read",
   "talk_list", "talk_read", "talk_search",
+  "make_image",
 ];
 /** Kinds that get only an allowlist of Studio's tools, whatever else their session would have. */
 const ONLY: Partial<Record<ScopeKind, readonly string[]>> = { ask: ASK_READS };
@@ -165,7 +167,7 @@ export function scopeEntries(scope: Scope, shown: { slim(name: string): Record<s
 const GROUP_LABELS: [RegExp, string][] = [
   [/^design(_|$)/, "designs"], [/^(apps|minis)(_|$)/, "apps"], [/^talk(_|$)/, "recordings"], [/^whiteboard(_|$)/, "whiteboards"],
   [/^code(_|$)/, "VS Code"], [/^workbench(_|$)/, "the workbench"], [/^(schedule|automation_|runner_migrate)/, "schedules"], [/^(bot_skill|bot_history)/, "skills and history"],
-  [/^area(_|$)/, "areas"], [/^(theme|presence)$/, "themes"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"], [/^message_react$/, "reactions"],
+  [/^area(_|$)/, "areas"], [/^(theme|presence)$/, "themes"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"], [/^message_react$/, "reactions"], [/^make_image$/, "images"],
 ];
 
 /** One line telling the agent what it can reach through the trio. */

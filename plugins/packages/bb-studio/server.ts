@@ -41,6 +41,7 @@ import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
 import { setupMessageReactions } from "./src/reactions/badges-server";
+import { registerImageGenTool } from "./src/image-gen";
 import { registerWindowRelay } from "./src/windows/server";
 import type { ModelRouterService } from "./src/router/service";
 
@@ -328,6 +329,11 @@ export default async function plugin(bb: BbPluginApi) {
     bb,
     db,
     resolveActor: (threadId) => botsCore.bots.forThread(threadId)?.id ?? conversationBot(threadId) ?? "bot",
+  });
+  registerImageGenTool(bb, {
+    artifacts: builtins.artifacts,
+    getSettings: builtins.getSettingValues,
+    isAskThread: (threadId) => asks.hidden(threadId),
   });
 
   agentConfig.registerMergedTools();

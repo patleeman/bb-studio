@@ -12,7 +12,7 @@ const CONVERSATION_FULL = [
   "bot_get", "bot_profile_update", "bot_state", "bot_activity", "area_update", "area_list", "area_get",
   "bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "runner_migrate",
   "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete",
-  "bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "theme", "presence",
+  "bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "theme", "presence", "make_image",
 ];
 const scope = (kind: ScopeKind, providerId: string, options: { lean?: boolean; defer?: boolean; full?: string[] } = {}) =>
   scopeTools({ kind, full: options.full ?? CONVERSATION_FULL, providerId, lean: options.lean ?? false, deferSupported: options.defer ?? false });

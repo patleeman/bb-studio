@@ -44,7 +44,7 @@ const legacyDefaults = Object.fromEntries(Object.entries(LEGACY_SETTINGS).map(([
 describe("the settings schema", () => {
   it("keeps API keys out of Studio's own settings, and every other setting in one", () => {
     const keys = Object.keys(STUDIO_KEY_SETTINGS);
-    expect(keys).toEqual(["openaiApiKey", "decisions_openRouterApiKey", "decisions_typesafeApiKey", "decisions_vercelApiKey", "decisions_zenApiKey", "decisions_customJevApiKey"]);
+    expect(keys).toEqual(["openaiApiKey", "geminiApiKey", "decisions_openRouterApiKey", "decisions_typesafeApiKey", "decisions_vercelApiKey", "decisions_zenApiKey", "decisions_customJevApiKey"]);
     for (const descriptor of Object.values(STUDIO_KEY_SETTINGS)) expect(descriptor).toMatchObject({ type: "string", secret: true });
     expect(STUDIO_SETTING_KEYS.filter((key) => keys.includes(key))).toEqual([]);
     expect(STUDIO_SETTING_KEYS.filter((key) => /apikey$/i.test(key))).toEqual([]);
@@ -58,7 +58,7 @@ describe("the settings schema", () => {
   });
 
   it("puts every setting in a section, in the planned order, with plain labels", () => {
-    expect(SETTINGS_GROUPS.map((group) => group.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Windows", "Smart Queue model", "Advanced"]);
+    expect(SETTINGS_GROUPS.map((group) => group.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Windows", "Smart Queue model", "Images", "Advanced"]);
     const groups = new Set([...SETTINGS_GROUPS.map((group) => group.id), "attention"]);
     for (const key of STUDIO_SETTING_KEYS) {
       expect(groups.has(STUDIO_SETTINGS[key].group)).toBe(true);
@@ -73,7 +73,9 @@ describe("the settings schema", () => {
 
   it("says what each API key is for, and no label says Jev", () => {
     for (const [key, setting] of Object.entries(STUDIO_KEY_SETTINGS)) {
-      expect(setting.description).toMatch(key === "openaiApiKey" ? /^Hands-free voice\./ : /^Smart Queue\b/);
+      expect(setting.description).toMatch(
+        key === "openaiApiKey" ? /^Hands-free voice/ : key === "geminiApiKey" ? /^Google image generation\./ : /^Smart Queue\b/,
+      );
       expect(setting.label).not.toMatch(/Jev/);
     }
     expect(STUDIO_SETTINGS.decisions_jevProvider.label).toBe("Provider");

@@ -12,7 +12,7 @@ export const OPENAI_KEY_SETTING = "openaiApiKey";
 export const LEGACY_OPENAI_KEY_SETTING = "botAvatarOpenaiApiKey";
 
 export const OPENAI_KEY_SETTINGS = {
-  [OPENAI_KEY_SETTING]: { type: "string", label: "OpenAI API key", description: "Hands-free voice. If empty, Studio uses the OPENAI_API_KEY environment variable.", secret: true, default: "" },
+  [OPENAI_KEY_SETTING]: { type: "string", label: "OpenAI API key", description: "Hands-free voice and image generation. If empty, Studio uses the OPENAI_API_KEY environment variable.", secret: true, default: "" },
 } as const;
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");

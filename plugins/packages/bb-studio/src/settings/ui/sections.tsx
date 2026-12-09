@@ -187,6 +187,18 @@ function JevSection() {
   );
 }
 
+function ImagesSection() {
+  return (
+    <SectionState>
+      <Card>
+        <SettingRow k="imageGenProvider" />
+        <SettingRow k="imageGenOpenaiModel" />
+        <SettingRow k="imageGenGoogleModel" />
+      </Card>
+    </SectionState>
+  );
+}
+
 function AdvancedSection() {
   return (
     <SectionState>
@@ -199,7 +211,7 @@ function AdvancedSection() {
   );
 }
 
-const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, windows: WindowsSection, jev: JevSection, advanced: AdvancedSection };
+const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, windows: WindowsSection, jev: JevSection, images: ImagesSection, advanced: AdvancedSection };
 
 /**
  * Studio's settings sections, in order (Profiles after Threads); then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb.
