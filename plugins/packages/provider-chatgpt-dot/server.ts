@@ -139,7 +139,7 @@ export default async function chatgptDotProviderPlugin(
   let localUrl = bridgeServer.localUrl;
 
   const startWithRetry = async () => {
-    const delays = [0, 50, 150, 350];
+    const delays = [0, 50, 100, 200, 400, 800, 1000, 1500];
     let lastError: unknown;
     for (const delay of delays) {
       if (delay > 0) {

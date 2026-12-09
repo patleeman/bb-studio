@@ -444,6 +444,7 @@ export class DotBridgeServer {
     const closePromise = server
       ? new Promise<void>((resolve) => {
           server.close(() => resolve());
+          server.closeAllConnections?.();
         })
       : Promise.resolve();
 
