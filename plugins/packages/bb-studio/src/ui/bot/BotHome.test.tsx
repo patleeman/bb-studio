@@ -72,8 +72,10 @@ const sdk = { projects: { list: async () => [] }, threads: { interactions: { lis
   set: (args: unknown) => state.setPref(args),
 } } };
 vi.mock("./Onboarding", () => ({
-  Welcome: ({ first, look, onCreate }: { first: boolean; look: { shape: string }; onCreate(goal: string): void }) => React.createElement("div", { "data-shape": look.shape }, first ? "Meet your Bot" : "Make another Bot",
-    React.createElement("button", { onClick: () => onCreate("Watch my PRs") }, "Create Bot")),
+  Welcome: ({ first, look, defaultModel, onCreate }: { first: boolean; look: { shape: string }; defaultModel?: { providerId: string; model: string } | null; onCreate(goal: string, model?: { providerId: string; model: string; reasoningLevel: string }): void }) =>
+    React.createElement("div", { "data-shape": look.shape, "data-default-model": defaultModel ? `${defaultModel.providerId}/${defaultModel.model}` : "" }, first ? "Meet your Bot" : "Make another Bot",
+      React.createElement("button", { onClick: () => onCreate("Watch my PRs") }, "Create Bot"),
+      React.createElement("button", { onClick: () => onCreate("Watch my PRs", { providerId: "dot", model: "chatgpt-dot", reasoningLevel: "medium" }) }, "Create Bot on Dot")),
 }));
 vi.mock("../../kit/app/index", () => ({
   PageColumn: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children),
@@ -824,6 +826,27 @@ test("New Bot: the welcome makes a second one, then opens its chat", async () =>
   await act(async () => button("Create Bot").click());
   expect(state.call).toHaveBeenCalledWith("bot_create", expect.objectContaining({ name: "New Bot", avatar: "🤖", setup: "Watch my PRs" }));
   // Its chat opens as a BB thread.
+  expect(state.toThread).toHaveBeenCalledWith("thr_scout");
+  state.call.mockImplementation(async () => ({}));
+});
+
+test("New Bot: picking a provider/model passes it to bot_create and seeds picker from primary bot default", async () => {
+  state.pathname = "/plugins/studio/studio/bot/new";
+  state.data = { bot_get: { bot: { ...dot, defaultModel: { providerId: "claude", model: "sonnet", reasoningLevel: "medium", modelName: "Sonnet" } }, run: null } };
+  state.call.mockImplementation((async (method: string) => method === "bot_create" ? { bot: scout, run: null } : {}) as never);
+  await show(<BotPanel />);
+  expect(container.querySelector('[data-default-model="claude/sonnet"]')).not.toBeNull();
+  await act(async () => button("Create Bot on Dot").click());
+  expect(state.call).toHaveBeenCalledWith("bot_create", {
+    name: "New Bot",
+    avatar: "🤖",
+    shape: expect.any(String),
+    color: expect.any(String),
+    setup: "Watch my PRs",
+    providerId: "dot",
+    model: "chatgpt-dot",
+    reasoning: "medium",
+  });
   expect(state.toThread).toHaveBeenCalledWith("thr_scout");
   state.call.mockImplementation(async () => ({}));
 });
