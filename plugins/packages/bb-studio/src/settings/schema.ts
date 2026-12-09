@@ -17,7 +17,7 @@ import { ALL_VOICES, BACKEND_MODELS, DEFAULT_BACKEND_MODEL, DEFAULT_CAP_USD, DEF
 export const SETTINGS_CHANNEL = "studio-settings";
 
 /** Where a setting shows. `attention` is on the Bot page (Controls ▸ Attention), not the settings page. */
-export type SettingGroup = "voice" | "recordings" | "replies" | "threads" | "windows" | "jev" | "advanced" | "attention";
+export type SettingGroup = "voice" | "recordings" | "replies" | "threads" | "windows" | "jev" | "images" | "advanced" | "attention";
 
 interface Base { label: string; description?: string; group: SettingGroup }
 export type StudioSetting = Base & (
@@ -35,6 +35,7 @@ export const SETTINGS_GROUPS: readonly { id: Exclude<SettingGroup, "attention">;
   { id: "threads", title: "Threads" },
   { id: "windows", title: "Windows" },
   { id: "jev", title: "Smart Queue model" },
+  { id: "images", title: "Images" },
   { id: "advanced", title: "Advanced" },
 ];
 
@@ -81,6 +82,11 @@ export const STUDIO_SETTINGS = {
   decisions_customJevApiKeyCommand: { group: "jev", type: "string", label: "Or a command that prints the key", description: "Runs on this computer; the token is reused until its JWT expires, or for five minutes.", default: "", maxLength: 2000 },
   decisions_customJevHeaders: { group: "jev", type: "string", label: "Extra headers", description: "`name: value` pairs separated by semicolons, such as `source: bb; org-id: 2`.", default: "", maxLength: 4000 },
   decisions_customJevModel: { group: "jev", type: "string", label: "Model name", description: "The model the endpoint expects, such as jev-latest.", default: "", maxLength: 200 },
+
+  // Images
+  imageGenProvider: { group: "images", type: "select", label: "Provider", options: ["openai", "google"], optionLabels: { openai: "OpenAI", google: "Google" }, default: "openai" },
+  imageGenOpenaiModel: { group: "images", type: "string", label: "OpenAI model", description: "gpt-image-1 family model. Default: gpt-image-1.", default: "gpt-image-1", maxLength: 100 },
+  imageGenGoogleModel: { group: "images", type: "string", label: "Google model", description: "Gemini or Imagen model. Default: gemini-2.5-flash-image.", default: "gemini-2.5-flash-image", maxLength: 100 },
 
   // Advanced
   decisions_batchConfidence: { group: "advanced", type: "number", label: "Smart Queue batch confidence", description: "From 0 to 1. When a thread frees up, queued follow-ups the decision model is this sure belong together go as one turn. 1 sends each on its own.", default: 0.5, min: 0, max: 1 },

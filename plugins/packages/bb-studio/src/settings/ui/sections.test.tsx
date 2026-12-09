@@ -68,11 +68,11 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 
 describe("Studio's settings sections", () => {
   it("registers Voice, Recordings, Agent replies, Threads, Profiles, Smart Queue model and Advanced in order, then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb last", () => {
-    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-profiles", "settings-model-router", "settings-jev", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context", "bring-over"]);
+    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-profiles", "settings-model-router", "settings-jev", "settings-images", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context", "bring-over"]);
     expect(sections.get("api-keys")).toMatchObject({ title: "API keys" });
     expect(sections.get("agent-context")).toMatchObject({ title: "Agent context" });
     expect(sections.get("bring-over")).toMatchObject({ title: "Bring things over from bb" });
-    expect([...sections.values()].slice(0, 8).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Profiles", "Model Router", "Smart Queue model", "Advanced"]);
+    expect([...sections.values()].slice(0, 9).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Profiles", "Model Router", "Smart Queue model", "Images", "Advanced"]);
     // Stable BB draws experimental_page "mobile" sections only for the machine-access plugin, so it's on Studio's page.
     expect(sections.get("mobile-push")).toMatchObject({ title: "Phone notifications" });
     expect(sections.get("mobile-push")!.experimental_page).toBeUndefined();

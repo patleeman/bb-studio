@@ -97,6 +97,8 @@ const ALIAS_DEFINITIONS = new Set(["src/merged-tools.ts", "src/tool-scope.ts", "
 const SQL = /\b(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|FROM|JOIN|TRIGGER|INDEX|TABLE)\b/;
 const mentions = (text: string) => [...text.matchAll(SNAKE)].map((match) => match[0]);
 
+const mergedOps = new Set(MERGES.flatMap((merge) => Object.keys(merge.ops)));
+
 describe("tool names agents read", () => {
   it("registers none of the retired tools", () => {
     expect(registered.size).toBeGreaterThan(70);
@@ -106,7 +108,7 @@ describe("tool names agents read", () => {
   it("names only registered tools in tool descriptions and instructions", () => {
     const prefixes = toolPrefixes();
     const bad = tools.flatMap((tool) => mentions(`${tool.description}\n${tool.instructions ?? ""}`)
-      .filter((name) => prefixes.has(name.split("_")[0]!) && !registered.has(name))
+      .filter((name) => prefixes.has(name.split("_")[0]!) && !registered.has(name) && !mergedOps.has(name))
       .map((name) => `${tool.name}: ${name}`));
     expect(bad).toEqual([]);
   });
@@ -116,7 +118,7 @@ describe("tool names agents read", () => {
     const skills = files(join(root, "skills"), (path) => path.endsWith(".md"));
     expect(skills.length).toBeGreaterThan(5);
     const bad = skills.flatMap((path) => readFileSync(path, "utf8").split("\n").flatMap((text, index) => mentions(text)
-      .filter((name) => prefixes.has(name.split("_")[0]!) && !registered.has(name))
+      .filter((name) => prefixes.has(name.split("_")[0]!) && !registered.has(name) && !mergedOps.has(name))
       .map((name) => `${relative(root, path)}:${index + 1} ${name}`)));
     expect(bad).toEqual([]);
   });

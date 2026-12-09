@@ -108,6 +108,17 @@ export interface BuiltinArtifacts {
   store: ArtifactStore;
   getArtifact(id: string): ArtifactDto | null;
   readText(id: string, versionId: string): { text: string | null; truncated: boolean };
+  /** Saves raw bytes as a Studio artifact and notifies viewers/Library. */
+  saveBytes(input: {
+    bytes: Uint8Array;
+    name: string;
+    mime: string;
+    projectId: string | null;
+    threadId: string | null;
+    title?: string | null;
+    description?: string | null;
+    by: Writer;
+  }): SaveResult;
   /** A live HTML artifact's shared state. */
   liveState(id: string): unknown;
   /** Studio's provider methods, which the hub calls in-process. */
@@ -245,6 +256,33 @@ export function registerArtifacts(bb: BbPluginApi, db: Database.Database, servic
       projectId: input.projectId,
       sourceThreadId: input.threadId,
       artifactId: input.artifactId,
+      by: input.by,
+    });
+    changed(result.artifact.id);
+    created(result, input.threadId);
+    return result;
+  }
+
+  function saveBytes(input: {
+    bytes: Uint8Array;
+    name: string;
+    mime: string;
+    projectId: string | null;
+    threadId: string | null;
+    title?: string | null;
+    description?: string | null;
+    by: Writer;
+  }): SaveResult {
+    const name = basename(input.name.trim()) || "artifact.bin";
+    if (name === "." || name === "..") throw new Error("Give the file a name, like image.png.");
+    const result = store.save({
+      title: input.title ?? titleFromName(name),
+      description: input.description,
+      name,
+      mime: input.mime,
+      bytes: input.bytes,
+      projectId: input.projectId,
+      sourceThreadId: input.threadId,
       by: input.by,
     });
     changed(result.artifact.id);
@@ -606,6 +644,7 @@ export function registerArtifacts(bb: BbPluginApi, db: Database.Database, servic
     store,
     getArtifact,
     readText,
+    saveBytes,
     /** A live HTML artifact's shared state, for turning it into a mini app. */
     liveState: (id: string) => liveStore.state(id).state,
     provider: artifactProvider({ store, changed }),
