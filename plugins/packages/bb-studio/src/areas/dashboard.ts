@@ -187,15 +187,23 @@ function toDashboardFeedItem(item: FeedItem): DashboardFeedItem {
   };
 }
 
-function feedMatchesArea(item: FeedItem, area: AreaView, threadIds: ReadonlySet<string>): boolean {
+function feedMatchesArea(item: FeedItem, area: AreaView, nonMainThreadIds: ReadonlySet<string>): boolean {
   const ownerThreadId = feedThreadId(item);
-  if (!isSystemsArea(area) && ownerThreadId && threadIds.has(ownerThreadId)) return true;
+  if (ownerThreadId && nonMainThreadIds.has(ownerThreadId)) return true;
   if (area.owner.kind === "lead" && ownerThreadId === area.owner.thread) return true;
   if (area.owner.kind === "runner" && area.owner.thread && ownerThreadId === area.owner.thread) return true;
   const terms = areaTerms(area);
-  const haystack = [item.title, item.summary, item.publisher.title, ...item.tags, ...item.filters].join(" ");
+  const haystack = [item.title, item.summary, ...item.tags, ...item.filters].join(" ");
   if (matchesTerms(haystack, terms)) return true;
   if (isSystemsArea(area) && SYSTEMS_KEYWORDS_RE.test(haystack)) return true;
+  return false;
+}
+
+function workerMatchesArea(worker: WorkerRow, area: AreaView): boolean {
+  const terms = areaTerms(area);
+  const text = [worker.title, worker.tag ?? "", worker.branch ?? ""].join(" ");
+  if (matchesTerms(text, terms)) return true;
+  if (isSystemsArea(area) && SYSTEMS_KEYWORDS_RE.test(text)) return true;
   return false;
 }
 
@@ -209,10 +217,10 @@ function threadMatchesArea(
   const terms = areaTerms(area);
   const convText = [conv.title, conv.latest ?? "", conv.needsYou?.reason ?? ""].join(" ");
   if (matchesTerms(convText, terms)) return true;
-  if (nestedWorkers.some((w) => matchesTerms([w.title, w.tag ?? "", w.branch ?? ""].join(" "), terms))) return true;
+  if (!conv.isMain && nestedWorkers.some((w) => matchesTerms([w.title, w.tag ?? "", w.branch ?? ""].join(" "), terms))) return true;
   if (isSystemsArea(area)) {
     if (SYSTEMS_KEYWORDS_RE.test(convText)) return true;
-    if (nestedWorkers.some((w) => SYSTEMS_KEYWORDS_RE.test([w.title, w.tag ?? "", w.branch ?? ""].join(" ")))) return true;
+    if (!conv.isMain && nestedWorkers.some((w) => SYSTEMS_KEYWORDS_RE.test([w.title, w.tag ?? "", w.branch ?? ""].join(" ")))) return true;
   }
   return false;
 }
@@ -452,11 +460,48 @@ export class AreasDashboardService {
       );
     }
 
+    // Synthesize Areas for active/recent non-Main conversations that don't match an existing Area
+    // (e.g. website/project conversations like bufo.cards or slopfluencer.com).
+    for (const conv of conversations) {
+      if (conv.isMain) continue;
+      const title = conv.title?.trim();
+      if (!title || title.length < 2) continue;
+      const nested = workersByParent.get(conv.threadId) ?? [];
+      if (allAreas.some((area) => threadMatchesArea(conv, nested, area))) continue;
+      allAreas.push({
+        id: `area_conv_${conv.threadId}`,
+        name: title,
+        covers: "",
+        owner: { kind: "lead", thread: conv.threadId },
+        ownerName: "Studio",
+        cadence: null,
+        status: conv.needsYou ? "flagged" : "ok",
+        reason: conv.needsYou?.reason ?? null,
+        now: conv.latest ?? null,
+        open: [],
+        runs: [],
+        lastRun: null,
+        nextRun: null,
+        nextLabel: null,
+        paused: false,
+        links: [],
+        statusFile: null,
+        fileError: null,
+        updatedAt: conv.updatedAt,
+      });
+    }
+
+    // Order non-Systems areas before Systems for feed matching so project/site areas claim their own feed items first.
+    const areasForMatching = [
+      ...allAreas.filter((a) => !isSystemsArea(a)),
+      ...allAreas.filter((a) => isSystemsArea(a)),
+    ];
+
     const machines = summarizeMachines(machinesRes, conversations, workers);
     const providers = summarizeProviders(routerRes);
     const matchedFeedIds = new Set<string>();
 
-    const dashboardAreas: DashboardArea[] = allAreas.map((area) => {
+    const dashboardAreas: DashboardArea[] = areasForMatching.map((area) => {
       const systems = isSystemsArea(area);
       const pinned = pins.has(area.id) ? pins.get(area.id)! : systems;
 
@@ -464,11 +509,12 @@ export class AreasDashboardService {
       const matchedConvs = conversations.filter((conv) =>
         threadMatchesArea(conv, workersByParent.get(conv.threadId) ?? [], area),
       );
-      const matchedThreadIds = new Set(matchedConvs.map((c) => c.threadId));
+      const nonMainThreadIds = new Set(matchedConvs.filter((c) => !c.isMain).map((c) => c.threadId));
 
       const threads: DashboardThread[] = matchedConvs.map((conv) => {
         const nested = workersByParent.get(conv.threadId) ?? [];
-        const activeSubagents: DashboardSubagent[] = nested
+        const relevantNested = conv.isMain ? nested.filter((w) => workerMatchesArea(w, area)) : nested;
+        const activeSubagents: DashboardSubagent[] = relevantNested
           .filter((w) => w.status === "running" || w.status === "needs-you")
           .map((w) => ({
             threadId: w.threadId,
@@ -507,8 +553,8 @@ export class AreasDashboardService {
         return rank(a.status) - rank(b.status) || b.updatedAt - a.updatedAt;
       });
 
-      // Match open Feed items to this Area.
-      const matchedFeed = openFeed.filter((item) => feedMatchesArea(item, area, matchedThreadIds));
+      // Match open Feed items to at most ONE Area (never duplicate across Areas).
+      const matchedFeed = openFeed.filter((item) => !matchedFeedIds.has(item.id) && feedMatchesArea(item, area, nonMainThreadIds));
       for (const item of matchedFeed) matchedFeedIds.add(item.id);
       const feedItems = matchedFeed.map(toDashboardFeedItem);
 
@@ -518,6 +564,7 @@ export class AreasDashboardService {
       for (const conv of matchedConvs) {
         for (const w of workersByParent.get(conv.threadId) ?? []) {
           if (w.status !== "done" && w.status !== "failed") continue;
+          if (conv.isMain && !workerMatchesArea(w, area)) continue;
           const id = `worker:${w.threadId}`;
           if (seenFinished.has(id)) continue;
           seenFinished.add(id);
