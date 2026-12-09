@@ -202,12 +202,55 @@ function CustomStageFrame({
   );
 }
 
+const BLIND_REDACTED_RAW_KEYS = new Set([
+  "judge",
+  "judge_verdict",
+  "judgeVerdict",
+  "judge_rationale",
+  "judgeRationale",
+  "judge_score",
+  "judgeScore",
+  "winner",
+  "chosen",
+  "rejected",
+  "model",
+  "modelA",
+  "modelB",
+  "model_a",
+  "model_b",
+]);
+
+function formatRowForRawJson(row: DatasetRow, blind: boolean): string {
+  if (!blind) {
+    return JSON.stringify(row.raw ?? row, null, 2);
+  }
+  const source = row.raw && typeof row.raw === "object" && !Array.isArray(row.raw)
+    ? Object.fromEntries(
+        Object.entries(row.raw as Record<string, unknown>).filter(
+          ([key]) => !BLIND_REDACTED_RAW_KEYS.has(key),
+        ),
+      )
+    : {
+        id: row.id,
+        label: row.label,
+        ...(row.prompt ? { prompt: row.prompt } : {}),
+        ...(row.a ? { a: { ...row.a, label: "Candidate A" } } : {}),
+        ...(row.b ? { b: { ...row.b, label: "Candidate B" } } : {}),
+        ...(row.output ? { output: { ...row.output, label: "Output" } } : {}),
+        ...(row.reference ? { reference: row.reference } : {}),
+        ...(row.steps ? { steps: row.steps } : {}),
+      };
+  return JSON.stringify(source, null, 2);
+}
+
 export function DatasetReviewView({ reviewId }: { reviewId: string }) {
   const rpc = useRpc<typeof rpcContract>();
   const [review, setReview] = useState<ReviewData | null | undefined>(undefined);
   const [activeIndex, setActiveIndex] = useState(0);
   const [queueOpen, setQueueOpen] = useState(true);
   const [filter, setFilter] = useState<QueueFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [rawJson, setRawJson] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [tagsOpen, setTagsOpen] = useState(false);
   const [newTag, setNewTag] = useState("");
@@ -217,6 +260,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
   const [sending, setSending] = useState(false);
 
   const commentRef = useRef<HTMLTextAreaElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const noteFieldRef = useRef<HTMLDivElement>(null);
   const tagsPopoverRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -251,22 +295,39 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
   const filteredRows = useMemo(() => {
     if (!review) return [];
+    const q = searchQuery.trim().toLowerCase();
     return review.rows.filter((row) => {
       const v = review.verdicts[row.id];
       const voted = hasHumanVerdict(v);
       const rowBlind = isRowBlind(review.blind, v);
-      if (filter === "todo") return !voted;
+      if (filter === "todo" && voted) return false;
       if (filter === "flagged") {
         if (hasAnyJudge) {
           if (rowBlind) return false;
-          if (voted) return rowAgreement(row, v, review.gradingMode) === "disagreed";
-          return normalizeVerdict(row.judge?.verdict, review.gradingMode) === "fail";
+          if (voted) {
+            if (rowAgreement(row, v, review.gradingMode) !== "disagreed") return false;
+          } else if (normalizeVerdict(row.judge?.verdict, review.gradingMode) !== "fail") {
+            return false;
+          }
+        } else if (normalizeVerdict(v?.verdict, review.gradingMode) !== "fail") {
+          return false;
         }
-        return normalizeVerdict(v?.verdict, review.gradingMode) === "fail";
       }
-      return true;
+      if (!q) return true;
+      const haystack: string[] = [row.id, row.label];
+      if (row.prompt) haystack.push(row.prompt);
+      if (v?.comment) haystack.push(v.comment);
+      if (v?.tags?.length) haystack.push(...v.tags);
+      if (!rowBlind) {
+        if (row.a?.label) haystack.push(row.a.label);
+        if (row.b?.label) haystack.push(row.b.label);
+        if (row.output?.label) haystack.push(row.output.label);
+        if (row.judge?.verdict) haystack.push(row.judge.verdict);
+        if (row.judge?.rationale) haystack.push(row.judge.rationale);
+      }
+      return haystack.some((part) => part.toLowerCase().includes(q));
     });
-  }, [review, filter, hasAnyJudge]);
+  }, [review, filter, hasAnyJudge, searchQuery]);
 
   const activeRow = filteredRows[activeIndex] ?? filteredRows[0] ?? null;
   const activeVerdict = activeRow && review ? review.verdicts[activeRow.id] : undefined;
@@ -524,6 +585,12 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
         commentRef.current?.focus();
         return;
       }
+      if (event.key === "/") {
+        event.preventDefault();
+        setQueueOpen(true);
+        requestAnimationFrame(() => searchRef.current?.focus());
+        return;
+      }
       if (!activeRow) return;
       if (key === "s") {
         event.preventDefault();
@@ -626,6 +693,21 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
         <button
           type="button"
+          data-testid="toggle-raw-json"
+          aria-pressed={rawJson}
+          onClick={() => setRawJson((prev) => !prev)}
+          className={cn(
+            "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 font-mono text-xs font-medium transition-colors",
+            rawJson
+              ? "border-border bg-state-active text-foreground"
+              : "border-border bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
+          )}
+        >
+          <span>JSON</span>
+        </button>
+
+        <button
+          type="button"
           data-testid="toggle-blind"
           aria-pressed={review.blind}
           onClick={() => void handleToggleBlind()}
@@ -659,6 +741,44 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
             aria-label="Row queue"
             className="flex w-[215px] shrink-0 flex-col border-r border-border bg-muted/15"
           >
+            <div className="shrink-0 border-b border-border p-1.5">
+              <div className="relative">
+                <input
+                  ref={searchRef}
+                  type="search"
+                  data-testid="queue-search"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setActiveIndex(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setSearchQuery("");
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="Search rows…"
+                  aria-label="Search rows"
+                  className="h-7 w-full rounded border border-input bg-background px-2 pr-6 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setActiveIndex(0);
+                      searchRef.current?.focus();
+                    }}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <Icon name="X" className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
             <div className="flex shrink-0 items-center gap-1 border-b border-border p-1.5">
               {(
                 [
@@ -768,8 +888,38 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                 </div>
               ) : null}
 
+              {/* Raw JSON inspector (blind-safe: strips judge/model labels while row is blind) */}
+              {rawJson ? (
+                <div data-testid="stage-raw-json" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs">
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {activeRow.id}
+                      {activeRowBlind ? " · blind fields redacted" : ""}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="copy-raw-json"
+                      onClick={() => {
+                        const payload = formatRowForRawJson(activeRow, activeRowBlind);
+                        void navigator.clipboard?.writeText(payload).then(
+                          () => toast.success("Copied JSON"),
+                          () => toast.error("Copy failed"),
+                        );
+                      }}
+                      className="inline-flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    >
+                      <Icon name="Copy" className="size-3" />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                  <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-foreground">
+                    {formatRowForRawJson(activeRow, activeRowBlind)}
+                  </pre>
+                </div>
+              ) : null}
+
               {/* Stage: pair */}
-              {review.stage === "pair" ? (
+              {!rawJson && review.stage === "pair" ? (
                 <div data-testid="stage-pair" className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border">
                   <section className="flex min-h-0 flex-col overflow-hidden">
                     <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs font-medium">
@@ -802,7 +952,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
               ) : null}
 
               {/* Stage: transcript */}
-              {review.stage === "transcript" ? (
+              {!rawJson && review.stage === "transcript" ? (
                 <div data-testid="stage-transcript" className="flex-1 space-y-2.5 overflow-y-auto p-4">
                   {(activeRow.steps ?? []).map((step) => {
                     const pinned = (activeVerdict?.stepComments ?? [])
@@ -941,7 +1091,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
               ) : null}
 
               {/* Stage: single */}
-              {review.stage === "single" ? (
+              {!rawJson && review.stage === "single" ? (
                 <div
                   data-testid="stage-single"
                   className={cn(
@@ -980,7 +1130,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
               ) : null}
 
               {/* Stage: custom */}
-              {review.stage === "custom" ? (
+              {!rawJson && review.stage === "custom" ? (
                 <div data-testid="stage-custom" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <CustomStageFrame
                     rendererHtml={review.rendererHtml ?? ""}
