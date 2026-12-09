@@ -971,6 +971,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
           actionMetadata={
             <MessageMetadata placement="actionRow" {...metadata} />
           }
+          belowMetadata={<MessageMetadata placement="below" {...metadata} />}
           text={row.text}
           timestamp={row.startedAt}
           threadId={row.threadId}
@@ -999,6 +1000,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
         onSelectProse={onSelectProse}
         actions={actions}
         actionMetadata={<MessageMetadata placement="actionRow" {...metadata} />}
+        belowMetadata={<MessageMetadata placement="below" {...metadata} />}
         projectId={projectId}
         resolveUserAttachmentImageSrc={resolveUserAttachmentImageSrc}
         role="assistant"
