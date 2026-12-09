@@ -1,4 +1,8 @@
 import {
+  useScrollPositionKeeperAttached,
+  useThreadScrollPositionKeeper,
+} from "./bottom-anchored-scroll-body.fork.js";
+import {
   createContext,
   createRef,
   useCallback,
@@ -99,13 +103,13 @@ function createBottomAnchoredScrollElements(): {
   pageContentRef: RefObject<HTMLDivElement | null>;
   scrollFooterRef: RefObject<HTMLDivElement | null>;
   scrollFloorRef: RefObject<HTMLDivElement | null>;
-  positionKeeper: ScrollPositionKeeper;
+  createPositionKeeper: () => ScrollPositionKeeper;
 } {
   const scrollAreaRef = createRef<HTMLDivElement>();
   const pageContentRef = createRef<HTMLDivElement>();
   const scrollFooterRef = createRef<HTMLDivElement>();
   const scrollFloorRef = createRef<HTMLDivElement>();
-  const positionKeeper = new ScrollPositionKeeper({
+  const createPositionKeeper = () => new ScrollPositionKeeper({
     bottomThresholdPx: BOTTOM_ANCHOR_THRESHOLD_PX,
     deferWritesWhileScrolling: isIOSWebKit(navigator),
     getContentElement: () => pageContentRef.current,
@@ -120,7 +124,7 @@ function createBottomAnchoredScrollElements(): {
     pageContentRef,
     scrollFooterRef,
     scrollFloorRef,
-    positionKeeper,
+    createPositionKeeper,
   };
 }
 
@@ -142,9 +146,13 @@ export function BottomAnchoredScrollBody({
       pageContentRef,
       scrollFooterRef,
       scrollFloorRef,
-      positionKeeper,
+      createPositionKeeper,
     },
   ] = useState(createBottomAnchoredScrollElements);
+  const { positionKeeper, isCurrentThread } = useThreadScrollPositionKeeper(
+    scrollAnchorThreadId,
+    createPositionKeeper,
+  );
   const scrollContentRef = useRef<HTMLDivElement>(null);
   const hasFooter = Boolean(footer);
   const scrollAnchorCaptureThrottleRef = useRef<{
@@ -160,19 +168,11 @@ export function BottomAnchoredScrollBody({
       ? { key: anchor.rowId, offset: -anchor.offsetWithinRow }
       : null;
   }, [scrollAnchorThreadId, store]);
-  const [isAtBottom, setIsAtBottom] = useState(true);
+  const isAtBottom = useScrollPositionKeeperAttached(positionKeeper);
 
   const getScrollElement = useCallback(
     () => scrollAreaRef.current,
     [scrollAreaRef],
-  );
-
-  useLayoutEffect(
-    () =>
-      positionKeeper.subscribe(() => {
-        setIsAtBottom(positionKeeper.isAttached());
-      }),
-    [positionKeeper],
   );
 
   const scrollToBottom = useCallback(() => {
@@ -247,10 +247,13 @@ export function BottomAnchoredScrollBody({
         window.clearTimeout(captureThrottle.trailingTimeout);
         captureThrottle.trailingTimeout = null;
       }
-      writeScrollAnchor();
+      captureThrottle.lastWriteAt = 0;
+      if (isCurrentThread(scrollAnchorThreadId)) {
+        writeScrollAnchor();
+      }
       disconnect();
     };
-  }, [positionKeeper, scrollAreaRef, writeScrollAnchor]);
+  }, [isCurrentThread, positionKeeper, scrollAnchorThreadId, scrollAreaRef, writeScrollAnchor]);
 
   useEffect(() => {
     const scrollArea = scrollAreaRef.current;
