@@ -1,9 +1,9 @@
+import { useThreadTimelineViewportStore } from "./timeline-viewport.fork";
 import {
   createContext,
   useContext,
   useEffect,
   useMemo,
-  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -171,7 +171,10 @@ export function TimelineViewportProvider({
   messageIds: ReadonlySet<string>;
   threadId: string;
 }) {
-  const [store] = useState(createTimelineViewportStore);
+  const store = useThreadTimelineViewportStore(
+    threadId,
+    createTimelineViewportStore,
+  );
   useEffect(() => {
     store.setMessageIds(messageIds);
   }, [messageIds, store]);
