@@ -107,6 +107,26 @@ describe("MessageReactionStore and migration", () => {
     }
   });
 
+  it("supports Bufo shortcodes up to 128 characters and rejects longer ones", () => {
+    const db = createTestDb();
+    try {
+      const store = new MessageReactionStore(db);
+      const longShortcode = `:${"b".repeat(126)}:`;
+      expect(longShortcode).toHaveLength(128);
+      const res = store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: longShortcode });
+      expect(res.added).toBe(true);
+      expect(res.reactions).toEqual([{ emoji: longShortcode, count: 1, actors: ["user"], userReacted: true }]);
+
+      const tooLong = `:${"b".repeat(127)}:`;
+      expect(tooLong).toHaveLength(129);
+      expect(() =>
+        store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: tooLong }),
+      ).toThrow(/128/);
+    } finally {
+      db.close();
+    }
+  });
+
   it("rejects empty emoji, control characters, and overly long actor identifiers", () => {
     const db = createTestDb();
     try {

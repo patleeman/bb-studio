@@ -332,6 +332,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb,
     db,
     resolveActor: (threadId) => botsCore.bots.forThread(threadId)?.id ?? conversationBot(threadId) ?? "bot",
+    getDefaultPack: () => (builtins.getSettingValues().reactionDefaultPack === "emoji" ? "emoji" : "bufo"),
   });
   registerImageGenTool(bb, {
     artifacts: builtins.artifacts,

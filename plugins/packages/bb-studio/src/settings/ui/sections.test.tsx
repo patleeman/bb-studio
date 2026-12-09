@@ -166,7 +166,7 @@ describe("Studio's settings sections", () => {
     expect(state.set).toHaveBeenLastCalledWith({ quoteSelection: false });
     await click(radio("After"));
     expect(state.set).toHaveBeenLastCalledWith({ quoteSelection: true, quotePosition: "after" });
-    for (const key of ["explore_next", "explore_explore", "explore_quickReplies", "explore_replyItems", "emojiItems", "showInSelectionMenu", "showInAssistantBar", "showInUserBar"]) expect($(`setting-${key}`)).not.toBeNull();
+    for (const key of ["explore_next", "explore_explore", "explore_quickReplies", "explore_replyItems", "reactionDefaultPack", "emojiItems", "showInSelectionMenu", "showInAssistantBar", "showInUserBar"]) expect($(`setting-${key}`)).not.toBeNull();
   });
 
   it("Threads: no to-do reminders switch", async () => {
