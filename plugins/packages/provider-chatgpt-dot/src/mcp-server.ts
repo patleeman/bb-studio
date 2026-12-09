@@ -148,14 +148,14 @@ const unsubscribeParamsSchema = z.object({
 });
 
 const localRequestSchema = z.object({
-  text: z.string().min(1).max(16_000),
+  text: z.string().min(1).max(256_000),
   channel: z.string().min(1).max(128).regex(CHANNEL_REGEX).default("default"),
   subscription_id: z.string().min(1).max(128).optional(),
   metadata: z.record(z.string(), z.unknown()).default({}),
   stream: z.boolean().optional(),
 });
 
-const MAX_JSON_BODY_BYTES = 512 * 1024;
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
 function constantTimeEquals(a: string, b: string): boolean {
   const hashA = createHash("sha256").update(a, "utf8").digest();

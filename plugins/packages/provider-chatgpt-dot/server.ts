@@ -72,8 +72,29 @@ export default async function chatgptDotProviderPlugin(
   const config = store.getConfig();
   let localUrl = bridgeServer.localUrl;
 
+  const startWithRetry = async () => {
+    const delays = [0, 50, 150, 350];
+    let lastError: unknown;
+    for (const delay of delays) {
+      if (delay > 0) {
+        await new Promise((r) => setTimeout(r, delay));
+      }
+      try {
+        return await bridgeServer.start();
+      } catch (error) {
+        lastError = error;
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? String((error as { code?: unknown }).code)
+            : undefined;
+        if (code !== "EADDRINUSE") throw error;
+      }
+    }
+    throw lastError;
+  };
+
   try {
-    const started = await bridgeServer.start();
+    const started = await startWithRetry();
     localUrl = started.url;
     bb.log.info(
       `ChatGPT Dot MCP Events bridge listening on ${localUrl} (public: ${config.publicBaseUrl})`,
