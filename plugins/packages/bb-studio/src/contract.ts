@@ -7,6 +7,7 @@ import { presenceRpcSchemas } from "./presence/contract";
 import { presenceSchema } from "./presence/schema";
 import { botThreadsSchemas } from "./bot/threads-contract";
 import { workerApprovalSchemas } from "./worker-approvals";
+import { datasetReviewRpcSchemas } from "./dataset-review/contract";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { BOT_SHAPES } from "./bot/shapes";
 import { conversationRequestSchema, studioSchemas, studioTagSchemas } from "./kit/contract";
@@ -755,6 +756,8 @@ export const rpcContract = defineRpcContract({
   ...presenceRpcSchemas,
   // A worker's approval as a card in the conversation that owns it (src/worker-approvals.ts).
   ...workerApprovalSchemas,
+  // Interactive dataset review workbench sessions and verdicts (src/dataset-review/).
+  ...datasetReviewRpcSchemas,
   /** Scoped Studio tool trio for external provider bridges (e.g. ChatGPT Dot MCP). */
   "studio_tools.search": {
     input: z.object({ threadId: z.string().min(1), query: z.string().max(500).optional() }),

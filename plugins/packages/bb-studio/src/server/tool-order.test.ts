@@ -90,6 +90,7 @@ const EXPECTED_TOOL_ORDER = [
   "make_image",
   "bots_list",
   "bot_tell",
+  "dataset_review",
   "schedule",
   "talk",
   "bot_skill",

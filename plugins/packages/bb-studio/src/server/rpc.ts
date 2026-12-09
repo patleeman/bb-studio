@@ -46,6 +46,7 @@ import { workerApprovalRpc } from "../worker-approvals";
 import { createThreadFooter } from "../thread-footer";
 import type { WorkspacePresence } from "../workspace-presence";
 import type { ScopedToolsApi } from "../tool-scope-tools";
+import type { setupDatasetReview } from "../dataset-review/server";
 
 const ORDER_KEY = "sidebar.pluginPanelOrder";
 const VISIBLE_KEY = "sidebar.visiblePluginPanels";
@@ -109,6 +110,7 @@ export interface StudioRpcDeps {
   addonPanels: () => Promise<{ id: string }[]>;
   recordActivity: (event: Parameters<StudioServices["recordActivity"]>[0]) => number;
   studioTools: ScopedToolsApi;
+  datasetReview: ReturnType<typeof setupDatasetReview>["rpc"];
 }
 
 /** Registers Studio's main `rpcContract` handler table. */
@@ -169,6 +171,7 @@ export function registerStudioRpc({
   addonPanels,
   recordActivity,
   studioTools,
+  datasetReview,
 }: StudioRpcDeps): void {
   const threadFooter = createThreadFooter(bb.sdk);
   bb.rpc.register(rpcContract, {
@@ -518,5 +521,6 @@ export function registerStudioRpc({
     "studio_tools.search": (input) => studioTools.search(input),
     "studio_tools.describe": (input) => studioTools.describe(input),
     "studio_tools.call": (input) => studioTools.call(input),
+    ...datasetReview,
   });
 }
