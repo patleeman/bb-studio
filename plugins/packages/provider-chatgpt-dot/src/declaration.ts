@@ -57,7 +57,7 @@ export function chatgptDotProviderDeclaration(
       supportsThreadRename: false,
       fork: "none",
       permissionModes: ["full"],
-      reasoningLevels: [],
+      reasoningLevels: ["medium"],
     },
     composerActions: [],
   };
