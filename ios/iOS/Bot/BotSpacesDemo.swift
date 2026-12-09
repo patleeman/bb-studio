@@ -346,21 +346,32 @@ enum BotSpacesDemo {
         }
 
         func spacesJSON() -> Data {
-            let all = #"""
-                {"bots":[
-                  {"id":"bot_juniper","name":"Juniper","avatar":"🌿","shape":"blob","color":"#2ba59a","primary":true,"mainThreadId":"\#(BotDemo.threadId)","needsYou":\#(lock.withLock { approvalPending }),"activity":{"turn":false,"workers":1},"state":"\#(lock.withLock { juniperState })"},
-                  {"id":"bot_home","name":"Home","avatar":"🏠","shape":"star","color":"#e0803a","primary":false,"mainThreadId":"thr_home_main","needsYou":true,"activity":{"turn":false,"workers":0}},
-                  {"id":"bot_research","name":"Research","avatar":"🔭","shape":"hexagon","color":"#5b6ee1","primary":false,"mainThreadId":"thr_research_main","needsYou":false,"activity":{"turn":false,"workers":0}}
-                ],"currentBotId":"bot_juniper"}
-                """#
-            let json = ProcessInfo.processInfo.arguments.contains("-qaOneBot")
-                ? all.split(separator: "\n").filter { !$0.contains("\"bot_home\"") && !$0.contains("\"bot_research\"") }.joined(separator: "\n")
-                    .replacingOccurrences(of: #",\s*\]"#, with: "]", options: .regularExpression)
-                : all
-            return Data(BotSpacesDemo.themed(json, chosen: lock.withLock { chosenTheme }).utf8)
+            let oneBot = ProcessInfo.processInfo.arguments.contains("-qaOneBot")
+            let singleThreadResearch = ProcessInfo.processInfo.arguments.contains("-qaSingleThreadResearch")
+            let (approval, state, order, theme) = lock.withLock { (approvalPending, juniperState, botOrder, chosenTheme) }
+            let singleThreadSuffix = singleThreadResearch ? #","singleThread":true"# : ""
+            let entries: [(id: String, json: String)] = [
+                ("bot_juniper", ##"{"id":"bot_juniper","name":"Juniper","avatar":"🌿","shape":"blob","color":"#2ba59a","primary":true,"mainThreadId":"\##(BotDemo.threadId)","needsYou":\##(approval),"activity":{"turn":false,"workers":1},"state":"\##(state)"}"##),
+                ("bot_home", ##"{"id":"bot_home","name":"Home","avatar":"🏠","shape":"star","color":"#e0803a","primary":false,"mainThreadId":"thr_home_main","needsYou":true,"activity":{"turn":false,"workers":0}}"##),
+                ("bot_research", ##"{"id":"bot_research","name":"Research","avatar":"🔭","shape":"hexagon","color":"#5b6ee1","primary":false,"mainThreadId":"thr_research_main","needsYou":false,"activity":{"turn":false,"workers":0}\##(singleThreadSuffix)}"##),
+            ]
+            let filtered = oneBot ? [entries[0]] : entries
+            let byId = Dictionary(uniqueKeysWithValues: filtered.map { ($0.id, $0.json) })
+            var orderedJSON: [String] = []
+            var seen: Set<String> = []
+            for id in order {
+                guard let item = byId[id], seen.insert(id).inserted else { continue }
+                orderedJSON.append(item)
+            }
+            for entry in filtered where seen.insert(entry.id).inserted {
+                orderedJSON.append(entry.json)
+            }
+            let json = #"{"bots":[\#(orderedJSON.joined(separator: ","))],"currentBotId":"bot_juniper"}"#
+            return Data(BotSpacesDemo.themed(json, chosen: theme).utf8)
         }
 
         private var chosenTheme: String?
+        private var botOrder: [String] = []
         /// Juniper's state for Pause, Resume and Stop (`-qaSpacesDemo`).
         private var juniperState = "active"
         private(set) var mainMadeFrom: String?
@@ -455,6 +466,11 @@ enum BotSpacesDemo {
             switch name {
             case "bot_spaces":
                 return envelope(raw: spacesJSON())
+            case "bot_reorder":
+                let ids = input["botIds"] as? [String] ?? []
+                guard !ids.isEmpty else { return (400, Data(#"{"error":{"message":"No known Bot IDs to reorder."}}"#.utf8)) }
+                lock.withLock { botOrder = ids }
+                return ok(["ok": true])
             case "bot_set_appearance":
                 let appearance = input["appearance"] as? [String: Any] ?? [:]
                 lock.withLock {
