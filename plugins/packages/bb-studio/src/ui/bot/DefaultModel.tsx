@@ -4,7 +4,7 @@
 // picker, saved by bot_set_default_model. Changing it switches no thread:
 // Main and every conversation keep the model they run on.
 import { experimental_ProviderModelPicker as ProviderModelPicker, experimental_useProviders as useProviders } from "@get-bb/plugin-sdk/app";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import type { BotView } from "../../contract";
 import { GHOST_BUTTON, PRIMARY_BUTTON } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
@@ -35,12 +35,23 @@ export const saveDefault = (call: ReturnType<typeof useCall>, botId: string, val
 /** bb's provider and model picker over a default model; with none yet, it starts on bb's first provider. */
 export function DefaultModelPicker({ value, onChange, disabled, align }: { value: DefaultModelChoice | null; onChange(next: DefaultModelChoice): void; disabled?: boolean; align?: "start" | "center" | "end" }) {
   const { providers } = useProviders();
-  const shown = value ?? (providers[0] ? { providerId: providers[0].id, model: "", reasoningLevel: "medium" as const } : null);
-  if (!shown) return null;
+  // Preserve serviceTier emitted by ProviderModelPicker so its controlled-sync effect
+  // doesn't loop and overwrite subsequent provider switches on service-tier providers.
+  const [tier, setTier] = useState<{ providerId: string; model: string; serviceTier: ComponentProps<typeof ProviderModelPicker>["value"]["serviceTier"] } | null>(null);
+  const base = value ?? (providers[0] ? { providerId: providers[0].id, model: "", reasoningLevel: "medium" as const } : null);
+  if (!base) return null;
+  const shown = tier && tier.providerId === base.providerId && tier.model === base.model && tier.serviceTier !== undefined
+    ? { ...base, serviceTier: tier.serviceTier }
+    : base;
   return (
     <span data-testid="default-model-picker" className="flex min-w-0">
       <ProviderModelPicker value={shown} disabled={!!disabled} align={align ?? "start"}
-        onChange={(next) => onChange({ providerId: next.providerId, model: next.model, reasoningLevel: toReasoningLevel(next.reasoningLevel) })} />
+        onChange={(next) => {
+          setTier(next.serviceTier !== undefined ? { providerId: next.providerId, model: next.model, serviceTier: next.serviceTier } : null);
+          const reasoningLevel = toReasoningLevel(next.reasoningLevel);
+          if (value && next.providerId === base.providerId && next.model === base.model && reasoningLevel === base.reasoningLevel) return;
+          onChange({ providerId: next.providerId, model: next.model, reasoningLevel });
+        }} />
     </span>
   );
 }

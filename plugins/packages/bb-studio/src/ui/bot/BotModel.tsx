@@ -8,13 +8,14 @@ import { GHOST_BUTTON, PRIMARY_BUTTON } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../kit/ui/index";
 import { experimental_ProviderModelPicker as ProviderModelPicker, experimental_useProviders as useProviders } from "@get-bb/plugin-sdk/app";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { useCall } from "../live";
 import { toReasoningLevel, type ReasoningLevel } from "../../kit/reasoning";
 import { formatModelName } from "../../model-names";
 
 type Reasoning = ReasoningLevel;
-export type ModelChoice = { providerId: string; model: string; reasoningLevel: Reasoning };
+type ServiceTier = ComponentProps<typeof ProviderModelPicker>["value"]["serviceTier"];
+export type ModelChoice = { providerId: string; model: string; reasoningLevel: Reasoning; serviceTier?: ServiceTier };
 
 /** What switching does: nothing, a switch in place, or a handoff to another provider. */
 export function modelChangeKind(current: { providerId: string | null; model: string | null }, next: ModelChoice): "unchanged" | "in-place" | "handoff" {
@@ -56,7 +57,12 @@ export function SwitchModelDialog({ threadId, providerId, model, modelName, onCl
           <DialogTitle>Switch model</DialogTitle>
           <DialogDescription>Now on {name(providerId)} · {modelName || formatModelName(model)}</DialogDescription>
         </DialogHeader>
-        <ProviderModelPicker value={value} disabled={!!pending} onChange={(next) => setValue({ providerId: next.providerId, model: next.model, reasoningLevel: toReasoningLevel(next.reasoningLevel) })} />
+        <ProviderModelPicker value={value} disabled={!!pending} onChange={(next) => setValue({
+          providerId: next.providerId,
+          model: next.model,
+          reasoningLevel: toReasoningLevel(next.reasoningLevel),
+          ...(next.serviceTier !== undefined ? { serviceTier: next.serviceTier } : {}),
+        })} />
         {pending ? <p role="status" className="text-sm text-muted-foreground" data-testid="switch-model-pending">{pending}</p> : null}
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
         <DialogFooter>

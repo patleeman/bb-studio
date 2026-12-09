@@ -12,8 +12,9 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_Icon: () => null,
   useRpc: () => vi.fn(),
   experimental_useProviders: () => ({ status: "ready", providers: [{ id: "claude", displayName: "Claude" }, { id: "dot", displayName: "ChatGPT Dot" }] }),
-  experimental_ProviderModelPicker: ({ value, disabled, onChange }: { value: { providerId: string; model: string; reasoningLevel: string }; disabled?: boolean; onChange(next: unknown): void }) =>
-    React.createElement("span", { "data-picker": `${value.providerId}/${value.model}`, "data-disabled": String(!!disabled) },
+  experimental_ProviderModelPicker: ({ value, disabled, onChange }: { value: { providerId: string; model: string; reasoningLevel: string; serviceTier?: string }; disabled?: boolean; onChange(next: unknown): void }) =>
+    React.createElement("span", { "data-picker": `${value.providerId}/${value.model}`, "data-tier": value.serviceTier ?? "", "data-disabled": String(!!disabled) },
+      React.createElement("button", { type: "button", disabled, onClick: () => onChange({ providerId: value.providerId, model: value.model, reasoningLevel: value.reasoningLevel, serviceTier: "default" }) }, "sync tier"),
       React.createElement("button", { type: "button", disabled, onClick: () => onChange({ providerId: "dot", model: "chatgpt-dot", reasoningLevel: "medium" }) }, "pick dot")),
 }));
 
@@ -86,4 +87,15 @@ test("model picker defaults to defaultModel and passes picked provider/model to 
   type("Help with my inbox");
   await act(async () => button("Create Bot").click());
   expect(onCreate).toHaveBeenCalledWith("Help with my inbox", { providerId: "dot", model: "chatgpt-dot", reasoningLevel: "medium" });
+});
+
+test("model picker preserves serviceTier sync without blocking provider switch", async () => {
+  const onCreate = vi.fn(async () => true);
+  act(() => root.render(<Welcome first={false} look={look} defaultModel={{ providerId: "claude", model: "claude-sonnet", reasoningLevel: "high" }} busy={false} error={null} onCreate={onCreate} />));
+  act(() => button("sync tier").click());
+  expect(container.querySelector('[data-picker="claude/claude-sonnet"]')?.getAttribute("data-tier")).toBe("default");
+  act(() => button("pick dot").click());
+  expect(container.querySelector('[data-picker="dot/chatgpt-dot"]')?.getAttribute("data-tier")).toBe("");
+  await act(async () => button("Create Bot").click());
+  expect(onCreate).toHaveBeenCalledWith("", { providerId: "dot", model: "chatgpt-dot", reasoningLevel: "medium" });
 });
