@@ -1582,4 +1582,10 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE bots ADD COLUMN sort_order INTEGER;`,
   // Archiving a secondary Bot (src/bot/bot.ts): NULL is active, epoch ms is archived.
   `ALTER TABLE bots ADD COLUMN archived_at INTEGER;`,
+  // Pinned areas on the Home Areas dashboard (src/areas/store.ts): explicit user pin/unpin overrides.
+  `CREATE TABLE IF NOT EXISTS area_pins (
+       area_id TEXT PRIMARY KEY,
+       pinned INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     );`,
 ];

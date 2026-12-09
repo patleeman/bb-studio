@@ -1,3 +1,4 @@
+import { areasRpcContract } from "./areas/contract";
 import { itemServicesContract } from "./kit/item-services-contract";
 import { newTabEntrySchema } from "./newtab";
 import { automationTable } from "./automation-table-contract";
@@ -768,4 +769,5 @@ export const rpcContract = defineRpcContract({
     input: z.object({ threadId: z.string().min(1), id: z.string().min(1).max(100), args: z.record(z.string(), z.unknown()).optional() }),
     output: z.object({ text: z.string(), isError: z.boolean().optional() }),
   },
+  ...areasRpcContract,
 });

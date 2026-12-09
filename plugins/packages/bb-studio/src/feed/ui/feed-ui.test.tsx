@@ -60,6 +60,7 @@ const { snoozeChoices } = await import("./snooze");
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "?tab=feed");
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -69,7 +70,7 @@ beforeEach(() => {
   state.spaces = null;
   state.liveCalls = [];
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
+afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });
 
 const render = (node: ReactNode) => act(() => root.render(node));
 const $ = <T extends Element = HTMLElement>(selector: string) => container.querySelector<T>(selector);
