@@ -18,8 +18,9 @@ import { resumeWord } from "./bot-state";
 type Bot = NonNullable<BotView["bot"]>;
 const CONTROL = `${COARSE_POINTER_HEADER_ICON_BUTTON_CLASS} text-subtle-foreground/75 hover:text-muted-foreground`;
 
-/** "Active", "Paused", "Stopped", or "Paused · in bb" for a Bot a BB Studio copy imported and doesn't run (the automations table's rule). */
-export function botStatusText(bot: Pick<Bot, "state" | "inBb">): string {
+/** "Archived", "Active", "Paused", "Stopped", or "Paused · in bb" for a Bot a BB Studio copy imported and doesn't run (the automations table's rule). */
+export function botStatusText(bot: Pick<Bot, "state" | "inBb" | "archivedAt">): string {
+  if (bot.archivedAt != null) return "Archived";
   if (bot.inBb) return "Paused · in bb";
   return bot.state === "active" ? "Active" : bot.state === "paused" ? "Paused" : "Stopped";
 }

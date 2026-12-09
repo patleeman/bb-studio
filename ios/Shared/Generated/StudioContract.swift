@@ -1762,10 +1762,11 @@ public enum Studio {
     public var inBb: Bool?
     public var mainProblem: String?
     public var mainNeedsModel: Bool?
+    public var archivedAt: Double?
     public var createdAt: Double?
     public var updatedAt: Double?
 
-    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotGetOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotGetOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotGetOutputBotAppearance? = nil, presence: BotGetOutputBotPresence? = nil, defaultModel: BotGetOutputBotDefaultModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
+    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotGetOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotGetOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotGetOutputBotAppearance? = nil, presence: BotGetOutputBotPresence? = nil, defaultModel: BotGetOutputBotDefaultModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, archivedAt: Double? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
       self.id = id
       self.name = name
       self.avatar = avatar
@@ -1786,6 +1787,7 @@ public enum Studio {
       self.inBb = inBb
       self.mainProblem = mainProblem
       self.mainNeedsModel = mainNeedsModel
+      self.archivedAt = archivedAt
       self.createdAt = createdAt
       self.updatedAt = updatedAt
     }
@@ -2033,10 +2035,11 @@ public enum Studio {
     public var inBb: Bool?
     public var mainProblem: String?
     public var mainNeedsModel: Bool?
+    public var archivedAt: Double?
     public var createdAt: Double?
     public var updatedAt: Double?
 
-    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotSetAppearanceOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotSetAppearanceOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotSetAppearanceOutputBotAppearance? = nil, presence: BotSetAppearanceOutputBotPresence? = nil, defaultModel: BotSetAppearanceOutputBotDefaultModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
+    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotSetAppearanceOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotSetAppearanceOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotSetAppearanceOutputBotAppearance? = nil, presence: BotSetAppearanceOutputBotPresence? = nil, defaultModel: BotSetAppearanceOutputBotDefaultModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, archivedAt: Double? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
       self.id = id
       self.name = name
       self.avatar = avatar
@@ -2057,6 +2060,7 @@ public enum Studio {
       self.inBb = inBb
       self.mainProblem = mainProblem
       self.mainNeedsModel = mainNeedsModel
+      self.archivedAt = archivedAt
       self.createdAt = createdAt
       self.updatedAt = updatedAt
     }

@@ -157,7 +157,7 @@ function CreateBot({ first, defaultModel, onCreated }: { first: boolean; default
   return <Welcome first={first} look={look} defaultModel={defaultModel} busy={!!busy} error={error} onCreate={make} />;
 }
 
-export type Sheet = "checkins" | "stop" | "delete" | null;
+export type Sheet = "checkins" | "stop" | "archive" | "delete" | null;
 
 /** The Bot's controls, shared by the page, its pane and Controls: RPCs, dialogs (Check-ins, Stop), and opening its Memory. */
 export function useBotControls(view: BotView, refresh: () => void, running: number) {
@@ -177,6 +177,13 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
   };
   // Memory is its own page now (Core, Skills, History); the old core profile page isn't the source any more.
   const openMemory = async () => { openAppPath(memoryPath(bot.id)); };
+  const archiveBot = async () => {
+    const archived = await run("bot_archive", { botId: bot.id });
+    if (!archived) return;
+    forgetBot(bot.id);
+    setSheet(null);
+    openAppPath(BOT_PATH, { replace: true });
+  };
   const removeBot = async () => {
     const removed = await run("bot_remove", { botId: bot.id });
     if (!removed) return;
@@ -203,6 +210,23 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
             <DialogFooter>
               <button type="button" className={GHOST_BUTTON} onClick={() => setSheet(null)}>Cancel</button>
               <button type="button" className={DANGER_BUTTON} disabled={!!busy} onClick={() => { setSheet(null); void run("bot_stop"); }}>Stop</button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+      {sheet === "archive" ? (
+        <Dialog open onOpenChange={(open) => { if (!open && busy !== "bot_archive") setSheet(null); }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Archive {bot.name}?</DialogTitle>
+              <DialogDescription>
+                Stops {bot.name} and hides it from the sidebar. Restore anytime.
+              </DialogDescription>
+            </DialogHeader>
+            {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+            <DialogFooter>
+              <button type="button" className={GHOST_BUTTON} disabled={busy === "bot_archive"} onClick={() => setSheet(null)}>Cancel</button>
+              <button type="button" className={PRIMARY_BUTTON} data-testid="bot-archive-confirm" disabled={!!busy} onClick={() => void archiveBot()}>Archive</button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

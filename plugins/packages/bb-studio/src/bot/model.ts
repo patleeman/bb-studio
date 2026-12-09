@@ -149,7 +149,7 @@ export function skillMarkdown(skill: { name: string; description: string; body: 
   return `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.body.trim()}\n`;
 }
 
-export type BotRow = { id: string; name: string; avatar: string; state: BotState; thread_id: string | null; heartbeat_was_on: number; memory_page_id: string | null; shape: string | null; color: string | null; role: string | null; router_role?: string | null; provider_id?: string | null; appearance_json?: string | null; presence_json?: string | null; default_provider_id?: string | null; default_model?: string | null; default_reasoning?: string | null; main_provider_id?: string | null; main_model?: string | null; main_reasoning?: string | null; sort_order?: number | null; created_at: number; updated_at: number };
+export type BotRow = { id: string; name: string; avatar: string; state: BotState; thread_id: string | null; heartbeat_was_on: number; memory_page_id: string | null; shape: string | null; color: string | null; role: string | null; router_role?: string | null; provider_id?: string | null; appearance_json?: string | null; presence_json?: string | null; default_provider_id?: string | null; default_model?: string | null; default_reasoning?: string | null; main_provider_id?: string | null; main_model?: string | null; main_reasoning?: string | null; sort_order?: number | null; archived_at?: number | null; created_at: number; updated_at: number };
 
 export type PermissionMode = "accept-edits" | "auto" | "full";
 export type ReasoningLevel = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "ultracode";
@@ -217,7 +217,7 @@ export type SelfEditField = (typeof SELF_EDITABLE)[number];
 export type ProfileField = SelfEditField | "avatarImage";
 /** The user's alone, with how a Bot that tries is told. Anything not in SELF_EDITABLE is refused too. */
 export const USER_ONLY_FIELDS: Readonly<Record<string, string>> = {
-  state: "pause, resume or stop a Bot", paused: "pause a Bot", stopped: "stop a Bot", deleted: "delete a Bot", delete: "delete a Bot",
+  state: "pause, resume or stop a Bot", paused: "pause a Bot", stopped: "stop a Bot", archived: "archive or restore a Bot", archive: "archive a Bot", deleted: "delete a Bot", delete: "delete a Bot",
   model: "switch its model", providerId: "switch its provider", provider: "switch its provider", reasoning: "change its reasoning level",
   permissionMode: "change its permission mode", permission: "change its permission mode", enabled: "turn its check-ins and automations on or off",
   threadId: "move it to another thread", primary: "change which Bot is primary",
@@ -394,6 +394,8 @@ export interface BotDeps {
   conversationBot?(threadId: string): string | null;
   /** Called after a Bot is removed, to clear external caches and notify clients. */
   onRemoved?(botId: string): Promise<void> | void;
+  /** Called after a Bot is archived or restored, to notify realtime clients. */
+  onArchived?(botId: string, archived: boolean): Promise<void> | void;
   providerStates?(): Promise<readonly OnboardingProviderState[]>;
   /** Check-ins, reminders and watchers (src/automations.ts): Pause and Stop turn them off, Resume back on. */
   automations?: {

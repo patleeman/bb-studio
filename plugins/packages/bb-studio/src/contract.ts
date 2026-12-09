@@ -171,6 +171,8 @@ const bot = z.object({
   mainProblem: z.string().nullable().optional(),
   /** That problem is a missing model: the header offers Choose a model (its Default model). */
   mainNeedsModel: z.boolean().optional(),
+  /** When the Bot was archived (hidden from active surfaces); null when not archived. */
+  archivedAt: z.number().nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -512,8 +514,8 @@ export const rpcContract = defineRpcContract({
   chief_of_staff_set: { input: z.object({ threadId: z.string().min(1).max(200).nullable() }), output: chiefOfStaff },
   /** Deprecated alias of bot_set_run (one release). */
   chief_of_staff_set_run: { input: heartbeatRunSchema.omit({ time: true }).extend({ time: heartbeatRunSchema.shape.time.optional() }), output: chiefOfStaff },
-  /** Every Bot, in custom order when set, else the primary first. */
-  bot_list: { input: z.object({}), output: z.object({ bots: z.array(bot) }) },
+  /** Every Bot, in custom order when set, else the primary first. Archived Bots are omitted unless includeArchived is true. */
+  bot_list: { input: z.object({ includeArchived: z.boolean().optional() }), output: z.object({ bots: z.array(bot) }) },
   /** Persists a custom order for the user's Bots; any Bot omitted follows in its previous order. */
   bot_reorder: { input: z.object({ botIds: z.array(z.string().min(1)).min(1).max(200) }), output: z.object({ ok: z.literal(true) }) },
   /** A Bot (the primary without botId) and its heartbeat; bot null before one is made. */
@@ -583,6 +585,10 @@ export const rpcContract = defineRpcContract({
   bot_new_main: { input: z.object({ botId }), output: botView },
   /** Pauses the Bot, stops the running threads it started and turns off its schedules. Its data is kept. */
   bot_stop: { input: forBot, output: botView.extend({ stoppedThreadIds: z.array(z.string()), failedThreadIds: z.array(z.string()).default([]), pausedAutomationIds: z.array(z.string()) }) },
+  /** Archives a secondary Bot: stops it and hides it from active surfaces; its data is kept and it can be restored anytime. */
+  bot_archive: { input: z.object({ botId: z.string().min(1).max(200) }), output: botView },
+  /** Restores an archived Bot (kept stopped until resumed). */
+  bot_unarchive: { input: z.object({ botId: z.string().min(1).max(200) }), output: botView },
   /** Deletes a secondary Bot: stops it, archives its conversations, and removes it from Studio. */
   bot_remove: { input: z.object({ botId: z.string().min(1).max(200) }), output: z.object({ deleted: z.literal(true), botId: z.string(), archivedThreads: z.number().int().min(0) }) },
   /** What the Bot is doing: Needs you, In progress, Scheduled, Completed. */

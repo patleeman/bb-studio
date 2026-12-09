@@ -1580,4 +1580,6 @@ export const MIGRATIONS: string[] = [
      );`,
   // Custom Bot ordering in the sidebar (src/bot/bot.ts): NULL falls back to primary-first, created_at, id.
   `ALTER TABLE bots ADD COLUMN sort_order INTEGER;`,
+  // Archiving a secondary Bot (src/bot/bot.ts): NULL is active, epoch ms is archived.
+  `ALTER TABLE bots ADD COLUMN archived_at INTEGER;`,
 ];

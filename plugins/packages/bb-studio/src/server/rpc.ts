@@ -268,7 +268,7 @@ export function registerStudioRpc({
       else return projectLeads.setRun(projectId, run);
       return projectLeads.get(projectId);
     },
-    bot_list: () => ({ bots: bots.list() }),
+    bot_list: ({ includeArchived }) => ({ bots: bots.list({ includeArchived }) }),
     bot_reorder: ({ botIds }) => { bots.reorder(botIds); return { ok: true as const }; },
     // One Bot, many conversations (src/bot-threads-server.ts), Finish (src/bot-finish.ts) and Recently deleted (src/bot-trash.ts).
     ...botThreads.rpc,
@@ -319,6 +319,8 @@ export function registerStudioRpc({
     bot_make_main: ({ botId, threadId }) => bots.makeMain(threadId, botId),
     bot_new_main: ({ botId }) => bots.newMain(botId),
     bot_stop: ({ botId }) => bots.stop(botId),
+    bot_archive: ({ botId }) => bots.archive(botId),
+    bot_unarchive: ({ botId }) => bots.unarchive(botId),
     bot_remove: ({ botId }) => bots.remove(botId),
     bot_maintenance_threads: async ({ botId }) => ({ threads: await maintenance.olderThreads(learnerId(botId)) }),
     bot_maintenance_get: ({ botId }) => maintenance.view(learnerId(botId)),

@@ -136,9 +136,21 @@ export function BotsList({ onNavigate, activeThreadId, threadId }: { onNavigate(
   const owner = useLive("bot_thread_owner", { threadId: threadId ?? "" }, { pollMs: 120_000, enabled: !!threadId });
   const botId = threadId ? owner.data?.botId ?? lastBot() : route.botId;
   const creating = !threadId && route.creating;
-  const list = useLive("bot_list", {}, { pollMs: 30_000 });
+  const call = useCall();
+  const list = useLive("bot_list", { includeArchived: true }, { pollMs: 30_000 });
   const view = useLive("bot_get", forBot(botId), { pollMs: 30_000 });
-  const bots = list.data?.bots ?? [];
+  const allBots = list.data?.bots ?? [];
+  const bots = allBots.filter((each) => each.archivedAt == null);
+  const archivedBots = allBots.filter((each) => each.archivedAt != null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const restoreArchived = (bot: BotSummary) => {
+    setRestoringId(bot.id);
+    void call("bot_unarchive", { botId: bot.id }).then(
+      () => { void list.refresh(); },
+      (error: unknown) => toast.error(`Couldn't restore ${bot.name}: ${errorMessage(error)}`),
+    ).finally(() => setRestoringId((current) => (current === bot.id ? null : current)));
+  };
   const selected = creating ? null : view.data?.bot ?? null;
   useEffect(() => { if (selected) rememberBot(selected.id); }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // No Bot yet, once the list says so: a row for the welcome, not a message.
@@ -167,6 +179,45 @@ export function BotsList({ onNavigate, activeThreadId, threadId }: { onNavigate(
             <button type="button" onClick={() => { void list.refresh(); void view.refresh(); }} className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-state-hover">Retry</button>
           </div>
         )}
+      {archivedBots.length > 0 ? (
+        <div className="mt-1 flex flex-col gap-0.5" data-testid="archived-bots-section">
+          <button
+            type="button"
+            data-testid="archived-bots-toggle"
+            aria-expanded={archivedOpen}
+            onClick={() => setArchivedOpen((open) => !open)}
+            className={QUIET_ROW}
+          >
+            <Icon name={archivedOpen ? "ChevronDown" : "ChevronRight"} className="size-3 shrink-0" />
+            <span className="truncate">Archived bots ({archivedBots.length})</span>
+          </button>
+          {archivedOpen ? (
+            <div className="flex flex-col gap-0.5 pl-2" data-testid="archived-bots-list">
+              {archivedBots.map((archived) => (
+                <div key={archived.id} data-archived-bot={archived.id} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-state-hover">
+                  <button
+                    type="button"
+                    onClick={() => { openAppPath(`${botPath(archived.id)}/controls`); onNavigate(); }}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left hover:text-foreground"
+                  >
+                    <span className="shrink-0">{archived.avatar}</span>
+                    <span className="truncate">{archived.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="archived-bot-restore"
+                    disabled={restoringId === archived.id}
+                    onClick={() => restoreArchived(archived)}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-state-active disabled:opacity-50"
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </nav>
   );
 }

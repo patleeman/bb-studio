@@ -39,8 +39,9 @@ export function controlSections(external: boolean, primary = false): Section[] {
   const all: Section[] = [
     { id: "profile", label: "Profile" }, { id: "main", label: "Main conversation" }, { id: "model", label: "Model" }, { id: "memory", label: "Memory" }, { id: "skills", label: "Skills" },
     { id: "checkins", label: "Check-ins" }, { id: "attention", label: "Attention" }, { id: "cache", label: "Prompt cache" }, { id: "maintenance", label: "Maintenance" },
+    { id: "status", label: "Bot controls" },
   ];
-  if (external) return all.filter((each) => ["profile", "main", "model", "checkins"].includes(each.id));
+  if (external) return all.filter((each) => ["profile", "main", "model", "checkins", "status"].includes(each.id));
   return primary ? all : all.filter((each) => each.id !== "attention");
 }
 
@@ -66,6 +67,8 @@ export function BotControls({ view, refresh }: { view: BotView; refresh(): void 
   const [pickingDefault, setPickingDefault] = useState(false);
   const external = bot.kind === "external";
   const primary = !!bot.primary;
+  const isArchived = bot.archivedAt != null;
+  const statusDot = isArchived ? "bg-muted-foreground/50" : STATE_DOT[bot.state];
   const sections = controlSections(external, primary);
   const [current, setCurrent] = useState(sections[0]!.id);
   const go = (id: string) => { setCurrent(id); document.getElementById(`controls-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
@@ -82,20 +85,12 @@ export function BotControls({ view, refresh }: { view: BotView; refresh(): void 
       <button type="button" className="flex items-center gap-1.5 self-start pt-6 text-sm text-muted-foreground hover:text-foreground" onClick={() => openAppPath(botPath(bot.id))}>
         <Icon name="ArrowLeft" className="size-3.5" aria-hidden />{bot.name}
       </button>
-      <h1 className="flex items-center gap-3 pt-3 pb-6 text-xl font-semibold">
-        <BotFace botId={bot.id} size={30} provider={botProvider(bot)} />Bot settings
-      </h1>
-      {/* Its state, first: Pause, or Resume ("Run here" for one in bb) while paused or stopped, and Stop. */}
-      <div role="group" aria-label={`${bot.name} state`} data-testid="bot-state-controls" className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-6">
-        <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground" data-testid="bot-state-text">
-          <span className={`size-2 shrink-0 rounded-full ${STATE_DOT[bot.state]}`} aria-hidden />{botStatusText(bot)}
-        </span>
-        <span className="flex items-center gap-1.5">
-          {bot.state === "active"
-            ? <button type="button" className={OUTLINE_BUTTON} data-testid="bot-state-pause" disabled={!!busy} onClick={() => void run("bot_pause")}><Icon name="Pause" />Pause</button>
-            : <button type="button" className={PRIMARY_BUTTON} data-testid="bot-state-resume" disabled={!!busy} onClick={() => void run("bot_resume")}><Icon name="Play" />{resumeWord(bot)}</button>}
-          {bot.state !== "stopped" ? <button type="button" className={GHOST_BUTTON} data-testid="bot-state-stop" disabled={!!busy} onClick={() => setSheet("stop")}><Icon name="Square" />Stop…</button> : null}
-          {bot.primary === false ? <button type="button" className={DANGER_BUTTON} data-testid="bot-delete" disabled={!!busy} onClick={() => setSheet("delete")}><Icon name="Trash2" />Delete Bot</button> : null}
+      <div className="flex flex-wrap items-center gap-3 pt-3 pb-6" data-testid="bot-controls-header">
+        <h1 className="flex items-center gap-3 text-xl font-semibold">
+          <BotFace botId={bot.id} size={30} provider={botProvider(bot)} />Bot settings
+        </h1>
+        <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground" data-testid="bot-header-status">
+          <span className={`size-2 shrink-0 rounded-full ${statusDot}`} aria-hidden />{botStatusText(bot)}
         </span>
       </div>
       {error ? <p role="alert" className="pb-2 text-xs text-destructive">{error}</p> : null}
@@ -157,6 +152,30 @@ export function BotControls({ view, refresh }: { view: BotView; refresh(): void 
               <div className="[&>section]:px-0 [&>section]:pt-0"><BotMaintenance botId={bot.id} heading={false} /></div>
             </Part>
           )}
+          <Part id="status" title="Bot controls">
+            <div role="group" aria-label={`${bot.name} state`} data-testid="bot-state-controls" className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground" data-testid="bot-state-text">
+                <span className={`size-2 shrink-0 rounded-full ${statusDot}`} aria-hidden />{botStatusText(bot)}
+              </span>
+              <span className="flex flex-wrap items-center gap-1.5">
+                {isArchived ? (
+                  <>
+                    <button type="button" className={PRIMARY_BUTTON} data-testid="bot-restore" disabled={!!busy} onClick={() => void run("bot_unarchive", { botId: bot.id })}><Icon name="ArchiveRestore" />Restore</button>
+                    {bot.primary === false ? <button type="button" className={DANGER_BUTTON} data-testid="bot-delete" disabled={!!busy} onClick={() => setSheet("delete")}><Icon name="Trash2" />Delete Bot</button> : null}
+                  </>
+                ) : (
+                  <>
+                    {bot.state === "active"
+                      ? <button type="button" className={OUTLINE_BUTTON} data-testid="bot-state-pause" disabled={!!busy} onClick={() => void run("bot_pause")}><Icon name="Pause" />Pause</button>
+                      : <button type="button" className={PRIMARY_BUTTON} data-testid="bot-state-resume" disabled={!!busy} onClick={() => void run("bot_resume")}><Icon name="Play" />{resumeWord(bot)}</button>}
+                    {bot.state !== "stopped" ? <button type="button" className={GHOST_BUTTON} data-testid="bot-state-stop" disabled={!!busy} onClick={() => setSheet("stop")}><Icon name="Square" />Stop…</button> : null}
+                    {bot.primary === false ? <button type="button" className={OUTLINE_BUTTON} data-testid="bot-archive" disabled={!!busy} onClick={() => setSheet("archive")}><Icon name="Archive" />Archive…</button> : null}
+                    {bot.primary === false ? <button type="button" className={DANGER_BUTTON} data-testid="bot-delete" disabled={!!busy} onClick={() => setSheet("delete")}><Icon name="Trash2" />Delete Bot</button> : null}
+                  </>
+                )}
+              </span>
+            </div>
+          </Part>
         </div>
       </div>
       {switching && bot.threadId && bot.providerId && bot.model
