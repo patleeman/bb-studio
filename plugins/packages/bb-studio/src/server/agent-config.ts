@@ -355,7 +355,7 @@ export async function setupAgentConfig({
     } catch { return null; }
     return scopes.get(threadId) ?? null;
   };
-  registerScopedTools(bb as never, {
+  const studioTools = registerScopedTools(bb as never, {
     book: toolBook as never,
     scopes,
     schemaFor: (name, ops) => mergedShown(name, ops) ?? slimFor(name) ?? fullSchema(name) ?? {},
@@ -381,5 +381,6 @@ export async function setupAgentConfig({
     toolDelivery,
     isClassifier,
     registerMergedTools,
+    studioTools,
   };
 }

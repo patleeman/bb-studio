@@ -306,3 +306,63 @@ describe("the feed's tools", () => {
     for (const name of feed) expect(tools).not.toContain(name);
   });
 });
+
+describe("studio_tools.* RPCs", () => {
+  const dotThread = "thr_dot_bot_main";
+  beforeAll(() => {
+    configure(context(dotThread, "chatgpt-dot", "chatgpt-dot", { metadata: { bot: botId } }));
+    configure(context("thr_kind_worker", "chatgpt-dot", "chatgpt-dot"));
+  });
+
+  it("searches, describes, and calls both loaded and deferred tools for a chatgpt-dot Bot thread", async () => {
+    const searchAll = await callRpc("studio_tools.search", { threadId: dotThread }) as { text: string; isError?: boolean };
+    expect(searchAll.isError).toBeUndefined();
+    const allParsed = JSON.parse(searchAll.text) as { tools: { id: string; loaded?: boolean }[]; total: number };
+    expect(allParsed.total).toBeGreaterThan(10);
+
+    // Search for a loaded tool (pages_create) and a deferred tool (presence)
+    const searchPages = await callRpc("studio_tools.search", { threadId: dotThread, query: "pages_create" }) as { text: string };
+    const pagesHits = (JSON.parse(searchPages.text) as { tools: { id: string; loaded?: boolean }[] }).tools;
+    expect(pagesHits.find((t) => t.id === "pages_create")).toMatchObject({ id: "pages_create", loaded: true });
+
+    const searchPresence = await callRpc("studio_tools.search", { threadId: dotThread, query: "presence" }) as { text: string };
+    const presenceHits = (JSON.parse(searchPresence.text) as { tools: { id: string; loaded?: boolean }[] }).tools;
+    expect(presenceHits.find((t) => t.id === "presence")).toMatchObject({ id: "presence" });
+    expect(presenceHits.find((t) => t.id === "presence")?.loaded).toBeUndefined();
+
+    // Describe both loaded and deferred tools plus an unknown one
+    const described = await callRpc("studio_tools.describe", { threadId: dotThread, ids: ["pages_create", "presence", "bot_info", "does_not_exist"] }) as { text: string };
+    const descParsed = JSON.parse(described.text) as { tools: { id: string; inputSchema: unknown }[]; notFound: string[] };
+    expect(descParsed.tools.map((t) => t.id)).toEqual(["pages_create", "presence", "bot_info"]);
+    expect(descParsed.notFound).toEqual(["does_not_exist"]);
+
+    // Call a loaded tool (pages_create)
+    const created = await callRpc("studio_tools.call", { threadId: dotThread, id: "pages_create", args: { title: "Dot RPC page", markdown: "Hello from Dot" } }) as { text: string; isError?: boolean };
+    expect(created.isError).toBeUndefined();
+    expect(created.text).toMatch(/pg_/);
+
+    // Call a deferred tool (apps)
+    const appsList = await callRpc("studio_tools.call", { threadId: dotThread, id: "apps", args: { op: "list" } }) as { text: string; isError?: boolean };
+    expect(appsList.isError).toBeUndefined();
+
+    // Invalid args return isError: true
+    const badArgs = await callRpc("studio_tools.call", { threadId: dotThread, id: "pages_create", args: { title: 42 } }) as { text: string; isError?: boolean };
+    expect(badArgs.isError).toBe(true);
+    expect(badArgs.text).toContain("pages_create can't take that");
+  });
+
+  it("enforces per-thread scope restrictions on worker threads", async () => {
+    const search = await callRpc("studio_tools.search", { threadId: "thr_kind_worker", query: "presence" }) as { text: string };
+    const hits = (JSON.parse(search.text) as { tools: { id: string }[] }).tools;
+    expect(hits.find((t) => t.id === "presence")).toBeUndefined();
+
+    const described = await callRpc("studio_tools.describe", { threadId: "thr_kind_worker", ids: ["presence", "bot_needs_you", "pages_create"] }) as { text: string };
+    const descParsed = JSON.parse(described.text) as { tools: { id: string }[]; notFound: string[] };
+    expect(descParsed.tools.map((t) => t.id)).toEqual(["pages_create"]);
+    expect(descParsed.notFound).toEqual(["presence", "bot_needs_you"]);
+
+    const refused = await callRpc("studio_tools.call", { threadId: "thr_kind_worker", id: "presence", args: { op: "list" } }) as { text: string; isError?: boolean };
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("isn't available in this thread");
+  });
+});

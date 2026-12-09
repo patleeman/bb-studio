@@ -1088,3 +1088,269 @@ describe("Security & lifecycle regressions", () => {
     }
   });
 });
+
+describe("Phase 2: BB Studio tool trio", () => {
+  async function createBridgeWithStudioTools(opts: {
+    tunnelNoAuth?: boolean;
+    studioTools: {
+      search: (input: { threadId: string; query?: string }) => Promise<{ text: string; isError?: boolean }>;
+      describe: (input: { threadId: string; ids: string[] }) => Promise<{ text: string; isError?: boolean }>;
+      call: (input: { threadId: string; id: string; args?: Record<string, unknown> }) => Promise<{ text: string; isError?: boolean }>;
+    };
+  }) {
+    const tempDir = mkdtempSync(join(tmpdir(), "bb-dot-studio-"));
+    cleanups.push(() => rmSync(tempDir, { recursive: true, force: true }));
+
+    const store = new DotBridgeStore({
+      dataDir: tempDir,
+      overrides: {
+        port: 0,
+        ...(opts.tunnelNoAuth ? { tunnelNoAuth: true } : {}),
+      },
+    });
+    const server = new DotBridgeServer({
+      store,
+      port: 0,
+      allowLoopbackWebhooks: true,
+      sseTimeoutMs: 15_000,
+      studioTools: opts.studioTools,
+    });
+    const { url } = await server.start();
+    store.updateConfig({ publicBaseUrl: url });
+    cleanups.push(() => server.close());
+
+    return { tempDir, store, server, url, config: store.getConfig() };
+  }
+
+  it("lists studio_tool_search, studio_tool_describe, studio_tool_call and omits securitySchemes when tunnelNoAuth is true", async () => {
+    const stub = {
+      search: async () => ({ text: "{}" }),
+      describe: async () => ({ text: "{}" }),
+      call: async () => ({ text: "ok" }),
+    };
+
+    // With OAuth (tunnelNoAuth unset)
+    const oauthBridge = await createBridgeWithStudioTools({ studioTools: stub });
+    const { accessToken } = await runOAuthPkceFlow({
+      baseUrl: oauthBridge.url,
+      ownerKey: oauthBridge.config.ownerKey,
+    });
+    const oauthList = await mcpCall(oauthBridge.url, accessToken, "tools/list");
+    const oauthTools = (oauthList.result as { tools: Array<{ name: string; securitySchemes?: unknown }> }).tools;
+    for (const name of ["studio_tool_search", "studio_tool_describe", "studio_tool_call"]) {
+      const tool = oauthTools.find((t) => t.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool?.securitySchemes).toBeDefined();
+    }
+
+    // With tunnelNoAuth: true
+    const noAuthBridge = await createBridgeWithStudioTools({
+      tunnelNoAuth: true,
+      studioTools: stub,
+    });
+    const res = await fetch(`${noAuthBridge.url}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      result: { tools: Array<{ name: string; securitySchemes?: unknown; _meta?: unknown }> };
+    };
+    for (const name of ["studio_tool_search", "studio_tool_describe", "studio_tool_call"]) {
+      const tool = body.result.tools.find((t) => t.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool?.securitySchemes).toBeUndefined();
+      expect(tool?._meta).toBeUndefined();
+    }
+  });
+
+  it("resolves threadId from request_id, active request fallback, latest fallback, and handles errors gracefully", async () => {
+    const calls: Array<{ op: string; input: unknown }> = [];
+    const { url, store } = await createBridgeWithStudioTools({
+      tunnelNoAuth: true,
+      studioTools: {
+        search: async (input) => {
+          calls.push({ op: "search", input });
+          return { text: JSON.stringify({ tools: [{ id: "presence" }], total: 1 }) };
+        },
+        describe: async (input) => {
+          calls.push({ op: "describe", input });
+          return { text: JSON.stringify({ tools: [{ id: input.ids[0] }], notFound: [] }) };
+        },
+        call: async (input) => {
+          calls.push({ op: "call", input });
+          if (input.id === "fail_result") {
+            return { text: "tool failed", isError: true };
+          }
+          if (input.id === "throw_error") {
+            throw new Error("rpc exploded");
+          }
+          return { text: `ran ${input.id}` };
+        },
+      },
+    });
+
+    const callNoAuth = async (name: string, args: Record<string, unknown>) => {
+      const res = await fetch(`${url}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return (await res.json()) as {
+        result: { isError: boolean; content: Array<{ type: string; text: string }> };
+      };
+    };
+
+    // 1. No requests at all -> helpful error
+    const noThread = await callNoAuth("studio_tool_search", { query: "presence" });
+    expect(noThread.result.isError).toBe(true);
+    expect(noThread.result.content[0]?.text).toContain("No active BB Studio thread found");
+
+    // 2. Seed two requests: req1 (replied) and req2 (active)
+    const req1 = store.createRequest({
+      subscriptionId: "sub_1",
+      channel: "default",
+      text: "First",
+      metadata: { threadId: "thr_first" },
+    });
+    store.saveReply(req1.request_id, "Done 1");
+
+    const req2 = store.createRequest({
+      subscriptionId: "sub_1",
+      channel: "default",
+      text: "Second",
+      metadata: { threadId: "thr_second" },
+    });
+
+    // Without request_id -> picks active req2 (thr_second)
+    const searchActive = await callNoAuth("studio_tool_search", { query: "presence" });
+    expect(searchActive.result.isError).toBe(false);
+    expect(calls.at(-1)).toEqual({
+      op: "search",
+      input: { threadId: "thr_second", query: "presence" },
+    });
+
+    // With explicit request_id -> picks req1 (thr_first)
+    const descExplicit = await callNoAuth("studio_tool_describe", {
+      ids: ["presence"],
+      request_id: req1.request_id,
+    });
+    expect(descExplicit.result.isError).toBe(false);
+    expect(calls.at(-1)).toEqual({
+      op: "describe",
+      input: { threadId: "thr_first", ids: ["presence"] },
+    });
+
+    // Complete req2 -> no active requests left, falls back to latest request overall (req2 / thr_second)
+    store.saveReply(req2.request_id, "Done 2");
+    const callFallback = await callNoAuth("studio_tool_call", {
+      id: "presence",
+      args: { op: "list" },
+    });
+    expect(callFallback.result.isError).toBe(false);
+    expect(callFallback.result.content[0]?.text).toBe("ran presence");
+    expect(calls.at(-1)).toEqual({
+      op: "call",
+      input: { threadId: "thr_second", id: "presence", args: { op: "list" } },
+    });
+
+    // Adapter isError: true propagates
+    const errResult = await callNoAuth("studio_tool_call", { id: "fail_result" });
+    expect(errResult.result.isError).toBe(true);
+    expect(errResult.result.content[0]?.text).toBe("tool failed");
+
+    // Adapter thrown error is caught cleanly
+    const thrownResult = await callNoAuth("studio_tool_call", { id: "throw_error" });
+    expect(thrownResult.result.isError).toBe(true);
+    expect(thrownResult.result.content[0]?.text).toContain("rpc exploded");
+  });
+
+  it("acp-bridge forwards BB_THREAD_ID in metadata.threadId when posting to /local/requests", async () => {
+    const { url, config } = await createTestBridge();
+    const mockDot = await startMockDotWebhookServer();
+    cleanups.push(() => mockDot.close());
+
+    const { accessToken } = await runOAuthPkceFlow({
+      baseUrl: url,
+      ownerKey: config.ownerKey,
+    });
+    await mcpCall(url, accessToken, "events/subscribe", {
+      name: "app.message.created",
+      arguments: { channel: "default" },
+      delivery: { mode: "webhook", url: mockDot.url, secret: mockDot.secret },
+    });
+
+    let capturedMetadata: Record<string, unknown> | undefined;
+    mockDot.onEvent = (evt) => {
+      const data = evt.body.data as {
+        request_id: string;
+        metadata: Record<string, unknown>;
+      };
+      capturedMetadata = data.metadata;
+      void mcpCall(url, accessToken, "tools/call", {
+        name: "reply_to_app",
+        arguments: { request_id: data.request_id, text: "Got threadId!" },
+      });
+    };
+
+    const child = spawn(TSX_BIN, [ACP_BRIDGE_TS], {
+      env: {
+        ...process.env,
+        BB_DOT_BRIDGE_URL: url,
+        BB_DOT_BRIDGE_API_KEY: config.apiKey,
+        BB_THREAD_ID: "thr_dot_forwarded_123",
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    cleanups.push(() => {
+      if (!child.killed) child.kill("SIGTERM");
+    });
+
+    const received: Array<Record<string, unknown>> = [];
+    const waiters: Array<() => void> = [];
+    const rl = createInterface({ input: child.stdout });
+    rl.on("line", (line) => {
+      if (!line.trim()) return;
+      received.push(JSON.parse(line) as Record<string, unknown>);
+      while (waiters.length > 0) waiters.shift()?.();
+    });
+    const waitFor = async (predicate: (m: Record<string, unknown>) => boolean) => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const found = received.find(predicate);
+        if (found) return found;
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, 50);
+          waiters.push(() => {
+            clearTimeout(t);
+            r();
+          });
+        });
+      }
+      throw new Error("Timed out waiting for ACP response");
+    };
+
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd: "/tmp" } })}\n`);
+    const sess = await waitFor((m) => m.id === 1);
+    const sessionId = (sess.result as { sessionId: string }).sessionId;
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/prompt",
+        params: { sessionId, prompt: [{ type: "text", text: "Check threadId" }] },
+      })}\n`,
+    );
+    await waitFor((m) => m.id === 2);
+
+    expect(capturedMetadata?.threadId).toBe("thr_dot_forwarded_123");
+    expect(capturedMetadata?.sessionId).toBe(sessionId);
+  });
+});
