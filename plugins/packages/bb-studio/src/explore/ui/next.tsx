@@ -19,6 +19,13 @@ import { appendDraft } from "./composer";
 import { useReadOnly } from "../../ui/conversations/ReadOnlyComposer";
 
 const SETTINGS_HREF = `/settings/plugins/${PLUGIN_ID}`;
+const MAX_SHOWN_KEYS = 500;
+const reportedShown = new Set<string>();
+
+/** Clears the client-side `explore.nextShown` dedup cache (for tests). */
+export function resetNextShownCache(): void {
+  reportedShown.clear();
+}
 
 const CHIP = "inline-flex min-h-6 items-center gap-1.5 border border-border bg-transparent px-2 py-0.5 text-left text-xs leading-4 text-foreground hover:bg-state-hover";
 /** Replies are round; things the agent does (Ask for and By the way) are dashed squares. */
@@ -42,7 +49,16 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
 
   useEffect(() => {
     if (!shown.length || readOnly) return;
-    rpc.call("explore.nextShown", { threadId, messageId, items: shown }).catch(() => undefined);
+    const dedupKey = `${threadId}\0${messageId}\0${shownKey}`;
+    if (reportedShown.has(dedupKey)) return;
+    if (reportedShown.size >= MAX_SHOWN_KEYS) {
+      const oldest = reportedShown.values().next().value;
+      if (oldest !== undefined) reportedShown.delete(oldest);
+    }
+    reportedShown.add(dedupKey);
+    rpc.call("explore.nextShown", { threadId, messageId, items: shown }).catch(() => {
+      reportedShown.delete(dedupKey);
+    });
     // `shownKey` stands for `shown`; the log ignores repeats anyway.
   }, [rpc, threadId, messageId, shownKey, readOnly]);
 

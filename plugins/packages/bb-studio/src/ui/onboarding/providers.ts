@@ -11,6 +11,81 @@ export interface ProviderCard {
 }
 
 export const PROVIDER_POLL_MS = 3_000;
+export const PROVIDER_READY_TTL_MS = 60_000;
+const PRIMARY_HOST_TTL_MS = 5 * 60_000;
+
+type RawProvider = Omit<ProviderCard, "accountEmail" | "loginCommand"> & {
+  accountEmail?: string | null;
+  loginCommand?: string | null;
+};
+
+interface ProviderCardsSdk {
+  system: {
+    config(): Promise<{ primaryHostId?: string | null }>;
+    providerStates(args?: { hostId: string }): Promise<{ providers: readonly RawProvider[] }>;
+  };
+}
+
+interface ProviderCardsCache {
+  providers: readonly RawProvider[] | null;
+  loadedAt: number;
+  primaryHostId: string | null;
+  primaryHostLoadedAt: number;
+  inflight: Promise<void> | null;
+  listeners: Set<() => void>;
+}
+
+const cache: ProviderCardsCache = {
+  providers: null,
+  loadedAt: 0,
+  primaryHostId: null,
+  primaryHostLoadedAt: 0,
+  inflight: null,
+  listeners: new Set(),
+};
+
+/** Clears the shared provider cards cache (for tests). */
+export function resetProviderCardsCache(): void {
+  cache.providers = null;
+  cache.loadedAt = 0;
+  cache.primaryHostId = null;
+  cache.primaryHostLoadedAt = 0;
+  cache.inflight = null;
+  cache.listeners.clear();
+}
+
+function notifyProviderCards(): void {
+  for (const listener of cache.listeners) listener();
+}
+
+function loadProviderCards(sdk: ProviderCardsSdk, minAgeMs = 0): Promise<void> {
+  if (cache.inflight) return cache.inflight;
+  const now = Date.now();
+  if (minAgeMs > 0 && cache.loadedAt > 0 && now - cache.loadedAt < minAgeMs) return Promise.resolve();
+  let run: Promise<void> | null = null;
+  run = (async () => {
+    try {
+      const hostFresh = cache.primaryHostId !== null && cache.primaryHostLoadedAt > 0 && Date.now() - cache.primaryHostLoadedAt < PRIMARY_HOST_TTL_MS;
+      if (!hostFresh) {
+        const { primaryHostId } = await sdk.system.config();
+        cache.primaryHostId = primaryHostId ?? null;
+        cache.primaryHostLoadedAt = Date.now();
+      }
+      const { providers } = await sdk.system.providerStates(cache.primaryHostId ? { hostId: cache.primaryHostId } : undefined);
+      cache.providers = providers;
+      cache.loadedAt = Date.now();
+    } catch {
+      if (cache.providers === null) {
+        cache.providers = [];
+      }
+    } finally {
+      if (cache.inflight === run) cache.inflight = null;
+      notifyProviderCards();
+    }
+  })();
+  cache.inflight = run;
+  return run;
+}
 
 const SIGN_IN_STATES = new Set(["unauthenticated", "expired"]);
 
@@ -57,28 +132,41 @@ export function providerCards(providers: Parameters<typeof cardsFrom>[0], withRe
  * installed, which doesn't mean a model is connected.
  */
 export function useProviderCards(enabled = true, withReadyAgents = false): ProviderCard[] | null {
-  const sdk = useSdk() as unknown as {
-    system: {
-      config(): Promise<{ primaryHostId?: string | null }>;
-      providerStates(args?: { hostId: string }): Promise<{ providers: readonly (Omit<ProviderCard, "accountEmail" | "loginCommand"> & { accountEmail?: string | null; loginCommand?: string | null })[] }>;
-    };
-  };
-  const [cards, setCards] = useState<ProviderCard[] | null>(null);
+  const sdk = useSdk() as unknown as ProviderCardsSdk;
+  const [cards, setCards] = useState<ProviderCard[] | null>(() => (enabled && cache.providers ? providerCards(cache.providers, withReadyAgents) : null));
   useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    const load = async () => {
-      try {
-        const { primaryHostId } = await sdk.system.config();
-        const { providers } = await sdk.system.providerStates(primaryHostId ? { hostId: primaryHostId } : undefined);
-        if (live) setCards(providerCards(providers, withReadyAgents));
-      } catch {
-        if (live) setCards((current) => current ?? []);
+    if (!enabled) {
+      setCards(null);
+      return;
+    }
+    const sync = () => setCards(cache.providers ? providerCards(cache.providers, withReadyAgents) : null);
+    cache.listeners.add(sync);
+    sync();
+    if (cache.providers === null) {
+      void loadProviderCards(sdk);
+    } else {
+      const current = providerCards(cache.providers, withReadyAgents);
+      const ttl = anyReady(current) ? PROVIDER_READY_TTL_MS : PROVIDER_POLL_MS;
+      if (cache.loadedAt === 0 || Date.now() - cache.loadedAt >= ttl) void loadProviderCards(sdk, ttl);
+    }
+    return () => { cache.listeners.delete(sync); };
+  }, [sdk, enabled, withReadyAgents]);
+
+  const ready = anyReady(cards);
+  useEffect(() => {
+    if (!enabled || cards === null) return;
+    if (!ready) {
+      return visiblePoll(() => void loadProviderCards(sdk, PROVIDER_POLL_MS - 100), PROVIDER_POLL_MS);
+    }
+    if (typeof document === "undefined") return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - cache.loadedAt >= PROVIDER_READY_TTL_MS) {
+        void loadProviderCards(sdk, PROVIDER_READY_TTL_MS);
       }
     };
-    void load();
-    const stop = visiblePoll(() => void load(), PROVIDER_POLL_MS);
-    return () => { live = false; stop(); };
-  }, [sdk, enabled, withReadyAgents]);
-  return cards;
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [sdk, enabled, cards !== null, ready]);
+
+  return enabled ? cards : null;
 }

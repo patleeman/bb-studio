@@ -37,6 +37,7 @@ interface LiveEntry {
   inflight: boolean;
   again: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  evictTimer: ReturnType<typeof setTimeout> | null;
   poll: ReturnType<typeof setInterval> | null;
   pollPeriod: number | null;
   visible: (() => void) | null;
@@ -46,15 +47,44 @@ interface LiveEntry {
 }
 const liveEntries = new Map<string, LiveEntry>();
 const COALESCE_MS = 250;
+export const LIVE_IDLE_TTL_MS = 60_000;
+const LIVE_MAX_ENTRIES = 120;
 const DISABLED: LiveState<never> = { data: null, error: null, loading: false };
 const LOADING: LiveState<never> = { data: null, error: null, loading: true };
+function evictLiveEntry(key: string, entry: LiveEntry) {
+  if (entry.evictTimer) { clearTimeout(entry.evictTimer); entry.evictTimer = null; }
+  if (liveEntries.get(key) === entry) liveEntries.delete(key);
+}
+function pruneIdleEntries() {
+  if (liveEntries.size <= LIVE_MAX_ENTRIES) return;
+  for (const [key, entry] of liveEntries) {
+    if (liveEntries.size <= LIVE_MAX_ENTRIES) break;
+    if (entry.listeners.size === 0) evictLiveEntry(key, entry);
+  }
+}
 function liveEntry(key: string): LiveEntry {
   let entry = liveEntries.get(key);
   if (!entry) {
-    entry = { state: LOADING, listeners: new Set(), subscribers: new Map(), call: null, requests: requestGeneration(), inflight: false, again: false, timer: null, poll: null, pollPeriod: null, visible: null, loadedAt: 0, json: null };
+    entry = { state: LOADING, listeners: new Set(), subscribers: new Map(), call: null, requests: requestGeneration(), inflight: false, again: false, timer: null, evictTimer: null, poll: null, pollPeriod: null, visible: null, loadedAt: 0, json: null };
+    liveEntries.set(key, entry);
+    pruneIdleEntries();
+  } else {
+    liveEntries.delete(key);
     liveEntries.set(key, entry);
   }
   return entry;
+}
+
+/** Clears all cached live entries and cancels pending timers (for tests). */
+export function resetLiveCache(): void {
+  for (const [, entry] of liveEntries) {
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.poll) clearInterval(entry.poll);
+    if (entry.evictTimer) clearTimeout(entry.evictTimer);
+    if (entry.visible) document.removeEventListener("visibilitychange", entry.visible);
+    entry.requests.invalidate();
+  }
+  liveEntries.clear();
 }
 function setLive(entry: LiveEntry, state: LiveState<unknown>) {
   entry.state = state;
@@ -111,8 +141,9 @@ export function peekLive<M extends Method>(method: M, input: RpcInput<M>): Plugi
   return (liveEntries.get(key)?.state.data as PluginRpcResult<Contract[M]> | null | undefined) ?? null;
 }
 
-/** Active readers share one request and scheduler. The last unsubscribe evicts
- * the entry immediately, releasing cached data and invalidating pending loads. */
+/** Active readers share one request and scheduler. After the last unsubscribe,
+ * loaded entries stay cached for a short grace period so switching back reuses
+ * them without a refetch, while pending work and timers stop immediately. */
 export function useLive<M extends Method>(method: M, input: RpcInput<M>, options: { enabled?: boolean; pollMs?: number } = {}) {
   const call = useCall();
   const { enabled = true, pollMs = 60_000 } = options;
@@ -121,6 +152,10 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
   const subscribe = useCallback((listener: () => void) => {
     if (!enabled) return () => {};
     const entry = liveEntry(key);
+    if (entry.evictTimer) {
+      clearTimeout(entry.evictTimer);
+      entry.evictTimer = null;
+    }
     entry.call = () => call(method, JSON.parse(json));
     entry.listeners.add(listener);
     entry.subscribers.set(listener, pollMs);
@@ -129,7 +164,8 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
       document.addEventListener("visibilitychange", entry.visible);
     }
     pollLive(entry);
-    if (Date.now() - entry.loadedAt > 2_000) loadLive(entry, false);
+    const freshMs = Math.max(2_000, Math.min(pollMs || 15_000, 15_000));
+    if (entry.loadedAt === 0 || entry.state.error !== null || Date.now() - entry.loadedAt > freshMs) loadLive(entry, false);
     return () => {
       entry.listeners.delete(listener);
       entry.subscribers.delete(listener);
@@ -143,7 +179,14 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
       entry.again = false;
       entry.timer = null;
       entry.visible = null;
-      if (liveEntries.get(key) === entry) liveEntries.delete(key);
+      if (entry.loadedAt === 0) {
+        evictLiveEntry(key, entry);
+      } else {
+        const evictTimer = setTimeout(() => evictLiveEntry(key, entry), LIVE_IDLE_TTL_MS);
+        (evictTimer as { unref?: () => void }).unref?.();
+        entry.evictTimer = evictTimer;
+        pruneIdleEntries();
+      }
     };
   }, [enabled, key, call, method, json, pollMs]);
   const getSnapshot = useCallback(
