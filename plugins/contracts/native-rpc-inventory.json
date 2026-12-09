@@ -524,6 +524,12 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/Shared/BotSpaces.swift",
+      "plugin": "studio",
+      "method": "bot_reorder",
+      "coverage": "literal method checked against contract"
+    },
+    {
       "file": "ios/Shared/BotThreads.swift",
       "plugin": "studio",
       "method": "bot_chain",
