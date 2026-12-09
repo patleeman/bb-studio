@@ -20,6 +20,7 @@ import { HeartbeatFields, useHeartbeatForm } from "../ProjectLeads";
 import { BOT_COLORS, BOT_SHAPES, botProvider, colorForName, DEFAULT_SHAPE, isBotShape } from "./BotAvatar";
 import { BotFace } from "../../presence/ui/BotFace";
 import { Welcome } from "./Onboarding";
+import { startingDefault, type DefaultModelChoice } from "./DefaultModel";
 import { useOpenThread } from "./workspace";
 import { botLanding, readLastBotThread, threadLocator } from "./threadListSwitch";
 import { BOT_PATH, botPath, forBot, rememberBot, useBotSelection } from "./selection";
@@ -82,7 +83,7 @@ export function BotHome({ Info }: { Info: ComponentType<{ view: BotView; refresh
   if (view.error && !view.data) return <PageColumn><p role="alert" className="text-sm text-destructive">{view.error}</p></PageColumn>;
   if (landing) return <PageColumn><p className="text-sm text-muted-foreground">Loading…</p></PageColumn>;
   const bot = view.data?.bot;
-  if (!bot || creating) return <CreateBot key={creating ? "new" : "first"} first={!bot} onCreated={view.refresh} />;
+  if (!bot || creating) return <CreateBot key={creating ? "new" : "first"} first={!bot} defaultModel={startingDefault(bot)} onCreated={view.refresh} />;
   return <Info key={bot.id} view={view.data!} refresh={view.refresh} />;
 }
 
@@ -129,15 +130,22 @@ export const NEXT_BOT_NAME = "New Bot";
  * with a default name and drawn avatar, its first message the setup (it asks
  * a couple of questions, then names and draws itself), and opens its chat.
  */
-function CreateBot({ first, onCreated }: { first: boolean; onCreated(): void }) {
+function CreateBot({ first, defaultModel, onCreated }: { first: boolean; defaultModel?: DefaultModelChoice | null; onCreated(): void }) {
   const look = first
     ? { shape: DEFAULT_SHAPE, color: BOT_COLORS[0] as string, emoji: "🤖" }
     : { shape: (BOT_SHAPES[3] ?? DEFAULT_SHAPE), color: (BOT_COLORS[2] ?? BOT_COLORS[0]) as string, emoji: "🤖" };
   const { run, busy, error } = useAction(onCreated);
   const openThread = useOpenThread();
-  const make = async (goal: string) => {
+  const make = async (goal: string, model?: DefaultModelChoice) => {
     if (busy) return false;
-    const made = await run("bot_create", { name: first ? FIRST_BOT_NAME : NEXT_BOT_NAME, avatar: look.emoji, shape: look.shape, color: look.color, setup: goal }) as BotView | null;
+    const made = await run("bot_create", {
+      name: first ? FIRST_BOT_NAME : NEXT_BOT_NAME,
+      avatar: look.emoji,
+      shape: look.shape,
+      color: look.color,
+      setup: goal,
+      ...(model?.providerId ? { providerId: model.providerId, ...(model.model ? { model: model.model } : {}), reasoning: model.reasoningLevel } : {}),
+    }) as BotView | null;
     // Its chat opens as BB's thread page; with no chat yet, the page moves to the new Bot's Info.
     if (made?.bot) {
       rememberBot(made.bot.id);
@@ -146,7 +154,7 @@ function CreateBot({ first, onCreated }: { first: boolean; onCreated(): void }) 
     }
     return !!made;
   };
-  return <Welcome first={first} look={look} busy={!!busy} error={error} onCreate={make} />;
+  return <Welcome first={first} look={look} defaultModel={defaultModel} busy={!!busy} error={error} onCreate={make} />;
 }
 
 export type Sheet = "checkins" | "stop" | null;

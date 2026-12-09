@@ -1903,3 +1903,48 @@ it("end to end: Main on host A moves to host B; its heartbeat and a BB automatio
   expect((x.automations[0]!.execution as { targetThreadId: string }).targetThreadId).toBe(oldMain);
   expect(x.threads.get("t_b")!.archivedAt).toBe(5);
 });
+
+it("creates a Bot with an explicit providerId, model, and reasoning: spawns on it and saves defaultModel", async () => {
+  const x = await setup();
+  const primary = await x.bots.create({ name: "Chief", avatar: "🤖", providerId: "claude", model: "claude-opus-5", reasoning: "high" });
+  expect(x.spawn).toHaveBeenLastCalledWith(expect.objectContaining({
+    providerId: "claude",
+    model: "claude-opus-5",
+    reasoningLevel: "high",
+    executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit" },
+  }));
+  expect(primary.bot).toMatchObject({
+    providerId: "claude",
+    model: "claude-opus-5",
+    defaultModel: { providerId: "claude", model: "claude-opus-5", reasoningLevel: "high" },
+  });
+
+  // With providerId only (no model), falls back to the provider's default model and saves defaultModel.
+  const second = await x.bots.create({ name: "Scout", avatar: "🛰️", providerId: "codex" });
+  expect(x.spawn).toHaveBeenLastCalledWith(expect.objectContaining({
+    providerId: "codex",
+    model: "codex-default",
+    executionInputSources: { providerId: "explicit", model: "explicit" },
+  }));
+  expect(second.bot).toMatchObject({
+    providerId: "codex",
+    model: "codex-default",
+    defaultModel: { providerId: "codex", model: "codex-default", reasoningLevel: null },
+  });
+
+  // External provider picked directly (e.g. dot): runs as external with reasoning "none" and saves defaultModel.
+  const dotBot = await x.bots.create({ name: "Dot", avatar: "🤖", providerId: "dot", model: "chatgpt-dot", reasoning: "high" });
+  expect(x.spawn).toHaveBeenLastCalledWith(expect.objectContaining({
+    providerId: "dot",
+    model: "chatgpt-dot",
+    reasoningLevel: "none",
+    permissionMode: "accept-edits",
+    executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit", permissionMode: "explicit" },
+  }));
+  expect(dotBot.bot).toMatchObject({
+    kind: "external",
+    providerId: "dot",
+    model: "chatgpt-dot",
+    defaultModel: { providerId: "dot", model: "chatgpt-dot", reasoningLevel: "none" },
+  });
+});

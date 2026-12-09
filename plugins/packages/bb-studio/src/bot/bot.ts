@@ -457,7 +457,7 @@ export class Bots {
    * first is the primary (the personal project's lead); later ones are
    * additional Bots with their own thread.
    */
-  async create(input: { name: string; avatar: string; shape?: string; color?: string; threadId?: string; prompt?: string; setup?: string; external?: { providerId: string; model: string; permissionMode?: PermissionMode } }): Promise<BotView> {
+  async create(input: { name: string; avatar: string; shape?: string; color?: string; threadId?: string; prompt?: string; setup?: string; external?: { providerId: string; model: string; permissionMode?: PermissionMode }; providerId?: string; model?: string; reasoning?: ReasoningLevel }): Promise<BotView> {
     if (input.threadId) await this.deps.refuseAsk?.(input.threadId, "it can't be a Bot's thread");
     let external = input.external;
     if (external && !EXTERNAL_PROVIDERS.some((each) => each.id === external!.providerId)) throw new Error(`${external.providerId} isn't an external agent provider.`);
@@ -466,22 +466,46 @@ export class Bots {
     if (external && input.threadId) throw new Error("An imported bot starts its own thread on its provider.");
     // The primary Bot leads the personal project with Studio's tools, so an import is always an additional Bot.
     if (external && !this.row()) throw new Error("Make your first bot in Studio, then import others.");
+    let explicit: { providerId: string; model: string | null; reasoning: ReasoningLevel | null; permissionMode?: PermissionMode } | null = null;
+    if (!external && input.providerId) {
+      const isExternal = botKind(input.providerId) === "external";
+      if (isExternal && !this.row()) throw new Error("Make your first bot in Studio, then import others.");
+      const model = input.model?.trim() || await this.providerDefault(input.providerId);
+      const permissionMode = isExternal ? pickPermission((await this.provider(input.providerId))?.modes ?? [], "accept-edits") : undefined;
+      const reasoning: ReasoningLevel | null = isExternal ? "none" : input.reasoning ?? null;
+      explicit = { providerId: input.providerId, model, reasoning, ...(permissionMode ? { permissionMode } : {}) };
+    }
     const primary = !this.row();
     const id = primary ? BOT_ID : `bot_${Math.random().toString(36).slice(2, 12)}`;
     // The row comes first, so the new thread's first turn gets the Bot's instructions (forThread).
-    this.insert(id, input.name, input.avatar, input.shape ?? null, input.color ?? null, external?.providerId ?? null);
+    this.insert(id, input.name, input.avatar, input.shape ?? null, input.color ?? null, external?.providerId ?? explicit?.providerId ?? null);
     let threadId = input.threadId;
     try {
       if (threadId && this.forThread(threadId)) throw new Error("That thread is already a Bot's.");
       if (!threadId) {
+        const spawnModel = external
+          ? { providerId: external.providerId, model: external.model, reasoningLevel: "none", permissionMode: external.permissionMode, executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit", permissionMode: "explicit" } }
+          : explicit
+            ? {
+                providerId: explicit.providerId,
+                ...(explicit.model ? { model: explicit.model } : {}),
+                ...(explicit.reasoning ? { reasoningLevel: explicit.reasoning } : {}),
+                ...(explicit.permissionMode ? { permissionMode: explicit.permissionMode } : {}),
+                executionInputSources: {
+                  providerId: "explicit",
+                  ...(explicit.model ? { model: "explicit" } : {}),
+                  ...(explicit.reasoning ? { reasoningLevel: "explicit" } : {}),
+                  ...(explicit.permissionMode ? { permissionMode: "explicit" } : {}),
+                },
+              }
+            : await this.signedInModel();
         const thread = await this.deps.sdk.threads.spawn({
           projectId: PERSONAL_PROJECT_ID,
           title: input.name,
           environment: { type: "project-default" },
           pluginMetadata: { bot: id },
           // Studio Agents' providers take no reasoning levels; the permission is the bot's (accept edits by default).
-          ...(external ? {} : await this.signedInModel()),
-          ...(external ? { providerId: external.providerId, model: external.model, reasoningLevel: "none", permissionMode: external.permissionMode, executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit", permissionMode: "explicit" } } : {}),
+          ...spawnModel,
           // Its instructions come from agents.configure (botInstructions), so the first message is the user's.
           input: input.prompt === undefined && input.setup !== undefined ? setupInput(input.setup) : [{ type: "text", text: input.prompt ?? `Hi ${input.name}. Introduce yourself in a sentence and ask what I'd like you to keep an eye on.`, mentions: [] }],
         } as never);
@@ -489,6 +513,12 @@ export class Bots {
       }
       if (primary) await this.deps.leads.setLead(PERSONAL_PROJECT_ID, threadId);
       else this.deps.db.prepare("UPDATE bots SET thread_id = ?, updated_at = ? WHERE id = ?").run(threadId, Date.now(), id);
+      if (explicit?.model) {
+        this.deps.db.prepare("UPDATE bots SET default_provider_id = ?, default_model = ?, default_reasoning = ?, updated_at = ? WHERE id = ?")
+          .run(explicit.providerId, explicit.model, explicit.reasoning, Date.now(), id);
+        this.models.set(threadId, explicit.model);
+        void this.modelNames.warm(explicit.providerId);
+      }
     } catch (error) {
       this.deps.db.prepare("DELETE FROM bots WHERE id = ?").run(id);
       throw error;

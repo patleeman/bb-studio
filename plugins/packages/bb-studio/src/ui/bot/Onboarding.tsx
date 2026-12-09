@@ -8,6 +8,7 @@ import { PageBar } from "../page-bar";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TALK_FIELD_ATTR, TALK_FIELD_LABEL_ATTR, TALK_INSERT_EVENT, toggleTalk, useTalk } from "../../pages/ui/talk";
 import { BOT_STYLES } from "./BotAvatar";
+import { DefaultModelPicker, type DefaultModelChoice } from "./DefaultModel";
 import { presenceLook } from "../../presence/look";
 import { FALLBACK_FORM } from "../../presence/schema";
 import { PresenceView } from "../../presence/ui/PresenceView";
@@ -26,13 +27,15 @@ export const IDEAS: { label: string; text: string }[] = [
 export interface WelcomeLook { shape: string | null; color: string | null; emoji: string }
 
 /** The first-time flow's page: avatar, a title, one question and Create. `onCreate` resolves false when it failed. */
-export function Welcome({ first, look, busy, error, onCreate }: { first: boolean; look: WelcomeLook; busy: boolean; error: string | null; onCreate(goal: string): Promise<boolean> }) {
+export function Welcome({ first, look, defaultModel, busy, error, onCreate }: { first: boolean; look: WelcomeLook; defaultModel?: DefaultModelChoice | null; busy: boolean; error: string | null; onCreate(goal: string, model?: DefaultModelChoice): Promise<boolean> }) {
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState<DefaultModelChoice | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const talk = useTalk(TALK_FIELD);
   const mode = useAppMode();
   const shown = presenceLook({ color: look.color ? { source: "custom", hex: look.color } : { source: "theme" } }, null, mode);
   const dictating = talk.mode === "here";
+  const model = picked ?? defaultModel ?? null;
 
   useLayoutEffect(() => {
     const el = field.current;
@@ -59,7 +62,7 @@ export function Welcome({ first, look, busy, error, onCreate }: { first: boolean
 
   const submit = async () => {
     if (busy) return;
-    await onCreate(text.trim());
+    await (picked ? onCreate(text.trim(), picked) : onCreate(text.trim()));
   };
   const pick = (idea: string) => {
     setText(idea);
@@ -92,13 +95,14 @@ export function Welcome({ first, look, busy, error, onCreate }: { first: boolean
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); }
               }}
               className="block max-h-[220px] min-h-[72px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-6 outline-none placeholder:text-muted-foreground/60 disabled:opacity-60" />
-            <div className="flex items-center gap-1 px-2.5 pb-2.5">
+            <div className="flex items-center gap-1.5 px-2.5 pb-2.5">
               {talk.mode !== "unavailable" ? (
                 <button type="button" className={`flex size-8 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${dictating ? "bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-state-hover hover:text-foreground"}`}
                   aria-label={dictating ? "Stop dictating" : "Dictate"} aria-pressed={dictating} disabled={talk.mode === "elsewhere" || busy} onClick={() => toggleTalk(TALK_FIELD)}>
                   <Icon name={dictating && talk.phase !== "recording" ? "Loading" : "Mic"} className={`size-4 ${dictating && talk.phase !== "recording" ? "animate-spin" : ""}`} />
                 </button>
               ) : null}
+              <DefaultModelPicker value={model} disabled={busy} onChange={setPicked} />
               <span className="flex-1" />
               <button type="submit" disabled={busy}
                 className="inline-flex h-8 items-center gap-1.5 rounded-full bg-foreground pr-3 pl-3.5 text-sm font-medium text-background hover:bg-foreground/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:opacity-60">

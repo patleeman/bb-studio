@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -8,6 +8,14 @@ vi.mock("../../pages/ui/talk", () => ({
   toggleTalk: () => {}, useTalk: () => ({ mode: "unavailable", phase: null }),
 }));
 vi.mock("../../kit/ui/index", () => ({ Icon: () => null }));
+vi.mock("@get-bb/plugin-sdk/app", () => ({
+  experimental_Icon: () => null,
+  useRpc: () => vi.fn(),
+  experimental_useProviders: () => ({ status: "ready", providers: [{ id: "claude", displayName: "Claude" }, { id: "dot", displayName: "ChatGPT Dot" }] }),
+  experimental_ProviderModelPicker: ({ value, disabled, onChange }: { value: { providerId: string; model: string; reasoningLevel: string }; disabled?: boolean; onChange(next: unknown): void }) =>
+    React.createElement("span", { "data-picker": `${value.providerId}/${value.model}`, "data-disabled": String(!!disabled) },
+      React.createElement("button", { type: "button", disabled, onClick: () => onChange({ providerId: "dot", model: "chatgpt-dot", reasoningLevel: "medium" }) }, "pick dot")),
+}));
 
 const { IDEAS, Welcome } = await import("./Onboarding");
 const look = { shape: "blob", color: "#5b8def", emoji: "🤖" };
@@ -67,4 +75,15 @@ test("suggests what Studio does, not thread triage", () => {
   const labels = [...container.querySelectorAll("button[aria-pressed]")].map((each) => each.textContent);
   expect(labels).toEqual(["Watch my projects", "Morning brief", "Plan my week", "Track my tasks"]);
   expect(IDEAS.map((idea) => `${idea.label} ${idea.text}`).join(" ")).not.toMatch(/\b(triage|threads?)\b/i);
+});
+
+test("model picker defaults to defaultModel and passes picked provider/model to onCreate", async () => {
+  const onCreate = vi.fn(async () => true);
+  act(() => root.render(<Welcome first={false} look={look} defaultModel={{ providerId: "claude", model: "claude-sonnet", reasoningLevel: "medium" }} busy={false} error={null} onCreate={onCreate} />));
+  expect(container.querySelector('[data-picker="claude/claude-sonnet"]')).not.toBeNull();
+  act(() => button("pick dot").click());
+  expect(container.querySelector('[data-picker="dot/chatgpt-dot"]')).not.toBeNull();
+  type("Help with my inbox");
+  await act(async () => button("Create Bot").click());
+  expect(onCreate).toHaveBeenCalledWith("Help with my inbox", { providerId: "dot", model: "chatgpt-dot", reasoningLevel: "medium" });
 });
