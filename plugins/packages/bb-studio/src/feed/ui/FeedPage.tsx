@@ -18,8 +18,6 @@ import { keyInScope } from "../../ui/typing-target";
 import { SAFE_HREF } from "../validate";
 import { outcomeWords } from "../actions";
 import { ALL_BOTS_ID, FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
-import { AreasDashboard } from "../../areas/ui/AreasDashboard";
-import { ActivityLog } from "../../areas/ui/ActivityLog";
 import { AskChat } from "./AskChat";
 import { AskView } from "../../ask/ui/AskView";
 import { closeHomeAsk, useHomeAsk } from "../../ask/ui/state";
@@ -52,36 +50,7 @@ function useNow(stepMs = 30_000): number {
   return now;
 }
 
-export type HomeTab = "areas" | "feed" | "log";
-
-export function readHomeTab(search: string = typeof window === "undefined" ? "" : window.location.search, fallback: HomeTab = "areas"): HomeTab {
-  const raw = new URLSearchParams(search).get("tab")?.toLowerCase();
-  if (raw === "areas" || raw === "feed" || raw === "log") return raw;
-  return fallback;
-}
-
-function writeHomeTab(tab: HomeTab): void {
-  if (typeof window === "undefined") return;
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", tab);
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  } catch {
-    // Ignore history errors in restricted test environments.
-  }
-}
-
 export default function FeedPage({ botId }: { botId?: string }) {
-  const [tab, setTabState] = useState<HomeTab>(() => readHomeTab());
-  const setTab = useCallback((next: HomeTab) => {
-    setTabState(next);
-    writeHomeTab(next);
-  }, []);
-  useEffect(() => {
-    const onPop = () => setTabState(readHomeTab());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
   const [timeZone] = useState(userZone);
   const spaces = useLive("bot_spaces", {}, { pollMs: 120_000 });
   const bots = useMemo(() => (Array.isArray(spaces.data?.bots) ? spaces.data.bots : []), [spaces.data]);
@@ -220,7 +189,6 @@ export default function FeedPage({ botId }: { botId?: string }) {
     const take = () => {
       const wanted = takeHomeFocus();
       if (!wanted) return;
-      setTab("feed");
       setFilter(null);
       setQuery(null);
       setFocus(wanted.id);
@@ -281,15 +249,14 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const openSearch = () => { setQuery((current) => current ?? ""); setTimeout(() => searchRef.current?.focus(), 0); };
 
   // One listener for the page's life; it reads the latest render through a ref.
-  const latest = useRef({ tab, focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear, homeAsk });
-  latest.current = { tab, focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear, homeAsk };
+  const latest = useRef({ focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear, homeAsk });
+  latest.current = { focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear, homeAsk };
   const actions = useRef({ select, expand, openSearch, clearHandled, markRead, openLink });
   actions.current = { select, expand, openSearch, clearHandled, markRead, openLink };
   useEffect(() => {
     let chord = 0;
     const onKey = (event: KeyboardEvent) => {
       const state = latest.current;
-      if (state.tab !== "feed") return;
       const doing = actions.current;
       const key = homeKey(event);
       if (!key || !keyInScope(event.target, scopeRef.current)) return;
@@ -380,68 +347,18 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const meeting = focused && (focused.kind === "event" || focused.kind === "invite");
   const paneOpen = detailOpen || !!homeAsk;
 
-  const homeTabs: { id: HomeTab; label: string; count?: number }[] = [
-    { id: "areas", label: "Areas" },
-    { id: "feed", label: "Feed", ...(total > 0 ? { count: total } : {}) },
-    { id: "log", label: "Activity Log" },
-  ];
-
-  const toolbar = (
-    <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-border pb-2">
-      <div role="tablist" aria-label="Home views" data-testid="home-tabs" className="inline-flex items-center gap-1 rounded-md bg-muted/60 p-0.5">
-        {homeTabs.map((entry) => {
-          const active = tab === entry.id;
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-testid={`home-tab-${entry.id}`}
-              onClick={() => setTab(entry.id)}
-              className={`inline-flex h-6 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors ${
-                active
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <span>{entry.label}</span>
-              {entry.count ? <span className="text-[11px] text-muted-foreground tabular-nums">{entry.count}</span> : null}
-            </button>
-          );
-        })}
-      </div>
-      {multiBot ? (
-        <div className="ml-auto flex items-center">
-          <BotScopePills bots={bots} value={effectiveScope} onChange={(next) => { setScope(next); closeDetail(); }} showNeedsYou />
-        </div>
-      ) : null}
-    </div>
-  );
-
   return (
     <BotPageLayout title="Home" testId="feed-page" fill
-      toolbar={toolbar}
+      toolbar={multiBot ? <div className="mb-2 flex items-center"><BotScopePills bots={bots} value={effectiveScope} onChange={(next) => { setScope(next); closeDetail(); }} showNeedsYou /></div> : undefined}
       actions={
         <>
-          {tab === "feed" ? (
-            <span className="hidden items-center gap-1 text-xs text-muted-foreground @3xl/bot-page:flex">Search <Kbd>/</Kbd> · Filter <Kbd>⌘K</Kbd> · Keys <Kbd>?</Kbd></span>
-          ) : null}
+          <span className="hidden items-center gap-1 text-xs text-muted-foreground @3xl/bot-page:flex">Search <Kbd>/</Kbd> · Filter <Kbd>⌘K</Kbd> · Keys <Kbd>?</Kbd></span>
           <button type="button" data-testid="feed-signals-link" onClick={() => void open(SIGNALS_PATH, { source: "botPage", title: "Signals" })}
             className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground">
             <Icon name="Zap" className="size-3.5" />Signals
           </button>
         </>
       }>
-      {tab === "areas" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <AreasDashboard botId={queryBotId === ALL_BOTS_ID ? undefined : queryBotId} />
-        </div>
-      ) : tab === "log" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ActivityLog />
-        </div>
-      ) : (
       <div ref={scopeRef} className="contents">
         {!paneOpen && error ? (
           <p role="alert" className="mx-auto mb-2 w-full max-w-[720px] rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p>
@@ -508,7 +425,6 @@ export default function FeedPage({ botId }: { botId?: string }) {
           </div>
         ) : null}
       </div>
-      )}
     </BotPageLayout>
   );
 }

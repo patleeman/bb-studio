@@ -279,9 +279,6 @@ const ALLOWED = new Set([
   "src/feed/ui/HeadsUp.tsx",
   // Hand off to thread (header button, ⌥⌘↵) opens the thread an Instant chat became: it opens no item.
   "src/ask/ui/Handoff.tsx",
-  // Transcript jumps with #msg=<seq> open the thread at that exact message in the main view.
-  "src/areas/ui/AreasDashboard.tsx",
-  "src/areas/ui/ActivityLog.tsx",
 ]);
 const LOW_LEVEL = /\b(?:openAppPath|useOpenMain|useOpenThreadTab|openWorkspaceItem)\s*\(/;
 
