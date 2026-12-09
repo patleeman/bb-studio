@@ -61,6 +61,50 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(app.staticTexts["This is Juniper's Main now"].waitForExistence(timeout: 10))
     }
 
+    func testDeleteBotHiddenForPrimaryAndDeletesSecondaryAfterConfirmation() {
+        app.launchArguments = ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list", "-qaExpandAllBots"]
+        app.launchOffline()
+        XCTAssertTrue(app.openConversations(timeout: 30), "Conversations tab opens")
+
+        // Primary Bot (Juniper) controls must NOT show Delete Bot
+        let primaryControls = app.buttons["botControls"]
+        XCTAssertTrue(primaryControls.waitForExistence(timeout: 10), "Juniper controls button")
+        primaryControls.tap()
+        XCTAssertTrue(app.buttons["botStop"].waitForExistence(timeout: 5), "Juniper controls menu opened")
+        XCTAssertFalse(app.buttons["botDelete"].exists, "primary Bot must not show Delete Bot")
+        // Dismiss menu
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["botStop"].waitForNonExistence(timeout: 5))
+
+        // Secondary Bot (Home) controls MUST show Delete Bot and require confirmation
+        let homeHeader = any("botGroupHeader-bot_home")
+        app.scrollConversations(to: homeHeader)
+        XCTAssertTrue(homeHeader.exists, "Home Bot section visible")
+        let homeControls = app.buttons["botControls-bot_home"]
+        XCTAssertTrue(homeControls.waitForExistence(timeout: 5), "Home controls button")
+        homeControls.tap()
+        let deleteButton = app.buttons["botDelete"]
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "secondary Bot shows Delete Bot")
+        deleteButton.tap()
+
+        // Confirmation alert appears; Cancel keeps the Bot
+        let alert = app.alerts["Delete Home?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Delete Bot confirmation alert")
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Library items are kept")).firstMatch.exists)
+        alert.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(homeHeader.exists, "Cancel keeps Home Bot in the list")
+
+        // Confirming Delete Bot removes Home from the list while primary Bot remains
+        homeControls.tap()
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
+        deleteButton.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Delete Bot"].firstMatch.tap()
+        XCTAssertTrue(homeHeader.waitForNonExistence(timeout: 10), "deleted Bot disappears from the list")
+        XCTAssertTrue(any("botGroupHeader-bot_juniper").exists, "primary Bot remains visible")
+    }
+
     private func shot(_ name: String) {
         guard let folder = ProcessInfo.processInfo.environment["CONTROLS_OUT"] else { return }
         sleep(1)

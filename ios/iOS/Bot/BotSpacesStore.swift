@@ -192,6 +192,32 @@ final class BotSpacesStore: ObservableObject {
         }
     }
 
+    /// Permanently removes a non-primary Bot (`bot_remove`), removes it immediately from
+    /// local state and cache, and refreshes spaces from the server.
+    @discardableResult
+    func removeBot(botId: String) async throws -> BotRemoveResult {
+        if let existing = spaces?.bots.first(where: { $0.id == botId }), existing.primary {
+            throw BBError(status: 400, message: "The primary Bot cannot be deleted.")
+        }
+        guard let client, client.baseURL == serverURL else {
+            throw BBError(status: 0, message: "No active Studio client.")
+        }
+        let result = try await client.removeBot(botId: botId)
+        unwatch(botId)
+        views.removeValue(forKey: botId)
+        BotSpacesCache.removeView(botId, serverURL: serverURL)
+        if var current = spaces {
+            current.bots.removeAll { $0.id == botId }
+            if current.currentBotId == botId {
+                current.currentBotId = current.bots.first(where: \.primary)?.id ?? current.bots.first?.id
+            }
+            spaces = current
+            BotSpacesCache.saveSpaces(current, serverURL: serverURL)
+        }
+        await refresh()
+        return result
+    }
+
     /// `paced`: a change signal's refresh, which the energy gate may hold while the phone is idle.
     private func schedule(spaces: Bool = false, views: Set<String> = [], paced: Bool = false) {
         spacesDirty = spacesDirty || spaces

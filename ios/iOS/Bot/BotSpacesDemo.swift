@@ -348,14 +348,14 @@ enum BotSpacesDemo {
         func spacesJSON() -> Data {
             let oneBot = ProcessInfo.processInfo.arguments.contains("-qaOneBot")
             let singleThreadResearch = ProcessInfo.processInfo.arguments.contains("-qaSingleThreadResearch")
-            let (approval, state, order, theme) = lock.withLock { (approvalPending, juniperState, botOrder, chosenTheme) }
+            let (approval, state, order, theme, deleted) = lock.withLock { (approvalPending, juniperState, botOrder, chosenTheme, deletedBots) }
             let singleThreadSuffix = singleThreadResearch ? #","singleThread":true"# : ""
             let entries: [(id: String, json: String)] = [
                 ("bot_juniper", ##"{"id":"bot_juniper","name":"Juniper","avatar":"🌿","shape":"blob","color":"#2ba59a","primary":true,"mainThreadId":"\##(BotDemo.threadId)","needsYou":\##(approval),"activity":{"turn":false,"workers":1},"state":"\##(state)"}"##),
                 ("bot_home", ##"{"id":"bot_home","name":"Home","avatar":"🏠","shape":"star","color":"#e0803a","primary":false,"mainThreadId":"thr_home_main","needsYou":true,"activity":{"turn":false,"workers":0}}"##),
                 ("bot_research", ##"{"id":"bot_research","name":"Research","avatar":"🔭","shape":"hexagon","color":"#5b6ee1","primary":false,"mainThreadId":"thr_research_main","needsYou":false,"activity":{"turn":false,"workers":0}\##(singleThreadSuffix)}"##),
             ]
-            let filtered = oneBot ? [entries[0]] : entries
+            let filtered = (oneBot ? [entries[0]] : entries).filter { !deleted.contains($0.id) }
             let byId = Dictionary(uniqueKeysWithValues: filtered.map { ($0.id, $0.json) })
             var orderedJSON: [String] = []
             var seen: Set<String> = []
@@ -372,6 +372,8 @@ enum BotSpacesDemo {
 
         private var chosenTheme: String?
         private var botOrder: [String] = []
+        /// Bots deleted via `bot_remove` during a demo session.
+        private var deletedBots: Set<String> = []
         /// Juniper's state for Pause, Resume and Stop (`-qaSpacesDemo`).
         private var juniperState = "active"
         private(set) var mainMadeFrom: String?
@@ -586,6 +588,22 @@ enum BotSpacesDemo {
             case "bot_pause", "bot_resume", "bot_stop":
                 lock.withLock { juniperState = name == "bot_resume" ? "active" : name == "bot_pause" ? "paused" : "stopped" }
                 return ok(["id": "bot_juniper", "name": "Juniper", "state": lock.withLock { juniperState }])
+            case "bot_remove":
+                let botId = (input["botId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !botId.isEmpty else {
+                    return (400, Data(#"{"ok":false,"error":{"message":"botId is required."}}"#.utf8))
+                }
+                if botId == "bot_juniper" {
+                    return (400, Data(#"{"ok":false,"error":{"message":"The primary Bot cannot be deleted."}}"#.utf8))
+                }
+                return lock.withLock {
+                    guard ["bot_home", "bot_research"].contains(botId), !deletedBots.contains(botId) else {
+                        return (404, Data(#"{"ok":false,"error":{"message":"Bot not found."}}"#.utf8))
+                    }
+                    deletedBots.insert(botId)
+                    conversations.removeValue(forKey: botId)
+                    return ok(["deleted": true, "botId": botId, "archivedThreads": 1])
+                }
             case "bot_make_main", "bot_new_main":
                 lock.withLock { mainMadeFrom = threadId.isEmpty ? "new" : threadId }
                 return ok(["id": "bot_juniper", "name": "Juniper"])

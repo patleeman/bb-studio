@@ -24,6 +24,7 @@ public enum Studio {
     public static let bot_make_main = "bot_make_main"
     public static let bot_new_main = "bot_new_main"
     public static let bot_stop = "bot_stop"
+    public static let bot_remove = "bot_remove"
     public static let bot_activity = "bot_activity"
     public static let bot_attention = "bot_attention"
     public static let bot_cache_state = "bot_cache_state"
@@ -215,6 +216,8 @@ public enum Studio {
   public typealias BotGet = BotGetOutput
 
   public typealias BotSetAppearance = BotSetAppearanceOutput
+
+  public typealias BotRemove = BotRemoveOutput
 
   public typealias BotCore = BotCoreOutput
 
@@ -2135,6 +2138,18 @@ public enum Studio {
     public init(bot: BotSetAppearanceOutputBot? = nil, run: BotSetAppearanceOutputRun? = nil) {
       self.bot = bot
       self.run = run
+    }
+  }
+
+  public struct BotRemoveOutput: Sendable, Hashable, Codable {
+    public var deleted: Bool?
+    public var botId: String?
+    public var archivedThreads: Int?
+
+    public init(deleted: Bool? = nil, botId: String? = nil, archivedThreads: Int? = nil) {
+      self.deleted = deleted
+      self.botId = botId
+      self.archivedThreads = archivedThreads
     }
   }
 

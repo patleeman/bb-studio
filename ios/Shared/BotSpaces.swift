@@ -156,6 +156,24 @@ public struct BotReorderResponse: Codable, Hashable, Sendable {
     }
 }
 
+public struct BotRemoveResult: Codable, Hashable, Sendable {
+    public var deleted: Bool
+    public var botId: String
+    public var archivedThreads: Int
+
+    public init(deleted: Bool, botId: String, archivedThreads: Int) {
+        self.deleted = deleted
+        self.botId = botId
+        self.archivedThreads = archivedThreads
+    }
+
+    public init(_ wire: Studio.BotRemoveOutput) {
+        deleted = wire.deleted ?? false
+        botId = wire.botId ?? ""
+        archivedThreads = Int(wire.archivedThreads ?? 0)
+    }
+}
+
 public struct BotConversation: Codable, Hashable, Sendable, Identifiable {
     public struct Parent: Codable, Hashable, Sendable {
         public var threadId: String
@@ -424,6 +442,10 @@ public enum BotSpacesCache {
         DiskCache.save(view, as: viewKey(botId), serverURL: serverURL)
     }
 
+    public static func removeView(_ botId: String, serverURL: URL) {
+        DiskCache.remove(viewKey(botId), serverURL: serverURL)
+    }
+
     public static func clear(botIds: [String], serverURL: URL) {
         DiskCache.remove(spacesKey, serverURL: serverURL)
         for botId in botIds { DiskCache.remove(viewKey(botId), serverURL: serverURL) }
@@ -451,6 +473,22 @@ extension BBClient {
         guard output.ok else {
             throw BBError(status: 0, message: "Server did not confirm Bot reorder.")
         }
+    }
+
+    /// Permanently removes a non-primary Bot (`bot_remove`): stops it, archives its
+    /// conversations in BB, removes its Feed items, and keeps Library items.
+    @discardableResult
+    public func removeBot(botId: String) async throws -> BotRemoveResult {
+        let output: Studio.BotRemoveOutput = try await rpc(
+            "studio",
+            Studio.Method.bot_remove,
+            ["botId": .string(botId)]
+        )
+        let result = BotRemoveResult(output)
+        guard result.deleted else {
+            throw BBError(status: 0, message: "Server did not confirm Bot removal.")
+        }
+        return result
     }
 }
 

@@ -30,7 +30,7 @@ struct ConversationsView: View {
                     botSection(for: sectionBot)
                 }
             } else {
-                Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
+                Section { HomeBotHeader(bot: bot, view: view, store: store, compact: column, refresh: { await store.refresh() }) }
                     .listRowBackground(Color.clear)
                 conversations(for: bot)
             }
@@ -82,6 +82,7 @@ struct ConversationsView: View {
                 bot: sectionBot,
                 isPrimaryShown: sectionBot.id == bot.id,
                 view: sectionView,
+                store: store,
                 compact: column,
                 collapsed: isCollapsed,
                 onToggle: { withAnimation(.snappy) { collapse.toggle(sectionBot.id) } },
@@ -266,6 +267,7 @@ struct BotGroupHeaderRow: View {
     let bot: BotSpace
     let isPrimaryShown: Bool
     let view: BotThreadsView?
+    var store: BotSpacesStore = .shared
     var compact = false
     let collapsed: Bool
     let onToggle: () -> Void
@@ -313,7 +315,7 @@ struct BotGroupHeaderRow: View {
             }
 
             if !compact {
-                BotControlsMenu(bot: bot, view: view, refresh: refresh, onReorder: onReorder,
+                BotControlsMenu(bot: bot, view: view, store: store, refresh: refresh, onReorder: onReorder,
                                 identifier: isPrimaryShown ? "botControls" : "botControls-\(bot.id)")
             }
 
@@ -386,6 +388,7 @@ struct BotGroupHeaderRow: View {
 struct HomeBotHeader: View {
     let bot: BotSpace
     let view: BotThreadsView?
+    var store: BotSpacesStore = .shared
     /// The flat Duo's narrow column: a small still, and the controls only in the name's menu.
     var compact = false
     var refresh: () async -> Void
@@ -416,7 +419,7 @@ struct HomeBotHeader: View {
                     .accessibilityIdentifier("homeBotStatus")
             }
             Spacer(minLength: 0)
-            if !compact { BotControlsMenu(bot: bot, view: view, refresh: refresh) }
+            if !compact { BotControlsMenu(bot: bot, view: view, store: store, refresh: refresh) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("homeBot")

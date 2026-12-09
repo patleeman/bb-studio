@@ -24,16 +24,21 @@ extension BBClient {
 
 /// The Bot's controls, as on the desktop's header and Bot settings: Memory
 /// (with its usage), Pause or Resume, Stop… (it also stops the threads the
-/// Bot started and its schedules), the Main conversation picker, and New Main.
+/// Bot started and its schedules), Delete Bot (non-primary Bots only), the Main
+/// conversation picker, and New Main.
 struct BotControlsMenu: View {
     let bot: BotSpace
     let view: BotThreadsView?
+    var store: BotSpacesStore = .shared
     var refresh: () async -> Void
     var onReorder: (() -> Void)? = nil
     var identifier: String = "botControls"
     @EnvironmentObject private var app: AppModel
     @State private var stopping = false
     @State private var startingMain = false
+    @State private var deleting = false
+    @State private var deletingInFlight = false
+    @State private var deleteError: String?
 
     private var mainId: String? { view?.main?.threadId ?? bot.mainThreadId }
 
@@ -54,6 +59,10 @@ struct BotControlsMenu: View {
             }
             Button(role: .destructive) { stopping = true } label: { Label("Stop…", systemImage: "stop") }
                 .accessibilityIdentifier("botStop")
+            if !bot.primary {
+                Button(role: .destructive) { deleting = true } label: { Label("Delete Bot", systemImage: "trash") }
+                    .accessibilityIdentifier("botDelete")
+            }
             if !bot.isSingleThread {
                 Divider()
                 Menu {
@@ -77,6 +86,7 @@ struct BotControlsMenu: View {
         } label: {
             Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(.rect)
         }
+        .disabled(deletingInFlight)
         .accessibilityLabel("\(bot.name) settings")
         .accessibilityIdentifier(identifier)
         .confirmationDialog("Stop \(bot.name)?", isPresented: $stopping, titleVisibility: .visible) {
@@ -89,11 +99,43 @@ struct BotControlsMenu: View {
         } message: {
             Text("A fresh conversation becomes the Main. The current one stays as an ordinary conversation.")
         }
+        .alert("Delete \(bot.name)?", isPresented: $deleting) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete Bot", role: .destructive) { removeBot() }
+                .accessibilityIdentifier("botDeleteConfirm")
+        } message: {
+            Text("Stops \(bot.name), archives its conversations in BB, removes its Feed items, and removes it from your Bot list. Library items are kept.")
+        }
+        .alert("Couldn't delete \(bot.name)", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+            Button("OK", role: .cancel) { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
+        }
     }
 
     private func act(_ action: BotInfo.Action) {
         run(action == .resume ? "It didn't resume" : action == .pause ? "It didn't pause" : "It didn't stop") {
             try await app.client.setBotSpaceState(action, botId: bot.id)
+        }
+    }
+
+    private func removeBot() {
+        guard !deletingInFlight else { return }
+        deletingInFlight = true
+        let botId = bot.id
+        let botName = bot.name
+        let serverURL = app.client.baseURL
+        Task {
+            do {
+                _ = try await store.removeBot(botId: botId)
+                Router.shared.didRemoveBot(botId, store: store)
+                BotCollapseStore.shared.setCollapsed(botId, false)
+            } catch {
+                let message = BBClient.describe(error, server: serverURL)
+                deleteError = message
+                app.flash("It didn't delete \(botName): \(message)")
+            }
+            deletingInFlight = false
         }
     }
 

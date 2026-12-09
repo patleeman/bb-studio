@@ -455,6 +455,141 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertTrue(BotSpaces.multiThreadBots(in: onlyDot).isEmpty)
         XCTAssertEqual(BotSpaces.initialNewConversationBotId(requested: nil, shown: "bot_dot", bots: onlyDot), "")
     }
+
+    // MARK: Delete Bot (`bot_remove`)
+
+    func testRemoveBotRPCEncodingAndDecoding() async throws {
+        let recorded = LockBox<(method: String, path: String, body: JSONValue?)?>(nil)
+        let client = BBClient(baseURL: server)
+        client.transport = { method, path, body in
+            let decoded = try body.map { try JSONDecoder().decode(JSONValue.self, from: $0) }
+            recorded.set((method, path, decoded))
+            return (200, Data(#"{"ok":true,"result":{"deleted":true,"botId":"bot_b","archivedThreads":3}}"#.utf8))
+        }
+
+        let result = try await client.removeBot(botId: "bot_b")
+        XCTAssertEqual(result, BotRemoveResult(deleted: true, botId: "bot_b", archivedThreads: 3))
+        let call = try XCTUnwrap(recorded.get())
+        XCTAssertEqual(call.method, "POST")
+        XCTAssertTrue(call.path.hasSuffix("/rpc/bot_remove"), "path: \(call.path)")
+        XCTAssertEqual(call.body?["botId"]?.stringValue, "bot_b")
+
+        // deleted: false throws
+        client.transport = { _, _, _ in
+            (200, Data(#"{"ok":true,"result":{"deleted":false,"botId":"bot_b","archivedThreads":0}}"#.utf8))
+        }
+        do {
+            _ = try await client.removeBot(botId: "bot_b")
+            XCTFail("Expected removeBot to throw when deleted is false")
+        } catch {
+            // Expected
+        }
+
+        // HTTP 400 error throws
+        client.transport = { _, _, _ in
+            (400, Data(#"{"ok":false,"error":{"message":"The primary Bot cannot be deleted."}}"#.utf8))
+        }
+        do {
+            _ = try await client.removeBot(botId: "bot_a")
+            XCTFail("Expected removeBot to throw on HTTP 400")
+        } catch {
+            // Expected
+        }
+    }
+
+    @MainActor
+    func testBotSpacesStoreRemoveBotGuardsPrimaryUpdatesStoreAndReconcilesRouter() async throws {
+        let spaces = try Self.makeSpaces()
+        let viewA = try Self.makeView("bot_a", threadId: "thr_a_main")
+        let viewB = try Self.makeView("bot_b", threadId: "thr_b_main")
+        let removedIds = LockBox<Set<String>>([])
+        let shouldFail = LockBox<Bool>(false)
+        let rpcCount = LockBox<Int>(0)
+
+        let client = BBClient(baseURL: server)
+        client.transport = { _, path, body in
+            let method = String(path.split(separator: "/").last ?? "")
+            let input = try body.map { try JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
+            switch method {
+            case "bot_remove":
+                rpcCount.set(rpcCount.get() + 1)
+                if shouldFail.get() {
+                    return (500, Data(#"{"ok":false,"error":{"message":"remove failed"}}"#.utf8))
+                }
+                let botId = input["botId"]?.stringValue ?? ""
+                var next = removedIds.get()
+                next.insert(botId)
+                removedIds.set(next)
+                return (200, Data(#"{"ok":true,"result":{"deleted":true,"botId":"\#(botId)","archivedThreads":2}}"#.utf8))
+            case "bot_spaces":
+                let removed = removedIds.get()
+                let items: [(String, String)] = [
+                    ("bot_a", #"{"id":"bot_a","name":"Ada","avatar":"A","primary":true,"mainThreadId":"thr_a_main","needsYou":false,"activity":{"turn":false,"workers":1}}"#),
+                    ("bot_b", #"{"id":"bot_b","name":"Bea","avatar":"B","primary":false,"mainThreadId":"thr_b_main","needsYou":true,"activity":{"turn":true,"workers":0}}"#),
+                    ("bot_c", #"{"id":"bot_c","name":"Cy","avatar":"C","primary":false,"mainThreadId":"thr_c_main","needsYou":false,"state":"paused","activity":{"turn":false,"workers":0}}"#),
+                ]
+                let remaining = items.filter { !removed.contains($0.0) }.map(\.1).joined(separator: ",")
+                let json = #"{"bots":[\#(remaining)],"currentBotId":"bot_a"}"#
+                return (200, Data(#"{"ok":true,"result":\#(json)}"#.utf8))
+            case "bot_threads_view":
+                let botId = input["botId"]?.stringValue ?? "bot_a"
+                let json = #"{"botId":"\#(botId)","conversations":[{"threadId":"thr_\#(botId)_main","title":"Main","isMain":true,"forkedFrom":null,"projectId":"proj_\#(botId)","updatedAt":1000,"latest":null,"running":false,"needsYou":null,"mirrored":false}],"workers":[]}"#
+                return (200, Data(#"{"ok":true,"result":\#(json)}"#.utf8))
+            default:
+                return (200, Data(#"{"ok":true,"result":{}}"#.utf8))
+            }
+        }
+
+        let store = BotSpacesStore(serverURL: server, gate: EnergyGate(watchKeyboard: false))
+        store.attach(client: client, realtime: nil)
+        store.seedForDemo(spaces, views: ["bot_a": viewA, "bot_b": viewB])
+        store.watch("bot_b", fetch: false)
+        BotSpacesCache.saveSpaces(spaces, serverURL: server)
+        BotSpacesCache.saveView(viewB, botId: "bot_b", serverURL: server)
+
+        // Primary Bot guard refuses locally without hitting the server
+        do {
+            _ = try await store.removeBot(botId: "bot_a")
+            XCTFail("Expected primary Bot deletion to be refused")
+        } catch {
+            // Expected
+        }
+        XCTAssertEqual(rpcCount.get(), 0)
+        XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_a", "bot_b", "bot_c"])
+
+        // Server error leaves store untouched
+        shouldFail.set(true)
+        do {
+            _ = try await store.removeBot(botId: "bot_b")
+            XCTFail("Expected server error to propagate")
+        } catch {
+            // Expected
+        }
+        XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_a", "bot_b", "bot_c"])
+        XCTAssertNotNil(store.view(for: "bot_b"))
+
+        // Success removes Bot from store, views, watched, and cache
+        shouldFail.set(false)
+        let router = Router()
+        router.shownBotId = "bot_b"
+        router.feedScope = "bot_b"
+        router.openConversation("thr_b_main")
+
+        let result = try await store.removeBot(botId: "bot_b")
+        XCTAssertEqual(result, BotRemoveResult(deleted: true, botId: "bot_b", archivedThreads: 2))
+        XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_a", "bot_c"])
+        XCTAssertNil(store.view(for: "bot_b"))
+        XCTAssertFalse(store.watched.contains("bot_b"))
+        XCTAssertEqual(BotSpacesCache.loadSpaces(serverURL: server)?.bots.map(\.id), ["bot_a", "bot_c"])
+        XCTAssertNil(BotSpacesCache.loadView("bot_b", serverURL: server))
+
+        // Router reconciles back to primary Bot and clears stale route/scope
+        router.didRemoveBot("bot_b", store: store)
+        XCTAssertEqual(router.shownBotId, "bot_a")
+        XCTAssertNil(router.conversation)
+        XCTAssertTrue(router.path.isEmpty)
+        XCTAssertNil(router.feedScope)
+    }
 }
 
 private final class LockBox<T>: @unchecked Sendable {
