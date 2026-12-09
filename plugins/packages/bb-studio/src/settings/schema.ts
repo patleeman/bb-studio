@@ -85,7 +85,7 @@ export const STUDIO_SETTINGS = {
 
   // Images
   imageGenProvider: { group: "images", type: "select", label: "Provider", options: ["openai", "google"], optionLabels: { openai: "OpenAI", google: "Google" }, default: "openai" },
-  imageGenOpenaiModel: { group: "images", type: "string", label: "OpenAI model", description: "Default: gpt-image-1.", default: "gpt-image-1", maxLength: 100 },
+  imageGenOpenaiModel: { group: "images", type: "string", label: "OpenAI model", description: "gpt-image-1 family model. Default: gpt-image-1.", default: "gpt-image-1", maxLength: 100 },
   imageGenGoogleModel: { group: "images", type: "string", label: "Google model", description: "Gemini or Imagen model. Default: gemini-2.5-flash-image.", default: "gemini-2.5-flash-image", maxLength: 100 },
 
   // Advanced

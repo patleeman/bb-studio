@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { BuiltinArtifacts } from "../artifacts/server";
 import { displayTitle } from "../artifacts/server/store";
 import { geminiKey } from "../gemini-key";
+import type { GuardOptions } from "../guarded-fetch";
 import { errorMessage } from "../kit/format";
 import { openaiKey } from "../openai-key";
 import { generateGoogleImages } from "./google";
@@ -65,10 +66,23 @@ export interface MakeImageDeps {
   artifacts: Pick<BuiltinArtifacts, "store" | "saveBytes">;
   getSettings: () => Record<string, unknown>;
   isAskThread?: (threadId: string) => boolean;
-  askCounts?: Map<string, number>;
+  /** In-flight reservation count per Ask thread (combined with persisted SQLite image artifacts). */
+  askInFlight?: Map<string, number>;
   env?: NodeJS.ProcessEnv;
   fetchFn?: FetchFn;
+  guardOptions?: GuardOptions;
+  maxDownloadBytes?: number;
   timeoutMs?: number;
+}
+
+function normalizeMime(mime: string | undefined | null): string {
+  return (mime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+function countThreadImageArtifacts(artifacts: MakeImageDeps["artifacts"], threadId: string): number {
+  return artifacts.store
+    .list({ threadId, includeArchived: true })
+    .filter((artifact) => ALLOWED_EDIT_MIMES.has(normalizeMime(artifact.version.mime))).length;
 }
 
 function defaultTitleFromPrompt(prompt: string): string {
@@ -95,7 +109,7 @@ function resolveEditSource(artifacts: MakeImageDeps["artifacts"], editFrom: stri
   if (!artifact) {
     throw new Error(`Artifact ${editFrom} not found.`);
   }
-  const mime = artifact.version.mime.toLowerCase().split(";")[0]?.trim() ?? "";
+  const mime = normalizeMime(artifact.version.mime);
   if (!ALLOWED_EDIT_MIMES.has(mime)) {
     throw new Error(`Artifact ${editFrom} is ${artifact.version.mime || "not an image"}; editFrom only supports PNG, JPEG, or WebP image artifacts.`);
   }
@@ -146,21 +160,24 @@ export async function runMakeImage(
 
   const threadId = context.threadId ?? null;
   const isAsk = !!threadId && !!deps.isAskThread?.(threadId);
-  const askCounts = deps.askCounts;
+  const askInFlight = deps.askInFlight;
   let reserved = 0;
 
-  if (isAsk && threadId && askCounts) {
-    const used = askCounts.get(threadId) ?? 0;
+  if (isAsk && threadId) {
+    const persisted = countThreadImageArtifacts(deps.artifacts, threadId);
+    const pending = askInFlight?.get(threadId) ?? 0;
+    const used = persisted + pending;
     if (used + n > ASK_IMAGE_CAP) {
       throw new Error(
         `Instant chats can generate at most ${ASK_IMAGE_CAP} images per thread (${used} already generated, requested ${n}). Hand off to a thread to generate more.`,
       );
     }
-    askCounts.set(threadId, used + n);
-    reserved = n;
+    if (askInFlight) {
+      askInFlight.set(threadId, pending + n);
+      reserved = n;
+    }
   }
 
-  let images;
   try {
     const request = {
       prompt: input.prompt,
@@ -171,64 +188,62 @@ export async function runMakeImage(
       editFrom: editSource,
       timeoutMs: deps.timeoutMs ?? DEFAULT_IMAGE_GEN_TIMEOUT_MS,
     };
-    images =
+    const images =
       provider === "google"
         ? await generateGoogleImages(request, geminiKey(settings, env), deps.fetchFn)
-        : await generateOpenAiImages(request, openaiKey(settings, env), deps.fetchFn);
-  } catch (error) {
-    if (reserved > 0 && threadId && askCounts) {
-      const current = askCounts.get(threadId) ?? 0;
-      const next = Math.max(0, current - reserved);
-      if (next === 0) askCounts.delete(threadId);
-      else askCounts.set(threadId, next);
+        : await generateOpenAiImages(request, openaiKey(settings, env), {
+            fetchFn: deps.fetchFn,
+            guardOptions: deps.guardOptions,
+            maxDownloadBytes: deps.maxDownloadBytes,
+          });
+
+    const baseTitle = input.title?.trim() || defaultTitleFromPrompt(input.prompt);
+    const saved: MakeImageResult["artifacts"] = [];
+    for (let i = 0; i < images.length; i++) {
+      const img = images[i]!;
+      const normalizedMime = normalizeMime(img.mime);
+      const mime = ALLOWED_EDIT_MIMES.has(normalizedMime) ? normalizedMime : "image/png";
+      const ext = EXT_BY_MIME[mime] ?? "png";
+      const itemTitle = images.length > 1 ? `${baseTitle} (${i + 1})` : baseTitle;
+      const fileName = slugFileName(baseTitle, ext, i, images.length);
+      const description = `Generated with ${provider} (${model}): ${input.prompt.slice(0, 300)}`;
+      const result = deps.artifacts.saveBytes({
+        bytes: img.bytes,
+        name: fileName,
+        mime,
+        title: itemTitle,
+        description,
+        projectId: context.projectId ?? null,
+        threadId,
+        by: "agent",
+      });
+      saved.push({
+        id: result.artifact.id,
+        title: displayTitle(result.artifact),
+        directive: `::artifact{id="${result.artifact.id}"}`,
+      });
     }
-    throw error;
-  }
 
-  if (reserved > 0 && threadId && askCounts && images.length !== reserved) {
-    const current = askCounts.get(threadId) ?? 0;
-    askCounts.set(threadId, Math.max(0, current - reserved + images.length));
+    return {
+      provider,
+      model,
+      artifacts: saved,
+      note: 'Put each ::artifact{id="..."} on its own line in your reply so the image renders inline.',
+    };
+  } finally {
+    if (reserved > 0 && threadId && askInFlight) {
+      const next = (askInFlight.get(threadId) ?? 0) - reserved;
+      if (next <= 0) askInFlight.delete(threadId);
+      else askInFlight.set(threadId, next);
+    }
   }
-
-  const baseTitle = input.title?.trim() || defaultTitleFromPrompt(input.prompt);
-  const saved: MakeImageResult["artifacts"] = [];
-  for (let i = 0; i < images.length; i++) {
-    const img = images[i]!;
-    const mime = ALLOWED_EDIT_MIMES.has(img.mime) ? img.mime : "image/png";
-    const ext = EXT_BY_MIME[mime] ?? "png";
-    const itemTitle = images.length > 1 ? `${baseTitle} (${i + 1})` : baseTitle;
-    const fileName = slugFileName(baseTitle, ext, i, images.length);
-    const description = `Generated with ${provider} (${model}): ${input.prompt.slice(0, 300)}`;
-    const result = deps.artifacts.saveBytes({
-      bytes: img.bytes,
-      name: fileName,
-      mime,
-      title: itemTitle,
-      description,
-      projectId: context.projectId ?? null,
-      threadId,
-      by: "agent",
-    });
-    saved.push({
-      id: result.artifact.id,
-      title: displayTitle(result.artifact),
-      directive: `::artifact{id="${result.artifact.id}"}`,
-    });
-  }
-
-  return {
-    provider,
-    model,
-    artifacts: saved,
-    note: 'Put each ::artifact{id="..."} on its own line in your reply so the image renders inline.',
-  };
 }
 
 export function registerImageGenTool(
   bb: BbPluginApi,
-  deps: Omit<MakeImageDeps, "askCounts">,
+  deps: Omit<MakeImageDeps, "askInFlight">,
 ) {
-  const askCounts = new Map<string, number>();
+  const askInFlight = new Map<string, number>();
 
   bb.agents.registerTool({
     name: MAKE_IMAGE_TOOL,
@@ -240,7 +255,7 @@ export function registerImageGenTool(
     async execute(input, context) {
       try {
         const result = await runMakeImage(
-          { ...deps, askCounts },
+          { ...deps, askInFlight },
           input,
           { threadId: context.threadId, projectId: context.projectId ?? null },
         );
@@ -251,5 +266,5 @@ export function registerImageGenTool(
     },
   });
 
-  return { askCounts };
+  return { askInFlight };
 }

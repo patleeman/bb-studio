@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { memoryStore } from "../artifacts/test/db";
 import type { BuiltinArtifacts } from "../artifacts/server";
+import type { GuardOptions } from "../guarded-fetch";
 import { ASK_READS, ON_DEMAND_EXTRAS, scopeTools, type ScopeKind } from "../tool-scope";
 import { ASK_IMAGE_CAP, MAKE_IMAGE_TOOL, runMakeImage, type FetchFn } from "./index";
 
@@ -85,14 +86,21 @@ describe("make_image — OpenAI provider", () => {
     expect(new Uint8Array(artifacts.store.bytes(stored!.version.sha256)!)).toEqual(PNG_BYTES);
   });
 
-  it("falls back to downloading when OpenAI returns a URL instead of b64_json", async () => {
+  it("downloads OpenAI URL fallback through guardedFetch, following HTTPS redirects and normalizing MIME", async () => {
     const { artifacts } = makeArtifactsHarness();
-    const fetchMock = vi.fn<FetchFn>(async (input) => {
-      if (String(input).includes("/v1/images/generations")) {
-        return jsonResponse({ data: [{ url: "https://cdn.openai.test/img.png" }] });
+    const fetchMock = vi.fn<FetchFn>(async () =>
+      jsonResponse({ data: [{ url: "https://cdn.openai.test/redirect.png" }] }),
+    );
+    const transport = vi.fn(async (url: URL) => {
+      if (url.pathname === "/redirect.png") {
+        return new Response(null, { status: 302, headers: { location: "https://media.openai.test/final.png" } });
       }
-      return new Response(PNG_BYTES, { status: 200, headers: { "content-type": "image/png" } });
+      return new Response(PNG_BYTES, { status: 200, headers: { "content-type": "IMAGE/PNG; charset=binary" } });
     });
+    const guardOptions: GuardOptions = {
+      resolve: async () => ["93.184.216.34"],
+      transport,
+    };
 
     const result = await runMakeImage(
       {
@@ -100,14 +108,81 @@ describe("make_image — OpenAI provider", () => {
         getSettings: () => ({ openaiApiKey: "sk-test" }),
         env: {},
         fetchFn: fetchMock,
+        guardOptions,
       },
       { prompt: "Minimal icon", aspect: "portrait" },
     );
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(transport).toHaveBeenCalledTimes(2);
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)).size).toBe("1024x1536");
     const stored = artifacts.store.get(result.artifacts[0]!.id)!;
+    expect(stored.version.mime).toBe("image/png");
     expect(new Uint8Array(artifacts.store.bytes(stored.version.sha256)!)).toEqual(PNG_BYTES);
+  });
+
+  it("blocks SSRF private IPs, non-HTTPS redirects, and oversized downloads in OpenAI URL fallback", async () => {
+    const { artifacts } = makeArtifactsHarness();
+
+    // Private/metadata IP blocked by guardedFetch
+    const privateFetch = vi.fn<FetchFn>(async () =>
+      jsonResponse({ data: [{ url: "https://169.254.169.254/latest/meta-data/" }] }),
+    );
+    const transportSpy = vi.fn();
+    await expect(
+      runMakeImage(
+        {
+          artifacts,
+          getSettings: () => ({ openaiApiKey: "sk-test" }),
+          env: {},
+          fetchFn: privateFetch,
+          guardOptions: { transport: transportSpy },
+        },
+        { prompt: "SSRF test" },
+      ),
+    ).rejects.toThrow(/Refused to download generated image/);
+    expect(transportSpy).not.toHaveBeenCalled();
+
+    // Non-HTTPS redirect blocked
+    const redirectFetch = vi.fn<FetchFn>(async () =>
+      jsonResponse({ data: [{ url: "https://cdn.openai.test/start" }] }),
+    );
+    await expect(
+      runMakeImage(
+        {
+          artifacts,
+          getSettings: () => ({ openaiApiKey: "sk-test" }),
+          env: {},
+          fetchFn: redirectFetch,
+          guardOptions: {
+            resolve: async () => ["93.184.216.34"],
+            transport: async () => new Response(null, { status: 302, headers: { location: "http://cdn.openai.test/downgraded" } }),
+          },
+        },
+        { prompt: "Redirect test" },
+      ),
+    ).rejects.toThrow(/non-HTTPS/);
+
+    // Byte cap exceeded (streamed body without Content-Length)
+    const oversizedFetch = vi.fn<FetchFn>(async () =>
+      jsonResponse({ data: [{ url: "https://cdn.openai.test/huge.png" }] }),
+    );
+    await expect(
+      runMakeImage(
+        {
+          artifacts,
+          getSettings: () => ({ openaiApiKey: "sk-test" }),
+          env: {},
+          fetchFn: oversizedFetch,
+          maxDownloadBytes: 5,
+          guardOptions: {
+            resolve: async () => ["93.184.216.34"],
+            transport: async () => new Response(PNG_BYTES, { status: 200, headers: { "content-type": "image/png" } }),
+          },
+        },
+        { prompt: "Huge image" },
+      ),
+    ).rejects.toThrow(/exceeds the .* artifact size limit/);
   });
 
   it("edits an existing image artifact via OpenAI multipart edits endpoint", async () => {
@@ -152,7 +227,7 @@ describe("make_image — OpenAI provider", () => {
 });
 
 describe("make_image — Google provider", () => {
-  it("generates multiple images with Gemini generateContent and maps aspect ratio", async () => {
+  it("generates multiple images with Gemini generateContent and maps aspect ratio to 4:3", async () => {
     const { artifacts } = makeArtifactsHarness();
     const fetchMock = vi.fn<FetchFn>(async () =>
       jsonResponse({
@@ -168,7 +243,7 @@ describe("make_image — Google provider", () => {
         getSettings: () => ({
           geminiApiKey: "gem-key-123",
           imageGenProvider: "google",
-          imageGenGoogleModel: "gemini-2.5-flash-image",
+          imageGenGoogleModel: " gemini-2.5-flash-image ",
         }),
         env: {},
         fetchFn: fetchMock,
@@ -184,7 +259,7 @@ describe("make_image — Google provider", () => {
       contents: [{ parts: [{ text: "Mountain lake at dawn" }] }],
       generationConfig: {
         responseModalities: ["IMAGE"],
-        imageConfig: { aspectRatio: "3:2" },
+        imageConfig: { aspectRatio: "4:3" },
       },
     });
     expect(result.provider).toBe("google");
@@ -193,7 +268,7 @@ describe("make_image — Google provider", () => {
     expect(result.artifacts.map((a) => a.title)).toEqual(["Lake (1)", "Lake (2)"]);
   });
 
-  it("edits an image artifact with Gemini by passing inlineData", async () => {
+  it("edits an image artifact with Gemini by passing inlineData and maps portrait to 3:4", async () => {
     const { artifacts } = makeArtifactsHarness();
     const source = artifacts.saveBytes({
       bytes: PNG_BYTES,
@@ -228,10 +303,10 @@ describe("make_image — Google provider", () => {
       { inlineData: { mimeType: "image/png", data: PNG_B64 } },
       { text: "Make it watercolor" },
     ]);
-    expect(body.generationConfig.imageConfig.aspectRatio).toBe("2:3");
+    expect(body.generationConfig.imageConfig.aspectRatio).toBe("3:4");
   });
 
-  it("uses Imagen predict endpoint for imagen-* models and rejects editFrom", async () => {
+  it("uses Imagen predict endpoint with valid 4:3/3:4/1:1 aspect ratios, rejects editFrom, and validates model name", async () => {
     const { artifacts } = makeArtifactsHarness();
     const fetchMock = vi.fn<FetchFn>(async () =>
       jsonResponse({
@@ -253,7 +328,7 @@ describe("make_image — Google provider", () => {
         env: {},
         fetchFn: fetchMock,
       },
-      { prompt: "Ceramic mug on wood table", n: 2, aspect: "square" },
+      { prompt: "Ceramic mug on wood table", n: 2, aspect: "landscape" },
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -262,7 +337,7 @@ describe("make_image — Google provider", () => {
     expect((init?.headers as Record<string, string>)["x-goog-api-key"]).toBe("gem-key-123");
     expect(JSON.parse(String(init?.body))).toEqual({
       instances: [{ prompt: "Ceramic mug on wood table" }],
-      parameters: { sampleCount: 2, aspectRatio: "1:1" },
+      parameters: { sampleCount: 2, aspectRatio: "4:3" },
     });
     expect(result.artifacts).toHaveLength(2);
 
@@ -282,6 +357,23 @@ describe("make_image — Google provider", () => {
         { prompt: "Change background", editFrom: result.artifacts[0]!.id },
       ),
     ).rejects.toThrow(/Gemini image model/i);
+
+    // Rejects invalid Google model names containing path traversal / slashes
+    await expect(
+      runMakeImage(
+        {
+          artifacts,
+          getSettings: () => ({
+            geminiApiKey: "gem-key-123",
+            imageGenProvider: "google",
+            imageGenGoogleModel: "../other/model",
+          }),
+          env: {},
+          fetchFn: fetchMock,
+        },
+        { prompt: "Invalid model" },
+      ),
+    ).rejects.toThrow(/Invalid Google image model name/);
   });
 });
 
@@ -340,10 +432,11 @@ describe("make_image — validation, keys, and Ask cap", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("enforces the per-thread 8-image cap in Ask threads without capping normal threads", async () => {
+  it("enforces the per-thread 8-image cap in Ask threads, persists across restarts (including archived), and handles concurrent calls", async () => {
     const { artifacts } = makeArtifactsHarness();
-    const askCounts = new Map<string, number>();
+    const askInFlight = new Map<string, number>();
     const fetchMock = vi.fn<FetchFn>(async (_url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
       const n = JSON.parse(String(init?.body)).n as number;
       return jsonResponse({ data: Array.from({ length: n }, () => ({ b64_json: PNG_B64 })) });
     });
@@ -352,39 +445,46 @@ describe("make_image — validation, keys, and Ask cap", () => {
       artifacts,
       getSettings: () => ({ openaiApiKey: "sk-test" }),
       isAskThread: (id: string) => id.startsWith("thr_ask"),
-      askCounts,
+      askInFlight,
       env: {},
       fetchFn: fetchMock,
     };
 
-    // 4 + 4 = 8 succeeds in Ask thread
-    await runMakeImage(deps, { prompt: "Batch 1", n: 4 }, { threadId: "thr_ask_1" });
-    await runMakeImage(deps, { prompt: "Batch 2", n: 4 }, { threadId: "thr_ask_1" });
-    expect(askCounts.get("thr_ask_1")).toBe(ASK_IMAGE_CAP);
+    // Concurrent Promise.all: three n=4 requests -> two succeed (8 images), third is rejected synchronously before fetch
+    const settled = await Promise.allSettled([
+      runMakeImage(deps, { prompt: "Concurrent 1", n: 4 }, { threadId: "thr_ask_1" }),
+      runMakeImage(deps, { prompt: "Concurrent 2", n: 4 }, { threadId: "thr_ask_1" }),
+      runMakeImage(deps, { prompt: "Concurrent 3", n: 4 }, { threadId: "thr_ask_1" }),
+    ]);
+    expect(settled.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+    expect(settled.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(askInFlight.size).toBe(0);
 
-    // 9th image is rejected before calling fetch
-    const callsBefore = fetchMock.mock.calls.length;
+    // Archive one of the 8 artifacts and simulate a plugin restart with a brand-new inFlight map:
+    // the persisted count still sees all 8 (including archived) and refuses a 9th image.
+    const existing = artifacts.store.list({ threadId: "thr_ask_1", includeArchived: true });
+    expect(existing).toHaveLength(ASK_IMAGE_CAP);
+    artifacts.store.setArchived(existing[0]!.id, true);
+
+    const freshInFlight = new Map<string, number>();
     await expect(
-      runMakeImage(deps, { prompt: "Batch 3", n: 1 }, { threadId: "thr_ask_1" }),
+      runMakeImage({ ...deps, askInFlight: freshInFlight }, { prompt: "After restart", n: 1 }, { threadId: "thr_ask_1" }),
     ).rejects.toThrow(/at most 8 images per thread/);
-    expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    // A separate Ask thread has its own cap
-    await runMakeImage(deps, { prompt: "Other ask", n: 2 }, { threadId: "thr_ask_2" });
-    expect(askCounts.get("thr_ask_2")).toBe(2);
-
-    // Failed calls release reserved slots
+    // Failed calls release in-flight slots
     const failingFetch = vi.fn<FetchFn>(async () => new Response("server error", { status: 500 }));
     await expect(
       runMakeImage({ ...deps, fetchFn: failingFetch }, { prompt: "Will fail", n: 4 }, { threadId: "thr_ask_2" }),
     ).rejects.toThrow(/500/);
-    expect(askCounts.get("thr_ask_2")).toBe(2);
+    expect(askInFlight.size).toBe(0);
 
     // Normal threads are not subject to the Ask cap
     for (let i = 0; i < 3; i++) {
       await runMakeImage(deps, { prompt: `Normal ${i}`, n: 4 }, { threadId: "thr_normal" });
     }
-    expect(askCounts.has("thr_normal")).toBe(false);
+    expect(askInFlight.size).toBe(0);
   });
 
   it("scopes make_image as on-demand in normal threads and in Ask", () => {

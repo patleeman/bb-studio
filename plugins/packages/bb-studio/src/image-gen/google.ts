@@ -9,11 +9,12 @@ import {
 } from "./types";
 
 const GOOGLE_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const GOOGLE_MODEL_RE = /^[A-Za-z0-9._-]+$/;
 
 const GOOGLE_ASPECT_RATIO: Record<ImageGenAspect, string> = {
   square: "1:1",
-  landscape: "3:2",
-  portrait: "2:3",
+  landscape: "4:3",
+  portrait: "3:4",
 };
 
 interface GeminiPart {
@@ -38,13 +39,14 @@ interface ImagenResponse {
 }
 
 async function generateGeminiOnce(
+  model: string,
   request: GenerateImageRequest,
   apiKey: string,
   aspectRatio: string,
   timeoutMs: number,
   fetchFn: FetchFn,
 ): Promise<GeneratedImage> {
-  const url = `${GOOGLE_API_BASE}/${encodeURIComponent(request.model)}:generateContent`;
+  const url = `${GOOGLE_API_BASE}/${encodeURIComponent(model)}:generateContent`;
   const parts: Record<string, unknown>[] = [];
   if (request.editFrom) {
     parts.push({
@@ -101,6 +103,7 @@ async function generateGeminiOnce(
 }
 
 async function generateImagen(
+  model: string,
   request: GenerateImageRequest,
   apiKey: string,
   aspectRatio: string,
@@ -111,7 +114,7 @@ async function generateImagen(
     throw new Error("Image editing (`editFrom`) requires a Gemini image model (such as gemini-2.5-flash-image); Imagen models only support text-to-image.");
   }
 
-  const url = `${GOOGLE_API_BASE}/${encodeURIComponent(request.model)}:predict`;
+  const url = `${GOOGLE_API_BASE}/${encodeURIComponent(model)}:predict`;
   let response: Response;
   try {
     response = await fetchFn(url, {
@@ -172,14 +175,19 @@ export async function generateGoogleImages(
     throw new Error("Gemini API key is not configured. Add it in Studio Settings → API keys (or set GEMINI_API_KEY).");
   }
 
+  const model = request.model.trim();
+  if (!GOOGLE_MODEL_RE.test(model)) {
+    throw new Error(`Invalid Google image model name "${request.model}". Use letters, digits, dots, hyphens, or underscores.`);
+  }
+
   const aspectRatio = GOOGLE_ASPECT_RATIO[request.aspect];
   const timeoutMs = request.timeoutMs ?? DEFAULT_IMAGE_GEN_TIMEOUT_MS;
 
-  if (/^imagen-/i.test(request.model.trim())) {
-    return generateImagen(request, key, aspectRatio, timeoutMs, fetchFn);
+  if (/^imagen-/i.test(model)) {
+    return generateImagen(model, request, key, aspectRatio, timeoutMs, fetchFn);
   }
 
   return Promise.all(
-    Array.from({ length: request.n }, () => generateGeminiOnce(request, key, aspectRatio, timeoutMs, fetchFn)),
+    Array.from({ length: request.n }, () => generateGeminiOnce(model, request, key, aspectRatio, timeoutMs, fetchFn)),
   );
 }

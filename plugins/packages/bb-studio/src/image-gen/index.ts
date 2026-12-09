@@ -10,7 +10,7 @@ export {
   type MakeImageResult,
 } from "./tool";
 export { generateGoogleImages } from "./google";
-export { generateOpenAiImages } from "./openai";
+export { generateOpenAiImages, type OpenAiImageOptions } from "./openai";
 export {
   DEFAULT_GOOGLE_IMAGE_MODEL,
   DEFAULT_IMAGE_GEN_PROVIDER,
