@@ -42,6 +42,7 @@ export function getChatgptDotModelListResult() {
         reasoningDiscovery: "known" as const,
         supportedReasoningEfforts: [],
         defaultReasoningEffort: "none" as const,
+        isDefault: true,
       },
     ],
     selectedOnlyModels: [],
