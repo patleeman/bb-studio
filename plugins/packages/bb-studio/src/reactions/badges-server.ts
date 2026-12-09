@@ -66,7 +66,7 @@ export function latestUserMessageId(rows: readonly TimelineRowLike[] | undefined
   return null;
 }
 
-const SINGLE_LINE_UNSAFE = /[\r\n\x00-\x1f\x7f]+/g;
+const SINGLE_LINE_UNSAFE = /[\r\n\u2028\u2029\x00-\x1f\x7f]+/g;
 
 function sanitizeSingleLine(value: string): string {
   return value.replace(SINGLE_LINE_UNSAFE, " ").trim();

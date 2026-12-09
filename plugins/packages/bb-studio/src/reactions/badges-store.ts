@@ -117,7 +117,7 @@ export class MessageReactionStore {
   /** Most recent reactions from the user in a thread, ordered newest-first. */
   listRecentUserReactions(threadId: string, limit = 8): RecentUserReaction[] {
     const cleanThreadId = normalizeId(threadId, "threadId");
-    const safeLimit = Math.max(0, Math.floor(limit));
+    const safeLimit = Number.isFinite(limit) ? Math.min(50, Math.max(0, Math.floor(limit))) : 8;
     if (safeLimit === 0) return [];
     const rows = this.db
       .prepare(

@@ -278,5 +278,15 @@ describe("message reactions server RPCs and message_react tool", () => {
     expect(recentContext("thr_ctx")).toBe(
       "Recent user reactions in this thread:\n- :bufo-approve: on message msg_2\n- 👍 on message msg_1",
     );
+
+    // Sanitizes Unicode line/paragraph separators to single line
+    const customStore = {
+      listRecentUserReactions: () => [
+        { messageId: "msg\u2028a\u2029b", emoji: "👍\u2028🔥", createdAt: 1 },
+      ],
+    };
+    expect(recentReactionsContext(customStore, "thr_sep")).toBe(
+      "Recent user reactions in this thread:\n- 👍 🔥 on message msg a b",
+    );
   });
 });

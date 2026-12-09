@@ -171,7 +171,17 @@ describe("MessageReactionStore and migration", () => {
       ]);
 
       expect(store.listRecentUserReactions("thr_1", 0)).toEqual([]);
+      expect(store.listRecentUserReactions("thr_1", -5)).toEqual([]);
+      expect(store.listRecentUserReactions("thr_1", Number.NaN)).toHaveLength(4);
+      expect(store.listRecentUserReactions("thr_1", Number.POSITIVE_INFINITY)).toHaveLength(4);
       expect(store.listRecentUserReactions("thr_empty")).toEqual([]);
+
+      // Clamps large limits to 50
+      for (let i = 0; i < 60; i++) {
+        tick += 1;
+        store.set({ threadId: "thr_many", messageId: `msg_${i}`, actor: "user", emoji: "👍" });
+      }
+      expect(store.listRecentUserReactions("thr_many", 100)).toHaveLength(50);
     } finally {
       db.close();
     }

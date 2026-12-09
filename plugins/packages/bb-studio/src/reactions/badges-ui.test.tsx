@@ -445,16 +445,21 @@ describe("MessageReactionBar and MessageReactionAction", () => {
       ]),
     );
 
-    // Content script injects scoped CSS idempotently and removes it on abort
+    // Content script injects scoped CSS idempotently and ref-counts overlapping mounts
     const styleScript = contentScripts.find((script) => script.id === "message-reactions-bar-style");
     expect(styleScript).toBeDefined();
-    const controller = new AbortController();
-    styleScript!.mount({ signal: controller.signal });
-    mountReactionBarStyles(controller.signal); // idempotent second mount
+    const controllerA = new AbortController();
+    const controllerB = new AbortController();
+    styleScript!.mount({ signal: controllerA.signal });
+    mountReactionBarStyles(controllerB.signal);
     const styleTags = document.querySelectorAll("#bb-studio-reaction-bar-style");
     expect(styleTags).toHaveLength(1);
     expect(styleTags[0]!.textContent).toBe(REACTION_BAR_CSS);
-    controller.abort();
+    // Aborting first mount keeps the style tag alive while second mount is active
+    controllerA.abort();
+    expect(document.getElementById("bb-studio-reaction-bar-style")).not.toBeNull();
+    // Aborting final mount removes the style tag
+    controllerB.abort();
     expect(document.getElementById("bb-studio-reaction-bar-style")).toBeNull();
 
     // Empty message renders null (no [data-studio-reaction-bar] in DOM)

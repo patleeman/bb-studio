@@ -373,8 +373,18 @@ export function registerCode(
   // so a thread's folder comes from the cache (filled as turns start).
   bb.agents.contributeInstructions(({ threadId, projectId }) => {
     if (!threadPaths.has(threadId)) void threadPath(threadId);
-    const codePart = contextFor(threadId, projectId, threadPaths.get(threadId) ?? null);
-    const extraPart = options?.extraInstructions?.({ threadId, projectId }) ?? null;
+    let codePart: string | null = null;
+    try {
+      codePart = contextFor(threadId, projectId, threadPaths.get(threadId) ?? null);
+    } catch (error) {
+      bb.log.warn(`code instructions failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    let extraPart: string | null = null;
+    try {
+      extraPart = options?.extraInstructions?.({ threadId, projectId }) ?? null;
+    } catch (error) {
+      bb.log.warn(`extra instructions failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     const parts = [codePart, extraPart].filter((part): part is string => Boolean(part && part.trim()));
     return parts.length > 0 ? parts.join("\n\n") : null;
   });
