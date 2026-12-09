@@ -107,13 +107,10 @@ struct MessageBubble: View {
             ControlGroup {
                 ForEach(MessageReactions.quickEmojis, id: \.self) { emoji in
                     let active = reactions.contains { $0.emoji == emoji && $0.userReacted }
-                    Button {
-                        toggleReaction(emoji)
-                    } label: {
+                    Toggle(isOn: Binding(get: { active }, set: { _ in toggleReaction(emoji) })) {
                         Text(emoji)
                     }
-                    .accessibilityLabel("React with \(emoji)")
-                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityLabel(active ? "Remove \(emoji) reaction" : "Add \(emoji) reaction")
                 }
             }
             .controlGroupStyle(.palette)
@@ -557,6 +554,7 @@ struct MessageReactionBadges: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
+                    .frame(minWidth: 36, minHeight: 32)
                     .foregroundStyle(badge.userReacted ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .background(
                         badge.userReacted ? AnyShapeStyle(look.accent.opacity(0.14)) : AnyShapeStyle(.fill.tertiary),
@@ -568,6 +566,7 @@ struct MessageReactionBadges: View {
                             lineWidth: 1
                         )
                     )
+                    .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(badge.count > 1 ? "\(badge.emoji) reaction, \(badge.count)" : "\(badge.emoji) reaction")

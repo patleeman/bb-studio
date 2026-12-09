@@ -29,12 +29,18 @@ final class MessageReactionsStore {
 
     @ObservationIgnored private var api: API?
     @ObservationIgnored private let coalesceDelay: Duration
+    @ObservationIgnored private var attached = false
+    @ObservationIgnored private var attachTask: Task<Void, Never>?
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var listRun = 0
     @ObservationIgnored private var inflightList: Task<Void, Never>?
     @ObservationIgnored private var refetchAgain = false
     @ObservationIgnored private var coalesceTask: Task<Void, Never>?
     @ObservationIgnored private var toggleTail: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingToggleCounts: [String: Int] = [:]
+    /// Monotonic per-message generation bumped whenever a toggle starts or completes,
+    /// so a slower `reactions.list` started earlier cannot clobber newer toggle state.
+    @ObservationIgnored private var messageGenerations: [String: Int] = [:]
     /// Server-confirmed badges captured before the first pending toggle on a message,
     /// used to roll back immediately if a toggle RPC fails.
     @ObservationIgnored private var rollbackSnapshots: [String: [MessageReactionBadge]] = [:]
@@ -72,6 +78,9 @@ final class MessageReactionsStore {
 
     func attach(client: BBClient, realtime: BBRealtime) {
         api = .live(client)
+        attached = true
+        attachTask?.cancel()
+        attachTask = nil
         if let listener {
             self.realtime?.removeListener(listener)
             self.listener = nil
@@ -83,11 +92,17 @@ final class MessageReactionsStore {
         if loaded {
             scheduleCoalescedRefresh()
         } else {
-            Task { [weak self] in await self?.load(force: false) }
+            attachTask = Task { [weak self] in
+                guard let self, self.attached, !Task.isCancelled else { return }
+                await self.load(force: false)
+            }
         }
     }
 
     func detach() {
+        attached = false
+        attachTask?.cancel()
+        attachTask = nil
         if let listener {
             realtime?.removeListener(listener)
             self.listener = nil
@@ -95,6 +110,7 @@ final class MessageReactionsStore {
         coalesceTask?.cancel()
         coalesceTask = nil
         refetchAgain = false
+        listRun += 1
         inflightList?.cancel()
         inflightList = nil
     }
@@ -116,22 +132,27 @@ final class MessageReactionsStore {
         }
         if loaded && !force { return }
 
+        listRun += 1
+        let run = listRun
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             repeat {
                 self.refetchAgain = false
-                guard let api = self.api else { break }
+                guard let api = self.api, self.listRun == run, !Task.isCancelled else { break }
+                let startedGenerations = self.messageGenerations
                 do {
                     let fetched = try await api.list(self.threadId)
-                    guard !Task.isCancelled else { break }
-                    self.applyFetched(fetched)
+                    guard !Task.isCancelled, self.listRun == run else { break }
+                    self.applyFetched(fetched, startedGenerations: startedGenerations)
                     self.loaded = true
                 } catch {
                     // Older servers without `reactions.list` or transient network errors
                     // keep the current badges untouched.
                 }
-            } while self.refetchAgain && !Task.isCancelled
-            self.inflightList = nil
+            } while self.refetchAgain && self.listRun == run && !Task.isCancelled
+            if self.listRun == run {
+                self.inflightList = nil
+            }
         }
         inflightList = task
         await task.value
@@ -160,6 +181,7 @@ final class MessageReactionsStore {
             rollbackSnapshots[messageId] = current
         }
         pendingToggleCounts[messageId, default: 0] += 1
+        messageGenerations[messageId, default: 0] &+= 1
 
         let optimistic = MessageReactions.applyOptimisticToggle(to: current, emoji: emoji)
         setBadges(optimistic, for: messageId)
@@ -170,6 +192,7 @@ final class MessageReactionsStore {
             guard let self else { return false }
             do {
                 let serverBadges = try await api.toggle(self.threadId, messageId, emoji)
+                self.messageGenerations[messageId, default: 0] &+= 1
                 self.rollbackSnapshots[messageId] = serverBadges
                 let remaining = self.decrementPending(for: messageId)
                 if remaining == 0 {
@@ -199,14 +222,23 @@ final class MessageReactionsStore {
 
     // MARK: - Helpers
 
-    private func applyFetched(_ fetched: [String: [MessageReactionBadge]]) {
+    private func applyFetched(
+        _ fetched: [String: [MessageReactionBadge]],
+        startedGenerations: [String: Int]
+    ) {
         var next = fetched.filter { !$0.value.isEmpty }
-        // Preserve optimistic UI for any message with in-flight toggles;
-        // update its rollback snapshot to the latest server truth instead.
-        for (messageId, count) in pendingToggleCounts where count > 0 {
-            rollbackSnapshots[messageId] = next[messageId] ?? []
-            if let optimistic = reactionsByMessage[messageId], !optimistic.isEmpty {
-                next[messageId] = optimistic
+        // Preserve any message whose generation advanced since this `list` started
+        // (whether a toggle is still in flight or already completed with newer server state).
+        let protectedIds = Set(pendingToggleCounts.keys).union(messageGenerations.keys)
+        for messageId in protectedIds {
+            let hasPending = pendingToggleCounts[messageId, default: 0] > 0
+            let advanced = messageGenerations[messageId, default: 0] != startedGenerations[messageId, default: 0]
+            guard hasPending || advanced else { continue }
+            if hasPending && !advanced {
+                rollbackSnapshots[messageId] = next[messageId] ?? []
+            }
+            if let existing = reactionsByMessage[messageId], !existing.isEmpty {
+                next[messageId] = existing
             } else {
                 next.removeValue(forKey: messageId)
             }

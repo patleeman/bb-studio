@@ -233,6 +233,63 @@ final class MessageReactionsTests: XCTestCase {
         XCTAssertEqual(store.badges(for: "msg_1"), [], "Optimistic badge must roll back even if refresh fails")
     }
 
+    // MARK: - Store: Stale List vs Completed Toggle
+
+    func testStaleListDoesNotOverwriteCompletedToggle() async {
+        actor ListGate {
+            private var started = false
+            private var onStart: CheckedContinuation<Void, Never>?
+            private var onRelease: CheckedContinuation<Void, Never>?
+
+            func waitForStart() async {
+                if started { return }
+                await withCheckedContinuation { onStart = $0 }
+            }
+
+            func release() {
+                onRelease?.resume()
+                onRelease = nil
+            }
+
+            func runList() async -> [String: [MessageReactionBadge]] {
+                started = true
+                onStart?.resume()
+                onStart = nil
+                await withCheckedContinuation { onRelease = $0 }
+                // Stale snapshot from before msg_1 was toggled, plus an unrelated msg_2 badge.
+                return [
+                    "msg_2": [MessageReactionBadge(emoji: "🐸", count: 1, actors: ["bot"], userReacted: false)],
+                ]
+            }
+        }
+
+        let gate = ListGate()
+        let toggledBadge = MessageReactionBadge(emoji: "👍", count: 1, actors: ["user"], userReacted: true)
+        let api = MessageReactionsStore.API(
+            list: { _ in await gate.runList() },
+            toggle: { _, _, _ in [toggledBadge] }
+        )
+        let store = MessageReactionsStore(threadId: "thr_1", api: api)
+
+        let loadTask = Task { await store.load() }
+        await gate.waitForStart()
+
+        // Toggle msg_1 and let it complete BEFORE the slower list RPC finishes.
+        let ok = await store.toggle(messageId: "msg_1", emoji: "👍")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.badges(for: "msg_1"), [toggledBadge])
+
+        // Release the stale list response.
+        await gate.release()
+        await loadTask.value
+
+        // msg_1 keeps its completed toggle; msg_2 still receives the fetched badge.
+        XCTAssertEqual(store.badges(for: "msg_1"), [toggledBadge])
+        XCTAssertEqual(store.badges(for: "msg_2"), [
+            MessageReactionBadge(emoji: "🐸", count: 1, actors: ["bot"], userReacted: false),
+        ])
+    }
+
     // MARK: - Realtime Matching & Coalesced Refresh
 
     func testRealtimeEventFilteringAndCoalescedRefresh() async {
