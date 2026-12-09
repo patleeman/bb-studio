@@ -261,14 +261,14 @@ function summarizeProviders(router: RouterStatusOutput | null): DashboardProvide
   const orderedRoles = primaryRole
     ? [primaryRole, ...router.roles.filter((role) => role.role !== "primary")]
     : router.roles;
-  const seen = new Set<string>();
+  const seenProviders = new Set<string>();
   const out: DashboardProvider[] = [];
   let assignedPrimary = false;
   for (const role of orderedRoles) {
     for (const candidate of role.candidates) {
-      if (seen.has(candidate.key)) continue;
+      if (seenProviders.has(candidate.providerId)) continue;
       if (!candidate.enabled || !candidate.providerEnabled || candidate.state === "not_installed" || candidate.state === "disabled") continue;
-      seen.add(candidate.key);
+      seenProviders.add(candidate.providerId);
       let status: DashboardProvider["status"];
       let note: string | null = null;
       if (candidate.state === "ready" && role.role === "primary" && !assignedPrimary) {

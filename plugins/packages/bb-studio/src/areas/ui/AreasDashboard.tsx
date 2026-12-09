@@ -171,18 +171,20 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
         ))}
 
         {generalFeed.length > 0 ? (
-          <section data-testid="areas-general-feed" className="rounded-lg border border-border bg-card px-5 py-4">
-            <div className="mb-2.5 flex items-center gap-2">
+          <section data-testid="areas-general-feed" className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-4 py-2.5">
               <span className="size-2 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-foreground">Briefs &amp; General</h2>
               <span className="text-xs text-muted-foreground tabular-nums">{generalFeed.length}</span>
             </div>
-            <FeedBullets
-              items={generalFeed}
-              doneBusy={doneBusy}
-              onDone={(item) => void markFeedDone(item)}
-              onOpen={openHref}
-            />
+            <div className="px-4 py-3">
+              <FeedBullets
+                items={generalFeed}
+                doneBusy={doneBusy}
+                onDone={(item) => void markFeedDone(item)}
+                onOpen={openHref}
+              />
+            </div>
           </section>
         ) : null}
 
@@ -291,8 +293,8 @@ function AreaBand({
   onSend,
 }: AreaBandProps) {
   return (
-    <section data-testid={`area-band-${area.id}`} data-kind={area.kind} className="rounded-lg border border-border bg-card px-5 py-4">
-      <div className="mb-2.5 flex items-center gap-2">
+    <section data-testid={`area-band-${area.id}`} data-kind={area.kind} className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-4 py-2.5">
         <span className={`size-2 shrink-0 rounded-full ${AREA_DOT[area.status]}`} aria-hidden="true" />
         <h2 className="text-sm font-semibold text-foreground">{area.name}</h2>
         {area.needsYouCount > 0 ? (
@@ -310,6 +312,7 @@ function AreaBand({
         </span>
       </div>
 
+      <div className="space-y-3.5 px-4 py-3.5">
       {/* Systems domain interior: Machines + Providers */}
       {area.kind === "systems" ? (
         <SystemsInterior machines={area.machines ?? []} providers={area.providers ?? []} />
@@ -317,18 +320,18 @@ function AreaBand({
 
       {/* Content/website domain interior: Feed items lead */}
       {area.kind === "content" && area.feedItems.length > 0 ? (
-        <div className="mb-3">
+        <div>
           <FeedBullets items={area.feedItems} doneBusy={doneBusy} onDone={onMarkFeedDone} onOpen={onOpenHref} />
         </div>
       ) : null}
 
       {/* Area status bullets (when no threads already cover them) */}
       {area.bullets.length > 0 && area.threads.length === 0 ? (
-        <ul className="mb-3 space-y-1 text-[13px] text-foreground/90">
-          {area.bullets.map((bullet, idx) => (
+        <ul className="space-y-1 text-[13px] text-foreground/90">
+          {area.bullets.slice(0, 2).map((bullet, idx) => (
             <li key={idx} className="flex items-start gap-2">
               <span className={`mt-1.5 size-1.5 shrink-0 rounded-full ${AREA_DOT[area.status]}`} aria-hidden="true" />
-              <span>{bullet}</span>
+              <span className="line-clamp-1">{bullet}</span>
             </li>
           ))}
         </ul>
@@ -337,10 +340,11 @@ function AreaBand({
       {/* Top-level threads with ::next pills + expanding composer + nested subagents */}
       {area.threads.length > 0 ? (
         <div className="space-y-3">
-          {area.threads.map((thread) => (
+          {area.threads.map((thread, idx) => (
             <ThreadBlock
               key={thread.threadId}
               thread={thread}
+              compact={idx > 0 && thread.status === "idle"}
               onOpenThread={onOpenThread}
               onSend={onSend}
             />
@@ -350,7 +354,7 @@ function AreaBand({
 
       {/* Non-content areas can still surface matched open Feed items */}
       {area.kind !== "content" && area.feedItems.length > 0 ? (
-        <div className="mt-3">
+        <div>
           <FeedBullets items={area.feedItems} doneBusy={doneBusy} onDone={onMarkFeedDone} onOpen={onOpenHref} />
         </div>
       ) : null}
@@ -365,6 +369,7 @@ function AreaBand({
           onOpenThread={onOpenThread}
         />
       ) : null}
+      </div>
     </section>
   );
 }
@@ -419,16 +424,35 @@ function SystemsInterior({ machines, providers }: { machines: DashboardMachine[]
 
 function ThreadBlock({
   thread,
+  compact = false,
   onOpenThread,
   onSend,
 }: {
   thread: DashboardThread;
+  compact?: boolean;
   onOpenThread(threadId: string, title: string, messageSeq: number | null): void;
   onSend(thread: DashboardThread, text: string): Promise<boolean>;
 }) {
   const badge = THREAD_BADGE[thread.status];
+  if (compact) {
+    return (
+      <div data-testid={`area-thread-${thread.threadId}`} className="flex items-center gap-2 border-t border-border/60 pt-2 text-xs">
+        <button
+          type="button"
+          data-testid={`area-thread-open-${thread.threadId}`}
+          onClick={() => onOpenThread(thread.threadId, thread.title, thread.messageSeq)}
+          className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
+        >
+          <span className={`size-1.5 shrink-0 rounded-full ${badge.dot}`} aria-hidden="true" />
+          <span>{thread.title}</span>
+        </button>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{thread.summaryBullets[0] ?? "Idle"}</span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70">{formatTimeHM(thread.updatedAt)}</span>
+      </div>
+    );
+  }
   return (
-    <div data-testid={`area-thread-${thread.threadId}`} className="pl-2">
+    <div data-testid={`area-thread-${thread.threadId}`}>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -446,10 +470,10 @@ function ThreadBlock({
 
       {thread.summaryBullets.length > 0 ? (
         <ul className="mt-1.5 space-y-1 pl-3.5 text-[12.5px] text-muted-foreground">
-          {thread.summaryBullets.map((bullet, idx) => (
+          {thread.summaryBullets.slice(0, 2).map((bullet, idx) => (
             <li key={idx} className="flex items-start gap-2">
               <span className={`mt-1.5 size-1.5 shrink-0 rounded-full ${badge.dot}`} aria-hidden="true" />
-              <span className="text-foreground/85">{bullet}</span>
+              <span className="line-clamp-1 text-foreground/85">{bullet}</span>
             </li>
           ))}
         </ul>
@@ -619,13 +643,10 @@ function FeedBullets({
       {items.map((item) => {
         const dot = item.urgency === "urgent" ? "bg-amber-500" : item.urgency === "normal" ? "bg-sky-500" : "bg-muted-foreground/50";
         return (
-          <li key={item.id} data-testid={`area-feed-item-${item.id}`} className="flex items-start gap-2 text-[13px]">
-            <span className={`mt-1.5 size-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-            <div className="min-w-0 flex-1">
+          <li key={item.id} data-testid={`area-feed-item-${item.id}`} className="flex items-center gap-2 text-[13px]">
+            <span className={`size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+            <div className="min-w-0 flex-1 truncate">
               <span className="font-medium text-foreground">{item.title}</span>
-              {item.summary && item.summary !== item.title ? (
-                <span className="ml-1.5 text-xs text-muted-foreground">{item.summary}</span>
-              ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <button
