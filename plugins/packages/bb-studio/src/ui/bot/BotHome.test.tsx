@@ -544,7 +544,7 @@ test("Controls: profile and history collapsed until asked, Memory, Skills, and p
   expect(container.querySelector('[data-testid="page-bar-title"]')?.textContent).toBe("Bot settings");
   expect(container.querySelector('[data-testid="page-bar-detail"]')?.textContent).toBe("Dot");
   expect(container.querySelector('[data-testid="bot-controls-page"] h1')?.textContent).toBe("Bot settings");
-  expect([...container.querySelectorAll("[data-controls]")].map((each) => each.getAttribute("data-controls"))).toEqual(["profile", "main", "model", "memory", "skills", "checkins", "cache", "maintenance"]);
+  expect([...container.querySelectorAll("[data-controls]")].map((each) => each.getAttribute("data-controls"))).toEqual(["profile", "main", "model", "memory", "skills", "checkins", "cache", "maintenance", "status"]);
   // The components Bot info had, moved: one each.
   expect(container.querySelectorAll('[data-controls="profile"] [data-testid="bot-profile-section"]')).toHaveLength(1);
   expect(container.querySelectorAll('[data-controls="maintenance"] [data-testid="bot-maintenance"]')).toHaveLength(1);
@@ -897,7 +897,7 @@ test("an external bot shows its provider's logo; Controls keeps Profile, Model a
   expect(container.querySelector('section[aria-label="Runners"]')).toBeNull();
   state.pathname = "/plugins/studio/studio/bot/bot_h/controls";
   await show(<BotPanel />);
-  expect([...container.querySelectorAll("[data-controls]")].map((each) => each.getAttribute("data-controls"))).toEqual(["profile", "main", "model", "checkins"]);
+  expect([...container.querySelectorAll("[data-controls]")].map((each) => each.getAttribute("data-controls"))).toEqual(["profile", "main", "model", "checkins", "status"]);
   expect(container.querySelector('[data-testid="bot-external-note"]')).toBeNull();
   expect(container.textContent).toContain("Hermes · Hermes Agent");
   expect(button("Open")).toBeUndefined();
@@ -1177,11 +1177,151 @@ test("Controls name the model a Bot runs on by its display name, never its id", 
   expect(runsOn({ kind: "external", providerId: "hermes", model: "grok-4", modelName: "Grok 4" })).toBe("Hermes · Grok 4");
 });
 
-test("Controls hide Delete Bot on the primary Bot", async () => {
+test("Controls place lifecycle buttons in the bottom status section, not in the top header", async () => {
   state.pathname = CONTROLS;
   state.data = { bot_get: { bot: { ...dot, primary: true }, run: null }, bot_activity: empty };
   await show(<BotPanel />);
+
+  const header = container.querySelector('[data-testid="bot-controls-header"]');
+  expect(header).not.toBeNull();
+  expect(header?.querySelector('[data-testid="bot-header-status"]')?.textContent).toBe("Active");
+  expect(header?.querySelectorAll("button")).toHaveLength(0);
+
+  const sections = [...container.querySelectorAll("[data-controls]")];
+  const lastSection = sections.at(-1);
+  expect(lastSection?.getAttribute("data-controls")).toBe("status");
+  expect(lastSection?.querySelector('[data-testid="bot-state-controls"]')).not.toBeNull();
+  expect(lastSection?.querySelector('[data-testid="bot-state-pause"]')).not.toBeNull();
+});
+
+test("Controls hide Archive and Delete Bot on the primary Bot", async () => {
+  state.pathname = CONTROLS;
+  state.data = { bot_get: { bot: { ...dot, primary: true }, run: null }, bot_activity: empty };
+  await show(<BotPanel />);
+  expect(container.querySelector('[data-testid="bot-archive"]')).toBeNull();
   expect(container.querySelector('[data-testid="bot-delete"]')).toBeNull();
+});
+
+test("Controls show Archive on a secondary Bot, confirm before calling bot_archive, and navigate away", async () => {
+  const { openAppPath } = await import("../../kit/app/index");
+  (openAppPath as ReturnType<typeof vi.fn>).mockClear();
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: scout, run: null }, bot_activity: empty };
+  state.call.mockImplementation((async (method: string) =>
+    method === "bot_archive" ? { bot: { ...scout, state: "stopped", archivedAt: 1700000000000 }, run: null } : {}) as never);
+  await show(<BotPanel />);
+
+  const trigger = container.querySelector('[data-testid="bot-archive"]') as HTMLButtonElement | null;
+  expect(trigger).not.toBeNull();
+  expect(trigger?.textContent).toContain("Archive");
+
+  act(() => trigger!.click());
+  expect(state.call).not.toHaveBeenCalledWith("bot_archive", expect.anything());
+  const dialog = container.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Archive Scout?");
+  expect(dialog?.textContent).toContain("hides it from the sidebar");
+
+  await act(async () => click(container.querySelector('[data-testid="bot-archive-confirm"]')));
+  expect(state.call).toHaveBeenCalledWith("bot_archive", { botId: "bot_scout" });
+  expect(openAppPath).toHaveBeenCalledWith("/plugins/studio/studio/bot", { replace: true });
+  state.call.mockImplementation(async () => ({}));
+});
+
+test("Archive Bot dialog renders errors inline and stays open when bot_archive fails", async () => {
+  const { openAppPath } = await import("../../kit/app/index");
+  (openAppPath as ReturnType<typeof vi.fn>).mockClear();
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: scout, run: null }, bot_activity: empty };
+  state.call.mockImplementation((async (method: string) => {
+    if (method === "bot_archive") throw new Error("Archive failed");
+    return {};
+  }) as never);
+  await show(<BotPanel />);
+
+  act(() => (container.querySelector('[data-testid="bot-archive"]') as HTMLButtonElement).click());
+  await act(async () => click(container.querySelector('[data-testid="bot-archive-confirm"]')));
+
+  const dialog = container.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog?.querySelector('[role="alert"]')?.textContent).toBe("Archive failed");
+  expect(openAppPath).not.toHaveBeenCalledWith("/plugins/studio/studio/bot", { replace: true });
+  state.call.mockImplementation(async () => ({}));
+});
+
+test("Controls for an archived Bot show Archived status, Restore and Delete Bot, and Restore calls bot_unarchive", async () => {
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: { ...scout, state: "stopped", archivedAt: 1700000000000 }, run: null }, bot_activity: empty };
+  await show(<BotPanel />);
+
+  expect(container.querySelector('[data-testid="bot-header-status"]')?.textContent).toBe("Archived");
+  const controls = container.querySelector('[data-testid="bot-state-controls"]')!;
+  expect(controls.querySelector('[data-testid="bot-state-text"]')?.textContent).toBe("Archived");
+  expect(controls.querySelector('[data-testid="bot-state-pause"]')).toBeNull();
+  expect(controls.querySelector('[data-testid="bot-state-resume"]')).toBeNull();
+  expect(controls.querySelector('[data-testid="bot-state-stop"]')).toBeNull();
+  expect(controls.querySelector('[data-testid="bot-archive"]')).toBeNull();
+  expect(controls.querySelector('[data-testid="bot-delete"]')).not.toBeNull();
+
+  await act(async () => click(controls.querySelector('[data-testid="bot-restore"]')));
+  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
+});
+
+test("BotPage and BotInfoRows show Restore (bot_unarchive) instead of Resume on an archived Bot, and #controls-status shows inline errors", async () => {
+  const archivedScout = { ...scout, state: "stopped", archivedAt: 1700000000000 };
+
+  // BotPage
+  state.pathname = "/plugins/studio/studio/bot/bot_scout";
+  state.data = { bot_get: { bot: archivedScout, run: null }, bot_activity: empty };
+  await show(<BotPanel />);
+  expect(container.querySelector('[data-testid="bot-info-status"]')?.textContent).toBe("Archived");
+  expect(container.querySelector('[data-testid="bot-resume"]')).toBeNull();
+  await act(async () => click(container.querySelector('[data-testid="bot-restore"]')));
+  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
+
+  // BotInfoRows
+  state.call.mockClear();
+  state.data = { bot_thread_owner: { botId: "bot_scout" }, bot_get: { bot: archivedScout, run: null }, bot_attention: { attention: null } };
+  await show(<BotInfoSection threadId="thr_scout" />);
+  expect(container.querySelector('[data-testid="bot-info-status"]')?.textContent).toBe("Archived");
+  const group = container.querySelector('[role="group"][aria-label="Scout controls"]')!;
+  expect([...group.querySelectorAll("button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Restore"]);
+  await act(async () => click(group.querySelector("button")));
+  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
+
+  // Inline error in #controls-status when Restore fails
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: archivedScout, run: null }, bot_activity: empty };
+  state.call.mockImplementation((async (method: string) => {
+    if (method === "bot_unarchive") throw new Error("Restore failed");
+    return {};
+  }) as never);
+  await show(<BotPanel />);
+  await act(async () => click(container.querySelector('[data-testid="bot-restore"]')));
+  expect(container.querySelector('#controls-status [role="alert"]')?.textContent).toBe("Restore failed");
+  state.call.mockImplementation(async () => ({}));
+});
+
+test("Sidebar hides archived Bots from the main list and exposes an Archived bots disclosure with Restore", async () => {
+  const archivedScout = { ...scout, state: "stopped", archivedAt: 1700000000000 };
+  state.data = {
+    bot_list: { bots: [{ ...dot, primary: true }, archivedScout] },
+    bot_get: { bot: { ...dot, primary: true }, run: null },
+    bot_activity: empty,
+  };
+  await show(<BotThreadList {...listProps} />);
+
+  // Main list has Dot, not Scout.
+  expect(container.querySelector('[data-bot="bot_scout"]')).toBeNull();
+  const toggle = container.querySelector('[data-testid="archived-bots-toggle"]') as HTMLButtonElement | null;
+  expect(toggle?.textContent).toContain("Archived bots (1)");
+  expect(container.querySelector('[data-testid="archived-bots-list"]')).toBeNull();
+
+  // Expanding shows Scout with a Restore button calling bot_unarchive.
+  act(() => toggle!.click());
+  const list = container.querySelector('[data-testid="archived-bots-list"]');
+  expect(list?.textContent).toContain("Scout");
+  await act(async () => click(list?.querySelector('[data-testid="archived-bot-restore"]') ?? null));
+  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
 });
 
 test("Controls show Delete Bot on a secondary Bot, confirm before calling bot_remove, and navigate away", async () => {

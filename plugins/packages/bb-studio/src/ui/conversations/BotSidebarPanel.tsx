@@ -593,7 +593,10 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const providers = useProviders().providers;
   const pathname = usePathname();
   const page = spacePageAt(pathname);
-  const list = useLive("bot_list", {}, { pollMs: 60_000 });
+  const list = useLive("bot_list", { includeArchived: true }, { pollMs: 60_000 });
+  const archivedBots = useMemo(() => (list.data?.bots ?? []).filter((each) => each.archivedAt != null), [list.data?.bots]);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   // Polled while onboarding runs: before the first Bot, and after it until its first chat starts (its problem shows on the header's line).
   const welcomeSeen = useRef<boolean | null>(null);
   const welcome = useLive("bot_welcome", {}, { enabled: !!spaces.data && (!bots.length || welcomeSeen.current !== false), pollMs: 2_000 });
@@ -760,6 +763,14 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     void call("bot_resume", { botId }).then(() => list.refresh(), (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't resume ${botName}.`); });
   }, [call, list]);
 
+  const handleRestoreArchived = useCallback((botId: string, botName: string) => {
+    setRestoringId(botId);
+    void call("bot_unarchive", { botId }).then(
+      () => { list.refresh(); spaces.refresh(); },
+      (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't restore ${botName}.`); },
+    ).finally(() => setRestoringId((current) => (current === botId ? null : current)));
+  }, [call, list, spaces]);
+
   const canReorder = bots.length > 1;
   const resolveDropPosition = useCallback((draggedId: string | null, targetId: string, event: ReactDragEvent<HTMLDivElement>): BotDropPosition => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -910,6 +921,45 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onBotDragEnd={handleBotDragEnd}
               />
             ))}
+            {archivedBots.length > 0 ? (
+              <div className="mt-1 flex flex-col gap-0.5 px-1" data-testid="archived-bots-section">
+                <button
+                  type="button"
+                  data-testid="archived-bots-toggle"
+                  aria-expanded={archivedOpen}
+                  onClick={() => setArchivedOpen((open) => !open)}
+                  className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name={archivedOpen ? "ChevronDown" : "ChevronRight"} className="size-3 shrink-0" />
+                  <span className="truncate">Archived bots ({archivedBots.length})</span>
+                </button>
+                {archivedOpen ? (
+                  <div className="flex flex-col gap-0.5 pl-2" data-testid="archived-bots-list">
+                    {archivedBots.map((archived) => (
+                      <div key={archived.id} data-archived-bot={archived.id} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-state-hover">
+                        <button
+                          type="button"
+                          onClick={() => toPanel(`bot/${encodeURIComponent(archived.id)}/controls`)}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left hover:text-foreground"
+                        >
+                          <span className="shrink-0">{archived.avatar}</span>
+                          <span className="truncate">{archived.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="archived-bot-restore"
+                          disabled={restoringId === archived.id}
+                          onClick={() => handleRestoreArchived(archived.id, archived.name)}
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-state-active disabled:opacity-50"
+                        >
+                          Restore
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         )}
         <div className="flex-1" />

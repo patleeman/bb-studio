@@ -150,6 +150,7 @@ export function BotPage({ view, refresh }: { view: BotView; refresh(): void }) {
   const openThread = useOpenThread();
   const { providers } = useProviders();
   const quiet = !working.length && !needs.length;
+  const isArchived = bot.archivedAt != null;
   useEffect(() => { noteBotName(bot.id, bot.name); }, [bot.id, bot.name]);
   return (
     <div className="flex flex-col pb-10" aria-label={`${bot.name} info`} data-testid="bot-page">
@@ -159,15 +160,21 @@ export function BotPage({ view, refresh }: { view: BotView; refresh(): void }) {
         <div className="flex min-w-40 flex-1 flex-col gap-0.5">
           <h1 className="truncate text-lg leading-tight font-semibold">{bot.name}</h1>
           <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground" data-testid="bot-info-status">
-            <span className={`size-2 shrink-0 rounded-full ${STATE_DOT[bot.state]}`} aria-hidden /><span className="min-w-0">{status}</span>
+            <span className={`size-2 shrink-0 rounded-full ${isArchived ? "bg-muted-foreground/50" : STATE_DOT[bot.state]}`} aria-hidden /><span className="min-w-0">{isArchived ? "Archived" : status}</span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {bot.threadId ? <button type="button" className={PRIMARY_BUTTON} data-testid="bot-open-chat" onClick={() => openThread(bot.threadId!)}><Icon name="MessageSquare" />Open chat</button> : null}
-          {bot.state === "active"
-            ? <button type="button" className={OUTLINE_BUTTON} disabled={!!busy} onClick={() => void run("bot_pause")}><Icon name="Pause" />Pause</button>
-            : <button type="button" className={OUTLINE_BUTTON} data-testid="bot-resume" disabled={!!busy} onClick={() => void run("bot_resume")}><Icon name="Play" />{resumeWord(bot)}</button>}
-          {bot.state !== "stopped" ? <button type="button" className={GHOST_BUTTON} disabled={!!busy} onClick={() => setSheet("stop")}><Icon name="Square" />Stop…</button> : null}
+          {isArchived ? (
+            <button type="button" className={OUTLINE_BUTTON} data-testid="bot-restore" disabled={!!busy} onClick={() => void run("bot_unarchive", { botId: bot.id })}><Icon name="ArchiveRestore" />Restore</button>
+          ) : (
+            <>
+              {bot.state === "active"
+                ? <button type="button" className={OUTLINE_BUTTON} disabled={!!busy} onClick={() => void run("bot_pause")}><Icon name="Pause" />Pause</button>
+                : <button type="button" className={OUTLINE_BUTTON} data-testid="bot-resume" disabled={!!busy} onClick={() => void run("bot_resume")}><Icon name="Play" />{resumeWord(bot)}</button>}
+              {bot.state !== "stopped" ? <button type="button" className={GHOST_BUTTON} disabled={!!busy} onClick={() => setSheet("stop")}><Icon name="Square" />Stop…</button> : null}
+            </>
+          )}
           <button type="button" className={OUTLINE_BUTTON} data-testid="bot-controls" onClick={() => openAppPath(controlsPath(bot.id))}><Icon name="SlidersHorizontal" />Bot settings</button>
         </div>
       </header>

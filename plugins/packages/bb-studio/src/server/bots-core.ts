@@ -145,6 +145,9 @@ export function setupBotsCore({
         }
       }
     },
+    onArchived: (botId) => {
+      botSignal.add([{ botId, kinds: ["conversations", "workers", "presence"] }]);
+    },
     revive: (key) => scheduler.revive(key),
     runners: {
       threads: (botId) => getRunners().threads(botId),

@@ -198,7 +198,7 @@ export class Bots {
     const primary = this.isPrimary(row);
     const threadId = primary ? this.deps.leads.storedLead(PERSONAL_PROJECT_ID) : row.thread_id;
     const memoryPageId = row.memory_page_id && this.deps.memory?.exists(row.memory_page_id) ? row.memory_page_id : null;
-    return { id: row.id, name: row.name, avatar: row.avatar, state: row.state, threadId, memoryPageId, shape: row.shape ?? null, color: row.color ?? null, role: row.role ?? null, primary, kind: botKind(row.provider_id), providerId: row.provider_id ?? null, model: (threadId ? this.models.get(threadId) : null) ?? null, modelName: this.modelName(row.provider_id, threadId), appearance: parseAppearance(row.appearance_json), presence: parsePresence(row.presence_json, row.id, primary), defaultModel: this.defaultModelView(row), inBb: this.inBb(row), ...this.mainProblem(row.id), createdAt: row.created_at, updatedAt: row.updated_at };
+    return { id: row.id, name: row.name, avatar: row.avatar, state: row.state, threadId, memoryPageId, shape: row.shape ?? null, color: row.color ?? null, role: row.role ?? null, primary, kind: botKind(row.provider_id), providerId: row.provider_id ?? null, model: (threadId ? this.models.get(threadId) : null) ?? null, modelName: this.modelName(row.provider_id, threadId), appearance: parseAppearance(row.appearance_json), presence: parsePresence(row.presence_json, row.id, primary), defaultModel: this.defaultModelView(row), inBb: this.inBb(row), ...this.mainProblem(row.id), archivedAt: row.archived_at ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
   }
 
   /** Imported from bb by a BB Studio copy and not running here: made before the import and not active. */
@@ -213,9 +213,10 @@ export class Bots {
     return row ? this.view(row) : null;
   }
 
-  /** Every Bot, in custom sort_order when set, else primary first. */
-  list(): NonNullable<BotView["bot"]>[] {
-    return this.rows().map((row) => this.view(row));
+  /** Every Bot, in custom sort_order when set, else primary first. Excludes archived Bots unless includeArchived is true. */
+  list(options?: { includeArchived?: boolean }): NonNullable<BotView["bot"]>[] {
+    const rows = options?.includeArchived ? this.rows() : this.rows().filter((row) => row.archived_at == null);
+    return rows.map((row) => this.view(row));
   }
 
   /** Persists a custom sidebar order for Bots; omitted Bots follow in their previous order. */
@@ -636,6 +637,7 @@ export class Bots {
   async restoreMains(warn?: (message: string) => void, now = Date.now()): Promise<string[]> {
     const made: string[] = [];
     for (const row of this.rows()) {
+      if (row.archived_at != null) continue;
       const backoff = this.healBackoff.get(row.id);
       if (backoff && now < backoff.nextAt) continue;
       const threadId = await this.heal(row.id, undefined, warn, now);
@@ -728,7 +730,7 @@ export class Bots {
   private async replaceMain(botId: string, goneThreadId?: string, resuming = false): Promise<string | null> {
     const row = this.row(botId);
     // A Bot brought over from bb gets its new Main when it is resumed here (Resume is "Run here"), not before.
-    if (!row || (this.inBb(row) && !resuming)) return null;
+    if (!row || row.archived_at != null || (this.inBb(row) && !resuming)) return null;
     // A paused or stopped Bot gets its new Main when it is resumed, not while it is put away.
     if (row.state !== "active" && !resuming) return null;
     const current = this.view(row).threadId;
@@ -1128,6 +1130,7 @@ export class Bots {
 
   async resume(botId?: string): Promise<BotView> {
     let row = this.need(botId);
+    if (row.archived_at != null) throw new Error(`${row.name} is archived. Restore it first.`);
     if (row.state !== "active") {
       // A Main lost while it was put away is replaced now, before its heartbeat comes back there.
       // If that fails the Bot still resumes: the heal keeps trying, and Bot settings can pick a Main.
@@ -1242,6 +1245,36 @@ export class Bots {
     }
     this.update(this.need(id), { state: "stopped" });
     return { ...(await this.get(id)), stoppedThreadIds, failedThreadIds, pausedAutomationIds };
+  }
+
+  /**
+   * Archives a secondary Bot: stops active threads and schedules, marks it
+   * archived (hiding it from active surfaces), and notifies clients.
+   */
+  async archive(botId: string): Promise<BotView> {
+    const row = this.row(botId);
+    if (!row) throw new Error("Bot not found.");
+    if (this.isPrimary(row)) throw new Error("You can't archive your primary Bot.");
+    await this.stop(row.id);
+    const now = Date.now();
+    this.deps.db.prepare("UPDATE bots SET archived_at = ?, updated_at = ? WHERE id = ?").run(now, now, row.id);
+    await this.deps.onArchived?.(row.id, true);
+    this.deps.changed();
+    return this.get(row.id);
+  }
+
+  /**
+   * Restores an archived Bot: clears archived_at while keeping state "stopped"
+   * so the user can explicitly Resume when ready, and notifies clients.
+   */
+  async unarchive(botId: string): Promise<BotView> {
+    const row = this.row(botId);
+    if (!row) throw new Error("Bot not found.");
+    const now = Date.now();
+    this.deps.db.prepare("UPDATE bots SET archived_at = NULL, updated_at = ? WHERE id = ?").run(now, row.id);
+    await this.deps.onArchived?.(row.id, false);
+    this.deps.changed();
+    return this.get(row.id);
   }
 
   /**

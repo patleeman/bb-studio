@@ -53,7 +53,7 @@ function createHarness(options: {
 
   registerBotTellTools({
     bb: host.bb,
-    bots: { list: () => options.bots },
+    bots: { list: (opts) => (opts?.includeArchived ? options.bots : options.bots.filter((each) => each.archivedAt == null)) },
     callerBotId: options.callerBotId ?? (() => undefined),
     isAskCaller: options.isAskCaller ?? (() => false),
     refuseAsk: async (threadId, what) => {
@@ -320,6 +320,27 @@ describe("bots_list and bot_tell", () => {
     );
     expect(rActiveExt).toBe("Sent message to Dot (@thread:thr_ext).");
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("excludes archived Bots from bots_list and refuses messaging them via bot_tell", async () => {
+    const { tool, send } = createHarness({
+      bots: [
+        makeBot({ id: "bot_chief", name: "Chief", threadId: "thr_chief", primary: true }),
+        makeBot({ id: "bot_old", name: "OldBot", state: "stopped", threadId: "thr_old", archivedAt: 1700000000000 }),
+      ],
+    });
+
+    const listed = await tool("bots_list").execute({}, { threadId: "thr_chief" });
+    expect(listed).toContain("Chief (bot_chief)");
+    expect(listed).not.toContain("OldBot");
+
+    expect(await tool("bot_tell").execute({ to: "OldBot", message: "hello" }, { threadId: "thr_chief" }))
+      .toBe("Can't message OldBot: it is archived.");
+    expect(await tool("bot_tell").execute({ to: "bot_old", message: "hello" }, { threadId: "thr_chief" }))
+      .toBe("Can't message OldBot: it is archived.");
+    expect(await tool("bot_tell").execute({ to: "thr_old", message: "hello" }, { threadId: "thr_chief" }))
+      .toBe("Can't message OldBot: it is archived.");
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("fails closed when caller threadId is missing", async () => {

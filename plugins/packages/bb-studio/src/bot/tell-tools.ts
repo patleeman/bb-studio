@@ -76,6 +76,9 @@ function resolveTarget(rawTo: string, bots: readonly ListedBot[]): TargetResolut
 
   const byId = bots.find((each) => each.id === target);
   if (byId) {
+    if (byId.archivedAt != null) {
+      return { ok: false, error: `Can't message ${byId.name}: it is archived.` };
+    }
     if (!byId.threadId) {
       return { ok: false, error: `Bot "${byId.name}" (${byId.id}) has no Main thread yet.` };
     }
@@ -83,7 +86,7 @@ function resolveTarget(rawTo: string, bots: readonly ListedBot[]): TargetResolut
   }
 
   const lower = target.toLowerCase();
-  const byName = bots.filter((each) => each.name.trim().toLowerCase() === lower);
+  const byName = bots.filter((each) => each.archivedAt == null && each.name.trim().toLowerCase() === lower);
   if (byName.length > 1) {
     const ids = byName.map((each) => `${each.name} (${each.id})`).join(", ");
     return {
@@ -97,6 +100,17 @@ function resolveTarget(rawTo: string, bots: readonly ListedBot[]): TargetResolut
       return { ok: false, error: `Bot "${bot.name}" (${bot.id}) has no Main thread yet.` };
     }
     return { ok: true, threadId: bot.threadId, bot };
+  }
+  const archivedByName = bots.filter((each) => each.archivedAt != null && each.name.trim().toLowerCase() === lower);
+  if (archivedByName.length === 1) {
+    return { ok: false, error: `Can't message ${archivedByName[0]!.name}: it is archived.` };
+  }
+  if (archivedByName.length > 1) {
+    const ids = archivedByName.map((each) => `${each.name} (${each.id})`).join(", ");
+    return {
+      ok: false,
+      error: `Ambiguous Bot name "${target}" — matches archived Bots ${ids}.`,
+    };
   }
 
   return {
@@ -140,8 +154,12 @@ export function registerBotTellTools({
         return "Refused: read-only Instant chats cannot send messages to other Bots.";
       }
 
-      const resolved = resolveTarget(to, bots.list());
+      const resolved = resolveTarget(to, bots.list({ includeArchived: true }));
       if (!resolved.ok) return resolved.error;
+
+      if (resolved.bot?.archivedAt != null) {
+        return `Can't message ${resolved.bot.name}: it is archived.`;
+      }
 
       if (resolved.bot && (resolved.bot.state === "paused" || resolved.bot.state === "stopped")) {
         return `Can't message ${resolved.bot.name}: it is ${resolved.bot.state}.`;
