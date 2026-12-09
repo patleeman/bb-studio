@@ -4077,12 +4077,13 @@ export interface ExperimentalMessageMetadataProps {
 
 /**
  * Where message metadata renders. `"above"` sits over the message, aligned to
- * its side. `"actionRow"` sits in the message's action row and shows and hides
- * with the actions, before them on user messages and after the overflow menu
- * on assistant messages. It extends into the space beside the message rather
- * than narrowing the actions.
+ * its side. `"below"` sits directly below the message body and above the action
+ * bar, always visible and aligned to its side. `"actionRow"` sits in the
+ * message's action row and shows and hides with the actions, before them on
+ * user messages and after the overflow menu on assistant messages. It extends
+ * into the space beside the message rather than narrowing the actions.
  */
-export type ExperimentalMessageMetadataPlacement = "above" | "actionRow";
+export type ExperimentalMessageMetadataPlacement = "above" | "below" | "actionRow";
 
 /** A React contribution beside a conversation message. */
 export interface ExperimentalMessageMetadataRegistration {

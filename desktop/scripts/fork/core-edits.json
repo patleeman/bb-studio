@@ -97,9 +97,9 @@
       "budget": 9
     },
     "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx": {
-      "seam": "quiet-turns, sign-in-errors, unread-divider",
-      "intent": "A finished assistant message that a plugin's reply classifier calls quiet (useQuietReply, lib/fork-reply-classifiers.ts, which redraws the row when a classifier registers after it was drawn) draws as QuietTurnMarker instead of a message. Core has no rule of its own. A system row that is a sign-in error draws forkSignInErrorBody (SignInErrorActions.fork.tsx, imported at the top of the file: Sign in runs the provider's login command in a terminal, Pick another model opens the picker) instead of the detail code box. findUnreadDividerIndex moves the divider back to the first unread row of the reply's turn with unreadDividerTurnStart (unreadDividerTurnStart.fork.ts, imported at the top of the file), so NEW never sits between a Thought or tool row and its reply. buildTimelineRowsListItems skips a settled Thought row with no text (isEmptyThought, emptyThought.fork.ts, imported at the top of the file); a thought with text, deferred text or still running is always drawn. TimelineRowsList builds its items from useRelayedFold's rows and provides its folded ids (relayedFold.fork.tsx, imported at the top of the file): a message that came into the thread whose turn ends in a quiet reply folds with that reply into its own row; ConversationRow wraps its content in RelayedRowFolded so that row draws a check, and a compaction bb ran on its own (a system row with a compaction subject) draws as a labelled QuietTurnMarker in its place.",
-      "budget": 30
+      "seam": "quiet-turns, sign-in-errors, unread-divider, message-metadata-below",
+      "intent": "A finished assistant message that a plugin's reply classifier calls quiet (useQuietReply, lib/fork-reply-classifiers.ts, which redraws the row when a classifier registers after it was drawn) draws as QuietTurnMarker instead of a message. Core has no rule of its own. A system row that is a sign-in error draws forkSignInErrorBody (SignInErrorActions.fork.tsx, imported at the top of the file: Sign in runs the provider's login command in a terminal, Pick another model opens the picker) instead of the detail code box. findUnreadDividerIndex moves the divider back to the first unread row of the reply's turn with unreadDividerTurnStart (unreadDividerTurnStart.fork.ts, imported at the top of the file), so NEW never sits between a Thought or tool row and its reply. buildTimelineRowsListItems skips a settled Thought row with no text (isEmptyThought, emptyThought.fork.ts, imported at the top of the file); a thought with text, deferred text or still running is always drawn. TimelineRowsList builds its items from useRelayedFold's rows and provides its folded ids (relayedFold.fork.tsx, imported at the top of the file): a message that came into the thread whose turn ends in a quiet reply folds with that reply into its own row; ConversationRow wraps its content in RelayedRowFolded so that row draws a check, and a compaction bb ran on its own (a system row with a compaction subject) draws as a labelled QuietTurnMarker in its place. User and assistant conversation rows pass belowMetadata={<MessageMetadata placement=\"below\" {...metadata} />} to ConversationMessageContent.",
+      "budget": 31
     },
     "apps/app/src/components/ui/tab-pill.tsx": {
       "seam": "workbench",
@@ -168,8 +168,8 @@
     },
     "apps/server/src/services/plugins/plugin-service.ts": {
       "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
-      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone, or its removed non-builtin row, so the bundled copy takes the id; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the dropped source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused.",
-      "budget": 24
+      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone or its removed non-builtin row, and when opted in on a headless server promotes a compatible non-path Studio row; right after loadAll (before artifact GC), rollbackFailedBundledAdoptions restores the prior row and reloads it if an adopted bundle failed to start; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the replaced source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused.",
+      "budget": 25
     },
     "apps/server/src/services/threads/dispatch-attempt.ts": {
       "seam": "import-sync, system-compaction, thread-notices, agent-sender",
@@ -211,6 +211,11 @@
       "intent": "One fork import (withoutForkUiTokenHash, fork-ui-token-env.ts). createDaemonEnv and createCliEnv drop BB_STUDIO_UI_TOKEN_SHA256, so the host daemon (and every agent shell, provider and plugin host it starts) and bb commands never see the bring-over token's hash. createServerEnv keeps it, so every server start by this launcher, restarts included, gets the same hash. A second fork import (guardStudioCliEnv, @bb/config/cli-command) and one call at the start of runBbCli, guardStudioCliEnv(process.env, homedir()): Studio's launcher (bbs) drops stock bb's data folder, server and thread context, and follows BB_CLI only when it is Studio's (a `bbs` sits beside it), so it never runs stock bb's CLI with Studio's data folder.",
       "budget": 9
     },
+    "packages/db/src/connection.ts": {
+      "seam": "sqlite-mmap",
+      "intent": "One fork import (resolveSqliteMmapSize, mmap-size.fork.ts) at the top and one call in createConnection's `mmap_size` pragma, keeping SQLITE_MMAP_SIZE_BYTES everywhere except when BB_SQLITE_MMAP_SIZE overrides it or Linux statfs on the opened main database file reports OVERLAYFS_SUPER_MAGIC (where 0 uses standard pread/pwrite instead of a 1 GiB shared mmap).",
+      "budget": 3
+    },
     "apps/server/src/routes/plugins.ts": {
       "seam": "app-window-caller, secret-redaction",
       "intent": "One fork import (forkAppWindowCaller, fork-app-window-caller.ts) and the caller handed to invokeRpcHandler in POST /plugins/:id/rpc/:method goes through it. A client call that carries the per-launch app token and neither x-bb-caller-thread nor x-bb-cli reaches the handler as { kind: \"client\", studioAppWindow: true }; every other caller is unchanged. GET /plugins/:id/logs returns its lines through redactSecrets (redact-secrets.fork.ts, imported at the top of the file), so log lines written before a plugin redacted its own text (a device token in an Expo error) never print.",
@@ -222,9 +227,9 @@
       "budget": 4
     },
     "packages/plugin-sdk/src/app-contract.ts": {
-      "seam": "sdk-tables",
-      "intent": "Imports and re-exports app-contract.fork.ts at the top of the file, and hangs the fork's members on upstream types: ExperimentalTabCommon and ExperimentalTabInput take ForkTabFields; the setup slots is PluginAppSlots & ForkPluginAppSlots; ComposerCustomization, BbNavigate and PluginSdkApp extend their Fork* interface; action-tab open options accept experimental_global (first field of that member). PluginFileOpenerRegistration extends ForkFileOpenerFields and PluginThreadListRegistration extends ForkThreadListFields. No fork type is declared here.",
-      "budget": 28
+      "seam": "sdk-tables, message-metadata-below",
+      "intent": "Imports and re-exports app-contract.fork.ts at the top of the file, and hangs the fork's members on upstream types: ExperimentalTabCommon and ExperimentalTabInput take ForkTabFields; the setup slots is PluginAppSlots & ForkPluginAppSlots; ComposerCustomization, BbNavigate and PluginSdkApp extend their Fork* interface; action-tab open options accept experimental_global (first field of that member). PluginFileOpenerRegistration extends ForkFileOpenerFields and PluginThreadListRegistration extends ForkThreadListFields. ExperimentalMessageMetadataPlacement includes \"below\". No fork type is declared here.",
+      "budget": 38
     },
     "packages/plugin-sdk/src/app.ts": {
       "seam": "sdk-tables",
@@ -242,9 +247,9 @@
       "budget": 2
     },
     "packages/plugin-sdk/src/internal/plugin-app-registration-collector.ts": {
-      "seam": "sdk-tables, file-opener-handle, sidebar-header",
-      "intent": "The collector takes the fork's slots and fields from internal/fork-slots.ts (imported at the top of the file): the collected type extends ForkSlotRegistrations; spreads add the empty lists (first in the literal), the slot methods (first in slots) and the action-tab fields; the fileOpener registration spreads forkFileOpenerFields first (experimental_handleOpen); the experimental_threadList registration is wrapped in withForkThreadListFields (experimental_hideSidebarHeader).",
-      "budget": 18
+      "seam": "sdk-tables, file-opener-handle, sidebar-header, message-metadata-below",
+      "intent": "The collector takes the fork's slots and fields from internal/fork-slots.ts (imported at the top of the file): the collected type extends ForkSlotRegistrations; spreads add the empty lists (first in the literal), the slot methods (first in slots) and the action-tab fields; the fileOpener registration spreads forkFileOpenerFields first (experimental_handleOpen); the experimental_threadList registration is wrapped in withForkThreadListFields (experimental_hideSidebarHeader). experimental_messageMetadata accepts \"below\" placement alongside \"above\" and \"actionRow\".",
+      "budget": 26
     },
     "packages/plugin-sdk/src/testing/app.tsx": {
       "seam": "sdk-tables",
@@ -607,9 +612,9 @@
       "budget": 7
     },
     "apps/app/src/components/thread/timeline/ConversationMessageContent.tsx": {
-      "seam": "soft-breaks, quiet-turns",
-      "intent": "The assistant markdown (settled and streaming tail) gets ASSISTANT_MARKDOWN_THREAD_MENTIONS (markdown-short-line-breaks.fork.ts, imported at the top of the file, marked by withShortLineBreaks) instead of upstream's shared AUTHORED_MARKDOWN_THREAD_MENTIONS, whose import is dropped, so an assistant's poem or address keeps its line breaks while plugin markdown keeps upstream's. A user-role row asks the plugins' classifyMessage about its text (usePluginMessageClassification, lib/fork-reply-classifiers.ts): an agent message takes the plugin's sender over the sending thread's title, and a row that would be the user's own bubble but that a plugin classified draws as a generated row from that sender (relayedGeneratedSource, relayedFold.fork.tsx). Both imports sit at the top of the file.",
-      "budget": 13
+      "seam": "soft-breaks, quiet-turns, message-metadata-below",
+      "intent": "The assistant markdown (settled and streaming tail) gets ASSISTANT_MARKDOWN_THREAD_MENTIONS (markdown-short-line-breaks.fork.ts, imported at the top of the file, marked by withShortLineBreaks) instead of upstream's shared AUTHORED_MARKDOWN_THREAD_MENTIONS, whose import is dropped, so an assistant's poem or address keeps its line breaks while plugin markdown keeps upstream's. A user-role row asks the plugins' classifyMessage about its text (usePluginMessageClassification, lib/fork-reply-classifiers.ts): an agent message takes the plugin's sender over the sending thread's title, and a row that would be the user's own bubble but that a plugin classified draws as a generated row from that sender (relayedGeneratedSource, relayedFold.fork.tsx). Both imports sit at the top of the file. User and assistant message views accept optional belowMetadata and render it directly between the message body/attachments and MessageActionBar.",
+      "budget": 20
     },
     "apps/app/src/components/ui/markdown-link-target.ts": {
       "seam": "mention-links",
@@ -895,6 +900,16 @@
       "seam": "thread-switch-perf",
       "intent": "BottomAnchoredScrollBody scopes its ScrollPositionKeeper to scrollAnchorThreadId via useThreadScrollPositionKeeper (bottom-anchored-scroll-body.fork.ts, imported at the top) and syncs isAtBottom via useScrollPositionKeeperAttached, resets the scroll-anchor throttle window on thread switch, and guards writeScrollAnchor in cleanup with latestThreadIdRef so switching threads does not overwrite the outgoing thread's saved anchor with the incoming thread's DOM.",
       "budget": 33
+    },
+    "apps/app/src/components/thread/timeline/MessageMetadata.tsx": {
+      "seam": "message-metadata-below",
+      "intent": "Supports placement=\"below\": renders always-visible flex metadata aligned to the message side (justify-end for user, justify-start for assistant) without double-applying parent bubble/prose insets, using has-[>*>*]:mt-1.5 so empty slots take zero space.",
+      "budget": 12
+    },
+    "apps/server/src/services/install/bb-app-artifact.ts": {
+      "seam": "cli-name",
+      "intent": "One fork import (writeStudioCliAliases, studio-cli-aliases.fork.ts) and one call in materializePackagedHostPackage right after chmodding `bb`, so the host-package tarball served to enrolled remote host daemons includes executable `bbs` and `bb-studio` aliases next to `bb`.",
+      "budget": 2
     }
   }
 }

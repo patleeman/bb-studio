@@ -1,5 +1,5 @@
 import { forkKeepRedactedSettings } from "./plugin-settings-redact.fork.js";
-import { forkReplacedInstallNote, releaseDeadBundledInstalls, withForkBundledPlugins } from "./builtin-registry.fork.js";
+import { forkReplacedInstallNote, releaseDeadBundledInstalls, rollbackFailedBundledAdoptions, withForkBundledPlugins } from "./builtin-registry.fork.js";
 import {
   capturePluginUse,
   forgetPluginRecommendation,
@@ -1670,10 +1670,11 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           await recoverIncompletePluginRollbacks();
         });
         await handOverRetiredBuiltins();
-        await releaseDeadBundledInstalls({ db: deps.db, bundledPlugins, logger });
+        const adoptedPrior = await releaseDeadBundledInstalls({ db: deps.db, bundledPlugins, appVersion: deps.appVersion, logger });
         await reconcileBundled();
         await removeUnbundledBuiltins();
         await loadAll();
+        await rollbackFailedBundledAdoptions({ db: deps.db, adoptedPrior, statuses, disposeOne, restoreRegistration, loadOne, logger });
       } finally {
         loadPassActive = false;
       }

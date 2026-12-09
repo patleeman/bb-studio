@@ -27,6 +27,15 @@ test("the CLI's copy of the env guard is the same as packages/config's", () => {
   );
 });
 
+test("the server's copy of the alias writer carries the same marker and outputs", () => {
+  const serverCopy = read(
+    "apps/server/src/services/install/studio-cli-aliases.fork.ts",
+  );
+  assert.ok(serverCopy.includes(JSON.stringify(STUDIO_CLI_ALIAS_MARKER)));
+  assert.ok(serverCopy.includes('exec "$(dirname "$0")/bb" "$@"'));
+  assert.ok(serverCopy.includes('node "%~dp0bb" %*'));
+});
+
 test("writes bbs and bb-studio that run the bb beside them", async () => {
   const dir = mkdtempSync(join(tmpdir(), "bbs-aliases-"));
   try {
