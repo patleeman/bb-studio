@@ -150,10 +150,12 @@ export function setupBotsCore({
       threads: (botId) => getRunners().threads(botId),
       pauseAll: (botId, onPaused) => getRunners().pauseAll(botId, onPaused),
       restore: (id) => getRunners().restore(id),
+      delete: (id, botId) => getRunners().delete(id, botId),
     },
     automations: {
       pauseAll: (botId, onPaused) => getAutomations().pauseAll(botId, onPaused),
       restore: (id) => getAutomations().restore(id),
+      delete: (id, botId) => getAutomations().delete(id, botId),
       follow: async (botId) => { const bot = automationBot(botId); if (bot) await getAutomations().follow(bot); },
       scheduled: (botId) => getAutomations().scheduled(botId),
     },

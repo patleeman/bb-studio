@@ -90,7 +90,10 @@ async function setup() {
   const changed = vi.fn();
   const onRemoved = vi.fn();
   const pauseRunners = vi.fn(async () => []);
+  const deleteRunner = vi.fn(async () => ({ deleted: true, kept: false }));
   const pauseAutomations = vi.fn(async () => []);
+  const deleteAutomation = vi.fn(async () => ({ deleted: true }));
+  const warn = vi.fn();
   const bots = new Bots({
     db,
     sdk: bb.sdk,
@@ -98,12 +101,13 @@ async function setup() {
     changed,
     presenceChanged: () => {},
     onRemoved,
-    runners: { threads: () => new Set(), pauseAll: pauseRunners, restore: async () => true },
-    automations: { pauseAll: pauseAutomations, restore: async () => true, follow: async () => {} },
+    warn,
+    runners: { threads: () => new Set(), pauseAll: pauseRunners, restore: async () => true, delete: deleteRunner },
+    automations: { pauseAll: pauseAutomations, restore: async () => true, delete: deleteAutomation, follow: async () => {} },
   });
   botsRef.current = bots;
 
-  return { db, bots, leads, engine, scheduler, threads, add, stop, archive, changed, onRemoved, pauseRunners, pauseAutomations };
+  return { db, bots, leads, engine, scheduler, threads, add, stop, archive, changed, onRemoved, warn, pauseRunners, deleteRunner, pauseAutomations, deleteAutomation };
 }
 
 describe("Bots.remove", () => {
@@ -132,6 +136,8 @@ describe("Bots.remove", () => {
     // Additional tracked threads in bot_threads: one active, one already archived, one missing (404).
     x.add({ id: "thr_conv_active", status: "idle" });
     x.add({ id: "thr_conv_archived", status: "idle", archivedAt: 1234 });
+    // Hidden runner thread (should also be archived).
+    x.add({ id: "thr_runner_1", status: "idle", visibility: "hidden" });
 
     const now = Date.now();
     x.db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, title, source, created_at, updated_at) VALUES (?, ?, 'conversation', 1, 'Main', 'test', ?, ?)").run(mainThreadId, botId, now, now);
@@ -140,16 +146,23 @@ describe("Bots.remove", () => {
     x.db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, title, source, created_at, updated_at) VALUES ('thr_conv_missing', ?, 'conversation', 0, 'Missing', 'test', ?, ?)").run(botId, now, now);
 
     // Operational rows belonging to Bufo.
-    x.db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, project_id, cadence, time, state, created_at, updated_at) VALUES ('run_1', ?, 'Watcher', 'Watch', 'proj_personal', 'daily', '09:00', 'active', ?, ?)").run(botId, now, now);
+    x.db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, cadence, time, state, created_at, updated_at) VALUES ('run_1', ?, 'Watcher', 'Watch', 'thr_runner_1', 'proj_personal', 'daily', '09:00', 'active', ?, ?)").run(botId, now, now);
     x.db.prepare("INSERT INTO bot_automations (id, bot_id, kind, name, instruction, schedule_json, project_id, state, created_at, updated_at) VALUES ('aut_1', ?, 'checkin', 'Check', 'Check', '{}', 'proj_personal', 'active', ?, ?)").run(botId, now, now);
     x.db.prepare("INSERT INTO bot_skills (bot_id, name, description, body, created_at, updated_at) VALUES (?, 'bufo-skill', 'desc', 'body', ?, ?)").run(botId, now, now);
     x.db.prepare("INSERT INTO bot_deleted (thread_id, bot_id, title, deleted_at, purge_at, was_archived, archived_ids, workers) VALUES ('thr_del', ?, 'Old', ?, ?, 0, '[]', 0)").run(botId, now, now + 1000);
     x.db.prepare("INSERT INTO bot_hidden_threads (thread_id, bot_id, reason, hidden_at) VALUES ('thr_hid', ?, 'chain', ?)").run(botId, now);
     x.db.prepare("INSERT INTO bot_threads_state (key, value) VALUES ('focus', ?)").run(botId);
     x.db.prepare("INSERT INTO project_runs (project_id, enabled, cadence, time) VALUES (?, 1, 'daily', '09:00')").run(`${BOT_RUN_PREFIX}${botId}`);
-    x.engine.upsert({ owner: "heartbeat", ownerId: `${BOT_RUN_PREFIX}${botId}`, spec: { kind: "interval", everyMs: 60_000 } });
-    x.engine.upsert({ owner: "runner", ownerId: "run_1", spec: { kind: "interval", everyMs: 60_000 } });
-    x.engine.upsert({ owner: "automation", ownerId: "aut_1", spec: { kind: "interval", everyMs: 60_000 } });
+    const hbTrigger = x.engine.upsert({ owner: "heartbeat", ownerId: `${BOT_RUN_PREFIX}${botId}`, spec: { kind: "interval", everyMs: 60_000 } });
+    const runTrigger = x.engine.upsert({ owner: "runner", ownerId: "run_1", spec: { kind: "interval", everyMs: 60_000 } });
+    const autoTrigger = x.engine.upsert({ owner: "automation", ownerId: "aut_1", spec: { kind: "interval", everyMs: 60_000 } });
+    x.db.prepare("INSERT INTO trigger_runs (trigger_id, status, reason, started_at) VALUES (?, 'ok', 'schedule', ?)").run(hbTrigger.id, now);
+    x.db.prepare("INSERT INTO trigger_runs (trigger_id, status, reason, started_at) VALUES (?, 'ok', 'schedule', ?)").run(runTrigger.id, now);
+    x.db.prepare("INSERT INTO trigger_runs (trigger_id, status, reason, started_at) VALUES (?, 'ok', 'schedule', ?)").run(autoTrigger.id, now);
+
+    // Dynamically ensured feed tables (feed_handled, feed_ask_defaults).
+    x.db.prepare("INSERT INTO feed_handled (id, bot_id, publisher_type, publisher_id, publisher_title, entry_id, text, who, at, undo) VALUES ('fh_1', ?, 'thread', 't1', 'T1', 'e1', 'Done', 'Bufo', ?, 0)").run(botId, now);
+    x.db.prepare("INSERT INTO feed_ask_defaults (bot_id, scope, thread_id, updated_at) VALUES (?, 'default', 't1', ?)").run(botId, now);
 
     // Append-only audit rows (triggers forbid DELETE; remove must not crash on these).
     x.db.prepare("INSERT INTO bot_profile_changes (bot_id, actor_bot_id, field, old_value, new_value, at) VALUES (?, ?, 'name', 'Old', 'Bufo', ?)").run(botId, botId, now);
@@ -162,12 +175,15 @@ describe("Bots.remove", () => {
     x.changed.mockClear();
     const result = await x.bots.remove(botId);
 
-    expect(result).toEqual({ deleted: true, botId, archivedThreads: 2 });
+    expect(result).toEqual({ deleted: true, botId, archivedThreads: 3 });
     expect(x.stop).toHaveBeenCalledWith({ threadId: "thr_worker_running" });
     expect(x.pauseRunners).toHaveBeenCalledWith(botId, expect.any(Function));
     expect(x.pauseAutomations).toHaveBeenCalledWith(botId, expect.any(Function));
+    expect(x.deleteRunner).toHaveBeenCalledWith("run_1", botId);
+    expect(x.deleteAutomation).toHaveBeenCalledWith("aut_1", botId);
     expect(x.threads.get(mainThreadId)?.archivedAt).toBeTruthy();
     expect(x.threads.get("thr_conv_active")?.archivedAt).toBeTruthy();
+    expect(x.threads.get("thr_runner_1")?.archivedAt).toBeTruthy();
 
     // Bot removed from bots.list() and stored().
     expect(x.bots.list().map((b) => b.id)).toEqual([BOT_ID]);
@@ -182,6 +198,9 @@ describe("Bots.remove", () => {
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM bot_hidden_threads WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM project_runs WHERE project_id = ?").get(`${BOT_RUN_PREFIX}${botId}`)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM triggers WHERE owner_id IN (?, 'run_1', 'aut_1')").get(`${BOT_RUN_PREFIX}${botId}`)).toEqual({ n: 0 });
+    expect(x.db.prepare("SELECT COUNT(*) AS n FROM trigger_runs WHERE trigger_id IN (?, ?, ?)").get(hbTrigger.id, runTrigger.id, autoTrigger.id)).toEqual({ n: 0 });
+    expect(x.db.prepare("SELECT COUNT(*) AS n FROM feed_handled WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
+    expect(x.db.prepare("SELECT COUNT(*) AS n FROM feed_ask_defaults WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT * FROM bot_threads_state WHERE key = 'focus'").get()).toBeUndefined();
 
     // User content preserved with bot references cleared.
@@ -191,6 +210,25 @@ describe("Bots.remove", () => {
     // Callbacks fired.
     expect(x.onRemoved).toHaveBeenCalledWith(botId);
     expect(x.changed).toHaveBeenCalled();
+  });
+
+  it("still completes deletion if runner/automation delete or warn throws", async () => {
+    const x = await setup();
+    await x.bots.create({ name: "Chief", avatar: "🤖" });
+    const secondary = (await x.bots.create({ name: "Bufo", avatar: "🐸" })).bot!;
+    const botId = secondary.id;
+    const now = Date.now();
+    x.db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, project_id, cadence, time, state, created_at, updated_at) VALUES ('run_err', ?, 'Watcher', 'Watch', 'proj_personal', 'daily', '09:00', 'active', ?, ?)").run(botId, now, now);
+    x.db.prepare("INSERT INTO bot_automations (id, bot_id, kind, name, instruction, schedule_json, project_id, state, created_at, updated_at) VALUES ('aut_err', ?, 'checkin', 'Check', 'Check', '{}', 'proj_personal', 'active', ?, ?)").run(botId, now, now);
+    x.deleteRunner.mockRejectedValueOnce(new Error("runner boom"));
+    x.deleteAutomation.mockRejectedValueOnce(new Error("auto boom"));
+    x.warn.mockImplementation(() => { throw new Error("log boom"); });
+
+    const result = await x.bots.remove(botId);
+    expect(result.deleted).toBe(true);
+    expect(x.bots.stored(botId)).toBeNull();
+    expect(x.db.prepare("SELECT COUNT(*) AS n FROM bot_runners WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
+    expect(x.db.prepare("SELECT COUNT(*) AS n FROM bot_automations WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
   });
 
   it("ProfileStore.clearBot resets profiles referencing a deleted Bot to primary", async () => {

@@ -208,16 +208,17 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
         </Dialog>
       ) : null}
       {sheet === "delete" ? (
-        <Dialog open onOpenChange={(open) => !open && setSheet(null)}>
+        <Dialog open onOpenChange={(open) => { if (!open && busy !== "bot_remove") setSheet(null); }}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
               <DialogTitle>Delete {bot.name}?</DialogTitle>
               <DialogDescription>
-                This stops {bot.name}, archives its conversations (history stays archived in BB), and removes it from your Bot list.
+                Stops {bot.name}, archives its conversations in BB, removes its Feed items, and removes it from your Bot list. Library items are kept.
               </DialogDescription>
             </DialogHeader>
+            {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
             <DialogFooter>
-              <button type="button" className={GHOST_BUTTON} onClick={() => setSheet(null)}>Cancel</button>
+              <button type="button" className={GHOST_BUTTON} disabled={busy === "bot_remove"} onClick={() => setSheet(null)}>Cancel</button>
               <button type="button" className={DANGER_BUTTON} data-testid="bot-delete-confirm" disabled={!!busy} onClick={() => void removeBot()}>Delete Bot</button>
             </DialogFooter>
           </DialogContent>

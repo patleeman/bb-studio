@@ -1210,3 +1210,24 @@ test("Controls show Delete Bot on a secondary Bot, confirm before calling bot_re
   expect(openAppPath).toHaveBeenCalledWith("/plugins/studio/studio/bot", { replace: true });
   state.call.mockImplementation(async () => ({}));
 });
+
+test("Delete Bot dialog renders errors inline and stays open when bot_remove fails", async () => {
+  const { openAppPath } = await import("../../kit/app/index");
+  (openAppPath as ReturnType<typeof vi.fn>).mockClear();
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: scout, run: null }, bot_activity: empty };
+  state.call.mockImplementation((async (method: string) => {
+    if (method === "bot_remove") throw new Error("Server busy");
+    return {};
+  }) as never);
+  await show(<BotPanel />);
+
+  act(() => (container.querySelector('[data-testid="bot-delete"]') as HTMLButtonElement).click());
+  await act(async () => click(container.querySelector('[data-testid="bot-delete-confirm"]')));
+
+  const dialog = container.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog?.querySelector('[role="alert"]')?.textContent).toBe("Server busy");
+  expect(openAppPath).not.toHaveBeenCalledWith("/plugins/studio/studio/bot", { replace: true });
+  state.call.mockImplementation(async () => ({}));
+});

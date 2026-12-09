@@ -1253,8 +1253,6 @@ export class Bots {
     const row = this.row(botId);
     if (!row) throw new Error("Bot not found.");
     if (this.isPrimary(row)) throw new Error("You can't delete your primary Bot.");
-    await this.stop(row.id);
-
     const db = this.deps.db;
     const tableExists = (name: string): boolean =>
       !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -1262,6 +1260,33 @@ export class Bots {
       if (!tableExists(table)) return false;
       const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
       return cols.some((col) => col.name === column);
+    };
+
+    const runKey = `${BOT_RUN_PREFIX}${row.id}`;
+    const runnerRows = tableExists("bot_runners")
+      ? (db.prepare("SELECT id, thread_id FROM bot_runners WHERE bot_id = ?").all(row.id) as { id: string; thread_id: string | null }[])
+      : [];
+    const automationIds = tableExists("bot_automations")
+      ? (db.prepare("SELECT id FROM bot_automations WHERE bot_id = ?").all(row.id) as { id: string }[]).map((a) => a.id)
+      : [];
+    const runnerIds = runnerRows.map((r) => r.id);
+
+    // Capture trigger IDs before stop()/delete() removes rows from `triggers`, so `trigger_runs` can be purged cleanly.
+    const triggerIds = new Set<string>();
+    const collectTriggers = () => {
+      if (!tableExists("triggers")) return;
+      for (const t of db.prepare("SELECT id FROM triggers WHERE owner = 'heartbeat' AND owner_id = ?").all(runKey) as { id: string }[]) triggerIds.add(t.id);
+      const qRunner = db.prepare("SELECT id FROM triggers WHERE owner = 'runner' AND owner_id = ?");
+      for (const id of runnerIds) for (const t of qRunner.all(id) as { id: string }[]) triggerIds.add(t.id);
+      const qAuto = db.prepare("SELECT id FROM triggers WHERE owner IN ('automation', 'watcher') AND owner_id = ?");
+      for (const id of automationIds) for (const t of qAuto.all(id) as { id: string }[]) triggerIds.add(t.id);
+    };
+    collectTriggers();
+
+    await this.stop(row.id);
+
+    const warnSafe = (message: string) => {
+      try { this.deps.warn?.(message); } catch { /* logging can't break Delete Bot */ }
     };
 
     const threadIds = new Set<string>();
@@ -1273,6 +1298,29 @@ export class Bots {
       const tracked = db.prepare("SELECT thread_id FROM bot_threads WHERE bot_id = ?").all(row.id) as { thread_id: string }[];
       for (const entry of tracked) threadIds.add(entry.thread_id);
     }
+    for (const runner of runnerRows) {
+      if (runner.thread_id) threadIds.add(runner.thread_id);
+    }
+
+    // Delete BB-backed runners and automations properly before purging DB rows (best-effort).
+    if (this.deps.runners?.delete && runnerIds.length) {
+      await mapPool(runnerIds, 6, async (runnerId) => {
+        try {
+          await this.deps.runners!.delete!(runnerId, row.id);
+        } catch (error) {
+          warnSafe(`Delete Bot ${row.id}: couldn't delete runner ${runnerId}: ${errorMessage(error)}`);
+        }
+      });
+    }
+    if (this.deps.automations?.delete && automationIds.length) {
+      await mapPool(automationIds, 6, async (automationId) => {
+        try {
+          await this.deps.automations!.delete!(automationId, row.id);
+        } catch (error) {
+          warnSafe(`Delete Bot ${row.id}: couldn't delete automation ${automationId}: ${errorMessage(error)}`);
+        }
+      });
+    }
 
     let archivedThreads = 0;
     await mapPool([...threadIds], 6, async (threadId) => {
@@ -1283,11 +1331,10 @@ export class Bots {
         const status = rpcErrorStatus(error);
         const msg = errorMessage(error);
         if (status === 404 || /already archived|not found/i.test(msg)) return;
-        this.deps.warn?.(`Delete Bot ${row.id}: couldn't archive thread ${threadId}: ${msg}`);
+        warnSafe(`Delete Bot ${row.id}: couldn't archive thread ${threadId}: ${msg}`);
       }
     });
 
-    const runKey = `${BOT_RUN_PREFIX}${row.id}`;
     // Bot-owned operational tables safe to delete (append-only audit tables
     // like bot_profile_changes, bot_skill_versions, bot_skill_lints,
     // bot_maintenance_settings, bot_maintenance_runs have BEFORE DELETE triggers
@@ -1320,6 +1367,8 @@ export class Bots {
       "memory_profiles",
       "feed_items",
       "feed_publishers",
+      "feed_handled",
+      "feed_ask_defaults",
       "signals_digests",
     ] as const;
 
@@ -1334,12 +1383,11 @@ export class Bots {
     ];
 
     db.transaction(() => {
-      const runnerIds = tableExists("bot_runners")
-        ? (db.prepare("SELECT id FROM bot_runners WHERE bot_id = ?").all(row.id) as { id: string }[]).map((r) => r.id)
-        : [];
-      const automationIds = tableExists("bot_automations")
-        ? (db.prepare("SELECT id FROM bot_automations WHERE bot_id = ?").all(row.id) as { id: string }[]).map((a) => a.id)
-        : [];
+      collectTriggers();
+      if (tableExists("trigger_runs") && triggerIds.size) {
+        const delRuns = db.prepare("DELETE FROM trigger_runs WHERE trigger_id = ?");
+        for (const tid of triggerIds) delRuns.run(tid);
+      }
       if (tableExists("triggers")) {
         db.prepare("DELETE FROM triggers WHERE owner = 'heartbeat' AND owner_id = ?").run(runKey);
         const delRunnerTrigger = db.prepare("DELETE FROM triggers WHERE owner = 'runner' AND owner_id = ?");

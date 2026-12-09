@@ -377,6 +377,8 @@ export interface BotDeps {
     pauseAll(botId?: string, onPaused?: (id: string) => void): Promise<string[]>;
     /** Turns a runner Stop paused back on; false when it was deleted since. */
     restore(id: string): Promise<boolean>;
+    /** Removes a runner and its BB automation / schedule. */
+    delete?(id: string, botId?: string): Promise<unknown>;
   };
   /** Kept out of Activity: skill review forks (src/skill-learning.ts), background work, and side threads (src/bot-side-threads.ts), which show as their reply's row. */
   hiddenThreads?(): ReadonlySet<string>;
@@ -397,6 +399,8 @@ export interface BotDeps {
   automations?: {
     pauseAll(botId: string, onPaused?: (id: string) => void): Promise<string[]>;
     restore(id: string): Promise<boolean>;
+    /** Removes a Bot automation and its BB-backed schedules/watchers. */
+    delete?(id: string, botId?: string): Promise<unknown>;
     /** The Bot's thread changed: check-ins and reminders follow it. */
     follow(botId: string): Promise<void>;
     /** Its check-ins and reminders, which run on Studio's scheduler (not in BB's automations list), for Activity. */
