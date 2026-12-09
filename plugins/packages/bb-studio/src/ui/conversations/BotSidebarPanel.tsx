@@ -34,7 +34,7 @@
 // The server's view (bot_threads_view) and BB's live thread state are merged
 // in model.ts. The header and the switcher are marked no-drag.
 import { experimental_ThreadActionsContextMenu as ThreadActionsContextMenu, experimental_useProviders as useProviders, experimental_useSidebarThreads, useBbNavigate, useSdk, type PluginThreadActionTarget, type PluginThreadListProps } from "@get-bb/plugin-sdk/app";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from "react";
 import type { BotSpace } from "../../bot/threads-contract";
 import { isSingleThreadBot } from "../../bot/single-thread";
 import { Icon, Tooltip } from "../../kit/app/index";
@@ -83,6 +83,32 @@ const ROWS_FADE = "linear-gradient(to bottom, #000 calc(100% - 24px), transparen
 const SECTION_HEAD = "flex h-8 items-end gap-2 px-2 pb-1 text-xs font-semibold text-muted-foreground";
 /** A row's second line and times: the ink at 55% (6a). */
 const INK_55 = "text-[color-mix(in_oklab,var(--foreground)_55%,transparent)]";
+
+/** The DataTransfer MIME type used for drag-and-drop Bot reordering in the sidebar. */
+export const BOT_REORDER_DRAG_TYPE = "application/x-bb-studio-bot-id";
+export type BotDropPosition = "before" | "after";
+
+/** Computes the next Bot id order after dropping `draggedId` before or after `targetId`, or null when unchanged. */
+export function reorderBotIds(ids: readonly string[], draggedId: string, targetId: string, position: BotDropPosition): string[] | null {
+  if (draggedId === targetId) return null;
+  const from = ids.indexOf(draggedId);
+  const target = ids.indexOf(targetId);
+  if (from < 0 || target < 0) return null;
+  const next = ids.filter((id) => id !== draggedId);
+  const targetInNext = next.indexOf(targetId);
+  next.splice(position === "after" ? targetInNext + 1 : targetInNext, 0, draggedId);
+  return next.every((id, index) => id === ids[index]) ? null : next;
+}
+
+function isBotReorderDrag(dataTransfer: DataTransfer | null | undefined, draggingBotId: string | null): boolean {
+  if (draggingBotId) return true;
+  if (!dataTransfer) return false;
+  try {
+    return Array.from(dataTransfer.types ?? []).includes(BOT_REORDER_DRAG_TYPE);
+  } catch {
+    return false;
+  }
+}
 
 /** The Bot the sidebar shows: this window's choice, else the server's current Bot, else the first. */
 export function shownBot(bots: readonly BotSpace[], chosen: string | null, server: string | null): BotSpace | null {
@@ -314,6 +340,14 @@ interface BotGroupSectionProps {
   listedByBotRef: MutableRefObject<Map<string, ReadonlySet<string>>>;
   stayOnRef: MutableRefObject<ReadonlySet<string>>;
   onLand(target: string, main: string | null): void;
+  canReorder: boolean;
+  isDragging: boolean;
+  dropPosition: BotDropPosition | null;
+  onBotDragStart(botId: string, event: ReactDragEvent<HTMLDivElement>): void;
+  onBotDragOver(botId: string, event: ReactDragEvent<HTMLDivElement>): void;
+  onBotDragLeave(botId: string, event: ReactDragEvent<HTMLDivElement>): void;
+  onBotDrop(botId: string, event: ReactDragEvent<HTMLDivElement>): void;
+  onBotDragEnd(): void;
 }
 
 const BotGroupSection = memo(function BotGroupSection({
@@ -321,6 +355,7 @@ const BotGroupSection = memo(function BotGroupSection({
   onHandled, onEdit, onSettings, onDefaultModel, onResume, onTheme, themes, themeId, botRow, welcomeProblem,
   live, targets, activeThreadId, pathname, now, providers, cleared, openNests, nestChoices, onToggleNest,
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
+  canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
 }: BotGroupSectionProps) {
   // Skip full 15s conversation/worker polling while this bot group is collapsed.
   const view = useLive("bot_threads_view", { botId: space.id }, { enabled: !collapsed, pollMs: 15_000 });
@@ -395,7 +430,27 @@ const BotGroupSection = memo(function BotGroupSection({
     <section aria-label={space.name} data-testid="bot-group" data-bot-id={space.id} data-active={isActive ? "" : undefined} data-amber={space.needsYou ? "" : undefined} className="mt-2 flex flex-col">
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div data-testid="bot-group-header" className="group/bot flex items-center gap-1 rounded-md px-1 py-1 hover:bg-state-hover/60" data-studio-no-drag="all">
+          <div
+            data-testid="bot-group-header"
+            data-dragging={isDragging ? "" : undefined}
+            data-drop-position={dropPosition ?? undefined}
+            draggable={canReorder || undefined}
+            onDragStart={canReorder ? (event) => onBotDragStart(space.id, event) : undefined}
+            onDragOver={canReorder ? (event) => onBotDragOver(space.id, event) : undefined}
+            onDragLeave={canReorder ? (event) => onBotDragLeave(space.id, event) : undefined}
+            onDrop={canReorder ? (event) => onBotDrop(space.id, event) : undefined}
+            onDragEnd={canReorder ? onBotDragEnd : undefined}
+            className={`group/bot relative flex items-center gap-1 rounded-md px-1 py-1 hover:bg-state-hover/60 ${isDragging ? "opacity-40" : ""}`}
+            data-studio-no-drag="all"
+          >
+            {dropPosition ? (
+              <span
+                aria-hidden
+                data-testid="bot-drop-indicator"
+                data-position={dropPosition}
+                className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary ${dropPosition === "before" ? "top-0" : "bottom-0"}`}
+              />
+            ) : null}
             <button type="button" data-testid="bot-group-open" onClick={() => onOpenBot(space.id)}
               {...dragSourceProps(refDragItem({ kind: "bot", id: space.id }, space.name))}
               className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -489,7 +544,32 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const call = useCall();
   const chosen = useCurrentBot();
   const spaces = useLive("bot_spaces", {}, { pollMs: 60_000 });
-  const bots = spaces.data?.bots ?? NO_BOTS;
+  const serverBots = spaces.data?.bots ?? NO_BOTS;
+  const [optimisticOrder, setOptimisticOrder] = useState<readonly string[] | null>(null);
+  const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ botId: string; position: BotDropPosition } | null>(null);
+  const reorderSeqRef = useRef(0);
+  useEffect(() => {
+    if (!optimisticOrder) return;
+    const serverIds = serverBots.map((each) => each.id);
+    if (serverIds.length === optimisticOrder.length && serverIds.every((id, index) => id === optimisticOrder[index])) {
+      setOptimisticOrder(null);
+    }
+  }, [serverBots, optimisticOrder]);
+  const bots = useMemo(() => {
+    if (!optimisticOrder) return serverBots;
+    const byId = new Map(serverBots.map((each) => [each.id, each]));
+    const ordered: BotSpace[] = [];
+    const seen = new Set<string>();
+    for (const id of optimisticOrder) {
+      const found = byId.get(id);
+      if (found && !seen.has(id)) { seen.add(id); ordered.push(found); }
+    }
+    for (const each of serverBots) {
+      if (!seen.has(each.id)) ordered.push(each);
+    }
+    return ordered;
+  }, [serverBots, optimisticOrder]);
   const bot = shownBot(bots, chosen, spaces.data?.currentBotId ?? null);
   const sidebar = experimental_useSidebarThreads();
   const providers = useProviders().providers;
@@ -662,6 +742,74 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     void call("bot_resume", { botId }).then(() => list.refresh(), (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't resume ${botName}.`); });
   }, [call, list]);
 
+  const canReorder = bots.length > 1;
+  const resolveDropPosition = useCallback((draggedId: string | null, targetId: string, event: ReactDragEvent<HTMLDivElement>): BotDropPosition => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.height > 0) return event.clientY > rect.top + rect.height / 2 ? "after" : "before";
+    if (draggedId) {
+      const ids = bots.map((each) => each.id);
+      const from = ids.indexOf(draggedId);
+      const to = ids.indexOf(targetId);
+      if (from >= 0 && to >= 0 && from < to) return "after";
+    }
+    return "before";
+  }, [bots]);
+
+  const handleBotDragStart = useCallback((botId: string, event: ReactDragEvent<HTMLDivElement>) => {
+    if (event.dataTransfer) {
+      if (event.target === event.currentTarget) event.dataTransfer.effectAllowed = "move";
+      try { event.dataTransfer.setData(BOT_REORDER_DRAG_TYPE, botId); } catch { /* ignore */ }
+    }
+    setDraggingBotId(botId);
+    setDropTarget(null);
+  }, []);
+
+  const handleBotDragOver = useCallback((targetBotId: string, event: ReactDragEvent<HTMLDivElement>) => {
+    if (!isBotReorderDrag(event.dataTransfer, draggingBotId)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    if (draggingBotId === targetBotId) {
+      setDropTarget((current) => (current?.botId === targetBotId ? null : current));
+      return;
+    }
+    const position = resolveDropPosition(draggingBotId, targetBotId, event);
+    setDropTarget((current) => (current?.botId === targetBotId && current.position === position ? current : { botId: targetBotId, position }));
+  }, [draggingBotId, resolveDropPosition]);
+
+  const handleBotDragLeave = useCallback((targetBotId: string, event: ReactDragEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDropTarget((current) => (current?.botId === targetBotId ? null : current));
+  }, []);
+
+  const handleBotDragEnd = useCallback(() => {
+    setDraggingBotId(null);
+    setDropTarget(null);
+  }, []);
+
+  const handleBotDrop = useCallback((targetBotId: string, event: ReactDragEvent<HTMLDivElement>) => {
+    if (!isBotReorderDrag(event.dataTransfer, draggingBotId)) return;
+    event.preventDefault();
+    let draggedId = draggingBotId;
+    if (!draggedId && event.dataTransfer) {
+      try { draggedId = event.dataTransfer.getData(BOT_REORDER_DRAG_TYPE) || null; } catch { draggedId = null; }
+    }
+    const position = dropTarget?.botId === targetBotId ? dropTarget.position : resolveDropPosition(draggedId, targetBotId, event);
+    setDraggingBotId(null);
+    setDropTarget(null);
+    if (!draggedId) return;
+    const nextIds = reorderBotIds(bots.map((each) => each.id), draggedId, targetBotId, position);
+    if (!nextIds) return;
+    const seq = ++reorderSeqRef.current;
+    setOptimisticOrder(nextIds);
+    void call("bot_reorder", { botIds: nextIds }).then(
+      () => { if (reorderSeqRef.current === seq) spaces.refresh(); },
+      (cause: unknown) => {
+        if (reorderSeqRef.current === seq) setOptimisticOrder(null);
+        toast.error(errorMessage(cause) || "Couldn't reorder bots.");
+      },
+    );
+  }, [draggingBotId, dropTarget, resolveDropPosition, bots, call, spaces]);
+
   // Aggregated Home badge across all bots when multiple bots exist.
   const feedCount = useFeedCount(bots.length > 1 ? ALL_BOTS_ID : bot?.id ?? null);
   const openPage = (next: SpacePage) => {
@@ -734,6 +882,14 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 listedByBotRef={listedByBotRef}
                 stayOnRef={stayOnRef}
                 onLand={handleLand}
+                canReorder={canReorder}
+                isDragging={draggingBotId === space.id}
+                dropPosition={dropTarget?.botId === space.id ? dropTarget.position : null}
+                onBotDragStart={handleBotDragStart}
+                onBotDragOver={handleBotDragOver}
+                onBotDragLeave={handleBotDragLeave}
+                onBotDrop={handleBotDrop}
+                onBotDragEnd={handleBotDragEnd}
               />
             ))}
           </div>

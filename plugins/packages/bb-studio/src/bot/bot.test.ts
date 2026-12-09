@@ -112,8 +112,9 @@ async function setup(migrations = MIGRATIONS) {
   const pages = new Map<string, { title: string; markdown: string }>();
   const userSkillsDir = await mkdtemp(join(tmpdir(), "bot-skills-"));
   const memory = { exists: (id: string) => pages.has(id), markdown: (id: string) => pages.get(id)?.markdown ?? null };
-  bots.current = new Bots({ db, sdk: bb.sdk, leads, changed: () => {}, presenceChanged: () => {}, memory, userSkillsDir });
-  return { harness, send, clock, engine, scheduler, bb, db, leads, bots: bots.current, threads, add, spawn, stop, callRpc, automations, pages, userSkillsDir, update, list, pending, replies, get, del, execution, providerDefaults, projectDefault, noModel, signedOut };
+  const changed = vi.fn();
+  bots.current = new Bots({ db, sdk: bb.sdk, leads, changed, presenceChanged: () => {}, memory, userSkillsDir });
+  return { harness, send, clock, engine, scheduler, bb, db, leads, bots: bots.current, changed, threads, add, spawn, stop, callRpc, automations, pages, userSkillsDir, update, list, pending, replies, get, del, execution, providerDefaults, projectDefault, noModel, signedOut };
 }
 
 /** What each check-in on Studio's scheduler sends when it runs: its key, the thread it wakes and the prompt after the marker. */
@@ -1946,5 +1947,56 @@ it("creates a Bot with an explicit providerId, model, and reasoning: spawns on i
     providerId: "dot",
     model: "chatgpt-dot",
     defaultModel: { providerId: "dot", model: "chatgpt-dot", reasoningLevel: "none" },
+  });
+});
+
+describe("Bots.reorder", () => {
+  it("keeps primary-first created_at order by default, allows moving any Bot (including primary) while preserving primary identity, and emits changed", async () => {
+    const x = await setup();
+    const first = (await x.bots.create({ name: "Chief", avatar: "🧭" })).bot!;
+    const second = (await x.bots.create({ name: "Home", avatar: "🏠" })).bot!;
+    const third = (await x.bots.create({ name: "Ops", avatar: "⚙️" })).bot!;
+
+    expect(x.bots.list().map((bot) => bot.id)).toEqual([first.id, second.id, third.id]);
+    expect(x.bots.primaryId()).toBe(first.id);
+
+    // Move primary Bot to the end: order updates, primary identity does not change, and changed fires.
+    x.changed.mockClear();
+    x.bots.reorder([second.id, third.id, first.id]);
+    expect(x.changed).toHaveBeenCalledTimes(1);
+    expect(x.bots.list().map((bot) => [bot.id, bot.primary])).toEqual([
+      [second.id, false],
+      [third.id, false],
+      [first.id, true],
+    ]);
+    expect(x.bots.primaryId()).toBe(first.id);
+    expect(x.bots.stored()?.id).toBe(first.id);
+
+    // Newly created Bots with NULL sort_order appear after explicitly ordered Bots.
+    const fourth = (await x.bots.create({ name: "Lab", avatar: "🧪" })).bot!;
+    expect(x.bots.list().map((bot) => bot.id)).toEqual([second.id, third.id, first.id, fourth.id]);
+  });
+
+  it("deduplicates IDs, ignores unknown IDs, appends omitted Bots in their previous order, and rejects when no known Bot ID is given", async () => {
+    const x = await setup();
+    const first = (await x.bots.create({ name: "Chief", avatar: "🧭" })).bot!;
+    const second = (await x.bots.create({ name: "Home", avatar: "🏠" })).bot!;
+    const third = (await x.bots.create({ name: "Ops", avatar: "⚙️" })).bot!;
+
+    x.changed.mockClear();
+    x.bots.reorder(["bot_unknown", third.id, third.id, "bot_ghost"]);
+    expect(x.changed).toHaveBeenCalledTimes(1);
+    expect(x.bots.list().map((bot) => bot.id)).toEqual([third.id, first.id, second.id]);
+
+    const orders = x.db.prepare("SELECT id, sort_order FROM bots ORDER BY sort_order").all() as { id: string; sort_order: number }[];
+    expect(orders).toEqual([
+      { id: third.id, sort_order: 0 },
+      { id: first.id, sort_order: 1 },
+      { id: second.id, sort_order: 2 },
+    ]);
+
+    x.changed.mockClear();
+    expect(() => x.bots.reorder(["bot_missing"])).toThrow(/No known Bot IDs/);
+    expect(x.changed).not.toHaveBeenCalled();
   });
 });

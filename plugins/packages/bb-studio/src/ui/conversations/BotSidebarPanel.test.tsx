@@ -63,7 +63,8 @@ vi.mock("../../kit/ui/context-menu", () => ({
 }));
 vi.mock("../bot/BotAvatar", () => ({ ProviderLogo: ({ provider }: { provider: { id: string } }) => <i data-logo={provider.id} />, BotAvatar: ({ emoji }: { emoji: string }) => <span data-testid="avatar">{emoji}</span> }));
 
-import { BotSidebarPanel } from "./BotSidebarPanel";
+import { BOT_REORDER_DRAG_TYPE, BotSidebarPanel } from "./BotSidebarPanel";
+import { toast } from "sonner";
 import { newRequest } from "../../ask/ui/new-page";
 import { defaultAppearance } from "../../theme/appearance";
 import { NORD } from "../../theme/builtin/classic";
@@ -986,5 +987,117 @@ describe("Unified All-Bots Sidebar", () => {
     expect(homeMain).not.toBeNull();
     await act(async () => { homeMain.click(); });
     expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
+  });
+
+  describe("drag-and-drop bot reordering", () => {
+    function makeDataTransfer(initial: Record<string, string> = {}) {
+      const store = new Map<string, string>(Object.entries(initial));
+      return {
+        effectAllowed: "none",
+        dropEffect: "none",
+        get types() { return [...store.keys()]; },
+        setData(type: string, value: string) { store.set(type, value); },
+        getData(type: string) { return store.get(type) ?? ""; },
+      };
+    }
+
+    function dispatchDrag(target: HTMLElement, type: string, dataTransfer: ReturnType<typeof makeDataTransfer>, clientY = 0) {
+      const event = new Event(type, { bubbles: true, cancelable: true }) as Event & { dataTransfer: ReturnType<typeof makeDataTransfer>; clientY: number };
+      Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+      Object.defineProperty(event, "clientY", { value: clientY });
+      target.dispatchEvent(event);
+      return event;
+    }
+
+    it("reorders bots optimistically on drag-and-drop, calls bot_reorder, and clears optimistic state once server order matches", async () => {
+      state.live.bot_spaces = {
+        bots: [space("cos", "Chief of Staff", false, "main"), space("home", "Home", true, "home_main"), space("ops", "Ops", false, "ops_main")],
+        currentBotId: "cos",
+      };
+      let resolveRpc!: () => void;
+      state.call.mockImplementation(async (method: string) => {
+        if (method === "bot_reorder") {
+          await new Promise<void>((resolve) => { resolveRpc = resolve; });
+          return { ok: true };
+        }
+        return { ok: true };
+      });
+      await mount();
+
+      const headerOf = (id: string) => $(`[data-testid="bot-group"][data-bot-id="${id}"] [data-testid="bot-group-header"]`)!;
+      const groupIds = () => $$('[data-testid="bot-group"]').map((el) => el.dataset.botId);
+      expect(groupIds()).toEqual(["cos", "home", "ops"]);
+      expect(headerOf("cos").getAttribute("draggable")).toBe("true");
+
+      // Drag primary bot ("cos") onto the bottom half of "ops".
+      const opsHeader = headerOf("ops");
+      vi.spyOn(opsHeader, "getBoundingClientRect").mockReturnValue({ top: 100, bottom: 130, height: 30, left: 0, right: 200, width: 200, x: 0, y: 100, toJSON: () => ({}) });
+
+      const dt = makeDataTransfer();
+      await act(async () => { dispatchDrag(headerOf("cos"), "dragstart", dt); });
+      expect(dt.getData(BOT_REORDER_DRAG_TYPE)).toBe("cos");
+      expect(headerOf("cos").hasAttribute("data-dragging")).toBe(true);
+
+      await act(async () => { dispatchDrag(opsHeader, "dragover", dt, 125); });
+      expect(opsHeader.getAttribute("data-drop-position")).toBe("after");
+      expect(opsHeader.querySelector('[data-testid="bot-drop-indicator"]')?.getAttribute("data-position")).toBe("after");
+
+      await act(async () => { dispatchDrag(opsHeader, "drop", dt, 125); });
+      // Optimistically reordered immediately while RPC is in flight.
+      expect(groupIds()).toEqual(["home", "ops", "cos"]);
+      expect(state.call).toHaveBeenCalledWith("bot_reorder", { botIds: ["home", "ops", "cos"] });
+
+      // Resolve RPC and update server data to match.
+      await act(async () => { resolveRpc(); });
+      state.live.bot_spaces = {
+        bots: [space("home", "Home", true, "home_main"), space("ops", "Ops", false, "ops_main"), space("cos", "Chief of Staff", false, "main")],
+        currentBotId: "cos",
+      };
+      await mount();
+      expect(groupIds()).toEqual(["home", "ops", "cos"]);
+    });
+
+    it("ignores non-bot drags over bot headers", async () => {
+      await mount();
+      const homeHeader = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-header"]')!;
+      const dt = makeDataTransfer({ "application/x-bb-item": JSON.stringify({ kind: "thread", id: "fork", title: "Fork" }) });
+      let dragOverEvent!: Event;
+      await act(async () => { dragOverEvent = dispatchDrag(homeHeader, "dragover", dt, 10); });
+      expect(dragOverEvent.defaultPrevented).toBe(false);
+      expect(homeHeader.getAttribute("data-drop-position")).toBeNull();
+      await act(async () => { dispatchDrag(homeHeader, "drop", dt, 10); });
+      expect(state.call).not.toHaveBeenCalledWith("bot_reorder", expect.anything());
+      expect($$('[data-testid="bot-group"]').map((el) => el.dataset.botId)).toEqual(["cos", "home"]);
+    });
+
+    it("rolls back optimistic order and shows an error toast when bot_reorder fails", async () => {
+      const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+      state.call.mockImplementation(async (method: string) => {
+        if (method === "bot_reorder") throw new Error("Database locked");
+        return { ok: true };
+      });
+      await mount();
+
+      const cosHeader = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-header"]')!;
+      const homeHeader = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-header"]')!;
+      vi.spyOn(homeHeader, "getBoundingClientRect").mockReturnValue({ top: 50, bottom: 80, height: 30, left: 0, right: 200, width: 200, x: 0, y: 50, toJSON: () => ({}) });
+
+      const dt = makeDataTransfer();
+      await act(async () => { dispatchDrag(cosHeader, "dragstart", dt); });
+      await act(async () => { dispatchDrag(homeHeader, "dragover", dt, 75); });
+      await act(async () => { dispatchDrag(homeHeader, "drop", dt, 75); });
+
+      // Rolled back to original server order and toasted error.
+      expect($$('[data-testid="bot-group"]').map((el) => el.dataset.botId)).toEqual(["cos", "home"]);
+      expect(toastError).toHaveBeenCalledWith("Database locked");
+      toastError.mockRestore();
+    });
+
+    it("does not make the bot header draggable when only one bot exists", async () => {
+      state.live.bot_spaces = { bots: [space("cos", "Chief of Staff", false, "main")], currentBotId: "cos" };
+      await mount();
+      const header = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-header"]')!;
+      expect(header.getAttribute("draggable")).toBeNull();
+    });
   });
 });

@@ -1578,4 +1578,6 @@ export const MIGRATIONS: string[] = [
        created_at INTEGER NOT NULL,
        PRIMARY KEY (thread_id, message_id, actor, emoji)
      );`,
+  // Custom Bot ordering in the sidebar (src/bot/bot.ts): NULL falls back to primary-first, created_at, id.
+  `ALTER TABLE bots ADD COLUMN sort_order INTEGER;`,
 ];

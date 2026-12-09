@@ -148,15 +148,24 @@ export class Bots {
     this.skillStore = new BotSkillStore({ db: deps.db, userSkillsDir: deps.userSkillsDir, changed: () => deps.changed() });
   }
 
-  /** Every Bot, the primary first (BOT_ID, else the oldest). */
+  /** The primary Bot row: BOT_ID, else the oldest (never affected by custom sort_order). */
+  private primaryRow(): BotRow | undefined {
+    return this.deps.db.prepare("SELECT * FROM bots ORDER BY (id = ?) DESC, created_at, id LIMIT 1").get(BOT_ID) as BotRow | undefined;
+  }
+
+  /** Every Bot, in custom sort_order when set, else primary first (BOT_ID, else oldest). */
   private rows(): BotRow[] {
-    return this.deps.db.prepare("SELECT * FROM bots ORDER BY (id = ?) DESC, created_at, id").all(BOT_ID) as BotRow[];
+    try {
+      return this.deps.db.prepare("SELECT * FROM bots ORDER BY sort_order IS NULL, sort_order, (id = ?) DESC, created_at, id").all(BOT_ID) as BotRow[];
+    } catch {
+      return this.deps.db.prepare("SELECT * FROM bots ORDER BY (id = ?) DESC, created_at, id").all(BOT_ID) as BotRow[];
+    }
   }
 
   /** One Bot by id, or the primary without one. */
   private row(botId?: string | null): BotRow | undefined {
     if (botId) return this.deps.db.prepare("SELECT * FROM bots WHERE id = ?").get(botId) as BotRow | undefined;
-    return this.rows()[0];
+    return this.primaryRow();
   }
 
   private need(botId?: string | null): BotRow {
@@ -167,7 +176,7 @@ export class Bots {
 
   /** The primary Bot's id: the personal project's lead. */
   primaryId(): string | null {
-    return this.rows()[0]?.id ?? null;
+    return this.primaryRow()?.id ?? null;
   }
 
   private isPrimary(row: BotRow): boolean {
@@ -204,9 +213,32 @@ export class Bots {
     return row ? this.view(row) : null;
   }
 
-  /** Every Bot, the primary first. */
+  /** Every Bot, in custom sort_order when set, else primary first. */
   list(): NonNullable<BotView["bot"]>[] {
     return this.rows().map((row) => this.view(row));
+  }
+
+  /** Persists a custom sidebar order for Bots; omitted Bots follow in their previous order. */
+  reorder(botIds: readonly string[]): void {
+    const existing = this.rows();
+    const knownIds = new Set(existing.map((row) => row.id));
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of botIds) {
+      if (!knownIds.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+    if (!ordered.length) throw new Error("No known Bot IDs to reorder.");
+    for (const row of existing) {
+      if (!seen.has(row.id)) ordered.push(row.id);
+    }
+    const now = Date.now();
+    const stmt = this.deps.db.prepare("UPDATE bots SET sort_order = ?, updated_at = ? WHERE id = ?");
+    this.deps.db.transaction(() => {
+      for (let i = 0; i < ordered.length; i++) stmt.run(i, now, ordered[i]!);
+    })();
+    this.deps.changed();
   }
 
   /** The heartbeat prompt for the personal project (the primary Bot's). */

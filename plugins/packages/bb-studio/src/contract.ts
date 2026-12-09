@@ -512,8 +512,10 @@ export const rpcContract = defineRpcContract({
   chief_of_staff_set: { input: z.object({ threadId: z.string().min(1).max(200).nullable() }), output: chiefOfStaff },
   /** Deprecated alias of bot_set_run (one release). */
   chief_of_staff_set_run: { input: heartbeatRunSchema.omit({ time: true }).extend({ time: heartbeatRunSchema.shape.time.optional() }), output: chiefOfStaff },
-  /** Every Bot, the primary first. */
+  /** Every Bot, in custom order when set, else the primary first. */
   bot_list: { input: z.object({}), output: z.object({ bots: z.array(bot) }) },
+  /** Persists a custom order for the user's Bots; any Bot omitted follows in its previous order. */
+  bot_reorder: { input: z.object({ botIds: z.array(z.string().min(1)).min(1).max(200) }), output: z.object({ ok: z.literal(true) }) },
   /** A Bot (the primary without botId) and its heartbeat; bot null before one is made. */
   bot_get: { input: forBot, output: botView },
   /** Makes a Bot: from an existing thread, or a new chat in the personal project started with `prompt`. The first is the primary; later ones are additional Bots. */
