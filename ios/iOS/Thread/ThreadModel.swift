@@ -11,6 +11,8 @@ final class ThreadModel: ObservableObject {
         var version = 0
     }
     let rowsBox = RowsBox()
+    /// Persistent emoji reactions for messages in this thread (`reactions.list` / `reactions.toggle`).
+    let reactions: MessageReactionsStore
 
     @Published var thread: ThreadEntry?
     var rows: [TimelineRow] = [] {
@@ -271,6 +273,7 @@ final class ThreadModel: ObservableObject {
     /// `client` is for tests; the app binds one in `attach`.
     init(threadId: String, client: BBClient? = nil) {
         self.threadId = threadId
+        reactions = MessageReactionsStore(threadId: threadId, api: client.map { .live($0) })
         boundClient = client
         #if DEBUG
         if BurstDemo.enabled, threadId == BurstDemo.threadId { BurstDemo.prepare(serverURL: serverURL) }
@@ -319,6 +322,7 @@ final class ThreadModel: ObservableObject {
         }
         boundClient = client
         realtime = app.realtime
+        reactions.attach(client: client, realtime: app.realtime)
         app.realtime.subscribeThread(threadId)
         listener = app.realtime.listen { [weak self] event in
             guard let self else { return }
@@ -365,6 +369,7 @@ final class ThreadModel: ObservableObject {
         refreshTask = nil
         pending = []
         realtime?.unsubscribeThread(threadId)
+        reactions.detach()
         if let listener {
             realtime?.removeListener(listener)
             self.listener = nil

@@ -29,6 +29,8 @@ struct ThreadTranscriptActions {
     var threadTitle: (String) -> String? = { _ in nil }
     /// Tapping the leading "Load earlier messages" control.
     var loadOlder: () -> Void = {}
+    /// Toggles a persistent emoji reaction badge on a message.
+    var toggleReaction: ((_ messageId: String, _ emoji: String) -> Void)? = nil
 }
 
 /// One row of a thread's transcript, with everything that changes how it
@@ -57,6 +59,8 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
         var quiet = false
         /// A handed-off Instant chat's divider, above this message.
         var handoff: HandoffMark?
+        /// Persistent emoji reaction badges attached to this message.
+        var reactions: [MessageReactionBadge] = []
     }
 
     var id: String {
@@ -89,7 +93,8 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
     /// A thread: its messages and activity, the outbox, questions, and the working line.
     static func thread(items: [TimelineItem], hasOlder: Bool, loadingOlder: Bool = false, unread: String?, match: String?, editableId: String?,
                        pending: [Outbox.Message], interactions: [PendingInteraction], working: Bool, thinking: String?,
-                       sideThreads: [String: BotSideThread] = [:], handoff: HandoffMark? = nil) -> [Self] {
+                       sideThreads: [String: BotSideThread] = [:], handoff: HandoffMark? = nil,
+                       reactions: [String: [MessageReactionBadge]] = [:]) -> [Self] {
         var result: [Self] = hasOlder ? [.older(loading: loadingOlder)] : []
         let handoffAt = handoff?.anchor(in: items.flatMap(\.rows), startLoaded: !hasOlder)
         var speaker: Bool?
@@ -104,6 +109,7 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
             if case .message(let row) = item {
                 state.editable = row.id == editableId
                 state.sideThread = sideThreads[row.id]
+                state.reactions = reactions[row.id] ?? []
                 if row.id == handoffAt {
                     state.handoff = handoff
                     state.sameTurn = false
@@ -170,7 +176,9 @@ struct ThreadTranscriptRowView: View {
                             saveFiles: actions.saveFiles, thread: state.sideThread, replier: actions.replier,
                             replyInThread: actions.messageThread.flatMap { open in ConversationReplies.canThread(row) ? { open(row) } : nil },
                             fork: actions.forkConversation.flatMap { fork in ConversationReplies.canFork(row) ? { fork(row) } : nil },
-                            openSideThread: actions.openSideThread)
+                            openSideThread: actions.openSideThread,
+                            reactions: state.reactions,
+                            toggleReaction: actions.toggleReaction.map { toggle in { emoji in toggle(row.id, emoji) } })
                     case .activity(let rows):
                         ActivityGroup(rows: rows)
                     }

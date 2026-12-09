@@ -133,7 +133,8 @@ extension ThreadView {
             unread: unreadItem(in: items), match: currentMatch,
             editableId: worker == nil ? lastUserRowId : nil, pending: pending, interactions: shownInteractions,
             working: showsWorking, thinking: model.shelf.thinking, sideThreads: conversation != nil ? sideThreads : [:],
-            handoff: session.ask?.handoff)
+            handoff: session.ask?.handoff,
+            reactions: model.reactions.reactionsByMessage)
         guard conversation != nil else { return rows }
         // A Bot conversation: its workers' approvals and its notices at the end.
         return ConversationText.rows(rows)
@@ -163,7 +164,10 @@ extension ThreadView {
                 if id == conversation.threadId { return conversation.conversation?.title }
                 return conversation.allWorkers.first { $0.threadId == id }?.title
             },
-            loadOlder: { transcriptV2LoadOlder() })
+            loadOlder: { transcriptV2LoadOlder() },
+            toggleReaction: { [model] messageId, emoji in
+                Task { await model.reactions.toggle(messageId: messageId, emoji: emoji) }
+            })
     }
 
     private var transcriptV2Chrome: TranscriptChrome {
