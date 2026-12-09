@@ -89,7 +89,6 @@ const {
   resetThreadReactionsCache,
 } = await import("./badges-ui");
 const { registerReactionsApp } = await import("./app");
-const { mountReactionBarStyles, REACTION_BAR_CSS } = await import("./action-decoration");
 const { RECENT_EMOJIS_STORAGE_KEY } = await import("./emoji-catalog");
 
 let root: Root;
@@ -440,27 +439,33 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     registerReactionsApp(fakeApp as never);
     expect(metadataSlots).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({ id: "message-reactions", placement: "below" }),
+        expect.objectContaining({ id: "message-reactions-add", placement: "actionRow" }),
+      ]),
+    );
+    expect(contentScripts.find((script) => script.id === "message-reactions-bar-style")).toBeUndefined();
+
+    // Older hosts that reject placement "below" fall back cleanly to "actionRow"
+    const legacySlots: Array<{ id: string; placement?: string }> = [];
+    const legacyApp = {
+      slots: {
+        messageAction: vi.fn(),
+        messageDirective: vi.fn(),
+        experimental_appOverlay: vi.fn(),
+        experimental_messageMetadata: vi.fn((reg: { id: string; placement?: string }) => {
+          if (reg.placement === "below") throw new Error('unsupported placement "below"');
+          legacySlots.push(reg);
+        }),
+      },
+      contentScripts: { register: vi.fn() },
+    };
+    registerReactionsApp(legacyApp as never);
+    expect(legacySlots).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({ id: "message-reactions", placement: "actionRow" }),
         expect.objectContaining({ id: "message-reactions-add", placement: "actionRow" }),
       ]),
     );
-
-    // Content script injects scoped CSS idempotently and ref-counts overlapping mounts
-    const styleScript = contentScripts.find((script) => script.id === "message-reactions-bar-style");
-    expect(styleScript).toBeDefined();
-    const controllerA = new AbortController();
-    const controllerB = new AbortController();
-    styleScript!.mount({ signal: controllerA.signal });
-    mountReactionBarStyles(controllerB.signal);
-    const styleTags = document.querySelectorAll("#bb-studio-reaction-bar-style");
-    expect(styleTags).toHaveLength(1);
-    expect(styleTags[0]!.textContent).toBe(REACTION_BAR_CSS);
-    // Aborting first mount keeps the style tag alive while second mount is active
-    controllerA.abort();
-    expect(document.getElementById("bb-studio-reaction-bar-style")).not.toBeNull();
-    // Aborting final mount removes the style tag
-    controllerB.abort();
-    expect(document.getElementById("bb-studio-reaction-bar-style")).toBeNull();
 
     // Empty message renders null (no [data-studio-reaction-bar] in DOM)
     host.reactionsByThread.thr_noplus = {
