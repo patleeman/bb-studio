@@ -1,0 +1,120 @@
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type BbPluginApi, defineRpcContract } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import { chatgptDotProviderDeclaration } from "./src/declaration.js";
+import { DotBridgeServer } from "./src/mcp-server.js";
+import { DotBridgeStore, OAUTH_SCOPES, iso8601 } from "./src/store.js";
+
+const dotRpcContract = defineRpcContract({
+  "dot.status": {
+    input: z.object({}).optional(),
+    output: z.object({
+      listening: z.boolean(),
+      localUrl: z.string(),
+      publicBaseUrl: z.string(),
+      activeSubscriptions: z.number().int().nonnegative(),
+      subscriptions: z.array(
+        z.object({
+          id: z.string(),
+          channel: z.string(),
+          expiresAt: z.string(),
+        }),
+      ),
+    }),
+  },
+  "dot.setup": {
+    input: z.object({}).optional(),
+    output: z.object({
+      mcpUrl: z.string(),
+      authorizationServerMetadataUrl: z.string(),
+      protectedResourceMetadataUrl: z.string(),
+      clientId: z.string(),
+      tokenEndpointAuthMethod: z.literal("none"),
+      pkceMethod: z.literal("S256"),
+      scopes: z.array(z.string()),
+      configPath: z.string(),
+      subscriptionPrompt: z.string(),
+    }),
+  },
+});
+
+function resolveAcpBridgeArgs(): string[] {
+  const here = dirname(fileURLToPath(import.meta.url));
+  // Built plugin bundle: dist/server.js sits next to dist/host.js
+  const siblingHostBundle = join(here, "host.js");
+  if (existsSync(siblingHostBundle)) {
+    return [siblingHostBundle, "--acp-bridge"];
+  }
+  const distHostBundle = resolve(here, "dist", "host.js");
+  if (existsSync(distHostBundle)) {
+    return [distHostBundle, "--acp-bridge"];
+  }
+  // Source fallback
+  return [resolve(here, "src", "acp-bridge.ts")];
+}
+
+export default async function chatgptDotProviderPlugin(
+  bb: BbPluginApi,
+): Promise<void> {
+  const dataDir =
+    process.env.BB_DOT_BRIDGE_DATA_DIR?.trim() ||
+    join(bb.server.experimental_dataDir, "chatgpt-dot");
+
+  const store = new DotBridgeStore({ dataDir });
+  const bridgeServer = new DotBridgeServer({ store });
+  const { url: localUrl } = await bridgeServer.start();
+  const config = store.getConfig();
+
+  bb.log.info(
+    `ChatGPT Dot MCP Events bridge listening on ${localUrl} (public: ${config.publicBaseUrl})`,
+  );
+
+  const { dispose: disposeProvider } = bb.providers.register(
+    chatgptDotProviderDeclaration({
+      bridgeArgs: resolveAcpBridgeArgs(),
+      bridgeUrl: localUrl,
+      bridgeApiKey: config.apiKey,
+    }),
+  );
+
+  bb.rpc.register(dotRpcContract, {
+    "dot.status": async () => {
+      const currentConfig = store.getConfig();
+      const subs = store.listActiveSubscriptions();
+      return {
+        listening: bridgeServer.isListening,
+        localUrl: bridgeServer.localUrl,
+        publicBaseUrl: currentConfig.publicBaseUrl,
+        activeSubscriptions: subs.length,
+        subscriptions: subs.map((s) => ({
+          id: s.id,
+          channel: s.channel,
+          expiresAt: iso8601(s.expiresAt),
+        })),
+      };
+    },
+    "dot.setup": async () => {
+      const currentConfig = store.getConfig();
+      const base = currentConfig.publicBaseUrl;
+      return {
+        mcpUrl: `${base}/mcp`,
+        authorizationServerMetadataUrl: `${base}/.well-known/oauth-authorization-server`,
+        protectedResourceMetadataUrl: `${base}/.well-known/oauth-protected-resource`,
+        clientId: currentConfig.clientId,
+        tokenEndpointAuthMethod: "none" as const,
+        pkceMethod: "S256" as const,
+        scopes: [...OAUTH_SCOPES],
+        configPath: store.configPath,
+        subscriptionPrompt:
+          'Subscribe to app.message.created on the BB ChatGPT Dot MCP server (channel: "default"). Whenever an app.message.created event arrives, handle the request, optionally call report_progress for intermediate updates, and always call reply_to_app with the same request_id for your final reply.',
+      };
+    },
+  });
+
+  bb.onDispose(async () => {
+    disposeProvider();
+    await bridgeServer.close();
+  });
+}
