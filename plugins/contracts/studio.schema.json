@@ -29905,6 +29905,797 @@
         "additionalProperties": false
       }
     },
+    "areas.dashboard": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "botId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "covers": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "engineering",
+                    "systems",
+                    "content",
+                    "general"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "flagged",
+                    "broken",
+                    "unknown"
+                  ]
+                },
+                "pinned": {
+                  "type": "boolean"
+                },
+                "quiet": {
+                  "type": "boolean"
+                },
+                "needsYouCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "activeCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "now": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "bullets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "threads": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "threadId": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "working",
+                          "needs-input",
+                          "idle",
+                          "failed"
+                        ]
+                      },
+                      "needsReason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "summaryBullets": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "nextPills": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "reply",
+                                "do"
+                              ]
+                            },
+                            "emoji": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "emoji",
+                            "label"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "subagents": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "threadId": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "running",
+                                "needs-you",
+                                "failed",
+                                "done"
+                              ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
+                            },
+                            "tag": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "branch": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "messageSeq": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "threadId",
+                            "title",
+                            "status",
+                            "updatedAt",
+                            "tag",
+                            "branch",
+                            "messageSeq"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      },
+                      "messageSeq": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "hostName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "modelName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "isMain": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "threadId",
+                      "title",
+                      "status",
+                      "needsReason",
+                      "summaryBullets",
+                      "nextPills",
+                      "subagents",
+                      "updatedAt",
+                      "messageSeq",
+                      "hostName",
+                      "modelName",
+                      "isMain"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "feedItems": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "urgency": {
+                        "type": "string",
+                        "enum": [
+                          "urgent",
+                          "normal",
+                          "low"
+                        ]
+                      },
+                      "publisher": {
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "type": "number"
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      },
+                      "doneActionId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "openHref": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "openLabel": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "threadId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "summary",
+                      "kind",
+                      "urgency",
+                      "publisher",
+                      "createdAt",
+                      "updatedAt",
+                      "doneActionId",
+                      "openHref",
+                      "openLabel",
+                      "threadId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "recentlyFinished": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string"
+                      },
+                      "finishedAt": {
+                        "type": "number"
+                      },
+                      "threadId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "messageSeq": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "worker",
+                          "run",
+                          "feed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "summary",
+                      "finishedAt",
+                      "threadId",
+                      "messageSeq",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "machines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "healthy",
+                          "idle",
+                          "offline"
+                        ]
+                      },
+                      "activeCount": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "status",
+                      "activeCount",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "providers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "providerId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "usagePercent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "primary",
+                          "steered",
+                          "ready",
+                          "limited",
+                          "cooldown",
+                          "offline"
+                        ]
+                      },
+                      "note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "label",
+                      "providerId",
+                      "model",
+                      "usagePercent",
+                      "status",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "updatedAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "covers",
+                "kind",
+                "status",
+                "pinned",
+                "quiet",
+                "needsYouCount",
+                "activeCount",
+                "now",
+                "bullets",
+                "threads",
+                "feedItems",
+                "recentlyFinished",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "generalFeed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "urgency": {
+                  "type": "string",
+                  "enum": [
+                    "urgent",
+                    "normal",
+                    "low"
+                  ]
+                },
+                "publisher": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "number"
+                },
+                "updatedAt": {
+                  "type": "number"
+                },
+                "doneActionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "openHref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "openLabel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "threadId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "summary",
+                "kind",
+                "urgency",
+                "publisher",
+                "createdAt",
+                "updatedAt",
+                "doneActionId",
+                "openHref",
+                "openLabel",
+                "threadId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "areas",
+          "generalFeed",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "areas.pin": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "areaId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "areaId",
+          "pinned"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "areaId": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "areaId",
+          "pinned"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "areas.activityLog": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "number"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "SHIP",
+                    "NEED",
+                    "WORK",
+                    "FEED",
+                    "ROUT"
+                  ]
+                },
+                "areaId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "areaName": {
+                  "type": "string"
+                },
+                "threadId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "threadTitle": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "messageSeq": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "bullets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "meta": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "type",
+                "areaId",
+                "areaName",
+                "threadId",
+                "threadTitle",
+                "messageSeq",
+                "summary",
+                "bullets",
+                "meta"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "areas.send": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        },
+        "required": [
+          "threadId",
+          "text"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "messageSeq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "threadId",
+          "messageSeq"
+        ],
+        "additionalProperties": false
+      }
+    },
     "chat.viewing": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

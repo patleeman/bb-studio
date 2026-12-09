@@ -45,6 +45,7 @@ import type { ThemeStore } from "../theme/store";
 import { workerApprovalRpc } from "../worker-approvals";
 import { createThreadFooter } from "../thread-footer";
 import type { WorkspacePresence } from "../workspace-presence";
+import type { AreasDashboardService } from "../areas/dashboard";
 import type { ScopedToolsApi } from "../tool-scope-tools";
 
 const ORDER_KEY = "sidebar.pluginPanelOrder";
@@ -109,6 +110,7 @@ export interface StudioRpcDeps {
   addonPanels: () => Promise<{ id: string }[]>;
   recordActivity: (event: Parameters<StudioServices["recordActivity"]>[0]) => number;
   studioTools: ScopedToolsApi;
+  areasDashboard: AreasDashboardService;
 }
 
 /** Registers Studio's main `rpcContract` handler table. */
@@ -169,6 +171,7 @@ export function registerStudioRpc({
   addonPanels,
   recordActivity,
   studioTools,
+  areasDashboard,
 }: StudioRpcDeps): void {
   const threadFooter = createThreadFooter(bb.sdk);
   bb.rpc.register(rpcContract, {
@@ -518,5 +521,16 @@ export function registerStudioRpc({
     "studio_tools.search": (input) => studioTools.search(input),
     "studio_tools.describe": (input) => studioTools.describe(input),
     "studio_tools.call": (input) => studioTools.call(input),
+    "areas.dashboard": (input) => areasDashboard.dashboard(input),
+    "areas.pin": (input) => areasDashboard.pin(input),
+    "areas.activityLog": (input) => areasDashboard.activityLog(input),
+    "areas.send": async ({ threadId, text }) => {
+      const sent = await bb.sdk.threads.send({
+        threadId,
+        mode: "steer-if-active",
+        input: [{ type: "text", text, mentions: [] }],
+      } as never) as { messageSequence?: number | null } | undefined;
+      return { ok: true as const, threadId, messageSeq: typeof sent?.messageSequence === "number" ? sent.messageSequence : null };
+    },
   });
 }

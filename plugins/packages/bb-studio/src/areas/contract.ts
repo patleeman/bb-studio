@@ -1,3 +1,4 @@
+import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
 export const AREA_OUTCOMES = ["ok", "flagged", "broken"] as const;
@@ -136,3 +137,198 @@ export const areaUpdateInput = z.object({
   archive: z.boolean().optional().describe("True to take the area off the list"),
 });
 export type AreaUpdateInput = z.infer<typeof areaUpdateInput>;
+
+export const DASHBOARD_AREA_KINDS = ["engineering", "systems", "content", "general"] as const;
+export type DashboardAreaKind = (typeof DASHBOARD_AREA_KINDS)[number];
+
+export const ACTIVITY_LOG_TYPES = ["SHIP", "NEED", "WORK", "FEED", "ROUT"] as const;
+export type ActivityLogEventType = (typeof ACTIVITY_LOG_TYPES)[number];
+
+export const dashboardNextPill = z.object({
+  kind: z.enum(["reply", "do"]),
+  emoji: z.string(),
+  label: z.string(),
+});
+export type DashboardNextPill = z.infer<typeof dashboardNextPill>;
+
+export const dashboardSubagent = z.object({
+  threadId: z.string(),
+  title: z.string(),
+  status: z.enum(["running", "needs-you", "failed", "done"]),
+  updatedAt: z.number(),
+  tag: z.string().nullable(),
+  branch: z.string().nullable(),
+  messageSeq: z.number().int().nullable(),
+});
+export type DashboardSubagent = z.infer<typeof dashboardSubagent>;
+
+export const dashboardThread = z.object({
+  threadId: z.string(),
+  title: z.string(),
+  status: z.enum(["working", "needs-input", "idle", "failed"]),
+  needsReason: z.string().nullable(),
+  summaryBullets: z.array(z.string()),
+  nextPills: z.array(dashboardNextPill),
+  subagents: z.array(dashboardSubagent),
+  updatedAt: z.number(),
+  messageSeq: z.number().int().nullable(),
+  hostName: z.string().nullable(),
+  modelName: z.string().nullable(),
+  isMain: z.boolean(),
+});
+export type DashboardThread = z.infer<typeof dashboardThread>;
+
+export const dashboardFeedItem = z.object({
+  id: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  kind: z.string(),
+  urgency: z.enum(["urgent", "normal", "low"]),
+  publisher: z.string(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  doneActionId: z.string().nullable(),
+  openHref: z.string().nullable(),
+  openLabel: z.string().nullable(),
+  threadId: z.string().nullable(),
+});
+export type DashboardFeedItem = z.infer<typeof dashboardFeedItem>;
+
+export const dashboardFinishedItem = z.object({
+  id: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  finishedAt: z.number(),
+  threadId: z.string().nullable(),
+  messageSeq: z.number().int().nullable(),
+  kind: z.enum(["worker", "run", "feed"]),
+});
+export type DashboardFinishedItem = z.infer<typeof dashboardFinishedItem>;
+
+export const dashboardMachine = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.enum(["healthy", "idle", "offline"]),
+  activeCount: z.number().int().min(0),
+  note: z.string().nullable(),
+});
+export type DashboardMachine = z.infer<typeof dashboardMachine>;
+
+export const dashboardProvider = z.object({
+  key: z.string(),
+  label: z.string(),
+  providerId: z.string(),
+  model: z.string(),
+  usagePercent: z.number().nullable(),
+  status: z.enum(["primary", "steered", "ready", "limited", "cooldown", "offline"]),
+  note: z.string().nullable(),
+});
+export type DashboardProvider = z.infer<typeof dashboardProvider>;
+
+export const dashboardArea = z.object({
+  id: z.string(),
+  name: z.string(),
+  covers: z.string(),
+  kind: z.enum(DASHBOARD_AREA_KINDS),
+  status: z.enum(AREA_STATUSES),
+  pinned: z.boolean(),
+  quiet: z.boolean(),
+  needsYouCount: z.number().int().min(0),
+  activeCount: z.number().int().min(0),
+  now: z.string().nullable(),
+  bullets: z.array(z.string()),
+  threads: z.array(dashboardThread),
+  feedItems: z.array(dashboardFeedItem),
+  recentlyFinished: z.array(dashboardFinishedItem),
+  machines: z.array(dashboardMachine).optional(),
+  providers: z.array(dashboardProvider).optional(),
+  updatedAt: z.number(),
+});
+export type DashboardArea = z.infer<typeof dashboardArea>;
+
+export const areasDashboardInput = z.object({
+  botId: z.string().min(1).max(100).optional(),
+});
+export type AreasDashboardInput = z.infer<typeof areasDashboardInput>;
+
+export const areasDashboardOutput = z.object({
+  areas: z.array(dashboardArea),
+  generalFeed: z.array(dashboardFeedItem),
+  updatedAt: z.number(),
+});
+export type AreasDashboardOutput = z.infer<typeof areasDashboardOutput>;
+
+export const areasPinInput = z.object({
+  areaId: z.string().min(1).max(120),
+  pinned: z.boolean(),
+});
+export type AreasPinInput = z.infer<typeof areasPinInput>;
+
+export const areasPinOutput = z.object({
+  areaId: z.string(),
+  pinned: z.boolean(),
+});
+export type AreasPinOutput = z.infer<typeof areasPinOutput>;
+
+export const activityLogEvent = z.object({
+  id: z.string(),
+  at: z.number(),
+  type: z.enum(ACTIVITY_LOG_TYPES),
+  areaId: z.string().nullable(),
+  areaName: z.string(),
+  threadId: z.string().nullable(),
+  threadTitle: z.string().nullable(),
+  messageSeq: z.number().int().nullable(),
+  summary: z.string(),
+  bullets: z.array(z.string()),
+  meta: z.record(z.string(), z.string()),
+});
+export type ActivityLogEvent = z.infer<typeof activityLogEvent>;
+
+export const areasActivityLogInput = z.object({
+  area: z.string().max(120).optional(),
+  query: z.string().max(200).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+export type AreasActivityLogInput = z.infer<typeof areasActivityLogInput>;
+
+export const areasActivityLogOutput = z.object({
+  events: z.array(activityLogEvent),
+});
+export type AreasActivityLogOutput = z.infer<typeof areasActivityLogOutput>;
+
+export const areasSendInput = z.object({
+  threadId: z.string().min(1).max(200),
+  text: z.string().trim().min(1).max(20_000),
+});
+export type AreasSendInput = z.infer<typeof areasSendInput>;
+
+export const areasSendOutput = z.object({
+  ok: z.literal(true),
+  threadId: z.string(),
+  messageSeq: z.number().int().nullable(),
+});
+export type AreasSendOutput = z.infer<typeof areasSendOutput>;
+
+export const areasRpcContract = defineRpcContract({
+  "areas.dashboard": {
+    experimental_description: "Dynamic Areas dashboard: priority-ordered Areas of Concern, Systems health, threads with nested subagents, ::next pills, and matched/general open Feed items.",
+    input: areasDashboardInput,
+    output: areasDashboardOutput,
+  },
+  "areas.pin": {
+    experimental_description: "Pin or unpin an Area on the Home Areas dashboard.",
+    input: areasPinInput,
+    output: areasPinOutput,
+  },
+  "areas.activityLog": {
+    experimental_description: "Dense chronological Activity Log across Areas, threads, Feed items, and Model Router events.",
+    input: areasActivityLogInput,
+    output: areasActivityLogOutput,
+  },
+  "areas.send": {
+    experimental_description: "Send a message to a top-level thread from the Home Areas dashboard composer.",
+    input: areasSendInput,
+    output: areasSendOutput,
+  },
+});

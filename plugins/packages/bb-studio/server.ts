@@ -37,6 +37,7 @@ import { registerScheduleTools } from "./src/server/schedule-tools";
 import { registerBotSkillTools } from "./src/server/skill-tools";
 import { bootstrapStorage } from "./src/server/storage-bootstrap";
 import { setupMainPush } from "./src/server/main-push-wiring";
+import { AreasDashboardService } from "./src/areas/dashboard";
 import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
@@ -64,6 +65,7 @@ export default async function plugin(bb: BbPluginApi) {
   let runnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null> = async () => null;
   let voiceSearch: ((query: string, limit: number) => SearchHit[]) | null = null;
   let routerService: ModelRouterService | null = null;
+  let feedService: ReturnType<typeof setupFeed>["feed"] | null = null;
   let askWiring: ReturnType<typeof setupAsk> | null = null;
 
   const builtins = await setupBuiltins({
@@ -200,6 +202,46 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // 7. Studio RPCs ------------------------------------------------------------
+  const areasDashboard = new AreasDashboardService({
+    areas: () => areasWiring.areaStep("dashboard", () => areasWiring.areas.list()) ?? [],
+    pins: () => areasWiring.areas.store.pins(),
+    setPin: (areaId, pinned) => areasWiring.areas.store.setPin(areaId, pinned),
+    machines: () => runnersWiring.runners.machines(),
+    routerStatus: () => (routerService ? routerService.status(false) : Promise.resolve(null)),
+    threads: async (botId) => {
+      const targetBots = botId
+        ? botsCore.bots.list().filter((b) => b.id === botId)
+        : botsCore.bots.list();
+      const views = await Promise.all(
+        targetBots.map((bot) =>
+          botThreadsWiring.botThreads.rpc.bot_threads_view({ botId: bot.id }).catch(() => ({ conversations: [], workers: [] })),
+        ),
+      );
+      return {
+        conversations: views.flatMap((v) => v.conversations),
+        workers: views.flatMap((v) => v.workers),
+      };
+    },
+    feedItems: (botId) => {
+      if (!feedService) return [];
+      const targetBots = botId
+        ? botsCore.bots.list().filter((b) => b.id === botId)
+        : botsCore.bots.list();
+      return targetBots.flatMap((bot) => feedService!.store.list(bot.id, ["new"]));
+    },
+    latestAssistantMessage: async (threadId) => {
+      const events = await bb.sdk.threads.events
+        .list({ threadId, order: "desc", limit: "12", types: ["item/completed"] } as never)
+        .catch(() => []) as { sequence?: number; data?: { item?: { type?: string; text?: string } } }[];
+      const match = events.find((ev) => ev.data?.item?.type === "agentMessage" && typeof ev.data.item.text === "string" && ev.data.item.text.trim().length > 0);
+      if (!match?.data?.item?.text) return null;
+      return {
+        text: match.data.item.text,
+        seq: typeof match.sequence === "number" ? match.sequence : null,
+      };
+    },
+  });
+
   registerStudioRpc({
     bb, hub: builtins.hub, searchIndex: hubWiring.searchIndex, tags: hubWiring.tags,
     stars: hubWiring.stars, tabs: hubWiring.tabs, changes, itemIndex, workspace: hubWiring.workspace,
@@ -218,7 +260,7 @@ export default async function plugin(bb: BbPluginApi) {
     cacheThread: views.cacheThread, recentThreads: hubWiring.recentThreads, studioChanged: hubWiring.studioChanged,
     listed: hubWiring.listed, readSidebar: views.readSidebar, tabData: views.tabData, tabViews: views.tabViews,
     itemForPath: views.itemForPath, addonPanels: views.addonPanels, recordActivity,
-    studioTools: agentConfig.studioTools,
+    studioTools: agentConfig.studioTools, areasDashboard,
   });
 
   // 8. Agent tools & hands-free voice -----------------------------------------
@@ -306,6 +348,7 @@ export default async function plugin(bb: BbPluginApi) {
     claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
     createPage: (input) => builtins.pages.createPage(input),
   });
+  feedService = feedWiring.feed;
   feedReply = (threadId, sequence) => feedWiring.feed.store.isReply(threadId, sequence);
 
   // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as a mark on its conversation and one push.

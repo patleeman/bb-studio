@@ -23,4 +23,20 @@ export class AreaStore {
       .run(next.id, JSON.stringify(next), next.updatedAt);
     return next;
   }
+
+  pins(): Map<string, boolean> {
+    try {
+      const rows = this.db.prepare("SELECT area_id, pinned FROM area_pins").all() as { area_id: string; pinned: number }[];
+      return new Map(rows.map((row) => [row.area_id, row.pinned !== 0]));
+    } catch {
+      return new Map();
+    }
+  }
+
+  setPin(areaId: string, pinned: boolean, now = Date.now()): void {
+    this.db.exec("CREATE TABLE IF NOT EXISTS area_pins (area_id TEXT PRIMARY KEY, pinned INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+    this.db.prepare("INSERT INTO area_pins (area_id, pinned, updated_at) VALUES (?, ?, ?) ON CONFLICT (area_id) DO UPDATE SET pinned = excluded.pinned, updated_at = excluded.updated_at")
+      .run(areaId, pinned ? 1 : 0, now);
+    this.changed();
+  }
 }
