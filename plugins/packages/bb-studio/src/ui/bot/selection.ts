@@ -51,3 +51,6 @@ export function rememberBot(botId: string): void {
 export function lastBot(): string | undefined {
   try { return sessionStorage.getItem(LAST_KEY) ?? undefined; } catch { return undefined; }
 }
+export function forgetBot(botId: string): void {
+  try { if (sessionStorage.getItem(LAST_KEY) === botId) sessionStorage.removeItem(LAST_KEY); } catch { /* private mode */ }
+}

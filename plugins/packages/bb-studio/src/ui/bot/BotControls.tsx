@@ -8,7 +8,7 @@
 // Maintenance (the switch, rules and history). An external Bot has no
 // Memory page, skills or maintenance here: Profile, Model and Check-ins.
 // The components are the ones Bot info always had, moved here.
-import { GHOST_BUTTON, OUTLINE_BUTTON, PRIMARY_BUTTON, openAppPath } from "../../kit/app/index";
+import { DANGER_BUTTON, GHOST_BUTTON, OUTLINE_BUTTON, PRIMARY_BUTTON, openAppPath } from "../../kit/app/index";
 import { Icon } from "../../kit/ui/index";
 import { useEffect, useState, type ReactNode } from "react";
 import type { BotView } from "../../contract";
@@ -95,6 +95,7 @@ export function BotControls({ view, refresh }: { view: BotView; refresh(): void 
             ? <button type="button" className={OUTLINE_BUTTON} data-testid="bot-state-pause" disabled={!!busy} onClick={() => void run("bot_pause")}><Icon name="Pause" />Pause</button>
             : <button type="button" className={PRIMARY_BUTTON} data-testid="bot-state-resume" disabled={!!busy} onClick={() => void run("bot_resume")}><Icon name="Play" />{resumeWord(bot)}</button>}
           {bot.state !== "stopped" ? <button type="button" className={GHOST_BUTTON} data-testid="bot-state-stop" disabled={!!busy} onClick={() => setSheet("stop")}><Icon name="Square" />Stop…</button> : null}
+          {bot.primary === false ? <button type="button" className={DANGER_BUTTON} data-testid="bot-delete" disabled={!!busy} onClick={() => setSheet("delete")}><Icon name="Trash2" />Delete Bot</button> : null}
         </span>
       </div>
       {error ? <p role="alert" className="pb-2 text-xs text-destructive">{error}</p> : null}

@@ -390,6 +390,8 @@ export interface BotDeps {
   revive?(key: { owner: "heartbeat" | "automation"; ownerId: string }): boolean;
   /** The Bot a thread is a conversation or worker of (src/bot-threads.ts), or null. */
   conversationBot?(threadId: string): string | null;
+  /** Called after a Bot is removed, to clear external caches and notify clients. */
+  onRemoved?(botId: string): Promise<void> | void;
   providerStates?(): Promise<readonly OnboardingProviderState[]>;
   /** Check-ins, reminders and watchers (src/automations.ts): Pause and Stop turn them off, Resume back on. */
   automations?: {

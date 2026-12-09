@@ -23,7 +23,7 @@ import { Welcome } from "./Onboarding";
 import { startingDefault, type DefaultModelChoice } from "./DefaultModel";
 import { useOpenThread } from "./workspace";
 import { botLanding, readLastBotThread, threadLocator } from "./threadListSwitch";
-import { BOT_PATH, botPath, forBot, rememberBot, useBotSelection } from "./selection";
+import { BOT_PATH, botPath, forBot, forgetBot, rememberBot, useBotSelection } from "./selection";
 import { formatModelName } from "../../model-names";
 import { STARTER_BOT } from "../../starter-bot";
 
@@ -157,7 +157,7 @@ function CreateBot({ first, defaultModel, onCreated }: { first: boolean; default
   return <Welcome first={first} look={look} defaultModel={defaultModel} busy={!!busy} error={error} onCreate={make} />;
 }
 
-export type Sheet = "checkins" | "stop" | null;
+export type Sheet = "checkins" | "stop" | "delete" | null;
 
 /** The Bot's controls, shared by the page, its pane and Controls: RPCs, dialogs (Check-ins, Stop), and opening its Memory. */
 export function useBotControls(view: BotView, refresh: () => void, running: number) {
@@ -177,6 +177,13 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
   };
   // Memory is its own page now (Core, Skills, History); the old core profile page isn't the source any more.
   const openMemory = async () => { openAppPath(memoryPath(bot.id)); };
+  const removeBot = async () => {
+    const removed = await run("bot_remove", { botId: bot.id });
+    if (!removed) return;
+    forgetBot(bot.id);
+    setSheet(null);
+    openAppPath(BOT_PATH, { replace: true });
+  };
   const sheets = (
     <>
       {sheet === "checkins" ? (
@@ -196,6 +203,22 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
             <DialogFooter>
               <button type="button" className={GHOST_BUTTON} onClick={() => setSheet(null)}>Cancel</button>
               <button type="button" className={DANGER_BUTTON} disabled={!!busy} onClick={() => { setSheet(null); void run("bot_stop"); }}>Stop</button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+      {sheet === "delete" ? (
+        <Dialog open onOpenChange={(open) => !open && setSheet(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Delete {bot.name}?</DialogTitle>
+              <DialogDescription>
+                This stops {bot.name}, archives its conversations (history stays archived in BB), and removes it from your Bot list.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <button type="button" className={GHOST_BUTTON} onClick={() => setSheet(null)}>Cancel</button>
+              <button type="button" className={DANGER_BUTTON} data-testid="bot-delete-confirm" disabled={!!busy} onClick={() => void removeBot()}>Delete Bot</button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

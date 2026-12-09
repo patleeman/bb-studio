@@ -146,6 +146,13 @@ export class BotOwnedThreads {
     return new Set((this.deps.db.prepare("SELECT thread_id FROM bot_hidden_threads").all() as { thread_id: string }[]).map((row) => row.thread_id));
   }
 
+  /** Drops cached ownership entries for a deleted Bot. */
+  forgetBot(botId: string): void {
+    for (const [threadId, owner] of this.owners) {
+      if (owner === botId) this.owners.delete(threadId);
+    }
+  }
+
   /** The threads a Bot owns (as last seen), its chain left out: Activity lists them under it. */
   owned(botId: string): Set<string> {
     const ids = new Set([...this.owners].filter(([, bot]) => bot === botId).map(([id]) => id));

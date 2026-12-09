@@ -235,4 +235,15 @@ export class ProfileStore {
     this.queue = run.catch(() => undefined);
     return run;
   }
+
+  /** Resets any profile pointing at a deleted Bot to "primary". Returns true if any profile changed. */
+  async clearBot(botId: string): Promise<boolean> {
+    const current = await this.get();
+    if (!current.profiles.some((profile) => profile.bot === botId)) return false;
+    await this.set({
+      ...current,
+      profiles: current.profiles.map((profile) => profile.bot === botId ? { ...profile, bot: "primary" } : profile),
+    });
+    return true;
+  }
 }

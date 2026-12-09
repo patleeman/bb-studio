@@ -22,6 +22,8 @@ import { ThemeService } from "../theme/service";
 import { ThemeStore } from "../theme/store";
 import type { EngineScheduler } from "../triggers/scheduler";
 import type { RefuseAsk } from "../ask/lock";
+import { PROFILES_CHANGED_CHANNEL } from "../ask/contract";
+import type { ProfileStore } from "../ask/profiles";
 
 /** The note on a "stopped after failing" line in a Bot's chat: the Bot triages it (docs/needs-you/REDO.md). */
 export const STOPPED_NOTE = "Studio notice: something you own stopped after failing. You decide what the user sees: if you can fix it (resume it, retry it), do. If the user must act, tell them in one or two short lines what stopped and what to do. If it needs nothing from them, reply exactly [PASS].";
@@ -40,6 +42,7 @@ export interface BotsCoreDeps {
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   getRunners: () => Runners;
   getAutomations: () => Automations;
+  getAskProfiles?: () => ProfileStore | null;
   /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
   refuseAsk: RefuseAsk;
 }
@@ -60,6 +63,7 @@ export function setupBotsCore({
   getBotThreads,
   getRunners,
   getAutomations,
+  getAskProfiles,
   refuseAsk,
 }: BotsCoreDeps) {
   const themes = new ThemeStore(db);
@@ -129,6 +133,18 @@ export function setupBotsCore({
     // Read when a Main moves, after the conversation records are registered below.
     mainMoved: (botId, threadId) => getBotThreads().store.setMain(botId, threadId),
     conversationBot: (threadId) => getBotThreads().store.get(threadId)?.botId ?? null,
+    onRemoved: async (botId) => {
+      getOwnedThreads().forgetBot(botId);
+      botSignal.add([{ botId, kinds: ["conversations", "workers", "presence"] }]);
+      const profiles = getAskProfiles?.();
+      if (profiles) {
+        try {
+          if (await profiles.clearBot(botId)) bb.realtime.publish(PROFILES_CHANGED_CHANNEL, {});
+        } catch (error) {
+          bb.log.warn(`Delete Bot ${botId}: couldn't update Ask profiles: ${errorText(error)}`);
+        }
+      }
+    },
     revive: (key) => scheduler.revive(key),
     runners: {
       threads: (botId) => getRunners().threads(botId),

@@ -1176,3 +1176,37 @@ test("Controls name the model a Bot runs on by its display name, never its id", 
   expect(runsOn({ kind: "studio", providerId: null, model: null, modelName: null })).toBe("No model yet: choose one");
   expect(runsOn({ kind: "external", providerId: "hermes", model: "grok-4", modelName: "Grok 4" })).toBe("Hermes · Grok 4");
 });
+
+test("Controls hide Delete Bot on the primary Bot", async () => {
+  state.pathname = CONTROLS;
+  state.data = { bot_get: { bot: { ...dot, primary: true }, run: null }, bot_activity: empty };
+  await show(<BotPanel />);
+  expect(container.querySelector('[data-testid="bot-delete"]')).toBeNull();
+});
+
+test("Controls show Delete Bot on a secondary Bot, confirm before calling bot_remove, and navigate away", async () => {
+  const { openAppPath } = await import("../../kit/app/index");
+  (openAppPath as ReturnType<typeof vi.fn>).mockClear();
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: scout, run: null }, bot_activity: empty };
+  state.call.mockImplementation((async (method: string) =>
+    method === "bot_remove" ? { deleted: true, botId: "bot_scout", archivedThreads: 2 } : {}) as never);
+  await show(<BotPanel />);
+
+  const trigger = container.querySelector('[data-testid="bot-delete"]') as HTMLButtonElement | null;
+  expect(trigger).not.toBeNull();
+  expect(trigger?.textContent).toContain("Delete Bot");
+
+  // Clicking opens confirmation dialog; bot_remove is not called yet.
+  act(() => trigger!.click());
+  expect(state.call).not.toHaveBeenCalledWith("bot_remove", expect.anything());
+  const dialog = container.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Delete Scout?");
+  expect(dialog?.textContent).toContain("archives its conversations");
+
+  // Confirming calls bot_remove and navigates away to BOT_PATH.
+  await act(async () => click(container.querySelector('[data-testid="bot-delete-confirm"]')));
+  expect(state.call).toHaveBeenCalledWith("bot_remove", { botId: "bot_scout" });
+  expect(openAppPath).toHaveBeenCalledWith("/plugins/studio/studio/bot", { replace: true });
+  state.call.mockImplementation(async () => ({}));
+});
