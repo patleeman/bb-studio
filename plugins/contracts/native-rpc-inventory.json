@@ -716,6 +716,18 @@
       "coverage": "dynamic dispatch; runtime validation required"
     },
     {
+      "file": "ios/Shared/MessageReactions.swift",
+      "plugin": "studio",
+      "method": "reactions.list",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/Shared/MessageReactions.swift",
+      "plugin": "studio",
+      "method": "reactions.toggle",
+      "coverage": "literal method checked against contract"
+    },
+    {
       "file": "ios/Shared/Minis.swift",
       "plugin": "studio",
       "method": "minis.get",
