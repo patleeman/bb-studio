@@ -365,4 +365,20 @@ describe("studio_tools.* RPCs", () => {
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("isn't available in this thread");
   });
+
+  it("emits a concise BB Studio instruction block without local skills or Memory for chatgpt-dot while leaving other providers unchanged", () => {
+    const dotConfig = configure(context(dotThread, "chatgpt-dot", "chatgpt-dot", { metadata: { bot: botId } }));
+    expect(dotConfig.skills).toEqual([]);
+    expect(dotConfig.instructions).toContain("BB Studio");
+    expect(dotConfig.instructions).toContain("studio_tool_search");
+    expect(dotConfig.instructions).toContain("studio_tool_describe");
+    expect(dotConfig.instructions).toContain("studio_tool_call");
+    expect(dotConfig.instructions).not.toContain("## Memory");
+    expect(dotConfig.instructions).not.toContain("load the studio skill");
+    expect(dotConfig.instructions.length).toBeLessThan(600);
+
+    const claudeConfig = configure(context("thr_main", "claude-code", "claude-opus-5-5", { metadata: { bot: botId } }));
+    expect(claudeConfig.skills).toEqual(expect.arrayContaining(["studio-code", "studio"]));
+    expect(claudeConfig.instructions).toContain("## Memory");
+  });
 });

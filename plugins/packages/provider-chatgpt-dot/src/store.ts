@@ -13,7 +13,8 @@ import { join } from "node:path";
 export const DEFAULT_BRIDGE_PORT = 8765;
 export const DEFAULT_CLIENT_ID = "bb-chatgpt-dot";
 export const DEFAULT_OWNER_USER_ID = "owner";
-export const DEFAULT_SUBSCRIPTION_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+export const DEFAULT_SUBSCRIPTION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7d
+export const MAX_SUBSCRIPTION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30d
 export const DEFAULT_REPLY_TIMEOUT_MS = 10 * 60 * 1000; // 10m
 export const OAUTH_SCOPES = ["events:read", "messages:reply"] as const;
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];
@@ -590,6 +591,12 @@ export class DotBridgeStore {
       .map((s) => ({ ...s }));
   }
 
+  listSubscriptions(channel?: string): SubscriptionRecord[] {
+    return this.state.subscriptions
+      .filter((s) => channel === undefined || s.channel === channel)
+      .map((s) => ({ ...s }));
+  }
+
   // --- Requests ---
 
   createRequest(args: {
@@ -911,6 +918,10 @@ export class DotBridgeStore {
   }
 
   // --- Proactive pushes (send_to_app) ---
+
+  hasPush(idempotencyKey: string): boolean {
+    return this.state.pushes.some((p) => p.idempotency_key === idempotencyKey);
+  }
 
   savePush(args: {
     text: string;

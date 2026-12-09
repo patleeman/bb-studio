@@ -74,6 +74,24 @@ const MAIN_TOOLS = ["conversation_adopt"] as const;
 const RUNNER_TOOLS = ["runner_report"] as const;
 /** The feed's publishing tools (src/feed/tools.ts): every kind of thread may publish. A Signals source's owner adds drafts to its cards (src/server/signals-wiring.ts). */
 const FEED_TOOLS = ["feed_publish", "feed_update", "feed_resolve", "signals_card_draft"] as const;
+const CHATGPT_DOT_PROVIDER_ID = "chatgpt-dot";
+
+/**
+ * Concise BB Studio instructions for ChatGPT Dot threads.
+ * ChatGPT Dot has no local bash shell or filesystem and keeps its own
+ * persona/memory in ChatGPT, so omit local CLI/worktree/skill-file instructions.
+ */
+export function chatgptDotInstructions(botName?: string | null): string {
+  const who = botName?.trim()
+    ? `You are replying as ${JSON.stringify(botName.trim())} inside BB Studio.`
+    : "You are replying inside BB Studio.";
+  return [
+    who,
+    "For any BB Studio action (presence, bot_profile_update, pages_*, feed_*, message_react, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
+    'After creating or editing a page, put ::page{id="pg_…"} on its own line.',
+  ].join(" ");
+}
+
 const KIND_TOOLS: Record<string, readonly string[]> = {
   page: PAGE_TOOLS,
   artifact: ARTIFACT_TOOLS,
@@ -290,6 +308,16 @@ export async function setupAgentConfig({
     const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...ROUTER_TOOLS, ...MESSAGE_REACTION_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
+    if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {
+      const dotInstructions = chatgptDotInstructions(bot?.name);
+      const build = (extra: readonly string[]) => {
+        const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: kind === "runner" ? [] : ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
+        scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) });
+        const presented = presentedEntries(scope);
+        return { tools: presented.entries as never, instructions: dotInstructions };
+      };
+      return { ...build([]), skills: [], rescope: build };
+    }
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).
     // bot_needs_you is Main's and a conversation's; a lean session lists no Studio skill, so no pointer sends it to one.
     const instructions = studioInstructions({
@@ -309,7 +337,12 @@ export async function setupAgentConfig({
   };
   const configureSession = withMemory(
     () => getMemoryService(),
-    (context) => isClassifier(context.thread.title) || !!getLearning().review(context.thread.id) || typeof context.pluginMetadata?.botReview === "string" || isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined),
+    (context) =>
+      context.provider.id === CHATGPT_DOT_PROVIDER_ID ||
+      isClassifier(context.thread.title) ||
+      !!getLearning().review(context.thread.id) ||
+      typeof context.pluginMetadata?.botReview === "string" ||
+      isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined),
     configureStudio,
   );
   bb.agents.configure(configureSession);

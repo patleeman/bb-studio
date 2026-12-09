@@ -5,6 +5,11 @@ import { type BbPluginApi, defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { chatgptDotProviderDeclaration } from "./src/declaration.js";
 import { DotBridgeServer } from "./src/mcp-server.js";
+import {
+  type PluginRpcCaller,
+  createSubscriptionExpiryMonitor,
+  deliverProactivePush,
+} from "./src/notifications.js";
 import { DotBridgeStore, OAUTH_SCOPES, iso8601 } from "./src/store.js";
 
 const dotRpcContract = defineRpcContract({
@@ -37,6 +42,10 @@ const dotRpcContract = defineRpcContract({
       configPath: z.string(),
       subscriptionPrompt: z.string(),
     }),
+  },
+  "dot.feedCallback": {
+    input: z.record(z.string(), z.unknown()).optional(),
+    output: z.object({ ok: z.literal(true) }),
   },
 });
 
@@ -78,6 +87,19 @@ export default async function chatgptDotProviderPlugin(
       outputSchema: studioToolResultSchema as never,
     });
 
+  const callPluginRpc: PluginRpcCaller = ({
+    pluginId,
+    method,
+    input,
+    outputSchema,
+  }) =>
+    bb.sdk.plugins.callRpc({
+      pluginId,
+      method,
+      input: input as never,
+      outputSchema: (outputSchema ?? z.unknown()) as never,
+    });
+
   const store = new DotBridgeStore({ dataDir });
   const bridgeServer = new DotBridgeServer({
     store,
@@ -85,6 +107,15 @@ export default async function chatgptDotProviderPlugin(
       search: (input) => callStudioToolsRpc("studio_tools.search", input),
       describe: (input) => callStudioToolsRpc("studio_tools.describe", input),
       call: (input) => callStudioToolsRpc("studio_tools.call", input),
+    },
+    onProactivePush: async (push) => {
+      await deliverProactivePush(
+        {
+          callRpc: callPluginRpc,
+          logWarn: (message) => bb.log.warn(message),
+        },
+        push,
+      );
     },
     onError: (error) => {
       bb.log.error(`ChatGPT Dot MCP Events bridge server error: ${error.message}`);
@@ -177,9 +208,17 @@ export default async function chatgptDotProviderPlugin(
           'Subscribe to app.message.created on the BB ChatGPT Dot MCP server (channel: "default"). Whenever an app.message.created event arrives, handle the request, optionally call report_progress for intermediate updates, and always call reply_to_app with the same request_id for your final reply.',
       };
     },
+    "dot.feedCallback": async () => ({ ok: true as const }),
+  });
+
+  const expiryMonitor = createSubscriptionExpiryMonitor({
+    store,
+    callRpc: callPluginRpc,
+    logWarn: (message) => bb.log.warn(message),
   });
 
   bb.onDispose(async () => {
+    expiryMonitor.stop();
     disposeProvider();
     await bridgeServer.close();
   });

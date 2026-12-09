@@ -13,12 +13,26 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  MAX_INLINE_ATTACHMENT_BYTES,
+  createAcpBridgeHandler,
+  extractPromptPayload,
+} from "./acp-bridge.js";
 import { chatgptDotProviderDeclaration } from "./declaration.js";
 import { createChatgptDotBridgeLineHandler } from "./host.js";
 import { getChatgptDotHealth } from "./maintenance.js";
-import { DotBridgeServer } from "./mcp-server.js";
+import { DotBridgeServer, type ProactivePushPayload } from "./mcp-server.js";
+import {
+  createSubscriptionExpiryMonitor,
+  deliverProactivePush,
+} from "./notifications.js";
 import { computePkceS256Challenge } from "./oauth.js";
-import { BridgeError, DotBridgeStore } from "./store.js";
+import {
+  BridgeError,
+  DEFAULT_SUBSCRIPTION_TTL_MS,
+  DotBridgeStore,
+  MAX_SUBSCRIPTION_TTL_MS,
+} from "./store.js";
 import { validateWebhookUrl, verifyWebhookSignature } from "./webhooks.js";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -1376,5 +1390,428 @@ describe("Phase 2: BB Studio tool trio", () => {
 
     expect(capturedMetadata?.threadId).toBe("thr_dot_forwarded_123");
     expect(capturedMetadata?.sessionId).toBe(sessionId);
+  });
+});
+
+describe("Phase 3: Proactive pushes, TTL & expiry heads-up, and inbound attachments", () => {
+  it("invokes onProactivePush once per idempotency_key and catches errors cleanly", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "bb-dot-push-"));
+    cleanups.push(() => rmSync(tempDir, { recursive: true, force: true }));
+    const store = new DotBridgeStore({ dataDir: tempDir, overrides: { port: 0 } });
+
+    const received: ProactivePushPayload[] = [];
+    const errors: string[] = [];
+    let shouldFail = false;
+
+    const server = new DotBridgeServer({
+      store,
+      port: 0,
+      allowLoopbackWebhooks: true,
+      onProactivePush: async (push) => {
+        received.push(push);
+        if (shouldFail) throw new Error("Feed offline");
+      },
+      onError: (err) => errors.push(err.message),
+    });
+    const { url } = await server.start();
+    store.updateConfig({ publicBaseUrl: url });
+    cleanups.push(() => server.close());
+
+    const { accessToken } = await runOAuthPkceFlow({
+      baseUrl: url,
+      ownerKey: store.getConfig().ownerKey,
+    });
+
+    // First send_to_app succeeds and triggers onProactivePush
+    const first = await mcpCall(url, accessToken, "tools/call", {
+      name: "send_to_app",
+      arguments: {
+        text: "Morning summary ready",
+        idempotency_key: "proactive-1",
+        metadata: { title: "Morning Brief" },
+      },
+    });
+    const firstResult = first.result as {
+      isError: boolean;
+      structuredContent: { id: string; delivery: string };
+    };
+    expect(firstResult.isError).toBe(false);
+    expect(firstResult.structuredContent.delivery).toBe("delivered");
+    expect(received).toHaveLength(1);
+    expect(received[0]?.text).toBe("Morning summary ready");
+    expect(received[0]?.metadata).toEqual({ title: "Morning Brief" });
+
+    // Idempotent retry does not re-invoke onProactivePush
+    const retry = await mcpCall(url, accessToken, "tools/call", {
+      name: "send_to_app",
+      arguments: {
+        text: "Morning summary ready",
+        idempotency_key: "proactive-1",
+        metadata: { title: "Morning Brief" },
+      },
+    });
+    const retryResult = retry.result as {
+      isError: boolean;
+      structuredContent: { delivery: string };
+    };
+    expect(retryResult.isError).toBe(false);
+    expect(retryResult.structuredContent.delivery).toBe("duplicate");
+    expect(received).toHaveLength(1);
+
+    // Callback failure still returns isError: false and reports delivery: "failed"
+    shouldFail = true;
+    const failed = await mcpCall(url, accessToken, "tools/call", {
+      name: "send_to_app",
+      arguments: {
+        text: "Retryable alert",
+        idempotency_key: "proactive-2",
+      },
+    });
+    const failedResult = failed.result as {
+      isError: boolean;
+      structuredContent: { delivery: string; delivery_error?: string };
+    };
+    expect(failedResult.isError).toBe(false);
+    expect(failedResult.structuredContent.delivery).toBe("failed");
+    expect(failedResult.structuredContent.delivery_error).toContain("Feed offline");
+    expect(errors).toContain("Feed offline");
+  });
+
+  it("deliverProactivePush routes to Studio Feed and mobile notify for the chatgpt-dot Bot without looping", async () => {
+    const rpcCalls: Array<{ pluginId: string; method: string; input: unknown }> = [];
+    const warnings: string[] = [];
+
+    const result = await deliverProactivePush(
+      {
+        callRpc: async <T,>(args: {
+          pluginId: string;
+          method: string;
+          input: unknown;
+        }) => {
+          rpcCalls.push({
+            pluginId: args.pluginId,
+            method: args.method,
+            input: args.input,
+          });
+          if (args.pluginId === "studio" && args.method === "bot_list") {
+            return {
+              bots: [
+                { id: "bot_claude", name: "Chief", providerId: "claude-code", threadId: "thr_c" },
+                { id: "bot_dot", name: "Dot", providerId: "chatgpt-dot", threadId: "thr_dot" },
+              ],
+            } as T;
+          }
+          return { ok: true } as T;
+        },
+        logWarn: (msg) => warnings.push(msg),
+      },
+      {
+        id: "push_abc",
+        text: "# Flight check-in\nYour flight opens in 10 minutes.",
+        channel: "default",
+        metadata: { priority: "high" },
+      },
+    );
+
+    expect(result).toEqual({ feedDelivered: true, mobileDelivered: true });
+    expect(warnings).toEqual([]);
+    expect(rpcCalls.map((c) => `${c.pluginId}:${c.method}`)).toEqual([
+      "studio:bot_list",
+      "studio:feed.publish",
+      "mobile:notify",
+    ]);
+    expect(rpcCalls[1]?.input).toMatchObject({
+      botId: "bot_dot",
+      callback: "dot.feedCallback",
+      item: {
+        key: "dot-push:push_abc",
+        kind: "text",
+        title: "Flight check-in",
+        priority: "high",
+      },
+    });
+    expect(rpcCalls[2]?.input).toMatchObject({
+      title: "Dot",
+      kind: "turn-finished",
+      botId: "bot_dot",
+      threadId: "thr_dot",
+      conversationId: "thr_dot",
+      coalesceKey: "dot-push:push_abc",
+    });
+  });
+
+  it("raises default subscription TTL to 7 days and max TTL to 30 days", async () => {
+    expect(DEFAULT_SUBSCRIPTION_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000);
+    expect(MAX_SUBSCRIPTION_TTL_MS).toBe(30 * 24 * 60 * 60 * 1000);
+
+    const { url, config } = await createTestBridge();
+    const mockDot = await startMockDotWebhookServer();
+    cleanups.push(() => mockDot.close());
+
+    const { accessToken } = await runOAuthPkceFlow({
+      baseUrl: url,
+      ownerKey: config.ownerKey,
+    });
+
+    // Default TTL -> ~7 days
+    const beforeDefault = Date.now();
+    const defaultSub = await mcpCall(url, accessToken, "events/subscribe", {
+      name: "app.message.created",
+      arguments: { channel: "default" },
+      delivery: { mode: "webhook", url: mockDot.url, secret: mockDot.secret },
+    });
+    const defaultExpires = Date.parse(
+      (defaultSub.result as { refreshBefore: string }).refreshBefore,
+    );
+    expect(defaultExpires - beforeDefault).toBeGreaterThanOrEqual(
+      DEFAULT_SUBSCRIPTION_TTL_MS - 5_000,
+    );
+    expect(defaultExpires - beforeDefault).toBeLessThanOrEqual(
+      DEFAULT_SUBSCRIPTION_TTL_MS + 5_000,
+    );
+
+    // Explicit 20-day TTL -> honored (~20 days)
+    const twentyDaysMs = 20 * 24 * 60 * 60 * 1000;
+    const before20 = Date.now();
+    const sub20 = await mcpCall(url, accessToken, "events/subscribe", {
+      name: "app.message.created",
+      arguments: { channel: "ch20" },
+      delivery: { mode: "webhook", url: mockDot.url, secret: mockDot.secret },
+      ttlMs: twentyDaysMs,
+    });
+    const expires20 = Date.parse(
+      (sub20.result as { refreshBefore: string }).refreshBefore,
+    );
+    expect(expires20 - before20).toBeGreaterThanOrEqual(twentyDaysMs - 5_000);
+    expect(expires20 - before20).toBeLessThanOrEqual(twentyDaysMs + 5_000);
+
+    // Explicit 90-day TTL -> capped at 30 days
+    const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+    const beforeCap = Date.now();
+    const subCap = await mcpCall(url, accessToken, "events/subscribe", {
+      name: "app.message.created",
+      arguments: { channel: "ch90" },
+      delivery: { mode: "webhook", url: mockDot.url, secret: mockDot.secret },
+      ttlMs: ninetyDaysMs,
+    });
+    const expiresCap = Date.parse(
+      (subCap.result as { refreshBefore: string }).refreshBefore,
+    );
+    expect(expiresCap - beforeCap).toBeGreaterThanOrEqual(
+      MAX_SUBSCRIPTION_TTL_MS - 5_000,
+    );
+    expect(expiresCap - beforeCap).toBeLessThanOrEqual(
+      MAX_SUBSCRIPTION_TTL_MS + 5_000,
+    );
+  });
+
+  it("fires a deduplicated one-shot expiry heads-up within 2h of expiry and re-arms on renewal", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "bb-dot-expiry-"));
+    cleanups.push(() => rmSync(tempDir, { recursive: true, force: true }));
+    const store = new DotBridgeStore({ dataDir: tempDir, overrides: { port: 0 } });
+
+    const now = Date.now();
+    // 1. Far future (5 days left) -> should NOT notify
+    store.saveSubscription({
+      id: "sub_healthy",
+      owner: "owner",
+      channel: "healthy",
+      url: "https://example.com/w1",
+      secret: "whsec_test",
+      expiresAt: now + 5 * 24 * 60 * 60 * 1000,
+      verifiedAt: now,
+    });
+    // 2. Expiring in 45 minutes -> SHOULD notify once
+    store.saveSubscription({
+      id: "sub_soon",
+      owner: "owner",
+      channel: "default",
+      url: "https://example.com/w2",
+      secret: "whsec_test",
+      expiresAt: now + 45 * 60 * 1000,
+      verifiedAt: now,
+    });
+    // 3. Just expired 10 minutes ago -> SHOULD notify once
+    store.saveSubscription({
+      id: "sub_expired",
+      owner: "owner",
+      channel: "alerts",
+      url: "https://example.com/w3",
+      secret: "whsec_test",
+      expiresAt: now - 10 * 60 * 1000,
+      verifiedAt: now - 60 * 60 * 1000,
+    });
+
+    const warnings: string[] = [];
+    const rpcCalls: Array<{ pluginId: string; method: string; input: unknown }> = [];
+
+    const monitor = createSubscriptionExpiryMonitor({
+      store,
+      callRpc: async <T,>(args: {
+        pluginId: string;
+        method: string;
+        input: unknown;
+      }) => {
+        rpcCalls.push(args);
+        if (args.pluginId === "studio" && args.method === "bot_list") {
+          return {
+            bots: [{ id: "bot_dot", name: "Dot", providerId: "chatgpt-dot", threadId: "thr_dot" }],
+          } as T;
+        }
+        return { ok: true } as T;
+      },
+      logWarn: (msg) => warnings.push(msg),
+      intervalMs: 0,
+      runOnStart: false,
+    });
+    cleanups.push(() => monitor.stop());
+
+    expect(await monitor.checkNow(now)).toBe(2);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('channel "default"');
+    expect(warnings[1]).toContain('channel "alerts"');
+    expect(
+      rpcCalls.filter((c) => c.method === "feed.publish"),
+    ).toHaveLength(2);
+
+    // Second check at same time -> deduplicated (0 new notifications)
+    expect(await monitor.checkNow(now + 60_000)).toBe(0);
+    expect(warnings).toHaveLength(2);
+
+    // Renew sub_soon for 7 days -> re-arms monitor; then check near new expiry
+    const newExpiry = now + 7 * 24 * 60 * 60 * 1000;
+    store.saveSubscription({
+      id: "sub_soon",
+      owner: "owner",
+      channel: "default",
+      url: "https://example.com/w2",
+      secret: "whsec_test",
+      expiresAt: newExpiry,
+      verifiedAt: now + 120_000,
+    });
+    expect(await monitor.checkNow(now + 120_000)).toBe(0);
+    expect(await monitor.checkNow(newExpiry - 30 * 60 * 1000)).toBe(1);
+    expect(warnings).toHaveLength(3);
+  });
+
+  it("preserves inbound image, resource, and resource_link attachments in acp-bridge without dropping image-only prompts", async () => {
+    const smallPng = Buffer.from("fake-png-bytes").toString("base64");
+    const largeBytes = Buffer.alloc(MAX_INLINE_ATTACHMENT_BYTES + 1024, 0xab).toString("base64");
+
+    // 1. Image-only prompt
+    const imageOnly = extractPromptPayload([
+      { type: "image", mimeType: "image/png", data: smallPng },
+    ]);
+    expect(imageOnly.text).toBe("[Attached image: image/png]");
+    expect(imageOnly.attachments).toEqual([
+      {
+        type: "image",
+        mimeType: "image/png",
+        bytes: Buffer.from("fake-png-bytes").length,
+        data: smallPng,
+      },
+    ]);
+
+    // 2. Large image (> 64 KB) omits base64 data and reports byte count
+    const largeOnly = extractPromptPayload([
+      { type: "image", mimeType: "image/jpeg", name: "photo.jpg", data: largeBytes },
+    ]);
+    expect(largeOnly.text).toContain("[Attached image: photo.jpg");
+    expect(largeOnly.text).toContain(`${MAX_INLINE_ATTACHMENT_BYTES + 1024} bytes`);
+    expect(largeOnly.attachments[0]?.data).toBeUndefined();
+    expect(largeOnly.attachments[0]?.truncated).toBe(true);
+    expect(largeOnly.attachments[0]?.bytes).toBe(MAX_INLINE_ATTACHMENT_BYTES + 1024);
+
+    // 3. Mixed text + resource + resource_link
+    const mixed = extractPromptPayload([
+      { type: "text", text: "Please review these:" },
+      {
+        type: "resource",
+        resource: {
+          uri: "file:///notes.md",
+          mimeType: "text/markdown",
+          text: "# Notes\nHello",
+        },
+      },
+      {
+        type: "resource_link",
+        uri: "https://example.com/spec.pdf",
+        name: "spec.pdf",
+        mimeType: "application/pdf",
+      },
+    ]);
+    expect(mixed.text).toContain("Please review these:");
+    expect(mixed.text).toContain("[Attached resource: file:///notes.md (text/markdown)]");
+    expect(mixed.text).toContain("[Attached resource_link: spec.pdf (application/pdf)]");
+    expect(mixed.attachments).toHaveLength(2);
+    expect(mixed.attachments[0]).toMatchObject({
+      type: "resource",
+      uri: "file:///notes.md",
+      mimeType: "text/markdown",
+      text: "# Notes\nHello",
+    });
+    expect(mixed.attachments[1]).toMatchObject({
+      type: "resource_link",
+      uri: "https://example.com/spec.pdf",
+      name: "spec.pdf",
+      mimeType: "application/pdf",
+    });
+
+    // 4. End-to-end through createAcpBridgeHandler for an image-only prompt
+    let sentBody: Record<string, unknown> | undefined;
+    const outputLines: Array<Record<string, unknown>> = [];
+    const encoder = new TextEncoder();
+    const handler = createAcpBridgeHandler({
+      bridgeUrl: "http://127.0.0.1:8765",
+      apiKey: "test-key",
+      threadId: "thr_img",
+      write: (line) => {
+        if (line.trim()) outputLines.push(JSON.parse(line) as Record<string, unknown>);
+      },
+      fetchImpl: (async (_input: string | URL | Request, init?: RequestInit) => {
+        sentBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `event: reply\ndata: ${JSON.stringify({ text: "Saw the PNG!" })}\n\n`,
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }) as typeof fetch,
+    });
+
+    handler.handleLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/prompt",
+        params: {
+          sessionId: "dot_sess_1",
+          prompt: [{ type: "image", mimeType: "image/png", data: smallPng }],
+        },
+      }),
+    );
+
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(sentBody?.text).toBe("[Attached image: image/png]");
+    expect(
+      (sentBody?.metadata as { attachments?: unknown[] })?.attachments,
+    ).toHaveLength(1);
+    expect(
+      outputLines.some(
+        (m) =>
+          m.method === "session/update" &&
+          (m.params as { update?: { content?: { text?: string } } })?.update?.content
+            ?.text === "Saw the PNG!",
+      ),
+    ).toBe(true);
   });
 });
