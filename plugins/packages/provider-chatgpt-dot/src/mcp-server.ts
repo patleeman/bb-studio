@@ -639,7 +639,24 @@ export class DotBridgeServer {
       return;
     }
 
-    const auth = this.oauth.authenticateBearer(req);
+    const config = this.store.getConfig();
+    const remote = req.socket.remoteAddress ?? "";
+    const isLoopback =
+      remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+    const auth =
+      config.tunnelNoAuth && isLoopback && !req.headers.authorization
+        ? ({
+            ok: true as const,
+            token: {
+              tokenHash: "tunnel-no-auth",
+              userId: config.ownerUserId,
+              clientId: config.clientId,
+              scopes: ["events:read", "messages:reply"],
+              createdAt: Date.now(),
+              expiresAt: Number.MAX_SAFE_INTEGER,
+            },
+          })
+        : this.oauth.authenticateBearer(req);
     if (!auth.ok) {
       sendJson(res, auth.status, auth.body, {
         ...auth.headers,

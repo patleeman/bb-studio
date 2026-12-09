@@ -45,6 +45,8 @@ export interface BridgeConfig {
   redirectUri?: string;
   ownerUserId: string;
   clientId: string;
+  /** When true, loopback /mcp requests (e.g. from openai/tunnel-client) are trusted without an OAuth Bearer token. */
+  tunnelNoAuth?: boolean;
 }
 
 export interface PendingConsentRecord {
@@ -329,6 +331,12 @@ export class DotBridgeStore {
         ? persisted.clientId.trim()
         : DEFAULT_CLIENT_ID);
 
+    const tunnelNoAuth =
+      overrides?.tunnelNoAuth ??
+      (typeof persisted.tunnelNoAuth === "boolean"
+        ? persisted.tunnelNoAuth
+        : undefined);
+
     const config: BridgeConfig = {
       port,
       publicBaseUrl,
@@ -337,6 +345,7 @@ export class DotBridgeStore {
       ...(redirectUri !== undefined ? { redirectUri } : {}),
       ownerUserId,
       clientId,
+      ...(tunnelNoAuth ? { tunnelNoAuth: true } : {}),
     };
 
     if (shouldWrite) {
