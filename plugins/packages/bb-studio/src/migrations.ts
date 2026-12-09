@@ -1577,6 +1577,5 @@ export const MIGRATIONS: string[] = [
        emoji TEXT NOT NULL,
        created_at INTEGER NOT NULL,
        PRIMARY KEY (thread_id, message_id, actor, emoji)
-     );
-   CREATE INDEX IF NOT EXISTS message_reactions_thread_message ON message_reactions (thread_id, message_id);`,
+     );`,
 ];

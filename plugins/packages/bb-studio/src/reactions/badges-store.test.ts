@@ -12,17 +12,17 @@ function createTestDb() {
 }
 
 describe("MessageReactionStore and migration", () => {
-  it("creates the message_reactions table and thread_message index in MIGRATIONS", () => {
+  it("creates the message_reactions table in MIGRATIONS without a redundant secondary index", () => {
     const db = createTestDb();
     try {
       const table = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'message_reactions'")
         .get();
-      const index = db
+      const redundantIndex = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'message_reactions_thread_message'")
         .get();
       expect(table).toEqual({ name: "message_reactions" });
-      expect(index).toEqual({ name: "message_reactions_thread_message" });
+      expect(redundantIndex).toBeUndefined();
     } finally {
       db.close();
     }
@@ -107,11 +107,14 @@ describe("MessageReactionStore and migration", () => {
     }
   });
 
-  it("rejects empty emoji input", () => {
+  it("rejects empty emoji, control characters, and overly long actor identifiers", () => {
     const db = createTestDb();
     try {
       const store = new MessageReactionStore(db);
       expect(() => store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "   " })).toThrow(/empty/i);
+      expect(() => store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "👍\n" })).toThrow(/control/i);
+      expect(() => store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "👍\x00" })).toThrow(/control/i);
+      expect(() => store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "a".repeat(121), emoji: "👍" })).toThrow(/120/);
     } finally {
       db.close();
     }

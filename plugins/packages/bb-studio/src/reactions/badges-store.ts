@@ -7,6 +7,9 @@ import type { MessageReactionBadge } from "./contract";
 export const USER_REACTION_ACTOR = "user";
 export const DEFAULT_BOT_REACTION_ACTOR = "bot";
 export const MAX_REACTION_EMOJI_LENGTH = 32;
+export const MAX_REACTION_ACTOR_LENGTH = 120;
+
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 
 interface ReactionRow {
   message_id: string;
@@ -16,6 +19,9 @@ interface ReactionRow {
 }
 
 export function normalizeReactionEmoji(raw: string): string {
+  if (CONTROL_CHARS.test(raw)) {
+    throw new Error("Emoji cannot contain control characters.");
+  }
   const emoji = raw.trim();
   if (!emoji) throw new Error("Emoji cannot be empty.");
   if (emoji.length > MAX_REACTION_EMOJI_LENGTH) {
@@ -28,6 +34,14 @@ function normalizeId(raw: string, label: string): string {
   const value = raw.trim();
   if (!value) throw new Error(`${label} cannot be empty.`);
   return value;
+}
+
+function normalizeActor(raw: string): string {
+  const actor = normalizeId(raw, "actor");
+  if (actor.length > MAX_REACTION_ACTOR_LENGTH) {
+    throw new Error(`actor must be at most ${MAX_REACTION_ACTOR_LENGTH} characters.`);
+  }
+  return actor;
 }
 
 function groupMessageRows(rows: readonly Pick<ReactionRow, "actor" | "emoji">[]): MessageReactionBadge[] {
@@ -94,7 +108,7 @@ export class MessageReactionStore {
     return groupMessageRows(rows);
   }
 
-  /** Toggle an actor's emoji on a message (delete if present, insert if absent). */
+  /** Toggle an actor's emoji on a message atomically (delete if present, insert if absent). */
   toggle(input: {
     threadId: string;
     messageId: string;
@@ -103,25 +117,29 @@ export class MessageReactionStore {
   }): { added: boolean; reactions: MessageReactionBadge[] } {
     const threadId = normalizeId(input.threadId, "threadId");
     const messageId = normalizeId(input.messageId, "messageId");
-    const actor = normalizeId(input.actor, "actor");
+    const actor = normalizeActor(input.actor);
     const emoji = normalizeReactionEmoji(input.emoji);
 
-    const removed = this.db
-      .prepare("DELETE FROM message_reactions WHERE thread_id = ? AND message_id = ? AND actor = ? AND emoji = ?")
-      .run(threadId, messageId, actor, emoji);
+    const run = this.db.transaction(() => {
+      const removed = this.db
+        .prepare("DELETE FROM message_reactions WHERE thread_id = ? AND message_id = ? AND actor = ? AND emoji = ?")
+        .run(threadId, messageId, actor, emoji);
 
-    let added = false;
-    if (removed.changes === 0) {
-      this.db
-        .prepare("INSERT OR IGNORE INTO message_reactions (thread_id, message_id, actor, emoji, created_at) VALUES (?, ?, ?, ?, ?)")
-        .run(threadId, messageId, actor, emoji, this.now());
-      added = true;
-    }
+      let added = false;
+      if (removed.changes === 0) {
+        const inserted = this.db
+          .prepare("INSERT OR IGNORE INTO message_reactions (thread_id, message_id, actor, emoji, created_at) VALUES (?, ?, ?, ?, ?)")
+          .run(threadId, messageId, actor, emoji, this.now());
+        added = inserted.changes > 0;
+      }
 
-    return {
-      added,
-      reactions: this.listForMessage(threadId, messageId),
-    };
+      return {
+        added,
+        reactions: this.listForMessage(threadId, messageId),
+      };
+    });
+
+    return run();
   }
 
   /** Idempotent add (default) or remove (`remove: true`) for an actor's emoji on a message. */
@@ -134,7 +152,7 @@ export class MessageReactionStore {
   }): { changed: boolean; reactions: MessageReactionBadge[] } {
     const threadId = normalizeId(input.threadId, "threadId");
     const messageId = normalizeId(input.messageId, "messageId");
-    const actor = normalizeId(input.actor, "actor");
+    const actor = normalizeActor(input.actor);
     const emoji = normalizeReactionEmoji(input.emoji);
 
     let changed = false;

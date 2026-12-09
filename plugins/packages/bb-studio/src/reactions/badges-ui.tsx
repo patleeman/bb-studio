@@ -30,6 +30,8 @@ interface ThreadReactionsEntry {
 }
 
 const threadCache = new Map<string, ThreadReactionsEntry>();
+const toggleQueues = new Map<string, Promise<void>>();
+const pendingToggleCounts = new Map<string, number>();
 
 function getEntry(threadId: string): ThreadReactionsEntry {
   let entry = threadCache.get(threadId);
@@ -47,6 +49,17 @@ function getEntry(threadId: string): ThreadReactionsEntry {
   return entry;
 }
 
+function evictEntry(threadId: string, entry: ThreadReactionsEntry): void {
+  if (entry.refetchTimer) {
+    clearTimeout(entry.refetchTimer);
+    entry.refetchTimer = null;
+  }
+  entry.refetchAgain = false;
+  if (threadCache.get(threadId) === entry) {
+    threadCache.delete(threadId);
+  }
+}
+
 function notify(entry: ThreadReactionsEntry): void {
   for (const listener of entry.listeners) listener();
 }
@@ -57,6 +70,18 @@ export function resetThreadReactionsCache(): void {
     if (entry.refetchTimer) clearTimeout(entry.refetchTimer);
   }
   threadCache.clear();
+  toggleQueues.clear();
+  pendingToggleCounts.clear();
+}
+
+function decrementPending(key: string): number {
+  const next = (pendingToggleCounts.get(key) ?? 1) - 1;
+  if (next <= 0) {
+    pendingToggleCounts.delete(key);
+    return 0;
+  }
+  pendingToggleCounts.set(key, next);
+  return next;
 }
 
 /** Pure optimistic toggle of the user's reaction on a message's badge list. */
@@ -113,6 +138,7 @@ function fetchThreadReactions(
   if (entry.loaded && !force) return;
   entry.inflight = listRpc(threadId)
     .then((result) => {
+      if (threadCache.get(threadId) !== entry) return;
       entry.reactions = result.reactions ?? {};
       entry.loaded = true;
       notify(entry);
@@ -122,6 +148,7 @@ function fetchThreadReactions(
     })
     .finally(() => {
       entry.inflight = null;
+      if (threadCache.get(threadId) !== entry) return;
       if (entry.refetchAgain) {
         entry.refetchAgain = false;
         fetchThreadReactions(threadId, listRpc, true);
@@ -133,10 +160,11 @@ function scheduleThreadRefresh(
   threadId: string,
   listRpc: (threadId: string) => Promise<{ reactions: Record<string, MessageReactionBadge[]> }>,
 ): void {
-  const entry = getEntry(threadId);
-  if (entry.refetchTimer) return;
+  const entry = threadCache.get(threadId);
+  if (!entry || entry.listeners.size === 0 || entry.refetchTimer) return;
   entry.refetchTimer = setTimeout(() => {
     entry.refetchTimer = null;
+    if (threadCache.get(threadId) !== entry || entry.listeners.size === 0) return;
     fetchThreadReactions(threadId, listRpc, true);
   }, REALTIME_COALESCE_MS);
 }
@@ -153,7 +181,6 @@ function setMessageBadges(
     next[messageId] = [...badges];
   }
   entry.reactions = next;
-  entry.loaded = true;
   notify(entry);
 }
 
@@ -171,13 +198,16 @@ function useMessageReactions(threadId: string, messageId: string) {
       entry.listeners.add(listener);
       return () => {
         entry.listeners.delete(listener);
+        if (entry.listeners.size === 0) {
+          evictEntry(threadId, entry);
+        }
       };
     },
     [threadId],
   );
 
   const getSnapshot = useCallback(
-    () => getEntry(threadId).reactions[messageId] ?? EMPTY_BADGES,
+    () => threadCache.get(threadId)?.reactions[messageId] ?? EMPTY_BADGES,
     [threadId, messageId],
   );
 
@@ -195,27 +225,49 @@ function useMessageReactions(threadId: string, messageId: string) {
   });
 
   const toggle = useCallback(
-    async (rawEmoji: string) => {
+    (rawEmoji: string): Promise<void> => {
       const emoji = rawEmoji.trim();
-      if (!emoji) return;
+      if (!emoji) return Promise.resolve();
       const entry = getEntry(threadId);
-      const previous = entry.reactions[messageId] ?? EMPTY_BADGES;
-      const optimistic = applyOptimisticToggle(previous, emoji);
+      const current = entry.reactions[messageId] ?? EMPTY_BADGES;
+      const optimistic = applyOptimisticToggle(current, emoji);
       setMessageBadges(entry, messageId, optimistic);
-      try {
-        const result = await call("reactions.toggle", {
-          threadId,
-          messageId,
-          emoji,
+
+      const key = `${threadId}\0${messageId}`;
+      pendingToggleCounts.set(key, (pendingToggleCounts.get(key) ?? 0) + 1);
+
+      const prevQueue = toggleQueues.get(key) ?? Promise.resolve();
+      const nextQueue = prevQueue
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const result = await call("reactions.toggle", {
+              threadId,
+              messageId,
+              emoji,
+            });
+            const remaining = decrementPending(key);
+            const liveEntry = threadCache.get(threadId);
+            if (liveEntry && remaining === 0) {
+              setMessageBadges(liveEntry, messageId, result.reactions);
+            }
+          } catch (cause) {
+            decrementPending(key);
+            console.warn("Failed to toggle message reaction", errorMessage(cause));
+            toast.error("Couldn't update reaction.", { description: errorMessage(cause) });
+            const liveEntry = threadCache.get(threadId);
+            if (liveEntry && liveEntry.listeners.size > 0) {
+              fetchThreadReactions(threadId, listRpc, true);
+            }
+          }
         });
-        setMessageBadges(entry, messageId, result.reactions);
-      } catch (cause) {
-        setMessageBadges(entry, messageId, previous);
-        console.warn("Failed to toggle message reaction", errorMessage(cause));
-        toast.error("Couldn't update reaction.", { description: errorMessage(cause) });
-      }
+      toggleQueues.set(key, nextQueue);
+      void nextQueue.finally(() => {
+        if (toggleQueues.get(key) === nextQueue) toggleQueues.delete(key);
+      });
+      return nextQueue;
     },
-    [call, messageId, threadId],
+    [call, listRpc, messageId, threadId],
   );
 
   return { reactions, toggle };
@@ -257,7 +309,6 @@ function ReactionPickerPopover({
         side="top"
         sideOffset={6}
         className="w-auto p-1.5"
-        onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <div className="flex items-center gap-1" role="group" aria-label="Quick reactions">
           {QUICK_REACTION_EMOJIS.map((emoji) => {

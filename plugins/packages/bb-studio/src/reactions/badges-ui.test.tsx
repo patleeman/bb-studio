@@ -270,4 +270,121 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     expect(host.toggleCalls).toEqual([{ threadId: "thr_act", messageId: "m1", emoji: "🩷" }]);
     expect(container.querySelector('[data-studio-reaction-pill="🩷"]')).not.toBeNull();
   });
+
+  it("serializes rapid concurrent clicks on the same message without clobbering state", async () => {
+    host.reactionsByThread.thr_rapid = {
+      m1: [{ emoji: "🐸", count: 1, actors: ["bot_main"], userReacted: false }],
+    };
+
+    const resolvers: Array<() => void> = [];
+    let callIndex = 0;
+    host.toggleHandler = ({ messageId, emoji }) => {
+      const idx = ++callIndex;
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          if (idx === 1) {
+            resolve({
+              messageId,
+              added: true,
+              reactions: [{ emoji, count: 2, actors: ["bot_main", "user"], userReacted: true }],
+            });
+          } else {
+            resolve({
+              messageId,
+              added: false,
+              reactions: [{ emoji, count: 1, actors: ["bot_main"], userReacted: false }],
+            });
+          }
+        });
+      });
+    };
+
+    await render(
+      <MessageReactionBar
+        message={{ id: "m1", threadId: "thr_rapid", createdAt: 1, turnId: null, role: "user", initiator: "user" }}
+      />,
+    );
+    await settle();
+
+    const pill = container.querySelector<HTMLButtonElement>('[data-studio-reaction-pill="🐸"]')!;
+    // Rapid double-click: add then immediately remove while first RPC is still pending
+    await act(async () => {
+      pill.click();
+      pill.click();
+    });
+
+    // Only the first RPC should be in flight; second is queued behind it
+    expect(host.toggleCalls).toHaveLength(1);
+    expect(pill.textContent).toBe("🐸");
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+
+    // Resolve first RPC -> should NOT clobber the second click's optimistic state
+    await act(async () => {
+      resolvers[0]!();
+    });
+    expect(host.toggleCalls).toHaveLength(2);
+    expect(pill.textContent).toBe("🐸");
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+
+    // Resolve second RPC -> settles cleanly to server's final state
+    await act(async () => {
+      resolvers[1]!();
+    });
+    expect(pill.textContent).toBe("🐸");
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("reconciles from server on toggle RPC failure without restoring stale state", async () => {
+    host.reactionsByThread.thr_err = {
+      m1: [{ emoji: "🐸", count: 1, actors: ["bot_main"], userReacted: false }],
+    };
+    host.toggleHandler = async () => {
+      throw new Error("network down");
+    };
+
+    await render(
+      <MessageReactionBar
+        message={{ id: "m1", threadId: "thr_err", createdAt: 1, turnId: null, role: "user", initiator: "user" }}
+      />,
+    );
+    await settle();
+    expect(host.listCalls).toEqual(["thr_err"]);
+
+    const pill = container.querySelector<HTMLButtonElement>('[data-studio-reaction-pill="🐸"]')!;
+    await act(async () => {
+      pill.click();
+    });
+    await settle();
+
+    // Error triggers a forced refresh from server, rolling back to authoritative state
+    expect(host.listCalls).toEqual(["thr_err", "thr_err"]);
+    expect(pill.textContent).toBe("🐸");
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("evicts thread cache entries when the last subscriber unmounts", async () => {
+    host.reactionsByThread.thr_evict = {
+      m1: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
+    };
+
+    await render(
+      <MessageReactionBar
+        message={{ id: "m1", threadId: "thr_evict", createdAt: 1, turnId: null, role: "assistant" }}
+      />,
+    );
+    await settle();
+    expect(host.listCalls).toEqual(["thr_evict"]);
+
+    // Unmount all subscribers for thr_evict -> cache entry should be evicted
+    await render(null);
+
+    // Remounting fetches fresh data because the entry was evicted
+    await render(
+      <MessageReactionBar
+        message={{ id: "m1", threadId: "thr_evict", createdAt: 1, turnId: null, role: "assistant" }}
+      />,
+    );
+    await settle();
+    expect(host.listCalls).toEqual(["thr_evict", "thr_evict"]);
+  });
 });

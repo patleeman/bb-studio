@@ -74,6 +74,32 @@ describe("message reactions server RPCs and message_react tool", () => {
     expect(latestUserMessageId([])).toBeNull();
   });
 
+  it("skips relayed, system, and automation turns when finding the latest user message", () => {
+    expect(
+      latestUserMessageId([
+        { kind: "conversation", role: "user", initiator: "user", id: "m_real", text: "Looks great!" },
+        { kind: "conversation", role: "assistant", id: "m_asst", text: "Thanks!" },
+        { kind: "conversation", role: "user", initiator: "system", id: "m_sys_init", text: "System prompt" },
+        { kind: "conversation", role: "user", initiator: "agent", id: "m_agent_init", text: "Relayed" },
+        { kind: "conversation", role: "user", initiator: "user", senderThreadId: "thr_other", id: "m_sender", text: "From worker" },
+        { kind: "conversation", role: "user", initiator: "user", id: "m_bb_sys", text: "[bb system] Heartbeat check" },
+        { kind: "conversation", role: "user", initiator: "user", id: "m_bb_auto", text: "[bb automation due:aut_1] Daily summary" },
+        { kind: "conversation", role: "user", initiator: "user", id: "m_bb_msg", text: "[bb message from thread:thr_2] Done" },
+        { kind: "conversation", role: "user", initiator: "user", id: "m_bb_studio", text: "[bb studio] Context update" },
+        { kind: "conversation", role: "user", initiator: "user", id: "m_bb_signals", text: "[bb signals] New event" },
+        { kind: "conversation", role: "user", initiator: "user", id: "m_bb_feed", text: "[bb feed action] Approved" },
+        { kind: "system", role: "user", id: "m_wrong_kind", text: "Hello" },
+      ]),
+    ).toBe("m_real");
+
+    expect(
+      latestUserMessageId([
+        { kind: "conversation", role: "user", id: "m_only_sys", text: "[bb system] Boot" },
+        { kind: "conversation", role: "user", id: "m_only_auto", text: "[bb automation due:aut_2] Run" },
+      ]),
+    ).toBeNull();
+  });
+
   it("handles reactions.list and reactions.toggle RPCs and publishes realtime events", async () => {
     const { callRpc, published } = createServerFixture();
 

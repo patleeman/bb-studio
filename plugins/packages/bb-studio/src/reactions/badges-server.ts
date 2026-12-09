@@ -14,10 +14,24 @@ interface TimelineRowLike {
   id?: string;
   kind?: string;
   role?: string;
+  initiator?: string | null;
+  senderThreadId?: string | null;
+  text?: string | null;
   children?: readonly TimelineRowLike[] | null;
 }
 
-/** Find the newest user message ID in a timeline response (flattening nested turn rows). */
+const NON_USER_HEADER = /^\[bb (?:system|studio|signals|feed\b|automation due:|message from )/i;
+
+function isRealUserMessage(row: TimelineRowLike): boolean {
+  if (row.kind !== undefined && row.kind !== "conversation") return false;
+  if (row.role !== "user") return false;
+  if (row.initiator != null && row.initiator !== "user") return false;
+  if (typeof row.senderThreadId === "string" && row.senderThreadId.trim().length > 0) return false;
+  if (typeof row.text === "string" && NON_USER_HEADER.test(row.text.trimStart())) return false;
+  return typeof row.id === "string" && row.id.trim().length > 0;
+}
+
+/** Find the newest real user message ID in a timeline response (flattening nested turn rows). */
 export function latestUserMessageId(rows: readonly TimelineRowLike[] | undefined | null): string | null {
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const flat: TimelineRowLike[] = [];
@@ -31,8 +45,8 @@ export function latestUserMessageId(rows: readonly TimelineRowLike[] | undefined
   walk(rows);
   for (let i = flat.length - 1; i >= 0; i--) {
     const row = flat[i]!;
-    if (row.role === "user" && typeof row.id === "string" && row.id.trim().length > 0) {
-      return row.id.trim();
+    if (isRealUserMessage(row)) {
+      return row.id!.trim();
     }
   }
   return null;
