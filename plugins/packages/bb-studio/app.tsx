@@ -95,6 +95,8 @@ import { enabledKinds, STUDIO_TAB, STUDIO_TAB_ICON } from "./src/ui/studio-tab/m
 import { TalkBridge } from "./src/pages/ui/talk-bridge";
 import { registerExploreApp } from "./src/explore/app";
 import { registerReactionsApp } from "./src/reactions/app";
+import { registerDatasetReviewApp } from "./src/dataset-review/app";
+import { REVIEWS_SUBPATH } from "./src/dataset-review/shared";
 import "./src/pages/ui/styles.css";
 import "./src/ui/bot/timeline.css";
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
@@ -189,6 +191,7 @@ const SkillsPage = lazy(() => import("./src/ui/skills/SkillsPage"));
 /** Home: the Bot's feed (src/feed/ui), loaded when it first opens. */
 const FeedPage = lazy(() => import("./src/feed/ui/FeedPage"));
 const SignalsPage = lazy(() => import("./src/signals/ui/SignalsPage"));
+const DatasetReviewView = lazy(() => import("./src/dataset-review/ui/DatasetReviewView"));
 
 /** The Studio app: links in it open as Studio tabs (src/ui/studio-open.tsx). */
 function StudioRoot({ subPath }: { subPath: string }) {
@@ -205,6 +208,8 @@ function StudioRootView({ subPath }: { subPath: string }) {
   if (path === FEED_SUBPATH || path.startsWith(`${FEED_SUBPATH}/`)) return <Suspense fallback={null}><FeedPage botId={feedBotFromPath(path)} /></Suspense>;
   // Signals: sources' health and the recent-events log (opened from Home's header).
   if (path === SIGNALS_SUBPATH) return <Suspense fallback={null}><SignalsPage /></Suspense>;
+  // Dataset reviews: `/plugins/studio/studio/reviews/<reviewId>`.
+  if (path.startsWith(`${REVIEWS_SUBPATH}/`)) return <Suspense fallback={null}><DatasetReviewView reviewId={decodeSegment(path.slice(REVIEWS_SUBPATH.length + 1))} /></Suspense>;
   // The Bot page: the selected Bot's Info, or the create flow; its chat and
   // threads open as BB threads, with the Bots list in BB's sidebar.
   if (path === BOT_SUBPATH || path.startsWith(`${BOT_SUBPATH}/`)) return <BotPanel />;
@@ -485,6 +490,8 @@ export default definePluginApp((app) => {
   // Reactions (built in; was Studio Reactions): emoji message actions that
   // draft a reply, the old `::reactions` line, and their settings preview.
   registerReactionsApp(app);
+  // Dataset review workbench (`::review{id="rev_…"}` directive card).
+  registerDatasetReviewApp(app);
   if (!omnibar) app.slots.experimental_appOverlay({ id: "quick-open", component: QuickOpen });
   // Plugin health: a footer item that opens itself when a plugin needs setup or breaks.
   setHealthFooter(app.experimental_sidebarFooter.register({ kind: "disclosure", id: "health", label: "Plugin health", icon: "ElectricPlugs", component: HealthFooter }));

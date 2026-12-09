@@ -43,6 +43,7 @@ import { setupVoiceLive } from "./src/server/voice-live";
 import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerImageGenTool } from "./src/image-gen";
 import { registerBotTellTools } from "./src/bot/tell-tools";
+import { setupDatasetReview } from "./src/dataset-review/server";
 import { registerWindowRelay } from "./src/windows/server";
 import type { ModelRouterService } from "./src/router/service";
 
@@ -202,6 +203,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // 7. Studio RPCs ------------------------------------------------------------
+  const datasetReview = setupDatasetReview({ bb, db, refuseAsk, deferTool: true });
   registerStudioRpc({
     bb, hub: builtins.hub, searchIndex: hubWiring.searchIndex, tags: hubWiring.tags,
     stars: hubWiring.stars, tabs: hubWiring.tabs, changes, itemIndex, workspace: hubWiring.workspace,
@@ -221,6 +223,7 @@ export default async function plugin(bb: BbPluginApi) {
     listed: hubWiring.listed, readSidebar: views.readSidebar, tabData: views.tabData, tabViews: views.tabViews,
     itemForPath: views.itemForPath, addonPanels: views.addonPanels, recordActivity,
     studioTools: agentConfig.studioTools,
+    datasetReview: datasetReview.rpc,
   });
 
   // 8. Agent tools & hands-free voice -----------------------------------------
@@ -348,6 +351,7 @@ export default async function plugin(bb: BbPluginApi) {
     isAskCaller: (threadId) => askGuard.locked(threadId),
     refuseAsk,
   });
+  datasetReview.registerTool();
 
   agentConfig.registerMergedTools();
 

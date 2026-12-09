@@ -1588,4 +1588,32 @@ export const MIGRATIONS: string[] = [
        pinned INTEGER NOT NULL,
        updated_at INTEGER NOT NULL
      );`,
+  // Dataset review workbench sessions and per-row human verdicts (src/dataset-review/).
+  `CREATE TABLE IF NOT EXISTS dataset_reviews (
+       id TEXT PRIMARY KEY,
+       title TEXT NOT NULL,
+       stage TEXT NOT NULL,
+       grading_mode TEXT NOT NULL,
+       blind INTEGER NOT NULL DEFAULT 1,
+       source_path TEXT,
+       root_dir TEXT,
+       thread_id TEXT,
+       tags_json TEXT NOT NULL DEFAULT '[]',
+       renderer_html TEXT,
+       rows_json TEXT NOT NULL,
+       asset_map_json TEXT NOT NULL DEFAULT '{}',
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE TABLE IF NOT EXISTS dataset_review_verdicts (
+       review_id TEXT NOT NULL,
+       row_id TEXT NOT NULL,
+       verdict TEXT,
+       tags_json TEXT NOT NULL DEFAULT '[]',
+       comment TEXT NOT NULL DEFAULT '',
+       step_comments_json TEXT NOT NULL DEFAULT '[]',
+       updated_at INTEGER NOT NULL,
+       PRIMARY KEY (review_id, row_id)
+     );
+   CREATE INDEX IF NOT EXISTS dataset_review_verdicts_review ON dataset_review_verdicts (review_id);`,
 ];

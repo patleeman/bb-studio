@@ -91,6 +91,7 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   make_image: ["Generating an image", "Generated an image"],
   bots_list: ["Listing Bots", "Listed Bots"],
   bot_tell: ["Messaging a Bot", "Messaged a Bot"],
+  dataset_review: ["Opening dataset review", "Opened dataset review"],
 };
 
 export function withToolLabel<Tool extends { name: string; presentation?: { label?: unknown; [key: string]: unknown } }>(tool: Tool): Tool {
