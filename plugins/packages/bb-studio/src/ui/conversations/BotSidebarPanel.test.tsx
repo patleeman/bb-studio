@@ -63,7 +63,7 @@ vi.mock("../../kit/ui/context-menu", () => ({
 }));
 vi.mock("../bot/BotAvatar", () => ({ ProviderLogo: ({ provider }: { provider: { id: string } }) => <i data-logo={provider.id} />, BotAvatar: ({ emoji }: { emoji: string }) => <span data-testid="avatar">{emoji}</span> }));
 
-import { BOT_REORDER_DRAG_TYPE, BotSidebarPanel } from "./BotSidebarPanel";
+import { BOT_REORDER_DRAG_TYPE, BotSidebarPanel, shortMachineName } from "./BotSidebarPanel";
 import { toast } from "sonner";
 import { newRequest } from "../../ask/ui/new-page";
 import { defaultAppearance } from "../../theme/appearance";
@@ -1098,6 +1098,69 @@ describe("Unified All-Bots Sidebar", () => {
       await mount();
       const header = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-header"]')!;
       expect(header.getAttribute("draggable")).toBeNull();
+    });
+  });
+
+  describe("machine pills", () => {
+    it("shortens possessive machine names while preserving short names", () => {
+      expect(shortMachineName("buildbox")).toBe("buildbox");
+      expect(shortMachineName("Alex's Studio Mac")).toBe("Studio Mac");
+      expect(shortMachineName("Alex’s Studio Mac")).toBe("Studio Mac");
+      expect(shortMachineName("  worker-01  ")).toBe("worker-01");
+      expect(shortMachineName("Alex's")).toBe("Alex's");
+    });
+
+    it("renders quiet machine pills on conversations and workers when multiHost is true", async () => {
+      const view = state.live["bot_threads_view:cos"] as {
+        conversations: Record<string, unknown>[];
+        workers: Record<string, unknown>[];
+      };
+      state.live["bot_threads_view:cos"] = {
+        ...view,
+        multiHost: true,
+        conversations: [
+          { ...view.conversations[0], hostName: "buildbox" },
+          { ...view.conversations[1], hostName: "Alex's Studio Mac" },
+          { ...view.conversations[2], hostName: null },
+        ],
+        workers: [
+          { ...view.workers[0], hostName: "Alex’s Studio Mac" },
+          { ...view.workers[1], hostName: "buildbox" },
+        ],
+      };
+      await mount();
+
+      const convPills = $$('[data-testid="conversation-machine"]');
+      expect(convPills.map((el) => [el.textContent, el.getAttribute("title")])).toEqual([
+        ["buildbox", "buildbox"],
+        ["Studio Mac", "Alex's Studio Mac"],
+      ]);
+
+      // Expand Fork redesign's worker nest to verify worker machine pills.
+      const toggle = $('[data-testid="conversation-item"] [data-testid="workers-toggle"]')!;
+      await act(async () => { toggle.click(); });
+      const workerPills = $$('[data-testid="worker-machine"]');
+      expect(workerPills.length).toBeGreaterThan(0);
+      expect(workerPills.map((el) => [el.textContent, el.getAttribute("title")])).toContainEqual(["buildbox", "buildbox"]);
+    });
+
+    it("hides machine pills when only a single machine exists", async () => {
+      const view = state.live["bot_threads_view:cos"] as {
+        conversations: Record<string, unknown>[];
+        workers: Record<string, unknown>[];
+      };
+      state.live["bot_threads_view:cos"] = {
+        ...view,
+        multiHost: false,
+        conversations: view.conversations.map((row) => ({ ...row, hostName: "buildbox" })),
+        workers: view.workers.map((row) => ({ ...row, hostName: "buildbox" })),
+      };
+      await mount();
+
+      expect($$('[data-testid="conversation-machine"]')).toHaveLength(0);
+      const toggle = $('[data-testid="conversation-item"] [data-testid="workers-toggle"]')!;
+      await act(async () => { toggle.click(); });
+      expect($$('[data-testid="worker-machine"]')).toHaveLength(0);
     });
   });
 });

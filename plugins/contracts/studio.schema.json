@@ -24692,6 +24692,12 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "hostName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -24819,6 +24825,12 @@
                       "type": "null"
                     }
                   ]
+                },
+                "hostName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -24845,6 +24857,9 @@
           },
           "olderConversations": {
             "type": "number"
+          },
+          "multiHost": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -25005,6 +25020,12 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "hostName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -25131,6 +25152,12 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "hostName": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 }
               },
@@ -25432,6 +25459,12 @@
                     {
                       "type": "null"
                     }
+                  ]
+                },
+                "hostName": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 }
               },
