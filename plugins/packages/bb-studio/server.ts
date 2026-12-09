@@ -42,6 +42,7 @@ import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
 import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerImageGenTool } from "./src/image-gen";
+import { registerBotTellTools } from "./src/bot/tell-tools";
 import { registerWindowRelay } from "./src/windows/server";
 import type { ModelRouterService } from "./src/router/service";
 
@@ -334,6 +335,13 @@ export default async function plugin(bb: BbPluginApi) {
     artifacts: builtins.artifacts,
     getSettings: builtins.getSettingValues,
     isAskThread: (threadId) => asks.hidden(threadId),
+  });
+  registerBotTellTools({
+    bb,
+    bots: botsCore.bots,
+    callerBotId: selfBot,
+    isAskCaller: (threadId) => askGuard.locked(threadId),
+    refuseAsk,
   });
 
   agentConfig.registerMergedTools();

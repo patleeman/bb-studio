@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 import { type BbPluginApi, defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { chatgptDotProviderDeclaration } from "./src/declaration.js";
-import { DotBridgeServer } from "./src/mcp-server.js";
+import {
+  DotBridgeServer,
+  createMemexToolsAdapter,
+} from "./src/mcp-server.js";
 import {
   type PluginRpcCaller,
   createSubscriptionExpiryMonitor,
@@ -100,6 +103,16 @@ export default async function chatgptDotProviderPlugin(
       outputSchema: (outputSchema ?? z.unknown()) as never,
     });
 
+  const memexTools = createMemexToolsAdapter(
+    ({ pluginId, method, input, outputSchema }) =>
+      bb.sdk.plugins.callRpc({
+        pluginId,
+        method,
+        input: input as never,
+        outputSchema: outputSchema as never,
+      }),
+  );
+
   const store = new DotBridgeStore({ dataDir });
   const bridgeServer = new DotBridgeServer({
     store,
@@ -108,6 +121,7 @@ export default async function chatgptDotProviderPlugin(
       describe: (input) => callStudioToolsRpc("studio_tools.describe", input),
       call: (input) => callStudioToolsRpc("studio_tools.call", input),
     },
+    memexTools,
     onProactivePush: async (push) => {
       await deliverProactivePush(
         {
