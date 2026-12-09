@@ -2,10 +2,10 @@
 // Shares one `reactions.list` RPC per thread across all mounted message bars
 // and updates live over the `message-reactions` realtime channel.
 import { useRealtime, type ExperimentalMessageMetadataProps } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorMessage } from "../kit/format";
-import { cn, Icon, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../kit/ui/index";
+import { cn, Icon, Popover, PopoverContent, PopoverTrigger } from "../kit/ui/index";
 import { useCall } from "../ui/live";
 import {
   MESSAGE_REACTIONS_CHANNEL,
@@ -125,9 +125,13 @@ export function applyOptimisticToggle(
   );
 }
 
+type ListReactionsRpc = (
+  threadId: string,
+) => Promise<{ reactions: Record<string, MessageReactionBadge[]> }>;
+
 function fetchThreadReactions(
   threadId: string,
-  listRpc: (threadId: string) => Promise<{ reactions: Record<string, MessageReactionBadge[]> }>,
+  listRpc: ListReactionsRpc,
   force = false,
 ): void {
   const entry = getEntry(threadId);
@@ -158,7 +162,7 @@ function fetchThreadReactions(
 
 function scheduleThreadRefresh(
   threadId: string,
-  listRpc: (threadId: string) => Promise<{ reactions: Record<string, MessageReactionBadge[]> }>,
+  listRpc: ListReactionsRpc,
 ): void {
   const entry = threadCache.get(threadId);
   if (!entry || entry.listeners.size === 0 || entry.refetchTimer) return;
@@ -167,6 +171,34 @@ function scheduleThreadRefresh(
     if (threadCache.get(threadId) !== entry || entry.listeners.size === 0) return;
     fetchThreadReactions(threadId, listRpc, true);
   }, REALTIME_COALESCE_MS);
+}
+
+/** Handle an incoming `message-reactions` realtime payload for any mounted thread. */
+export function onMessageReactionsEvent(
+  payload: unknown,
+  listRpc: ListReactionsRpc,
+): void {
+  const event = payload as MessageReactionsChangedEvent | null | undefined;
+  if (event?.threadId) {
+    scheduleThreadRefresh(event.threadId, listRpc);
+    return;
+  }
+  for (const threadId of threadCache.keys()) {
+    scheduleThreadRefresh(threadId, listRpc);
+  }
+}
+
+/** Single app-wide realtime bridge for message reaction updates (1 listener total). */
+export function MessageReactionsRealtimeBridge() {
+  const call = useCall();
+  const listRpc = useCallback<ListReactionsRpc>(
+    (id) => call("reactions.list", { threadId: id }),
+    [call],
+  );
+  useRealtime(MESSAGE_REACTIONS_CHANNEL, (payload) => {
+    onMessageReactionsEvent(payload, listRpc);
+  });
+  return null;
 }
 
 function setMessageBadges(
@@ -184,18 +216,22 @@ function setMessageBadges(
   notify(entry);
 }
 
-function useMessageReactions(threadId: string, messageId: string) {
+function useThreadMessageReactions(threadId: string, messageId: string) {
   const call = useCall();
-
-  const listRpc = useCallback(
-    (id: string) => call("reactions.list", { threadId: id }),
-    [call],
-  );
+  const callRef = useRef(call);
+  callRef.current = call;
 
   const subscribe = useCallback(
     (listener: () => void) => {
       const entry = getEntry(threadId);
       entry.listeners.add(listener);
+      if (!entry.loaded && !entry.inflight) {
+        fetchThreadReactions(
+          threadId,
+          (id) => callRef.current("reactions.list", { threadId: id }),
+          false,
+        );
+      }
       return () => {
         entry.listeners.delete(listener);
         if (entry.listeners.size === 0) {
@@ -211,20 +247,13 @@ function useMessageReactions(threadId: string, messageId: string) {
     [threadId, messageId],
   );
 
-  const reactions = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
-  useEffect(() => {
-    fetchThreadReactions(threadId, listRpc, false);
-  }, [threadId, listRpc]);
+function useToggleMessageReaction(threadId: string, messageId: string) {
+  const call = useCall();
 
-  useRealtime(MESSAGE_REACTIONS_CHANNEL, (payload) => {
-    const event = payload as MessageReactionsChangedEvent | null | undefined;
-    if (!event || event.threadId === threadId) {
-      scheduleThreadRefresh(threadId, listRpc);
-    }
-  });
-
-  const toggle = useCallback(
+  return useCallback(
     (rawEmoji: string): Promise<void> => {
       const emoji = rawEmoji.trim();
       if (!emoji) return Promise.resolve();
@@ -257,7 +286,11 @@ function useMessageReactions(threadId: string, messageId: string) {
             toast.error("Couldn't update reaction.", { description: errorMessage(cause) });
             const liveEntry = threadCache.get(threadId);
             if (liveEntry && liveEntry.listeners.size > 0) {
-              fetchThreadReactions(threadId, listRpc, true);
+              fetchThreadReactions(
+                threadId,
+                (id) => call("reactions.list", { threadId: id }),
+                true,
+              );
             }
           }
         });
@@ -267,48 +300,65 @@ function useMessageReactions(threadId: string, messageId: string) {
       });
       return nextQueue;
     },
-    [call, listRpc, messageId, threadId],
+    [call, messageId, threadId],
   );
-
-  return { reactions, toggle };
 }
 
 interface ReactionPickerPopoverProps {
+  open: boolean;
+  onClose: (restoreFocus: boolean) => void;
   activeEmojis: ReadonlySet<string>;
   align: "start" | "end";
   onSelect: (emoji: string) => void;
   trigger: React.ReactElement;
-  tooltip?: string;
 }
 
 function ReactionPickerPopover({
+  open,
+  onClose,
   activeEmojis,
   align,
   onSelect,
   trigger,
-  tooltip,
 }: ReactionPickerPopoverProps) {
-  const [open, setOpen] = useState(false);
   const [customEmoji, setCustomEmoji] = useState("");
+  const outsideDismissRef = useRef(false);
 
   const pick = (emoji: string) => {
     const trimmed = emoji.trim();
     if (!trimmed) return;
-    setOpen(false);
+    outsideDismissRef.current = false;
+    onClose(true);
     setCustomEmoji("");
     onSelect(trimmed);
   };
 
-  const triggerNode = <PopoverTrigger asChild>{trigger}</PopoverTrigger>;
-
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      {tooltip ? <Tooltip label={tooltip}>{triggerNode}</Tooltip> : triggerNode}
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          const restoreFocus = !outsideDismissRef.current;
+          outsideDismissRef.current = false;
+          onClose(restoreFocus);
+        }
+      }}
+    >
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align={align}
         side="top"
         sideOffset={6}
         className="w-auto p-1.5"
+        onEscapeKeyDown={() => {
+          outsideDismissRef.current = false;
+        }}
+        onPointerDownOutside={() => {
+          outsideDismissRef.current = true;
+        }}
+        onFocusOutside={() => {
+          outsideDismissRef.current = true;
+        }}
       >
         <div className="flex items-center gap-1" role="group" aria-label="Quick reactions">
           {QUICK_REACTION_EMOJIS.map((emoji) => {
@@ -359,17 +409,43 @@ function ReactionPickerPopover({
   );
 }
 
-/** Persistent reaction pill badges shown on any reacted message. */
-export function MessageReactionBar({ message }: ExperimentalMessageMetadataProps) {
-  const { reactions, toggle } = useMessageReactions(message.threadId, message.id);
+const ADD_BUTTON_CLASS =
+  "inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border/70 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+const ACTION_BUTTON_CLASS =
+  "inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+function MessageReactionBarPills({
+  threadId,
+  messageId,
+  isUser,
+  reactions,
+}: {
+  threadId: string;
+  messageId: string;
+  isUser: boolean;
+  reactions: readonly MessageReactionBadge[];
+}) {
+  const toggle = useToggleMessageReaction(threadId, messageId);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   const activeEmojis = useMemo(
     () => new Set(reactions.filter((badge) => badge.userReacted).map((badge) => badge.emoji)),
     [reactions],
   );
 
-  if (reactions.length === 0) return null;
+  useEffect(() => {
+    if (!pickerOpen && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      addButtonRef.current?.focus();
+    }
+  }, [pickerOpen]);
 
-  const isUser = message.role === "user";
+  const closePicker = useCallback((restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    setPickerOpen(false);
+  }, []);
 
   return (
     <div
@@ -408,28 +484,70 @@ export function MessageReactionBar({ message }: ExperimentalMessageMetadataProps
           ) : null}
         </button>
       ))}
-      <ReactionPickerPopover
-        activeEmojis={activeEmojis}
-        align={isUser ? "end" : "start"}
-        onSelect={(emoji) => void toggle(emoji)}
-        trigger={
-          <button
-            type="button"
-            aria-label="Add reaction"
-            data-studio-reaction-add=""
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border/70 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <Icon name="Plus" className="size-3" />
-          </button>
-        }
-      />
+      {pickerOpen ? (
+        <ReactionPickerPopover
+          open
+          onClose={closePicker}
+          activeEmojis={activeEmojis}
+          align={isUser ? "end" : "start"}
+          onSelect={(emoji) => void toggle(emoji)}
+          trigger={
+            <button
+              type="button"
+              aria-label="Add reaction"
+              data-studio-reaction-add=""
+              className={ADD_BUTTON_CLASS}
+            >
+              <Icon name="Plus" className="size-3" />
+            </button>
+          }
+        />
+      ) : (
+        <button
+          ref={addButtonRef}
+          type="button"
+          aria-label="Add reaction"
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          data-studio-reaction-add=""
+          onClick={() => setPickerOpen(true)}
+          className={ADD_BUTTON_CLASS}
+        >
+          <Icon name="Plus" className="size-3" />
+        </button>
+      )}
     </div>
   );
 }
 
-/** Hover action-row trigger so the user can add the first reaction to any message in 1 click. */
-export function MessageReactionAction({ message }: ExperimentalMessageMetadataProps) {
-  const { reactions, toggle } = useMessageReactions(message.threadId, message.id);
+/** Persistent reaction pill badges shown on any reacted message. */
+export function MessageReactionBar({ message }: ExperimentalMessageMetadataProps) {
+  const reactions = useThreadMessageReactions(message.threadId, message.id);
+  if (reactions.length === 0) return null;
+
+  return (
+    <MessageReactionBarPills
+      threadId={message.threadId}
+      messageId={message.id}
+      isUser={message.role === "user"}
+      reactions={reactions}
+    />
+  );
+}
+
+function OpenMessageReactionActionPicker({
+  threadId,
+  messageId,
+  align,
+  onClose,
+}: {
+  threadId: string;
+  messageId: string;
+  align: "start" | "end";
+  onClose: (restoreFocus: boolean) => void;
+}) {
+  const reactions = useThreadMessageReactions(threadId, messageId);
+  const toggle = useToggleMessageReaction(threadId, messageId);
   const activeEmojis = useMemo(
     () => new Set(reactions.filter((badge) => badge.userReacted).map((badge) => badge.emoji)),
     [reactions],
@@ -437,20 +555,68 @@ export function MessageReactionAction({ message }: ExperimentalMessageMetadataPr
 
   return (
     <ReactionPickerPopover
+      open
+      onClose={onClose}
       activeEmojis={activeEmojis}
-      align={message.role === "user" ? "end" : "start"}
+      align={align}
       onSelect={(emoji) => void toggle(emoji)}
-      tooltip="Add reaction"
       trigger={
         <button
           type="button"
+          title="Add reaction"
           aria-label="Add reaction"
           data-studio-reaction-action=""
-          className="inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className={ACTION_BUTTON_CLASS}
         >
           <Icon name="SmilePlus" className="size-3.5" />
         </button>
       }
+    />
+  );
+}
+
+/** Hover action-row trigger so the user can add the first reaction to any message in 1 click. */
+export function MessageReactionAction({ message }: ExperimentalMessageMetadataProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const actionButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!pickerOpen && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      actionButtonRef.current?.focus();
+    }
+  }, [pickerOpen]);
+
+  const closePicker = useCallback((restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    setPickerOpen(false);
+  }, []);
+
+  if (!pickerOpen) {
+    return (
+      <button
+        ref={actionButtonRef}
+        type="button"
+        title="Add reaction"
+        aria-label="Add reaction"
+        aria-haspopup="dialog"
+        aria-expanded={false}
+        data-studio-reaction-action=""
+        onClick={() => setPickerOpen(true)}
+        className={ACTION_BUTTON_CLASS}
+      >
+        <Icon name="SmilePlus" className="size-3.5" />
+      </button>
+    );
+  }
+
+  return (
+    <OpenMessageReactionActionPicker
+      threadId={message.threadId}
+      messageId={message.id}
+      align={message.role === "user" ? "end" : "start"}
+      onClose={closePicker}
     />
   );
 }

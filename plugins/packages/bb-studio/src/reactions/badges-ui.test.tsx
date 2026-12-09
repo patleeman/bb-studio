@@ -54,6 +54,7 @@ const {
   applyOptimisticToggle,
   MessageReactionAction,
   MessageReactionBar,
+  MessageReactionsRealtimeBridge,
   resetThreadReactionsCache,
 } = await import("./badges-ui");
 
@@ -198,14 +199,21 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     expect(pill.textContent).toBe("🐸2");
   });
 
-  it("refetches once when a realtime message-reactions event arrives for the thread", async () => {
+  it("refetches once via a single app-wide realtime bridge when an event arrives for the thread", async () => {
     host.reactionsByThread.thr_rt = {};
     await render(
       <div>
+        <MessageReactionsRealtimeBridge />
         <MessageReactionBar
           message={{ id: "m1", threadId: "thr_rt", createdAt: 1, turnId: null, role: "user", initiator: "user" }}
         />
         <MessageReactionBar
+          message={{ id: "m2", threadId: "thr_rt", createdAt: 2, turnId: "t1", role: "assistant" }}
+        />
+        <MessageReactionAction
+          message={{ id: "m1", threadId: "thr_rt", createdAt: 1, turnId: null, role: "user", initiator: "user" }}
+        />
+        <MessageReactionAction
           message={{ id: "m2", threadId: "thr_rt", createdAt: 2, turnId: "t1", role: "assistant" }}
         />
       </div>,
@@ -213,11 +221,22 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     await settle();
     expect(host.listCalls).toEqual(["thr_rt"]);
 
+    // Exactly 1 realtime listener for the entire app, regardless of message count
+    const listeners = host.realtimeListeners.get(MESSAGE_REACTIONS_CHANNEL);
+    expect(listeners?.size).toBe(1);
+
+    // Events for unmounted threads are ignored
+    await act(async () => {
+      for (const listener of listeners!) {
+        listener({ threadId: "thr_other", messageId: "m9" });
+      }
+    });
+    await settle(40);
+    expect(host.listCalls).toEqual(["thr_rt"]);
+
     host.reactionsByThread.thr_rt = {
       m1: [{ emoji: "✅", count: 1, actors: ["bot_main"], userReacted: false }],
     };
-    const listeners = host.realtimeListeners.get(MESSAGE_REACTIONS_CHANNEL);
-    expect(listeners?.size).toBeGreaterThan(0);
     await act(async () => {
       for (const listener of listeners!) {
         listener({ threadId: "thr_rt", messageId: "m1" });
@@ -225,9 +244,149 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     });
     await settle(40);
 
-    // Coalesced across both mounted bars -> exactly 1 extra refetch
+    // Coalesced across mounted bars -> exactly 1 extra refetch
     expect(host.listCalls).toEqual(["thr_rt", "thr_rt"]);
     expect(container.querySelector('[data-studio-reaction-pill="✅"]')).not.toBeNull();
+  });
+
+  it("defers popover and reaction subscription in MessageReactionAction until clicked, then unmounts on close", async () => {
+    host.reactionsByThread.thr_lazy = {};
+    const messages = Array.from({ length: 10 }, (_, index) => ({
+      id: `m${index + 1}`,
+      threadId: "thr_lazy",
+      createdAt: index + 1,
+      turnId: "t1",
+      role: "assistant" as const,
+    }));
+
+    await render(
+      <div>
+        {messages.map((message) => (
+          <MessageReactionAction key={message.id} message={message as never} />
+        ))}
+      </div>,
+    );
+    await settle();
+
+    // Mounting 10 unopened actions makes 0 RPC calls and 0 realtime subscriptions
+    expect(host.listCalls).toEqual([]);
+    expect(host.realtimeListeners.get(MESSAGE_REACTIONS_CHANNEL)?.size ?? 0).toBe(0);
+
+    const buttons = container.querySelectorAll<HTMLButtonElement>("[data-studio-reaction-action]");
+    expect(buttons).toHaveLength(10);
+    expect(buttons[0]!.getAttribute("title")).toBe("Add reaction");
+    expect(buttons[0]!.getAttribute("aria-label")).toBe("Add reaction");
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
+
+    // Clicking opens the picker and subscribes on demand
+    await act(async () => {
+      buttons[0]!.click();
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).not.toBeNull();
+    expect(host.listCalls).toEqual(["thr_lazy"]);
+
+    // Clicking the trigger again closes and unmounts the popover
+    const activeTrigger = container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!;
+    await act(async () => {
+      activeTrigger.click();
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
+  });
+
+  it("restores focus to the plain trigger button on Escape and emoji selection, but not on outside pointer dismiss", async () => {
+    host.reactionsByThread.thr_focus = {
+      m1: [{ emoji: "👍", count: 1, actors: ["bot_main"], userReacted: false }],
+    };
+    host.toggleHandler = async ({ messageId, emoji }) => ({
+      messageId,
+      added: true,
+      reactions: [
+        { emoji: "👍", count: 1, actors: ["bot_main"], userReacted: false },
+        { emoji, count: 1, actors: ["user"], userReacted: true },
+      ],
+    });
+
+    await render(
+      <div>
+        <button type="button" data-outside-target="">
+          Outside
+        </button>
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_focus", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+        <MessageReactionAction
+          message={{ id: "m1", threadId: "thr_focus", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+      </div>,
+    );
+    await settle();
+
+    // 1. MessageReactionAction: Escape restores focus to [data-studio-reaction-action]
+    const actionBtn = container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!;
+    await act(async () => {
+      actionBtn.click();
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).not.toBeNull();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-action]"));
+
+    // 2. MessageReactionAction: picking an emoji restores focus to [data-studio-reaction-action]
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+    });
+    await settle();
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="React with 🩷"]')!.click();
+    });
+    await settle();
+    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-action]"));
+
+    // 3. MessageReactionAction: outside pointer click does NOT steal focus back
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+    });
+    await settle();
+    const outsideBtn = container.querySelector<HTMLButtonElement>("[data-outside-target]")!;
+    await act(async () => {
+      outsideBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      outsideBtn.focus();
+      outsideBtn.click();
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
+    expect(document.activeElement).toBe(outsideBtn);
+
+    // 4. MessageReactionBarPills: Escape restores focus to [data-studio-reaction-add]
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-add]")!.click();
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).not.toBeNull();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-add]"));
+
+    // 5. MessageReactionBarPills: picking an emoji restores focus to [data-studio-reaction-add]
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-add]")!.click();
+    });
+    await settle();
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="React with 😂"]')!.click();
+    });
+    await settle();
+    expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-add]"));
   });
 
   it("renders the hover action trigger so any unreacted message can receive a quick reaction", async () => {
