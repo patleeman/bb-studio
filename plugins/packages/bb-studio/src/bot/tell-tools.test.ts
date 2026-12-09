@@ -279,6 +279,61 @@ describe("bots_list and bot_tell", () => {
     expect(res).toContain("read-only Instant chats");
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("refuses sending to paused or stopped Bots by name, ID, or raw Main thread ID, while allowing active external Bots", async () => {
+    const { tool, send } = createHarness({
+      bots: [
+        makeBot({ id: "bot_paused", name: "Snoozer", state: "paused", threadId: "thr_paused" }),
+        makeBot({ id: "bot_stopped", name: "Retired", state: "stopped", threadId: "thr_stopped" }),
+        makeBot({ id: "bot_ext", name: "Dot", state: "active", kind: "external", threadId: "thr_ext" }),
+      ],
+    });
+
+    const rPausedByName = await tool("bot_tell").execute(
+      { to: "Snoozer", message: "wake up" },
+      { threadId: "thr_chief" },
+    );
+    expect(rPausedByName).toBe("Can't message Snoozer: it is paused.");
+
+    const rStoppedById = await tool("bot_tell").execute(
+      { to: "bot_stopped", message: "ping" },
+      { threadId: "thr_chief" },
+    );
+    expect(rStoppedById).toBe("Can't message Retired: it is stopped.");
+
+    const rPausedByThread = await tool("bot_tell").execute(
+      { to: "thr_paused", message: "bypass attempt" },
+      { threadId: "thr_chief" },
+    );
+    expect(rPausedByThread).toBe("Can't message Snoozer: it is paused.");
+
+    const rStoppedByAtThread = await tool("bot_tell").execute(
+      { to: "@thread:thr_stopped", message: "bypass attempt" },
+      { threadId: "thr_chief" },
+    );
+    expect(rStoppedByAtThread).toBe("Can't message Retired: it is stopped.");
+    expect(send).not.toHaveBeenCalled();
+
+    const rActiveExt = await tool("bot_tell").execute(
+      { to: "Dot", message: "hello external" },
+      { threadId: "thr_chief" },
+    );
+    expect(rActiveExt).toBe("Sent message to Dot (@thread:thr_ext).");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when caller threadId is missing", async () => {
+    const { tool, send } = createHarness({
+      bots: [makeBot({ id: "bot_dot", name: "Dot", threadId: "thr_dot" })],
+    });
+
+    const res = await tool("bot_tell").execute(
+      { to: "Dot", message: "no caller" },
+      {},
+    );
+    expect(res).toBe("Refused: missing caller thread context.");
+    expect(send).not.toHaveBeenCalled();
+  });
 });
 
 describe("bot-to-bot tool scoping and Dot instructions", () => {

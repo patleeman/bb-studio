@@ -1107,7 +1107,7 @@ export class DotBridgeServer {
       name: "memex_link_save",
       description:
         "Save a link to the owner's Linkwarden (the real app, not just Memex), with an optional collection, tags and note, then index it in Memex. Skips links already saved.",
-      requiredScope: "events:write",
+      requiredScope: "messages:reply",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1157,7 +1157,7 @@ export class DotBridgeServer {
       name: "memex_link_update",
       description:
         "Change a saved Linkwarden link's tags or note (in Linkwarden itself), then re-index it in Memex. Takes the id from memex_search (linkwarden:123).",
-      requiredScope: "events:write",
+      requiredScope: "messages:reply",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1196,7 +1196,7 @@ export class DotBridgeServer {
       name: "memex_paper_add",
       description:
         "Add a paper or page to the owner's Zotero (the real library, not just Memex) by DOI, arXiv ID or URL, with optional collection, tags and a note, then index it in Memex. Skips items already there.",
-      requiredScope: "events:write",
+      requiredScope: "messages:reply",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -1237,7 +1237,7 @@ export class DotBridgeServer {
       name: "memex_paper_update",
       description:
         "Add or remove tags on a Zotero item, or add a note to it (in Zotero itself), then re-index it in Memex. Takes the id from memex_search (zotero:ABCD1234).",
-      requiredScope: "events:write",
+      requiredScope: "messages:reply",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,

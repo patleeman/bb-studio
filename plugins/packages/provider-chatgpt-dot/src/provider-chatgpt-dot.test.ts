@@ -38,6 +38,7 @@ import {
   DEFAULT_SUBSCRIPTION_TTL_MS,
   DotBridgeStore,
   MAX_SUBSCRIPTION_TTL_MS,
+  OAUTH_SCOPES,
 } from "./store.js";
 import { validateWebhookUrl, verifyWebhookSignature } from "./webhooks.js";
 
@@ -1852,11 +1853,13 @@ describe("Phase 3: Proactive pushes, TTL & expiry heads-up, and inbound attachme
       call: async () => ({ text: "ok" }),
     };
 
+    expect(OAUTH_SCOPES).toEqual(["events:read", "messages:reply"]);
+
     const oauthBridge = await createBridgeWithMemexTools({ memexTools: stub });
     const { accessToken } = await runOAuthPkceFlow({
       baseUrl: oauthBridge.url,
       ownerKey: oauthBridge.store.getConfig().ownerKey,
-      scope: "events:read messages:reply events:write",
+      scope: "events:read messages:reply",
     });
 
     const init = await mcpCall(
@@ -1899,21 +1902,21 @@ describe("Phase 3: Proactive pushes, TTL & expiry heads-up, and inbound attachme
     ]) {
       const tool = tools.find((t) => t.name === writeName)!;
       expect(tool.annotations?.readOnlyHint).toBe(false);
-      expect(tool.securitySchemes).toEqual([{ type: "oauth2", scopes: ["events:write"] }]);
+      expect(tool.securitySchemes).toEqual([{ type: "oauth2", scopes: ["messages:reply"] }]);
     }
 
-    // Without events:write scope, a write tool is rejected
+    // Without messages:reply scope, a write tool is rejected
     const readOnlyToken = await runOAuthPkceFlow({
       baseUrl: oauthBridge.url,
       ownerKey: oauthBridge.store.getConfig().ownerKey,
-      scope: "events:read messages:reply",
+      scope: "events:read",
     });
     const denied = await mcpCall(oauthBridge.url, readOnlyToken.accessToken, "tools/call", {
       name: "memex_link_save",
       arguments: { url: "https://example.com" },
     });
     expect(denied.error).toBeDefined();
-    expect(JSON.stringify(denied.error)).toContain("events:write");
+    expect(JSON.stringify(denied.error)).toContain("messages:reply");
   });
 
   it("dispatches Memex read and write calls with resolved threadId and handles missing threads", async () => {

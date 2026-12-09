@@ -132,14 +132,22 @@ export function registerBotTellTools({
       "Send a message to another Bot (by Bot ID or name) or thread ID. Refuses self-sends, locked Instant chats, and read-only Ask callers.",
     parameters: botTellParams,
     execute: async ({ to, message }, ctx) => {
-      if (ctx.threadId && (await isAskCaller(ctx.threadId))) {
+      if (!ctx.threadId) {
+        return "Refused: missing caller thread context.";
+      }
+
+      if (await isAskCaller(ctx.threadId)) {
         return "Refused: read-only Instant chats cannot send messages to other Bots.";
       }
 
       const resolved = resolveTarget(to, bots.list());
       if (!resolved.ok) return resolved.error;
 
-      if (ctx.threadId && resolved.threadId === ctx.threadId) {
+      if (resolved.bot && (resolved.bot.state === "paused" || resolved.bot.state === "stopped")) {
+        return `Can't message ${resolved.bot.name}: it is ${resolved.bot.state}.`;
+      }
+
+      if (resolved.threadId === ctx.threadId) {
         return "Refused: cannot send a message to your own thread.";
       }
 
@@ -154,7 +162,7 @@ export function registerBotTellTools({
         await bb.sdk.threads.send({
           threadId: resolved.threadId,
           mode: "auto",
-          ...(ctx.threadId ? { senderThreadId: ctx.threadId } : {}),
+          senderThreadId: ctx.threadId,
           input: [{ type: "text", text: message, mentions: [] }],
         } as never);
       } catch (error) {
