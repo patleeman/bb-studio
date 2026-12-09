@@ -16,7 +16,11 @@ export const DEFAULT_OWNER_USER_ID = "owner";
 export const DEFAULT_SUBSCRIPTION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7d
 export const MAX_SUBSCRIPTION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30d
 export const DEFAULT_REPLY_TIMEOUT_MS = 10 * 60 * 1000; // 10m
-export const OAUTH_SCOPES = ["events:read", "messages:reply"] as const;
+export const OAUTH_SCOPES = [
+  "events:read",
+  "messages:reply",
+  "events:write",
+] as const;
 export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
 export class BridgeError extends Error {

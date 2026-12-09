@@ -5,6 +5,7 @@ import { ASK_INSTRUCTIONS } from "../ask/instructions";
 import { AREA_TOOLS } from "../areas/register";
 import { ARTIFACT_TOOLS } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
+import { BOT_TELL_TOOLS } from "../bot/tell-tools";
 import type { SideThreads } from "../bot/side-threads";
 import { conversationInstructions } from "../bot/threads";
 import type { registerBotThreads } from "../bot/threads-server";
@@ -87,7 +88,8 @@ export function chatgptDotInstructions(botName?: string | null): string {
     : "You are replying inside BB Studio.";
   return [
     who,
-    "For any BB Studio action (presence, bot_profile_update, pages_*, feed_*, message_react, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
+    "For any BB Studio action (presence, bot_profile_update, bots_list, bot_tell, pages_*, feed_*, message_react, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
+    "Use bots_list and bot_tell (via studio_tool_*) to reach other Bots, and use memex_* tools to search or update the user's personal archive.",
     'After creating or editing a page, put ::page{id="pg_…"} on its own line.',
   ].join(" ");
 }
@@ -248,7 +250,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...ROUTER_TOOLS, ...MESSAGE_REACTION_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...ROUTER_TOOLS, ...MESSAGE_REACTION_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -305,7 +307,7 @@ export async function setupAgentConfig({
     const which = bot ? conversationNote(context.thread.id) : "";
     // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
     const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
-    const full = [...tools, ...BOT_TOOLS, ...AREA_TOOLS, ...feedTools, ...ROUTER_TOOLS, ...MESSAGE_REACTION_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...AREA_TOOLS, ...feedTools, ...ROUTER_TOOLS, ...MESSAGE_REACTION_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {

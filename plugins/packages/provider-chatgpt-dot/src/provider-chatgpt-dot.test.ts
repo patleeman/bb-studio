@@ -21,7 +21,13 @@ import {
 import { chatgptDotProviderDeclaration } from "./declaration.js";
 import { createChatgptDotBridgeLineHandler } from "./host.js";
 import { getChatgptDotHealth } from "./maintenance.js";
-import { DotBridgeServer, type ProactivePushPayload } from "./mcp-server.js";
+import {
+  DotBridgeServer,
+  MEMEX_TOOL_NAMES,
+  type MemexToolsAdapter,
+  type ProactivePushPayload,
+  createMemexToolsAdapter,
+} from "./mcp-server.js";
 import {
   createSubscriptionExpiryMonitor,
   deliverProactivePush,
@@ -1813,5 +1819,247 @@ describe("Phase 3: Proactive pushes, TTL & expiry heads-up, and inbound attachme
             ?.text === "Saw the PNG!",
       ),
     ).toBe(true);
+  });
+
+  async function createBridgeWithMemexTools(opts: {
+    memexTools: MemexToolsAdapter;
+    tunnelNoAuth?: boolean;
+  }) {
+    const tempDir = mkdtempSync(join(tmpdir(), "bb-dot-memex-"));
+    cleanups.push(() => rmSync(tempDir, { recursive: true, force: true }));
+    const store = new DotBridgeStore({
+      dataDir: tempDir,
+      overrides: {
+        port: 0,
+        ...(opts.tunnelNoAuth ? { tunnelNoAuth: true } : {}),
+      },
+    });
+    const bridge = new DotBridgeServer({
+      store,
+      port: 0,
+      allowLoopbackWebhooks: true,
+      sseTimeoutMs: 15_000,
+      memexTools: opts.memexTools,
+    });
+    const { url } = await bridge.start();
+    store.updateConfig({ publicBaseUrl: url });
+    cleanups.push(() => bridge.close());
+    return { store, bridge, url };
+  }
+
+  it("registers all 7 Memex MCP tools with proper scopes, hints, and server instructions", async () => {
+    const stub: MemexToolsAdapter = {
+      call: async () => ({ text: "ok" }),
+    };
+
+    const oauthBridge = await createBridgeWithMemexTools({ memexTools: stub });
+    const { accessToken } = await runOAuthPkceFlow({
+      baseUrl: oauthBridge.url,
+      ownerKey: oauthBridge.store.getConfig().ownerKey,
+      scope: "events:read messages:reply events:write",
+    });
+
+    const init = await mcpCall(
+      oauthBridge.url,
+      accessToken,
+      "initialize",
+      { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } },
+    );
+    const instructions = (init.result as { instructions?: string }).instructions ?? "";
+    expect(instructions).toContain("memex_search");
+    expect(instructions).toContain("memex_show");
+    expect(instructions).toContain("memex_recent");
+    expect(instructions).toContain("bots_list");
+    expect(instructions).toContain("bot_tell");
+
+    const listed = await mcpCall(oauthBridge.url, accessToken, "tools/list", {});
+    const tools = (listed.result as {
+      tools: Array<{
+        name: string;
+        annotations?: Record<string, unknown>;
+        securitySchemes?: Array<{ type: string; scopes: string[] }>;
+      }>;
+    }).tools;
+
+    for (const name of MEMEX_TOOL_NAMES) {
+      expect(tools.some((t) => t.name === name), `missing ${name}`).toBe(true);
+    }
+
+    for (const readName of ["memex_search", "memex_show", "memex_recent"]) {
+      const tool = tools.find((t) => t.name === readName)!;
+      expect(tool.annotations?.readOnlyHint).toBe(true);
+      expect(tool.securitySchemes).toEqual([{ type: "oauth2", scopes: ["events:read"] }]);
+    }
+
+    for (const writeName of [
+      "memex_link_save",
+      "memex_link_update",
+      "memex_paper_add",
+      "memex_paper_update",
+    ]) {
+      const tool = tools.find((t) => t.name === writeName)!;
+      expect(tool.annotations?.readOnlyHint).toBe(false);
+      expect(tool.securitySchemes).toEqual([{ type: "oauth2", scopes: ["events:write"] }]);
+    }
+
+    // Without events:write scope, a write tool is rejected
+    const readOnlyToken = await runOAuthPkceFlow({
+      baseUrl: oauthBridge.url,
+      ownerKey: oauthBridge.store.getConfig().ownerKey,
+      scope: "events:read messages:reply",
+    });
+    const denied = await mcpCall(oauthBridge.url, readOnlyToken.accessToken, "tools/call", {
+      name: "memex_link_save",
+      arguments: { url: "https://example.com" },
+    });
+    expect(denied.error).toBeDefined();
+    expect(JSON.stringify(denied.error)).toContain("events:write");
+  });
+
+  it("dispatches Memex read and write calls with resolved threadId and handles missing threads", async () => {
+    const calls: Array<{ threadId: string; tool: string; args: Record<string, unknown> }> = [];
+    const { store, bridge } = await createBridgeWithMemexTools({
+      tunnelNoAuth: true,
+      memexTools: {
+        call: async (input) => {
+          calls.push(input);
+          return { text: `handled:${input.tool}:${input.threadId}` };
+        },
+      },
+    });
+
+    const callNoAuth = async (name: string, args: Record<string, unknown>) => {
+      const res = await fetch(`${bridge.localUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return (await res.json()) as {
+        result?: { content: Array<{ type: string; text: string }>; isError?: boolean };
+        error?: unknown;
+      };
+    };
+
+    // 1. Missing active thread -> clean isError
+    const noThread = await callNoAuth("memex_search", { query: "sqlite" });
+    expect(noThread.result?.isError).toBe(true);
+    expect(noThread.result?.content[0]?.text).toContain("No active BB Studio thread found");
+    expect(calls).toHaveLength(0);
+
+    // 2. Create two requests mapped to different threads
+    const req1 = store.createRequest({
+      subscriptionId: "sub_1",
+      channel: "default",
+      text: "hello",
+      metadata: { threadId: "thr_memex_1" },
+    });
+    store.createRequest({
+      subscriptionId: "sub_1",
+      channel: "default",
+      text: "newer",
+      metadata: { threadId: "thr_memex_2" },
+    });
+
+    // Active thread fallback (thr_memex_2) for memex_search
+    const searchRes = await callNoAuth("memex_search", {
+      query: "memex",
+      source: "linkwarden",
+      limit: 5,
+    });
+    expect(searchRes.result?.isError).toBe(false);
+    expect(searchRes.result?.content[0]?.text).toBe("handled:memex_search:thr_memex_2");
+    expect(calls[0]).toEqual({
+      threadId: "thr_memex_2",
+      tool: "memex_search",
+      args: { query: "memex", source: "linkwarden", limit: 5 },
+    });
+
+    // Explicit request_id resolves earlier thread (thr_memex_1) and strips request_id from args
+    const showRes = await callNoAuth("memex_show", {
+      id: "claude-code:abc-123",
+      around: 12,
+      window: 4,
+      request_id: req1.request_id,
+    });
+    expect(showRes.result?.isError).toBe(false);
+    expect(showRes.result?.content[0]?.text).toBe("handled:memex_show:thr_memex_1");
+    expect(calls[1]).toEqual({
+      threadId: "thr_memex_1",
+      tool: "memex_show",
+      args: { id: "claude-code:abc-123", around: 12, window: 4 },
+    });
+
+    // memex_recent
+    const recentRes = await callNoAuth("memex_recent", { source: "zotero", limit: 10 });
+    expect(recentRes.result?.isError).toBe(false);
+    expect(calls[2]).toEqual({
+      threadId: "thr_memex_2",
+      tool: "memex_recent",
+      args: { source: "zotero", limit: 10 },
+    });
+
+    // Write tools dispatch with resolved threadId
+    const saveRes = await callNoAuth("memex_link_save", {
+      url: "https://example.com/post",
+      tags: ["reading"],
+      note: "Good read",
+    });
+    expect(saveRes.result?.isError).toBe(false);
+    expect(calls[3]).toEqual({
+      threadId: "thr_memex_2",
+      tool: "memex_link_save",
+      args: { url: "https://example.com/post", tags: ["reading"], note: "Good read" },
+    });
+
+    const paperRes = await callNoAuth("memex_paper_update", {
+      id: "zotero:ABCD1234",
+      add_tags: ["llm"],
+      note: "Key finding",
+    });
+    expect(paperRes.result?.isError).toBe(false);
+    expect(calls[4]).toEqual({
+      threadId: "thr_memex_2",
+      tool: "memex_paper_update",
+      args: { id: "zotero:ABCD1234", add_tags: ["llm"], note: "Key finding" },
+    });
+  });
+
+  it("returns a clean error when the Memex plugin RPC is unavailable", async () => {
+    const adapter = createMemexToolsAdapter(async () => {
+      throw new Error("Plugin 'memex' is not installed");
+    });
+
+    const { store, bridge } = await createBridgeWithMemexTools({
+      tunnelNoAuth: true,
+      memexTools: adapter,
+    });
+    store.createRequest({
+      subscriptionId: "sub_1",
+      channel: "default",
+      text: "check memex",
+      metadata: { threadId: "thr_dot_unavail" },
+    });
+
+    const res = await fetch(`${bridge.localUrl}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "memex_search", arguments: { query: "test" } },
+      }),
+    });
+    const body = (await res.json()) as {
+      result?: { content: Array<{ type: string; text: string }>; isError?: boolean };
+    };
+    expect(body.result?.isError).toBe(true);
+    expect(body.result?.content[0]?.text).toContain("Memex plugin is unavailable:");
+    expect(body.result?.content[0]?.text).toContain("Plugin 'memex' is not installed");
   });
 });

@@ -12,6 +12,7 @@ import {
   BridgeError,
   DEFAULT_SUBSCRIPTION_TTL_MS,
   MAX_SUBSCRIPTION_TTL_MS,
+  OAUTH_SCOPES,
   type DotBridgeStore,
   type PushRecord,
   type RequestStreamEvent,
@@ -69,7 +70,8 @@ const DOT_MCP_INSTRUCTIONS = [
   "Use get_message to retrieve the original request by request_id.",
   "Only call cancel_request when a newer request clearly supersedes an unfinished earlier request on the same channel.",
   "When the owner authorizes proactive messages, call send_to_app with a unique idempotency_key.",
-  "Use studio_tool_search, studio_tool_describe, and studio_tool_call for BB Studio actions (presence, bot profile, pages, feed, emoji reactions, etc.).",
+  "Use studio_tool_search, studio_tool_describe, and studio_tool_call for BB Studio actions (presence, bot profile, bots_list, bot_tell, pages, feed, emoji reactions, etc.).",
+  "Use memex_search, memex_show, and memex_recent to search the owner's personal archive (past agent threads, chats, X activity, Linkwarden links, Zotero papers), and memex_link_save/memex_link_update/memex_paper_add/memex_paper_update to save or update links and papers.",
 ].join(" ");
 
 const MAX_STUDIO_TOOL_DESCRIBE = 8;
@@ -241,6 +243,77 @@ export interface StudioToolsAdapter {
   }): Promise<{ text: string; isError?: boolean }>;
 }
 
+export const MEMEX_SOURCES = [
+  "claude-code",
+  "codex",
+  "pi",
+  "opencode",
+  "chatgpt",
+  "claude-ai",
+  "birdclaw",
+  "linkwarden",
+  "zotero",
+] as const;
+
+export const MEMEX_TOOL_NAMES = [
+  "memex_search",
+  "memex_show",
+  "memex_recent",
+  "memex_link_save",
+  "memex_link_update",
+  "memex_paper_add",
+  "memex_paper_update",
+] as const;
+
+export type MemexToolName = (typeof MEMEX_TOOL_NAMES)[number];
+
+export interface MemexToolsAdapter {
+  call(input: {
+    threadId: string;
+    tool: MemexToolName;
+    args: Record<string, unknown>;
+  }): Promise<{ text: string; isError?: boolean }>;
+}
+
+export const memexToolResultSchema = z.object({
+  text: z.string(),
+  isError: z.boolean().optional(),
+});
+
+export type MemexToolResult = z.infer<typeof memexToolResultSchema>;
+
+export function createMemexToolsAdapter(
+  callRpc: (args: {
+    pluginId: string;
+    method: string;
+    input: {
+      threadId: string;
+      tool: MemexToolName;
+      args: Record<string, unknown>;
+    };
+    outputSchema: typeof memexToolResultSchema;
+  }) => Promise<MemexToolResult>,
+): MemexToolsAdapter {
+  return {
+    async call(input) {
+      try {
+        return await callRpc({
+          pluginId: "memex",
+          method: "memex_tools.call",
+          input,
+          outputSchema: memexToolResultSchema,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          text: `Memex plugin is unavailable: ${message}`,
+          isError: true,
+        };
+      }
+    },
+  };
+}
+
 export interface ProactivePushPayload {
   id: string;
   text: string;
@@ -256,6 +329,7 @@ export interface DotBridgeServerOptions {
   webhookPost?: WebhookPostFn;
   sseTimeoutMs?: number;
   studioTools?: StudioToolsAdapter;
+  memexTools?: MemexToolsAdapter;
   onProactivePush?: (push: ProactivePushPayload) => Promise<void> | void;
   onError?: (error: Error) => void;
 }
@@ -270,6 +344,7 @@ export class DotBridgeServer {
   private readonly webhookPost: WebhookPostFn;
   private readonly sseTimeoutMs: number;
   private readonly studioTools?: StudioToolsAdapter;
+  private readonly memexTools?: MemexToolsAdapter;
   private readonly onProactivePush?: (
     push: ProactivePushPayload,
   ) => Promise<void> | void;
@@ -294,12 +369,16 @@ export class DotBridgeServer {
         }));
     this.sseTimeoutMs = options.sseTimeoutMs ?? 10 * 60 * 1000;
     this.studioTools = options.studioTools;
+    this.memexTools = options.memexTools;
     this.onProactivePush = options.onProactivePush;
     this.onError = options.onError;
 
     this.registerCoreTools();
     if (this.studioTools) {
       this.registerStudioTools(this.studioTools);
+    }
+    if (this.memexTools) {
+      this.registerMemexTools(this.memexTools);
     }
   }
 
@@ -645,8 +724,8 @@ export class DotBridgeServer {
     });
   }
 
-  private registerStudioTools(adapter: StudioToolsAdapter): void {
-    const noThreadError = () => ({
+  private noThreadError() {
+    return {
       isError: true,
       content: [
         {
@@ -654,20 +733,30 @@ export class DotBridgeServer {
           text: "No active BB Studio thread found. Pass request_id from the incoming app.message.created event.",
         },
       ],
-    });
-
-    const resolveThread = (args: Record<string, unknown>): string | null => {
-      const requestId =
-        args.request_id !== undefined
-          ? this.requireNonEmptyString(args.request_id, "request_id", 200).trim()
-          : undefined;
-      return this.store.resolveThreadId(requestId);
     };
+  }
 
-    const toMcpResult = (result: { text: string; isError?: boolean }) => ({
+  private resolveThread(args: Record<string, unknown>): string | null {
+    const requestId =
+      args.request_id !== undefined
+        ? this.requireNonEmptyString(args.request_id, "request_id", 200).trim()
+        : undefined;
+    return this.store.resolveThreadId(requestId);
+  }
+
+  private toMcpResult(result: { text: string; isError?: boolean }) {
+    return {
       content: [{ type: "text", text: result.text }],
       isError: result.isError === true,
-    });
+    };
+  }
+
+  private registerStudioTools(adapter: StudioToolsAdapter): void {
+    const noThreadError = () => this.noThreadError();
+    const resolveThread = (args: Record<string, unknown>) =>
+      this.resolveThread(args);
+    const toMcpResult = (result: { text: string; isError?: boolean }) =>
+      this.toMcpResult(result);
 
     this.tools.register({
       name: "studio_tool_search",
@@ -844,6 +933,341 @@ export class DotBridgeServer {
     });
   }
 
+  private registerMemexTools(adapter: MemexToolsAdapter): void {
+    const requestIdProperty = {
+      type: "string",
+      minLength: 1,
+      maxLength: 200,
+      description:
+        "Optional request_id from the incoming app.message.created event.",
+    };
+    const isoDateProperty = (description: string) => ({
+      type: "string",
+      pattern: "^\\d{4}-\\d{2}-\\d{2}(T[\\d:.]+Z?)?$",
+      description,
+    });
+    const sourceProperty = (description: string) => ({
+      type: "string",
+      enum: [...MEMEX_SOURCES],
+      description,
+    });
+    const tagArrayProperty = (maxItemLength: number, description?: string) => ({
+      type: "array",
+      items: { type: "string", minLength: 1, maxLength: maxItemLength },
+      maxItems: 20,
+      ...(description ? { description } : {}),
+    });
+
+    const forward =
+      (tool: MemexToolName, requiredStringField?: { name: string; max: number }) =>
+      async (args: Record<string, unknown>) => {
+        const threadId = this.resolveThread(args);
+        if (!threadId) return this.noThreadError();
+        if (requiredStringField) {
+          this.requireNonEmptyString(
+            args[requiredStringField.name],
+            requiredStringField.name,
+            requiredStringField.max,
+          );
+        }
+        const toolArgs: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(args)) {
+          if (key === "request_id" || value === undefined) continue;
+          toolArgs[key] = value;
+        }
+        return this.toMcpResult(
+          await adapter.call({ threadId, tool, args: toolArgs }),
+        );
+      };
+
+    this.tools.register({
+      name: "memex_search",
+      description:
+        "Search the owner's personal archive (Memex): past AI agent threads (Claude Code, Codex, Pi, OpenCode), ChatGPT/Claude.ai chats, X posts, likes and bookmarks, Linkwarden saved links (with page text) and Zotero papers (with notes, highlights and PDF text). Returns the best match per item with an id and seq; read more with memex_show.",
+      requiredScope: "events:read",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            minLength: 1,
+            maxLength: 500,
+            description:
+              'Words or "quoted phrases"; every word must match. word* matches a prefix.',
+          },
+          source: sourceProperty(
+            "Limit to one source. birdclaw = X posts, likes, bookmarks, mentions; linkwarden = saved links; zotero = papers.",
+          ),
+          after: isoDateProperty(
+            "Only messages on or after this ISO date, e.g. 2026-09-01",
+          ),
+          before: isoDateProperty("Only messages before this ISO date"),
+          project: {
+            type: "string",
+            maxLength: 300,
+            description:
+              "Substring of a coding agent's working directory, e.g. bufo",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 25,
+            description: "Default 8",
+          },
+          request_id: requestIdProperty,
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+      handler: forward("memex_search", { name: "query", max: 500 }),
+    });
+
+    this.tools.register({
+      name: "memex_show",
+      description:
+        "Read one Memex item (a past conversation or post) by id from memex_search or memex_recent. Pass `around` = a hit's seq to see the messages near it, or offset/limit to page.",
+      requiredScope: "events:read",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            minLength: 3,
+            maxLength: 300,
+            pattern: "^[a-z-]+:\\S+$",
+            description:
+              "Item id from memex_search or memex_recent, e.g. claude-code:1f0724ca-...",
+          },
+          around: {
+            type: "integer",
+            minimum: 0,
+            description:
+              "Message seq from a search hit; shows the messages around it",
+          },
+          window: {
+            type: "integer",
+            minimum: 0,
+            maximum: 30,
+            description: "Messages on each side of `around`. Default 5",
+          },
+          offset: {
+            type: "integer",
+            minimum: 0,
+            description:
+              "First message seq when paging (ignored with `around`)",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 100,
+            description: "Messages per page. Default 30",
+          },
+          request_id: requestIdProperty,
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      handler: forward("memex_show", { name: "id", max: 300 }),
+    });
+
+    this.tools.register({
+      name: "memex_recent",
+      description:
+        "List the owner's most recently active Memex items (past agent threads, chats, posts), newest first. Use to find a recent conversation when you don't know words to search for.",
+      requiredScope: "events:read",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          source: sourceProperty("Limit to one source"),
+          project: {
+            type: "string",
+            maxLength: 300,
+            description: "Substring of a coding agent's working directory",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 50,
+            description: "Default 15",
+          },
+          request_id: requestIdProperty,
+        },
+        additionalProperties: false,
+      },
+      handler: forward("memex_recent"),
+    });
+
+    this.tools.register({
+      name: "memex_link_save",
+      description:
+        "Save a link to the owner's Linkwarden (the real app, not just Memex), with an optional collection, tags and note, then index it in Memex. Skips links already saved.",
+      requiredScope: "events:write",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          url: {
+            type: "string",
+            minLength: 1,
+            maxLength: 2048,
+            description: "The page to save",
+          },
+          collection: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description:
+              "Existing Linkwarden collection name (case-insensitive). Default: Unorganized",
+          },
+          tags: tagArrayProperty(
+            50,
+            'Tags to add, e.g. ["sqlite", "to-read"]',
+          ),
+          note: {
+            type: "string",
+            maxLength: 2000,
+            description:
+              "Note about the link (Linkwarden's description)",
+          },
+          title: {
+            type: "string",
+            maxLength: 300,
+            description: "Title; Linkwarden fetches one when left out",
+          },
+          request_id: requestIdProperty,
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
+      handler: forward("memex_link_save", { name: "url", max: 2048 }),
+    });
+
+    this.tools.register({
+      name: "memex_link_update",
+      description:
+        "Change a saved Linkwarden link's tags or note (in Linkwarden itself), then re-index it in Memex. Takes the id from memex_search (linkwarden:123).",
+      requiredScope: "events:write",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            pattern: "^(linkwarden:)?\\d+$",
+            description: "Link id from memex_search, e.g. linkwarden:123",
+          },
+          add_tags: tagArrayProperty(50),
+          remove_tags: tagArrayProperty(50),
+          note: {
+            type: "string",
+            maxLength: 2000,
+            description: "Replaces the note",
+          },
+          append_note: {
+            type: "string",
+            maxLength: 2000,
+            description: "Added on a new line after the existing note",
+          },
+          request_id: requestIdProperty,
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      handler: forward("memex_link_update", { name: "id", max: 100 }),
+    });
+
+    this.tools.register({
+      name: "memex_paper_add",
+      description:
+        "Add a paper or page to the owner's Zotero (the real library, not just Memex) by DOI, arXiv ID or URL, with optional collection, tags and a note, then index it in Memex. Skips items already there.",
+      requiredScope: "events:write",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          identifier: {
+            type: "string",
+            minLength: 3,
+            maxLength: 2048,
+            description:
+              "A DOI (10.xxxx/...), an arXiv ID or URL (2401.01234, arxiv.org/abs/...), or any web URL",
+          },
+          collection: {
+            type: "string",
+            minLength: 1,
+            maxLength: 200,
+            description: "Existing Zotero collection name (case-insensitive)",
+          },
+          tags: tagArrayProperty(100),
+          note: {
+            type: "string",
+            maxLength: 10_000,
+            description: "Added as a child note",
+          },
+          request_id: requestIdProperty,
+        },
+        required: ["identifier"],
+        additionalProperties: false,
+      },
+      handler: forward("memex_paper_add", { name: "identifier", max: 2048 }),
+    });
+
+    this.tools.register({
+      name: "memex_paper_update",
+      description:
+        "Add or remove tags on a Zotero item, or add a note to it (in Zotero itself), then re-index it in Memex. Takes the id from memex_search (zotero:ABCD1234).",
+      requiredScope: "events:write",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      rawResult: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            pattern: "^(zotero:)?[A-Z0-9]{8}$",
+            description: "Item id from memex_search, e.g. zotero:ABCD1234",
+          },
+          add_tags: tagArrayProperty(100),
+          remove_tags: tagArrayProperty(100),
+          note: {
+            type: "string",
+            maxLength: 10_000,
+            description: "Added as a new child note",
+          },
+          request_id: requestIdProperty,
+        },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      handler: forward("memex_paper_update", { name: "id", max: 100 }),
+    });
+  }
+
   private requireNonEmptyString(
     value: unknown,
     field: string,
@@ -922,7 +1346,7 @@ export class DotBridgeServer {
               tokenHash: "tunnel-no-auth",
               userId: config.ownerUserId,
               clientId: config.clientId,
-              scopes: ["events:read", "messages:reply"],
+              scopes: [...OAUTH_SCOPES],
               createdAt: Date.now(),
               expiresAt: Number.MAX_SAFE_INTEGER,
             },
