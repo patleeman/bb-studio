@@ -38,6 +38,7 @@ import {
   parseSmartReactions,
   SMART_REACTIONS_DIRECTIVE,
 } from "./smart-reactions";
+import { MessageReactionAction, MessageReactionBar } from "./badges-ui";
 
 // Settings snapshot read synchronously at setup (slot registrations are
 // static per frontend interpretation): Studio's settings RPC, so a change
@@ -168,5 +169,17 @@ export function registerReactionsApp(app: PluginAppBuilder) {
   app.contentScripts.register({
     id: "emoji-glyph-actions",
     mount: ({ signal }) => mountActionDecoration(snapshot, signal),
+  });
+
+  // Persistent emoji reaction badges (Dots-style tapbacks) on user and assistant messages.
+  app.slots.experimental_messageMetadata?.({
+    id: "message-reactions",
+    placement: "above",
+    component: MessageReactionBar,
+  });
+  app.slots.experimental_messageMetadata?.({
+    id: "message-reactions-add",
+    placement: "actionRow",
+    component: MessageReactionAction,
   });
 }

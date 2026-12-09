@@ -40,6 +40,7 @@ import { setupMainPush } from "./src/server/main-push-wiring";
 import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
 import { setupVoiceLive } from "./src/server/voice-live";
+import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerWindowRelay } from "./src/windows/server";
 import type { ModelRouterService } from "./src/router/service";
 
@@ -322,6 +323,11 @@ export default async function plugin(bb: BbPluginApi) {
   botThreadsWiring.attachSignals(signalsWiring.signals);
 
   setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs, router: router.service });
+  setupMessageReactions({
+    bb,
+    db,
+    resolveActor: (threadId) => botsCore.bots.forThread(threadId)?.id ?? conversationBot(threadId) ?? "bot",
+  });
 
   agentConfig.registerMergedTools();
 

@@ -86,6 +86,7 @@ const EXPECTED_TOOL_ORDER = [
   "feed_filters",
   "feed_handled",
   "signals_card_draft",
+  "message_react",
   "schedule",
   "talk",
   "bot_skill",
