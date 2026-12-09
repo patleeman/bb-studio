@@ -240,6 +240,22 @@ export default async function plugin(bb: BbPluginApi) {
         seq: typeof match.sequence === "number" ? match.sequence : null,
       };
     },
+    refuseAsk,
+    getThread: async (threadId) => {
+      try {
+        return (await bb.sdk.threads.get({ threadId })) as { id?: string; visibility?: string | null; archivedAt?: unknown; deletedAt?: unknown } | null;
+      } catch {
+        return null;
+      }
+    },
+    sendThread: async (threadId, text) => {
+      const sent = await bb.sdk.threads.send({
+        threadId,
+        mode: "steer-if-active",
+        input: [{ type: "text", text, mentions: [] }],
+      } as never) as { messageSequence?: number | null } | undefined;
+      return { messageSeq: typeof sent?.messageSequence === "number" ? sent.messageSequence : null };
+    },
   });
 
   registerStudioRpc({

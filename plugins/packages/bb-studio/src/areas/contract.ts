@@ -293,12 +293,13 @@ export const areasActivityLogInput = z.object({
 export type AreasActivityLogInput = z.infer<typeof areasActivityLogInput>;
 
 export const areasActivityLogOutput = z.object({
+  areas: z.array(z.object({ id: z.string(), name: z.string() })),
   events: z.array(activityLogEvent),
 });
 export type AreasActivityLogOutput = z.infer<typeof areasActivityLogOutput>;
 
 export const areasSendInput = z.object({
-  threadId: z.string().min(1).max(200),
+  threadId: z.string().trim().min(1).max(200),
   text: z.string().trim().min(1).max(20_000),
 });
 export type AreasSendInput = z.infer<typeof areasSendInput>;

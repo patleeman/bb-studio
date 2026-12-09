@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { openAppPath } from "../../kit/app/index";
 import { Icon } from "../../kit/ui/icon";
 import { useOpenLink } from "../../links/open";
 import { useLive } from "../../ui/live";
 import type { ActivityLogEvent, ActivityLogEventType } from "../contract";
 import { formatTimeHM, threadTranscriptPath } from "./format";
+
+const SEARCH_DEBOUNCE_MS = 200;
 
 const TYPE_PILL: Record<ActivityLogEventType, string> = {
   SHIP: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
@@ -16,41 +19,58 @@ const TYPE_PILL: Record<ActivityLogEventType, string> = {
 export function ActivityLog() {
   const [selectedArea, setSelectedArea] = useState<string>("all");
   const [query, setQuery] = useState<string>("");
+  const [debouncedQuery, setDebouncedQuery] = useState<string>("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const open = useOpenLink();
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   const live = useLive(
     "areas.activityLog",
     {
       ...(selectedArea !== "all" ? { area: selectedArea } : {}),
-      ...(query.trim() ? { query: query.trim() } : {}),
+      ...(debouncedQuery ? { query: debouncedQuery } : {}),
       limit: 150,
     },
     { pollMs: 20_000 },
   );
 
-  // Also fetch dashboard areas so filter chips remain stable even when filtered.
-  const dashboard = useLive("areas.dashboard", {}, { pollMs: 60_000 });
-
   const areaChips = useMemo(() => {
     const names = new Map<string, string>();
-    for (const area of dashboard.data?.areas ?? []) {
+    for (const area of live.data?.areas ?? []) {
       names.set(area.id, area.name);
     }
     for (const ev of live.data?.events ?? []) {
       if (ev.areaId && !names.has(ev.areaId)) names.set(ev.areaId, ev.areaName);
     }
     return [...names.entries()].map(([id, name]) => ({ id, name }));
-  }, [dashboard.data, live.data]);
+  }, [live.data]);
 
-  const events = live.data?.events ?? [];
+  const events = useMemo(() => {
+    const raw = live.data?.events ?? [];
+    const q = query.trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter((event) =>
+      [event.type, event.areaName, event.threadTitle ?? "", event.summary, ...event.bullets, ...Object.values(event.meta)]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [live.data, query]);
 
   const jumpToTranscript = (event: ActivityLogEvent) => {
     if (!event.threadId) return;
-    void open(threadTranscriptPath(event.threadId, event.messageSeq), {
-      source: "botPage",
-      title: event.threadTitle ?? event.areaName,
-    });
+    if (event.messageSeq != null) {
+      openAppPath(threadTranscriptPath(event.threadId, event.messageSeq));
+    } else {
+      void open(`/threads/${encodeURIComponent(event.threadId)}`, {
+        source: "botPage",
+        title: event.threadTitle ?? event.areaName,
+      });
+    }
   };
 
   return (
@@ -112,13 +132,19 @@ export function ActivityLog() {
         </div>
       </div>
 
+      {live.error ? (
+        <p role="alert" data-testid="log-error" className="mb-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {live.error}
+        </p>
+      ) : null}
+
       {live.loading && !live.data ? (
         <div className="py-10 text-center text-xs text-muted-foreground">Loading activity…</div>
-      ) : events.length === 0 ? (
+      ) : !live.error && events.length === 0 ? (
         <div data-testid="log-empty" className="py-10 text-center text-xs text-muted-foreground">
           No matching activity
         </div>
-      ) : (
+      ) : events.length > 0 ? (
         <div data-testid="log-rows" className="divide-y divide-border/70">
           {events.map((event) => {
             const expanded = expandedId === event.id;
@@ -179,7 +205,7 @@ export function ActivityLog() {
             );
           })}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

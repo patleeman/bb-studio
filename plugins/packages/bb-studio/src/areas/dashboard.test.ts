@@ -381,5 +381,89 @@ describe("AreasDashboardService", () => {
     const byQuery = await service.activityLog({ query: "headroom" });
     expect(byQuery.events).toHaveLength(1);
     expect(byQuery.events[0]!.type).toBe("ROUT");
+    expect(byQuery.areas.map((a) => a.id)).toEqual([SYSTEMS_AREA_ID, "area_studio"]);
+  });
+
+  it("caches latestAssistantMessage by threadId:updatedAt and populates messageSeq on finished and log items", async () => {
+    let calls = 0;
+    const service = new AreasDashboardService({
+      areas: () => [
+        makeArea({ id: "area_studio", name: "BB Studio", owner: { kind: "lead", thread: "thr_studio" } }),
+      ],
+      pins: () => new Map(),
+      setPin: () => {},
+      machines: async () => [],
+      routerStatus: async () => null,
+      threads: async () => ({
+        conversations: [makeConv({ threadId: "thr_studio", title: "BB Studio", updatedAt: NOW - 10_000 })],
+        workers: [
+          makeWorker({
+            threadId: "thr_fin",
+            title: "Finished task",
+            status: "done",
+            ownerConversationId: "thr_studio",
+            nestUnder: "thr_studio",
+            updatedAt: NOW - 20_000,
+          }),
+        ],
+      }),
+      feedItems: () => [],
+      latestAssistantMessage: async (threadId) => {
+        calls++;
+        return { text: `Reply for ${threadId}`, seq: threadId === "thr_fin" ? 91 : 44 };
+      },
+      now: () => NOW,
+    });
+
+    const first = await service.dashboard();
+    const second = await service.dashboard();
+    expect(calls).toBe(2); // Once per thread across both dashboard polls.
+    const studio = first.areas.find((a) => a.id === "area_studio")!;
+    expect(studio.recentlyFinished[0]?.messageSeq).toBe(91);
+    expect(second.areas.find((a) => a.id === "area_studio")?.threads[0]?.messageSeq).toBe(44);
+
+    const log = await service.activityLog();
+    expect(log.events.find((e) => e.threadId === "thr_fin")?.messageSeq).toBe(91);
+    expect(calls).toBe(2); // Reused cached entry for thr_fin:updatedAt!
+  });
+
+  it("refuses areas.send for locked Instant chats and hidden/archived/deleted/missing threads", async () => {
+    const records: Record<string, { id: string; visibility?: string; archivedAt?: number | null; deletedAt?: number | null } | null> = {
+      thr_ok: { id: "thr_ok", visibility: "visible", archivedAt: null, deletedAt: null },
+      thr_hidden: { id: "thr_hidden", visibility: "hidden", archivedAt: null, deletedAt: null },
+      thr_archived: { id: "thr_archived", visibility: "visible", archivedAt: NOW - 1000, deletedAt: null },
+      thr_deleted: { id: "thr_deleted", visibility: "visible", archivedAt: null, deletedAt: NOW - 500 },
+      thr_ask: { id: "thr_ask", visibility: "visible", archivedAt: null, deletedAt: null },
+    };
+    const sent: [string, string][] = [];
+    const service = new AreasDashboardService({
+      areas: () => [],
+      pins: () => new Map(),
+      setPin: () => {},
+      machines: async () => [],
+      routerStatus: async () => null,
+      threads: async () => ({ conversations: [], workers: [] }),
+      feedItems: () => [],
+      refuseAsk: async (threadId, what) => {
+        if (threadId === "thr_ask") throw new Error(`That's an Instant chat: ${what}. Hand it off to a thread first.`);
+      },
+      getThread: async (threadId) => records[threadId] ?? null,
+      sendThread: async (threadId, text) => {
+        sent.push([threadId, text]);
+        return { messageSeq: 123 };
+      },
+      now: () => NOW,
+    });
+
+    await expect(service.send({ threadId: "thr_ask", text: "hi" })).rejects.toThrow(/Instant chat/);
+    await expect(service.send({ threadId: "thr_hidden", text: "hi" })).rejects.toThrow(/hidden/);
+    await expect(service.send({ threadId: "thr_archived", text: "hi" })).rejects.toThrow(/archived/);
+    await expect(service.send({ threadId: "thr_deleted", text: "hi" })).rejects.toThrow(/deleted/);
+    await expect(service.send({ threadId: "thr_missing", text: "hi" })).rejects.toThrow(/not found/i);
+    expect(sent).toEqual([]);
+
+    const res = await service.send({ threadId: "  thr_ok  ", text: "  Ship it  " });
+    expect(res).toEqual({ ok: true, threadId: "thr_ok", messageSeq: 123 });
+    expect(sent).toEqual([["thr_ok", "Ship it"]]);
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { openAppPath } from "../../kit/app/index";
 import { Icon } from "../../kit/ui/icon";
 import { errorMessage } from "../../kit/format";
 import { useOpenLink } from "../../links/open";
@@ -66,7 +67,11 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
 
   const openThread = useCallback(
     (threadId: string, title: string, messageSeq: number | null = null) => {
-      void open(threadTranscriptPath(threadId, messageSeq), { source: "botPage", title });
+      if (messageSeq != null) {
+        openAppPath(threadTranscriptPath(threadId, messageSeq));
+      } else {
+        void open(`/threads/${encodeURIComponent(threadId)}`, { source: "botPage", title });
+      }
     },
     [open],
   );
@@ -99,7 +104,7 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
       setError(null);
       setDoneBusy((prev) => ({ ...prev, [item.id]: true }));
       try {
-        await call("feed.act", { id: item.id, actionId: item.doneActionId ?? "done", edits: {} });
+        await call("feed.done", { id: item.id });
         live.refresh();
       } catch (caught) {
         setError(errorMessage(caught));
@@ -111,21 +116,24 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
   );
 
   const sendToThread = useCallback(
-    async (thread: DashboardThread, text: string) => {
+    async (thread: DashboardThread, text: string): Promise<boolean> => {
       const trimmed = text.trim();
-      if (!trimmed) return;
+      if (!trimmed) return false;
       setError(null);
       try {
         const result = await call("areas.send", { threadId: thread.threadId, text: trimmed });
         openThread(thread.threadId, thread.title, result.messageSeq ?? thread.messageSeq);
         live.refresh();
+        return true;
       } catch (caught) {
         setError(errorMessage(caught));
+        return false;
       }
     },
     [call, live, openThread],
   );
 
+  const displayError = error ?? live.error;
   const areas = live.data?.areas ?? [];
   const generalFeed = live.data?.generalFeed ?? [];
   const activeAreas = areas.filter((a) => !a.quiet);
@@ -133,9 +141,9 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
 
   return (
     <div data-testid="areas-dashboard" className="mx-auto flex w-full max-w-4xl flex-col px-4 pt-2 pb-12">
-      {error ? (
+      {displayError ? (
         <p role="alert" data-testid="areas-error" className="mb-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
+          {displayError}
         </p>
       ) : null}
 
@@ -267,7 +275,7 @@ interface AreaBandProps {
   onOpenThread(threadId: string, title: string, messageSeq: number | null): void;
   onOpenHref(href: string, title: string): void;
   onMarkFeedDone(item: DashboardFeedItem): void;
-  onSend(thread: DashboardThread, text: string): Promise<void>;
+  onSend(thread: DashboardThread, text: string): Promise<boolean>;
 }
 
 function AreaBand({
@@ -416,7 +424,7 @@ function ThreadBlock({
 }: {
   thread: DashboardThread;
   onOpenThread(threadId: string, title: string, messageSeq: number | null): void;
-  onSend(thread: DashboardThread, text: string): Promise<void>;
+  onSend(thread: DashboardThread, text: string): Promise<boolean>;
 }) {
   const badge = THREAD_BADGE[thread.status];
   return (
@@ -482,7 +490,7 @@ function ThreadComposer({
   onSend,
 }: {
   thread: DashboardThread;
-  onSend(thread: DashboardThread, text: string): Promise<void>;
+  onSend(thread: DashboardThread, text: string): Promise<boolean>;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
@@ -498,9 +506,11 @@ function ThreadComposer({
     if (!clean || sending) return;
     setSending(true);
     try {
-      await onSend(thread, clean);
-      setDraft("");
-      setExpanded(false);
+      const ok = await onSend(thread, clean);
+      if (ok) {
+        setDraft("");
+        setExpanded(false);
+      }
     } finally {
       setSending(false);
     }
@@ -544,9 +554,7 @@ function ThreadComposer({
             onClick={() => setExpanded(true)}
             className="flex h-8 w-full items-center gap-2 px-2.5 text-left text-xs text-muted-foreground hover:text-foreground"
           >
-            <Icon name="Plus" className="size-3.5 shrink-0 text-muted-foreground/70" />
             <span className="flex-1 truncate">Reply to {thread.title}…</span>
-            <Icon name="Mic" className="size-3.5 shrink-0 text-muted-foreground/70" />
           </button>
         ) : (
           <div className="p-2">
@@ -569,42 +577,24 @@ function ThreadComposer({
               }}
               className="w-full resize-none bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
-            <div className="mt-1.5 flex items-center justify-between">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Attach"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                >
-                  <Icon name="Plus" className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Dictate"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                >
-                  <Icon name="Mic" className="size-3.5" />
-                </button>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setExpanded(false)}
-                  className="h-6 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  data-testid={`area-composer-send-${thread.threadId}`}
-                  disabled={!draft.trim() || sending}
-                  onClick={() => void submit(draft)}
-                  className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-                >
-                  <Icon name="ArrowUp" className="size-3" />
-                  <span>Send</span>
-                </button>
-              </div>
+            <div className="mt-1.5 flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setExpanded(false)}
+                className="h-6 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid={`area-composer-send-${thread.threadId}`}
+                disabled={!draft.trim() || sending}
+                onClick={() => void submit(draft)}
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
+              >
+                <Icon name="ArrowUp" className="size-3" />
+                <span>Send</span>
+              </button>
             </div>
           </div>
         )}

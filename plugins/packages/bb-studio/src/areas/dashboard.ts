@@ -10,6 +10,8 @@ import type {
   AreasDashboardOutput,
   AreasPinInput,
   AreasPinOutput,
+  AreasSendInput,
+  AreasSendOutput,
   AreaView,
   DashboardArea,
   DashboardAreaKind,
@@ -32,6 +34,9 @@ const CONTENT_NAME_RE = /(\.(?:com|cards|io|org|net|dev|ai|co)\b|\b(?:blog|newsl
 const SYSTEMS_KEYWORDS_RE = /\b(systems?|machines?|hosts?|servers?|nodes?|routers?|quotas?|providers?|usage|mac|linux|homelab|infra|infrastructure|billing|accounts?)\b/i;
 const ENGINEERING_KEYWORDS_RE = /\b(studio|repo|code|plugin|desktop|ios|app|build|test|pr|pull request|worktree|branch|deploy|api|sdk|engineering|frontend|backend)\b/i;
 const MAX_ASSISTANT_LOOKUPS = 10;
+const MAX_FINISHED_LOOKUPS = 10;
+const MAX_LOG_SEQ_LOOKUPS = 20;
+const MAX_MESSAGE_CACHE = 200;
 const DEFAULT_LOG_LIMIT = 100;
 const RECENTLY_FINISHED_MAX = 15;
 
@@ -46,6 +51,13 @@ export interface DashboardThreadMessage {
   seq: number | null;
 }
 
+export interface DashboardThreadRecord {
+  id?: string;
+  visibility?: string | null;
+  archivedAt?: unknown;
+  deletedAt?: unknown;
+}
+
 export interface AreasDashboardDeps {
   areas(): AreaView[];
   pins(): Map<string, boolean>;
@@ -55,6 +67,9 @@ export interface AreasDashboardDeps {
   threads(botId?: string): Promise<{ conversations: ConversationRow[]; workers: WorkerRow[] }>;
   feedItems(botId?: string): FeedItem[];
   latestAssistantMessage?(threadId: string): Promise<DashboardThreadMessage | null>;
+  refuseAsk?(threadId: string, what: string): Promise<void>;
+  getThread?(threadId: string): Promise<DashboardThreadRecord | null>;
+  sendThread?(threadId: string, text: string): Promise<{ messageSeq: number | null }>;
   now?(): number;
 }
 
@@ -293,15 +308,56 @@ function compareDashboardAreas(a: DashboardArea, b: DashboardArea): number {
 }
 
 export class AreasDashboardService {
+  private readonly messageCache = new Map<string, DashboardThreadMessage | null>();
+
   constructor(private readonly deps: AreasDashboardDeps) {}
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
   }
 
+  private async cachedLatestMessage(threadId: string, updatedAt: number): Promise<DashboardThreadMessage | null> {
+    if (!this.deps.latestAssistantMessage) return null;
+    const key = `${threadId}:${updatedAt}`;
+    if (this.messageCache.has(key)) {
+      const hit = this.messageCache.get(key) ?? null;
+      // Refresh recency for LRU ordering.
+      this.messageCache.delete(key);
+      this.messageCache.set(key, hit);
+      return hit;
+    }
+    const msg = await this.deps.latestAssistantMessage(threadId).catch(() => null);
+    this.messageCache.set(key, msg);
+    if (this.messageCache.size > MAX_MESSAGE_CACHE) {
+      const oldest = this.messageCache.keys().next().value;
+      if (oldest !== undefined) this.messageCache.delete(oldest);
+    }
+    return msg;
+  }
+
   pin(input: AreasPinInput): AreasPinOutput {
     this.deps.setPin(input.areaId, input.pinned);
     return { areaId: input.areaId, pinned: input.pinned };
+  }
+
+  async send(input: AreasSendInput): Promise<AreasSendOutput> {
+    const threadId = input.threadId.trim();
+    const text = input.text.trim();
+    if (!threadId) throw new Error("Thread id is required.");
+    if (!text) throw new Error("Message text is required.");
+    if (this.deps.refuseAsk) {
+      await this.deps.refuseAsk(threadId, "send a message to");
+    }
+    if (this.deps.getThread) {
+      const thread = await this.deps.getThread(threadId);
+      if (!thread) throw new Error("Thread not found.");
+      if (thread.visibility === "hidden") throw new Error("Cannot send to a hidden thread.");
+      if (thread.archivedAt != null) throw new Error("Cannot send to an archived thread.");
+      if (thread.deletedAt != null) throw new Error("Cannot send to a deleted thread.");
+    }
+    if (!this.deps.sendThread) throw new Error("Sending messages is not configured.");
+    const sent = await this.deps.sendThread(threadId, text);
+    return { ok: true, threadId, messageSeq: sent.messageSeq };
   }
 
   async dashboard(input: AreasDashboardInput = {}): Promise<AreasDashboardOutput> {
@@ -366,8 +422,23 @@ export class AreasDashboardService {
     if (this.deps.latestAssistantMessage) {
       await Promise.all(
         lookupCandidates.map(async (conv) => {
-          const msg = await this.deps.latestAssistantMessage!(conv.threadId).catch(() => null);
+          const msg = await this.cachedLatestMessage(conv.threadId, conv.updatedAt);
           if (msg) latestMessages.set(conv.threadId, msg);
+        }),
+      );
+    }
+
+    // Also look up messageSeq for the newest finished workers (cached by threadId:updatedAt).
+    const finishedWorkerSeqs = new Map<string, number | null>();
+    if (this.deps.latestAssistantMessage) {
+      const finishedWorkers = workers
+        .filter((w) => w.status === "done" || w.status === "failed")
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, MAX_FINISHED_LOOKUPS);
+      await Promise.all(
+        finishedWorkers.map(async (w) => {
+          const msg = await this.cachedLatestMessage(w.threadId, w.updatedAt);
+          if (msg?.seq != null) finishedWorkerSeqs.set(w.threadId, msg.seq);
         }),
       );
     }
@@ -447,7 +518,7 @@ export class AreasDashboardService {
             summary: w.status === "failed" ? "Failed" : (w.branch ?? w.tag ?? "Finished"),
             finishedAt: w.updatedAt,
             threadId: w.threadId,
-            messageSeq: null,
+            messageSeq: finishedWorkerSeqs.get(w.threadId) ?? null,
             kind: "worker",
           });
         }
@@ -457,6 +528,7 @@ export class AreasDashboardService {
         : area.owner.kind === "runner"
           ? area.owner.thread
           : matchedConvs[0]?.threadId ?? null;
+      const ownerSeq = ownerThreadId ? (latestMessages.get(ownerThreadId)?.seq ?? null) : null;
       for (const run of area.runs) {
         const id = `run:${area.id}:${run.taskId ?? run.at}`;
         if (seenFinished.has(id)) continue;
@@ -467,7 +539,7 @@ export class AreasDashboardService {
           summary: run.outcome === "ok" ? "Completed" : run.outcome,
           finishedAt: run.at,
           threadId: ownerThreadId,
-          messageSeq: null,
+          messageSeq: ownerSeq,
           kind: "run",
         });
       }
@@ -749,7 +821,40 @@ export class AreasDashboardService {
 
     filtered.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
     const limit = input.limit ?? DEFAULT_LOG_LIMIT;
-    return { events: filtered.slice(0, limit) };
+    const sliced = filtered.slice(0, limit);
+
+    // Populate messageSeq for thread-backed log events using the bounded LRU cache.
+    if (this.deps.latestAssistantMessage) {
+      const seenThreads = new Map<string, number>();
+      for (const ev of sliced) {
+        if (ev.threadId && !seenThreads.has(ev.threadId)) {
+          seenThreads.set(ev.threadId, ev.at);
+          if (seenThreads.size >= MAX_LOG_SEQ_LOOKUPS) break;
+        }
+      }
+      const seqByThread = new Map<string, number | null>();
+      await Promise.all(
+        [...seenThreads.entries()].map(async ([threadId, at]) => {
+          const msg = await this.cachedLatestMessage(threadId, at);
+          if (msg?.seq != null) seqByThread.set(threadId, msg.seq);
+        }),
+      );
+      for (const ev of sliced) {
+        if (ev.threadId && ev.messageSeq == null && seqByThread.has(ev.threadId)) {
+          ev.messageSeq = seqByThread.get(ev.threadId) ?? null;
+        }
+      }
+    }
+
+    // Build stable Area filter chip list directly in activityLog output.
+    const areaMap = new Map<string, string>();
+    areaMap.set(SYSTEMS_AREA_ID, SYSTEMS_NAME);
+    for (const area of rawAreas) {
+      areaMap.set(area.id, area.name);
+    }
+    const areas = [...areaMap.entries()].map(([id, name]) => ({ id, name }));
+
+    return { areas, events: sliced };
   }
 
   private safeAreas(): AreaView[] {

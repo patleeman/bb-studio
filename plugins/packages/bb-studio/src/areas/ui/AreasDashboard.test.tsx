@@ -6,28 +6,35 @@ import type { AreasDashboardOutput } from "../contract";
 
 const state = vi.hoisted(() => ({
   dashboard: null as AreasDashboardOutput | null,
-  log: { events: [] as unknown[] },
+  dashboardError: null as string | null,
+  log: { areas: [] as { id: string; name: string }[], events: [] as unknown[] },
   feed: null as unknown,
   spaces: null as unknown,
+  sendShouldFail: false,
   call: vi.fn(async (method: string, input: unknown) => {
-    if (method === "areas.send") return { ok: true, threadId: (input as { threadId: string }).threadId, messageSeq: 77 };
+    if (method === "areas.send") {
+      if (state.sendShouldFail) throw new Error("Send failed");
+      return { ok: true, threadId: (input as { threadId: string }).threadId, messageSeq: 77 };
+    }
     if (method === "areas.pin") return input;
     return { probation: false };
   }),
   refresh: vi.fn(),
   open: vi.fn(async (_link: string, _options: unknown) => ({ via: "workbench" })),
+  openAppPath: vi.fn(),
 }));
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   Markdown: ({ content }: { content: string }) => <div>{content}</div>,
   useRealtime: () => {},
 }));
+vi.mock("../../kit/app/index", () => ({ openAppPath: state.openAppPath }));
 vi.mock("../../kit/ui/icon", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
 vi.mock("../../ui/live", () => ({
   useCall: () => state.call,
   useLive: (method: string) => ({
     data: method === "areas.dashboard" ? state.dashboard : method === "areas.activityLog" ? state.log : method === "bot_spaces" ? state.spaces : state.feed,
-    error: null,
+    error: method === "areas.dashboard" ? state.dashboardError : null,
     loading: false,
     refresh: state.refresh,
   }),
@@ -180,9 +187,12 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   state.dashboard = sampleDashboard();
+  state.dashboardError = null;
+  state.sendShouldFail = false;
   state.call.mockClear();
   state.refresh.mockClear();
   state.open.mockClear();
+  state.openAppPath.mockClear();
 });
 
 afterEach(() => {
@@ -231,16 +241,16 @@ describe("Home Areas Dashboard", () => {
     expect(state.refresh).toHaveBeenCalled();
   });
 
-  it("starts Recently finished collapsed, expands on click, and opens thread in Workbench with #msg=", async () => {
+  it("starts Recently finished collapsed, expands on click, and jumps to #msg= via openAppPath", async () => {
     render(<FeedPage />);
     expect($("[data-testid=area-finished-list-area_studio]")).toBeNull();
     await click($("[data-testid=area-finished-toggle-area_studio]"));
     expect($("[data-testid=area-finished-list-area_studio]")).not.toBeNull();
     await click($("[data-testid=area-finished-item-fin_1]"));
-    expect(state.open).toHaveBeenCalledWith("/threads/thr_fin1#msg=19", { source: "botPage", title: "Shipped icons" });
+    expect(state.openAppPath).toHaveBeenCalledWith("/threads/thr_fin1#msg=19");
   });
 
-  it("expands composer on click, sends message via areas.send, and opens thread in Workbench", async () => {
+  it("expands composer on click, sends message via areas.send, and navigates to #msg=", async () => {
     render(<FeedPage />);
     expect($("[data-testid=area-composer-thr_studio]")?.getAttribute("data-expanded")).toBe("false");
     await click($("[data-testid=area-composer-trigger-thr_studio]"));
@@ -251,21 +261,40 @@ describe("Home Areas Dashboard", () => {
     await click($("[data-testid=area-composer-send-thr_studio]"));
 
     expect(state.call).toHaveBeenCalledWith("areas.send", { threadId: "thr_studio", text: "Ship it now" });
-    expect(state.open).toHaveBeenCalledWith("/threads/thr_studio#msg=77", { source: "botPage", title: "BB Studio" });
+    expect(state.openAppPath).toHaveBeenCalledWith("/threads/thr_studio#msg=77");
   });
 
-  it("sends ::next quick-reply pill and opens thread in Workbench", async () => {
+  it("preserves draft and keeps composer open when areas.send fails", async () => {
+    state.sendShouldFail = true;
+    render(<FeedPage />);
+    await click($("[data-testid=area-composer-trigger-thr_studio]"));
+    const textarea = $<HTMLTextAreaElement>("[data-testid=area-composer-input-thr_studio]")!;
+    type(textarea, "Keep my draft");
+    await click($("[data-testid=area-composer-send-thr_studio]"));
+
+    expect($("[data-testid=areas-error]")?.textContent).toContain("Send failed");
+    expect($("[data-testid=area-composer-thr_studio]")?.getAttribute("data-expanded")).toBe("true");
+    expect($<HTMLTextAreaElement>("[data-testid=area-composer-input-thr_studio]")?.value).toBe("Keep my draft");
+  });
+
+  it("sends ::next quick-reply pill and navigates to #msg=", async () => {
     render(<FeedPage />);
     await click($("[data-testid=area-next-pill-thr_studio]"));
     expect(state.call).toHaveBeenCalledWith("areas.send", { threadId: "thr_studio", text: "👍 Looks good" });
-    expect(state.open).toHaveBeenCalledWith("/threads/thr_studio#msg=77", { source: "botPage", title: "BB Studio" });
+    expect(state.openAppPath).toHaveBeenCalledWith("/threads/thr_studio#msg=77");
   });
 
-  it("resolves inline Feed item via Done button", async () => {
+  it("resolves inline Feed item via feed.done", async () => {
     render(<FeedPage />);
     await click($("[data-testid=area-feed-done-fd_bufo]"));
-    expect(state.call).toHaveBeenCalledWith("feed.act", { id: "fd_bufo", actionId: "done", edits: {} });
+    expect(state.call).toHaveBeenCalledWith("feed.done", { id: "fd_bufo" });
     expect(state.refresh).toHaveBeenCalled();
+  });
+
+  it("surfaces live.error as an alert", () => {
+    state.dashboardError = "Database unavailable";
+    render(<FeedPage />);
+    expect($("[data-testid=areas-error]")?.textContent).toBe("Database unavailable");
   });
 
   it("hides Briefs & General when generalFeed is empty", () => {

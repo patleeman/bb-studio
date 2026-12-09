@@ -524,13 +524,6 @@ export function registerStudioRpc({
     "areas.dashboard": (input) => areasDashboard.dashboard(input),
     "areas.pin": (input) => areasDashboard.pin(input),
     "areas.activityLog": (input) => areasDashboard.activityLog(input),
-    "areas.send": async ({ threadId, text }) => {
-      const sent = await bb.sdk.threads.send({
-        threadId,
-        mode: "steer-if-active",
-        input: [{ type: "text", text, mentions: [] }],
-      } as never) as { messageSequence?: number | null } | undefined;
-      return { ok: true as const, threadId, messageSeq: typeof sent?.messageSequence === "number" ? sent.messageSequence : null };
-    },
+    "areas.send": (input) => areasDashboard.send(input),
   });
 }
