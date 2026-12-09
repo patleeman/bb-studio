@@ -4,6 +4,18 @@ import { fileURLToPath } from "node:url";
 
 export const CHATGPT_DOT_MODEL_ID = "chatgpt-dot";
 export const CHATGPT_DOT_MODEL_NAME = "ChatGPT Dot";
+export const MAX_INLINE_ATTACHMENT_BYTES = 64 * 1024;
+
+export interface PromptAttachment {
+  type: string;
+  mimeType?: string;
+  uri?: string;
+  name?: string;
+  bytes?: number;
+  data?: string;
+  text?: string;
+  truncated?: boolean;
+}
 
 interface JsonRpcMessage {
   jsonrpc?: string;
@@ -27,20 +39,125 @@ export interface AcpBridgeOptions {
   fetchImpl?: typeof fetch;
 }
 
-function extractPromptText(prompt: unknown): string {
-  if (!Array.isArray(prompt)) return "";
-  const parts: string[] = [];
-  for (const block of prompt) {
-    if (
-      block &&
-      typeof block === "object" &&
-      (block as Record<string, unknown>).type === "text" &&
-      typeof (block as Record<string, unknown>).text === "string"
-    ) {
-      parts.push((block as { text: string }).text);
-    }
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : undefined;
+}
+
+function formatAttachmentSummary(attachment: PromptAttachment): string {
+  const primary = attachment.name ?? attachment.uri ?? attachment.mimeType;
+  const details: string[] = [];
+  if (attachment.mimeType && attachment.mimeType !== primary) {
+    details.push(attachment.mimeType);
   }
-  return parts.join("\n").trim();
+  if (attachment.truncated && attachment.bytes !== undefined) {
+    details.push(`${attachment.bytes} bytes`);
+  }
+  if (!primary && details.length === 0) {
+    return `[Attached ${attachment.type}]`;
+  }
+  if (!primary) {
+    return `[Attached ${attachment.type}: ${details.join(", ")}]`;
+  }
+  if (details.length === 0) {
+    return `[Attached ${attachment.type}: ${primary}]`;
+  }
+  return `[Attached ${attachment.type}: ${primary} (${details.join(", ")})]`;
+}
+
+export function extractPromptPayload(prompt: unknown): {
+  text: string;
+  attachments: PromptAttachment[];
+} {
+  if (!Array.isArray(prompt)) {
+    return { text: "", attachments: [] };
+  }
+  const textParts: string[] = [];
+  const summaryLines: string[] = [];
+  const attachments: PromptAttachment[] = [];
+
+  for (const rawBlock of prompt) {
+    if (!rawBlock || typeof rawBlock !== "object" || Array.isArray(rawBlock)) {
+      continue;
+    }
+    const block = rawBlock as Record<string, unknown>;
+    const type = nonEmptyString(block.type);
+    if (!type) continue;
+
+    if (type === "text") {
+      if (typeof block.text === "string") {
+        textParts.push(block.text);
+      }
+      continue;
+    }
+
+    const nestedResource =
+      type === "resource" &&
+      block.resource &&
+      typeof block.resource === "object" &&
+      !Array.isArray(block.resource)
+        ? (block.resource as Record<string, unknown>)
+        : undefined;
+
+    const mimeType =
+      nonEmptyString(nestedResource?.mimeType) ?? nonEmptyString(block.mimeType);
+    const uri = nonEmptyString(nestedResource?.uri) ?? nonEmptyString(block.uri);
+    const name =
+      nonEmptyString(nestedResource?.name) ??
+      nonEmptyString(block.name) ??
+      nonEmptyString(block.title);
+
+    const attachment: PromptAttachment = {
+      type,
+      ...(mimeType !== undefined ? { mimeType } : {}),
+      ...(uri !== undefined ? { uri } : {}),
+      ...(name !== undefined ? { name } : {}),
+    };
+
+    const rawBase64 =
+      typeof nestedResource?.blob === "string" && nestedResource.blob.length > 0
+        ? nestedResource.blob
+        : typeof block.data === "string" && block.data.length > 0
+          ? block.data
+          : undefined;
+
+    if (rawBase64 !== undefined) {
+      const bytes = Buffer.byteLength(rawBase64, "base64");
+      attachment.bytes = bytes;
+      if (bytes <= MAX_INLINE_ATTACHMENT_BYTES) {
+        attachment.data = rawBase64;
+      } else {
+        attachment.truncated = true;
+      }
+    } else if (
+      typeof nestedResource?.text === "string" &&
+      nestedResource.text.length > 0
+    ) {
+      const bytes = Buffer.byteLength(nestedResource.text, "utf8");
+      attachment.bytes = bytes;
+      if (bytes <= MAX_INLINE_ATTACHMENT_BYTES) {
+        attachment.text = nestedResource.text;
+      } else {
+        attachment.text = nestedResource.text.slice(0, 4096);
+        attachment.truncated = true;
+      }
+    } else if (
+      typeof block.size === "number" &&
+      Number.isFinite(block.size) &&
+      block.size >= 0
+    ) {
+      attachment.bytes = Math.floor(block.size);
+    }
+
+    attachments.push(attachment);
+    summaryLines.push(formatAttachmentSummary(attachment));
+  }
+
+  return {
+    text: [...textParts, ...summaryLines].join("\n").trim(),
+    attachments,
+  };
 }
 
 function defaultModelsState() {
@@ -203,7 +320,7 @@ export function createAcpBridgeHandler(options: AcpBridgeOptions = {}) {
       typeof params.sessionId === "string" && params.sessionId.length > 0
         ? params.sessionId
         : `dot_${randomUUID()}`;
-    const text = extractPromptText(params.prompt);
+    const { text, attachments } = extractPromptPayload(params.prompt);
     if (!text) {
       sendMessageChunk(sessionId, "Empty prompt received.");
       sendResult(id, { stopReason: "end_turn" });
@@ -235,6 +352,7 @@ export function createAcpBridgeHandler(options: AcpBridgeOptions = {}) {
             sessionId,
             ...(sessionMeta?.cwd ? { cwd: sessionMeta.cwd } : {}),
             ...(threadId ? { threadId } : {}),
+            ...(attachments.length > 0 ? { attachments } : {}),
           },
           stream: true,
         }),
@@ -370,9 +488,9 @@ export function createAcpBridgeHandler(options: AcpBridgeOptions = {}) {
           agentCapabilities: {
             loadSession: true,
             promptCapabilities: {
-              image: false,
+              image: true,
               audio: false,
-              embeddedContext: false,
+              embeddedContext: true,
             },
           },
           agentInfo: {

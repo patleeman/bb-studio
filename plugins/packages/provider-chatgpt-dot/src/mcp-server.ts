@@ -11,6 +11,7 @@ import { DotOAuthHandler } from "./oauth.js";
 import {
   BridgeError,
   DEFAULT_SUBSCRIPTION_TTL_MS,
+  MAX_SUBSCRIPTION_TTL_MS,
   type DotBridgeStore,
   type PushRecord,
   type RequestStreamEvent,
@@ -240,6 +241,13 @@ export interface StudioToolsAdapter {
   }): Promise<{ text: string; isError?: boolean }>;
 }
 
+export interface ProactivePushPayload {
+  id: string;
+  text: string;
+  channel: string;
+  metadata: Record<string, unknown>;
+}
+
 export interface DotBridgeServerOptions {
   store: DotBridgeStore;
   host?: string;
@@ -248,6 +256,7 @@ export interface DotBridgeServerOptions {
   webhookPost?: WebhookPostFn;
   sseTimeoutMs?: number;
   studioTools?: StudioToolsAdapter;
+  onProactivePush?: (push: ProactivePushPayload) => Promise<void> | void;
   onError?: (error: Error) => void;
 }
 
@@ -261,6 +270,9 @@ export class DotBridgeServer {
   private readonly webhookPost: WebhookPostFn;
   private readonly sseTimeoutMs: number;
   private readonly studioTools?: StudioToolsAdapter;
+  private readonly onProactivePush?: (
+    push: ProactivePushPayload,
+  ) => Promise<void> | void;
   private readonly onError?: (error: Error) => void;
   private readonly sockets = new Set<Socket>();
   private readonly activeCleanups = new Set<() => void>();
@@ -282,6 +294,7 @@ export class DotBridgeServer {
         }));
     this.sseTimeoutMs = options.sseTimeoutMs ?? 10 * 60 * 1000;
     this.studioTools = options.studioTools;
+    this.onProactivePush = options.onProactivePush;
     this.onError = options.onError;
 
     this.registerCoreTools();
@@ -592,12 +605,42 @@ export class DotBridgeServer {
           !Array.isArray(args.metadata)
             ? (args.metadata as Record<string, unknown>)
             : {};
-        return this.store.savePush({
+        const existed = this.store.hasPush(idempotencyKey);
+        const push = this.store.savePush({
           text,
           channel,
           metadata,
           idempotencyKey,
         });
+        let delivery: "delivered" | "duplicate" | "failed" | "stored" = existed
+          ? "duplicate"
+          : "stored";
+        let deliveryError: string | undefined;
+        if (!existed && this.onProactivePush) {
+          try {
+            await this.onProactivePush({
+              id: push.id,
+              text: push.text,
+              channel: push.channel,
+              metadata: push.metadata,
+            });
+            delivery = "delivered";
+          } catch (error) {
+            delivery = "failed";
+            deliveryError =
+              error instanceof Error ? error.message : String(error);
+            this.onError?.(
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          }
+        }
+        return {
+          ...push,
+          delivery,
+          ...(deliveryError !== undefined
+            ? { delivery_error: deliveryError }
+            : {}),
+        };
       },
     });
   }
@@ -1251,7 +1294,7 @@ export class DotBridgeServer {
     const now = Date.now();
     const ttlMs = Math.min(
       data.ttlMs ?? DEFAULT_SUBSCRIPTION_TTL_MS,
-      DEFAULT_SUBSCRIPTION_TTL_MS,
+      MAX_SUBSCRIPTION_TTL_MS,
     );
     const expiresAt = now + ttlMs;
 
