@@ -1675,9 +1675,13 @@ export function collectPluginAppRegistrations(
         const id = requireSlotId(kind, registration?.id);
         requireUniqueId(kind, seenIds.messageMetadata, id);
         const placement = registration.placement ?? "above";
-        if (placement !== "above" && placement !== "actionRow") {
+        if (
+          placement !== "above" &&
+          placement !== "below" &&
+          placement !== "actionRow"
+        ) {
           throw new Error(
-            `${kind}: "placement" must be "above" or "actionRow"`,
+            `${kind}: "placement" must be "above", "below", or "actionRow"`,
           );
         }
         collected.messageMetadata.push({

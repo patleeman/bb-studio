@@ -1090,6 +1090,10 @@
     {
       "file": "apps/app/src/components/settings/CliCommandSettingsSection.test.tsx",
       "title": "blocks a second change while one is running"
+    },
+    {
+      "file": "packages/plugin-sdk/src/testing/__tests__/app-harness.test.tsx",
+      "title": "validates message metadata components and placement"
     }
   ]
 }
