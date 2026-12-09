@@ -89,6 +89,7 @@ const {
   resetThreadReactionsCache,
 } = await import("./badges-ui");
 const { registerReactionsApp } = await import("./app");
+const { mountReactionBarStyles, REACTION_BAR_CSS } = await import("./action-decoration");
 const { RECENT_EMOJIS_STORAGE_KEY } = await import("./emoji-catalog");
 
 let root: Root;
@@ -417,8 +418,9 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     expect(trigger.querySelector("[data-icon]")).toBeNull();
   });
 
-  it("registers message reaction pills and add trigger in actionRow and omits redundant + button from pill row", async () => {
+  it("registers message reaction pills above (always visible) and add trigger in actionRow, with bigger pills and scoped style cleanup", async () => {
     const metadataSlots: Array<{ id: string; placement?: string }> = [];
+    const contentScripts: Array<{ id: string; mount: (ctx: { signal: AbortSignal }) => (() => void) | void }> = [];
     const fakeApp = {
       slots: {
         messageAction: vi.fn(),
@@ -428,29 +430,73 @@ describe("MessageReactionBar and MessageReactionAction", () => {
           metadataSlots.push(reg);
         }),
       },
-      contentScripts: { register: vi.fn() },
+      contentScripts: {
+        register: vi.fn((reg: { id: string; mount: (ctx: { signal: AbortSignal }) => (() => void) | void }) => {
+          contentScripts.push(reg);
+        }),
+      },
     };
 
     registerReactionsApp(fakeApp as never);
     expect(metadataSlots).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: "message-reactions", placement: "actionRow" }),
+        expect.objectContaining({ id: "message-reactions", placement: "above" }),
         expect.objectContaining({ id: "message-reactions-add", placement: "actionRow" }),
       ]),
     );
-    expect(metadataSlots.some((slot) => slot.placement === "above")).toBe(false);
 
+    // Content script injects scoped CSS idempotently and removes it on abort
+    const styleScript = contentScripts.find((script) => script.id === "message-reactions-bar-style");
+    expect(styleScript).toBeDefined();
+    const controller = new AbortController();
+    styleScript!.mount({ signal: controller.signal });
+    mountReactionBarStyles(controller.signal); // idempotent second mount
+    const styleTags = document.querySelectorAll("#bb-studio-reaction-bar-style");
+    expect(styleTags).toHaveLength(1);
+    expect(styleTags[0]!.textContent).toBe(REACTION_BAR_CSS);
+    controller.abort();
+    expect(document.getElementById("bb-studio-reaction-bar-style")).toBeNull();
+
+    // Empty message renders null (no [data-studio-reaction-bar] in DOM)
     host.reactionsByThread.thr_noplus = {
-      m1: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
+      m1: [
+        { emoji: "👍", count: 2, actors: ["bot_main", "user"], userReacted: true },
+        { emoji: ":bufo-approve:", count: 1, actors: ["user"], userReacted: true },
+      ],
     };
     await render(
-      <MessageReactionBar
-        message={{ id: "m1", threadId: "thr_noplus", createdAt: 1, turnId: "t1", role: "assistant" }}
-      />,
+      <div>
+        <MessageReactionBar
+          message={{ id: "m0", threadId: "thr_noplus", createdAt: 0, turnId: "t0", role: "assistant" }}
+        />
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_noplus", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+      </div>,
     );
     await settle();
 
-    expect(container.querySelector('[data-studio-reaction-pill="👍"]')).not.toBeNull();
+    const bars = container.querySelectorAll("[data-studio-reaction-bar]");
+    expect(bars).toHaveLength(1);
+
+    const emojiPill = container.querySelector<HTMLButtonElement>('[data-studio-reaction-pill="👍"]')!;
+    expect(emojiPill).not.toBeNull();
+    expect(emojiPill.className).toContain("h-7");
+    expect(emojiPill.className).toContain("px-2");
+    expect(emojiPill.className).toContain("gap-1.5");
+    expect(emojiPill.className).toContain("rounded-full");
+    const emojiGlyph = emojiPill.querySelector("span[aria-hidden='true']")!;
+    expect(emojiGlyph.className).toContain("text-base");
+    const countSpan = emojiPill.querySelector("span.tabular-nums")!;
+    expect(countSpan.className).toContain("text-xs");
+    expect(countSpan.textContent).toBe("2");
+
+    const bufoPill = container.querySelector<HTMLButtonElement>('[data-studio-reaction-pill=":bufo-approve:"]')!;
+    expect(bufoPill).not.toBeNull();
+    const bufoImg = bufoPill.querySelector("img")!;
+    expect(bufoImg).not.toBeNull();
+    expect(bufoImg.className).toContain("h-[22px]");
+    expect(bufoImg.className).toContain("w-[22px]");
     expect(container.querySelector("[data-studio-reaction-add]")).toBeNull();
   });
 

@@ -139,4 +139,41 @@ describe("MessageReactionStore and migration", () => {
       db.close();
     }
   });
+
+  it("lists recent user reactions newest-first, excludes bots/other threads, and respects limit", () => {
+    const db = createTestDb();
+    try {
+      let tick = 1000;
+      const store = new MessageReactionStore(db, () => tick);
+
+      store.set({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "👍" });
+      store.set({ threadId: "thr_1", messageId: "msg_1", actor: "bot_main", emoji: "🐸" });
+      store.set({ threadId: "thr_other", messageId: "msg_x", actor: "user", emoji: "🔥" });
+
+      tick = 2000;
+      // Same timestamp tie-break: emoji ASC
+      store.set({ threadId: "thr_1", messageId: "msg_2", actor: "user", emoji: ":bufo-yes:" });
+      store.set({ threadId: "thr_1", messageId: "msg_2", actor: "user", emoji: ":bufo-approve:" });
+
+      tick = 3000;
+      store.set({ threadId: "thr_1", messageId: "msg_3", actor: "user", emoji: "🩷" });
+
+      expect(store.listRecentUserReactions("thr_1")).toEqual([
+        { messageId: "msg_3", emoji: "🩷", createdAt: 3000 },
+        { messageId: "msg_2", emoji: ":bufo-approve:", createdAt: 2000 },
+        { messageId: "msg_2", emoji: ":bufo-yes:", createdAt: 2000 },
+        { messageId: "msg_1", emoji: "👍", createdAt: 1000 },
+      ]);
+
+      expect(store.listRecentUserReactions("thr_1", 2)).toEqual([
+        { messageId: "msg_3", emoji: "🩷", createdAt: 3000 },
+        { messageId: "msg_2", emoji: ":bufo-approve:", createdAt: 2000 },
+      ]);
+
+      expect(store.listRecentUserReactions("thr_1", 0)).toEqual([]);
+      expect(store.listRecentUserReactions("thr_empty")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });

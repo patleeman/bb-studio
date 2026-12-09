@@ -66,7 +66,15 @@ async function checkFolders(folders: string[]): Promise<string[]> {
 
 export const CODE_TOOLS = ["code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply"];
 
-export function registerCode(bb: BbPluginApi, db: import("better-sqlite3").Database) {
+export interface RegisterCodeOptions {
+  extraInstructions?: (ctx: { threadId: string; projectId: string }) => string | null;
+}
+
+export function registerCode(
+  bb: BbPluginApi,
+  db: import("better-sqlite3").Database,
+  options?: RegisterCodeOptions,
+) {
   const store = new WorkspaceStore(db);
   const comments = new CommentStore(db);
   // Keep both editor views and Studio's collection/search aware of workspaces.
@@ -360,11 +368,15 @@ export function registerCode(bb: BbPluginApi, db: import("better-sqlite3").Datab
   const contextFor = (threadId: string, projectId: string | null, path: string | null) =>
     editorContext(editorsFor(threadId, projectId, path).map((workspace) => ({ title: workspace.title, folders: workspace.folders, state: bridges.state(workspace.id)! })));
 
-  // Each turn starts knowing what the user has open. The provider can't wait,
+  // Each turn starts knowing what the user has open (plus any extra per-turn
+  // Studio instructions like recent message reactions). The provider can't wait,
   // so a thread's folder comes from the cache (filled as turns start).
   bb.agents.contributeInstructions(({ threadId, projectId }) => {
     if (!threadPaths.has(threadId)) void threadPath(threadId);
-    return contextFor(threadId, projectId, threadPaths.get(threadId) ?? null);
+    const codePart = contextFor(threadId, projectId, threadPaths.get(threadId) ?? null);
+    const extraPart = options?.extraInstructions?.({ threadId, projectId }) ?? null;
+    const parts = [codePart, extraPart].filter((part): part is string => Boolean(part && part.trim()));
+    return parts.length > 0 ? parts.join("\n\n") : null;
   });
 
   bb.agents.registerTool({

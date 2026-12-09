@@ -326,7 +326,7 @@ export async function setupAgentConfig({
     const instructions = studioInstructions({
       bot: bot ? bots.instructions(bot, { skillsSlot: true }) : "", conversation: which, runner: runner ? runners.instructions(runner) : "",
       pages: !off.has("page"), minis: !off.has("mini"), appCards: getAppCards(), endOfReply: explore.endOfReply(), routing: routingInstructions(getKindRoutes(), kindSettings.current),
-      needsYou: kind === "main" || kind === "conversation", skills: !lean,
+      needsYou: kind === "main" || kind === "conversation", reactions: kind === "main" || kind === "conversation", skills: !lean,
     });
     // `extra`: tools a wrapper adds to this session's scope (none today; src/memory/service.ts adds instructions only).
     const build = (extra: readonly string[]) => {

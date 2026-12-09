@@ -18,6 +18,12 @@ interface ReactionRow {
   created_at: number;
 }
 
+export interface RecentUserReaction {
+  messageId: string;
+  emoji: string;
+  createdAt: number;
+}
+
 export function normalizeReactionEmoji(raw: string): string {
   if (CONTROL_CHARS.test(raw)) {
     throw new Error("Emoji cannot contain control characters.");
@@ -106,6 +112,23 @@ export class MessageReactionStore {
       )
       .all(cleanThreadId, cleanMessageId) as Pick<ReactionRow, "actor" | "emoji">[];
     return groupMessageRows(rows);
+  }
+
+  /** Most recent reactions from the user in a thread, ordered newest-first. */
+  listRecentUserReactions(threadId: string, limit = 8): RecentUserReaction[] {
+    const cleanThreadId = normalizeId(threadId, "threadId");
+    const safeLimit = Math.max(0, Math.floor(limit));
+    if (safeLimit === 0) return [];
+    const rows = this.db
+      .prepare(
+        "SELECT message_id, emoji, created_at FROM message_reactions WHERE thread_id = ? AND actor = ? ORDER BY created_at DESC, emoji ASC LIMIT ?",
+      )
+      .all(cleanThreadId, USER_REACTION_ACTOR, safeLimit) as Pick<ReactionRow, "message_id" | "emoji" | "created_at">[];
+    return rows.map((row) => ({
+      messageId: row.message_id,
+      emoji: row.emoji,
+      createdAt: row.created_at,
+    }));
   }
 
   /** Toggle an actor's emoji on a message atomically (delete if present, insert if absent). */

@@ -12,16 +12,19 @@
 import { MEMORY_SLOT } from "./memory/service";
 
 /** Pages: the editing rule and the card; formats are in the skill. */
-export const PAGE_POINTER = 'Pages: read with pages_read, edit with small pages_edit operations on block ids; after making or changing one, put ::page{id="pg_…"} on its own line. No @thread: or page/design ids in backticks: code isn\'t linked. Page formats and what to save where: load the studio skill.';
+export const PAGE_POINTER = 'Pages: pages_read, small pages_edit on block ids; after creating/editing, put ::page{id="pg_…"} on its own line. No @thread: or page/design ids in backticks: code isn\'t linked. Page formats and what to save where: load the studio skill.';
 
 /** Apps: the two types, when to make an interactive one and its card line (::mini, or ::app with the App cards setting). */
-export const MINI_POINTER = 'An app is a saved output or an interactive tool with its own data: apps (op: create), type "artifact" or "mini". What the user will use or come back to is a "mini"; show it with ::mini{id="mini_…"} on its own line; details are in the studio skill.';
-export const APP_POINTER = 'An app is a saved output or an interactive tool with its own data: apps (op: create), type "artifact" or "mini". What the user will use or come back to is a "mini"; show any app with ::app{id="…"} on its own line; details are in the studio skill.';
+export const MINI_POINTER = 'An app is a saved output or interactive tool: apps (op: create), type "artifact" or "mini" (reusable); show minis with ::mini{id="mini_…"} on its own line; details are in the studio skill.';
+export const APP_POINTER = 'An app is a saved output or interactive tool: apps (op: create), type "artifact" or "mini" (reusable); show any app with ::app{id="…"} on its own line; details are in the studio skill.';
 
 export const CONTINUE_POINTER = 'New topic? Offer a new conversation; call conversation_continue_new only when they agree or ask.';
 
 /** Needs you: how an ask reaches the user: a mark on the conversation and one push (src/needs-you). */
-export const NEEDS_YOU_POINTER = 'Only the user can answer or approve? Ask in the chat and call bot_needs_you with a short reason: it marks this conversation and pushes their phone once.';
+export const NEEDS_YOU_POINTER = 'Need user input/approval? Ask in chat and call bot_needs_you with a short reason (marks thread, pushes phone once).';
+
+/** Reactions: lightweight emoji/Bufo tapbacks via message_react. */
+export const REACTION_POINTER = 'React with message_react (emoji or :bufo-approve:); pair with [PASS] if no reply is needed.';
 
 /**
  * The end-of-reply line: the Next row (with which attributes are on and the
@@ -57,6 +60,8 @@ export interface InstructionParts {
    * Bot conversation. Default: a conversation note is set.
    */
   needsYou?: boolean;
+  /** Whether to include the message_react pointer (defaults to `needsYou`). */
+  reactions?: boolean;
   /** False when the session lists none of Studio's skills (lean context): the pointers then don't send the agent to one. */
   skills?: boolean;
 }
@@ -76,7 +81,8 @@ export function withoutSkillPointers(text: string): string {
 /** The instructions with MEMORY_SLOT where the memory block goes (src/memory/service.ts withMemory fills it). */
 export function studioInstructions(parts: InstructionParts): string {
   const needsYou = parts.needsYou ?? !!parts.conversation;
-  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
+  const reactions = parts.reactions ?? needsYou;
+  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", reactions ? REACTION_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
     .filter(Boolean).join("\n\n");
   return parts.skills === false ? withoutSkillPointers(text) : text;
 }
