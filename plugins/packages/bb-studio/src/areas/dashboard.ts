@@ -99,8 +99,17 @@ export function extractSummaryBullets(text: string | null | undefined, fallback:
     .trim();
   const lines = cleaned
     .split(/\n+/)
-    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)]|#+)\s*/, "").replace(/\*\*([^*]+)\*\*/g, "$1").trim())
-    .filter((line) => line.length >= 4 && !/^::/.test(line));
+    .map((line) =>
+      line
+        .replace(/^\s*(?:[-*•]|\d+[.)]|#+)\s*/, "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/\*([^*]+)\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*|__/g, "")
+        .trim(),
+    )
+    .filter((line) => line.length >= 4 && !/^::/.test(line) && !/^\[?pass\]?$/i.test(line));
   const out: string[] = [];
   for (const line of lines) {
     const clipped = clip(line, 140);
@@ -180,7 +189,7 @@ function toDashboardFeedItem(item: FeedItem): DashboardFeedItem {
 
 function feedMatchesArea(item: FeedItem, area: AreaView, threadIds: ReadonlySet<string>): boolean {
   const ownerThreadId = feedThreadId(item);
-  if (ownerThreadId && threadIds.has(ownerThreadId)) return true;
+  if (!isSystemsArea(area) && ownerThreadId && threadIds.has(ownerThreadId)) return true;
   if (area.owner.kind === "lead" && ownerThreadId === area.owner.thread) return true;
   if (area.owner.kind === "runner" && area.owner.thread && ownerThreadId === area.owner.thread) return true;
   const terms = areaTerms(area);

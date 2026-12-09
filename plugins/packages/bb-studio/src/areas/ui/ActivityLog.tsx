@@ -117,7 +117,7 @@ export function ActivityLog() {
             data-testid="log-search-input"
             placeholder="Filter by text, area, or thread…"
             onChange={(event) => setQuery(event.target.value)}
-            className="h-7 w-full rounded-md border border-border bg-transparent pr-7 pl-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+            className="h-7 w-full rounded-md border border-border bg-card pr-7 pl-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
           />
           {query ? (
             <button
@@ -145,7 +145,7 @@ export function ActivityLog() {
           No matching activity
         </div>
       ) : events.length > 0 ? (
-        <div data-testid="log-rows" className="divide-y divide-border/70">
+        <div data-testid="log-rows" className="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border/70">
           {events.map((event) => {
             const expanded = expandedId === event.id;
             const time = formatTimeHM(event.at);

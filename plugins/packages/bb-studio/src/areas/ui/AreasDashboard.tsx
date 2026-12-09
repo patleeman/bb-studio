@@ -153,7 +153,7 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
         </div>
       ) : null}
 
-      <div className="divide-y divide-border">
+      <div className="flex flex-col gap-3">
         {activeAreas.map((area) => (
           <AreaBand
             key={area.id}
@@ -171,7 +171,7 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
         ))}
 
         {generalFeed.length > 0 ? (
-          <section data-testid="areas-general-feed" className="py-4">
+          <section data-testid="areas-general-feed" className="rounded-lg border border-border bg-card px-5 py-4">
             <div className="mb-2.5 flex items-center gap-2">
               <span className="size-2 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-foreground">Briefs &amp; General</h2>
@@ -187,7 +187,7 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
         ) : null}
 
         {quietAreas.length > 0 ? (
-          <section data-testid="areas-quiet-section" className="py-3">
+          <section data-testid="areas-quiet-section" className="rounded-lg border border-border bg-card px-5 py-3">
             <div className="mb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
               Quiet ({quietAreas.length})
             </div>
@@ -291,7 +291,7 @@ function AreaBand({
   onSend,
 }: AreaBandProps) {
   return (
-    <section data-testid={`area-band-${area.id}`} data-kind={area.kind} className="py-4">
+    <section data-testid={`area-band-${area.id}`} data-kind={area.kind} className="rounded-lg border border-border bg-card px-5 py-4">
       <div className="mb-2.5 flex items-center gap-2">
         <span className={`size-2 shrink-0 rounded-full ${AREA_DOT[area.status]}`} aria-hidden="true" />
         <h2 className="text-sm font-semibold text-foreground">{area.name}</h2>
