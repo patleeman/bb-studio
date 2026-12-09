@@ -808,15 +808,22 @@ export class DotBridgeServer {
       }
 
       case "server/discover": {
+        const serverInfo = {
+          name: "bb-chatgpt-dot",
+          version: "0.1.0",
+        };
         return {
+          resultType: "complete",
+          supportedVersions: ["2026-07-28", "2025-11-25"],
           capabilities: {
             tools: { listChanged: false },
             events: {},
           },
-          serverInfo: {
-            name: "bb-chatgpt-dot",
-            version: "0.1.0",
+          _meta: {
+            "io.modelcontextprotocol/serverInfo": serverInfo,
           },
+          serverInfo,
+          instructions: DOT_MCP_INSTRUCTIONS,
         };
       }
 
