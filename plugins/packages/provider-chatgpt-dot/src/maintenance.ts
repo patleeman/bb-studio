@@ -40,8 +40,14 @@ export function getChatgptDotModelListResult() {
         displayName: CHATGPT_DOT_MODEL_NAME,
         description: "Personal OpenAI ChatGPT Dot via MCP Events",
         reasoningDiscovery: "known" as const,
-        supportedReasoningEfforts: [],
-        defaultReasoningEffort: "none" as const,
+        supportedReasoningEfforts: [
+          {
+            reasoningEffort: "medium" as const,
+            label: "Default",
+            description: "ChatGPT Dot manages its own reasoning.",
+          },
+        ],
+        defaultReasoningEffort: "medium" as const,
         isDefault: true,
       },
     ],
