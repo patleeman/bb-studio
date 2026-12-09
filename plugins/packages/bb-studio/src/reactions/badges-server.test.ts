@@ -1,0 +1,164 @@
+import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MIGRATIONS } from "../migrations";
+import { latestUserMessageId, setupMessageReactions } from "./badges-server";
+import { MESSAGE_REACTIONS_CHANNEL } from "./contract";
+
+type RegisteredTool = {
+  name: string;
+  execute(input: unknown, ctx: { threadId?: string }): Promise<string>;
+};
+
+let cleanup: (() => Promise<void>) | null = null;
+
+afterEach(async () => {
+  if (cleanup) {
+    await cleanup();
+    cleanup = null;
+  }
+});
+
+function createServerFixture(options?: {
+  timelineRows?: unknown[];
+  resolveActor?: (threadId: string) => string | null | undefined;
+}) {
+  const timeline = vi.fn(async () => ({ rows: options?.timelineRows ?? [] }));
+  const host = createFakePluginHost({
+    pluginId: "studio",
+    sdk: {
+      threads: { timeline },
+    },
+  } as never);
+  cleanup = () => host.harness.lifecycle.dispose();
+
+  const db = host.bb.storage.database();
+  host.bb.storage.migrate(db, MIGRATIONS);
+
+  const published: { channel: string; payload: unknown }[] = [];
+  const origPublish = host.bb.realtime.publish.bind(host.bb.realtime);
+  host.bb.realtime.publish = ((channel: string, payload: unknown) => {
+    published.push({ channel, payload });
+    return origPublish(channel, payload);
+  }) as typeof host.bb.realtime.publish;
+
+  const { store } = setupMessageReactions({
+    bb: host.bb,
+    db,
+    resolveActor: options?.resolveActor ?? (() => "bot_main"),
+  });
+
+  const tools = (host.harness.registrations as unknown as { agentTools: RegisteredTool[] }).agentTools;
+  const reactTool = tools.find((t) => t.name === "message_react")!;
+  const callRpc = (method: string, input: unknown) =>
+    (host.harness as unknown as { callRpc(m: string, i: unknown): Promise<unknown> }).callRpc(method, input);
+
+  return { store, reactTool, callRpc, published, timeline };
+}
+
+describe("message reactions server RPCs and message_react tool", () => {
+  it("extracts the latest user message id including nested turn children", () => {
+    expect(
+      latestUserMessageId([
+        { kind: "conversation", role: "user", id: "m_1" },
+        {
+          kind: "turn",
+          id: "turn_1",
+          children: [
+            { kind: "conversation", role: "user", id: "m_2" },
+            { kind: "conversation", role: "assistant", id: "m_3" },
+          ],
+        },
+        { kind: "conversation", role: "assistant", id: "m_4" },
+      ]),
+    ).toBe("m_2");
+    expect(latestUserMessageId([])).toBeNull();
+  });
+
+  it("handles reactions.list and reactions.toggle RPCs and publishes realtime events", async () => {
+    const { callRpc, published } = createServerFixture();
+
+    expect(await callRpc("reactions.list", { threadId: "thr_1" })).toEqual({ reactions: {} });
+
+    const toggledOn = await callRpc("reactions.toggle", {
+      threadId: "thr_1",
+      messageId: "msg_1",
+      emoji: "👍",
+    });
+    expect(toggledOn).toEqual({
+      messageId: "msg_1",
+      added: true,
+      reactions: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
+    });
+    expect(published).toEqual([
+      { channel: MESSAGE_REACTIONS_CHANNEL, payload: { threadId: "thr_1", messageId: "msg_1" } },
+    ]);
+
+    expect(await callRpc("reactions.list", { threadId: "thr_1" })).toEqual({
+      reactions: {
+        msg_1: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
+      },
+    });
+
+    const toggledOff = await callRpc("reactions.toggle", {
+      threadId: "thr_1",
+      messageId: "msg_1",
+      emoji: "👍",
+    });
+    expect(toggledOff).toEqual({ messageId: "msg_1", added: false, reactions: [] });
+    expect(published).toHaveLength(2);
+  });
+
+  it("reacts to an explicit messageId and supports remove: true via message_react", async () => {
+    const { reactTool, store, published } = createServerFixture();
+
+    const added = await reactTool.execute({ messageId: "msg_42", emoji: "🐸" }, { threadId: "thr_1" });
+    expect(added).toContain("🐸");
+    expect(added).toContain("msg_42");
+    expect(store.listForThread("thr_1")).toEqual({
+      msg_42: [{ emoji: "🐸", count: 1, actors: ["bot_main"], userReacted: false }],
+    });
+    expect(published).toEqual([
+      { channel: MESSAGE_REACTIONS_CHANNEL, payload: { threadId: "thr_1", messageId: "msg_42" } },
+    ]);
+
+    // Idempotent second add does not republish
+    await reactTool.execute({ messageId: "msg_42", emoji: "🐸" }, { threadId: "thr_1" });
+    expect(published).toHaveLength(1);
+
+    // Removing removes the badge and publishes
+    const removed = await reactTool.execute(
+      { messageId: "msg_42", emoji: "🐸", remove: true },
+      { threadId: "thr_1" },
+    );
+    expect(removed).toContain("Removed");
+    expect(store.listForThread("thr_1")).toEqual({});
+    expect(published).toHaveLength(2);
+  });
+
+  it("defaults to the latest user message when messageId is omitted", async () => {
+    const { reactTool, store, timeline } = createServerFixture({
+      timelineRows: [
+        { kind: "conversation", role: "user", id: "msg_old" },
+        { kind: "conversation", role: "assistant", id: "msg_reply" },
+        { kind: "conversation", role: "user", id: "msg_latest" },
+      ],
+    });
+
+    const result = await reactTool.execute({ emoji: "✅" }, { threadId: "thr_9" });
+    expect(timeline).toHaveBeenCalledWith({ threadId: "thr_9", segmentLimit: "2" });
+    expect(result).toContain("msg_latest");
+    expect(store.listForThread("thr_9")).toEqual({
+      msg_latest: [{ emoji: "✅", count: 1, actors: ["bot_main"], userReacted: false }],
+    });
+  });
+
+  it("returns a helpful message when no user message exists in the timeline", async () => {
+    const { reactTool, published } = createServerFixture({
+      timelineRows: [{ kind: "conversation", role: "assistant", id: "msg_only_asst" }],
+    });
+
+    const result = await reactTool.execute({ emoji: "👍" }, { threadId: "thr_empty" });
+    expect(result).toMatch(/couldn't find a user message/i);
+    expect(published).toHaveLength(0);
+  });
+});

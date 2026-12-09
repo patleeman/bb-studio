@@ -1,0 +1,119 @@
+import Database from "better-sqlite3";
+import { describe, expect, it } from "vitest";
+import { MIGRATIONS } from "../migrations";
+import { MessageReactionStore } from "./badges-store";
+
+function createTestDb() {
+  const db = new Database(":memory:");
+  for (const sql of MIGRATIONS.filter(Boolean)) {
+    db.exec(sql);
+  }
+  return db;
+}
+
+describe("MessageReactionStore and migration", () => {
+  it("creates the message_reactions table and thread_message index in MIGRATIONS", () => {
+    const db = createTestDb();
+    try {
+      const table = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'message_reactions'")
+        .get();
+      const index = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'message_reactions_thread_message'")
+        .get();
+      expect(table).toEqual({ name: "message_reactions" });
+      expect(index).toEqual({ name: "message_reactions_thread_message" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("toggles reactions on and off for an actor", () => {
+    const db = createTestDb();
+    try {
+      let tick = 1000;
+      const store = new MessageReactionStore(db, () => ++tick);
+
+      const first = store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "👍" });
+      expect(first).toEqual({
+        added: true,
+        reactions: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
+      });
+
+      const second = store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "👍" });
+      expect(second).toEqual({
+        added: false,
+        reactions: [],
+      });
+
+      expect(store.listForThread("thr_1")).toEqual({});
+    } finally {
+      db.close();
+    }
+  });
+
+  it("supports idempotent set and remove with actor deduplication across messages", () => {
+    const db = createTestDb();
+    try {
+      let tick = 100;
+      const store = new MessageReactionStore(db, () => ++tick);
+
+      // Bot reacts with 🐸 on msg_user
+      const r1 = store.set({ threadId: "thr_1", messageId: "msg_user", actor: "bot_main", emoji: "🐸" });
+      expect(r1.changed).toBe(true);
+      expect(r1.reactions).toEqual([{ emoji: "🐸", count: 1, actors: ["bot_main"], userReacted: false }]);
+
+      // Duplicate set by same actor is idempotent
+      const r1Dup = store.set({ threadId: "thr_1", messageId: "msg_user", actor: "bot_main", emoji: "🐸" });
+      expect(r1Dup.changed).toBe(false);
+      expect(r1Dup.reactions).toEqual([{ emoji: "🐸", count: 1, actors: ["bot_main"], userReacted: false }]);
+
+      // User also reacts with 🐸 on the same message -> count becomes 2, userReacted becomes true
+      const r2 = store.toggle({ threadId: "thr_1", messageId: "msg_user", actor: "user", emoji: "🐸" });
+      expect(r2.added).toBe(true);
+      expect(r2.reactions).toEqual([{ emoji: "🐸", count: 2, actors: ["bot_main", "user"], userReacted: true }]);
+
+      // Another message in the same thread + another thread (should be isolated)
+      store.set({ threadId: "thr_1", messageId: "msg_asst", actor: "user", emoji: "🩷" });
+      store.set({ threadId: "thr_2", messageId: "msg_other", actor: "user", emoji: "✅" });
+
+      expect(store.listForThread("thr_1")).toEqual({
+        msg_user: [{ emoji: "🐸", count: 2, actors: ["bot_main", "user"], userReacted: true }],
+        msg_asst: [{ emoji: "🩷", count: 1, actors: ["user"], userReacted: true }],
+      });
+
+      // Remove bot reaction -> user reaction remains
+      const removed = store.set({
+        threadId: "thr_1",
+        messageId: "msg_user",
+        actor: "bot_main",
+        emoji: "🐸",
+        remove: true,
+      });
+      expect(removed.changed).toBe(true);
+      expect(removed.reactions).toEqual([{ emoji: "🐸", count: 1, actors: ["user"], userReacted: true }]);
+
+      // Removing again is a no-op
+      const removedAgain = store.set({
+        threadId: "thr_1",
+        messageId: "msg_user",
+        actor: "bot_main",
+        emoji: "🐸",
+        remove: true,
+      });
+      expect(removedAgain.changed).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects empty emoji input", () => {
+    const db = createTestDb();
+    try {
+      const store = new MessageReactionStore(db);
+      expect(() => store.toggle({ threadId: "thr_1", messageId: "msg_1", actor: "user", emoji: "   " })).toThrow(/empty/i);
+    } finally {
+      db.close();
+    }
+  });
+});

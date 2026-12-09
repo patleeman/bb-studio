@@ -87,6 +87,7 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   studio_move_items: ["Moving files", "Moved files"],
   router_delegate: ["Picking a model for delegation", "Picked a model for delegation"],
   router_swap: ["Switching thread model", "Switched thread model"],
+  message_react: ["Reacting to a message", "Reacted to a message"],
 };
 
 export function withToolLabel<Tool extends { name: string; presentation?: { label?: unknown; [key: string]: unknown } }>(tool: Tool): Tool {

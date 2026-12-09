@@ -1568,4 +1568,15 @@ export const MIGRATIONS: string[] = [
   // Capability & Usage Model Router Phase 3 (src/router/): per-thread self-swap turn cap and anti-flapping cooldown.
   `ALTER TABLE router_thread_state ADD COLUMN last_self_swap_at INTEGER;
    ALTER TABLE router_thread_state ADD COLUMN self_swap_turn_key TEXT;`,
+  // Persistent emoji reactions on messages (src/reactions/badges-store.ts):
+  // both the user and bots/agents can attach emoji badges to any thread message.
+  `CREATE TABLE IF NOT EXISTS message_reactions (
+       thread_id TEXT NOT NULL,
+       message_id TEXT NOT NULL,
+       actor TEXT NOT NULL,
+       emoji TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       PRIMARY KEY (thread_id, message_id, actor, emoji)
+     );
+   CREATE INDEX IF NOT EXISTS message_reactions_thread_message ON message_reactions (thread_id, message_id);`,
 ];
