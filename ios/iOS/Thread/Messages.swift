@@ -19,6 +19,10 @@ struct MessageBubble: View {
     var fork: (() -> Void)? = nil
     /// Opens an existing side thread (a fork made at this message).
     var openSideThread: ((String) -> Void)? = nil
+    /// Persistent emoji reaction badges attached to this message.
+    var reactions: [MessageReactionBadge] = []
+    /// Toggles a persistent emoji reaction on this message without drafting a chat message.
+    var toggleReaction: ((String) -> Void)? = nil
     @EnvironmentObject private var app: AppModel
     /// Its text selected in place (`MessageTextSelection`).
     @State private var selection: MessageTextSelection?
@@ -37,6 +41,11 @@ struct MessageBubble: View {
                         .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
                         .modifier(MessageTextSelecting(selection: activeSelection, text: text, start: { startSelecting(at: $0) }) { menu })
                 }
+                if !reactions.isEmpty {
+                    MessageReactionBadges(badges: reactions, alignment: .trailing) { emoji in
+                        toggleReaction?(emoji)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 40)
@@ -49,6 +58,11 @@ struct MessageBubble: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
                     .modifier(MessageTextSelecting(selection: activeSelection, text: text, start: { startSelecting(at: $0) }) { menu })
+                if !reactions.isEmpty {
+                    MessageReactionBadges(badges: reactions, alignment: .leading) { emoji in
+                        toggleReaction?(emoji)
+                    }
+                }
                 let lastDirective = Directive.last(in: text)
                 let reactions = Directive.reactions(from: lastDirective)
                 if !reactions.isEmpty {
@@ -89,6 +103,21 @@ struct MessageBubble: View {
 
     @ViewBuilder
     private var menu: some View {
+        if let toggleReaction {
+            ControlGroup {
+                ForEach(MessageReactions.quickEmojis, id: \.self) { emoji in
+                    let active = reactions.contains { $0.emoji == emoji && $0.userReacted }
+                    Button {
+                        toggleReaction(emoji)
+                    } label: {
+                        Text(emoji)
+                    }
+                    .accessibilityLabel("React with \(emoji)")
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .controlGroupStyle(.palette)
+        }
         if let createdAt = row.createdAt {
             Section {
                 Text(Self.sentLabel(createdAt))
@@ -501,11 +530,63 @@ struct ReactionChips: View {
     }
 }
 
+/// Compact persistent emoji reaction pills attached to a message.
+/// Tapping a pill immediately toggles the user's reaction without drafting a message.
+struct MessageReactionBadges: View {
+    let badges: [MessageReactionBadge]
+    var alignment: HorizontalAlignment = .leading
+    let onToggle: (String) -> Void
+    @Environment(\.look) private var look
+    @State private var taps = 0
+
+    var body: some View {
+        FlowLayout(spacing: 6, alignment: alignment) {
+            ForEach(badges) { badge in
+                Button {
+                    taps += 1
+                    onToggle(badge.emoji)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(badge.emoji)
+                            .font(.footnote)
+                        if badge.count > 1 {
+                            Text("\(badge.count)")
+                                .font(.caption2.weight(.medium))
+                                .monospacedDigit()
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(badge.userReacted ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .background(
+                        badge.userReacted ? AnyShapeStyle(look.accent.opacity(0.14)) : AnyShapeStyle(.fill.tertiary),
+                        in: .capsule
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            badge.userReacted ? look.accent.opacity(0.45) : Color.secondary.opacity(0.25),
+                            lineWidth: 1
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(badge.count > 1 ? "\(badge.emoji) reaction, \(badge.count)" : "\(badge.emoji) reaction")
+                .accessibilityAddTraits(badge.userReacted ? [.isButton, .isSelected] : [.isButton])
+                .accessibilityIdentifier("message-reaction-\(badge.emoji)")
+            }
+        }
+        .sensoryFeedback(.selection, trigger: taps)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("message-reactions")
+    }
+}
+
 /// Lays children out left to right, wrapping onto new lines. A child wider
 /// than `maxItemWidth` (or the row) is constrained to that width so it wraps or truncates.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
     var maxItemWidth: CGFloat = .infinity
+    var alignment: HorizontalAlignment = .leading
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
@@ -517,7 +598,11 @@ struct FlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
+            var x: CGFloat = switch alignment {
+            case .trailing: bounds.maxX - row.width
+            case .center: bounds.minX + (bounds.width - row.width) / 2
+            default: bounds.minX
+            }
             for (index, size) in row.items {
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
