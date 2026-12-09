@@ -802,6 +802,70 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertTrue(store.archivedBots.isEmpty)
         XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_a", "bot_b", "bot_c"])
     }
+
+    @MainActor
+    func testRemoveAlreadyArchivedBotClearsArchivedBots() async throws {
+        let spaces = try Self.makeSpaces()
+        let archivedIds = LockBox<[String: Double]>(["bot_b": 1_700_000_000_000])
+        let deletedIds = LockBox<Set<String>>([])
+
+        let client = BBClient(baseURL: server)
+        client.transport = { _, path, body in
+            let method = String(path.split(separator: "/").last ?? "")
+            let input = try body.map { try JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
+            switch method {
+            case "bot_list":
+                let archived = archivedIds.get()
+                let deleted = deletedIds.get()
+                let items: [(String, String, String, Bool)] = [
+                    ("bot_a", "Ada", "A", true),
+                    ("bot_b", "Bea", "B", false),
+                    ("bot_c", "Cy", "C", false),
+                ]
+                let rows = items.compactMap { id, name, avatar, primary -> String? in
+                    guard !deleted.contains(id) else { return nil }
+                    let ts = archived[id]
+                    let archivedField = ts.map { String(format: "%.0f", $0) } ?? "null"
+                    let state = ts != nil ? "stopped" : "active"
+                    return #"{"id":"\#(id)","name":"\#(name)","avatar":"\#(avatar)","primary":\#(primary),"state":"\#(state)","threadId":"thr_\#(id)_main","archivedAt":\#(archivedField)}"#
+                }.joined(separator: ",")
+                return (200, Data(#"{"ok":true,"result":{"bots":[\#(rows)]}}"#.utf8))
+            case "bot_remove":
+                let botId = input["botId"]?.stringValue ?? ""
+                var nextDeleted = deletedIds.get()
+                nextDeleted.insert(botId)
+                deletedIds.set(nextDeleted)
+                var nextArchived = archivedIds.get()
+                nextArchived.removeValue(forKey: botId)
+                archivedIds.set(nextArchived)
+                return (200, Data(#"{"ok":true,"result":{"deleted":true,"botId":"\#(botId)","archivedThreads":1}}"#.utf8))
+            case "bot_spaces":
+                let archived = archivedIds.get()
+                let deleted = deletedIds.get()
+                let items: [(String, String)] = [
+                    ("bot_a", #"{"id":"bot_a","name":"Ada","avatar":"A","primary":true,"mainThreadId":"thr_a_main","needsYou":false,"activity":{"turn":false,"workers":1}}"#),
+                    ("bot_b", #"{"id":"bot_b","name":"Bea","avatar":"B","primary":false,"mainThreadId":"thr_b_main","needsYou":true,"activity":{"turn":true,"workers":0}}"#),
+                    ("bot_c", #"{"id":"bot_c","name":"Cy","avatar":"C","primary":false,"mainThreadId":"thr_c_main","needsYou":false,"state":"paused","activity":{"turn":false,"workers":0}}"#),
+                ]
+                let remaining = items.filter { archived[$0.0] == nil && !deleted.contains($0.0) }.map(\.1).joined(separator: ",")
+                return (200, Data(#"{"ok":true,"result":{"bots":[\#(remaining)],"currentBotId":"bot_a"}}"#.utf8))
+            default:
+                return (200, Data(#"{"ok":true,"result":{}}"#.utf8))
+            }
+        }
+
+        let store = BotSpacesStore(serverURL: server, gate: EnergyGate(watchKeyboard: false))
+        store.attach(client: client, realtime: nil)
+        store.seedForDemo(spaces, views: [:])
+
+        await store.loadArchivedBots()
+        XCTAssertEqual(store.archivedBots.map(\.id), ["bot_b"])
+
+        let result = try await store.removeBot(botId: "bot_b")
+        XCTAssertTrue(result.deleted)
+        XCTAssertTrue(store.archivedBots.isEmpty)
+        XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_a", "bot_c"])
+    }
 }
 
 private final class LockBox<T>: @unchecked Sendable {

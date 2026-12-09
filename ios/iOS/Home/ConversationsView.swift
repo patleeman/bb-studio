@@ -748,6 +748,8 @@ private struct ArchivedBotsSection: View {
         Task {
             do {
                 _ = try await store.removeBot(botId: botId)
+                Router.shared.didRemoveBot(botId, store: store)
+                BotCollapseStore.shared.setCollapsed(botId, false)
                 if store.archivedBots.isEmpty { open = false }
             } catch {
                 let message = BBClient.describe(error, server: serverURL)

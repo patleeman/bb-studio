@@ -36,6 +36,7 @@ final class BotSpacesStore: ObservableObject {
     private var idleWatch: AnyCancellable?
     private var spacesGeneration = 0
     private var viewGeneration: [String: Int] = [:]
+    private var archivedBotsGeneration: UInt64 = 0
     private var retryTask: Task<Void, Never>?
     private(set) var retries = 0
 
@@ -198,10 +199,17 @@ final class BotSpacesStore: ObservableObject {
     /// Loads archived Bots via `bot_list` (`includeArchived: true`) and filters to `archivedAt != nil`.
     func loadArchivedBots() async {
         guard let client, client.baseURL == serverURL else { return }
+        archivedBotsGeneration &+= 1
+        let generation = archivedBotsGeneration
         archivedBotsLoading = true
-        defer { archivedBotsLoading = false }
+        defer {
+            if generation == archivedBotsGeneration {
+                archivedBotsLoading = false
+            }
+        }
         do {
             let all = try await client.listBots(includeArchived: true)
+            guard generation == archivedBotsGeneration else { return }
             archivedBots = all
                 .filter { $0.archivedAt != nil }
                 .sorted { lhs, rhs in
@@ -212,10 +220,12 @@ final class BotSpacesStore: ObservableObject {
                 }
             archivedBotsError = nil
         } catch where BBClient.isUnknownRPC(error) {
+            guard generation == archivedBotsGeneration else { return }
             archivedBots = []
             archivedBotsError = nil
         } catch where BBClient.isCancellation(error) {
         } catch {
+            guard generation == archivedBotsGeneration else { return }
             archivedBotsError = BBClient.describe(error, plugin: "Studio", server: serverURL)
         }
     }
@@ -242,6 +252,7 @@ final class BotSpacesStore: ObservableObject {
             spaces = current
             BotSpacesCache.saveSpaces(current, serverURL: serverURL)
         }
+        archivedBotsGeneration &+= 1
         if let archived, archived.isArchived {
             archivedBots.removeAll { $0.id == botId }
             archivedBots.insert(archived, at: 0)
@@ -259,6 +270,7 @@ final class BotSpacesStore: ObservableObject {
             throw BBError(status: 0, message: "No active Studio client.")
         }
         let restored = try await client.unarchiveBot(botId: botId)
+        archivedBotsGeneration &+= 1
         archivedBots.removeAll { $0.id == botId }
         await refresh()
         await loadArchivedBots()
@@ -279,6 +291,7 @@ final class BotSpacesStore: ObservableObject {
         unwatch(botId)
         views.removeValue(forKey: botId)
         BotSpacesCache.removeView(botId, serverURL: serverURL)
+        archivedBotsGeneration &+= 1
         archivedBots.removeAll { $0.id == botId }
         if var current = spaces {
             current.bots.removeAll { $0.id == botId }
