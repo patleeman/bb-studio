@@ -144,5 +144,17 @@ describe("dataset-review loader", () => {
     expect(() => loadDataset({ reviewId: "rev_0123456789abcdef", path: svgJsonl })).toThrow(
       /blocked asset type/i,
     );
+
+    // 4. In-root .png symlink pointing to .svg is rejected after realpathSync
+    symlinkSync(join(inner, "vector.svg"), join(inner, "disguised.png"));
+    const disguisedJsonl = join(inner, "disguised.jsonl");
+    writeFileSync(
+      disguisedJsonl,
+      JSON.stringify({ id: "bad4", output: "disguised.png" }),
+      "utf8",
+    );
+    expect(() => loadDataset({ reviewId: "rev_0123456789abcdef", path: disguisedJsonl })).toThrow(
+      /blocked asset type/i,
+    );
   });
 });

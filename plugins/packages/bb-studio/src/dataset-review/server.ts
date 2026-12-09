@@ -1,10 +1,10 @@
 // Server-side store, HTTP asset route, RPC handlers, and `dataset_review` agent tool.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { InstantChatLockedError, type RefuseAsk } from "../ask/lock";
+import type { RefuseAsk } from "../ask/lock";
 import { serveBytes } from "../kit/server/index";
 import { datasetStageSchema, gradingModeSchema } from "./contract";
 import { isPathInside, loadDataset, type AssetMap } from "./loader";
@@ -59,6 +59,9 @@ const ALLOWED_IMAGE_MIMES = new Set([
   "image/gif",
 ]);
 
+export const MAX_IMAGE_ASSET_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_HTML_ASSET_BYTES = 5 * 1024 * 1024; // 5 MB
+
 const TOKEN_PATTERN = /^[0-9a-f]{32}$/;
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -87,11 +90,29 @@ export function sidecarPathFor(sourcePath: string | null): string | null {
 /** Atomically writes all verdicts for a review to `<source_path>.reviews.jsonl`. */
 export function writeSidecarAtomic(
   sourcePath: string | null,
+  rootDir: string | null,
   reviewId: string,
   verdicts: readonly VerdictRecord[],
 ): string | null {
   const target = sidecarPathFor(sourcePath);
   if (!target) return null;
+  if (!rootDir) {
+    throw new Error("Cannot write sidecar without a dataset root directory.");
+  }
+
+  const dir = dirname(target);
+  const realDir = realpathSync(dir);
+  const realRoot = realpathSync(rootDir);
+  if (!isPathInside(realDir, realRoot)) {
+    throw new Error(`Sidecar directory escapes dataset root: "${target}".`);
+  }
+
+  if (existsSync(target)) {
+    const targetStat = lstatSync(target);
+    if (targetStat.isSymbolicLink() || targetStat.isDirectory()) {
+      throw new Error(`Refusing to overwrite symlink or directory sidecar: "${target}".`);
+    }
+  }
 
   const lines = verdicts
     .slice()
@@ -108,8 +129,7 @@ export function writeSidecarAtomic(
     .join("\n");
   const payload = lines ? `${lines}\n` : "";
 
-  const dir = dirname(target);
-  const tmpPath = join(dir, `.reviews.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+  const tmpPath = join(realDir, `.reviews.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmpPath, payload, "utf8");
     renameSync(tmpPath, target);
@@ -124,6 +144,21 @@ export function writeSidecarAtomic(
   return target;
 }
 
+function safeWriteSidecar(
+  sourcePath: string | null,
+  rootDir: string | null,
+  reviewId: string,
+  verdicts: readonly VerdictRecord[],
+  warn?: (message: string) => void,
+): string | null {
+  try {
+    return writeSidecarAtomic(sourcePath, rootDir, reviewId, verdicts);
+  } catch (error) {
+    warn?.(`dataset_review: failed to write sidecar for ${reviewId}: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+}
+
 export interface StoredReviewRecord {
   view: DatasetReviewView;
   rootDir: string | null;
@@ -131,7 +166,10 @@ export interface StoredReviewRecord {
 }
 
 export class DatasetReviewStore {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly warn?: (message: string) => void,
+  ) {}
 
   create(input: {
     id: string;
@@ -348,7 +386,13 @@ export class DatasetReviewStore {
       ...existing.view.verdicts,
       [input.rowId]: saved,
     });
-    const sidecarPath = writeSidecarAtomic(existing.view.sourcePath, input.reviewId, allVerdicts);
+    const sidecarPath = safeWriteSidecar(
+      existing.view.sourcePath,
+      existing.rootDir,
+      input.reviewId,
+      allVerdicts,
+      this.warn,
+    );
 
     return { verdict: saved, tags: mergedTags, sidecarPath };
   }
@@ -470,7 +514,10 @@ export interface SetupDatasetReviewDeps {
 }
 
 export function setupDatasetReview({ bb, db, refuseAsk, deferTool = false }: SetupDatasetReviewDeps) {
-  const store = new DatasetReviewStore(db);
+  const warn = (message: string) => {
+    bb.log?.warn?.(message);
+  };
+  const store = new DatasetReviewStore(db, warn);
 
   // Strict token-gated local asset route: never serves arbitrary paths from query params.
   bb.http.route("GET", "/dataset-review/asset", (context) => {
@@ -503,6 +550,20 @@ export function setupDatasetReview({ bb, db, refuseAsk, deferTool = false }: Set
 
     if (entry.kind === "image" && !ALLOWED_IMAGE_MIMES.has(entry.mime)) {
       return context.text("Unsupported media type", 415);
+    }
+
+    let assetStat: ReturnType<typeof statSync>;
+    try {
+      assetStat = statSync(realAsset);
+    } catch {
+      return context.text("Not found", 404);
+    }
+    if (!assetStat.isFile()) {
+      return context.text("Not found", 404);
+    }
+    const maxBytes = entry.kind === "html" ? MAX_HTML_ASSET_BYTES : MAX_IMAGE_ASSET_BYTES;
+    if (assetStat.size > maxBytes) {
+      return context.text("Payload too large", 413);
     }
 
     let bytes: Buffer;
@@ -599,45 +660,57 @@ export function setupDatasetReview({ bb, db, refuseAsk, deferTool = false }: Set
       return { blind: store.setBlind(reviewId, blind) };
     },
     "datasetReview.sendFeedback": async ({ reviewId, threadId }: { reviewId: string; threadId?: string }) => {
-      const review = store.get(reviewId);
-      if (!review) {
+      const record = store.getRecord(reviewId);
+      if (!record) {
         throw new Error(`Dataset review "${reviewId}" not found.`);
       }
+      const review = record.view;
       const targetThreadId = (threadId ?? review.threadId ?? "").trim();
       if (!targetThreadId) {
         throw new Error("No target thread is associated with this dataset review.");
       }
 
-      try {
-        await refuseAsk(targetThreadId, "it cannot receive dataset review feedback");
-      } catch (error) {
-        if (error instanceof InstantChatLockedError) throw error;
-        throw error;
-      }
+      await refuseAsk(targetThreadId, "it cannot receive dataset review feedback");
 
-      // Verify thread exists before sending.
+      // Verify thread exists and is neither archived, deleted, nor hidden before sending.
+      interface ThreadRecord {
+        id: string;
+        archivedAt?: number | null;
+        deletedAt?: number | null;
+        visibility?: string | null;
+      }
       const threadsApi = bb.sdk.threads as unknown as {
-        get?: (args: { threadId: string }) => Promise<unknown>;
-        list?: () => Promise<Array<{ id: string }>>;
+        get?: (args: { threadId: string }) => Promise<ThreadRecord | null>;
+        list?: () => Promise<ThreadRecord[]>;
         send: (args: Record<string, unknown>) => Promise<unknown>;
       };
-      let exists = false;
+      let found: ThreadRecord | null = null;
       if (typeof threadsApi.get === "function") {
-        const found = await threadsApi.get({ threadId: targetThreadId }).catch(() => null);
-        exists = Boolean(found);
+        found = await threadsApi.get({ threadId: targetThreadId }).catch(() => null);
       } else if (typeof threadsApi.list === "function") {
         const list = await threadsApi.list().catch(() => []);
-        exists = list.some((t) => t.id === targetThreadId);
+        found = list.find((t) => t.id === targetThreadId) ?? null;
       }
-      if (!exists) {
+      if (!found) {
         throw new Error(`Target thread "${targetThreadId}" does not exist.`);
       }
+      if (found.archivedAt != null) {
+        throw new Error(`Target thread "${targetThreadId}" is archived.`);
+      }
+      if (found.deletedAt != null) {
+        throw new Error(`Target thread "${targetThreadId}" is deleted.`);
+      }
+      if (found.visibility === "hidden") {
+        throw new Error(`Target thread "${targetThreadId}" is hidden.`);
+      }
 
-      // Ensure sidecar is up to date when backed by a local file.
-      const sidecarPath = writeSidecarAtomic(
+      // Ensure sidecar is up to date when backed by a local file (error-isolated).
+      const sidecarPath = safeWriteSidecar(
         review.sourcePath,
+        record.rootDir,
         review.id,
         Object.values(review.verdicts),
+        warn,
       );
 
       const summary = buildFeedbackSummary(review, sidecarPath);

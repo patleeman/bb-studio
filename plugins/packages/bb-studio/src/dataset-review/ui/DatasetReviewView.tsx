@@ -51,9 +51,11 @@ function emptyVerdict(rowId: string): VerdictRecord {
 
 function CandidateContent({
   candidate,
+  altLabel,
   onZoomImage,
 }: {
   candidate: CandidateView | undefined;
+  altLabel: string;
   onZoomImage: (url: string, alt: string) => void;
 }) {
   if (!candidate) {
@@ -64,13 +66,13 @@ function CandidateContent({
       <div className="flex flex-1 items-center justify-center overflow-auto bg-muted/20 p-3">
         <button
           type="button"
-          onClick={() => onZoomImage(candidate.assetUrl!, candidate.label ?? "Preview")}
+          onClick={() => onZoomImage(candidate.assetUrl!, altLabel)}
           className="group relative cursor-zoom-in overflow-hidden rounded-md border border-border/60 bg-background"
           aria-label="Zoom image"
         >
           <img
             src={candidate.assetUrl}
-            alt={candidate.label ?? "Candidate"}
+            alt={altLabel}
             className="max-h-[55vh] max-w-full object-contain"
           />
         </button>
@@ -81,7 +83,7 @@ function CandidateContent({
     return (
       <div className="flex-1 overflow-hidden bg-white">
         <iframe
-          title={candidate.label ?? "HTML preview"}
+          title={altLabel}
           sandbox=""
           src={candidate.assetUrl}
           srcDoc={candidate.assetUrl ? undefined : candidate.html ?? ""}
@@ -390,7 +392,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
       event.stopPropagation();
       const current = commentDraftRef.current;
       const nextText = current.trim()
-        ? spacedAfter(current, paragraphs.join("\n"))
+        ? current + spacedAfter(current, paragraphs.join("\n"))
         : paragraphs.join("\n");
       setCommentDraft(nextText);
       const rowId = activeRowIdRef.current;
@@ -778,6 +780,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                     </div>
                     <CandidateContent
                       candidate={activeRow.a}
+                      altLabel={activeRowBlind ? "Candidate A" : activeRow.a?.label || "Candidate A"}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                     />
                   </section>
@@ -791,6 +794,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                     </div>
                     <CandidateContent
                       candidate={activeRow.b}
+                      altLabel={activeRowBlind ? "Candidate B" : activeRow.b?.label || "Candidate B"}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                     />
                   </section>
@@ -955,6 +959,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                     </div>
                     <CandidateContent
                       candidate={activeRow.output}
+                      altLabel={activeRowBlind ? "Item preview" : activeRow.output?.label || "Item preview"}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                     />
                   </section>
@@ -966,6 +971,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                       </div>
                       <CandidateContent
                         candidate={activeRow.reference}
+                        altLabel={activeRow.reference.label || "Reference"}
                         onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                       />
                     </section>

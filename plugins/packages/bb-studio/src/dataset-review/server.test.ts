@@ -1,11 +1,11 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InstantChatLockedError } from "../ask/lock";
 import { MIGRATIONS } from "../migrations";
-import { setupDatasetReview } from "./server";
+import { MAX_HTML_ASSET_BYTES, setupDatasetReview } from "./server";
 
 const tempDirs: string[] = [];
 
@@ -22,12 +22,22 @@ afterEach(() => {
   }
 });
 
+interface FakeThread {
+  id: string;
+  archivedAt?: number | null;
+  deletedAt?: number | null;
+  visibility?: string | null;
+}
+
 function createHarness(options: {
   askThreads?: Set<string>;
   existingThreads?: Set<string>;
+  threads?: Map<string, FakeThread>;
 } = {}) {
   const sendMock = vi.fn(async () => ({ ok: true }));
-  const existingThreads = options.existingThreads ?? new Set(["thr_origin"]);
+  const threadMap = options.threads ?? new Map<string, FakeThread>(
+    [...(options.existingThreads ?? new Set(["thr_origin"]))].map((id) => [id, { id }]),
+  );
   const askThreads = options.askThreads ?? new Set<string>();
 
   const host = createFakePluginHost({
@@ -35,9 +45,9 @@ function createHarness(options: {
     sdk: {
       threads: {
         get: vi.fn(async ({ threadId }: { threadId: string }) =>
-          existingThreads.has(threadId) ? { id: threadId } : null,
+          threadMap.get(threadId) ?? null,
         ),
-        list: vi.fn(async () => [...existingThreads].map((id) => ({ id }))),
+        list: vi.fn(async () => [...threadMap.values()]),
         send: sendMock,
       },
     },
@@ -258,5 +268,82 @@ describe("dataset-review server", () => {
       makeCtx({ reviewId: created.reviewId, token: "../sample.png" }),
     );
     expect(badPath.status).toBe(404);
+
+    // Oversized HTML asset rejected with 413
+    writeFileSync(join(dir, "card.html"), "x".repeat(MAX_HTML_ASSET_BYTES + 1), "utf8");
+    const tooLarge = await assetRoute.handler(
+      makeCtx({ reviewId: bUrl.searchParams.get("reviewId")!, token: bUrl.searchParams.get("token")! }),
+    );
+    expect(tooLarge.status).toBe(413);
+  });
+
+  it("refuses sendFeedback for archived, deleted, and hidden threads", async () => {
+    const threads = new Map<string, FakeThread>([
+      ["thr_origin", { id: "thr_origin" }],
+      ["thr_archived", { id: "thr_archived", archivedAt: 123456 }],
+      ["thr_deleted", { id: "thr_deleted", deletedAt: 123456 }],
+      ["thr_hidden", { id: "thr_hidden", visibility: "hidden" }],
+    ]);
+    const { api, tool, sendMock } = createHarness({ threads });
+
+    const created = JSON.parse(
+      await tool.execute(
+        { rows: [{ id: "r1", output: "hello" }] },
+        { threadId: "thr_origin" },
+      ),
+    ) as { reviewId: string };
+
+    await expect(
+      api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId, threadId: "thr_archived" }),
+    ).rejects.toThrow(/archived/i);
+
+    await expect(
+      api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId, threadId: "thr_deleted" }),
+    ).rejects.toThrow(/deleted/i);
+
+    await expect(
+      api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId, threadId: "thr_hidden" }),
+    ).rejects.toThrow(/hidden/i);
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("isolates sidecar write failures and refuses symlink/directory sidecars without breaking saveVerdict or sendFeedback", async () => {
+    const dir = makeTempDir();
+    const datasetPath = join(dir, "items.jsonl");
+    writeFileSync(datasetPath, JSON.stringify({ id: "r1", output: "ok" }), "utf8");
+    // Place a symlink at the sidecar target path
+    const decoy = join(dir, "decoy.txt");
+    writeFileSync(decoy, "untouched", "utf8");
+    symlinkSync(decoy, `${datasetPath}.reviews.jsonl`);
+
+    const { api, tool } = createHarness();
+    const created = JSON.parse(
+      await tool.execute({ path: datasetPath }, { threadId: "thr_origin" }),
+    ) as { reviewId: string };
+
+    // saveVerdict still persists to SQLite and does not overwrite the symlink target
+    const saved = api.rpc["datasetReview.saveVerdict"]({
+      reviewId: created.reviewId,
+      rowId: "r1",
+      verdict: "pass",
+      tags: [],
+      comment: "Looks good",
+      stepComments: [],
+    });
+    expect(saved.verdict.verdict).toBe("pass");
+    expect(readFileSync(decoy, "utf8")).toBe("untouched");
+
+    // sendFeedback still succeeds and reports sidecarPath: null
+    const sent = await api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId });
+    expect(sent.sent).toBe(true);
+    expect(sent.sidecarPath).toBeNull();
+
+    // Also verify directory at sidecar target is refused gracefully
+    rmSync(`${datasetPath}.reviews.jsonl`);
+    mkdirSync(`${datasetPath}.reviews.jsonl`);
+    const sent2 = await api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId });
+    expect(sent2.sent).toBe(true);
+    expect(sent2.sidecarPath).toBeNull();
   });
 });

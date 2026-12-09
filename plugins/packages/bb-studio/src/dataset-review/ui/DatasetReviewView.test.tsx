@@ -332,6 +332,25 @@ describe("DatasetReviewView", () => {
       }),
     );
 
+    // Second Talk insert appends to existing note without wiping it
+    await act(async () => {
+      talkField.dispatchEvent(
+        new CustomEvent(TALK_INSERT_EVENT, {
+          bubbles: true,
+          cancelable: true,
+          detail: { text: "Header looks clipped." },
+        }),
+      );
+    });
+    expect(textarea.value).toBe("Needs better spacing.\nAlso check contrast. Header looks clipped.");
+    expect(rpcCall).toHaveBeenCalledWith(
+      "datasetReview.saveVerdict",
+      expect.objectContaining({
+        rowId: "r1",
+        comment: "Needs better spacing.\nAlso check contrast. Header looks clipped.",
+      }),
+    );
+
     // Send feedback button calls datasetReview.sendFeedback
     await act(async () => {
       $("[data-testid='send-feedback']")!.click();
@@ -339,5 +358,30 @@ describe("DatasetReviewView", () => {
     expect(rpcCall).toHaveBeenCalledWith("datasetReview.sendFeedback", {
       reviewId: "rev_0123456789abcdef",
     });
+  });
+
+  it("hides candidate image alt text while blind and reveals it after voting", async () => {
+    const imgReview = makePairReview({
+      id: "rev_1122334455667788",
+      blind: true,
+      rows: [
+        {
+          id: "img-1",
+          label: "Hero screenshot",
+          a: { kind: "image", label: "Model Alpha", assetUrl: "/api/v1/plugins/studio/http/dataset-review/asset?reviewId=rev_1122334455667788&token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          b: { kind: "image", label: "Model Beta", assetUrl: "/api/v1/plugins/studio/http/dataset-review/asset?reviewId=rev_1122334455667788&token=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+        },
+      ],
+    });
+    await renderReview(imgReview);
+
+    const imgsBefore = [...host.querySelectorAll("img")].map((img) => img.getAttribute("alt"));
+    expect(imgsBefore).toEqual(["Candidate A", "Candidate B"]);
+
+    await act(async () => {
+      $("[data-testid='verdict-a']")!.click();
+    });
+    const imgsAfter = [...host.querySelectorAll("img")].map((img) => img.getAttribute("alt"));
+    expect(imgsAfter).toEqual(["Model Alpha", "Model Beta"]);
   });
 });

@@ -15,6 +15,7 @@ import {
 
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
+export const MAX_DATASET_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export interface AssetEntry {
   path: string;
@@ -150,23 +151,32 @@ function createAssetRegistry(reviewId: string, rootDir: string | null, allowedRo
     if (!stat.isFile()) {
       throw new Error(`Local asset is not a file: "${trimmed}".`);
     }
+    const realExt = extname(real).toLowerCase();
+    if (BLOCKED_ASSET_EXTS.has(realExt)) {
+      throw new Error(`Unsupported or blocked asset type "${realExt}" for "${trimmed}".`);
+    }
+    const realIsImage = Object.hasOwn(IMAGE_MIME, realExt);
+    const realIsHtml = HTML_EXTS.has(realExt);
+    if (!realIsImage && !realIsHtml) {
+      throw new Error(`Unsupported local asset extension "${realExt}" for "${trimmed}".`);
+    }
     if (!roots.some((root) => isPathInside(real, root))) {
       throw new Error(`Asset path escapes dataset root directory: "${trimmed}".`);
     }
 
     const existing = byRealPath.get(real);
     if (existing) {
-      return { url: datasetReviewAssetUrl(reviewId, existing), kind: isImage ? "image" : "html" };
+      return { url: datasetReviewAssetUrl(reviewId, existing), kind: realIsImage ? "image" : "html" };
     }
 
     const token = randomBytes(16).toString("hex");
     assetMap[token] = {
       path: real,
-      mime: isImage ? IMAGE_MIME[ext]! : "text/html; charset=utf-8",
-      kind: isImage ? "image" : "html",
+      mime: realIsImage ? IMAGE_MIME[realExt]! : "text/html; charset=utf-8",
+      kind: realIsImage ? "image" : "html",
     };
     byRealPath.set(real, token);
-    return { url: datasetReviewAssetUrl(reviewId, token), kind: isImage ? "image" : "html" };
+    return { url: datasetReviewAssetUrl(reviewId, token), kind: realIsImage ? "image" : "html" };
   };
 
   return { assetMap, registerLocalAsset };
@@ -356,6 +366,9 @@ function loadRawRowsFromPath(rawPath: string, limit: number): { rawRows: unknown
 
   if (!stat.isFile()) {
     throw new Error(`Dataset path is neither a file nor a directory: "${rawPath}".`);
+  }
+  if (stat.size > MAX_DATASET_FILE_BYTES) {
+    throw new Error(`Dataset file "${basename(real)}" exceeds maximum size of ${MAX_DATASET_FILE_BYTES} bytes.`);
   }
 
   const ext = extname(real).toLowerCase();
