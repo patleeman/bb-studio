@@ -2618,8 +2618,9 @@ public enum Studio {
     public var presence: BotSpacesOutputBotsItemPresence?
     public var activity: BotSpacesOutputBotsItemActivity?
     public var state: BotSpacesOutputBotsItemState?
+    public var singleThread: Bool?
 
-    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, shape: String? = nil, color: String? = nil, primary: Bool? = nil, mainThreadId: String? = nil, needsYou: Bool? = nil, appearance: BotSpacesOutputBotsItemAppearance? = nil, presence: BotSpacesOutputBotsItemPresence? = nil, activity: BotSpacesOutputBotsItemActivity? = nil, state: BotSpacesOutputBotsItemState? = nil) {
+    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, shape: String? = nil, color: String? = nil, primary: Bool? = nil, mainThreadId: String? = nil, needsYou: Bool? = nil, appearance: BotSpacesOutputBotsItemAppearance? = nil, presence: BotSpacesOutputBotsItemPresence? = nil, activity: BotSpacesOutputBotsItemActivity? = nil, state: BotSpacesOutputBotsItemState? = nil, singleThread: Bool? = nil) {
       self.id = id
       self.name = name
       self.avatar = avatar
@@ -2632,6 +2633,7 @@ public enum Studio {
       self.presence = presence
       self.activity = activity
       self.state = state
+      self.singleThread = singleThread
     }
   }
 
@@ -6231,10 +6233,12 @@ public enum Studio {
   public struct FeedAskThreadsOutput: Sendable, Hashable, Codable {
     public var target: FeedAskTargetOutputTarget?
     public var threads: [FeedAskThreadsOutputThreadsItem]?
+    public var singleThread: Bool?
 
-    public init(target: FeedAskTargetOutputTarget? = nil, threads: [FeedAskThreadsOutputThreadsItem]? = nil) {
+    public init(target: FeedAskTargetOutputTarget? = nil, threads: [FeedAskThreadsOutputThreadsItem]? = nil, singleThread: Bool? = nil) {
       self.target = target
       self.threads = threads
+      self.singleThread = singleThread
     }
   }
 

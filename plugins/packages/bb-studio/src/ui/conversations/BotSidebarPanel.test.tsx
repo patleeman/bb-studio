@@ -974,4 +974,17 @@ describe("Unified All-Bots Sidebar", () => {
     expect(homeCalls.at(-1)?.[2]?.enabled).toBe(false);
     expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
   });
+
+  it("hides the + new conversation button on a chatgpt-dot Bot while keeping Main clickable and showing + on normal Bots", async () => {
+    (state.live.bot_spaces as { bots: Record<string, unknown>[] }).bots[1]!.singleThread = true;
+    await mount();
+    // Normal Bot still has its + button.
+    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')).not.toBeNull();
+    // Single-thread Bot hides the + button, while Main stays visible and clickable.
+    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-new"]')).toBeNull();
+    const homeMain = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversation-row"][data-thread-id="home_main"]')!;
+    expect(homeMain).not.toBeNull();
+    await act(async () => { homeMain.click(); });
+    expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
+  });
 });

@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { isSingleThreadProvider, SINGLE_THREAD_BOT_ERROR } from "./bot/single-thread";
 import { continuedLines } from "./continue-shared";
 
 export { continuedLines } from "./continue-shared";
@@ -47,6 +48,7 @@ export interface ContinueDeps {
   thread(threadId: string): Promise<{ projectId?: string | null; environmentId?: string | null; providerId?: string | null; model?: string | null } | null>;
   timeline(threadId: string): Promise<readonly TimelineRow[]>;
   defaultModel(botId: string): { providerId: string; model: string; reasoning?: string | null } | null;
+  isSingleThread?(botId: string): boolean;
   spawn(request: Record<string, unknown>): Promise<{ id: string; projectId?: string | null }>;
   recordConversation(threadId: string, botId: string): void;
   focus(botId: string): void;
@@ -66,8 +68,11 @@ export async function continueInNew(deps: ContinueDeps, sourceThreadId: string, 
   if (!source || source.kind !== "conversation") throw new Error("Only a conversation with the user can continue in a new one.");
   const thread = await deps.thread(sourceThreadId);
   if (!thread?.projectId) throw new Error("This conversation has no project to start the new one in.");
-  const sourceSeq = sourceSeqOf(await deps.timeline(sourceThreadId).catch(() => []));
   const preset = deps.defaultModel(source.botId);
+  if (deps.isSingleThread?.(source.botId) || isSingleThreadProvider(preset?.providerId) || isSingleThreadProvider(thread.providerId)) {
+    throw new Error(SINGLE_THREAD_BOT_ERROR);
+  }
+  const sourceSeq = sourceSeqOf(await deps.timeline(sourceThreadId).catch(() => []));
   const model = preset ? {
     providerId: preset.providerId, model: preset.model, ...(preset.reasoning ? { reasoningLevel: preset.reasoning } : {}),
     executionInputSources: { providerId: "explicit", model: "explicit", ...(preset.reasoning ? { reasoningLevel: "explicit" } : {}) },

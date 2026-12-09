@@ -32,6 +32,7 @@ import { useNow } from "../../kit/app/visible-poll";
 import { useGlass } from "../../theme/glass";
 import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
+import { isSingleThreadBot } from "../../bot/single-thread";
 import { shortAge } from "./model";
 import { isReadOnly, parseAutoModel, profileById, type Profile } from "../../ask/profiles";
 import { cycleNewPageProfile, setNewPageBotPicker, setNewPagePicker, useNewPageDraft, useNewRequest } from "../../ask/ui/new-page";
@@ -187,14 +188,20 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     });
     return () => setNewPagePicker(null);
   }, [settings, profile]);
+  const singleThreadIds = useMemo(() => new Set(bots.filter((each) => isSingleThreadBot(each)).map((each) => each.id)), [bots]);
+  const multiThreadBots = useMemo(() => bots.filter((each) => !singleThreadIds.has(each.id)), [bots, singleThreadIds]);
   const readOnly = !!profile && isReadOnly(profile);
   const defaultBot = profileBot(profile, botId);
-  const bot = readOnly ? null : (selectedBot !== undefined ? selectedBot : defaultBot);
-  const pickerBotId = readOnly ? null : (selectedBot !== undefined ? selectedBot : (profile?.bot === "none" ? null : (bot ?? botId)));
+  const rawBot = readOnly ? null : (selectedBot !== undefined ? selectedBot : defaultBot);
+  const resolvedBot = rawBot && singleThreadIds.has(rawBot) ? (multiThreadBots[0]?.id ?? null) : rawBot;
+  const view = useLive("bot_get", { botId: resolvedBot ?? botId }, { pollMs: 0 });
+  const botView = view.data?.bot ?? null;
+  const bot = resolvedBot && botView?.id === resolvedBot && isSingleThreadBot(botView) ? (multiThreadBots[0]?.id ?? null) : resolvedBot;
+  const pickerBotId = readOnly ? null : (selectedBot !== undefined && !(selectedBot && singleThreadIds.has(selectedBot)) ? selectedBot : (profile?.bot === "none" ? null : bot));
   useEffect(() => {
-    if (!bots.length) { setNewPageBotPicker(null); return; }
+    if (!multiThreadBots.length) { setNewPageBotPicker(null); return; }
     setNewPageBotPicker({
-      bots,
+      bots: multiThreadBots,
       botId: pickerBotId,
       readOnly,
       pick: (nextBotId) => {
@@ -207,8 +214,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       },
     });
     return () => setNewPageBotPicker(null);
-  }, [bots, pickerBotId, readOnly, settings]);
-  const view = useLive("bot_get", { botId: bot ?? botId }, { pollMs: 0 });
+  }, [multiThreadBots, pickerBotId, readOnly, settings]);
   const needProjectLookup = !!bot && (bot !== botId || !projectId);
   const targetThreads = useLive("bot_threads_view", bot ? { botId: bot } : {}, { enabled: needProjectLookup, pollMs: 0 });
   const targetThreadsReady = !needProjectLookup || targetThreads.data?.botId === bot;
@@ -220,9 +226,8 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
           ? targetThreads.data.conversations.find((row) => row.isMain)?.projectId ?? null
           : null);
   const [error, setError] = useState<string | null>(null);
-  const botView = view.data?.bot ?? null;
   const missing = !!view.data && !botView && !!bot;
-  const preset = profilePreset(profile, bot ? botView?.defaultModel ?? null : null);
+  const preset = profilePreset(profile, bot && botView?.id === bot ? botView.defaultModel ?? null : null);
   const permission = profile && profile.changes !== "off" && profile.changes !== "default" ? profile.changes : null;
   const glass = useGlass();
 

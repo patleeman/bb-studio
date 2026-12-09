@@ -24478,6 +24478,9 @@
                     "paused",
                     "stopped"
                   ]
+                },
+                "singleThread": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -52086,6 +52089,9 @@
               ],
               "additionalProperties": false
             }
+          },
+          "singleThread": {
+            "type": "boolean"
           }
         },
         "required": [

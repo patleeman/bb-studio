@@ -130,3 +130,13 @@ it("registers the tool, which answers with the post line and reports failures as
   expect(await tool.execute({ title: "HUD", handoff: "Notes" }, {})).toMatch(/conversation the topic is in/);
   expect(await tool.execute({ title: "HUD", handoff: "Notes" }, { threadId: "thr_worker" })).toMatch(/conversation with the user/);
 });
+
+it("refuses continuing into a new conversation for single-thread chatgpt-dot bots", async () => {
+  await expect(
+    continueInNew(deps({ defaultModel: () => ({ providerId: "chatgpt-dot", model: "chatgpt-dot", reasoning: null }) }), "thr_main", { title: "Split", handoff: "Notes" }),
+  ).rejects.toThrow(/one continuous Main conversation/);
+  await expect(
+    continueInNew(deps({ isSingleThread: () => true }), "thr_main", { title: "Split", handoff: "Notes" }),
+  ).rejects.toThrow(/one continuous Main conversation/);
+  expect(spawned).toHaveLength(0);
+});

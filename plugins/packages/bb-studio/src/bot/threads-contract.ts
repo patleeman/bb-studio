@@ -38,6 +38,8 @@ const space = z.object({
   activity: z.object({ turn: z.boolean(), workers: z.number().int().min(0) }).optional(),
   /** Paused (bot_pause) or stopped (bot_stop): the phone shows Resume. Absent on an older Studio. */
   state: z.enum(["active", "paused", "stopped"]).optional(),
+  /** True when the Bot runs as one continuous Main conversation (e.g. ChatGPT Dot) and doesn't support separate threads. */
+  singleThread: z.boolean().optional(),
 });
 
 const conversation = z.object({

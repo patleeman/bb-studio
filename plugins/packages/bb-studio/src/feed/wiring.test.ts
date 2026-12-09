@@ -54,7 +54,7 @@ describe("feed RPCs", () => {
 });
 
 describe("Ask about this", () => {
-  function askSetup() {
+  function askSetup(botExtra: { providerId?: string | null; defaultModel?: { providerId: string } | null } = {}) {
     const sends: { threadId: string; text: string }[] = [];
     const spawns: Record<string, unknown>[] = [];
     let status = "running";
@@ -76,7 +76,7 @@ describe("Ask about this", () => {
     hosts.push(host);
     const db = migratedSqlDb();
     const recorded: string[] = [];
-    const bots = { forThread: () => null, stored: (id?: string) => (!id || id === "bot_main" ? { id: "bot_main", threadId: "thr_main" } : null), list: () => [{ id: "bot_main" }] } as unknown as Bots;
+    const bots = { forThread: () => null, stored: (id?: string) => (!id || id === "bot_main" ? { id: "bot_main", threadId: "thr_main" } : null), list: () => [{ id: "bot_main", ...botExtra }] } as unknown as Bots;
     const store = {
       get: () => null,
       conversations: () => [{ threadId: "thr_comms", title: "Comms", isMain: false, activityAt: 5, updatedAt: 5 }, { threadId: "thr_main", title: "Main", isMain: true, activityAt: 9, updatedAt: 9 }],
@@ -124,6 +124,18 @@ describe("Ask about this", () => {
     expect(first).toMatch(/It isn't your item/);
     expect(first).not.toMatch(/feed_update/);
     expect(recorded).toEqual(["thr_new"]);
+  });
+
+  it("marks single-thread chatgpt-dot bots in feed.ask.threads and refuses feed.ask with threadId 'new'", async () => {
+    const { call, spawns } = askSetup({ providerId: "chatgpt-dot" });
+    const { item } = await call("feed.publish", { item: email, callback: "deliveries.act" }, deliveries) as { item: FeedItem };
+    await expect(call("feed.ask.threads", { id: item.id })).resolves.toMatchObject({
+      target: { threadId: "thr_main", title: "Main", via: "main" },
+      singleThread: true,
+    });
+    await expect(call("feed.ask", { id: item.id, question: "Summarize it", threadId: "new" }))
+      .rejects.toThrow(/one continuous Main conversation/);
+    expect(spawns).toHaveLength(0);
   });
 });
 

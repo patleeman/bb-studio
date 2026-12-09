@@ -801,3 +801,23 @@ it("clears Needs you immediately on thread.active and on thread.failed after a r
   await harness.emitThreadEvent("thread.failed", { thread: threads.get("redesign") as never, error: "cancelled" });
   await vi.waitFor(() => expect(server.store.get("redesign")!.needsYou).toBeNull());
 });
+
+it("refuses starting a second conversation on a chatgpt-dot Bot and marks it singleThread in bot_spaces", async () => {
+  const { server, spawn, defaults } = await setup();
+  defaults.set("dot", { providerId: "chatgpt-dot", model: "chatgpt-dot", reasoning: null });
+  defaults.set("home", { providerId: "claude-code", model: "opus", reasoning: null });
+
+  const spaces = await server.rpc.bot_spaces();
+  expect(spaces.bots.find((b) => b.id === "dot")?.singleThread).toBe(true);
+  expect(spaces.bots.find((b) => b.id === "home")?.singleThread).toBeUndefined();
+
+  await expect(server.rpc.bot_conversation_start({ botId: "dot", request: newRequest("chatgpt-dot") }))
+    .rejects.toThrow(/one continuous Main conversation/);
+  await expect(server.rpc.bot_ask({ text: "Hi", to: { kind: "new", botId: "dot" } }))
+    .rejects.toThrow(/one continuous Main conversation/);
+  expect(spawn).not.toHaveBeenCalled();
+
+  // Normal bots still start conversations normally.
+  const normal = await server.rpc.bot_conversation_start({ botId: "home", request: newRequest("opus") });
+  expect(normal.threadId).toBeTruthy();
+});
