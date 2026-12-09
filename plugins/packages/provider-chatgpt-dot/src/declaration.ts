@@ -35,6 +35,9 @@ export function chatgptDotProviderDeclaration(
         command: options.bridgeCommand ?? process.execPath,
         args: options.bridgeArgs,
         env: {
+          ...(!options.bridgeCommand && process.env.ELECTRON_RUN_AS_NODE
+            ? { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE }
+            : {}),
           BB_DOT_BRIDGE_URL: options.bridgeUrl,
           BB_DOT_BRIDGE_API_KEY: options.bridgeApiKey,
         },

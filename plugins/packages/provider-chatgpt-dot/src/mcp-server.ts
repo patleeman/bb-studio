@@ -224,6 +224,7 @@ export interface DotBridgeServerOptions {
   allowLoopbackWebhooks?: boolean;
   webhookPost?: WebhookPostFn;
   sseTimeoutMs?: number;
+  onError?: (error: Error) => void;
 }
 
 export class DotBridgeServer {
@@ -235,6 +236,7 @@ export class DotBridgeServer {
   private readonly allowLoopbackWebhooks: boolean;
   private readonly webhookPost: WebhookPostFn;
   private readonly sseTimeoutMs: number;
+  private readonly onError?: (error: Error) => void;
   private readonly sockets = new Set<Socket>();
   private readonly activeCleanups = new Set<() => void>();
   private server: Server | null = null;
@@ -254,6 +256,7 @@ export class DotBridgeServer {
           allowLoopbackHttp: this.allowLoopbackWebhooks,
         }));
     this.sseTimeoutMs = options.sseTimeoutMs ?? 10 * 60 * 1000;
+    this.onError = options.onError;
 
     this.registerCoreTools();
   }
@@ -299,6 +302,9 @@ export class DotBridgeServer {
       server.once("error", reject);
       server.listen(this.requestedPort, this.host, () => {
         server.off("error", reject);
+        server.on("error", (err) => {
+          this.onError?.(err);
+        });
         resolve();
       });
     });
@@ -310,6 +316,16 @@ export class DotBridgeServer {
   }
 
   async close(): Promise<void> {
+    const server = this.server;
+    this.server = null;
+    this.boundPort = null;
+
+    const closePromise = server
+      ? new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        })
+      : Promise.resolve();
+
     for (const cleanup of this.activeCleanups) {
       try {
         cleanup();
@@ -328,14 +344,7 @@ export class DotBridgeServer {
     }
     this.sockets.clear();
 
-    const server = this.server;
-    this.server = null;
-    this.boundPort = null;
-    if (!server) return;
-
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
+    await closePromise;
   }
 
   private registerCoreTools(): void {
@@ -982,9 +991,12 @@ export class DotBridgeServer {
 
     const existing = this.store.getSubscription(subId);
     let verifiedAt = existing?.verifiedAt ?? 0;
+    const sameSecret =
+      existing !== null &&
+      constantTimeEquals(existing.secret, data.delivery.secret);
 
     // Verify webhook callback ownership unless recently verified with same secret
-    if (!(existing?.secret === data.delivery.secret && verifiedAt > now - 300_000)) {
+    if (!(sameSecret && verifiedAt > now - 300_000)) {
       const challenge = randomBytes(32).toString("base64url");
       const { body, headers } = signWebhookBody(
         subId,
@@ -1027,13 +1039,13 @@ export class DotBridgeServer {
     }
 
     const oldSecret =
-      existing && existing.secret !== data.delivery.secret
+      existing && !sameSecret
         ? existing.secret
         : existing?.oldSecretUntil && existing.oldSecretUntil > now
           ? existing.oldSecret
           : undefined;
     const oldSecretUntil =
-      existing && existing.secret !== data.delivery.secret
+      existing && !sameSecret
         ? now + 300_000
         : existing?.oldSecretUntil && existing.oldSecretUntil > now
           ? existing.oldSecretUntil

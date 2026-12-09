@@ -683,11 +683,22 @@ export class DotBridgeStore {
         received_at: existing.received_at,
       };
     }
-    if (record.status === "replied" || record.status === "cancelled") {
+    if (
+      record.status === "replied" ||
+      record.status === "cancelled" ||
+      record.status === "failed"
+    ) {
       throw new BridgeError(
         "request_closed",
         `Request "${requestId}" is already ${record.status}.`,
         409,
+      );
+    }
+    if (record.expires_at <= Date.now()) {
+      throw new BridgeError(
+        "request_expired",
+        `Request "${requestId}" has expired.`,
+        410,
       );
     }
     const entry: ProgressEntry = {
@@ -741,6 +752,13 @@ export class DotBridgeStore {
         "request_cancelled",
         `Request "${requestId}" has been cancelled.`,
         409,
+      );
+    }
+    if (record.expires_at <= Date.now()) {
+      throw new BridgeError(
+        "request_expired",
+        `Request "${requestId}" has expired.`,
+        410,
       );
     }
     const repliedAt = iso8601();
@@ -818,6 +836,13 @@ export class DotBridgeStore {
         "already_replied",
         `Request "${requestId}" has already been replied to.`,
         409,
+      );
+    }
+    if (record.expires_at <= Date.now()) {
+      throw new BridgeError(
+        "request_expired",
+        `Request "${requestId}" has expired.`,
+        410,
       );
     }
     const cancelledAt = iso8601();

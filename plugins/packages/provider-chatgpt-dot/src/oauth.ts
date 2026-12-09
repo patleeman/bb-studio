@@ -52,7 +52,11 @@ function parseCookies(header: string | undefined): Record<string, string> {
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
     if (key) {
-      cookies[key] = decodeURIComponent(val);
+      try {
+        cookies[key] = decodeURIComponent(val);
+      } catch {
+        cookies[key] = val;
+      }
     }
   }
   return cookies;
@@ -66,6 +70,7 @@ function isSafeRedirectUri(raw: string): boolean {
     return false;
   }
   if (parsed.hash !== "") return false;
+  if (parsed.username !== "" || parsed.password !== "") return false;
   if (parsed.protocol === "https:") return Boolean(parsed.hostname);
   if (
     parsed.protocol === "http:" &&

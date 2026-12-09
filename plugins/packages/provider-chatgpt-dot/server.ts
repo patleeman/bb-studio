@@ -63,13 +63,37 @@ export default async function chatgptDotProviderPlugin(
     join(bb.server.experimental_dataDir, "chatgpt-dot");
 
   const store = new DotBridgeStore({ dataDir });
-  const bridgeServer = new DotBridgeServer({ store });
-  const { url: localUrl } = await bridgeServer.start();
+  const bridgeServer = new DotBridgeServer({
+    store,
+    onError: (error) => {
+      bb.log.error(`ChatGPT Dot MCP Events bridge server error: ${error.message}`);
+    },
+  });
   const config = store.getConfig();
+  let localUrl = bridgeServer.localUrl;
 
-  bb.log.info(
-    `ChatGPT Dot MCP Events bridge listening on ${localUrl} (public: ${config.publicBaseUrl})`,
-  );
+  try {
+    const started = await bridgeServer.start();
+    localUrl = started.url;
+    bb.log.info(
+      `ChatGPT Dot MCP Events bridge listening on ${localUrl} (public: ${config.publicBaseUrl})`,
+    );
+  } catch (error) {
+    const code =
+      error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === "EADDRINUSE") {
+      bb.log.error(
+        `ChatGPT Dot MCP Events bridge could not bind to 127.0.0.1:${config.port} (port already in use). Set BB_DOT_BRIDGE_PORT or update "port" in ${store.configPath}, then reload the plugin.`,
+      );
+    } else {
+      bb.log.error(
+        `ChatGPT Dot MCP Events bridge failed to start on 127.0.0.1:${config.port}: ${message}`,
+      );
+    }
+  }
 
   const { dispose: disposeProvider } = bb.providers.register(
     chatgptDotProviderDeclaration({

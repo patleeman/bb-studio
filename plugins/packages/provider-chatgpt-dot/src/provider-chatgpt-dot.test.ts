@@ -13,12 +13,13 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { chatgptDotProviderDeclaration } from "./declaration.js";
 import { createChatgptDotBridgeLineHandler } from "./host.js";
 import { getChatgptDotHealth } from "./maintenance.js";
 import { DotBridgeServer } from "./mcp-server.js";
 import { computePkceS256Challenge } from "./oauth.js";
-import { DotBridgeStore } from "./store.js";
-import { verifyWebhookSignature } from "./webhooks.js";
+import { BridgeError, DotBridgeStore } from "./store.js";
+import { validateWebhookUrl, verifyWebhookSignature } from "./webhooks.js";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const ACP_BRIDGE_TS = resolve(THIS_DIR, "acp-bridge.ts");
@@ -863,5 +864,227 @@ describe("End-to-end ACP stdio bridge", () => {
     expect((cancelResult.result as { stopReason: string }).stopReason).toBe(
       "cancelled",
     );
+  });
+});
+
+describe("Security & lifecycle regressions", () => {
+  it("validateWebhookUrl rejects loopback, private, link-local, IPv4-mapped IPv6, credentials, non-HTTPS, and non-443", () => {
+    const blocked = [
+      "https://localhost/hook",
+      "https://sub.localhost/hook",
+      "https://127.0.0.1/hook",
+      "https://127.255.0.1/hook",
+      "https://10.0.0.1/hook",
+      "https://172.16.0.1/hook",
+      "https://172.31.255.254/hook",
+      "https://192.168.1.1/hook",
+      "https://169.254.169.254/latest/meta-data",
+      "https://0.0.0.0/hook",
+      "https://[::1]/hook",
+      "https://[::]/hook",
+      "https://[fc00::1]/hook",
+      "https://[fd12:3456::1]/hook",
+      "https://[fe80::1]/hook",
+      "https://[::ffff:127.0.0.1]/hook",
+      "https://[::ffff:192.168.1.1]/hook",
+      "https://user:pass@hooks.example.com/hook",
+      "http://hooks.example.com/hook",
+      "https://hooks.example.com:8443/hook",
+    ];
+    for (const candidate of blocked) {
+      expect(() => validateWebhookUrl(candidate), candidate).toThrow();
+    }
+
+    expect(
+      validateWebhookUrl("https://hooks.example.com/events").hostname,
+    ).toBe("hooks.example.com");
+    expect(
+      validateWebhookUrl("https://hooks.example.com:443/events").hostname,
+    ).toBe("hooks.example.com");
+  });
+
+  it("enforces OAuth CSRF mismatch, redirectUri pinning, malformed cookie resilience, and HTML escaping", async () => {
+    const { url, config, store } = await createTestBridge();
+    const pinnedRedirect = "https://chatgpt.example.com/callback?tag=<script>";
+    store.updateConfig({ redirectUri: pinnedRedirect });
+
+    const codeVerifier = randomBytes(32).toString("base64url");
+    const codeChallenge = computePkceS256Challenge(codeVerifier);
+
+    // Mismatched redirect_uri rejected with 400
+    const badRedirectUrl = new URL(`${url}/authorize`);
+    badRedirectUrl.searchParams.set("response_type", "code");
+    badRedirectUrl.searchParams.set("client_id", "bb-chatgpt-dot");
+    badRedirectUrl.searchParams.set(
+      "redirect_uri",
+      "https://evil.example.com/cb",
+    );
+    badRedirectUrl.searchParams.set("code_challenge", codeChallenge);
+    badRedirectUrl.searchParams.set("code_challenge_method", "S256");
+    expect((await fetch(badRedirectUrl)).status).toBe(400);
+
+    // Embedded credentials in redirect_uri rejected with 400 even when unpinned
+    store.updateConfig({ redirectUri: undefined });
+    const credRedirectUrl = new URL(`${url}/authorize`);
+    credRedirectUrl.searchParams.set("response_type", "code");
+    credRedirectUrl.searchParams.set("client_id", "bb-chatgpt-dot");
+    credRedirectUrl.searchParams.set(
+      "redirect_uri",
+      "https://user:pass@chatgpt.example.com/cb",
+    );
+    credRedirectUrl.searchParams.set("code_challenge", codeChallenge);
+    credRedirectUrl.searchParams.set("code_challenge_method", "S256");
+    expect((await fetch(credRedirectUrl)).status).toBe(400);
+
+    // Re-pin and check HTML escaping of <script> in consent page
+    store.updateConfig({ redirectUri: pinnedRedirect });
+    const validAuthUrl = new URL(`${url}/authorize`);
+    validAuthUrl.searchParams.set("response_type", "code");
+    validAuthUrl.searchParams.set("client_id", "bb-chatgpt-dot");
+    validAuthUrl.searchParams.set("redirect_uri", pinnedRedirect);
+    validAuthUrl.searchParams.set("code_challenge", codeChallenge);
+    validAuthUrl.searchParams.set("code_challenge_method", "S256");
+
+    const getRes = await fetch(validAuthUrl);
+    expect(getRes.status).toBe(200);
+    const html = await getRes.text();
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+
+    const consentId = /name="consent_id"\s+value="([^"]+)"/u.exec(html)![1]!;
+    const cookieHeader = (getRes.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    // CSRF mismatch rejected with 403
+    const badCsrfRes = await fetch(`${url}/authorize`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: cookieHeader,
+      },
+      body: new URLSearchParams({
+        consent_id: consentId,
+        csrf_token: "wrong-csrf-token",
+        owner_key: config.ownerKey,
+        decision: "approve",
+      }).toString(),
+      redirect: "manual",
+    });
+    expect(badCsrfRes.status).toBe(403);
+
+    // Malformed unrelated cookie does not cause 500 on POST /authorize
+    const getRes2 = await fetch(validAuthUrl);
+    const html2 = await getRes2.text();
+    const consentId2 = /name="consent_id"\s+value="([^"]+)"/u.exec(html2)![1]!;
+    const csrfToken2 = /name="csrf_token"\s+value="([^"]+)"/u.exec(html2)![1]!;
+    const cookieHeader2 = (getRes2.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    const malformedCookieRes = await fetch(`${url}/authorize`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `broken=%E0%A4%A; ${cookieHeader2}`,
+      },
+      body: new URLSearchParams({
+        consent_id: consentId2,
+        csrf_token: csrfToken2,
+        owner_key: config.ownerKey,
+        decision: "approve",
+      }).toString(),
+      redirect: "manual",
+    });
+    expect(malformedCookieRes.status).toBe(302);
+  });
+
+  it("closes cleanly with open SSE sockets and restarts immediately on the same port", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "bb-dot-restart-"));
+    cleanups.push(() => rmSync(tempDir, { recursive: true, force: true }));
+
+    const store = new DotBridgeStore({
+      dataDir: tempDir,
+      overrides: { port: 0 },
+    });
+    const server1 = new DotBridgeServer({ store, port: 0 });
+    const started1 = await server1.start();
+    const boundPort = started1.port;
+
+    // Open an active SSE stream to ensure sockets are actively tracked & torn down
+    const abort = new AbortController();
+    const sseRes = await fetch(`${started1.url}/local/events`, {
+      headers: { Authorization: `Bearer ${store.getConfig().apiKey}` },
+      signal: abort.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    await reader.read();
+
+    await server1.close();
+    abort.abort();
+
+    // Immediately re-bind the exact same port
+    const server2 = new DotBridgeServer({ store, port: boundPort });
+    cleanups.push(() => server2.close());
+    const started2 = await server2.start();
+    expect(started2.port).toBe(boundPort);
+  });
+
+  it("enforces request expiration and failed status in store lifecycle methods", () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "bb-dot-store-"));
+    cleanups.push(() => rmSync(tempDir, { recursive: true, force: true }));
+    const store = new DotBridgeStore({ dataDir: tempDir });
+
+    // Expired request rejected by saveProgress, saveReply, cancelRequest
+    const expired = store.createRequest({
+      subscriptionId: "sub_test",
+      channel: "default",
+      text: "old",
+      metadata: {},
+      replyTimeoutMs: -1,
+    });
+    expect(() =>
+      store.saveProgress(expired.request_id, "step", "k1"),
+    ).toThrow(BridgeError);
+    expect(() => store.saveReply(expired.request_id, "done")).toThrow(
+      BridgeError,
+    );
+    expect(() => store.cancelRequest(expired.request_id)).toThrow(BridgeError);
+
+    // Failed request rejected by saveProgress
+    const failed = store.createRequest({
+      subscriptionId: "sub_test",
+      channel: "default",
+      text: "fail me",
+      metadata: {},
+    });
+    store.markRequestDelivery(failed.request_id, {
+      ok: false,
+      error: "webhook_http_500",
+    });
+    expect(() =>
+      store.saveProgress(failed.request_id, "late progress", "k2"),
+    ).toThrow(/already failed/u);
+  });
+
+  it("forwards ELECTRON_RUN_AS_NODE in acpLaunchSpec.env when using default process.execPath", () => {
+    const prev = process.env.ELECTRON_RUN_AS_NODE;
+    try {
+      process.env.ELECTRON_RUN_AS_NODE = "1";
+      const decl = chatgptDotProviderDeclaration({
+        bridgeArgs: ["dist/host.js", "--acp-bridge"],
+        bridgeUrl: "http://127.0.0.1:8765",
+        bridgeApiKey: "secret",
+      });
+      const env = (
+        decl.experimental_bridgeOptions as {
+          acpLaunchSpec: { env: Record<string, string> };
+        }
+      ).acpLaunchSpec.env;
+      expect(env.ELECTRON_RUN_AS_NODE).toBe("1");
+    } finally {
+      if (prev === undefined) {
+        delete process.env.ELECTRON_RUN_AS_NODE;
+      } else {
+        process.env.ELECTRON_RUN_AS_NODE = prev;
+      }
+    }
   });
 });
