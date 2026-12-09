@@ -2,7 +2,7 @@
 // Shares one `reactions.list` RPC per thread across all mounted message bars
 // and updates live over the `message-reactions` realtime channel.
 import { useRealtime, type ExperimentalMessageMetadataProps } from "@get-bb/plugin-sdk/app";
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorMessage } from "../kit/format";
 import { cn, Icon, Popover, PopoverContent, PopoverTrigger } from "../kit/ui/index";
@@ -306,7 +306,7 @@ function useToggleMessageReaction(threadId: string, messageId: string) {
 
 interface ReactionPickerPopoverProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: (restoreFocus: boolean) => void;
   activeEmojis: ReadonlySet<string>;
   align: "start" | "end";
   onSelect: (emoji: string) => void;
@@ -315,30 +315,50 @@ interface ReactionPickerPopoverProps {
 
 function ReactionPickerPopover({
   open,
-  onOpenChange,
+  onClose,
   activeEmojis,
   align,
   onSelect,
   trigger,
 }: ReactionPickerPopoverProps) {
   const [customEmoji, setCustomEmoji] = useState("");
+  const outsideDismissRef = useRef(false);
 
   const pick = (emoji: string) => {
     const trimmed = emoji.trim();
     if (!trimmed) return;
-    onOpenChange(false);
+    outsideDismissRef.current = false;
+    onClose(true);
     setCustomEmoji("");
     onSelect(trimmed);
   };
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          const restoreFocus = !outsideDismissRef.current;
+          outsideDismissRef.current = false;
+          onClose(restoreFocus);
+        }
+      }}
+    >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align={align}
         side="top"
         sideOffset={6}
         className="w-auto p-1.5"
+        onEscapeKeyDown={() => {
+          outsideDismissRef.current = false;
+        }}
+        onPointerDownOutside={() => {
+          outsideDismissRef.current = true;
+        }}
+        onFocusOutside={() => {
+          outsideDismissRef.current = true;
+        }}
       >
         <div className="flex items-center gap-1" role="group" aria-label="Quick reactions">
           {QUICK_REACTION_EMOJIS.map((emoji) => {
@@ -408,10 +428,24 @@ function MessageReactionBarPills({
 }) {
   const toggle = useToggleMessageReaction(threadId, messageId);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   const activeEmojis = useMemo(
     () => new Set(reactions.filter((badge) => badge.userReacted).map((badge) => badge.emoji)),
     [reactions],
   );
+
+  useEffect(() => {
+    if (!pickerOpen && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      addButtonRef.current?.focus();
+    }
+  }, [pickerOpen]);
+
+  const closePicker = useCallback((restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    setPickerOpen(false);
+  }, []);
 
   return (
     <div
@@ -453,9 +487,7 @@ function MessageReactionBarPills({
       {pickerOpen ? (
         <ReactionPickerPopover
           open
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) setPickerOpen(false);
-          }}
+          onClose={closePicker}
           activeEmojis={activeEmojis}
           align={isUser ? "end" : "start"}
           onSelect={(emoji) => void toggle(emoji)}
@@ -472,6 +504,7 @@ function MessageReactionBarPills({
         />
       ) : (
         <button
+          ref={addButtonRef}
           type="button"
           aria-label="Add reaction"
           aria-haspopup="dialog"
@@ -511,7 +544,7 @@ function OpenMessageReactionActionPicker({
   threadId: string;
   messageId: string;
   align: "start" | "end";
-  onClose: () => void;
+  onClose: (restoreFocus: boolean) => void;
 }) {
   const reactions = useThreadMessageReactions(threadId, messageId);
   const toggle = useToggleMessageReaction(threadId, messageId);
@@ -523,9 +556,7 @@ function OpenMessageReactionActionPicker({
   return (
     <ReactionPickerPopover
       open
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
-      }}
+      onClose={onClose}
       activeEmojis={activeEmojis}
       align={align}
       onSelect={(emoji) => void toggle(emoji)}
@@ -547,10 +578,25 @@ function OpenMessageReactionActionPicker({
 /** Hover action-row trigger so the user can add the first reaction to any message in 1 click. */
 export function MessageReactionAction({ message }: ExperimentalMessageMetadataProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const actionButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!pickerOpen && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      actionButtonRef.current?.focus();
+    }
+  }, [pickerOpen]);
+
+  const closePicker = useCallback((restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    setPickerOpen(false);
+  }, []);
 
   if (!pickerOpen) {
     return (
       <button
+        ref={actionButtonRef}
         type="button"
         title="Add reaction"
         aria-label="Add reaction"
@@ -570,7 +616,7 @@ export function MessageReactionAction({ message }: ExperimentalMessageMetadataPr
       threadId={message.threadId}
       messageId={message.id}
       align={message.role === "user" ? "end" : "start"}
-      onClose={() => setPickerOpen(false)}
+      onClose={closePicker}
     />
   );
 }
