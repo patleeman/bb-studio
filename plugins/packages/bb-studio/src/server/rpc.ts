@@ -319,6 +319,7 @@ export function registerStudioRpc({
     bot_make_main: ({ botId, threadId }) => bots.makeMain(threadId, botId),
     bot_new_main: ({ botId }) => bots.newMain(botId),
     bot_stop: ({ botId }) => bots.stop(botId),
+    bot_remove: ({ botId }) => bots.remove(botId),
     bot_maintenance_threads: async ({ botId }) => ({ threads: await maintenance.olderThreads(learnerId(botId)) }),
     bot_maintenance_get: ({ botId }) => maintenance.view(learnerId(botId)),
     bot_maintenance_set: ({ botId, ...patch }) => maintenance.set(learnerId(botId), patch),

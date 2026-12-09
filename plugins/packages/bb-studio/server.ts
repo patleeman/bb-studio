@@ -64,6 +64,7 @@ export default async function plugin(bb: BbPluginApi) {
   let runnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null> = async () => null;
   let voiceSearch: ((query: string, limit: number) => SearchHit[]) | null = null;
   let routerService: ModelRouterService | null = null;
+  let askWiring: ReturnType<typeof setupAsk> | null = null;
 
   const builtins = await setupBuiltins({
     bb, db, services, changes, itemIndex, notifyBuiltin, recordActivity, setTypeIsOn,
@@ -106,6 +107,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBotThreads: () => botThreadsWiring.botThreads,
     getRunners: () => runnersWiring.runners,
     getAutomations: () => runnersWiring.automations,
+    getAskProfiles: () => askWiring?.profiles ?? null,
   });
 
   const tasksWiring = setupTasks({
@@ -325,7 +327,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
   botThreadsWiring.attachSignals(signalsWiring.signals);
 
-  setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs, router: router.service });
+  askWiring = setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs, router: router.service });
   setupMessageReactions({
     bb,
     db,
