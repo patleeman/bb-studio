@@ -13,14 +13,14 @@ interface ToolCtx { threadId?: string; projectId?: string }
 interface Registrar { agents: { registerTool(tool: never): unknown } }
 
 const MAX_SCOPES = 500;
-const MAX_DESCRIBE = 8;
+export const MAX_DESCRIBE = 8;
 
 /** The last scope each thread's session was configured with. */
 export class ScopeMemory {
-  private readonly scopes = new Map<string, { scope: Scope; providerId: string; model: string | null }>();
+  private readonly scopes = new Map<string, { scope: Scope; providerId: string; model: string | null; projectId?: string }>();
 
-  /** Keeps the provider and model the scope was worked out for. */
-  remember(threadId: string, scope: Scope, session: { providerId: string; model: string | null }): void {
+  /** Keeps the provider, model, and project the scope was worked out for. */
+  remember(threadId: string, scope: Scope, session: { providerId: string; model: string | null; projectId?: string }): void {
     this.scopes.delete(threadId);
     this.scopes.set(threadId, { scope, ...session });
     while (this.scopes.size > MAX_SCOPES) this.scopes.delete(this.scopes.keys().next().value!);
@@ -28,6 +28,10 @@ export class ScopeMemory {
 
   get(threadId: string): Scope | undefined {
     return this.scopes.get(threadId)?.scope;
+  }
+
+  projectId(threadId: string): string | undefined {
+    return this.scopes.get(threadId)?.projectId;
   }
 
   session(threadId: string): { providerId: string; model: string | null } | undefined {
@@ -106,7 +110,9 @@ export function registerScopedTools(bb: Registrar, deps: {
     if (!presented(scope).names.includes(input.id) && !reachable(scope).includes(input.id)) {
       return { allowed: false, result: error(`${input.id} isn't available in this thread. Search with studio_tool_search.`) };
     }
-    return { allowed: true, result: await deps.book.run(input.id, input.args ?? {}, ctx, input.id) };
+    const projectId = ctx.projectId ?? (ctx.threadId ? deps.scopes.projectId(ctx.threadId) : undefined);
+    const resolvedCtx: ToolCtx = projectId ? { ...ctx, projectId } : ctx;
+    return { allowed: true, result: await deps.book.run(input.id, input.args ?? {}, resolvedCtx, input.id) };
   };
 
   bb.agents.registerTool({

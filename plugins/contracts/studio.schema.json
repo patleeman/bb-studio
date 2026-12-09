@@ -28872,7 +28872,8 @@
             "minLength": 1
           },
           "query": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 500
           }
         },
         "required": [
@@ -28907,7 +28908,7 @@
           },
           "ids": {
             "minItems": 1,
-            "maxItems": 12,
+            "maxItems": 8,
             "type": "array",
             "items": {
               "type": "string",

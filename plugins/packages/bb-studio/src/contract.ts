@@ -747,11 +747,11 @@ export const rpcContract = defineRpcContract({
   ...workerApprovalSchemas,
   /** Scoped Studio tool trio for external provider bridges (e.g. ChatGPT Dot MCP). */
   "studio_tools.search": {
-    input: z.object({ threadId: z.string().min(1), query: z.string().optional() }),
+    input: z.object({ threadId: z.string().min(1), query: z.string().max(500).optional() }),
     output: z.object({ text: z.string(), isError: z.boolean().optional() }),
   },
   "studio_tools.describe": {
-    input: z.object({ threadId: z.string().min(1), ids: z.array(z.string().min(1).max(100)).min(1).max(12) }),
+    input: z.object({ threadId: z.string().min(1), ids: z.array(z.string().min(1).max(100)).min(1).max(8) }),
     output: z.object({ text: z.string(), isError: z.boolean().optional() }),
   },
   "studio_tools.call": {

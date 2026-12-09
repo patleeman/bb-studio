@@ -1269,6 +1269,30 @@ describe("Phase 2: BB Studio tool trio", () => {
     const thrownResult = await callNoAuth("studio_tool_call", { id: "throw_error" });
     expect(thrownResult.result.isError).toBe(true);
     expect(thrownResult.result.content[0]?.text).toContain("rpc exploded");
+
+    // Validation: empty/non-string request_id rejected instead of falling back
+    const badReqId = await callNoAuth("studio_tool_search", { request_id: "   " });
+    expect(badReqId.result.isError).toBe(true);
+    expect(badReqId.result.content[0]?.text).toContain("invalid_request_id");
+
+    // Validation: non-object args rejected in studio_tool_call
+    for (const bad of [null, ["a"], "oops", 42]) {
+      const res = await callNoAuth("studio_tool_call", { id: "presence", args: bad as never });
+      expect(res.result.isError).toBe(true);
+      expect(res.result.content[0]?.text).toContain("invalid_args");
+    }
+
+    // Validation: query > 500 chars rejected
+    const longQuery = await callNoAuth("studio_tool_search", { query: "a".repeat(501) });
+    expect(longQuery.result.isError).toBe(true);
+    expect(longQuery.result.content[0]?.text).toContain("invalid_query");
+
+    // Validation: describe > 8 ids rejected
+    const tooManyIds = await callNoAuth("studio_tool_describe", {
+      ids: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"],
+    });
+    expect(tooManyIds.result.isError).toBe(true);
+    expect(tooManyIds.result.content[0]?.text).toContain("invalid_ids");
   });
 
   it("acp-bridge forwards BB_THREAD_ID in metadata.threadId when posting to /local/requests", async () => {

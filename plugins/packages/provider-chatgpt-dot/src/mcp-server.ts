@@ -68,7 +68,11 @@ const DOT_MCP_INSTRUCTIONS = [
   "Use get_message to retrieve the original request by request_id.",
   "Only call cancel_request when a newer request clearly supersedes an unfinished earlier request on the same channel.",
   "When the owner authorizes proactive messages, call send_to_app with a unique idempotency_key.",
+  "Use studio_tool_search, studio_tool_describe, and studio_tool_call for BB Studio actions (presence, bot profile, pages, feed, emoji reactions, etc.).",
 ].join(" ");
+
+const MAX_STUDIO_TOOL_DESCRIBE = 8;
+const MAX_STUDIO_TOOL_QUERY_LENGTH = 500;
 
 export interface McpToolDefinition {
   name: string;
@@ -611,8 +615,8 @@ export class DotBridgeServer {
 
     const resolveThread = (args: Record<string, unknown>): string | null => {
       const requestId =
-        typeof args.request_id === "string" && args.request_id.trim().length > 0
-          ? args.request_id.trim()
+        args.request_id !== undefined
+          ? this.requireNonEmptyString(args.request_id, "request_id", 200).trim()
           : undefined;
       return this.store.resolveThreadId(requestId);
     };
@@ -634,7 +638,7 @@ export class DotBridgeServer {
         properties: {
           query: {
             type: "string",
-            maxLength: 500,
+            maxLength: MAX_STUDIO_TOOL_QUERY_LENGTH,
             description:
               "Optional words to match against tool names and descriptions; omit to list all.",
           },
@@ -651,8 +655,20 @@ export class DotBridgeServer {
       handler: async (args) => {
         const threadId = resolveThread(args);
         if (!threadId) return noThreadError();
-        const query =
-          typeof args.query === "string" ? args.query : undefined;
+        let query: string | undefined;
+        if (args.query !== undefined) {
+          if (
+            typeof args.query !== "string" ||
+            args.query.length > MAX_STUDIO_TOOL_QUERY_LENGTH
+          ) {
+            throw new BridgeError(
+              "invalid_query",
+              `query must be a string up to ${MAX_STUDIO_TOOL_QUERY_LENGTH} characters.`,
+              422,
+            );
+          }
+          query = args.query;
+        }
         return toMcpResult(
           await adapter.search({
             threadId,
@@ -664,8 +680,7 @@ export class DotBridgeServer {
 
     this.tools.register({
       name: "studio_tool_describe",
-      description:
-        "Return input schemas for up to 12 BB Studio tool IDs discovered with studio_tool_search.",
+      description: `Return input schemas for up to ${MAX_STUDIO_TOOL_DESCRIBE} BB Studio tool IDs discovered with studio_tool_search.`,
       requiredScope: "events:read",
       annotations: { readOnlyHint: true, openWorldHint: false },
       rawResult: true,
@@ -676,7 +691,7 @@ export class DotBridgeServer {
             type: "array",
             items: { type: "string", minLength: 1, maxLength: 100 },
             minItems: 1,
-            maxItems: 12,
+            maxItems: MAX_STUDIO_TOOL_DESCRIBE,
             description: "Tool IDs from studio_tool_search.",
           },
           request_id: {
@@ -696,7 +711,7 @@ export class DotBridgeServer {
         if (
           !Array.isArray(args.ids) ||
           args.ids.length === 0 ||
-          args.ids.length > 12 ||
+          args.ids.length > MAX_STUDIO_TOOL_DESCRIBE ||
           !args.ids.every(
             (id) =>
               typeof id === "string" &&
@@ -706,7 +721,7 @@ export class DotBridgeServer {
         ) {
           throw new BridgeError(
             "invalid_ids",
-            "ids must be a non-empty array of 1-12 tool ID strings.",
+            `ids must be a non-empty array of 1-${MAX_STUDIO_TOOL_DESCRIBE} tool ID strings.`,
             422,
           );
         }
@@ -760,13 +775,21 @@ export class DotBridgeServer {
         const threadId = resolveThread(args);
         if (!threadId) return noThreadError();
         const id = this.requireNonEmptyString(args.id, "id", 100);
-        const callArgs =
-          args.args !== undefined &&
-          typeof args.args === "object" &&
-          args.args !== null &&
-          !Array.isArray(args.args)
-            ? (args.args as Record<string, unknown>)
-            : undefined;
+        let callArgs: Record<string, unknown> | undefined;
+        if (args.args !== undefined) {
+          if (
+            typeof args.args !== "object" ||
+            args.args === null ||
+            Array.isArray(args.args)
+          ) {
+            throw new BridgeError(
+              "invalid_args",
+              "args must be a JSON object when provided.",
+              422,
+            );
+          }
+          callArgs = args.args as Record<string, unknown>;
+        }
         return toMcpResult(
           await adapter.call({
             threadId,
