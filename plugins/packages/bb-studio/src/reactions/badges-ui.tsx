@@ -974,6 +974,26 @@ function MessageReactionBarPills({
   );
   const packs = useReactionPacks(hasShortcode);
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!pickerOpen && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      addButtonRef.current?.focus();
+    }
+  }, [pickerOpen]);
+
+  const closePicker = useCallback((restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    setPickerOpen(false);
+  }, []);
+
+  const activeEmojis = useMemo(
+    () => new Set(reactions.filter((badge) => badge.userReacted).map((badge) => badge.emoji)),
+    [reactions],
+  );
 
   const markImageFailed = useCallback((emoji: string) => {
     setFailedImages((prev) => {
@@ -983,6 +1003,9 @@ function MessageReactionBarPills({
       return next;
     });
   }, []);
+
+  const addPillClass =
+    "inline-flex h-7 cursor-pointer items-center justify-center rounded-full border border-border/60 bg-background/70 px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
   return (
     <div
@@ -1037,6 +1060,40 @@ function MessageReactionBarPills({
           </button>
         );
       })}
+      {pickerOpen ? (
+        <ReactionPickerPopover
+          open
+          onClose={closePicker}
+          activeEmojis={activeEmojis}
+          align={isUser ? "end" : "start"}
+          onSelect={(emoji) => void toggle(emoji)}
+          trigger={
+            <button
+              type="button"
+              title="Add reaction"
+              aria-label="Add reaction"
+              data-studio-reaction-bar-add=""
+              className={addPillClass}
+            >
+              <Icon name="SmilePlus" className="size-4" />
+            </button>
+          }
+        />
+      ) : (
+        <button
+          ref={addButtonRef}
+          type="button"
+          title="Add reaction"
+          aria-label="Add reaction"
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          data-studio-reaction-bar-add=""
+          onClick={() => setPickerOpen(true)}
+          className={addPillClass}
+        >
+          <Icon name="SmilePlus" className="size-4" />
+        </button>
+      )}
     </div>
   );
 }
