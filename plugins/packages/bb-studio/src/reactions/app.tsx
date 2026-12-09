@@ -186,7 +186,7 @@ export function registerReactionsApp(app: PluginAppBuilder) {
   });
   app.slots.experimental_messageMetadata?.({
     id: "message-reactions",
-    placement: "above",
+    placement: "actionRow",
     component: MessageReactionBar,
   });
   app.slots.experimental_messageMetadata?.({

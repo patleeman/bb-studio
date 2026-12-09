@@ -440,7 +440,7 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     registerReactionsApp(fakeApp as never);
     expect(metadataSlots).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: "message-reactions", placement: "above" }),
+        expect.objectContaining({ id: "message-reactions", placement: "actionRow" }),
         expect.objectContaining({ id: "message-reactions-add", placement: "actionRow" }),
       ]),
     );

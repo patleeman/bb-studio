@@ -5,22 +5,24 @@ const REACTION_BAR_STYLE_ID = "bb-studio-reaction-bar-style";
 const reactionBarStyleMounts = new WeakMap<Document, number>();
 
 export const REACTION_BAR_CSS = `
-[data-timeline-row-id]:has(> [aria-label="Message metadata"] [data-studio-reaction-bar]) {
-  display: flex;
-  flex-direction: column;
+[data-message-action-metadata]:has([data-studio-reaction-bar]) {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  display: flex !important;
 }
-[data-timeline-row-id] > [aria-label="Message metadata"]:has([data-studio-reaction-bar]) {
-  order: 2;
-  position: relative;
-  z-index: 1;
-  margin-top: -14px;
-  margin-bottom: 18px;
-  transition: margin 120ms ease-out;
+[data-message-column="assistant"] [data-message-action-metadata]:has([data-studio-reaction-bar]) {
+  order: -1;
 }
-[data-timeline-row-id]:hover > [aria-label="Message metadata"]:has([data-studio-reaction-bar]),
-[data-timeline-row-id]:focus-within > [aria-label="Message metadata"]:has([data-studio-reaction-bar]) {
-  margin-top: 4px;
-  margin-bottom: 0;
+[data-timeline-row-id]:not(:has([data-message-column="assistant"])) [data-message-action-metadata]:has([data-studio-reaction-bar]) {
+  order: 1;
+}
+div:has(> div > [data-message-action-metadata] [data-studio-reaction-bar]) {
+  min-height: 28px;
+  margin-top: 2px;
+}
+[data-timeline-row-id]:not(:hover):not(:focus-within) [data-message-action-metadata]:has([data-studio-reaction-bar]) [data-studio-reaction-trigger] {
+  opacity: 0;
+  pointer-events: none;
 }
 `.trim();
 
