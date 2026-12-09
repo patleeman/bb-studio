@@ -691,7 +691,6 @@ export function ThreadScreen({
         >
           {forkThreadBanner(thread.id)}
           <TimelineViewportProvider
-            key={thread.id}
             messageIds={messageRowIds}
             threadId={thread.id}
           >
