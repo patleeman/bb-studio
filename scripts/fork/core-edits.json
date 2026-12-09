@@ -168,8 +168,8 @@
     },
     "apps/server/src/services/plugins/plugin-service.ts": {
       "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
-      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone, or its removed non-builtin row, so the bundled copy takes the id; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the dropped source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused.",
-      "budget": 24
+      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone or its removed non-builtin row, and when opted in on a headless server promotes a compatible non-path Studio row; right after loadAll (before artifact GC), rollbackFailedBundledAdoptions restores the prior row and reloads it if an adopted bundle failed to start; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the replaced source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused.",
+      "budget": 25
     },
     "apps/server/src/services/threads/dispatch-attempt.ts": {
       "seam": "import-sync, system-compaction, thread-notices, agent-sender",
@@ -905,6 +905,11 @@
       "seam": "message-metadata-below",
       "intent": "Supports placement=\"below\": renders always-visible flex metadata aligned to the message side (justify-end for user, justify-start for assistant) without double-applying parent bubble/prose insets, using has-[>*>*]:mt-1.5 so empty slots take zero space.",
       "budget": 12
+    },
+    "apps/server/src/services/install/bb-app-artifact.ts": {
+      "seam": "cli-name",
+      "intent": "One fork import (writeStudioCliAliases, studio-cli-aliases.fork.ts) and one call in materializePackagedHostPackage right after chmodding `bb`, so the host-package tarball served to enrolled remote host daemons includes executable `bbs` and `bb-studio` aliases next to `bb`.",
+      "budget": 2
     }
   }
 }
