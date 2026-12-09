@@ -128,4 +128,53 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         XCTAssertFalse(any("feedItemScreen").exists, "Inline action does not push FeedItemScreen")
         XCTAssertTrue(any("feedToastUndo").waitForExistence(timeout: 5), "Undo toast appears after inline triage")
     }
+
+    /// Single-thread Bots hide `+` in the sidebar and are excluded from the New Conversation Bot picker,
+    /// while their Main conversation remains visible and tappable.
+    func testSingleThreadBotHidesPlusAndExcludesFromNewConversationPicker() {
+        launch(["-qaSingleThreadResearch"])
+        XCTAssertTrue(app.openConversations(timeout: 30), "Conversations tab opens")
+
+        let researchHeader = any("botGroupHeader-bot_research")
+        app.scrollConversations(to: researchHeader)
+        XCTAssertTrue(researchHeader.waitForExistence(timeout: 10), "Research group header visible")
+        XCTAssertFalse(app.buttons["botGroupNew-bot_research"].exists, "singleThread Bot hides + button")
+
+        // Main conversation under Research stays visible and tappable
+        let researchMain = any("homeConversation-thr_research_main")
+        app.scrollConversations(to: researchMain)
+        XCTAssertTrue(researchMain.waitForExistence(timeout: 5), "Research Main visible")
+        app.press(researchMain, id: "homeConversation-thr_research_main")
+        XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 15), "Research Main opens")
+
+        // Open New Conversation -> Bot picker excludes Research
+        app.goToConversations()
+        let newButton = app.buttons["conversationsNew"]
+        XCTAssertTrue(newButton.waitForExistence(timeout: 5), "New conversation button")
+        newButton.tap()
+        let botPicker = app.buttons["newConversationBot"]
+        XCTAssertTrue(botPicker.waitForExistence(timeout: 10), "inline bot picker")
+        botPicker.tap()
+        XCTAssertTrue(app.buttons["Juniper"].firstMatch.waitForExistence(timeout: 5), "Juniper in picker")
+        XCTAssertTrue(app.buttons["Home"].firstMatch.exists, "Home in picker")
+        XCTAssertFalse(app.buttons["Research"].firstMatch.exists, "singleThread Research excluded from picker")
+    }
+
+    /// Multi-bot Conversations offers Reorder Bots in the Bot menu and opens the native reorder sheet.
+    func testBotReorderSheetOpensFromBotMenu() {
+        launch()
+        XCTAssertTrue(app.openConversations(timeout: 30), "Conversations tab opens")
+        let switcher = app.buttons["botSwitcher"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10), "Juniper bot menu")
+        switcher.tap()
+        let reorderItem = app.buttons["Reorder Bots"].firstMatch
+        XCTAssertTrue(reorderItem.waitForExistence(timeout: 5), "Reorder Bots menu item")
+        reorderItem.tap()
+        XCTAssertTrue(any("botReorderSheet").waitForExistence(timeout: 5), "Reorder Bots sheet opens")
+        XCTAssertTrue(any("botReorderRow-bot_juniper").exists, "Juniper row in reorder sheet")
+        XCTAssertTrue(any("botReorderRow-bot_home").exists, "Home row in reorder sheet")
+        XCTAssertTrue(any("botReorderRow-bot_research").exists, "Research row in reorder sheet")
+        app.buttons["botReorderDone"].tap()
+        XCTAssertTrue(any("botReorderSheet").waitForNonExistence(timeout: 5), "Reorder Bots sheet closes")
+    }
 }

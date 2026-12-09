@@ -17,6 +17,7 @@ struct ConversationsView: View {
     @State private var removed: Set<String> = []
     @StateObject private var projects = HomeProjects()
     @State private var projectsOpen = false
+    @State private var reorderingBots = false
 
     private var bots: [BotSpace] { store.spaces?.bots ?? [bot] }
     private var multiBot: Bool { bots.count > 1 }
@@ -53,6 +54,9 @@ struct ConversationsView: View {
             if projectsOpen && !projects.loaded { await loadProjects() }
         }
         .onChange(of: allConversationIds) { _, ids in removed.formIntersection(ids) }
+        .sheet(isPresented: $reorderingBots) {
+            BotReorderSheet(store: store)
+        }
         .accessibilityIdentifier("conversationsList")
     }
 
@@ -82,6 +86,7 @@ struct ConversationsView: View {
                 collapsed: isCollapsed,
                 onToggle: { withAnimation(.snappy) { collapse.toggle(sectionBot.id) } },
                 onNew: { router.newConversation(botId: sectionBot.id) },
+                onReorder: multiBot ? { reorderingBots = true } : nil,
                 refresh: { await store.refresh() }
             )
             if !isCollapsed {
@@ -265,6 +270,7 @@ struct BotGroupHeaderRow: View {
     let collapsed: Bool
     let onToggle: () -> Void
     let onNew: () -> Void
+    var onReorder: (() -> Void)? = nil
     var refresh: () async -> Void
     @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
@@ -293,19 +299,21 @@ struct BotGroupHeaderRow: View {
             .accessibilityLabel("\(bot.name), Bot menu")
             .accessibilityIdentifier(isPrimaryShown ? "botSwitcher" : "botGroupMenu-\(bot.id)")
 
-            Button(action: onNew) {
-                Image(systemName: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: compact ? 28 : 32, height: 32)
-                    .contentShape(.rect)
+            if !bot.isSingleThread {
+                Button(action: onNew) {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: compact ? 28 : 32, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New conversation with \(bot.name)")
+                .accessibilityIdentifier("botGroupNew-\(bot.id)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New conversation with \(bot.name)")
-            .accessibilityIdentifier("botGroupNew-\(bot.id)")
 
             if !compact {
-                BotControlsMenu(bot: bot, view: view, refresh: refresh,
+                BotControlsMenu(bot: bot, view: view, refresh: refresh, onReorder: onReorder,
                                 identifier: isPrimaryShown ? "botControls" : "botControls-\(bot.id)")
             }
 
@@ -319,6 +327,11 @@ struct BotGroupHeaderRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(bot.name)")
             .accessibilityIdentifier("botGroupToggle-\(bot.id)")
+        }
+        .contextMenu {
+            if let onReorder {
+                Button(action: onReorder) { Label("Reorder Bots", systemImage: "arrow.up.arrow.down") }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("botGroupHeader-\(bot.id)")
@@ -338,6 +351,10 @@ struct BotGroupHeaderRow: View {
                 router.path = [.theme]
             } label: { Label("Theme", systemImage: "paintpalette") }
                 .accessibilityIdentifier(isPrimaryShown ? "homeTheme" : "homeTheme-\(bot.id)")
+            if let onReorder {
+                Button(action: onReorder) { Label("Reorder Bots", systemImage: "arrow.up.arrow.down") }
+                    .accessibilityIdentifier(isPrimaryShown ? "homeReorderBots" : "homeReorderBots-\(bot.id)")
+            }
             Button { router.path = [.settings] } label: { Label("Settings", systemImage: "gearshape") }
                 .accessibilityIdentifier(isPrimaryShown ? "homeSettings" : "homeSettings-\(bot.id)")
         }
@@ -739,5 +756,76 @@ struct RunningGlyph: View {
         Image(systemName: "circle.dotted")
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
+    }
+}
+
+/// Native iOS drag-to-reorder sheet for Bots when 2+ Bots exist.
+/// Applies optimistic order immediately through `BotSpacesStore.reorderBots(to:)`,
+/// persists via `bot_reorder`, and rolls back with an error message on failure.
+struct BotReorderSheet: View {
+    @ObservedObject var store: BotSpacesStore
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var error: String?
+
+    private var bots: [BotSpace] { store.spaces?.bots ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error {
+                    Section {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("botReorderError")
+                    }
+                }
+                Section {
+                    ForEach(bots) { bot in
+                        HStack(spacing: 12) {
+                            BotAvatar(BotLook(shape: bot.shape, color: bot.color, emoji: bot.avatar), size: 28)
+                            Text(bot.name)
+                                .font(.body.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .deleteDisabled(true)
+                        .accessibilityIdentifier("botReorderRow-\(bot.id)")
+                    }
+                    .onMove(perform: move)
+                } footer: {
+                    Text("Drag Bots to change their order in Conversations.")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Reorder Bots")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("botReorderDone")
+                }
+            }
+            .accessibilityIdentifier("botReorderSheet")
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func move(from source: IndexSet, to destination: Int) {
+        let reordered = BotReorder.moved(bots, fromOffsets: source, toOffset: destination)
+        let newOrder = reordered.map(\.id)
+        guard newOrder != bots.map(\.id) else { return }
+        error = nil
+        let clientURL = app.client.baseURL
+        Task {
+            do {
+                try await store.reorderBots(to: newOrder)
+            } catch {
+                let message = "It didn't reorder Bots: " + BBClient.describe(error, server: clientURL)
+                self.error = message
+                app.flash(message)
+            }
+        }
     }
 }

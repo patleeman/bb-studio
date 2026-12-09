@@ -92,7 +92,8 @@ struct NewThreadView: View {
     }
 
     private var bots: [BotSpace] { spaces.spaces?.bots ?? [] }
-    private var bot: BotSpace? { botId.isEmpty ? nil : bots.first { $0.id == botId } }
+    private var pickableBots: [BotSpace] { BotSpaces.multiThreadBots(in: bots) }
+    private var bot: BotSpace? { botId.isEmpty ? nil : pickableBots.first { $0.id == botId } }
     private var defaults: ExecutionChoice? {
         var result = NewConversationChoice.defaults(bot: profilePreset, project: projectDefaults)
         if let mode = profile?.permissionMode {
@@ -129,6 +130,7 @@ struct NewThreadView: View {
             .navigationTitle(bot == nil ? "New thread" : "New conversation")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
+                sanitizeSingleThreadBot()
                 restoreDraft()
                 // On landing, as on the desktop's New page; with profiles, again once the page has drawn.
                 if usesProfiles { settleFocus() } else { focused = true }
@@ -142,6 +144,7 @@ struct NewThreadView: View {
                                            switchBot: switchBot))
             .modifier(TalkDraft(talk: talk, draft: $text, typed: $talkTyped))
             .onChange(of: botId) { _, _ in botChanged() }
+            .onChange(of: bots) { _, _ in sanitizeSingleThreadBot() }
             .modifier(TalkLifecycle(talk: talk))
             .onChange(of: talk.error) { _, error in if let error { self.error = error } }
             // Its loads, one level of the view's type (`NewThreadLoads`).
@@ -226,12 +229,18 @@ struct NewThreadView: View {
         }
     }
 
+    private func sanitizeSingleThreadBot() {
+        guard !botId.isEmpty, let current = bots.first(where: { $0.id == botId }), current.isSingleThread else { return }
+        botId = BotSpaces.initialNewConversationBotId(requested: botId, shown: shownBotId, bots: bots)
+    }
+
     private func apply(_ profile: AskProfile, resetPicks: Bool, preserveBot: Bool = false) {
         if resetPicks { picks = ExecutionChoice() }
         guard !profile.readOnly, !preserveBot else { return }
-        let wanted = NewConversationProfile.botId(profile, shown: shownBotId)
+        let rawWanted = NewConversationProfile.botId(profile, shown: shownBotId)
+        let wanted = BotSpaces.initialNewConversationBotId(requested: rawWanted, shown: shownBotId, bots: bots)
         // A Bot this server doesn't list: stay with the one shown.
-        guard wanted.isEmpty || bots.isEmpty || bots.contains(where: { $0.id == wanted }) else { return }
+        guard wanted.isEmpty || bots.isEmpty || pickableBots.contains(where: { $0.id == wanted }) else { return }
         if botId != wanted {
             if !resetPicks { keepPicksOnSwitch = true }
             botId = wanted
@@ -376,7 +385,7 @@ struct NewThreadView: View {
                 if let settings = profileSettings, let profile {
                     NewProfileChip(settings: settings, current: profile, pick: pick)
                 }
-                if !bots.isEmpty { withChip }
+                if !pickableBots.isEmpty { withChip }
                 // A read-only chat has no project or workspace to pick: Studio runs it.
                 if !instant {
                     projectChip
@@ -450,7 +459,7 @@ struct NewThreadView: View {
     private var withChip: some View {
         let labelText = Self.botChipTitle(instant: instant, botName: bot?.name)
         return Menu {
-            ForEach(bots) { each in
+            ForEach(pickableBots) { each in
                 Button { pickBot(each.id) } label: {
                     if !instant && botId == each.id {
                         Label(each.name, systemImage: "checkmark")

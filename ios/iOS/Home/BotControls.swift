@@ -29,6 +29,7 @@ struct BotControlsMenu: View {
     let bot: BotSpace
     let view: BotThreadsView?
     var refresh: () async -> Void
+    var onReorder: (() -> Void)? = nil
     var identifier: String = "botControls"
     @EnvironmentObject private var app: AppModel
     @State private var stopping = false
@@ -39,6 +40,10 @@ struct BotControlsMenu: View {
     var body: some View {
         Menu {
             MemoryMenuItem(botId: bot.id, id: "botMemory")
+            if let onReorder {
+                Button(action: onReorder) { Label("Reorder Bots", systemImage: "arrow.up.arrow.down") }
+                    .accessibilityIdentifier("botReorder")
+            }
             Divider()
             if bot.paused {
                 Button { act(.resume) } label: { Label("Resume \(bot.name)", systemImage: "play") }
@@ -49,24 +54,26 @@ struct BotControlsMenu: View {
             }
             Button(role: .destructive) { stopping = true } label: { Label("Stop…", systemImage: "stop") }
                 .accessibilityIdentifier("botStop")
-            Divider()
-            Menu {
-                ForEach(view?.conversations.filter { $0.forkedFrom == nil || $0.isMain } ?? []) { conversation in
-                    Button {
-                        guard conversation.threadId != mainId else { return }
-                        run("It didn't change the Main") { try await app.client.makeMain(botId: bot.id, threadId: conversation.threadId) }
-                    } label: {
-                        if conversation.threadId == mainId {
-                            Label(conversation.title.isEmpty ? "Main" : conversation.title, systemImage: "checkmark")
-                        } else {
-                            Text(conversation.title.isEmpty ? "Untitled" : conversation.title)
+            if !bot.isSingleThread {
+                Divider()
+                Menu {
+                    ForEach(view?.conversations.filter { $0.forkedFrom == nil || $0.isMain } ?? []) { conversation in
+                        Button {
+                            guard conversation.threadId != mainId else { return }
+                            run("It didn't change the Main") { try await app.client.makeMain(botId: bot.id, threadId: conversation.threadId) }
+                        } label: {
+                            if conversation.threadId == mainId {
+                                Label(conversation.title.isEmpty ? "Main" : conversation.title, systemImage: "checkmark")
+                            } else {
+                                Text(conversation.title.isEmpty ? "Untitled" : conversation.title)
+                            }
                         }
                     }
-                }
-            } label: { Label("Main conversation", systemImage: "star") }
-                .accessibilityIdentifier("botMainPicker")
-            Button { startingMain = true } label: { Label("New Main", systemImage: "plus.bubble") }
-                .accessibilityIdentifier("botNewMain")
+                } label: { Label("Main conversation", systemImage: "star") }
+                    .accessibilityIdentifier("botMainPicker")
+                Button { startingMain = true } label: { Label("New Main", systemImage: "plus.bubble") }
+                    .accessibilityIdentifier("botNewMain")
+            }
         } label: {
             Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(.rect)
         }

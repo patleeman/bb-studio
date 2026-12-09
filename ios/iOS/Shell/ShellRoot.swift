@@ -405,7 +405,8 @@ struct ShellDestination: View {
         case .feedItem(let id): FeedItemScreen(itemId: id, store: FeedStore.shared(botId: effectiveFeedBotId, client: app.client))
         case .feedSnoozed: FeedSnoozedScreen(store: FeedStore.shared(botId: effectiveFeedBotId, client: app.client))
         case .newConversation(let text, let targetBotId):
-            NewThreadView(text: text, botId: targetBotId ?? bot.id, explicitBot: targetBotId != nil, keepsDraft: true) { id, botId in
+            let initialBotId = BotSpaces.initialNewConversationBotId(requested: targetBotId, shown: bot.id, bots: store.spaces?.bots ?? [bot])
+            NewThreadView(text: text, botId: initialBotId, explicitBot: targetBotId != nil, keepsDraft: true) { id, botId in
                 started(id, botId: botId)
             }
         default:

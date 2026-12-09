@@ -166,6 +166,32 @@ final class BotSpacesStore: ObservableObject {
         await flush()
     }
 
+    /// Optimistically reorders Bots in the sidebar, persists via `bot_reorder`, refreshes on success,
+    /// and rolls back to the previous order on failure.
+    func reorderBots(to botIds: [String]) async throws {
+        guard let previous = spaces, previous.bots.count > 1 else { return }
+        let reordered = BotReorder.applying(order: botIds, to: previous.bots)
+        let nextOrder = reordered.map(\.id)
+        guard nextOrder != previous.bots.map(\.id) else { return }
+
+        var optimistic = previous
+        optimistic.bots = reordered
+        spaces = optimistic
+        BotSpacesCache.saveSpaces(optimistic, serverURL: serverURL)
+
+        guard let client, client.baseURL == serverURL else { return }
+        do {
+            try await client.reorderBots(nextOrder)
+            await refresh()
+        } catch {
+            if spaces?.bots.map(\.id) == nextOrder {
+                spaces = previous
+                BotSpacesCache.saveSpaces(previous, serverURL: serverURL)
+            }
+            throw error
+        }
+    }
+
     /// `paced`: a change signal's refresh, which the energy gate may hold while the phone is idle.
     private func schedule(spaces: Bool = false, views: Set<String> = [], paced: Bool = false) {
         spacesDirty = spacesDirty || spaces

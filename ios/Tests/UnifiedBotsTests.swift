@@ -309,4 +309,169 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertFalse(readOnlyOnly.allowed)
         XCTAssertNil(readOnlyOnly.switchToProfileId)
     }
+
+    // MARK: Bot reordering (`bot_reorder`)
+
+    func testReorderBotsRPCEncodingAndDecoding() async throws {
+        let recorded = LockBox<(method: String, path: String, body: JSONValue?)?>(nil)
+        let client = BBClient(baseURL: server)
+        client.transport = { method, path, body in
+            let decoded = try body.map { try JSONDecoder().decode(JSONValue.self, from: $0) }
+            recorded.set((method, path, decoded))
+            return (200, Data(#"{"ok":true,"result":{"ok":true}}"#.utf8))
+        }
+
+        try await client.reorderBots(["bot_c", "bot_a", "bot_b"])
+        let call = try XCTUnwrap(recorded.get())
+        XCTAssertEqual(call.method, "POST")
+        XCTAssertTrue(call.path.hasSuffix("/rpc/bot_reorder"), "path: \(call.path)")
+        XCTAssertEqual(call.body?["botIds"]?.arrayValue?.compactMap(\.stringValue), ["bot_c", "bot_a", "bot_b"])
+
+        // ok: false throws
+        client.transport = { _, _, _ in
+            (200, Data(#"{"ok":true,"result":{"ok":false}}"#.utf8))
+        }
+        do {
+            try await client.reorderBots(["bot_a", "bot_b"])
+            XCTFail("Expected reorderBots to throw when ok is false")
+        } catch {
+            // Expected
+        }
+
+        // HTTP error throws
+        client.transport = { _, _, _ in
+            (500, Data(#"{"ok":false,"error":{"message":"db locked"}}"#.utf8))
+        }
+        do {
+            try await client.reorderBots(["bot_a", "bot_b"])
+            XCTFail("Expected reorderBots to throw on HTTP 500")
+        } catch {
+            // Expected
+        }
+    }
+
+    func testBotReorderPureLogic() throws {
+        let bots = try Self.makeSpaces().bots
+        XCTAssertEqual(bots.map(\.id), ["bot_a", "bot_b", "bot_c"])
+
+        // Move first to end
+        let firstToEnd = BotReorder.moved(bots, fromOffsets: IndexSet(integer: 0), toOffset: 3)
+        XCTAssertEqual(firstToEnd.map(\.id), ["bot_b", "bot_c", "bot_a"])
+
+        // Move last to top
+        let lastToTop = BotReorder.moved(bots, fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        XCTAssertEqual(lastToTop.map(\.id), ["bot_c", "bot_a", "bot_b"])
+
+        // Move middle to top
+        let middleToTop = BotReorder.moved(bots, fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        XCTAssertEqual(middleToTop.map(\.id), ["bot_b", "bot_a", "bot_c"])
+
+        // Applying partial order with duplicates & unknown IDs preserves omitted bots in prior order
+        let applied = BotReorder.applying(order: ["bot_c", "bot_unknown", "bot_c"], to: bots)
+        XCTAssertEqual(applied.map(\.id), ["bot_c", "bot_a", "bot_b"])
+    }
+
+    @MainActor
+    func testBotSpacesStoreReorderOptimisticSuccessAndRollbackOnFailure() async throws {
+        let spaces = try Self.makeSpaces()
+        let shouldFail = LockBox<Bool>(false)
+        let savedOrder = LockBox<[String]>(["bot_a", "bot_b", "bot_c"])
+
+        let client = BBClient(baseURL: server)
+        client.transport = { _, path, body in
+            let method = String(path.split(separator: "/").last ?? "")
+            let input = try body.map { try JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
+            switch method {
+            case "bot_reorder":
+                if shouldFail.get() {
+                    return (500, Data(#"{"ok":false,"error":{"message":"reorder failed"}}"#.utf8))
+                }
+                let ids = input["botIds"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                savedOrder.set(ids)
+                return (200, Data(#"{"ok":true,"result":{"ok":true}}"#.utf8))
+            case "bot_spaces":
+                let order = savedOrder.get()
+                let items: [String: String] = [
+                    "bot_a": #"{"id":"bot_a","name":"Ada","avatar":"A","primary":true,"mainThreadId":"thr_a_main","needsYou":false,"activity":{"turn":false,"workers":1}}"#,
+                    "bot_b": #"{"id":"bot_b","name":"Bea","avatar":"B","primary":false,"mainThreadId":"thr_b_main","needsYou":true,"activity":{"turn":true,"workers":0}}"#,
+                    "bot_c": #"{"id":"bot_c","name":"Cy","avatar":"C","primary":false,"mainThreadId":"thr_c_main","needsYou":false,"state":"paused","activity":{"turn":false,"workers":0}}"#,
+                ]
+                let json = #"{"bots":[\#(order.compactMap { items[$0] }.joined(separator: ","))],"currentBotId":"bot_a"}"#
+                return (200, Data(#"{"ok":true,"result":\#(json)}"#.utf8))
+            default:
+                return (200, Data(#"{"ok":true,"result":{}}"#.utf8))
+            }
+        }
+
+        let store = BotSpacesStore(serverURL: server, gate: EnergyGate(watchKeyboard: false))
+        store.attach(client: client, realtime: nil)
+        store.seedForDemo(spaces, views: [:])
+
+        // Success path
+        try await store.reorderBots(to: ["bot_c", "bot_a", "bot_b"])
+        XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_c", "bot_a", "bot_b"])
+        XCTAssertEqual(BotSpacesCache.loadSpaces(serverURL: server)?.bots.map(\.id), ["bot_c", "bot_a", "bot_b"])
+
+        // Failure path rolls back state and cache
+        shouldFail.set(true)
+        do {
+            try await store.reorderBots(to: ["bot_b", "bot_c", "bot_a"])
+            XCTFail("Expected reorderBots to throw on server error")
+        } catch {
+            // Expected
+        }
+        XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_c", "bot_a", "bot_b"], "rolled back to previous order")
+        XCTAssertEqual(BotSpacesCache.loadSpaces(serverURL: server)?.bots.map(\.id), ["bot_c", "bot_a", "bot_b"], "cache rolled back")
+    }
+
+    // MARK: Single-thread (Main only) Dot Bots
+
+    func testSingleThreadBotDecodingAndFiltering() throws {
+        let json = #"""
+            {"bots":[
+              {"id":"bot_dot","name":"Dot","avatar":"●","primary":true,"mainThreadId":"thr_dot_main","needsYou":false,"singleThread":true,"activity":{"turn":false,"workers":0}},
+              {"id":"bot_juniper","name":"Juniper","avatar":"🌿","primary":false,"mainThreadId":"thr_j_main","needsYou":false,"singleThread":false,"activity":{"turn":false,"workers":0}},
+              {"id":"bot_legacy","name":"Legacy","avatar":"🤖","primary":false,"mainThreadId":"thr_l_main","needsYou":false,"activity":{"turn":false,"workers":0}}
+            ],"currentBotId":"bot_dot"}
+            """#
+        let spaces = BotSpaces(try JSONDecoder().decode(Studio.BotSpacesOutput.self, from: Data(json.utf8)))
+        XCTAssertEqual(spaces.bots.count, 3)
+        XCTAssertTrue(spaces.bots[0].isSingleThread)
+        XCTAssertFalse(spaces.bots[1].isSingleThread)
+        XCTAssertFalse(spaces.bots[2].isSingleThread)
+
+        // Filtering excludes singleThread == true bots
+        let pickable = BotSpaces.multiThreadBots(in: spaces.bots)
+        XCTAssertEqual(pickable.map(\.id), ["bot_juniper", "bot_legacy"])
+
+        // Initial Bot resolution falls back from a singleThread bot to first multi-thread bot
+        XCTAssertEqual(BotSpaces.initialNewConversationBotId(requested: nil, shown: "bot_dot", bots: spaces.bots), "bot_juniper")
+        XCTAssertEqual(BotSpaces.initialNewConversationBotId(requested: "bot_dot", shown: "bot_dot", bots: spaces.bots), "bot_juniper")
+        XCTAssertEqual(BotSpaces.initialNewConversationBotId(requested: "bot_legacy", shown: "bot_dot", bots: spaces.bots), "bot_legacy")
+        XCTAssertEqual(BotSpaces.initialNewConversationBotId(requested: "", shown: "bot_dot", bots: spaces.bots), "")
+
+        // When ALL bots are single-thread, falls back to "" (Plain thread)
+        let onlyDot = [spaces.bots[0]]
+        XCTAssertTrue(BotSpaces.multiThreadBots(in: onlyDot).isEmpty)
+        XCTAssertEqual(BotSpaces.initialNewConversationBotId(requested: nil, shown: "bot_dot", bots: onlyDot), "")
+    }
+}
+
+private final class LockBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+
+    init(_ value: T) { self.value = value }
+
+    func get() -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ next: T) {
+        lock.lock()
+        value = next
+        lock.unlock()
+    }
 }

@@ -101,7 +101,7 @@ final class ShareModel: ObservableObject {
         }
         if let main = bot.mainThreadId(in: view) {
             destination = .conversation(botId: bot.id, threadId: main)
-        } else {
+        } else if !bot.isSingleThread {
             destination = .newConversation(botId: bot.id)
         }
     }
@@ -283,7 +283,7 @@ struct ShareView: View {
                                     .lineLimit(1)
                                     .tag(ShareModel.Destination?.some(.conversation(botId: model.botId ?? "", threadId: conversation.threadId)))
                             }
-                            if let botId = model.botId {
+                            if let botId = model.botId, model.bot?.isSingleThread != true {
                                 Label("New conversation", systemImage: "plus.bubble")
                                     .tag(ShareModel.Destination?.some(.newConversation(botId: botId)))
                             }

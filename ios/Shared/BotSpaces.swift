@@ -29,8 +29,11 @@ public struct BotSpace: Codable, Hashable, Sendable, Identifiable {
     public var activity: Activity
     /// Paused or stopped (`bot_pause`, `bot_stop`): it takes no new work until resumed. Nil on an older Studio.
     public var state: String?
+    /// Single-thread (Main only) mode, e.g. ChatGPT Dot Bots: no extra conversations. Nil on an older Studio.
+    public var singleThread: Bool?
 
     public var paused: Bool { state == "paused" || state == "stopped" }
+    public var isSingleThread: Bool { singleThread == true }
 
     public init?(_ wire: Studio.BotSpacesOutputBotsItem) {
         guard let id = wire.id, !id.isEmpty else { return nil }
@@ -62,6 +65,7 @@ public struct BotSpace: Codable, Hashable, Sendable, Identifiable {
         case .unknown(let value): value
         case nil: nil
         }
+        singleThread = wire.singleThread
     }
 
     public func presenceState(live view: BotThreadsView? = nil) -> BotPresenceState {
@@ -93,6 +97,63 @@ public struct BotSpaces: Codable, Hashable, Sendable {
         bots.first { $0.id == currentBotId } ?? bots.first(where: \.primary) ?? bots.first
     }
 
+    /// Bots that support starting additional conversations (excludes `singleThread == true` Bots).
+    public static func multiThreadBots(in bots: [BotSpace]) -> [BotSpace] {
+        bots.filter { !$0.isSingleThread }
+    }
+
+    /// Resolves the initial Bot ID for New Conversation so a `singleThread` Bot is never pre-selected.
+    /// Falls back to the first multi-thread Bot, or `""` (Plain thread) when all Bots are single-thread.
+    public static func initialNewConversationBotId(requested: String?, shown: String?, bots: [BotSpace]) -> String {
+        let candidate = requested ?? shown ?? ""
+        guard !candidate.isEmpty else { return "" }
+        if let match = bots.first(where: { $0.id == candidate }), match.isSingleThread {
+            return multiThreadBots(in: bots).first?.id ?? ""
+        }
+        return candidate
+    }
+}
+
+public enum BotReorder {
+    /// Reorders `bots` using SwiftUI `List`/`ForEach` `onMove` semantics (`fromOffsets`, `toOffset`).
+    public static func moved(_ bots: [BotSpace], fromOffsets source: IndexSet, toOffset destination: Int) -> [BotSpace] {
+        let validSource = source.filter { $0 >= 0 && $0 < bots.count }
+        guard !validSource.isEmpty else { return bots }
+        let moving = validSource.map { bots[$0] }
+        let removedBeforeDestination = validSource.filter { $0 < destination }.count
+        var remaining: [BotSpace] = []
+        remaining.reserveCapacity(bots.count - moving.count)
+        for (index, bot) in bots.enumerated() where !source.contains(index) {
+            remaining.append(bot)
+        }
+        let insertionIndex = min(max(0, destination - removedBeforeDestination), remaining.count)
+        remaining.insert(contentsOf: moving, at: insertionIndex)
+        return remaining
+    }
+
+    /// Reorders `bots` to match `botIds`; unknown or duplicate IDs are ignored and omitted Bots follow in their previous order.
+    public static func applying(order botIds: [String], to bots: [BotSpace]) -> [BotSpace] {
+        let byId = Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) })
+        var ordered: [BotSpace] = []
+        var seen: Set<String> = []
+        ordered.reserveCapacity(bots.count)
+        for id in botIds {
+            guard let bot = byId[id], seen.insert(id).inserted else { continue }
+            ordered.append(bot)
+        }
+        for bot in bots where seen.insert(bot.id).inserted {
+            ordered.append(bot)
+        }
+        return ordered
+    }
+}
+
+public struct BotReorderResponse: Codable, Hashable, Sendable {
+    public var ok: Bool
+
+    public init(ok: Bool) {
+        self.ok = ok
+    }
 }
 
 public struct BotConversation: Codable, Hashable, Sendable, Identifiable {
@@ -378,6 +439,18 @@ extension BBClient {
     public func botThreadsView(botId: String?) async throws -> BotThreadsView {
         let output: Studio.BotThreadsViewOutput = try await rpc("studio", Studio.Method.bot_threads_view, Self.scoped(botId))
         return BotThreadsView(output)
+    }
+
+    /// Persists a custom sidebar order for Bots (`bot_reorder`).
+    public func reorderBots(_ botIds: [String]) async throws {
+        let output: BotReorderResponse = try await rpc(
+            "studio",
+            "bot_reorder",
+            .object(["botIds": .array(botIds.map(JSONValue.string))])
+        )
+        guard output.ok else {
+            throw BBError(status: 0, message: "Server did not confirm Bot reorder.")
+        }
     }
 }
 
