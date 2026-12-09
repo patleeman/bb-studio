@@ -99,12 +99,13 @@ export class McpToolRegistry {
     return this.tools.get(name);
   }
 
-  list(): Array<Record<string, unknown>> {
+  list(includeOAuthSchemes = true): Array<Record<string, unknown>> {
     const out: Array<Record<string, unknown>> = [];
     for (const tool of this.tools.values()) {
-      const securitySchemes = tool.requiredScope
-        ? [{ type: "oauth2", scopes: [tool.requiredScope] }]
-        : undefined;
+      const securitySchemes =
+        includeOAuthSchemes && tool.requiredScope
+          ? [{ type: "oauth2", scopes: [tool.requiredScope] }]
+          : undefined;
       out.push({
         name: tool.name,
         description: tool.description,
@@ -822,6 +823,15 @@ export class DotBridgeServer {
       case "ping":
         return {};
 
+      case "resources/list":
+        return { resources: [] };
+
+      case "resources/templates/list":
+        return { resourceTemplates: [] };
+
+      case "prompts/list":
+        return { prompts: [] };
+
       case "events/list": {
         this.requireScope(scopes, "events:read");
         if (params.cursor !== undefined && params.cursor !== null) {
@@ -846,7 +856,9 @@ export class DotBridgeServer {
       }
 
       case "tools/list": {
-        return { tools: this.tools.list() };
+        return {
+          tools: this.tools.list(!this.store.getConfig().tunnelNoAuth),
+        };
       }
 
       case "tools/call": {
