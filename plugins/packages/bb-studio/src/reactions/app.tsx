@@ -188,8 +188,9 @@ export function registerReactionsApp(app: PluginAppBuilder) {
       component: MessageReactionBar,
     });
   } catch {
+    // Older hosts record the slot id before validating placement, so the fallback must use a distinct id.
     app.slots.experimental_messageMetadata?.({
-      id: "message-reactions",
+      id: "message-reactions-fallback",
       placement: "actionRow",
       component: MessageReactionBar,
     });

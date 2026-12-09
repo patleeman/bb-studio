@@ -445,7 +445,8 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     );
     expect(contentScripts.find((script) => script.id === "message-reactions-bar-style")).toBeUndefined();
 
-    // Older hosts that reject placement "below" fall back cleanly to "actionRow"
+    // Older hosts record the slot id before validating placement, so fallback uses a distinct id
+    const seenIds = new Set<string>();
     const legacySlots: Array<{ id: string; placement?: string }> = [];
     const legacyApp = {
       slots: {
@@ -453,6 +454,8 @@ describe("MessageReactionBar and MessageReactionAction", () => {
         messageDirective: vi.fn(),
         experimental_appOverlay: vi.fn(),
         experimental_messageMetadata: vi.fn((reg: { id: string; placement?: string }) => {
+          if (seenIds.has(reg.id)) throw new Error(`duplicate id "${reg.id}"`);
+          seenIds.add(reg.id);
           if (reg.placement === "below") throw new Error('unsupported placement "below"');
           legacySlots.push(reg);
         }),
@@ -462,7 +465,7 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     registerReactionsApp(legacyApp as never);
     expect(legacySlots).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: "message-reactions", placement: "actionRow" }),
+        expect.objectContaining({ id: "message-reactions-fallback", placement: "actionRow" }),
         expect.objectContaining({ id: "message-reactions-add", placement: "actionRow" }),
       ]),
     );
