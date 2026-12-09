@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../migrations";
 import { latestUserMessageId, setupMessageReactions } from "./badges-server";
-import { MESSAGE_REACTIONS_CHANNEL } from "./contract";
+import { BUFO_DATA_URL, BUFO_SMOL_BASE_URL, BufoPackService } from "./bufo-pack";
+import { BUFO_IMAGE_HTTP_ROUTE, MESSAGE_REACTIONS_CHANNEL, type ReactionPackId } from "./contract";
 
 type RegisteredTool = {
   name: string;
@@ -21,6 +25,8 @@ afterEach(async () => {
 function createServerFixture(options?: {
   timelineRows?: unknown[];
   resolveActor?: (threadId: string) => string | null | undefined;
+  defaultPack?: ReactionPackId;
+  bufoPack?: BufoPackService;
 }) {
   const timeline = vi.fn(async () => ({ rows: options?.timelineRows ?? [] }));
   const host = createFakePluginHost({
@@ -41,18 +47,22 @@ function createServerFixture(options?: {
     return origPublish(channel, payload);
   }) as typeof host.bb.realtime.publish;
 
-  const { store } = setupMessageReactions({
+  const { store, bufoPack } = setupMessageReactions({
     bb: host.bb,
     db,
     resolveActor: options?.resolveActor ?? (() => "bot_main"),
+    getDefaultPack: () => options?.defaultPack ?? "bufo",
+    bufoPack: options?.bufoPack,
   });
 
   const tools = (host.harness.registrations as unknown as { agentTools: RegisteredTool[] }).agentTools;
   const reactTool = tools.find((t) => t.name === "message_react")!;
   const callRpc = (method: string, input: unknown) =>
     (host.harness as unknown as { callRpc(m: string, i: unknown): Promise<unknown> }).callRpc(method, input);
+  const fetchHttp = (method: string, path: string) =>
+    host.harness.behavior.fetchHttp(method, path);
 
-  return { store, reactTool, callRpc, published, timeline };
+  return { store, bufoPack, reactTool, callRpc, fetchHttp, published, timeline };
 }
 
 describe("message reactions server RPCs and message_react tool", () => {
@@ -186,5 +196,66 @@ describe("message reactions server RPCs and message_react tool", () => {
     const result = await reactTool.execute({ emoji: "👍" }, { threadId: "thr_empty" });
     expect(result).toMatch(/couldn't find a user message/i);
     expect(published).toHaveLength(0);
+  });
+
+  it("serves reaction_packs RPC and cached Bufo images over the HTTP route", async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), "studio-bufo-route-"));
+    try {
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02]);
+      const bufoPack = new BufoPackService({
+        cacheDir,
+        guardOptions: {
+          resolve: async () => ["93.184.216.34"],
+          transport: async (url) => {
+            if (url.toString() === BUFO_DATA_URL) {
+              return new Response(
+                JSON.stringify({
+                  tags: ["core", "approve"],
+                  bufos: [{ id: "bufo-approve", fileType: "png", tags: ["core", "approve"] }],
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              );
+            }
+            if (url.toString() === `${BUFO_SMOL_BASE_URL}/bufo-approve.png`) {
+              return new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+            }
+            return new Response("Not found", { status: 404 });
+          },
+        },
+      });
+
+      const { callRpc, fetchHttp } = createServerFixture({ defaultPack: "bufo", bufoPack });
+
+      const packs = await callRpc("reaction_packs", {});
+      expect(packs).toEqual({
+        defaultPack: "bufo",
+        packs: [
+          {
+            id: "bufo",
+            label: "Bufos",
+            entries: [
+              {
+                id: "bufo-approve",
+                shortcode: ":bufo-approve:",
+                tags: ["core", "approve"],
+                imageUrl: "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo-approve",
+              },
+            ],
+          },
+          { id: "emoji", label: "Emojis" },
+        ],
+      });
+
+      const okRes = await fetchHttp("GET", `${BUFO_IMAGE_HTTP_ROUTE}?id=bufo-approve`);
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get("content-type")).toBe("image/png");
+      expect(okRes.headers.get("cache-control")).toBe("public, max-age=604800, immutable");
+      expect(new Uint8Array(await okRes.arrayBuffer())).toEqual(pngBytes);
+
+      const badRes = await fetchHttp("GET", `${BUFO_IMAGE_HTTP_ROUTE}?id=..%2Fsecret`);
+      expect(badRes.status).toBe(404);
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
   });
 });

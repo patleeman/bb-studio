@@ -1,12 +1,26 @@
 // Server wiring for persistent emoji reactions on thread messages:
-// - Studio RPCs (`reactions.list`, `reactions.toggle`)
+// - Studio RPCs (`reactions.list`, `reactions.toggle`, `reaction_packs`)
+// - Cached Bufo image proxy route (`GET /emoji-packs/bufo?id=<encoded-id>`)
 // - Realtime event publishing (`message-reactions`)
 // - Agent tool (`message_react`)
+import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { DEFAULT_BOT_REACTION_ACTOR, MessageReactionStore, USER_REACTION_ACTOR } from "./badges-store";
-import { MESSAGE_REACTIONS_CHANNEL, reactionsRpcContract } from "./contract";
+import { STUDIO_PLUGIN_ID } from "../kit/contract";
+import {
+  DEFAULT_BOT_REACTION_ACTOR,
+  MAX_REACTION_EMOJI_LENGTH,
+  MessageReactionStore,
+  USER_REACTION_ACTOR,
+} from "./badges-store";
+import { BufoPackService } from "./bufo-pack";
+import {
+  BUFO_IMAGE_HTTP_ROUTE,
+  MESSAGE_REACTIONS_CHANNEL,
+  reactionsRpcContract,
+  type ReactionPackId,
+} from "./contract";
 
 export const MESSAGE_REACTION_TOOLS = ["message_react"] as const;
 
@@ -57,14 +71,48 @@ export interface MessageReactionsWiringDeps {
   db: Database.Database;
   /** Optional actor identifier for agent reactions in a thread (defaults to `"bot"`). */
   resolveActor?: (threadId: string) => string | null | undefined;
+  /** Default pack returned by `reaction_packs` (defaults to `"bufo"`). */
+  getDefaultPack?: () => ReactionPackId;
+  /** Injectable Bufo pack service (tests can pass a custom instance). */
+  bufoPack?: BufoPackService;
   now?: () => number;
 }
 
-export function setupMessageReactions({ bb, db, resolveActor, now }: MessageReactionsWiringDeps) {
+export function setupMessageReactions({
+  bb,
+  db,
+  resolveActor,
+  getDefaultPack,
+  bufoPack: injectedBufoPack,
+  now,
+}: MessageReactionsWiringDeps) {
   const store = new MessageReactionStore(db, now);
+  const bufoPack =
+    injectedBufoPack ??
+    new BufoPackService({
+      cacheDir: join(bb.server.experimental_dataDir, "plugins", STUDIO_PLUGIN_ID, "emoji-packs", "bufo"),
+      now,
+      log: bb.log,
+    });
   const publish = (threadId: string, messageId: string) => {
     bb.realtime.publish(MESSAGE_REACTIONS_CHANNEL, { threadId, messageId });
   };
+
+  bb.http.route("GET", BUFO_IMAGE_HTTP_ROUTE, async (context) => {
+    const id = context.req.query("id") ?? "";
+    const result = await bufoPack.getImage(id);
+    if (!result.ok) {
+      return context.text(result.reason, result.status);
+    }
+    return new Response(new Uint8Array(result.bytes), {
+      status: 200,
+      headers: {
+        "content-type": result.contentType,
+        "cache-control": "public, max-age=604800, immutable",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  });
 
   bb.rpc.register(reactionsRpcContract, {
     "reactions.list": async ({ threadId }) => ({
@@ -84,12 +132,23 @@ export function setupMessageReactions({ bb, db, resolveActor, now }: MessageReac
         reactions: result.reactions,
       };
     },
+    reaction_packs: async () => {
+      const entries = await bufoPack.listPackEntries();
+      const defaultPack: ReactionPackId = getDefaultPack?.() === "emoji" ? "emoji" : "bufo";
+      return {
+        defaultPack,
+        packs: [
+          { id: "bufo" as const, label: "Bufos", entries },
+          { id: "emoji" as const, label: "Emojis" },
+        ],
+      };
+    },
   });
 
   bb.agents.registerTool({
     name: "message_react",
     description:
-      "React to a message with an emoji badge (like 🐸 or 👍) without sending a reply. Useful when a lightweight reaction says enough (pair with [PASS] if no text reply is needed).",
+      "React to a message with an emoji badge (like 🐸, 👍, or a Bufo shortcode like :bufo-approve:) without sending a reply. Useful when a lightweight reaction says enough (pair with [PASS] if no text reply is needed).",
     parameters: z.object({
       messageId: z
         .string()
@@ -102,8 +161,8 @@ export function setupMessageReactions({ bb, db, resolveActor, now }: MessageReac
         .string()
         .trim()
         .min(1)
-        .max(32)
-        .describe("Emoji to react with (for example 🐸, 👍, 🩷, ✅)."),
+        .max(MAX_REACTION_EMOJI_LENGTH)
+        .describe("Emoji or Bufo shortcode to react with (for example 🐸, 👍, :bufo-approve:)."),
       remove: z
         .boolean()
         .optional()
@@ -145,5 +204,5 @@ export function setupMessageReactions({ bb, db, resolveActor, now }: MessageReac
     },
   });
 
-  return { store };
+  return { store, bufoPack };
 }

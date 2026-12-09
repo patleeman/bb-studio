@@ -6,7 +6,7 @@ import type { MessageReactionBadge } from "./contract";
 
 export const USER_REACTION_ACTOR = "user";
 export const DEFAULT_BOT_REACTION_ACTOR = "bot";
-export const MAX_REACTION_EMOJI_LENGTH = 32;
+export const MAX_REACTION_EMOJI_LENGTH = 128;
 export const MAX_REACTION_ACTOR_LENGTH = 120;
 
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;

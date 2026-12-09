@@ -60,6 +60,7 @@ export const STUDIO_SETTINGS = {
   appCards: { group: "replies", type: "boolean", label: "App cards", description: "Agents show saved and interactive apps with ::app instead of ::artifact and ::mini. Applies to sessions started after the change.", default: false },
   explore_replyItems: { group: "replies", type: "string", label: "Your usual quick replies", description: "Emoji and label pairs, such as “👍 Looks good”, separated by commas or lines.", default: DEFAULT_REPLIES.join(", "), maxLength: 10_000 },
   emojiItems: { group: "replies", type: "string", label: "Reactions", description: "Up to eight emoji and label pairs, separated by commas or lines. Empty hides them.", default: DEFAULT_EMOJI_ITEMS, maxLength: 2000, multiline: true },
+  reactionDefaultPack: { group: "replies", type: "select", label: "Default reaction pack", description: "Which emoji pack opens first in the reaction picker (Bufos or regular emojis).", options: ["bufo", "emoji"], optionLabels: { bufo: "Bufos", emoji: "Regular emojis" }, default: "bufo" },
   showInSelectionMenu: { group: "replies", type: "boolean", label: "Show reactions when you select text", description: "In the menu that opens when you select text, and the right-click menu.", default: true },
   showInAssistantBar: { group: "replies", type: "boolean", label: "Show reactions under Studio’s replies", default: true },
   showInUserBar: { group: "replies", type: "boolean", label: "Show reactions under your messages", default: true },

@@ -61753,7 +61753,7 @@
                   "emoji": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 32
+                    "maxLength": 128
                   },
                   "count": {
                     "type": "integer",
@@ -61807,7 +61807,7 @@
           "emoji": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 32
+            "maxLength": 128
           }
         },
         "required": [
@@ -61834,7 +61834,7 @@
                 "emoji": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 32
+                  "maxLength": 128
                 },
                 "count": {
                   "type": "integer",
@@ -61867,6 +61867,84 @@
           "messageId",
           "added",
           "reactions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reaction_packs": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {}
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "defaultPack": {
+            "type": "string",
+            "enum": [
+              "bufo",
+              "emoji"
+            ]
+          },
+          "packs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "bufo",
+                    "emoji"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "shortcode": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "imageUrl": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "shortcode",
+                      "tags",
+                      "imageUrl"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "defaultPack",
+          "packs"
         ],
         "additionalProperties": false
       }

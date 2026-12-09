@@ -2,10 +2,30 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MESSAGE_REACTIONS_CHANNEL, type MessageReactionBadge } from "./contract";
+import {
+  MESSAGE_REACTIONS_CHANNEL,
+  bufoImageUrl,
+  type BufoPackEntry,
+  type MessageReactionBadge,
+  type ReactionPackId,
+} from "./contract";
+
+const SAMPLE_BUFOS: BufoPackEntry[] = [
+  { id: "bufo-all-warm-and-fuzzy-inside", shortcode: ":bufo-all-warm-and-fuzzy-inside:", tags: ["core", "happy"], imageUrl: bufoImageUrl("bufo-all-warm-and-fuzzy-inside") },
+  { id: "bufo+1", shortcode: ":bufo+1:", tags: ["core", "approve", "happy"], imageUrl: bufoImageUrl("bufo+1") },
+  { id: "bufo-approve", shortcode: ":bufo-approve:", tags: ["core", "approve"], imageUrl: bufoImageUrl("bufo-approve") },
+  { id: "bufo-ack", shortcode: ":bufo-ack:", tags: ["core", "approve"], imageUrl: bufoImageUrl("bufo-ack") },
+  { id: "bufo-amaze", shortcode: ":bufo-amaze:", tags: ["core", "happy"], imageUrl: bufoImageUrl("bufo-amaze") },
+  { id: "bufo-alarma", shortcode: ":bufo-alarma:", tags: ["core", "panic", "animated"], imageUrl: bufoImageUrl("bufo-alarma") },
+  { id: "bufo-cry", shortcode: ":bufo-cry:", tags: ["sad"], imageUrl: bufoImageUrl("bufo-cry") },
+  { id: "bufo-laugh", shortcode: ":bufo-laugh:", tags: ["laugh", "happy"], imageUrl: bufoImageUrl("bufo-laugh") },
+];
 
 const host = vi.hoisted(() => ({
   listCalls: [] as string[],
+  packCalls: 0,
+  defaultPack: "bufo" as ReactionPackId,
+  bufoEntries: null as BufoPackEntry[] | null,
   toggleCalls: [] as { threadId: string; messageId: string; emoji: string }[],
   reactionsByThread: {} as Record<string, Record<string, MessageReactionBadge[]>>,
   toggleHandler: null as null | ((input: { threadId: string; messageId: string; emoji: string }) => Promise<{ messageId: string; added: boolean; reactions: MessageReactionBadge[] }>),
@@ -19,6 +39,16 @@ vi.mock("../ui/live", () => ({
         const threadId = String(input.threadId);
         host.listCalls.push(threadId);
         return { reactions: structuredClone(host.reactionsByThread[threadId] ?? {}) };
+      }
+      if (method === "reaction_packs") {
+        host.packCalls += 1;
+        return {
+          defaultPack: host.defaultPack,
+          packs: [
+            { id: "bufo", label: "Bufos", entries: structuredClone(host.bufoEntries ?? SAMPLE_BUFOS) },
+            { id: "emoji", label: "Emojis" },
+          ],
+        };
       }
       if (method === "reactions.toggle") {
         const payload = {
@@ -55,6 +85,7 @@ const {
   MessageReactionAction,
   MessageReactionBar,
   MessageReactionsRealtimeBridge,
+  RECENT_BUFOS_STORAGE_KEY,
   resetThreadReactionsCache,
 } = await import("./badges-ui");
 const { registerReactionsApp } = await import("./app");
@@ -74,6 +105,9 @@ beforeEach(() => {
     },
   );
   host.listCalls = [];
+  host.packCalls = 0;
+  host.defaultPack = "bufo";
+  host.bufoEntries = null;
   host.toggleCalls = [];
   host.reactionsByThread = {};
   host.toggleHandler = null;
@@ -342,13 +376,13 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     expect(document.body.querySelector('[role="group"][aria-label="Quick reactions"]')).toBeNull();
     expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-action]"));
 
-    // 2. MessageReactionAction: picking an emoji restores focus to [data-studio-reaction-action]
+    // 2. MessageReactionAction: picking a reaction restores focus to [data-studio-reaction-action]
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
     });
     await settle();
     await act(async () => {
-      document.body.querySelector<HTMLButtonElement>('button[aria-label="React with 🩷"]')!.click();
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="React with bufo-approve"]')!.click();
     });
     await settle();
     expect(document.activeElement).toBe(container.querySelector("[data-studio-reaction-action]"));
@@ -421,6 +455,7 @@ describe("MessageReactionBar and MessageReactionAction", () => {
   });
 
   it("supports searchable emoji filtering, category tabs, recent persistence, and raw emoji Enter fallback", async () => {
+    host.defaultPack = "emoji";
     host.reactionsByThread.thr_picker = {};
     host.toggleHandler = async ({ messageId, emoji }) => ({
       messageId,
@@ -522,11 +557,19 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     // Initially no reaction bar shown
     expect(container.querySelector("[data-studio-message-reactions]")).toBeNull();
 
-    // Open picker from action trigger
+    // Open picker from action trigger -> defaults to Bufos pack
     const trigger = container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!;
     expect(trigger).not.toBeNull();
     await act(async () => {
       trigger.click();
+    });
+    await settle();
+
+    // Switch to Emojis pack without closing popover
+    const emojiTab = document.body.querySelector<HTMLButtonElement>('[data-studio-reaction-pack="emoji"]')!;
+    expect(emojiTab).not.toBeNull();
+    await act(async () => {
+      emojiTab.click();
     });
 
     const heartButton = document.body.querySelector<HTMLButtonElement>('button[aria-label="React with 🩷"]');
@@ -538,6 +581,108 @@ describe("MessageReactionBar and MessageReactionAction", () => {
 
     expect(host.toggleCalls).toEqual([{ threadId: "thr_act", messageId: "m1", emoji: "🩷" }]);
     expect(container.querySelector('[data-studio-reaction-pill="🩷"]')).not.toBeNull();
+  });
+
+  it("defaults to Bufos pack, switches packs, searches by tag/name, toggles :bufo-approve:, and renders Bufo img pills", async () => {
+    host.reactionsByThread.thr_bufo = {};
+    host.toggleHandler = async ({ messageId, emoji }) => ({
+      messageId,
+      added: true,
+      reactions: [{ emoji, count: 1, actors: ["user"], userReacted: true }],
+    });
+
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    await render(
+      <div>
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_bufo", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+        <MessageReactionAction
+          message={{ id: "m1", threadId: "thr_bufo", createdAt: 1, turnId: "t1", role: "assistant" }}
+        />
+      </div>,
+    );
+    await settle();
+
+    // Open picker -> defaults to Bufos pack
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-studio-reaction-action]")!.click();
+    });
+    await settle();
+
+    const bufoTab = document.body.querySelector<HTMLButtonElement>('[data-studio-reaction-pack="bufo"]')!;
+    const emojiTab = document.body.querySelector<HTMLButtonElement>('[data-studio-reaction-pack="emoji"]')!;
+    expect(bufoTab.getAttribute("aria-selected")).toBe("true");
+    expect(emojiTab.getAttribute("aria-selected")).toBe("false");
+    expect(document.body.querySelector("[data-studio-bufo-grid]")).not.toBeNull();
+
+    // Quick-react row shows 6 core Bufos
+    const quickBufos = document.body.querySelectorAll("[data-studio-quick-bufo]");
+    expect(quickBufos).toHaveLength(6);
+
+    // Switch to Emojis pack without closing popover, then back to Bufos
+    await act(async () => {
+      emojiTab.click();
+    });
+    expect(emojiTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector("[data-studio-emoji-grid]")).not.toBeNull();
+
+    await act(async () => {
+      bufoTab.click();
+    });
+    expect(bufoTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector("[data-studio-bufo-grid]")).not.toBeNull();
+
+    // Filter by tag pill ("sad") -> shows bufo-cry, hides bufo-approve
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-studio-bufo-tag="sad"]')!.click();
+    });
+    expect(document.body.querySelector('[data-studio-bufo-option=":bufo-cry:"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-studio-bufo-option=":bufo-approve:"]')).toBeNull();
+
+    // Search Bufos by tag ("panic") -> shows bufo-alarma
+    const searchInput = document.body.querySelector<HTMLInputElement>("[data-studio-emoji-search]")!;
+    expect(searchInput.placeholder).toBe("Search bufos…");
+    await act(async () => {
+      setInputValue(searchInput, "panic");
+    });
+    expect(document.body.querySelector('[data-studio-bufo-option=":bufo-alarma:"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-studio-bufo-option=":bufo-cry:"]')).toBeNull();
+
+    // Search Bufos by name ("approve") -> click :bufo-approve:
+    await act(async () => {
+      setInputValue(searchInput, "approve");
+    });
+    const approveBtn = document.body.querySelector<HTMLButtonElement>('[data-studio-bufo-option=":bufo-approve:"]')!;
+    expect(approveBtn).not.toBeNull();
+    await act(async () => {
+      approveBtn.click();
+    });
+    await settle();
+
+    expect(host.toggleCalls).toEqual([{ threadId: "thr_bufo", messageId: "m1", emoji: ":bufo-approve:" }]);
+    expect(JSON.parse(localStorage.getItem(RECENT_BUFOS_STORAGE_KEY) ?? "[]")).toEqual([":bufo-approve:"]);
+
+    // Reaction pill renders <img> for :bufo-approve:
+    const pill = container.querySelector<HTMLButtonElement>('[data-studio-reaction-pill=":bufo-approve:"]')!;
+    expect(pill).not.toBeNull();
+    const img = pill.querySelector("img")!;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute("src")).toBe(bufoImageUrl("bufo-approve"));
+    expect(img.getAttribute("alt")).toBe(":bufo-approve:");
+    expect(img.getAttribute("title")).toBe("bufo-approve");
+
+    // Image error falls back gracefully to shortcode text
+    await act(async () => {
+      img.dispatchEvent(new Event("error"));
+    });
+    expect(pill.querySelector("img")).toBeNull();
+    expect(pill.textContent).toContain(":bufo-approve:");
   });
 
   it("serializes rapid concurrent clicks on the same message without clobbering state", async () => {

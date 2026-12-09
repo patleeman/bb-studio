@@ -96,6 +96,7 @@ function RepliesSection() {
         <SettingRow k="explore_quickReplies" indent />
         <SettingRow k="explore_replyItems" indent />
         <SubHeading>Reactions</SubHeading>
+        <SettingRow k="reactionDefaultPack" />
         <SettingRow k="emojiItems" />
         <SettingRow k="showInSelectionMenu" />
         <SettingRow k="showInAssistantBar" />
