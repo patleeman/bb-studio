@@ -2,7 +2,7 @@
 // apps/cli/src/studio-cli-env.fork.ts, which may load nothing but node
 // builtins before a command is chosen (startup-graph.test.ts); a test in
 // packages/config/test/studio-cli.fork.test.ts keeps the copies equal.
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 /**
@@ -25,6 +25,11 @@ export const STUDIO_CLI_ALIAS_MARKER =
 /** Set to 1 to let Studio's CLI use stock bb's data folder, server or CLI. */
 export const STUDIO_CLI_ALLOW_BB_ENV_NAME = "BBS_ALLOW_BB_ENV";
 
+/** Set to 1 on a headless BB Studio server; preserves its loopback port and thread env. */
+export const STUDIO_HEADLESS_APPROVER_ENV_NAME = "BB_STUDIO_HEADLESS_APPROVER";
+
+const DESKTOP_SURFACE_ENV_NAME = "BB_APP_SURFACE";
+const DESKTOP_UI_TOKEN_HASH_ENV_NAME = "BB_STUDIO_UI_TOKEN_SHA256";
 const STOCK_BB_DATA_DIR_NAME = ".bb";
 const STOCK_BB_SERVER_PORT = "38886";
 const STOCK_BB_HOST_DAEMON_PORT = "38887";
@@ -41,7 +46,30 @@ const STOCK_SHELL_CONTEXT_KEYS: readonly string[] = [
   "BB_THREAD_STORAGE",
 ];
 
-function isStockDataDir(value: string, homeDir: string): boolean {
+function sameLocalPath(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform,
+): boolean {
+  if (left === right) return true;
+  if (
+    (platform === "darwin" || platform === "win32") &&
+    left.toLowerCase() === right.toLowerCase()
+  ) {
+    return true;
+  }
+  try {
+    return realpathSync(left) === realpathSync(right);
+  } catch {
+    return false;
+  }
+}
+
+function isStockDataDir(
+  value: string,
+  homeDir: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   const trimmed = value.trim();
   const expanded =
     trimmed === "~"
@@ -49,9 +77,11 @@ function isStockDataDir(value: string, homeDir: string): boolean {
       : /^~[\\/]/u.test(trimmed)
         ? join(homeDir, trimmed.slice(2))
         : trimmed;
-  return (
-    expanded.length > 0 &&
-    resolve(expanded) === resolve(homeDir, STOCK_BB_DATA_DIR_NAME)
+  if (expanded.length === 0) return false;
+  return sameLocalPath(
+    resolve(expanded),
+    resolve(homeDir, STOCK_BB_DATA_DIR_NAME),
+    platform,
   );
 }
 
@@ -64,6 +94,13 @@ function isStockServerUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function isDesktopStartedEnv(env: NodeJS.ProcessEnv): boolean {
+  return (
+    env[DESKTOP_SURFACE_ENV_NAME]?.trim().toLowerCase() === "desktop" ||
+    (env[DESKTOP_UI_TOKEN_HASH_ENV_NAME]?.trim().length ?? 0) > 0
+  );
 }
 
 /**
@@ -95,11 +132,15 @@ export function isStudioCliPath(cliPath: string): boolean {
  * bb's data folder (~/.bb), its server and host daemon on their default ports
  * (with that shell's thread context), and a BB_CLI that is not Studio's (the
  * CLI would otherwise run stock bb's CLI). Studio's own defaults then apply.
+ * On a dedicated headless Studio server (`BB_STUDIO_HEADLESS_APPROVER=1`, not
+ * started by the desktop app, with an explicit non-`~/.bb` `BB_DATA_DIR` and no
+ * unverified `BB_CLI`), port 38886, daemon port 38887 and thread context stay.
  * BBS_ALLOW_BB_ENV=1 keeps everything. Returns the names it dropped.
  */
 export function guardStudioCliEnv(
   env: NodeJS.ProcessEnv,
   homeDir: string,
+  platform: NodeJS.Platform = process.platform,
 ): string[] {
   if (env[STUDIO_CLI_ALLOW_BB_ENV_NAME] === "1") {
     return [];
@@ -111,23 +152,36 @@ export function guardStudioCliEnv(
       dropped.push(key);
     }
   };
-  if (
+  const cli = env.BB_CLI?.trim();
+  const hasCli = cli !== undefined && cli.length > 0;
+  const hasStudioCli = hasCli && isStudioCliPath(cli);
+  const rawDataDir = env.BB_DATA_DIR?.trim();
+  const hasDataDir = rawDataDir !== undefined && rawDataDir.length > 0;
+  const stockDataDir =
     env.BB_DATA_DIR !== undefined &&
-    isStockDataDir(env.BB_DATA_DIR, homeDir)
-  ) {
+    isStockDataDir(env.BB_DATA_DIR, homeDir, platform);
+  const ownHeadlessEnv =
+    env[STUDIO_HEADLESS_APPROVER_ENV_NAME] === "1" &&
+    !isDesktopStartedEnv(env) &&
+    hasDataDir &&
+    !stockDataDir &&
+    (!hasCli || hasStudioCli);
+
+  if (stockDataDir) {
     drop("BB_DATA_DIR");
   }
-  if (env.BB_SERVER_URL !== undefined && isStockServerUrl(env.BB_SERVER_URL)) {
-    drop("BB_SERVER_URL");
-    for (const key of STOCK_SHELL_CONTEXT_KEYS) {
-      drop(key);
+  if (!ownHeadlessEnv) {
+    if (env.BB_SERVER_URL !== undefined && isStockServerUrl(env.BB_SERVER_URL)) {
+      drop("BB_SERVER_URL");
+      for (const key of STOCK_SHELL_CONTEXT_KEYS) {
+        drop(key);
+      }
+    }
+    if (env.BB_HOST_DAEMON_PORT?.trim() === STOCK_BB_HOST_DAEMON_PORT) {
+      drop("BB_HOST_DAEMON_PORT");
     }
   }
-  if (env.BB_HOST_DAEMON_PORT?.trim() === STOCK_BB_HOST_DAEMON_PORT) {
-    drop("BB_HOST_DAEMON_PORT");
-  }
-  const cli = env.BB_CLI?.trim();
-  if (cli !== undefined && cli.length > 0 && !isStudioCliPath(cli)) {
+  if (hasCli && !hasStudioCli) {
     drop("BB_CLI");
   }
   return dropped;
