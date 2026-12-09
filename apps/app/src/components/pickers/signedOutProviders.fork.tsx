@@ -1,5 +1,8 @@
 import { useEffect, useRef } from "react";
-import type { SystemProviderState, SystemProvidersQuery } from "@bb/server-contract";
+import type {
+  SystemProviderState,
+  SystemProvidersQuery,
+} from "@bb/server-contract";
 import { useSystemProviderStates } from "@/hooks/queries/system-queries";
 
 const SIGNED_OUT: ReadonlySet<SystemProviderState["status"]> = new Set([
@@ -28,6 +31,7 @@ export function useSignedOutProviderIds(
     environmentId: routing?.environmentId,
     hostId: routing?.hostId,
     enabled,
+    poll: false,
   });
   return signedOutProviderIds(query.data?.providers);
 }
@@ -76,7 +80,11 @@ export function useBrowseSignedInOnOpen({
     if (settled.current || signedOut === EMPTY) return;
     settled.current = true;
     if (browsing) return;
-    const target = signedInProviderToBrowse(options, signedOut, selectedProviderId);
+    const target = signedInProviderToBrowse(
+      options,
+      signedOut,
+      selectedProviderId,
+    );
     if (target !== null) browse(target);
   }, [browse, browsing, open, options, selectedProviderId, signedOut]);
 }
