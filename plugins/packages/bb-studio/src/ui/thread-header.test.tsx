@@ -59,4 +59,34 @@ describe("useThreadLookup", () => {
     expect(load).toHaveBeenCalledWith("thr_a");
     expect(load.mock.calls.filter(([id]) => id === "thr_a").length).toBeGreaterThanOrEqual(3);
   });
+
+  it("refetches when an in-flight lookup is cancelled by a rapid A -> B -> A switch", async () => {
+    let resolveFirstA!: (value: string | null) => void;
+    const firstA = new Promise<string | null>((resolve) => { resolveFirstA = resolve; });
+    const load = vi.fn((threadId: string) => {
+      if (threadId === "thr_a" && load.mock.calls.filter(([id]) => id === "thr_a").length === 1) return firstA;
+      return Promise.resolve(`owner:${threadId}`);
+    });
+    let values!: ReadonlyMap<string, string | null>;
+
+    function Probe({ ids }: { ids: readonly string[] }) {
+      values = useThreadLookup(ids, load);
+      return null;
+    }
+
+    // Start loading A, then switch to B before A resolves (cancelling A's effect).
+    await act(async () => root.render(<Probe ids={["thr_a"]} />));
+    expect(values.get("thr_a")).toBeUndefined();
+    await act(async () => root.render(<Probe ids={["thr_b"]} />));
+    expect(values.get("thr_b")).toBe("owner:thr_b");
+
+    // First A settles after its effect was already stopped.
+    await act(async () => { resolveFirstA("stale:thr_a"); await firstA; });
+    expect(values.get("thr_a")).toBeUndefined();
+
+    // Switching back to A must refetch instead of thinking A was already cached.
+    await act(async () => root.render(<Probe ids={["thr_a"]} />));
+    expect(load.mock.calls.filter(([id]) => id === "thr_a")).toHaveLength(2);
+    expect(values.get("thr_a")).toBe("owner:thr_a");
+  });
 });

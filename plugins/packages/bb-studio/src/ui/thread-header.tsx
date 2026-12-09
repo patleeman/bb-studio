@@ -90,12 +90,16 @@ export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId
           loaded.current.set(id, at);
           continue;
         }
-        loaded.current.delete(id);
-        loaded.current.set(id, now);
-        const settle = (value: T | null) => { if (!stopped) setValues((previous) => previous.get(id) === value ? previous : new Map(previous).set(id, value)); };
+        const settle = (value: T | null) => {
+          if (stopped) return;
+          const settledAt = Date.now();
+          loaded.current.delete(id);
+          loaded.current.set(id, settledAt);
+          prune(settledAt);
+          setValues((previous) => previous.get(id) === value ? previous : new Map(previous).set(id, value));
+        };
         load(id).then(settle, () => settle(null));
       }
-      prune(now);
     };
     fetch(false);
     const stop = visiblePoll(() => fetch(true), pollMs);

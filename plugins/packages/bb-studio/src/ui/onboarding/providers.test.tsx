@@ -126,4 +126,26 @@ describe("useProviderCards", () => {
     expect(sdk.system.config).toHaveBeenCalledTimes(1);
     expect(sdk.system.providerStates).toHaveBeenCalledTimes(3);
   });
+
+  it("returns null while enabled is false even when the shared cache is populated", async () => {
+    sdk.system.config.mockResolvedValue({ primaryHostId: "host_1" });
+    sdk.system.providerStates.mockResolvedValue({ providers: readyProviders });
+
+    const observed: { cards: ProviderCard[] | null } = { cards: null };
+    function Consumer({ enabled }: { enabled: boolean }) {
+      observed.cards = useProviderCards(enabled, true);
+      return null;
+    }
+
+    await act(async () => root.render(<Consumer enabled />));
+    expect(observed.cards?.[0]?.status).toBe("ready");
+
+    await act(async () => root.render(<Consumer enabled={false} />));
+    expect(observed.cards).toBeNull();
+
+    // Fresh mount with enabled=false also returns null synchronously despite warm cache.
+    await act(async () => root.render(null));
+    await act(async () => root.render(<Consumer enabled={false} />));
+    expect(observed.cards).toBeNull();
+  });
 });

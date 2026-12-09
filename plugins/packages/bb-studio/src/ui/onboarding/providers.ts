@@ -28,22 +28,18 @@ interface ProviderCardsSdk {
 
 interface ProviderCardsCache {
   providers: readonly RawProvider[] | null;
-  cards: ProviderCard[] | null;
   loadedAt: number;
   primaryHostId: string | null;
   primaryHostLoadedAt: number;
-  error: unknown;
   inflight: Promise<void> | null;
   listeners: Set<() => void>;
 }
 
 const cache: ProviderCardsCache = {
   providers: null,
-  cards: null,
   loadedAt: 0,
   primaryHostId: null,
   primaryHostLoadedAt: 0,
-  error: null,
   inflight: null,
   listeners: new Set(),
 };
@@ -51,11 +47,9 @@ const cache: ProviderCardsCache = {
 /** Clears the shared provider cards cache (for tests). */
 export function resetProviderCardsCache(): void {
   cache.providers = null;
-  cache.cards = null;
   cache.loadedAt = 0;
   cache.primaryHostId = null;
   cache.primaryHostLoadedAt = 0;
-  cache.error = null;
   cache.inflight = null;
   cache.listeners.clear();
 }
@@ -79,14 +73,10 @@ function loadProviderCards(sdk: ProviderCardsSdk, minAgeMs = 0): Promise<void> {
       }
       const { providers } = await sdk.system.providerStates(cache.primaryHostId ? { hostId: cache.primaryHostId } : undefined);
       cache.providers = providers;
-      cache.cards = providerCards(providers, true);
       cache.loadedAt = Date.now();
-      cache.error = null;
-    } catch (error) {
-      cache.error = error;
+    } catch {
       if (cache.providers === null) {
         cache.providers = [];
-        cache.cards = [];
       }
     } finally {
       if (cache.inflight === run) cache.inflight = null;
@@ -143,9 +133,12 @@ export function providerCards(providers: Parameters<typeof cardsFrom>[0], withRe
  */
 export function useProviderCards(enabled = true, withReadyAgents = false): ProviderCard[] | null {
   const sdk = useSdk() as unknown as ProviderCardsSdk;
-  const [cards, setCards] = useState<ProviderCard[] | null>(() => (cache.providers ? providerCards(cache.providers, withReadyAgents) : null));
+  const [cards, setCards] = useState<ProviderCard[] | null>(() => (enabled && cache.providers ? providerCards(cache.providers, withReadyAgents) : null));
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setCards(null);
+      return;
+    }
     const sync = () => setCards(cache.providers ? providerCards(cache.providers, withReadyAgents) : null);
     cache.listeners.add(sync);
     sync();
@@ -175,5 +168,5 @@ export function useProviderCards(enabled = true, withReadyAgents = false): Provi
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [sdk, enabled, cards !== null, ready]);
 
-  return cards;
+  return enabled ? cards : null;
 }
