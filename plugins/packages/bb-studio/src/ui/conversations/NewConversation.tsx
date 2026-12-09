@@ -227,7 +227,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
           : null);
   const [error, setError] = useState<string | null>(null);
   const missing = !!view.data && !botView && !!bot;
-  const preset = profilePreset(profile, bot ? botView?.defaultModel ?? null : null);
+  const preset = profilePreset(profile, bot && botView?.id === bot ? botView.defaultModel ?? null : null);
   const permission = profile && profile.changes !== "off" && profile.changes !== "default" ? profile.changes : null;
   const glass = useGlass();
 

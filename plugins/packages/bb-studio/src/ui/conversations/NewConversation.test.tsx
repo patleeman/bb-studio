@@ -479,4 +479,16 @@ it("excludes single-thread chatgpt-dot Bots from the New Conversation bot picker
   // Dot is excluded from the picker; Alpha is selected instead.
   expect(botPicker!.bots.map((b) => b.id)).toEqual(["bot_a"]);
   expect(botPicker!.botId).toBe("bot_a");
+
+  // When the only Bot is single-thread, botPicker becomes null with no crash and does not leak Dot's defaultModel.
+  state.spaces = {
+    bots: [
+      { id: "bot_dot", name: "Dot", avatar: "🤖", shape: null, color: null, primary: true, mainThreadId: "thr_dot", needsYou: false, appearance: null, singleThread: true },
+    ],
+    currentBotId: "bot_dot",
+  };
+  state.bot = { bot: { id: "bot_dot", name: "Dot", defaultModel: { providerId: "chatgpt-dot", model: "chatgpt-dot", reasoningLevel: null } }, run: null };
+  await act(async () => { root.render(<><NewConversationPage botId="bot_dot" projectId="proj_personal" /><Spy /></>); });
+  expect(botPicker).toBeNull();
+  expect(state.composer?.props.defaultProviderId).not.toBe("chatgpt-dot");
 });
