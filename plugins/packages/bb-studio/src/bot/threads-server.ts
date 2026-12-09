@@ -29,7 +29,7 @@ import type { MirroredBatch, MirrorLive } from "../mirror-live";
 import { SideThreads } from "./side-threads";
 import { MessageThreads, type MessageRef } from "../message-threads";
 import { MirrorCatchUp } from "../mirror-catch-up";
-import type { BotSpace, BotThreadInfo, ConversationRow, LibraryItem, LibraryKind, NewConversationRequest } from "./threads-contract";
+import type { BotSpace, BotThreadInfo, ConversationRow, LibraryItem, LibraryKind, NewConversationRequest, WorkerRow } from "./threads-contract";
 import type { ReasoningLevel } from "../kit/reasoning";
 import type { IndexedItem } from "../item-index";
 import { familyHref, itemType } from "../item-model";
@@ -111,6 +111,10 @@ const ACTIVITY_PARALLEL = 8;
 const ACTIVITY_PER_VIEW = 20;
 
 const FACTS_TTL_MS = 3_000;
+/** How long the machine (host) list is cached in memory. */
+const HOSTS_TTL_MS = 60_000;
+/** Max cached environmentId -> hostId entries (an environment's host doesn't change). */
+const ENV_HOST_CACHE_MAX = 2_000;
 /** How long a search waits for conversations' messages to be read before it answers with what is read. */
 const SEARCH_READ_WAIT_MS = 1_500;
 /** How many archived conversations the Conversations page lists. */
@@ -203,6 +207,69 @@ export function libraryItems(input: {
 export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThreadsServerDeps) {
   /** BB's view of threads, shared by the reads of one refresh. */
   let factsCache: { at: number; key: string; facts: Map<string, ThreadFacts> } | null = null;
+  /** Cached machine list (hostId -> name) and total host count, refreshed at most once per HOSTS_TTL_MS. */
+  let hostsCache: { at: number; names: Map<string, string>; count: number } | null = null;
+  let hostsInFlight: Promise<{ names: Map<string, string>; count: number }> | null = null;
+  /** Bounded LRU mapping environmentId -> hostId (null when unknown); an environment's host doesn't change. */
+  const envHostCache = new Map<string, string | null>();
+  const readHosts = async (): Promise<{ names: Map<string, string>; count: number }> => {
+    const now = Date.now();
+    if (hostsCache && now - hostsCache.at < HOSTS_TTL_MS) return hostsCache;
+    if (hostsInFlight) return hostsInFlight;
+    if (typeof bb.sdk.hosts?.list !== "function") return { names: new Map(), count: 0 };
+    hostsInFlight = (async () => {
+      const listed = await Promise.resolve().then(() => bb.sdk.hosts.list()).catch(() => null) as { id?: string; name?: string | null }[] | null;
+      if (!Array.isArray(listed)) return hostsCache ?? { names: new Map(), count: 0 };
+      const names = new Map<string, string>();
+      for (const host of listed) {
+        if (typeof host?.id === "string" && host.id) {
+          const name = typeof host.name === "string" ? host.name.trim() : "";
+          if (name) names.set(host.id, name);
+        }
+      }
+      hostsCache = { at: Date.now(), names, count: listed.length };
+      return hostsCache;
+    })().finally(() => { hostsInFlight = null; });
+    return hostsInFlight;
+  };
+  const cachedEnvHost = (environmentId: string): string | null | undefined => {
+    if (!envHostCache.has(environmentId)) return undefined;
+    const value = envHostCache.get(environmentId)!;
+    envHostCache.delete(environmentId);
+    envHostCache.set(environmentId, value);
+    return value;
+  };
+  const rememberEnvHost = (environmentId: string, hostId: string | null) => {
+    if (envHostCache.has(environmentId)) envHostCache.delete(environmentId);
+    else if (envHostCache.size >= ENV_HOST_CACHE_MAX) {
+      const oldest = envHostCache.keys().next().value;
+      if (oldest !== undefined) envHostCache.delete(oldest);
+    }
+    envHostCache.set(environmentId, hostId);
+  };
+  /** Resolves hostName per thread (using environmentHostId when present, else cached environments.get) and whether 2+ machines exist. */
+  const resolveHosts = async (threads: ReadonlyMap<string, ThreadFacts>, threadIds: readonly string[]): Promise<{ hostNameOf(threadId: string): string | null; multiHost: boolean }> => {
+    const { names, count } = await readHosts();
+    const missingEnvIds = new Set<string>();
+    for (const threadId of threadIds) {
+      const thread = threads.get(threadId);
+      if (!thread || thread.environmentHostId || !thread.environmentId) continue;
+      if (cachedEnvHost(thread.environmentId) === undefined) missingEnvIds.add(thread.environmentId);
+    }
+    if (missingEnvIds.size > 0 && typeof bb.sdk.environments?.get === "function") {
+      await Promise.all([...missingEnvIds].map(async (environmentId) => {
+        const env = await Promise.resolve().then(() => bb.sdk.environments.get({ environmentId })).catch(() => null) as { hostId?: string | null } | null;
+        if (env !== null) rememberEnvHost(environmentId, typeof env.hostId === "string" && env.hostId ? env.hostId : null);
+      }));
+    }
+    const hostNameOf = (threadId: string): string | null => {
+      const thread = threads.get(threadId);
+      if (!thread) return null;
+      const hostId = thread.environmentHostId ?? (thread.environmentId ? cachedEnvHost(thread.environmentId) ?? null : null);
+      return hostId ? names.get(hostId) ?? null : null;
+    };
+    return { hostNameOf, multiHost: count > 1 };
+  };
   const changed = (changes: readonly BotChange[]) => { factsCache = null; deps.changed(changes); };
   const threadChanged = (threadId: string, extra: readonly BotChangeKind[] = []) => {
     const rec = store.get(threadId);
@@ -316,6 +383,17 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const counts = deps.tabCounts(view.conversations.map((row) => row.threadId));
     return { ...view, conversations: view.conversations.map((row) => ({ ...row, tabCount: counts.get(row.threadId) ?? 0 })) };
   };
+  /** Attaches resolved machine names (hostName) to conversations and workers. */
+  const withHosts = async <T extends { conversations: readonly ConversationRow[]; workers: readonly WorkerRow[] }>(view: T, threads: ReadonlyMap<string, ThreadFacts>): Promise<T & { multiHost: boolean }> => {
+    const ids = [...view.conversations.map((row) => row.threadId), ...view.workers.map((row) => row.threadId)];
+    const { hostNameOf, multiHost } = await resolveHosts(threads, ids);
+    return {
+      ...view,
+      conversations: view.conversations.map((row) => ({ ...row, hostName: hostNameOf(row.threadId) })),
+      workers: view.workers.map((row) => ({ ...row, hostName: hostNameOf(row.threadId) })),
+      multiHost,
+    };
+  };
   /** One Bot's rows with BB's view of them, for the sidebar and its "N older" lists. */
   const botRows = async (id: string) => {
     await Promise.all([fillLatest(id).catch(() => {}), fillActivity(ACTIVITY_PER_VIEW).catch(() => 0)]);
@@ -351,10 +429,11 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   };
   const view = async (botId: string | undefined) => {
     const id = botOrCurrent(botId);
-    if (!id) return { botId: null, conversations: [], workers: [], hiddenWorkers: 0, hiddenToday: 0, olderConversations: 0 };
+    if (!id) return { botId: null, conversations: [], workers: [], hiddenWorkers: 0, hiddenToday: 0, olderConversations: 0, multiHost: false };
     const { records, threads } = await botRows(id);
     const { runnerBot } = deps.signals();
-    return withTabCounts(threadsView(id, records, threads, Date.now(), { ownThread: (threadId, thread) => botOwnThread(threadId, thread, runnerBot), schedules: schedules() }));
+    const base = withTabCounts(threadsView(id, records, threads, Date.now(), { ownThread: (threadId, thread) => botOwnThread(threadId, thread, runnerBot), schedules: schedules() }));
+    return withHosts(base, threads);
   };
   /** What the sidebar leaves out, and the finished conversations, newest first. */
   const older = async (botId: string | undefined) => {
@@ -370,7 +449,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const bbTitles = new Map(archived.map((thread) => [thread.id, thread.title?.trim() || thread.titleFallback?.trim() || null]));
     const failed = new Set(archived.filter((thread) => thread.status === "error").map((thread) => thread.id));
     const finished = done.map((rec) => ({ threadId: rec.threadId, title: rec.title?.trim() || bbTitles.get(rec.threadId) || "Untitled conversation", finishedAt: rec.archivedAt!, summary: rec.finishedSummary!, failed: failed.has(rec.threadId) }));
-    return { ...withTabCounts(rest), finished };
+    const { multiHost: _multiHost, ...withHostRows } = await withHosts(withTabCounts(rest), threads);
+    return { ...withHostRows, finished };
   };
 
   /** A conversation's whole summary: what finishing it wrote, else the record it saved under "Conversations". */

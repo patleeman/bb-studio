@@ -2710,8 +2710,9 @@ public enum Studio {
     public var providerId: String?
     public var modelName: String?
     public var tabCount: Int?
+    public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsViewOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsViewOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsViewOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsViewOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -2726,6 +2727,7 @@ public enum Studio {
       self.providerId = providerId
       self.modelName = modelName
       self.tabCount = tabCount
+      self.hostName = hostName
     }
   }
 
@@ -2786,8 +2788,9 @@ public enum Studio {
     public var spawnedBy: String?
     public var nestUnder: String?
     public var schedule: BotThreadsViewOutputWorkersItemSchedule?
+    public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsViewOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsViewOutputWorkersItemSchedule? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsViewOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsViewOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.status = status
@@ -2804,6 +2807,7 @@ public enum Studio {
       self.spawnedBy = spawnedBy
       self.nestUnder = nestUnder
       self.schedule = schedule
+      self.hostName = hostName
     }
   }
 
@@ -2814,14 +2818,16 @@ public enum Studio {
     public var hiddenWorkers: Double?
     public var hiddenToday: Double?
     public var olderConversations: Double?
+    public var multiHost: Bool?
 
-    public init(botId: String? = nil, conversations: [BotThreadsViewOutputConversationsItem]? = nil, workers: [BotThreadsViewOutputWorkersItem]? = nil, hiddenWorkers: Double? = nil, hiddenToday: Double? = nil, olderConversations: Double? = nil) {
+    public init(botId: String? = nil, conversations: [BotThreadsViewOutputConversationsItem]? = nil, workers: [BotThreadsViewOutputWorkersItem]? = nil, hiddenWorkers: Double? = nil, hiddenToday: Double? = nil, olderConversations: Double? = nil, multiHost: Bool? = nil) {
       self.botId = botId
       self.conversations = conversations
       self.workers = workers
       self.hiddenWorkers = hiddenWorkers
       self.hiddenToday = hiddenToday
       self.olderConversations = olderConversations
+      self.multiHost = multiHost
     }
   }
 
@@ -2888,8 +2894,9 @@ public enum Studio {
     public var providerId: String?
     public var modelName: String?
     public var tabCount: Int?
+    public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsOlderOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsOlderOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsOlderOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsOlderOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -2904,6 +2911,7 @@ public enum Studio {
       self.providerId = providerId
       self.modelName = modelName
       self.tabCount = tabCount
+      self.hostName = hostName
     }
   }
 
@@ -2964,8 +2972,9 @@ public enum Studio {
     public var spawnedBy: String?
     public var nestUnder: String?
     public var schedule: BotThreadsOlderOutputWorkersItemSchedule?
+    public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsOlderOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsOlderOutputWorkersItemSchedule? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsOlderOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsOlderOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.status = status
@@ -2982,6 +2991,7 @@ public enum Studio {
       self.spawnedBy = spawnedBy
       self.nestUnder = nestUnder
       self.schedule = schedule
+      self.hostName = hostName
     }
   }
 
@@ -3122,8 +3132,9 @@ public enum Studio {
     public var spawnedBy: String?
     public var nestUnder: String?
     public var schedule: BotConversationsAllOutputWorkersItemSchedule?
+    public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, status: BotConversationsAllOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotConversationsAllOutputWorkersItemSchedule? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, status: BotConversationsAllOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotConversationsAllOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.status = status
@@ -3140,6 +3151,7 @@ public enum Studio {
       self.spawnedBy = spawnedBy
       self.nestUnder = nestUnder
       self.schedule = schedule
+      self.hostName = hostName
     }
   }
 

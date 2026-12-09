@@ -140,6 +140,13 @@ export function shortAge(at: number, now: number): string {
   return `${Math.floor(ms / (7 * 24 * 60 * MINUTE))}w`;
 }
 
+/** Shortens a machine name for compact sidebar pills (e.g. "Alex's Studio Mac" -> "Studio Mac", "buildbox" -> "buildbox"). */
+export function shortMachineName(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/^[^'’]+['’]s\s+/i, "").trim();
+  return stripped || trimmed;
+}
+
 /** A conversation's second line: why it needs the user, else its latest reply, else what it is doing. */
 export function secondLine(row: Pick<ConversationLine, "needsYou" | "latest" | "running" | "failed">): { tone: "needs-you" | "running" | "failed" | "quiet"; text: string } {
   if (row.needsYou) return { tone: "needs-you", text: `Needs you: ${row.needsYou.reason}` };

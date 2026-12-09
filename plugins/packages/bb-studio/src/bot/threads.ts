@@ -172,6 +172,8 @@ export interface ThreadFacts {
   queuedMessageCount?: number;
   activeBackgroundAgentCount?: number;
   hasPendingInteraction?: boolean;
+  environmentId?: string;
+  environmentHostId?: string | null;
   environmentName?: string | null;
   environmentBranchName?: string | null;
   environmentPath?: string | null;
@@ -418,6 +420,8 @@ export interface ConversationView {
   /** The agent provider it runs on, and its model's display name when included in the loaded facts. */
   providerId: string | null;
   modelName: string | null;
+  /** The machine (host) its environment runs on; null when unknown. */
+  hostName?: string | null;
 }
 
 export interface WorkerView {
@@ -447,6 +451,8 @@ export interface WorkerView {
   nestUnder?: string | null;
   /** The schedule that wakes its thread, with its next run; null when none does (src/worker-order.ts). */
   schedule: WorkerSchedule | null;
+  /** The machine (host) its environment runs on; null when unknown. */
+  hostName?: string | null;
 }
 
 export interface BotThreadsView {

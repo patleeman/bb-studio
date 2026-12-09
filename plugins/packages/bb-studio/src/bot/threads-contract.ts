@@ -65,6 +65,8 @@ const conversation = z.object({
   modelName: z.string().nullable().optional(),
   /** Open tabs in its Workspace (the "· 4 tabs" subtitle); 0 when none. */
   tabCount: z.number().int().min(0).optional(),
+  /** The machine (host) its environment runs on; null when unknown. */
+  hostName: z.string().nullable().optional(),
 });
 
 const worker = z.object({
@@ -92,6 +94,8 @@ const worker = z.object({
   nestUnder: z.string().nullable().optional(),
   /** The schedule that wakes its thread ("weekly", "daily 1 PM", "every 2h") and its next run (ms, null when unknown); null when none does. A worker with a next run isn't done (src/worker-order.ts). */
   schedule: z.object({ label: z.string(), nextRunAt: z.number().nullable() }).nullable().optional(),
+  /** The machine (host) its environment runs on; null when unknown. */
+  hostName: z.string().nullable().optional(),
 });
 
 /** A row of the Conversations page: a conversation, active or archived. */
@@ -221,6 +225,8 @@ export const botThreadsSchemas = {
       hiddenToday: z.number(),
       /** Conversations left out: not active in 14 days, not working, not needing the user. */
       olderConversations: z.number(),
+      /** True when 2+ machines (hosts) exist, so the sidebar shows quiet machine pills. */
+      multiHost: z.boolean().optional(),
     }),
   },
   /** What the sidebar leaves out ("N older conversations", "N older workers"), newest first, and the finished conversations, newest first. */

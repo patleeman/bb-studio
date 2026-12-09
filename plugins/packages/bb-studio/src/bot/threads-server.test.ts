@@ -16,7 +16,12 @@ afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
  * Dot (primary, Main thr_main) and Home (Main thr_home). The user's
  * conversation "redesign" started the worker "lead", which started "review".
  */
-async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk?: RefuseAsk } = {}) {
+async function setup(options: {
+  isAsk?: (threadId: string) => boolean;
+  refuseAsk?: RefuseAsk;
+  hosts?: { id: string; name: string }[];
+  environments?: Record<string, { hostId: string | null }>;
+} = {}) {
   const threads = new Map<string, ThreadFacts>([
     ["thr_main", { id: "thr_main", title: "Chief of Staff", projectId: "proj_personal", createdAt: 1, status: "idle" }],
     ["thr_home", { id: "thr_home", title: "Home", projectId: "proj_personal", createdAt: 2, status: "idle" }],
@@ -60,7 +65,15 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
   const saved = new Map<string, string>();
   /** Each thread's replies, newest first (item/completed agentMessage events). */
   const replies = new Map<string, string[]>([["thr_main", ["[PASS]", "[PASS]", "Morning brief is out: 3 things for today", "older"]]]);
+  const hostsList = vi.fn(async () => options.hosts ?? []);
+  const envGet = vi.fn(async ({ environmentId }: { environmentId: string }) => {
+    const found = options.environments?.[environmentId];
+    if (!found) throw new Error("Not found");
+    return { id: environmentId, ...found };
+  });
   const { bb, harness } = createFakePluginHost({ pluginId: "studio", sdk: {
+    ...(options.hosts ? { hosts: { list: hostsList as never } as never } : {}),
+    ...(options.environments ? { environments: { get: envGet as never } as never } : {}),
     threads: {
       list: (async (args: { threadIds?: string[]; offset?: number; limit?: number }) => [...threads.values()].filter((thread) => !args.threadIds || args.threadIds.includes(thread.id)).slice(args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 200))) as never,
       get: (async ({ threadId }: { threadId: string }) => { if (getGate) await getGate; const thread = threads.get(threadId); if (!thread) throw new Error("Not found"); return thread; }) as never,
@@ -97,7 +110,7 @@ async function setup(options: { isAsk?: (threadId: string) => boolean; refuseAsk
     ...(options.refuseAsk ? { refuseAsk: options.refuseAsk } : {}),
   });
   await server.start();
-  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved, timelineRows, timeline };
+  return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved, timelineRows, timeline, hostsList, envGet };
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
@@ -820,4 +833,48 @@ it("refuses starting a second conversation on a chatgpt-dot Bot and marks it sin
   // Normal bots still start conversations normally.
   const normal = await server.rpc.bot_conversation_start({ botId: "home", request: newRequest("opus") });
   expect(normal.threadId).toBeTruthy();
+});
+
+it("resolves hostName and multiHost on bot_threads_view with TTL and environment caches", async () => {
+  const { server, threads, hostsList, envGet } = await setup({
+    hosts: [
+      { id: "host_linux", name: "buildbox" },
+      { id: "host_mac", name: "Alex's Studio Mac" },
+    ],
+    environments: {
+      env_mac: { hostId: "host_mac" },
+    },
+  });
+  threads.set("thr_main", { ...threads.get("thr_main")!, environmentHostId: "host_linux" });
+  threads.set("redesign", { ...threads.get("redesign")!, environmentId: "env_mac" });
+  threads.set("lead", { ...threads.get("lead")!, environmentHostId: "host_mac" });
+
+  const first = await server.rpc.bot_threads_view({});
+  expect(first.multiHost).toBe(true);
+  expect(first.conversations.map((each) => [each.threadId, each.hostName])).toEqual([
+    ["thr_main", "buildbox"],
+    ["redesign", "Alex's Studio Mac"],
+  ]);
+  expect(first.workers.map((each) => [each.threadId, each.hostName])).toEqual([
+    ["lead", "Alex's Studio Mac"],
+    ["review", null],
+  ]);
+
+  // Second read reuses cached hosts list and cached environment -> host mapping.
+  const second = await server.rpc.bot_threads_view({});
+  expect(second.multiHost).toBe(true);
+  expect(hostsList).toHaveBeenCalledTimes(1);
+  expect(envGet).toHaveBeenCalledTimes(1);
+  expect(envGet).toHaveBeenCalledWith({ environmentId: "env_mac" });
+});
+
+it("sets multiHost false when only a single host exists while still populating hostName", async () => {
+  const { server, threads } = await setup({
+    hosts: [{ id: "host_linux", name: "buildbox" }],
+  });
+  threads.set("thr_main", { ...threads.get("thr_main")!, environmentHostId: "host_linux" });
+
+  const view = await server.rpc.bot_threads_view({});
+  expect(view.multiHost).toBe(false);
+  expect(view.conversations.find((each) => each.threadId === "thr_main")?.hostName).toBe("buildbox");
 });

@@ -48,7 +48,8 @@ import { BotPresence } from "../../presence/ui/BotPresence";
 import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { resolveTheme } from "../../theme/appearance";
 import { useCall, useLive } from "../live";
-import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, spaceDots, subtree, switchTarget, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
+import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, shortMachineName, spaceDots, subtree, switchTarget, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
+export { shortMachineName };
 import { collapsedBots, currentBot, hasLanded, isLaunchPage, lastConversation, markLanded, newThreadAsked, openWorkerNests, rememberConversation, setBotCollapsed, setBotSwitcher, setCurrentBot, setConversationStarter, setFocusHandler, setThreadOpener, setWorkerNestOpen, useCurrentBot, watchNewThreadArrivals } from "./state";
 
 import { MEMORY_SUBPATH } from "../../memory/shared";
@@ -142,7 +143,7 @@ export const WorkersToggle = memo(function WorkersToggle({ nest, open, onToggle,
   );
 });
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode }) {
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean }) {
   const line = secondLine(row);
   // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
   const dismiss = line.tone === "needs-you" && onHandled ? (
@@ -160,11 +161,16 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
       onClick={(event) => onOpen(row, event)}
       draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "all"; writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title })); }}
       className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""}`}>
-      <span className="flex min-w-0 items-baseline gap-2">
+      <span className="flex min-w-0 items-baseline gap-1.5">
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <ProviderMark provider={row} providers={providers} />
           <span data-testid="conversation-title" className="min-w-0 truncate text-[13px] font-medium leading-[18px] text-foreground">{row.title}</span>
         </span>
+        {showMachine && row.hostName ? (
+          <span data-testid="conversation-machine" title={row.hostName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground">
+            {shortMachineName(row.hostName)}
+          </span>
+        ) : null}
         <span data-testid="conversation-time" className={`shrink-0 text-xs tabular-nums ${INK_55}`}>{shortAge(row.updatedAt, now)}</span>
       </span>
       {line.text || line.tone !== "quiet" || toggle ? (
@@ -181,7 +187,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{item}</div></ThreadActionsContextMenu> : item;
 });
 
-export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, menuTarget, slot, providers = NO_PROVIDERS }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[] }) {
+export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, menuTarget, slot, providers = NO_PROVIDERS, showMachine = false }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[]; showMachine?: boolean }) {
   const button = (
     <button type="button" data-testid="worker-row" data-thread-id={row.threadId} data-status={row.status} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
@@ -193,6 +199,11 @@ export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, men
       {row.sameTitle > 1 ? <span data-testid="worker-repeats" aria-label={`${row.sameTitle} with this title`} className={`shrink-0 text-xs tabular-nums ${INK_55}`}>×{row.sameTitle}</span> : null}
       {row.schedule ? <span data-testid="worker-schedule" title={nextRunText(row.schedule.nextRunAt, now)} aria-label={`${row.schedule.label} · ${nextRunText(row.schedule.nextRunAt, now)}`} className={`shrink-0 whitespace-nowrap rounded px-1 text-[11px] leading-4 ${INK_55}`}>{row.schedule.label}</span> : null}
       {row.tag ? <span data-testid="worker-tag" aria-label={row.branch ? `${row.tag} · ${row.branch}` : row.tag} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 text-[11px] leading-4 text-muted-foreground">{row.tag}</span> : null}
+      {showMachine && row.hostName ? (
+        <span data-testid="worker-machine" title={row.hostName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground">
+          {shortMachineName(row.hostName)}
+        </span>
+      ) : null}
       <span data-testid="worker-time" className={`shrink-0 text-[11px] tabular-nums ${INK_55}`}>{shortAge(row.updatedAt, now)}</span>
     </button>
   );
@@ -220,7 +231,7 @@ export function WorkerNestLevel({ nodes, foldKey, now, row: rowProps, folds, onF
   const open = folds.get(foldKey) ?? holdsSelected;
   const draw = (node: WorkerNode<WorkerLine>, folding: boolean) => (
     <div key={node.row.threadId} data-testid="worker-node" data-thread-id={node.row.threadId}>
-      <WorkerRowView row={node.row} now={now} onOpen={rowProps.onOpen} providers={rowProps.providers} menuTarget={rowProps.targetOf(node.row.threadId)} slot={rowProps.slotOf(node.row.threadId)} />
+      <WorkerRowView row={node.row} now={now} onOpen={rowProps.onOpen} providers={rowProps.providers} showMachine={rowProps.showMachine} menuTarget={rowProps.targetOf(node.row.threadId)} slot={rowProps.slotOf(node.row.threadId)} />
       {node.children.length ? (
         <div role="group" aria-label={`Started by ${node.row.title}`} data-testid="worker-children" className={NEST_INDENT}>
           <WorkerNestLevel nodes={node.children} foldKey={node.row.threadId} now={now} row={rowProps} folds={folds} onFold={onFold} fold={folding} />
@@ -411,10 +422,17 @@ const BotGroupSection = memo(function BotGroupSection({
     return all;
   }, [targets, conversations, workers]);
 
+  const showMachine = useMemo(() => {
+    if (data?.multiHost) return true;
+    const seen = new Set<string>();
+    for (const row of conversations) if (row.hostName) seen.add(row.hostName);
+    for (const row of workers) if (row.hostName) seen.add(row.hostName);
+    return seen.size > 1;
+  }, [data?.multiHost, conversations, workers]);
   const slots = useMemo(() => (isActive && sceneEffectsWorkers ? workerSlots(workers) : null), [isActive, sceneEffectsWorkers, workers]);
   const handleConversation = useCallback((row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenConversation(space.id, row, event), [onOpenConversation, space.id]);
   const handleWorker = useCallback((row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenWorker(space.id, row, event), [onOpenWorker, space.id]);
-  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, providers, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, providers, rowTargets, slots]);
+  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, providers, showMachine, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, providers, showMachine, rowTargets, slots]);
   const nestOpen = (threadId: string, nest: WorkerNest<WorkerLine>) => nestChoices.get(threadId) ?? (openNests.has(threadId) || nest.nodes.some((node) => subtree(node).some((each) => each.selected)));
 
   const running = collapsed
@@ -514,7 +532,7 @@ const BotGroupSection = memo(function BotGroupSection({
             const open = !!nest && nestOpen(row.threadId, nest);
             return (
               <div key={row.threadId} data-testid="conversation-item">
-                <ConversationRowView row={row} now={now} onOpen={handleConversation} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers}
+                <ConversationRowView row={row} now={now} onOpen={handleConversation} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
                   toggle={nest ? <WorkersToggle nest={nest} open={open} title={row.title} onToggle={() => onToggleNest(row.threadId, !open)} /> : null} />
                 {nest && open ? (
                   <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
