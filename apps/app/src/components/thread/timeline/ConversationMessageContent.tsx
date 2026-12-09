@@ -84,6 +84,7 @@ import { markStreamTrace } from "@/lib/stream-trace";
 
 interface ConversationMessageContentBaseProps {
   actionMetadata?: ReactNode;
+  belowMetadata?: ReactNode;
   attachments: TimelineConversationAttachments | null;
   actions?: MessageActions;
   projectId?: string;
@@ -136,6 +137,7 @@ type ConversationMessageContentProps =
 
 interface UserConversationMessageProps {
   actionMetadata?: ReactNode;
+  belowMetadata?: ReactNode;
   attachmentItems: ConversationAttachmentItems;
   actions: MessageActions;
   initiator: TimelineUserConversationRow["initiator"];
@@ -158,6 +160,7 @@ interface UserConversationMessageProps {
 
 interface AssistantConversationMessageProps extends AssistantMessageRowIdentity {
   actionMetadata?: ReactNode;
+  belowMetadata?: ReactNode;
   attachmentItems: ConversationAttachmentItems;
   actions: MessageActions;
   onSelectProse?: (selection: MessageProseSelection | null) => void;
@@ -309,6 +312,7 @@ export function buildAddToChatAttachments(
 
 function UserConversationMessage({
   actionMetadata,
+  belowMetadata,
   attachmentItems,
   actions,
   initiator,
@@ -432,6 +436,7 @@ function UserConversationMessage({
               projectId={projectId}
             />
           </div>
+          {belowMetadata}
           <MessageActionBar
             timestamp={timestamp}
             alignment="end"
@@ -447,6 +452,7 @@ function UserConversationMessage({
 
 function AssistantConversationMessage({
   actionMetadata,
+  belowMetadata,
   attachmentItems,
   actions,
   id,
@@ -541,6 +547,7 @@ function AssistantConversationMessage({
         imageItems={attachmentItems.imageItems}
         projectId={projectId}
       />
+      {belowMetadata}
       {showActions ? (
         <MessageActionBar
           timestamp={timestamp}
@@ -571,6 +578,7 @@ export function ConversationMessageContent(
     return (
       <UserConversationMessage
         actionMetadata={props.actionMetadata}
+        belowMetadata={props.belowMetadata}
         attachmentItems={attachmentItems}
         actions={props.actions ?? NO_MESSAGE_ACTIONS}
         initiator={props.initiator}
@@ -596,6 +604,7 @@ export function ConversationMessageContent(
   return (
     <AssistantConversationMessage
       actionMetadata={props.actionMetadata}
+      belowMetadata={props.belowMetadata}
       attachmentItems={attachmentItems}
       actions={props.actions ?? NO_MESSAGE_ACTIONS}
       id={props.id}
