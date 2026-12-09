@@ -1266,6 +1266,41 @@ test("Controls for an archived Bot show Archived status, Restore and Delete Bot,
   expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
 });
 
+test("BotPage and BotInfoRows show Restore (bot_unarchive) instead of Resume on an archived Bot, and #controls-status shows inline errors", async () => {
+  const archivedScout = { ...scout, state: "stopped", archivedAt: 1700000000000 };
+
+  // BotPage
+  state.pathname = "/plugins/studio/studio/bot/bot_scout";
+  state.data = { bot_get: { bot: archivedScout, run: null }, bot_activity: empty };
+  await show(<BotPanel />);
+  expect(container.querySelector('[data-testid="bot-info-status"]')?.textContent).toBe("Archived");
+  expect(container.querySelector('[data-testid="bot-resume"]')).toBeNull();
+  await act(async () => click(container.querySelector('[data-testid="bot-restore"]')));
+  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
+
+  // BotInfoRows
+  state.call.mockClear();
+  state.data = { bot_thread_owner: { botId: "bot_scout" }, bot_get: { bot: archivedScout, run: null }, bot_attention: { attention: null } };
+  await show(<BotInfoSection threadId="thr_scout" />);
+  expect(container.querySelector('[data-testid="bot-info-status"]')?.textContent).toBe("Archived");
+  const group = container.querySelector('[role="group"][aria-label="Scout controls"]')!;
+  expect([...group.querySelectorAll("button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Restore"]);
+  await act(async () => click(group.querySelector("button")));
+  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
+
+  // Inline error in #controls-status when Restore fails
+  state.pathname = "/plugins/studio/studio/bot/bot_scout/controls";
+  state.data = { bot_get: { bot: archivedScout, run: null }, bot_activity: empty };
+  state.call.mockImplementation((async (method: string) => {
+    if (method === "bot_unarchive") throw new Error("Restore failed");
+    return {};
+  }) as never);
+  await show(<BotPanel />);
+  await act(async () => click(container.querySelector('[data-testid="bot-restore"]')));
+  expect(container.querySelector('#controls-status [role="alert"]')?.textContent).toBe("Restore failed");
+  state.call.mockImplementation(async () => ({}));
+});
+
 test("Sidebar hides archived Bots from the main list and exposes an Archived bots disclosure with Restore", async () => {
   const archivedScout = { ...scout, state: "stopped", archivedAt: 1700000000000 };
   state.data = {

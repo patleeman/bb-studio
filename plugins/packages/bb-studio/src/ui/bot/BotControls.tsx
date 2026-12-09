@@ -175,6 +175,7 @@ export function BotControls({ view, refresh }: { view: BotView; refresh(): void 
                 )}
               </span>
             </div>
+            {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           </Part>
         </div>
       </div>
