@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -54,12 +54,26 @@ describe("guardStudioCliEnv", () => {
     expect(env).toEqual({ PATH: "/usr/bin" });
   });
 
-  it("matches stock bb's data folder however it is written", () => {
+  it("matches stock bb's data folder however it is written, including symlinks and macOS case variants", () => {
     for (const value of ["/home/someone/.bb", "/home/someone/.bb/", "~/.bb"]) {
       const env: NodeJS.ProcessEnv = { BB_DATA_DIR: value };
       guardStudioCliEnv(env, home);
       expect(env.BB_DATA_DIR).toBeUndefined();
     }
+
+    const macEnv: NodeJS.ProcessEnv = { BB_DATA_DIR: "/home/someone/.BB" };
+    guardStudioCliEnv(macEnv, home, "darwin");
+    expect(macEnv.BB_DATA_DIR).toBeUndefined();
+
+    const realHome = scratchDir();
+    mkdirSync(join(realHome, ".bb"), { recursive: true });
+    symlinkSync(join(realHome, ".bb"), join(realHome, "linked-stock"));
+    const symlinkEnv: NodeJS.ProcessEnv = {
+      BB_DATA_DIR: join(realHome, "linked-stock"),
+    };
+    guardStudioCliEnv(symlinkEnv, realHome);
+    expect(symlinkEnv.BB_DATA_DIR).toBeUndefined();
+
     const env: NodeJS.ProcessEnv = { BB_SERVER_URL: "http://localhost:38886/" };
     guardStudioCliEnv(env, home);
     expect(env.BB_SERVER_URL).toBeUndefined();
@@ -110,6 +124,72 @@ describe("guardStudioCliEnv", () => {
     const before = { ...env };
     expect(guardStudioCliEnv(env, home)).toEqual([]);
     expect(env).toEqual(before);
+  });
+
+  it("keeps port 38886 only for a dedicated headless Studio server, dropping desktop, ~/.bb and mixed shells", () => {
+    const studioBin = scratchDir();
+    const stockBin = scratchDir();
+    writeFileSync(join(studioBin, "bb"), "");
+    writeFileSync(join(stockBin, "bb"), "");
+    writeStudioAliases(studioBin);
+
+    const headlessClean: NodeJS.ProcessEnv = {
+      BB_STUDIO_HEADLESS_APPROVER: "1",
+      BB_CLI: join(studioBin, "bb"),
+      BB_DATA_DIR: "/srv/bb-studio",
+      BB_HOST_DAEMON_PORT: "38887",
+      BB_SERVER_URL: "http://127.0.0.1:38886",
+      BB_THREAD_ID: "thr_headless",
+    };
+    const expectedHeadless = { ...headlessClean };
+    expect(guardStudioCliEnv(headlessClean, home)).toEqual([]);
+    expect(headlessClean).toEqual(expectedHeadless);
+
+    // Without BB_STUDIO_HEADLESS_APPROVER=1, Studio BB_CLI alone still drops inherited stock port 38886
+    const macShellWithStudioCli: NodeJS.ProcessEnv = {
+      BB_CLI: join(studioBin, "bb"),
+      BB_DATA_DIR: "/home/someone/.bb-studio",
+      BB_HOST_DAEMON_PORT: "38887",
+      BB_SERVER_URL: "http://127.0.0.1:38886",
+      BB_THREAD_ID: "thr_stock",
+    };
+    expect(guardStudioCliEnv(macShellWithStudioCli, home).sort()).toEqual([
+      "BB_HOST_DAEMON_PORT",
+      "BB_SERVER_URL",
+      "BB_THREAD_ID",
+    ]);
+    expect(macShellWithStudioCli.BB_CLI).toBe(join(studioBin, "bb"));
+
+    // Desktop-started environment ignores BB_STUDIO_HEADLESS_APPROVER=1
+    const desktopSurface: NodeJS.ProcessEnv = {
+      BB_APP_SURFACE: "desktop",
+      BB_STUDIO_HEADLESS_APPROVER: "1",
+      BB_DATA_DIR: "/srv/bb-studio",
+      BB_HOST_DAEMON_PORT: "38887",
+      BB_SERVER_URL: "http://127.0.0.1:38886",
+      BB_THREAD_ID: "thr_stock",
+    };
+    expect(guardStudioCliEnv(desktopSurface, home).sort()).toEqual([
+      "BB_HOST_DAEMON_PORT",
+      "BB_SERVER_URL",
+      "BB_THREAD_ID",
+    ]);
+
+    // Mixed shell with unverified stock BB_CLI or ~/.bb drops port 38886 + context
+    const mixedWithStockCli: NodeJS.ProcessEnv = {
+      BB_STUDIO_HEADLESS_APPROVER: "1",
+      BB_CLI: join(stockBin, "bb"),
+      BB_DATA_DIR: "/srv/bb-studio",
+      BB_HOST_DAEMON_PORT: "38887",
+      BB_SERVER_URL: "http://127.0.0.1:38886",
+      BB_THREAD_ID: "thr_stock",
+    };
+    expect(guardStudioCliEnv(mixedWithStockCli, home).sort()).toEqual([
+      "BB_CLI",
+      "BB_HOST_DAEMON_PORT",
+      "BB_SERVER_URL",
+      "BB_THREAD_ID",
+    ]);
   });
 });
 
