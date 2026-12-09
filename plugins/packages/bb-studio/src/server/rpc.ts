@@ -269,6 +269,7 @@ export function registerStudioRpc({
       return projectLeads.get(projectId);
     },
     bot_list: () => ({ bots: bots.list() }),
+    bot_reorder: ({ botIds }) => { bots.reorder(botIds); return { ok: true as const }; },
     // One Bot, many conversations (src/bot-threads-server.ts), Finish (src/bot-finish.ts) and Recently deleted (src/bot-trash.ts).
     ...botThreads.rpc,
     ...botFinish.rpc,
