@@ -9,6 +9,9 @@ final class BotSpacesStore: ObservableObject {
     @Published private(set) var support: BotSpacesSupport
     @Published private(set) var spaces: BotSpaces?
     @Published private(set) var views: [String: BotThreadsView] = [:]
+    @Published private(set) var archivedBots: [BotInfo] = []
+    @Published private(set) var archivedBotsLoading = false
+    @Published private(set) var archivedBotsError: String?
     @Published private(set) var error: String?
     /// The Bot the shell shows; "Talk to Bot" and the Live Activity follow it.
     var shownBotId: String?
@@ -33,6 +36,7 @@ final class BotSpacesStore: ObservableObject {
     private var idleWatch: AnyCancellable?
     private var spacesGeneration = 0
     private var viewGeneration: [String: Int] = [:]
+    private var archivedBotsGeneration: UInt64 = 0
     private var retryTask: Task<Void, Never>?
     private(set) var retries = 0
 
@@ -190,6 +194,115 @@ final class BotSpacesStore: ObservableObject {
             }
             throw error
         }
+    }
+
+    /// Loads archived Bots via `bot_list` (`includeArchived: true`) and filters to `archivedAt != nil`.
+    func loadArchivedBots() async {
+        guard let client, client.baseURL == serverURL else { return }
+        archivedBotsGeneration &+= 1
+        let generation = archivedBotsGeneration
+        archivedBotsLoading = true
+        defer {
+            if generation == archivedBotsGeneration {
+                archivedBotsLoading = false
+            }
+        }
+        do {
+            let all = try await client.listBots(includeArchived: true)
+            guard generation == archivedBotsGeneration else { return }
+            archivedBots = all
+                .filter { $0.archivedAt != nil }
+                .sorted { lhs, rhs in
+                    let lAt = lhs.archivedAt ?? 0
+                    let rAt = rhs.archivedAt ?? 0
+                    if lAt != rAt { return lAt > rAt }
+                    return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+                }
+            archivedBotsError = nil
+        } catch where BBClient.isUnknownRPC(error) {
+            guard generation == archivedBotsGeneration else { return }
+            archivedBots = []
+            archivedBotsError = nil
+        } catch where BBClient.isCancellation(error) {
+        } catch {
+            guard generation == archivedBotsGeneration else { return }
+            archivedBotsError = BBClient.describe(error, plugin: "Studio", server: serverURL)
+        }
+    }
+
+    /// Archives a non-primary Bot (`bot_archive`), removes it immediately from active
+    /// local state and cache, adds it to `archivedBots`, and refreshes from the server.
+    @discardableResult
+    func archiveBot(botId: String) async throws -> BotInfo? {
+        if let existing = spaces?.bots.first(where: { $0.id == botId }), existing.primary {
+            throw BBError(status: 400, message: "The primary Bot cannot be archived.")
+        }
+        guard let client, client.baseURL == serverURL else {
+            throw BBError(status: 0, message: "No active Studio client.")
+        }
+        let archived = try await client.archiveBot(botId: botId)
+        unwatch(botId)
+        views.removeValue(forKey: botId)
+        BotSpacesCache.removeView(botId, serverURL: serverURL)
+        if var current = spaces {
+            current.bots.removeAll { $0.id == botId }
+            if current.currentBotId == botId {
+                current.currentBotId = current.bots.first(where: \.primary)?.id ?? current.bots.first?.id
+            }
+            spaces = current
+            BotSpacesCache.saveSpaces(current, serverURL: serverURL)
+        }
+        archivedBotsGeneration &+= 1
+        if let archived, archived.isArchived {
+            archivedBots.removeAll { $0.id == botId }
+            archivedBots.insert(archived, at: 0)
+        }
+        await refresh()
+        await loadArchivedBots()
+        return archived
+    }
+
+    /// Restores an archived Bot (`bot_unarchive`) back into active spaces,
+    /// removes it from `archivedBots`, and refreshes from the server.
+    @discardableResult
+    func unarchiveBot(botId: String) async throws -> BotInfo? {
+        guard let client, client.baseURL == serverURL else {
+            throw BBError(status: 0, message: "No active Studio client.")
+        }
+        let restored = try await client.unarchiveBot(botId: botId)
+        archivedBotsGeneration &+= 1
+        archivedBots.removeAll { $0.id == botId }
+        await refresh()
+        await loadArchivedBots()
+        return restored
+    }
+
+    /// Permanently removes a non-primary Bot (`bot_remove`), removes it immediately from
+    /// local state and cache, and refreshes spaces from the server.
+    @discardableResult
+    func removeBot(botId: String) async throws -> BotRemoveResult {
+        if let existing = spaces?.bots.first(where: { $0.id == botId }), existing.primary {
+            throw BBError(status: 400, message: "The primary Bot cannot be deleted.")
+        }
+        guard let client, client.baseURL == serverURL else {
+            throw BBError(status: 0, message: "No active Studio client.")
+        }
+        let result = try await client.removeBot(botId: botId)
+        unwatch(botId)
+        views.removeValue(forKey: botId)
+        BotSpacesCache.removeView(botId, serverURL: serverURL)
+        archivedBotsGeneration &+= 1
+        archivedBots.removeAll { $0.id == botId }
+        if var current = spaces {
+            current.bots.removeAll { $0.id == botId }
+            if current.currentBotId == botId {
+                current.currentBotId = current.bots.first(where: \.primary)?.id ?? current.bots.first?.id
+            }
+            spaces = current
+            BotSpacesCache.saveSpaces(current, serverURL: serverURL)
+        }
+        await refresh()
+        return result
     }
 
     /// `paced`: a change signal's refresh, which the energy gate may hold while the phone is idle.

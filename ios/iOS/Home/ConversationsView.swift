@@ -17,6 +17,7 @@ struct ConversationsView: View {
     @State private var removed: Set<String> = []
     @StateObject private var projects = HomeProjects()
     @State private var projectsOpen = false
+    @State private var archivedBotsOpen = false
     @State private var reorderingBots = false
 
     private var bots: [BotSpace] { store.spaces?.bots ?? [bot] }
@@ -30,9 +31,12 @@ struct ConversationsView: View {
                     botSection(for: sectionBot)
                 }
             } else {
-                Section { HomeBotHeader(bot: bot, view: view, compact: column, refresh: { await store.refresh() }) }
+                Section { HomeBotHeader(bot: bot, view: view, store: store, compact: column, refresh: { await store.refresh() }) }
                     .listRowBackground(Color.clear)
                 conversations(for: bot)
+            }
+            if !store.archivedBots.isEmpty {
+                ArchivedBotsSection(store: store, open: $archivedBotsOpen)
             }
             HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
             Section {
@@ -45,11 +49,16 @@ struct ConversationsView: View {
         .refreshable {
             MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)
             await store.refresh()
+            await store.loadArchivedBots()
             if projects.loaded { await loadProjects() }
         }
         .onAppear { syncWatched() }
+        .task { await store.loadArchivedBots() }
         .onChange(of: bots.map(\.id)) { _, _ in syncWatched() }
         .onChange(of: collapse.collapsed) { _, _ in syncWatched() }
+        .task(id: archivedBotsOpen) {
+            if archivedBotsOpen { await store.loadArchivedBots() }
+        }
         .task(id: projectsOpen) {
             if projectsOpen && !projects.loaded { await loadProjects() }
         }
@@ -82,6 +91,7 @@ struct ConversationsView: View {
                 bot: sectionBot,
                 isPrimaryShown: sectionBot.id == bot.id,
                 view: sectionView,
+                store: store,
                 compact: column,
                 collapsed: isCollapsed,
                 onToggle: { withAnimation(.snappy) { collapse.toggle(sectionBot.id) } },
@@ -266,6 +276,7 @@ struct BotGroupHeaderRow: View {
     let bot: BotSpace
     let isPrimaryShown: Bool
     let view: BotThreadsView?
+    var store: BotSpacesStore = .shared
     var compact = false
     let collapsed: Bool
     let onToggle: () -> Void
@@ -289,7 +300,7 @@ struct BotGroupHeaderRow: View {
                     .foregroundStyle(.primary)
                     Text(HomeBotHeader.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .accessibilityIdentifier("botGroupStatus-\(bot.id)")
+                        .accessibilityIdentifier(isPrimaryShown ? "homeBotStatus" : "botGroupStatus-\(bot.id)")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -313,7 +324,7 @@ struct BotGroupHeaderRow: View {
             }
 
             if !compact {
-                BotControlsMenu(bot: bot, view: view, refresh: refresh, onReorder: onReorder,
+                BotControlsMenu(bot: bot, view: view, store: store, refresh: refresh, onReorder: onReorder,
                                 identifier: isPrimaryShown ? "botControls" : "botControls-\(bot.id)")
             }
 
@@ -386,6 +397,7 @@ struct BotGroupHeaderRow: View {
 struct HomeBotHeader: View {
     let bot: BotSpace
     let view: BotThreadsView?
+    var store: BotSpacesStore = .shared
     /// The flat Duo's narrow column: a small still, and the controls only in the name's menu.
     var compact = false
     var refresh: () async -> Void
@@ -416,7 +428,7 @@ struct HomeBotHeader: View {
                     .accessibilityIdentifier("homeBotStatus")
             }
             Spacer(minLength: 0)
-            if !compact { BotControlsMenu(bot: bot, view: view, refresh: refresh) }
+            if !compact { BotControlsMenu(bot: bot, view: view, store: store, refresh: refresh) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("homeBot")
@@ -614,6 +626,143 @@ struct BotWorkerGlyph: View {
             Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(look.success).accessibilityLabel("Done")
         }
     }
+}
+
+/// Quiet, collapsed-by-default disclosure for archived secondary Bots, matching
+/// the desktop sidebar: Restore brings a Bot back into the active list, Delete
+/// removes it after confirmation.
+private struct ArchivedBotsSection: View {
+    @ObservedObject var store: BotSpacesStore
+    @Binding var open: Bool
+    @EnvironmentObject private var app: AppModel
+    @State private var busyBotId: String?
+    @State private var deletingBot: BotInfo?
+    @State private var actionError: (title: String, message: String)?
+
+    var body: some View {
+        Section {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14)
+                    Text("Archived bots (\(store.archivedBots.count))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if store.archivedBotsLoading { ProgressView().controlSize(.small) }
+                }
+                .contentShape(.rect)
+            }
+            .tint(.primary)
+            .accessibilityLabel(open ? "Archived bots (\(store.archivedBots.count)), open" : "Archived bots (\(store.archivedBots.count))")
+            .accessibilityIdentifier("archivedBotsToggle")
+            if open {
+                if let error = store.archivedBotsError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                        .accessibilityIdentifier("archivedBotsError")
+                }
+                ForEach(store.archivedBots, id: \.archivedListKey) { archived in
+                    if let botId = archived.id {
+                        let isBusy = busyBotId == botId
+                        HStack(spacing: 10) {
+                            BotAvatar(archived.look, size: 24)
+                                .opacity(0.75)
+                            Text(archived.name)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Button("Restore") { restore(botId: botId, name: archived.name) }
+                                .font(.footnote.weight(.medium))
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(busyBotId != nil)
+                                .accessibilityIdentifier("archivedBotRestore-\(botId)")
+                            Button(role: .destructive) { deletingBot = archived } label: {
+                                Image(systemName: "trash")
+                                    .font(.footnote)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(busyBotId != nil)
+                            .accessibilityLabel("Delete \(archived.name)")
+                            .accessibilityIdentifier("archivedBotDelete-\(botId)")
+                            if isBusy {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("archivedBotRow-\(botId)")
+                    }
+                }
+            }
+        }
+        .alert(
+            deletingBot.map { "Delete \($0.name)?" } ?? "Delete Bot?",
+            isPresented: Binding(get: { deletingBot != nil }, set: { if !$0 { deletingBot = nil } })
+        ) {
+            Button("Cancel", role: .cancel) { deletingBot = nil }
+            Button("Delete Bot", role: .destructive) {
+                if let target = deletingBot, let botId = target.id {
+                    deletingBot = nil
+                    remove(botId: botId, name: target.name)
+                }
+            }
+            .accessibilityIdentifier("archivedBotDeleteConfirm")
+        } message: {
+            let name = deletingBot?.name ?? "this Bot"
+            Text("Stops \(name), archives its conversations in BB, removes its Feed items, and removes it from your Bot list. Library items are kept.")
+        }
+        .alert(
+            actionError?.title ?? "Couldn't complete action",
+            isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+        ) {
+            Button("OK", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError?.message ?? "")
+        }
+    }
+
+    private func restore(botId: String, name: String) {
+        guard busyBotId == nil else { return }
+        busyBotId = botId
+        let serverURL = app.client.baseURL
+        Task {
+            do {
+                _ = try await store.unarchiveBot(botId: botId)
+                if store.archivedBots.isEmpty { open = false }
+            } catch {
+                let message = BBClient.describe(error, server: serverURL)
+                actionError = ("Couldn't restore \(name)", message)
+                app.flash("It didn't restore \(name): \(message)")
+            }
+            busyBotId = nil
+        }
+    }
+
+    private func remove(botId: String, name: String) {
+        guard busyBotId == nil else { return }
+        busyBotId = botId
+        let serverURL = app.client.baseURL
+        Task {
+            do {
+                _ = try await store.removeBot(botId: botId)
+                Router.shared.didRemoveBot(botId, store: store)
+                BotCollapseStore.shared.setCollapsed(botId, false)
+                if store.archivedBots.isEmpty { open = false }
+            } catch {
+                let message = BBClient.describe(error, server: serverURL)
+                actionError = ("Couldn't delete \(name)", message)
+                app.flash("It didn't delete \(name): \(message)")
+            }
+            busyBotId = nil
+        }
+    }
+}
+
+private extension BotInfo {
+    var archivedListKey: String { id ?? "\(name)-\(archivedAt ?? 0)" }
 }
 
 /// BB's threads that belong to no Bot, by project: closed until opened, each project too.

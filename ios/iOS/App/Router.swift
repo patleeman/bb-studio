@@ -280,6 +280,25 @@ final class Router: ObservableObject {
         focusRequests += 1
     }
 
+    /// Reconciles navigation after a Bot is deleted or archived: switches away from
+    /// the removed Bot to the primary Bot (or remaining current Bot) and clears stale routes/scope.
+    func didRemoveBot(_ botId: String, store: BotSpacesStore) {
+        let fallback = store.spaces?.bots.first(where: \.primary)?.id ?? store.spaces?.current?.id
+        if shownBotId == botId {
+            shownBotId = fallback
+            conversation = nil
+            path = []
+        }
+        if feedScope == botId {
+            feedScope = nil
+        }
+    }
+
+    /// Reconciles navigation after a Bot is archived.
+    func didArchiveBot(_ botId: String, store: BotSpacesStore) {
+        didRemoveBot(botId, store: store)
+    }
+
     /// Another server: nothing of the last one's navigation carries over.
     func reset() {
         studioKind = nil
