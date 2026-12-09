@@ -809,6 +809,22 @@ describe("FeedPage (Home)", () => {
     expect(state.open).toHaveBeenCalledWith("/threads/thr_sweep", { source: "botPage", title: "Inbox sweep" });
   });
 
+  it("Ask: hides New conversation for a single-thread Bot while keeping Main", async () => {
+    const item = feedItem("email");
+    state.overview = home([item]);
+    state.answers["feed.ask.threads"] = {
+      target: { threadId: "thr_main", title: "Main", via: "main" },
+      threads: [{ threadId: "thr_main", title: "Main", role: "main" }],
+      singleThread: true,
+    };
+    render(<FeedPage />);
+    key({ key: "t" });
+    await flush();
+    expect($("[data-testid=home-ask-picker]")?.textContent).toContain("Main");
+    expect($("[data-testid=home-ask-new]")).toBeNull();
+    expect($("[data-testid=home-ask-quick]")).not.toBeNull();
+  });
+
   it("draws a meeting with its afternoon strip and the clash", () => {
     const start = NOW + 2 * HOUR;
     const meeting = feedItem("event", { id: "fd_sync", title: "Design sync", anchor: { type: "start", at: start, end: start + HOUR }, payload: { title: "Design sync", start, end: start + HOUR, location: "Zoom", attendees: [{ name: "Mara Ito" }], conflict: { title: "Dentist", start: start + 30 * MIN, end: start + 90 * MIN }, notes: "Bring the Q1 plan" } });

@@ -39,12 +39,16 @@ import type { RefuseAsk } from "../ask/lock";
 import type { RouterRequirements } from "../router/contract";
 import { classifyTurn1Role, type Turn1Classification } from "../router/classify";
 import { PERMISSION_MODES, type PermissionMode, type RouterRole } from "../router/shared";
+import { isSingleThreadBot, isSingleThreadProvider, SINGLE_THREAD_BOT_ERROR } from "./single-thread";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
 
 export interface SpaceBot {
   id: string; name: string; avatar: string; shape?: string | null; color?: string | null; primary?: boolean; threadId: string | null; appearance?: Appearance | null; presence?: Presence;
   state?: "active" | "paused" | "stopped";
+  providerId?: string | null;
+  defaultModel?: { providerId?: string | null } | null;
+  singleThread?: boolean;
 }
 
 export interface BotThreadsServerDeps {
@@ -423,6 +427,12 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { hits: [...hits, ...workerHits], indexing: text.pending(ids) };
   };
 
+  const isSingleThread = (botId: string): boolean => {
+    const bot = deps.bots().find((each) => each.id === botId);
+    if (isSingleThreadBot(bot)) return true;
+    return isSingleThreadProvider(deps.defaultModel(botId)?.providerId);
+  };
+
   const spaces = async (): Promise<{ bots: BotSpace[]; currentBotId: string | null }> => {
     const listed = store.listed();
     const records = listed.filter((rec) => rec.kind === "conversation");
@@ -434,6 +444,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
         primary: bot.primary ?? index === 0, mainThreadId: bot.threadId, needsYou: botNeedsYou(bot.id, records, threads), appearance: bot.appearance ?? null,
         ...(bot.presence ? { presence: bot.presence } : {}), activity: botActivity(bot.id, listed, threads),
         ...(bot.state ? { state: bot.state } : {}),
+        ...(isSingleThread(bot.id) ? { singleThread: true } : {}),
       })),
     };
   };
@@ -575,6 +586,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   const startConversation = async ({ botId, request }: { botId: string | null; request: NewConversationRequest }) => {
     if (botId !== null) {
       if (!deps.bots().some((bot) => bot.id === botId)) throw new Error(`No Bot "${botId}".`);
+      if (isSingleThread(botId)) throw new Error(SINGLE_THREAD_BOT_ERROR);
       store.setFocus(botId);
     }
     let spawnRequest = request as Record<string, unknown>;
@@ -676,6 +688,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const id = botOrCurrent(to.botId ?? undefined);
     const bot = deps.bots().find((each) => each.id === id);
     if (!bot) throw new Error(to.botId ? `No Bot "${to.botId}".` : "Make your Bot first.");
+    if (isSingleThread(bot.id)) throw new Error(SINGLE_THREAD_BOT_ERROR);
     // A Bot's conversations live in the personal project; a Main that is gone (being replaced) doesn't stop a new one.
     const projectId = (await botProject(bot.id)) ?? PERSONAL_PROJECT_ID;
     const preset = deps.defaultModel(bot.id);

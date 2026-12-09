@@ -639,7 +639,11 @@ export const feedClientContract = defineRpcContract({
    */
   "feed.ask.threads": {
     input: itemInput,
-    output: z.object({ target: feedAskTarget, threads: z.array(z.object({ threadId: z.string(), title: z.string(), role: z.enum(["owner", "main", "recent"]) })) }),
+    output: z.object({
+      target: feedAskTarget,
+      threads: z.array(z.object({ threadId: z.string(), title: z.string(), role: z.enum(["owner", "main", "recent"]) })),
+      singleThread: z.boolean().optional(),
+    }),
   },
   /**
    * Asks a thread about an item: the question, with the item as a fenced

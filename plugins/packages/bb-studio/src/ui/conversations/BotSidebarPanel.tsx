@@ -36,6 +36,7 @@
 import { experimental_ThreadActionsContextMenu as ThreadActionsContextMenu, experimental_useProviders as useProviders, experimental_useSidebarThreads, useBbNavigate, useSdk, type PluginThreadActionTarget, type PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from "react";
 import type { BotSpace } from "../../bot/threads-contract";
+import { isSingleThreadBot } from "../../bot/single-thread";
 import { Icon, Tooltip } from "../../kit/app/index";
 import { useNow } from "../../kit/app/visible-poll";
 import { noteBotThread } from "./bot-thread-owners";
@@ -273,6 +274,8 @@ interface BotListEntry {
   inBb?: boolean;
   mainProblem?: string | null;
   mainNeedsModel?: boolean;
+  providerId?: string | null;
+  defaultModel?: { providerId?: string | null } | null;
 }
 
 interface BotGroupSectionProps {
@@ -385,6 +388,7 @@ const BotGroupSection = memo(function BotGroupSection({
   const line = welcomeProblem ?? botRow?.mainProblem ?? spaceLine(botRow, running);
   const resume = resumeWord(botRow);
   const chooseModel = !!botRow?.mainNeedsModel;
+  const singleThread = isSingleThreadBot(space) || isSingleThreadBot(botRow);
   const isRunningStatus = !welcomeProblem && !botRow?.mainProblem && botRow?.state !== "paused" && botRow?.state !== "stopped" && !botRow?.inBb && running > 0;
 
   return (
@@ -406,13 +410,15 @@ const BotGroupSection = memo(function BotGroupSection({
                 ) : null}
               </span>
             </button>
-            <Tooltip label={`New conversation with ${space.name}`} side="top">
-              <button type="button" data-testid="bot-group-new" aria-label={`New conversation with ${space.name}`}
-                onClick={(event) => { event.stopPropagation(); onNewConversation(space.id, mainProjectId); }}
-                className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
-                <Icon name="Plus" className="size-3.5" />
-              </button>
-            </Tooltip>
+            {singleThread ? null : (
+              <Tooltip label={`New conversation with ${space.name}`} side="top">
+                <button type="button" data-testid="bot-group-new" aria-label={`New conversation with ${space.name}`}
+                  onClick={(event) => { event.stopPropagation(); onNewConversation(space.id, mainProjectId); }}
+                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
+                  <Icon name="Plus" className="size-3.5" />
+                </button>
+              </Tooltip>
+            )}
             <button type="button" data-testid="bot-group-toggle" aria-expanded={!collapsed} aria-label={`${collapsed ? "Expand" : "Collapse"} ${space.name}`}
               onClick={(event) => { event.stopPropagation(); onToggleCollapse(space.id); }}
               className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">

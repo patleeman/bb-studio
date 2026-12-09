@@ -64,6 +64,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
   const call = useCall();
   const [target, setTarget] = useState<FeedAskTarget | null>(null);
   const [threads, setThreads] = useState<AskThread[]>([]);
+  const [singleThread, setSingleThread] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [exchange, setExchange] = useState<Exchange | null>(null);
@@ -81,14 +82,19 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
     let live = true;
     void call("feed.ask.threads", { id: item.id }).then((answer) => {
       if (!live) return;
+      const isSingle = !!answer.singleThread;
+      setSingleThread(isSingle);
       setTarget(answer.target);
       setThreads(answer.threads);
-      setPicked((current) => current ?? answer.target.threadId ?? "new");
+      setPicked((current) => {
+        if (current && !(isSingle && current === "new")) return current;
+        return answer.target.threadId ?? (isSingle ? answer.threads.find((each) => each.role === "main")?.threadId ?? null : "new");
+      });
     }, (caught: unknown) => { if (live) setError(errorMessage(caught)); });
     return () => { live = false; };
   }, [call, item.id]);
   useEffect(() => {
-    setPicked(null); setExchange(null); setEdit(null); setError(null); setQuestion("");
+    setPicked(null); setSingleThread(false); setExchange(null); setEdit(null); setError(null); setQuestion("");
     asked.current = null;
     setWatching(null);
     return load();
@@ -226,7 +232,7 @@ export function AskChat({ item, inputRef, onEditShown, onOpenThread }: AskChatPr
             {recent.length ? <><DropdownMenuSeparator /><DropdownMenuLabel className="text-[11px] text-muted-foreground">Recent</DropdownMenuLabel></> : null}
             {recent.map((each) => <DropdownMenuItem key={each.threadId} onSelect={() => setPicked(each.threadId)}>{each.title}</DropdownMenuItem>)}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setPicked("new")} data-testid="home-ask-new">New conversation</DropdownMenuItem>
+            {singleThread ? null : <DropdownMenuItem onSelect={() => setPicked("new")} data-testid="home-ask-new">New conversation</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => setPicked(QUICK)} data-testid="home-ask-quick">ϟ Instant</DropdownMenuItem>
             {picked && picked !== "new" && picked !== QUICK ? (
               <DropdownMenuItem onSelect={() => setDefault(picked)} data-testid="home-ask-default">Always ask {name(picked)} about {item.publisher.title}</DropdownMenuItem>

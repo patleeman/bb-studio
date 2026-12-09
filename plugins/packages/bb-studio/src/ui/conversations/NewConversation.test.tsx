@@ -462,3 +462,21 @@ it("fails closed on submit when bot_threads_view rejects during a pending bot sw
   expect((failedError as Error)?.message).toBe("Couldn't read profiles.");
   expect(state.call).not.toHaveBeenCalled();
 });
+
+it("excludes single-thread chatgpt-dot Bots from the New Conversation bot picker and redirects away from them", async () => {
+  state.spaces = {
+    bots: [
+      { id: "bot_dot", name: "Dot", avatar: "🤖", shape: null, color: null, primary: true, mainThreadId: "thr_dot", needsYou: false, appearance: null, singleThread: true },
+      { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null, primary: false, mainThreadId: "thr_a", needsYou: false, appearance: null },
+    ],
+    currentBotId: "bot_dot",
+  };
+  state.bot = { bot: { id: "bot_a", name: "Alpha", defaultModel: null }, run: null };
+  let botPicker: NewPageBotPicker | null = null;
+  function Spy() { botPicker = useNewPageBotPicker(); return null; }
+  await act(async () => { root.render(<><NewConversationPage botId="bot_dot" projectId="proj_personal" /><Spy /></>); });
+
+  // Dot is excluded from the picker; Alpha is selected instead.
+  expect(botPicker!.bots.map((b) => b.id)).toEqual(["bot_a"]);
+  expect(botPicker!.botId).toBe("bot_a");
+});

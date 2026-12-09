@@ -7,6 +7,7 @@ import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { Bots } from "../bot/bot";
+import { isSingleThreadBot, isSingleThreadProvider, SINGLE_THREAD_BOT_ERROR } from "../bot/single-thread";
 import type { BotThreads } from "../bot/threads";
 import { FEED_CHANGED_CHANNEL, feedRpcContract, type FeedCallbackInput, type FeedChanged } from "../feed/contract";
 import { askMessage, FeedError, FeedPublisherGone, FeedService, type FeedTriggers } from "../feed/service";
@@ -220,10 +221,17 @@ export function setupFeed(deps: {
 
   // Ask about this --------------------------------------------------------------
 
+  const isBotSingleThread = (botId: string): boolean => {
+    const bots = deps.getBots();
+    const bot = bots.list().find((each) => each.id === botId);
+    return isSingleThreadBot(bot) || isSingleThreadProvider(bots.defaultModel?.(botId)?.providerId);
+  };
+
   /** Who Ask can reach for an item: its target, its owner, Main, and the Bot's 5 most recent conversations. */
   const askThreads = async (id: string) => {
     const target = await service.askTarget(id);
     const item = store.get(id)!;
+    const singleThread = isBotSingleThread(item.botId);
     const main = deps.getBots().stored(item.botId)?.threadId ?? null;
     const titled = async (threadId: string) => (await bb.sdk.threads.get({ threadId }).catch(() => null) as { title?: string | null; titleFallback?: string | null } | null);
     const threads: { threadId: string; title: string; role: "owner" | "main" | "recent" }[] = [];
@@ -239,11 +247,12 @@ export function setupFeed(deps: {
       .sort((a, b) => (b.activityAt ?? b.updatedAt) - (a.activityAt ?? a.updatedAt))
       .slice(0, 5);
     for (const each of recent) await add(each.threadId, "recent", each.title);
-    return { target, threads };
+    return { target, threads, ...(singleThread ? { singleThread: true } : {}) };
   };
 
   /** Starts a conversation in the Bot (Main's project and environment) with the question as its first message. */
   const newConversation = async (botId: string, title: string, text: string): Promise<string> => {
+    if (isBotSingleThread(botId)) throw new FeedError(SINGLE_THREAD_BOT_ERROR, "refused");
     const main = deps.getBots().stored(botId)?.threadId;
     const thread = main ? await bb.sdk.threads.get({ threadId: main }).catch(() => null) as { projectId?: string | null; environmentId?: string | null } | null : null;
     if (!thread?.projectId) throw new FeedError("This Bot's Main has no project to start a conversation in.");

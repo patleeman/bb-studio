@@ -18,6 +18,7 @@ import type { BotChange, BotSignal } from "../bot/signal";
 import { recordingFiles, registerBotThreads } from "../bot/threads-server";
 import { registerBotTrash, TRASH_PURGE_EVERY_MS } from "../bot/trash";
 import { registerContinueNew } from "../continue-new";
+import { isSingleThreadBot, isSingleThreadProvider } from "../bot/single-thread";
 import type { ModelSelection } from "../decisions/contract";
 import { errorText } from "../hub";
 import type { ItemIndex } from "../item-index";
@@ -206,7 +207,7 @@ export function setupBotThreads({
     refuseAsk,
     workerSchedules: () => workerSchedules.current(),
     tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
-    bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state })),
+    bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state, providerId: bot.providerId ?? null, defaultModel: bot.defaultModel ?? null })),
     signals: () => ({
       bots: bots.list().map((bot) => ({ id: bot.id, threadId: bot.threadId, chain: bots.chain(bot.id) })),
       sideThread: (threadId) => sideThreads.forThread(threadId),
@@ -322,6 +323,10 @@ export function setupBotThreadExtras({
     thread: async (threadId) => await bb.sdk.threads.get({ threadId }).catch(() => null) as { projectId?: string | null; environmentId?: string | null; providerId?: string | null; model?: string | null } | null,
     timeline: async (threadId) => ((await bb.sdk.threads.timeline({ threadId, segmentLimit: 40 } as never)) as unknown as { rows?: { kind?: string; role?: string; messageSeq?: number; initiator?: string }[] }).rows ?? [],
     defaultModel: (botId) => bots.defaultModel(botId),
+    isSingleThread: (botId) => {
+      const bot = bots.list().find((each) => each.id === botId);
+      return isSingleThreadBot(bot) || isSingleThreadProvider(bots.defaultModel(botId)?.providerId);
+    },
     spawn: async (request) => await bb.sdk.threads.spawn(request as never) as { id: string; projectId?: string | null },
     recordConversation: (threadId, botId) => { botThreads.store.recordConversation(threadId, botId); },
     focus: (botId) => botThreads.store.setFocus(botId),
