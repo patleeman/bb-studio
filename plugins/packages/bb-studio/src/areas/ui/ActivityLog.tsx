@@ -145,7 +145,7 @@ export function ActivityLog() {
           No matching activity
         </div>
       ) : events.length > 0 ? (
-        <div data-testid="log-rows" className="overflow-hidden rounded-lg border border-border bg-card divide-y divide-border/70">
+        <div data-testid="log-rows" className="overflow-hidden rounded-lg border border-border bg-background/85 backdrop-blur-xl divide-y divide-border/70">
           {events.map((event) => {
             const expanded = expandedId === event.id;
             const time = formatTimeHM(event.at);

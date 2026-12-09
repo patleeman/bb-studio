@@ -109,7 +109,7 @@ export function extractSummaryBullets(text: string | null | undefined, fallback:
         .replace(/\*\*|__/g, "")
         .trim(),
     )
-    .filter((line) => line.length >= 4 && !/^::/.test(line) && !/^\[?pass\]?$/i.test(line));
+    .filter((line) => line.length >= 4 && !/^::/.test(line) && !/^\[?pass\]?$/i.test(line) && !/:\s*$/.test(line));
   const out: string[] = [];
   for (const line of lines) {
     const clipped = clip(line, 140);
@@ -207,13 +207,23 @@ function workerMatchesArea(worker: WorkerRow, area: AreaView): boolean {
   return false;
 }
 
+function threadOwnsArea(conv: ConversationRow, area: AreaView): boolean {
+  if (area.owner.kind === "lead" && area.owner.thread === conv.threadId) return true;
+  if (area.owner.kind === "runner" && area.owner.thread === conv.threadId) return true;
+  if (!conv.isMain && matchesTerms(conv.title, areaTerms(area))) return true;
+  return false;
+}
+
 function threadMatchesArea(
   conv: ConversationRow,
   nestedWorkers: readonly WorkerRow[],
   area: AreaView,
+  exclusiveOwnerByThread?: ReadonlyMap<string, string>,
 ): boolean {
-  if (area.owner.kind === "lead" && area.owner.thread === conv.threadId) return true;
-  if (area.owner.kind === "runner" && area.owner.thread === conv.threadId) return true;
+  if (threadOwnsArea(conv, area)) return true;
+  // A non-Main conversation whose title/owner belongs to another Area must not leak into this Area via body text.
+  const ownerAreaId = exclusiveOwnerByThread?.get(conv.threadId);
+  if (ownerAreaId && ownerAreaId !== area.id) return false;
   const terms = areaTerms(area);
   const convText = [conv.title, conv.latest ?? "", conv.needsYou?.reason ?? ""].join(" ");
   if (matchesTerms(convText, terms)) return true;
@@ -491,6 +501,15 @@ export class AreasDashboardService {
       });
     }
 
+    // Build exclusive owner map for non-Main conversations so a conversation like "BB Studio"
+    // never leaks into "bufo.cards" just because its latest reply mentions "bufo.cards".
+    const exclusiveOwnerByThread = new Map<string, string>();
+    for (const conv of conversations) {
+      if (conv.isMain) continue;
+      const ownerArea = allAreas.find((area) => threadOwnsArea(conv, area));
+      if (ownerArea) exclusiveOwnerByThread.set(conv.threadId, ownerArea.id);
+    }
+
     // Order non-Systems areas before Systems for feed matching so project/site areas claim their own feed items first.
     const areasForMatching = [
       ...allAreas.filter((a) => !isSystemsArea(a)),
@@ -507,7 +526,7 @@ export class AreasDashboardService {
 
       // Match top-level conversations to this Area.
       const matchedConvs = conversations.filter((conv) =>
-        threadMatchesArea(conv, workersByParent.get(conv.threadId) ?? [], area),
+        threadMatchesArea(conv, workersByParent.get(conv.threadId) ?? [], area, exclusiveOwnerByThread),
       );
       const nonMainThreadIds = new Set(matchedConvs.filter((c) => !c.isMain).map((c) => c.threadId));
 

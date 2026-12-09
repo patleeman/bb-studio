@@ -171,7 +171,7 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
         ))}
 
         {generalFeed.length > 0 ? (
-          <section data-testid="areas-general-feed" className="overflow-hidden rounded-lg border border-border bg-card">
+          <section data-testid="areas-general-feed" className="overflow-hidden rounded-lg border border-border bg-background/85 backdrop-blur-xl">
             <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-4 py-2.5">
               <span className="size-2 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-foreground">Briefs &amp; General</h2>
@@ -189,7 +189,7 @@ export function AreasDashboard({ botId }: AreasDashboardProps) {
         ) : null}
 
         {quietAreas.length > 0 ? (
-          <section data-testid="areas-quiet-section" className="rounded-lg border border-border bg-card px-5 py-3">
+          <section data-testid="areas-quiet-section" className="rounded-lg border border-border bg-background/85 px-5 py-3 backdrop-blur-xl">
             <div className="mb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
               Quiet ({quietAreas.length})
             </div>
@@ -293,7 +293,7 @@ function AreaBand({
   onSend,
 }: AreaBandProps) {
   return (
-    <section data-testid={`area-band-${area.id}`} data-kind={area.kind} className="overflow-hidden rounded-lg border border-border bg-card">
+    <section data-testid={`area-band-${area.id}`} data-kind={area.kind} className="overflow-hidden rounded-lg border border-border bg-background/85 backdrop-blur-xl">
       <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-4 py-2.5">
         <span className={`size-2 shrink-0 rounded-full ${AREA_DOT[area.status]}`} aria-hidden="true" />
         <h2 className="text-sm font-semibold text-foreground">{area.name}</h2>
@@ -339,12 +339,12 @@ function AreaBand({
 
       {/* Top-level threads with ::next pills + expanding composer + nested subagents */}
       {area.threads.length > 0 ? (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {area.threads.map((thread, idx) => (
             <ThreadBlock
               key={thread.threadId}
               thread={thread}
-              compact={idx > 0 && thread.status === "idle"}
+              compact={idx > 0 && thread.status !== "needs-input" && thread.status !== "working"}
               onOpenThread={onOpenThread}
               onSend={onSend}
             />
@@ -451,6 +451,9 @@ function ThreadBlock({
       </div>
     );
   }
+  const [replyOpen, setReplyOpen] = useState(false);
+  const showComposer = thread.status === "needs-input" || replyOpen;
+  const primaryLine = thread.needsReason || thread.summaryBullets[0] || null;
   return (
     <div data-testid={`area-thread-${thread.threadId}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -466,24 +469,31 @@ function ThreadBlock({
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}>{badge.label}</span>
         {thread.hostName ? <span className="text-[11px] text-muted-foreground">{thread.hostName}</span> : null}
         {thread.modelName ? <span className="text-[11px] text-muted-foreground">{thread.modelName}</span> : null}
+        {!showComposer ? (
+          <button
+            type="button"
+            data-testid={`area-thread-reply-toggle-${thread.threadId}`}
+            onClick={() => setReplyOpen(true)}
+            className="ml-auto rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            Reply
+          </button>
+        ) : null}
       </div>
 
-      {thread.summaryBullets.length > 0 ? (
-        <ul className="mt-1.5 space-y-1 pl-3.5 text-[12.5px] text-muted-foreground">
-          {thread.summaryBullets.slice(0, 2).map((bullet, idx) => (
-            <li key={idx} className="flex items-start gap-2">
-              <span className={`mt-1.5 size-1.5 shrink-0 rounded-full ${badge.dot}`} aria-hidden="true" />
-              <span className="line-clamp-1 text-foreground/85">{bullet}</span>
-            </li>
-          ))}
-        </ul>
+      {primaryLine ? (
+        <p className="mt-1 line-clamp-1 pl-3.5 text-[12.5px] text-muted-foreground">
+          {primaryLine}
+        </p>
       ) : null}
 
-      {/* ::next quick-reply pills on top, left-aligned; BB-style expanding composer directly below on the left */}
-      <ThreadComposer
-        thread={thread}
-        onSend={onSend}
-      />
+      {/* ::next quick-reply pills + expanding composer: expanded for needs-input or on Reply click */}
+      {showComposer ? (
+        <ThreadComposer
+          thread={thread}
+          onSend={onSend}
+        />
+      ) : null}
 
       {/* Nested subagents/workers quietly beneath their parent top-level thread */}
       {thread.subagents.length > 0 ? (
