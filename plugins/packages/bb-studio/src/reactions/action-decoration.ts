@@ -11,7 +11,15 @@ export const REACTION_BAR_CSS = `
 }
 [data-timeline-row-id] > [aria-label="Message metadata"]:has([data-studio-reaction-bar]) {
   order: 2;
-  margin-top: 2px;
+  position: relative;
+  z-index: 1;
+  margin-top: -14px;
+  margin-bottom: 18px;
+  transition: margin 120ms ease-out;
+}
+[data-timeline-row-id]:hover > [aria-label="Message metadata"]:has([data-studio-reaction-bar]),
+[data-timeline-row-id]:focus-within > [aria-label="Message metadata"]:has([data-studio-reaction-bar]) {
+  margin-top: 4px;
   margin-bottom: 0;
 }
 `.trim();
