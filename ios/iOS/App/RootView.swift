@@ -171,6 +171,7 @@ struct RouteDestination: View {
         case .artifact(let id): ArtifactView(id: id)
         case .design(let id): DesignView(id: id).id(id)
         case .mini(let id): MiniAppView(id: id).id(id)
+        case .datasetReview(let id): DatasetReviewView(reviewId: id).id(id)
         default: EmptyView()
         }
     }

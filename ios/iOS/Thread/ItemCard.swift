@@ -10,6 +10,7 @@ enum ReplyItem: Hashable {
     case design(String)
     case recording(String)
     case mini(String)
+    case review(String)
 
     nonisolated(unsafe) private static let idRegex = /[A-Za-z0-9_-]{1,80}/
     nonisolated(unsafe) private static let recordingIdRegex = /rec_[a-z0-9]{8,32}/
@@ -23,13 +24,14 @@ enum ReplyItem: Hashable {
         case "design" where BBClient.isDesignId(id): self = .design(id)
         case "recording" where id.wholeMatch(of: Self.recordingIdRegex) != nil: self = .recording(id)
         case "mini" where MiniApp.isId(id): self = .mini(id)
+        case "review" where DatasetReview.isId(id): self = .review(id)
         default: return nil
         }
     }
 
     var id: String {
         switch self {
-        case .page(let id), .drawing(let id), .design(let id), .recording(let id), .mini(let id): id
+        case .page(let id), .drawing(let id), .design(let id), .recording(let id), .mini(let id), .review(let id): id
         }
     }
 
@@ -40,6 +42,7 @@ enum ReplyItem: Hashable {
         case .design(let id): .design(id: id)
         case .recording(let id): .recording(id: id)
         case .mini(let id): .mini(id: id)
+        case .review(let id): .datasetReview(id: id)
         }
     }
 
@@ -50,6 +53,7 @@ enum ReplyItem: Hashable {
         case .design: StudioKind.of("design")
         case .recording: StudioKind.of("recording")
         case .mini: StudioKind.of("mini")
+        case .review: StudioKind.of("review")
         }
     }
 }
@@ -178,15 +182,90 @@ struct StudioCardChrome<Icon: View, Preview: View>: View {
     }
 }
 
-/// A reply card for a page, drawing, table, design, recording or mini app.
+/// A reply card for a page, drawing, table, design, recording, mini app, or dataset review.
 struct ReplyItemCard: View {
     let item: ReplyItem
 
     var body: some View {
-        if case .mini(let id) = item {
+        switch item {
+        case .mini(let id):
             MiniReplyCard(id: id)
-        } else {
+        case .review(let id):
+            ReviewDirectiveCard(reviewId: id)
+        default:
             ReplyItemSummaryCard(item: item)
+        }
+    }
+}
+
+/// `::review{id="rev_…"}` in a reply: shows title, progress `reviewed/total`, and an "Open Review" action.
+struct ReviewDirectiveCard: View {
+    private let operation = ServerOperation()
+    private var client: BBClient { operation.client }
+    let reviewId: String
+    @State private var info: Info?
+    @State private var missing = false
+
+    struct Info {
+        var title: String
+        var reviewed: Int
+        var total: Int
+        var badge: String
+    }
+
+    private final class InfoBox {
+        let value: Info
+        init(_ value: Info) { self.value = value }
+    }
+
+    @MainActor private static let cache: NSCache<NSString, InfoBox> = {
+        let cache = NSCache<NSString, InfoBox>()
+        cache.countLimit = 100
+        return cache
+    }()
+
+    var body: some View {
+        let kind = StudioKind.of("review")
+        let detail: String = {
+            if let info {
+                return "\(info.reviewed)/\(info.total) reviewed · \(info.badge)"
+            }
+            return missing ? "Review not found" : "Dataset review"
+        }()
+        StudioCardChrome(
+            route: .datasetReview(id: reviewId),
+            title: info?.title ?? (missing ? "Deleted review" : "Dataset review"),
+            detail: detail,
+            missing: missing,
+            hasPreview: false,
+            identifier: "reviewDirectiveCard",
+            action: "Open Review"
+        ) {
+            Image(systemName: kind.symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(kind.tint)
+                .frame(width: 44, height: 44)
+                .background(kind.tint.opacity(0.12), in: .rect(cornerRadius: 10))
+        } preview: {
+            EmptyView()
+        }
+        .task(id: reviewId) {
+            let key = ServerScope.key("review:\(reviewId)", serverURL: client.baseURL) as NSString
+            if let cached = Self.cache.object(forKey: key) { info = cached.value }
+            do {
+                if let review = try await client.datasetReview(reviewId) {
+                    let stats = computeReviewStats(rows: review.rows, verdicts: review.verdicts, mode: review.gradingMode)
+                    let badge = stageModeBadge(stage: review.stage, mode: review.gradingMode, rows: review.rows)
+                    let loaded = Info(title: review.displayTitle, reviewed: stats.reviewed, total: stats.total, badge: badge)
+                    Self.cache.setObject(InfoBox(loaded), forKey: key)
+                    info = loaded
+                } else {
+                    Self.cache.removeObject(forKey: key)
+                    missing = true
+                }
+            } catch {
+                // Offline or transient error: the card still opens the review.
+            }
         }
     }
 }
@@ -297,8 +376,8 @@ private struct ReplyItemSummaryCard: View {
             return Summary(title: title.isEmpty ? "Untitled recording" : title,
                 detail: "\(length) · \(words) word\(words == 1 ? "" : "s")",
                 preview: .recording(RecordingPreview(output)))
-        case .mini:
-            // `MiniReplyCard` runs the app itself.
+        case .mini, .review:
+            // `MiniReplyCard` and `ReviewDirectiveCard` render their own cards.
             return nil
         }
     }

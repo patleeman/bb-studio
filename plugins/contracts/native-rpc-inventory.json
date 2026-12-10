@@ -566,6 +566,36 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/Shared/DatasetReview.swift",
+      "plugin": "studio",
+      "method": "datasetReview.get",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/DatasetReview.swift",
+      "plugin": "studio",
+      "method": "datasetReview.list",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/DatasetReview.swift",
+      "plugin": "studio",
+      "method": "datasetReview.saveVerdict",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/DatasetReview.swift",
+      "plugin": "studio",
+      "method": "datasetReview.setBlind",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/DatasetReview.swift",
+      "plugin": "studio",
+      "method": "datasetReview.sendFeedback",
+      "coverage": "generated method"
+    },
+    {
       "file": "ios/Shared/Designs.swift",
       "plugin": "studio",
       "method": "designs.getDesign",
