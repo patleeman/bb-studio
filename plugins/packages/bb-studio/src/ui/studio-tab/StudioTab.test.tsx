@@ -74,6 +74,7 @@ vi.mock("../../artifacts/ui/artifact-viewer", () => view("ArtifactViewer", "arti
 vi.mock("../../artifacts/ui/save-picker", () => ({ SavePicker: ({ params }: { params: unknown }) => <p data-view="SavePicker">{JSON.stringify(params)}</p> }));
 
 vi.mock("../../minis/ui/mini-view", () => view("TabMini", "miniId"));
+vi.mock("../../dataset-review/ui/DatasetReviewView", () => view("DatasetReviewView", "reviewId"));
 
 const { StudioTab } = await import("./StudioTab");
 const { forgetView, loadView, saveView, viewKey } = await import("./view-state");
@@ -113,6 +114,7 @@ describe("Studio tab", () => {
     [{ kind: "artifact", id: "art_0123456789abcdef" }, "ArtifactViewer:art_0123456789abcdef"],
     [{ kind: "recording", id: "rec_aaaaaaaa" }, "RecordingDetail:rec_aaaaaaaa"],
     [{ kind: "dictation", id: "rec_bbbbbbbb" }, "RecordingDetail:rec_bbbbbbbb"],
+    [{ kind: "review", id: "rev_0123456789abcdef" }, "DatasetReviewView:rev_0123456789abcdef"],
   ])("opens %j in its kind's view", async (params, expected) => {
     await render(<StudioTab threadId="thr_1" params={params} />);
     expect(shown()).toBe(expected);

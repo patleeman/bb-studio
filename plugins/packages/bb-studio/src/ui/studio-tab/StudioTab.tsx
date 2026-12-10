@@ -33,6 +33,7 @@ const DesignView = lazy(() => import("../../design/ui/design-tab").then((module)
 const MiniView = lazy(() => import("../../minis/ui/mini-view").then((module) => ({ default: module.TabMini })));
 const ArtifactView = lazy(() => import("../../artifacts/ui/artifact-viewer").then((module) => ({ default: module.ArtifactViewer })));
 const RecordingView = lazy(() => import("../../talk/ui/recordings-panel").then((module) => ({ default: module.RecordingDetail })));
+const DatasetReviewView = lazy(() => import("../../dataset-review/ui/DatasetReviewView").then((module) => ({ default: module.DatasetReviewView })));
 const SavePicker = lazy(() => import("../../artifacts/ui/save-picker").then((module) => ({ default: module.SavePicker })));
 
 const BACK = "Library";
@@ -50,6 +51,7 @@ export function ItemView({ kind, id, threadId, onBack }: { kind: TabKind; id: st
         : kind === "design" ? <DesignView key={id} designId={id} {...props} />
         : kind === "mini" ? <MiniView key={id} miniId={id} threadId={threadId} {...props} />
         : kind === "recording" || kind === "dictation" ? <RecordingView key={id} id={id} onBack={onBack} />
+        : kind === "review" ? <DatasetReviewView key={id} reviewId={id} />
         : <ArtifactView key={id} artifactId={id} threadId={threadId} {...props} />}
     </Suspense>
   );

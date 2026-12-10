@@ -5,6 +5,7 @@ const DESIGN = "dsn_0123456789abcdef";
 const MINI = "mini_0123456789abcdef";
 const DRAWING = "drw_0123456789abcdef";
 const ARTIFACT = "art_0123456789abcdef";
+const REVIEW = "rev_0123456789abcdef";
 describe("Studio tab params", () => {
   it("does not retain per-kind tab restoration metadata", () => {
     expect(TAB_KINDS.some((each) => "legacyAction" in each || "legacyParam" in each)).toBe(false);
@@ -17,6 +18,8 @@ describe("Studio tab params", () => {
     expect(tabTarget({ kind: "dashboard", id: "dsh_0123456789abcdef" })).toEqual({ view: "list" });
     expect(tabTarget({ kind: "drawing", id: DRAWING })).toEqual({ view: "item", kind: "drawing", id: DRAWING });
     expect(tabTarget({ kind: "artifact", id: ARTIFACT })).toEqual({ view: "item", kind: "artifact", id: ARTIFACT });
+    expect(tabTarget({ kind: "review", id: REVIEW })).toEqual({ view: "item", kind: "review", id: REVIEW });
+    expect(tabTarget({ kind: "review", id: "rev_short" })).toEqual({ view: "list" });
   });
 
   it("opens the collection for nothing, an unknown kind, or an id of another kind", () => {
