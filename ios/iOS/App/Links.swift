@@ -2,7 +2,7 @@ import Foundation
 
 enum LinkKind: String, CaseIterable, Hashable {
     case conversation, worker, bot
-    case page, whiteboard, design, app, artifact, recording
+    case page, whiteboard, design, app, artifact, recording, review
     case memory, library, automations, todos, archive
     case automation, todo
     case vscode
@@ -13,7 +13,7 @@ enum LinkKind: String, CaseIterable, Hashable {
     var ref: Ref {
         switch self {
         case .conversation, .worker: .thread
-        case .page, .whiteboard, .design, .app, .artifact, .recording: .item
+        case .page, .whiteboard, .design, .app, .artifact, .recording, .review: .item
         case .bot, .memory, .library, .automations, .todos, .archive: .bot
         case .automation, .todo: .entry
         case .workflow: .run
@@ -72,6 +72,7 @@ enum Links {
         if match(#"^mini_[0-9a-f]{16}$"#) { return .app }
         if match(#"^art_[0-9a-z]{16}$"#) { return .artifact }
         if match(#"^rec_[a-z0-9]{8,32}$"#) { return .recording }
+        if match(#"^rev_[0-9a-f]{16}$"#) { return .review }
         return nil
     }
 
@@ -92,7 +93,7 @@ enum Links {
 
     private static let directiveKinds: [String: LinkKind] = [
         "page": .page, "drawing": .whiteboard, "whiteboard": .whiteboard, "design": .design, "mini": .app, "app": .app,
-        "artifact": .artifact, "recording": .recording, "loop": .todo, "work": .todo, "loops": .todos,
+        "artifact": .artifact, "recording": .recording, "review": .review, "loop": .todo, "work": .todo, "loops": .todos,
         "bot-thread": .conversation,
     ]
 
@@ -184,7 +185,7 @@ enum Links {
             if parts.count == 3, parts[2] == "loops" { return LinkRef(kind: .todos, id: id) }
             return extra ? nil : LinkRef(kind: .bot, id: id)
         default:
-            let segments: Set<String> = ["pages", "apps", "drawings", "designs", "minis", "artifacts", "recordings"]
+            let segments: Set<String> = ["pages", "apps", "drawings", "designs", "minis", "artifacts", "recordings", "reviews"]
             guard let id, segments.contains(first), let kind = itemKind(ofId: id) else { return nil }
             return LinkRef(kind: kind, id: id)
         }
@@ -214,6 +215,7 @@ enum Links {
         case .app: return id.map { .route(.mini(id: $0)) } ?? .elsewhere("That link names no app.")
         case .artifact: return id.map { .route(.artifact(id: $0)) } ?? .elsewhere("That link names no artifact.")
         case .recording: return id.map { .route(.recording(id: $0)) } ?? .elsewhere("That link names no recording.")
+        case .review: return id.map { .route(.datasetReview(id: $0)) } ?? .elsewhere("That link names no review.")
         case .browser:
             guard let id, let url = URL(string: id), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return .elsewhere("That link names no web page.") }
             return .safari(url)

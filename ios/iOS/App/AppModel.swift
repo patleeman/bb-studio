@@ -18,6 +18,7 @@ enum Route: Hashable {
     case artifact(id: String)
     case design(id: String)
     case mini(id: String)
+    case datasetReview(id: String)
     /// A Bot conversation, over Home (in Chat or its Workbench).
     case conversation(id: String)
     /// New conversation with the shown (or target) Bot, over Home, its message prefilled.
@@ -56,6 +57,7 @@ extension Route {
             case "designs": self = .design(id: parts[4])
             case "minis": self = .mini(id: parts[4])
             case "recordings": self = .recording(id: parts[4])
+            case "reviews": self = .datasetReview(id: parts[4])
             default: return nil
             }
             return
@@ -259,6 +261,7 @@ final class AppModel: ObservableObject {
         case "bot": .bot(id)
         case "feed": .feed(id)
         case "mini", "minis": .studio(kind: "mini", id.map { .mini(id: $0) })
+        case "review", "reviews": .studio(kind: "review", id.map { .datasetReview(id: $0) })
         case "dictate": .sheet(.dictation(threadId: id, autoStart: true))
         case "record": .sheet(.recording)
         case "write": .sheet(.write)

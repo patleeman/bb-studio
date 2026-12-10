@@ -401,6 +401,7 @@ extension StudioItem {
         case "artifacts": .artifact(id: itemId)
         case "design": .design(id: itemId)
         case "minis": .mini(id: itemId)
+        case "reviews", "dataset-review", "dataset_review": .datasetReview(id: itemId)
         default: href.flatMap(Route.init(href:))
         }
     }
@@ -423,6 +424,7 @@ struct StudioKind: Identifiable, Hashable {
         StudioKind(id: "drawing", label: "Whiteboard", plural: "Whiteboards", symbol: "scribble.variable", tint: .purple),
         StudioKind(id: "app", label: "App", plural: "Apps", symbol: "macwindow", tint: .teal),
         StudioKind(id: "design", label: "Design", plural: "Designs", symbol: "rectangle.on.rectangle.angled", tint: .pink),
+        StudioKind(id: "review", label: "Review", plural: "Reviews", symbol: "checklist", tint: .indigo),
     ]
 
     private static let apps = [
