@@ -1,3 +1,4 @@
+import { useThreadReasoningOverrides } from "./timeline-reasoning-expansion.fork";
 import {
   createContext,
   useCallback,
@@ -12,10 +13,12 @@ const ReasoningExpansionContext = createContext<Map<string, boolean> | null>(
 
 export function TimelineReasoningExpansionProvider({
   children,
+  threadId,
 }: {
   children: ReactNode;
+  threadId?: string;
 }) {
-  const [overrides] = useState(() => new Map<string, boolean>());
+  const overrides = useThreadReasoningOverrides(threadId);
   return (
     <ReasoningExpansionContext.Provider value={overrides}>
       {children}
@@ -25,13 +28,24 @@ export function TimelineReasoningExpansionProvider({
 
 export function useTimelineReasoningExpansion(key: string | undefined) {
   const overrides = useContext(ReasoningExpansionContext);
-  const [expanded, setExpanded] = useState<boolean | null>(() =>
-    key === undefined ? null : (overrides?.get(key) ?? null),
-  );
+  const [state, setState] = useState<{
+    overrides: Map<string, boolean> | null;
+    key: string | undefined;
+    expanded: boolean | null;
+  }>(() => ({
+    overrides,
+    key,
+    expanded: key === undefined ? null : (overrides?.get(key) ?? null),
+  }));
+  let expanded = state.expanded;
+  if (state.overrides !== overrides || state.key !== key) {
+    expanded = key === undefined ? null : (overrides?.get(key) ?? null);
+    setState({ overrides, key, expanded });
+  }
   const setOverride = useCallback(
     (value: boolean) => {
       if (key !== undefined) overrides?.set(key, value);
-      setExpanded(value);
+      setState({ overrides, key, expanded: value });
     },
     [key, overrides],
   );
