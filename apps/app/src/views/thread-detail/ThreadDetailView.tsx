@@ -1,3 +1,4 @@
+import { useTransitionalThread } from "./transitionalThread.fork";
 import { forkFinderLinkMenuItems } from "@/components/secondary-panel/ForkFinder";
 import { AppPanelTabsPublisher } from "@/lib/app-panel-tabs";
 import {
@@ -282,9 +283,18 @@ function ThreadDetailViewInternal(
   const {
     hasThreadDetailBootstrapSettled,
     threadDetailBootstrapQuery,
-    threadQuery: { data: thread, isFetching, isLoadingError, error },
+    threadQuery: { data: fetchedThread, isFetching, isLoadingError, error },
     unreadDividerState,
   } = useThreadDetailThread(threadId, timelineEnabled);
+  const { displayThread: thread, isTransitioning } = useTransitionalThread({
+    isLoading:
+      fetchedThread === undefined &&
+      (threadDetailBootstrapQuery.isFetching ||
+        isFetching ||
+        !hasThreadDetailBootstrapSettled),
+    thread: fetchedThread,
+    threadId,
+  });
   const environmentQuery = useEnvironment(thread?.environmentId, {
     enabled: hasThreadDetailBootstrapSettled,
     staleTime: 5_000,
@@ -331,6 +341,7 @@ function ThreadDetailViewInternal(
   const fixedPanelTabsState = useReconciledFixedPanelTabsState({
     fixedTabs: threadFixedViewTabs,
     isAuthoritative:
+      !isTransitioning &&
       threadFixedTabs.isReady &&
       (gitDiffTabStatus === "eligible" || gitDiffTabStatus === "ineligible"),
     panelStateId: threadId,
@@ -380,7 +391,7 @@ function ThreadDetailViewInternal(
     [],
   );
   const shouldLoadThreadStorageFiles = shouldLoadThreadStorageFileList({
-    hasThread: thread !== undefined,
+    hasThread: !isTransitioning && thread !== undefined,
     isSecondaryPanelOpen,
     secondaryTabs: fixedPanelTabsState.secondary.tabs,
   });
@@ -413,9 +424,11 @@ function ThreadDetailViewInternal(
   } = useThreadFileTabs({
     panelStateId: threadId,
     syncThreadId: threadId,
-    environmentId: thread?.environmentId,
+    environmentId: isTransitioning ? undefined : thread?.environmentId,
     workEnvironmentIds:
-      thread?.environmentId === null ? thread.workEnvironmentIds : undefined,
+      !isTransitioning && thread?.environmentId === null
+        ? thread.workEnvironmentIds
+        : undefined,
     onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
     storageFiles: threadStorageFiles,
     terminalSessions: terminalsListQuery.data?.sessions,
@@ -1284,7 +1297,7 @@ function ThreadDetailViewInternal(
       </RouteLoadingSkeleton>
     );
   }
-  if (!thread || thread.projectId !== projectId) {
+  if (!thread || (!isTransitioning && thread.projectId !== projectId)) {
     return (
       <PageShell contentClassName="min-h-full items-center justify-center">
         <p className="py-12 text-center text-sm text-destructive">
@@ -1473,7 +1486,7 @@ function ThreadDetailViewInternal(
       }}
       environment={environment ?? null}
       presentation={THREAD_DETAIL_SCREEN_PRESENTATION}
-      projectId={projectId}
+      projectId={isTransitioning ? thread.projectId : projectId}
       resolveMentionLink={resolveMentionLink}
       thread={thread}
       timelineEnabled={timelineEnabled}
@@ -1762,7 +1775,7 @@ function ThreadDetailViewInternal(
   );
   return (
     <>
-      <PaneThreadActionCommandHandler thread={thread} />
+      {isTransitioning ? null : <PaneThreadActionCommandHandler thread={thread} />}
       <ThreadProviderContext.Provider value={threadProviderContextValue}>
         <MarkdownLocalFileOpenTargetsContext.Provider value={fileOpenTargets}>
           <AttachmentOpenerContext.Provider value={openAttachment}>
@@ -1780,7 +1793,14 @@ function ThreadDetailViewInternal(
                     : { id: thread.environmentId }
                 }
               >
-                {threadDetailContent}
+                <div
+                  className={
+                    isTransitioning ? "contents pointer-events-none" : "contents"
+                  }
+                  inert={isTransitioning || undefined}
+                >
+                  {threadDetailContent}
+                </div>
               </ThreadContextCardProvider>
             </SelectionAddToChatContext.Provider>
           </AttachmentOpenerContext.Provider>

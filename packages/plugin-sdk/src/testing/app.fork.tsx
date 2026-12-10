@@ -43,6 +43,15 @@ export type ForkNavigateCall =
       options?: { replace?: boolean; split?: boolean };
     }
   | {
+      method: "experimental_prefetchThread";
+      threadId: string;
+    }
+  | {
+      method: "experimental_openThread";
+      threadId: string;
+      options: { projectId: string; messageSeq?: number; split?: boolean };
+    }
+  | {
       method: "experimental_renameTab";
       tabId: string;
       title: string;
@@ -267,6 +276,16 @@ export function forkNavigate(
         ...(pathOptions !== undefined ? { options: pathOptions } : {}),
       });
       return path.startsWith("/") && !path.startsWith("//");
+    },
+    experimental_prefetchThread(threadId) {
+      record({ method: "experimental_prefetchThread", threadId });
+    },
+    experimental_openThread(threadId, openOptions) {
+      record({
+        method: "experimental_openThread",
+        threadId,
+        options: openOptions,
+      });
     },
     experimental_renameTab(options) {
       record({
