@@ -76,6 +76,7 @@ describe("mirrored threads are read-only", () => {
       await expect(
         sendThreadMessage(harness.deps, {
           originPluginId: null,
+          senderUserId: null,
           environment,
           payload: {
             input: textInput("hello"),
