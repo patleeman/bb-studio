@@ -277,7 +277,7 @@ describe("dataset-review server", () => {
     expect(tooLarge.status).toBe(413);
   });
 
-  it("refuses sendFeedback for archived, deleted, and hidden threads", async () => {
+  it("refuses sendFeedback for archived and deleted threads, while allowing hidden Bot threads", async () => {
     const threads = new Map<string, FakeThread>([
       ["thr_origin", { id: "thr_origin" }],
       ["thr_archived", { id: "thr_archived", archivedAt: 123456 }],
@@ -301,11 +301,12 @@ describe("dataset-review server", () => {
       api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId, threadId: "thr_deleted" }),
     ).rejects.toThrow(/deleted/i);
 
+    expect(sendMock).not.toHaveBeenCalled();
+
     await expect(
       api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId, threadId: "thr_hidden" }),
-    ).rejects.toThrow(/hidden/i);
-
-    expect(sendMock).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ sent: true, threadId: "thr_hidden" });
+    expect(sendMock).toHaveBeenCalledTimes(1);
   });
 
   it("isolates sidecar write failures and refuses symlink/directory sidecars without breaking saveVerdict or sendFeedback", async () => {

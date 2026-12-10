@@ -700,9 +700,9 @@ export function setupDatasetReview({ bb, db, refuseAsk, deferTool = false }: Set
       if (found.deletedAt != null) {
         throw new Error(`Target thread "${targetThreadId}" is deleted.`);
       }
-      if (found.visibility === "hidden") {
-        throw new Error(`Target thread "${targetThreadId}" is hidden.`);
-      }
+      // Note: Bot Main threads and Bot conversations use visibility: "hidden" in BB
+      // (so they render in Studio's Bot sidebar rather than BB's project list), so
+      // hidden threads must be allowed as feedback targets.
 
       // Ensure sidecar is up to date when backed by a local file (error-isolated).
       const sidecarPath = safeWriteSidecar(
