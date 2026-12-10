@@ -1511,17 +1511,13 @@ async function constructThreadSession(
       ...instructionOverrides,
       model: decoded.sessionOptions.model ?? undefined,
       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      config: await forkReadOnlyCodexConfig(
-        connection,
-        args.cwd,
-        decoded.sessionOptions,
+      config: await forkReadOnlyCodexConfig(connection, args.cwd, decoded.sessionOptions,
         args.mcpServers !== undefined && args.mcpServers.length > 0
           ? {
               ...preparedGitRoots.config,
               ...buildCodexMcpServersConfig(args.mcpServers),
             }
-          : preparedGitRoots.config,
-      ),
+          : preparedGitRoots.config),
       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
     };
 
