@@ -30,7 +30,6 @@ import { ProvenancePill } from "./ProvenancePill";
 import { SkillDetailView } from "./SkillDetailView";
 import { skillScopeLabel } from "./skill-taxonomy";
 import type { ProviderInfo } from "@bb/domain";
-import { useForkSkillSources } from "@/components/tools/ForkSkillSources";
 import {
   experimental_ProviderIcon as ProviderIcon,
   type MarkdownProps,
