@@ -637,9 +637,9 @@
       "budget": 6
     },
     "apps/app/src/views/thread-detail/ThreadDetailView.tsx": {
-      "seam": "finder",
-      "intent": "The chat's file link menu (getLocalFileContextMenuItems) adds forkFinderLinkMenuItems(link.path, threadEnvironmentIsLocal) (ForkFinder.tsx, imported at the top of the file) after the open items, before the copy separator: Show in Finder when the thread's host is this Mac in the desktop app, else nothing.",
-      "budget": 3
+      "seam": "finder, thread-switch-perf",
+      "intent": "The chat's file link menu (getLocalFileContextMenuItems) adds forkFinderLinkMenuItems(link.path, threadEnvironmentIsLocal) (ForkFinder.tsx, imported at the top of the file) after the open items, before the copy separator: Show in Finder when the thread's host is this Mac in the desktop app, else nothing. useTransitionalThread (transitionalThread.fork.ts, imported at the top) retains the outgoing thread briefly during cold thread switches while guarding panel tab reconciliation, file tabs, pane commands, and DOM interaction with !isTransitioning so the shell does not unmount to flash RouteLoadingSkeleton.",
+      "budget": 38
     },
     "packages/domain/src/app-keybindings.ts": {
       "seam": "close-all",
@@ -900,6 +900,21 @@
       "seam": "thread-switch-perf",
       "intent": "BottomAnchoredScrollBody scopes its ScrollPositionKeeper to scrollAnchorThreadId via useThreadScrollPositionKeeper (bottom-anchored-scroll-body.fork.ts, imported at the top) and syncs isAtBottom via useScrollPositionKeeperAttached, resets the scroll-anchor throttle window on thread switch, and guards writeScrollAnchor in cleanup with latestThreadIdRef so switching threads does not overwrite the outgoing thread's saved anchor with the incoming thread's DOM.",
       "budget": 33
+    },
+    "apps/app/src/components/thread/timeline/TimelineReasoningExpansion.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "TimelineReasoningExpansionProvider accepts an optional threadId prop and delegates its override map to useThreadReasoningOverrides (timeline-reasoning-expansion.fork.ts, imported at the top), and useTimelineReasoningExpansion syncs its local expanded state when the context map changes, so switching threads resets reasoning expansion overrides without keying and remounting ConversationTimeline.",
+      "budget": 25
+    },
+    "apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "Passes displayedThreadId to TimelineReasoningExpansionProvider instead of key={threadId} so ConversationTimeline stays mounted across thread switches, and calls useRetainedTimelineRows (timeline-transition.fork.ts, imported at the top) to keep outgoing rows briefly visible (dimmed) during the 200ms fetch window instead of flashing blank.",
+      "budget": 60
+    },
+    "apps/app/src/components/thread/timeline/useThreadTimelineController.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "Raises MAX_RETAINED_LOADED_TIMELINES from 8 to 24 so switching among active threads hits the in-memory timeline LRU.",
+      "budget": 2
     },
     "apps/app/src/components/thread/timeline/MessageMetadata.tsx": {
       "seam": "message-metadata-below",
