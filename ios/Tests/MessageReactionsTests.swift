@@ -348,4 +348,239 @@ final class MessageReactionsTests: XCTestCase {
         XCTAssertEqual(listCalls, 2)
         XCTAssertEqual(store.badges(for: "msg_1").first?.count, 2)
     }
+
+    // MARK: - Bufo Shortcodes & Reaction Packs RPC
+
+    func testParseBufoShortcode() {
+        XCTAssertEqual(parseBufoShortcode(":bufo+1:"), "bufo+1")
+        XCTAssertEqual(parseBufoShortcode("  :bufo-all-warm-and-fuzzy-inside:  "), "bufo-all-warm-and-fuzzy-inside")
+        XCTAssertNil(parseBufoShortcode(""))
+        XCTAssertNil(parseBufoShortcode("::"))
+        XCTAssertNil(parseBufoShortcode(":bufo space:"))
+        XCTAssertNil(parseBufoShortcode(":a:b:"))
+        XCTAssertNil(parseBufoShortcode("bufo+1"))
+        XCTAssertNil(parseBufoShortcode("🐸"))
+        XCTAssertNil(parseBufoShortcode(":\(String(repeating: "a", count: 127)):"))
+        XCTAssertEqual(parseBufoShortcode(":\(String(repeating: "a", count: 126)):"), String(repeating: "a", count: 126))
+    }
+
+    func testReactionPacksRPCDecodingAndImageURLResolution() async throws {
+        let (client, calls) = mockClient { _, _ in
+            let json = #"""
+            {
+              "ok": true,
+              "result": {
+                "defaultPack": "bufo",
+                "packs": [
+                  {
+                    "id": "bufo",
+                    "label": "Bufos",
+                    "entries": [
+                      {
+                        "id": "bufo+1",
+                        "shortcode": ":bufo+1:",
+                        "imageUrl": "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1",
+                        "tags": ["core", "approve", "happy"]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "emoji",
+                    "label": "Emojis"
+                  }
+                ]
+              }
+            }
+            """#
+            return (200, Data(json.utf8))
+        }
+
+        let response = try await client.reactionPacks()
+        XCTAssertEqual(response.defaultPack, .bufo)
+        XCTAssertEqual(response.packs.count, 2)
+        XCTAssertEqual(response.packs.first?.entries, [
+            BufoPackEntry(
+                id: "bufo+1",
+                shortcode: ":bufo+1:",
+                imageUrl: "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1",
+                tags: ["core", "approve", "happy"]
+            ),
+        ])
+
+        let requests = await calls.requests
+        XCTAssertEqual(requests.map(\.path), ["/api/v1/plugins/studio/rpc/reaction_packs"])
+
+        let resolved = client.reactionImageURL(for: "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1")
+        XCTAssertEqual(resolved?.absoluteString, "https://reactions.invalid/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1")
+        let absolute = client.reactionImageURL(for: "https://cdn.example/bufo.png")
+        XCTAssertEqual(absolute?.absoluteString, "https://cdn.example/bufo.png")
+    }
+
+    func testListAndToggleBufoReactionsViaNewClientMethods() async throws {
+        let (client, calls) = mockClient { path, _ in
+            if path.hasSuffix("reactions.list") {
+                let json = #"""
+                {
+                  "ok": true,
+                  "result": {
+                    "reactions": {
+                      "msg_1": [
+                        { "emoji": ":bufo+1:", "count": 1, "actors": ["user"], "userReacted": true }
+                      ]
+                    }
+                  }
+                }
+                """#
+                return (200, Data(json.utf8))
+            }
+            let json = #"""
+            {
+              "ok": true,
+              "result": {
+                "messageId": "msg_1",
+                "added": true,
+                "reactions": [
+                  { "emoji": ":bufo-approve:", "count": 1, "actors": ["user"], "userReacted": true }
+                ]
+              }
+            }
+            """#
+            return (200, Data(json.utf8))
+        }
+
+        let listed = try await client.listReactions(threadId: "thr_bufo")
+        XCTAssertEqual(listed["msg_1"]?.first?.emoji, ":bufo+1:")
+
+        let toggled = try await client.toggleReaction(threadId: "thr_bufo", messageId: "msg_1", emoji: ":bufo-approve:")
+        XCTAssertEqual(toggled.messageId, "msg_1")
+        XCTAssertEqual(toggled.added, true)
+        XCTAssertEqual(toggled.reactions.first?.emoji, ":bufo-approve:")
+
+        let requests = await calls.requests
+        XCTAssertEqual(requests.map(\.path), [
+            "/api/v1/plugins/studio/rpc/reactions.list",
+            "/api/v1/plugins/studio/rpc/reactions.toggle",
+        ])
+    }
+
+    // MARK: - Unknown RPC Graceful Fallback
+
+    func testUnknownRPCFallbackOnListAndToggle() async {
+        actor Counter {
+            var listCalls = 0
+            func bump() -> Int {
+                listCalls += 1
+                return listCalls
+            }
+        }
+        let counter = Counter()
+        let api = MessageReactionsStore.API(
+            list: { _ in
+                _ = await counter.bump()
+                throw BBError(status: 404, message: "unknown_method")
+            },
+            toggle: { _, _, _ in
+                throw BBError(status: 404, message: "unknown_method")
+            }
+        )
+        let store = MessageReactionsStore(threadId: "thr_legacy", api: api)
+        await store.load()
+        XCTAssertTrue(store.unsupported)
+        XCTAssertEqual(store.reactionsByMessage, [:])
+
+        // Subsequent non-forced load and realtime signals are ignored silently.
+        await store.load()
+        store.handleRealtime(.pluginSignal(
+            pluginId: "studio",
+            channel: MessageReactions.channel,
+            payload: ["threadId": "thr_legacy", "messageId": "msg_1"]
+        ))
+        let calls = await counter.listCalls
+        XCTAssertEqual(calls, 1)
+
+        // Toggle on unsupported server returns false and keeps badges empty.
+        let ok = await store.toggle(messageId: "msg_1", emoji: "👍")
+        XCTAssertFalse(ok)
+        XCTAssertEqual(store.badges(for: "msg_1"), [])
+    }
+
+    // MARK: - ReactionPacksStore Caching, Recents & Fallback
+
+    func testReactionPacksStoreCachingRecentsAndQuickRows() async {
+        let suiteName = "MessageReactionsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        actor Counter {
+            var calls = 0
+            func bump() -> Int {
+                calls += 1
+                return calls
+            }
+        }
+        let counter = Counter()
+        let entries = [
+            BufoPackEntry(id: "bufo+1", shortcode: ":bufo+1:", imageUrl: "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1", tags: ["core", "approve"]),
+            BufoPackEntry(id: "bufo-approve", shortcode: ":bufo-approve:", imageUrl: "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo-approve", tags: ["core", "approve"]),
+            BufoPackEntry(id: "bufo-party", shortcode: ":bufo-party:", imageUrl: "/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo-party", tags: ["happy"]),
+        ]
+        let store = ReactionPacksStore(
+            api: .init(fetch: {
+                _ = await counter.bump()
+                return ReactionPacksResponse(
+                    defaultPack: .bufo,
+                    packs: [
+                        ReactionPack(id: .bufo, label: "Bufos", entries: entries),
+                        ReactionPack(id: .emoji, label: "Emojis"),
+                    ]
+                )
+            }),
+            defaults: defaults
+        )
+
+        let client = BBClient(baseURL: URL(string: "https://reactions.invalid")!)
+        // Before loading, fallback URL still resolves for known shortcodes.
+        XCTAssertEqual(
+            store.imageURL(forShortcode: ":bufo+1:", client: client)?.absoluteString,
+            "https://reactions.invalid/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1"
+        )
+
+        await store.load()
+        await store.load()
+        let fetchCount = await counter.calls
+        XCTAssertEqual(fetchCount, 1, "ReactionPacksStore must cache loaded packs")
+        XCTAssertTrue(store.loaded)
+        XCTAssertFalse(store.unsupported)
+        XCTAssertEqual(store.defaultPack, .bufo)
+        XCTAssertEqual(store.entry(forShortcode: ":bufo-party:")?.id, "bufo-party")
+
+        // Record recents separately for Bufos and Emojis.
+        store.recordRecent(":bufo-party:")
+        store.recordRecent("🚀")
+        XCTAssertEqual(store.recentBufos, [":bufo-party:"])
+        XCTAssertEqual(store.recentEmojis, ["🚀"])
+        XCTAssertEqual(store.quickBufoEntries().map(\.id), ["bufo+1", "bufo-approve", "bufo-party"])
+        XCTAssertTrue(store.quickEmojis().contains("🚀"))
+
+        // Recents persist in UserDefaults.
+        let reloaded = ReactionPacksStore(defaults: defaults)
+        XCTAssertEqual(reloaded.recentBufos, [":bufo-party:"])
+        XCTAssertEqual(reloaded.recentEmojis, ["🚀"])
+    }
+
+    func testReactionPacksStoreUnknownRPCFallback() async {
+        let suiteName = "MessageReactionsTests.Unknown.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = ReactionPacksStore(
+            api: .init(fetch: { throw BBError(status: 404, message: "unknown_method") }),
+            defaults: defaults
+        )
+        await store.load()
+        XCTAssertTrue(store.loaded)
+        XCTAssertTrue(store.unsupported)
+        XCTAssertEqual(store.defaultPack, .emoji)
+        XCTAssertEqual(store.bufoEntries, [])
+    }
 }

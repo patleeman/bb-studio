@@ -203,6 +203,9 @@ public enum Studio {
     public static let ask_handOff = "ask.handOff"
     public static let ask_isAsk = "ask.isAsk"
     public static let profiles_get = "profiles.get"
+    public static let reactions_list = "reactions.list"
+    public static let reactions_toggle = "reactions.toggle"
+    public static let reaction_packs = "reaction_packs"
   }
 
   public enum Channel {

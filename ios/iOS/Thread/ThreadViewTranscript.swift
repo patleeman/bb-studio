@@ -167,6 +167,9 @@ extension ThreadView {
             loadOlder: { transcriptV2LoadOlder() },
             toggleReaction: { [model] messageId, emoji in
                 Task { await model.reactions.toggle(messageId: messageId, emoji: emoji) }
+            },
+            openReactionPicker: { messageId in
+                pickingReaction = ReactionPickerRequest(messageId: messageId)
             })
     }
 

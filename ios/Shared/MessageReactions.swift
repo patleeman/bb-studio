@@ -1,6 +1,6 @@
 import Foundation
 
-/// A grouped persistent emoji reaction badge on a thread message (Dots-style tapbacks).
+/// A grouped persistent emoji or Bufo reaction badge on a thread message (Dots-style tapbacks).
 /// Matches Studio's `reactions.list` / `reactions.toggle` contract.
 public struct MessageReactionBadge: Codable, Hashable, Sendable, Identifiable {
     public var emoji: String
@@ -18,6 +18,71 @@ public struct MessageReactionBadge: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Reaction pack identifier supported by Studio's `reaction_packs` contract.
+public enum ReactionPackId: String, Codable, Hashable, Sendable, CaseIterable, Identifiable {
+    case bufo
+    case emoji
+
+    public var id: String { rawValue }
+}
+
+/// One Bufo entry returned by Studio's `reaction_packs` RPC.
+public struct BufoPackEntry: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var shortcode: String
+    public var imageUrl: String
+    public var tags: [String]
+
+    public init(id: String, shortcode: String, imageUrl: String, tags: [String]) {
+        self.id = id
+        self.shortcode = shortcode
+        self.imageUrl = imageUrl
+        self.tags = tags
+    }
+}
+
+/// A reaction pack entry returned by Studio's `reaction_packs` RPC.
+public struct ReactionPack: Codable, Hashable, Sendable, Identifiable {
+    public var id: ReactionPackId
+    public var label: String
+    public var entries: [BufoPackEntry]?
+
+    public init(id: ReactionPackId, label: String, entries: [BufoPackEntry]? = nil) {
+        self.id = id
+        self.label = label
+        self.entries = entries
+    }
+}
+
+/// Decoded payload of Studio's `reaction_packs` RPC.
+public struct ReactionPacksResponse: Codable, Hashable, Sendable {
+    public var defaultPack: ReactionPackId
+    public var packs: [ReactionPack]
+
+    public init(defaultPack: ReactionPackId, packs: [ReactionPack]) {
+        self.defaultPack = defaultPack
+        self.packs = packs
+    }
+}
+
+/// Extracts the Bufo manifest ID from a `:id:` shortcode, or returns `nil` if not a valid shortcode.
+/// Matches Studio's `parseBufoShortcode` (`^:([^:\s]{1,126}):$`).
+public func parseBufoShortcode(_ raw: String) -> String? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count >= 3,
+          trimmed.hasPrefix(":"),
+          trimmed.hasSuffix(":")
+    else { return nil }
+    let inner = trimmed.dropFirst().dropLast()
+    guard !inner.isEmpty, inner.count <= 126 else { return nil }
+    for scalar in inner.unicodeScalars {
+        if scalar == ":" || CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            return nil
+        }
+    }
+    return String(inner)
+}
+
 /// Constants and pure helpers for persistent message reactions.
 public enum MessageReactions {
     /// Realtime channel where Studio publishes `{ threadId, messageId }` on reaction changes.
@@ -26,8 +91,25 @@ public enum MessageReactions {
     /// Default quick emoji set, matching Desktop (`badges-ui.tsx`).
     public static let quickEmojis: [String] = ["🩷", "👍", "👎", "‼️", "😂", "✅"]
 
+    /// Core quick-react Bufo IDs, matching Desktop (`badges-ui.tsx`).
+    public static let coreQuickBufoIds: [String] = [
+        "bufo-all-warm-and-fuzzy-inside",
+        "bufo+1",
+        "bufo-approve",
+        "bufo-ack",
+        "bufo-amaze",
+        "bufo-alarma",
+    ]
+
     /// Actor id representing the human user in `actors`.
     public static let userActor = "user"
+
+    /// Public Studio HTTP path for a cached Bufo image by manifest ID.
+    public static func bufoImagePath(id: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
+        return "/api/v1/plugins/studio/http/emoji-packs/bufo?id=\(encoded)"
+    }
 
     /// Pure optimistic toggle of the user's reaction on a message's badge list.
     public static func applyOptimisticToggle(
@@ -101,30 +183,63 @@ public struct MessageReactionsToggleResponse: Decodable, Sendable, Equatable {
 
 extension BBClient {
     /// Grouped persistent reactions for every reacted message in `threadId`, keyed by message id.
-    public func messageReactions(threadId: String) async throws -> [String: [MessageReactionBadge]] {
+    public func listReactions(threadId: String) async throws -> [String: [MessageReactionBadge]] {
         let response: MessageReactionsListResponse = try await rpc(
             "studio",
-            "reactions.list",
+            Studio.Method.reactions_list,
             ["threadId": .string(threadId)]
         )
         return response.reactions
     }
 
-    /// Toggles the user's `emoji` reaction on `messageId` in `threadId` and returns the updated badges.
-    public func toggleMessageReaction(
+    /// Toggles the user's `emoji` reaction on `messageId` in `threadId`.
+    public func toggleReaction(
         threadId: String,
         messageId: String,
         emoji: String
-    ) async throws -> [MessageReactionBadge] {
-        let response: MessageReactionsToggleResponse = try await rpc(
+    ) async throws -> MessageReactionsToggleResponse {
+        try await rpc(
             "studio",
-            "reactions.toggle",
+            Studio.Method.reactions_toggle,
             [
                 "threadId": .string(threadId),
                 "messageId": .string(messageId),
                 "emoji": .string(emoji),
             ]
         )
-        return response.reactions
+    }
+
+    /// Loads Studio's configured reaction packs (Bufo + Emoji) and default pack preference.
+    public func reactionPacks() async throws -> ReactionPacksResponse {
+        try await rpc(
+            "studio",
+            Studio.Method.reaction_packs,
+            [:]
+        )
+    }
+
+    /// Resolves a server-relative reaction image path (like `/api/v1/plugins/studio/http/emoji-packs/bufo?id=...`)
+    /// or absolute HTTP(S) URL against `baseURL`.
+    public func reactionImageURL(for pathOrURL: String) -> URL? {
+        let trimmed = pathOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            return url
+        }
+        return URL(string: trimmed, relativeTo: baseURL)?.absoluteURL
+    }
+
+    /// Legacy alias for `listReactions(threadId:)`.
+    public func messageReactions(threadId: String) async throws -> [String: [MessageReactionBadge]] {
+        try await listReactions(threadId: threadId)
+    }
+
+    /// Legacy alias for `toggleReaction(threadId:messageId:emoji:)`.
+    public func toggleMessageReaction(
+        threadId: String,
+        messageId: String,
+        emoji: String
+    ) async throws -> [MessageReactionBadge] {
+        try await toggleReaction(threadId: threadId, messageId: messageId, emoji: emoji).reactions
     }
 }
