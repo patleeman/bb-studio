@@ -1,5 +1,5 @@
 // Interactive Dataset Review Workbench surface (/plugins/studio/studio/reviews/:reviewId).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../../contract";
@@ -31,6 +31,82 @@ import {
 
 type QueueFilter = "all" | "flagged" | "todo";
 
+const QUEUE_WIDTH_STORAGE_KEY = "bb-studio:dataset-review:queue-width";
+const DOCK_HEIGHT_STORAGE_KEY = "bb-studio:dataset-review:dock-height";
+const AUTO_NEXT_STORAGE_KEY = "bb-studio:dataset-review:auto-next";
+
+const DEFAULT_QUEUE_WIDTH = 240;
+const MIN_QUEUE_WIDTH = 160;
+const MAX_QUEUE_WIDTH = 440;
+
+const DEFAULT_SPLIT_RATIO = 50;
+const MIN_SPLIT_RATIO = 20;
+const MAX_SPLIT_RATIO = 80;
+
+const DEFAULT_DOCK_HEIGHT = 148;
+const MIN_DOCK_HEIGHT = 116;
+const MAX_DOCK_HEIGHT = 360;
+
+const MIN_IMAGE_ZOOM = 25;
+const MAX_IMAGE_ZOOM = 400;
+const ZOOM_STEPS = [25, 50, 75, 100, 125, 150, 200, 300, 400] as const;
+
+interface ImageTransform {
+  zoom: number | null;
+  panX: number;
+  panY: number;
+}
+
+const DEFAULT_IMAGE_TRANSFORM: ImageTransform = { zoom: null, panX: 0, panY: 0 };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return fallback;
+    return clamp(parsed, min, max);
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredBoolean(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+function stepImageZoom(current: number | null, direction: 1 | -1): number {
+  const base = current ?? 100;
+  if (direction > 0) {
+    const next = ZOOM_STEPS.find((step) => step > base);
+    return next ?? MAX_IMAGE_ZOOM;
+  }
+  const prev = [...ZOOM_STEPS].reverse().find((step) => step < base);
+  return prev ?? MIN_IMAGE_ZOOM;
+}
+
+function isLongPrompt(prompt: string): boolean {
+  return prompt.length > 140 || prompt.split("\n").length > 2;
+}
+
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
@@ -49,34 +125,238 @@ function emptyVerdict(rowId: string): VerdictRecord {
   };
 }
 
-function CandidateContent({
-  candidate,
+function ZoomableImagePane({
+  paneId,
+  assetUrl,
   altLabel,
+  transform,
+  onTransformChange,
   onZoomImage,
 }: {
+  paneId: string;
+  assetUrl: string;
+  altLabel: string;
+  transform: ImageTransform;
+  onTransformChange: (updater: (prev: ImageTransform) => ImageTransform) => void;
+  onZoomImage: (url: string, alt: string) => void;
+}) {
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+
+  useEffect(() => {
+    setNaturalSize(null);
+  }, [assetUrl]);
+
+  const isZoomed = transform.zoom !== null;
+
+  const handleWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      if (event.deltaY === 0) return;
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? 15 : -15;
+      onTransformChange((prev) => {
+        const nextZoom = clamp((prev.zoom ?? 100) + delta, MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
+        return { ...prev, zoom: nextZoom };
+      });
+    },
+    [onTransformChange],
+  );
+
+  const handleDoubleClick = useCallback(() => {
+    onTransformChange((prev) =>
+      prev.zoom === null ? { zoom: 100, panX: 0, panY: 0 } : DEFAULT_IMAGE_TRANSFORM,
+    );
+  }, [onTransformChange]);
+
+  const handlePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!isZoomed || event.button !== 0) return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const originX = transform.panX;
+      const originY = transform.panY;
+      setPanning(true);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        onTransformChange((prev) => ({
+          ...prev,
+          panX: originX + dx,
+          panY: originY + dy,
+        }));
+      };
+      const onPointerUp = () => {
+        setPanning(false);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [isZoomed, onTransformChange, transform.panX, transform.panY],
+  );
+
+  const imgStyle = useMemo(() => {
+    if (transform.zoom === null) return undefined;
+    const scale = transform.zoom / 100;
+    if (naturalSize && naturalSize.width > 0 && naturalSize.height > 0) {
+      return {
+        width: `${Math.round(naturalSize.width * scale)}px`,
+        height: `${Math.round(naturalSize.height * scale)}px`,
+        transform: `translate(${transform.panX}px, ${transform.panY}px)`,
+      };
+    }
+    return {
+      transform: `translate(${transform.panX}px, ${transform.panY}px) scale(${scale})`,
+    };
+  }, [naturalSize, transform.panX, transform.panY, transform.zoom]);
+
+  return (
+    <div data-testid={`${paneId}-image-pane`} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/60 px-2.5 text-[11px] text-muted-foreground">
+        <span data-testid={`${paneId}-dimensions`} className="tabular-nums">
+          {naturalSize && naturalSize.width > 0 && naturalSize.height > 0
+            ? `${naturalSize.width}×${naturalSize.height}`
+            : ""}
+        </span>
+        <div className="flex items-center gap-1">
+          <span data-testid={`${paneId}-zoom-readout`} className="min-w-[38px] text-right font-mono tabular-nums text-foreground">
+            {transform.zoom === null ? "Fit" : `${transform.zoom}%`}
+          </span>
+          <button
+            type="button"
+            data-testid={`${paneId}-zoom-out`}
+            aria-label="Zoom out"
+            onClick={() =>
+              onTransformChange((prev) => ({
+                ...prev,
+                zoom: stepImageZoom(prev.zoom, -1),
+              }))
+            }
+            className="inline-flex h-5 w-5 items-center justify-center rounded border border-border/70 bg-background text-foreground hover:bg-state-hover"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            data-testid={`${paneId}-zoom-fit`}
+            aria-pressed={transform.zoom === null}
+            onClick={() => onTransformChange(() => DEFAULT_IMAGE_TRANSFORM)}
+            className={cn(
+              "inline-flex h-5 items-center rounded border px-1.5 font-medium transition-colors",
+              transform.zoom === null
+                ? "border-border bg-state-active text-foreground"
+                : "border-border/70 bg-background text-muted-foreground hover:bg-state-hover hover:text-foreground",
+            )}
+          >
+            Fit
+          </button>
+          <button
+            type="button"
+            data-testid={`${paneId}-zoom-100`}
+            aria-pressed={transform.zoom === 100}
+            onClick={() => onTransformChange(() => ({ zoom: 100, panX: 0, panY: 0 }))}
+            className={cn(
+              "inline-flex h-5 items-center rounded border px-1.5 font-mono tabular-nums transition-colors",
+              transform.zoom === 100
+                ? "border-border bg-state-active text-foreground"
+                : "border-border/70 bg-background text-muted-foreground hover:bg-state-hover hover:text-foreground",
+            )}
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            data-testid={`${paneId}-zoom-in`}
+            aria-label="Zoom in"
+            onClick={() =>
+              onTransformChange((prev) => ({
+                ...prev,
+                zoom: stepImageZoom(prev.zoom, 1),
+              }))
+            }
+            className="inline-flex h-5 w-5 items-center justify-center rounded border border-border/70 bg-background text-foreground hover:bg-state-hover"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            data-testid={`${paneId}-zoom-lightbox`}
+            aria-label="Fullscreen preview"
+            onClick={() => onZoomImage(assetUrl, altLabel)}
+            className="inline-flex h-5 w-5 items-center justify-center rounded border border-border/70 bg-background text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="Maximize2" className="size-3" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        data-testid={`${paneId}-image-viewport`}
+        onWheel={handleWheel}
+        onDoubleClick={handleDoubleClick}
+        onPointerDown={handlePointerDown}
+        className={cn(
+          "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 select-none",
+          isZoomed ? (panning ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in",
+        )}
+      >
+        <img
+          src={assetUrl}
+          alt={altLabel}
+          draggable={false}
+          onLoad={(event) => {
+            const img = event.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+            }
+          }}
+          style={imgStyle}
+          className={cn(
+            "rounded border border-border/60 bg-background select-none",
+            transform.zoom === null ? "max-h-full max-w-full object-contain" : "max-h-none max-w-none shrink-0",
+          )}
+        />
+      </div>
+    </div>
+  );
+}
+
+function CandidateContent({
+  paneId,
+  candidate,
+  altLabel,
+  imageTransform,
+  onImageTransformChange,
+  onZoomImage,
+  isDragging,
+}: {
+  paneId: string;
   candidate: CandidateView | undefined;
   altLabel: string;
+  imageTransform: ImageTransform;
+  onImageTransformChange: (updater: (prev: ImageTransform) => ImageTransform) => void;
   onZoomImage: (url: string, alt: string) => void;
+  isDragging: boolean;
 }) {
   if (!candidate) {
     return <div className="p-4 text-sm text-muted-foreground">Empty</div>;
   }
   if (candidate.kind === "image" && candidate.assetUrl) {
     return (
-      <div className="flex flex-1 items-center justify-center overflow-auto bg-muted/20 p-3">
-        <button
-          type="button"
-          onClick={() => onZoomImage(candidate.assetUrl!, altLabel)}
-          className="group relative cursor-zoom-in overflow-hidden rounded-md border border-border/60 bg-background"
-          aria-label="Zoom image"
-        >
-          <img
-            src={candidate.assetUrl}
-            alt={altLabel}
-            className="max-h-[55vh] max-w-full object-contain"
-          />
-        </button>
-      </div>
+      <ZoomableImagePane
+        paneId={paneId}
+        assetUrl={candidate.assetUrl}
+        altLabel={altLabel}
+        transform={imageTransform}
+        onTransformChange={onImageTransformChange}
+        onZoomImage={onZoomImage}
+      />
     );
   }
   if (candidate.kind === "html") {
@@ -87,7 +367,7 @@ function CandidateContent({
           sandbox=""
           src={candidate.assetUrl}
           srcDoc={candidate.assetUrl ? undefined : candidate.html ?? ""}
-          className="h-full min-h-[360px] w-full border-0"
+          className={cn("h-full min-h-[360px] w-full border-0", isDragging && "pointer-events-none")}
         />
       </div>
     );
@@ -172,10 +452,12 @@ function CustomStageFrame({
   rendererHtml,
   row,
   blind,
+  isDragging,
 }: {
   rendererHtml: string;
   row: DatasetRow;
   blind: boolean;
+  isDragging: boolean;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -197,7 +479,7 @@ function CustomStageFrame({
       sandbox="allow-scripts"
       srcDoc={rendererHtml}
       onLoad={postRow}
-      className="h-full min-h-[420px] w-full flex-1 border-0 bg-white"
+      className={cn("h-full min-h-[420px] w-full flex-1 border-0 bg-white", isDragging && "pointer-events-none")}
     />
   );
 }
@@ -259,11 +541,30 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
   const [zoomImage, setZoomImage] = useState<{ url: string; alt: string } | null>(null);
   const [sending, setSending] = useState(false);
 
+  // Resizable panel state
+  const [queueWidth, setQueueWidth] = useState<number>(() =>
+    readStoredNumber(QUEUE_WIDTH_STORAGE_KEY, DEFAULT_QUEUE_WIDTH, MIN_QUEUE_WIDTH, MAX_QUEUE_WIDTH),
+  );
+  const [splitRatio, setSplitRatio] = useState<number>(DEFAULT_SPLIT_RATIO);
+  const [dockHeight, setDockHeight] = useState<number>(() =>
+    readStoredNumber(DOCK_HEIGHT_STORAGE_KEY, DEFAULT_DOCK_HEIGHT, MIN_DOCK_HEIGHT, MAX_DOCK_HEIGHT),
+  );
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Inline image zoom/pan + ergonomics state
+  const [syncZoom, setSyncZoom] = useState(true);
+  const [leftImageTransform, setLeftImageTransform] = useState<ImageTransform>(DEFAULT_IMAGE_TRANSFORM);
+  const [rightImageTransform, setRightImageTransform] = useState<ImageTransform>(DEFAULT_IMAGE_TRANSFORM);
+  const [autoNext, setAutoNext] = useState<boolean>(() => readStoredBoolean(AUTO_NEXT_STORAGE_KEY, false));
+  const [promptExpanded, setPromptExpanded] = useState(false);
+
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const noteFieldRef = useRef<HTMLDivElement>(null);
   const tagsPopoverRef = useRef<HTMLDivElement>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   // Load review
   useEffect(() => {
@@ -340,12 +641,129 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
     }
   }, [activeIndex, filteredRows.length]);
 
-  // Sync comment draft when active row changes
+  // Sync comment draft & reset row-local UI state when active row changes
   useEffect(() => {
     setCommentDraft(activeVerdict?.comment ?? "");
     setPinStepIndex(null);
     setPinDraft("");
+    setPromptExpanded(false);
+    setLeftImageTransform(DEFAULT_IMAGE_TRANSFORM);
+    setRightImageTransform(DEFAULT_IMAGE_TRANSFORM);
   }, [activeRow?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cleanup any active panel resize listeners on unmount
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  const startPanelDrag = useCallback(
+    (onMove: (event: PointerEvent) => void) => {
+      dragCleanupRef.current?.();
+      setIsDragging(true);
+      const onPointerUp = () => {
+        setIsDragging(false);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        dragCleanupRef.current = null;
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+      dragCleanupRef.current = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      };
+    },
+    [],
+  );
+
+  const handleQueueResizeStart = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = queueWidth;
+      startPanelDrag((moveEvent) => {
+        const next = clamp(Math.round(startWidth + (moveEvent.clientX - startX)), MIN_QUEUE_WIDTH, MAX_QUEUE_WIDTH);
+        setQueueWidth(next);
+        writeStorage(QUEUE_WIDTH_STORAGE_KEY, String(next));
+      });
+    },
+    [queueWidth, startPanelDrag],
+  );
+
+  const handleSplitResizeStart = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const container = splitContainerRef.current;
+      const rect = container?.getBoundingClientRect();
+      const containerWidth = rect && rect.width > 0 ? rect.width : 1000;
+      const startX = event.clientX;
+      const startRatio = splitRatio;
+      startPanelDrag((moveEvent) => {
+        const deltaPct = ((moveEvent.clientX - startX) / containerWidth) * 100;
+        const next = clamp(Math.round((startRatio + deltaPct) * 10) / 10, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+        setSplitRatio(next);
+      });
+    },
+    [splitRatio, startPanelDrag],
+  );
+
+  const handleDockResizeStart = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const startY = event.clientY;
+      const startHeight = dockHeight;
+      startPanelDrag((moveEvent) => {
+        const next = clamp(Math.round(startHeight - (moveEvent.clientY - startY)), MIN_DOCK_HEIGHT, MAX_DOCK_HEIGHT);
+        setDockHeight(next);
+        writeStorage(DOCK_HEIGHT_STORAGE_KEY, String(next));
+      });
+    },
+    [dockHeight, startPanelDrag],
+  );
+
+  const pairHasBothImages = Boolean(
+    !rawJson &&
+      review?.stage === "pair" &&
+      activeRow?.a?.kind === "image" &&
+      activeRow.a.assetUrl &&
+      activeRow?.b?.kind === "image" &&
+      activeRow.b.assetUrl,
+  );
+
+  const handleLeftImageTransformChange = useCallback(
+    (updater: (prev: ImageTransform) => ImageTransform) => {
+      setLeftImageTransform((prev) => {
+        const next = updater(prev);
+        if (pairHasBothImages && syncZoom) {
+          setRightImageTransform(next);
+        }
+        return next;
+      });
+    },
+    [pairHasBothImages, syncZoom],
+  );
+
+  const handleRightImageTransformChange = useCallback(
+    (updater: (prev: ImageTransform) => ImageTransform) => {
+      setRightImageTransform((prev) => {
+        const next = updater(prev);
+        if (pairHasBothImages && syncZoom) {
+          setLeftImageTransform(next);
+        }
+        return next;
+      });
+    },
+    [pairHasBothImages, syncZoom],
+  );
 
   // Close tags popover on outside click
   useEffect(() => {
@@ -468,11 +886,39 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
   const castVerdict = useCallback(
     (verdictValue: string) => {
-      if (!activeRow) return;
+      if (!activeRow || !review) return;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       void persistVerdict(activeRow.id, { verdict: verdictValue, comment: commentDraft });
+
+      if (autoNext && filteredRows.length > 1) {
+        if (filter !== "todo") {
+          const currentIdx = filteredRows.findIndex((r) => r.id === activeRow.id);
+          const start = currentIdx >= 0 ? currentIdx : activeIndex;
+          let nextIdx = -1;
+          for (let i = start + 1; i < filteredRows.length; i++) {
+            if (!hasHumanVerdict(review.verdicts[filteredRows[i]!.id])) {
+              nextIdx = i;
+              break;
+            }
+          }
+          if (nextIdx === -1) {
+            for (let i = 0; i < start; i++) {
+              if (!hasHumanVerdict(review.verdicts[filteredRows[i]!.id])) {
+                nextIdx = i;
+                break;
+              }
+            }
+          }
+          if (nextIdx === -1) {
+            nextIdx = Math.min(filteredRows.length - 1, start + 1);
+          }
+          if (nextIdx !== start) {
+            setActiveIndex(nextIdx);
+          }
+        }
+      }
     },
-    [activeRow, commentDraft, persistVerdict],
+    [activeIndex, activeRow, autoNext, commentDraft, filter, filteredRows, persistVerdict, review],
   );
 
   const toggleTag = useCallback(
@@ -655,7 +1101,10 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
   return (
     <div
       data-testid="dataset-review-view"
-      className="flex h-full min-h-0 flex-col bg-background text-foreground"
+      className={cn(
+        "flex h-full min-h-0 flex-col bg-background text-foreground",
+        isDragging && "select-none",
+      )}
     >
       {/* Top bar (minimal: queue toggle, title, progress + agreement, Blind toggle, Send feedback) */}
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
@@ -690,6 +1139,23 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
         ) : null}
 
         <span className="min-w-0 flex-1" />
+
+        {pairHasBothImages ? (
+          <button
+            type="button"
+            data-testid="toggle-sync-zoom"
+            aria-pressed={syncZoom}
+            onClick={() => setSyncZoom((prev) => !prev)}
+            className={cn(
+              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
+              syncZoom
+                ? "border-border bg-state-active text-foreground"
+                : "border-border bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
+            )}
+          >
+            <span>Sync zoom</span>
+          </button>
+        ) : null}
 
         <button
           type="button"
@@ -733,14 +1199,16 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
         </button>
       </header>
 
-      {/* Main split: collapsible queue rail + center stage */}
+      {/* Main split: collapsible resizable queue rail + center stage */}
       <div className="flex min-h-0 flex-1">
         {queueOpen ? (
-          <aside
-            data-testid="review-queue"
-            aria-label="Row queue"
-            className="flex w-[215px] shrink-0 flex-col border-r border-border bg-muted/15"
-          >
+          <>
+            <aside
+              data-testid="review-queue"
+              aria-label="Row queue"
+              style={{ width: `${queueWidth}px` }}
+              className="flex shrink-0 flex-col bg-muted/15"
+            >
             <div className="shrink-0 border-b border-border p-1.5">
               <div className="relative">
                 <input
@@ -864,6 +1332,19 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
               )}
             </div>
           </aside>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize queue"
+              data-testid="resize-queue-handle"
+              onPointerDown={handleQueueResizeStart}
+              onDoubleClick={() => {
+                setQueueWidth(DEFAULT_QUEUE_WIDTH);
+                writeStorage(QUEUE_WIDTH_STORAGE_KEY, String(DEFAULT_QUEUE_WIDTH));
+              }}
+              className="group relative w-1.5 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/50"
+            />
+          </>
         ) : null}
 
         {/* Data-aware center stage */}
@@ -881,10 +1362,29 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
               {activeRow.prompt ? (
                 <div
                   data-testid="row-prompt"
-                  className="shrink-0 border-b border-border bg-muted/20 px-4 py-2.5 text-xs text-foreground"
+                  className="flex shrink-0 items-start gap-2 border-b border-border bg-muted/20 px-4 py-2 text-xs text-foreground"
                 >
-                  <span className="mr-2 font-medium text-muted-foreground">Prompt</span>
-                  <span className="whitespace-pre-wrap">{activeRow.prompt}</span>
+                  <span className="shrink-0 font-medium text-muted-foreground">Prompt</span>
+                  <span
+                    data-testid="row-prompt-text"
+                    className={cn(
+                      "min-w-0 flex-1 whitespace-pre-wrap",
+                      !promptExpanded && isLongPrompt(activeRow.prompt) && "line-clamp-2",
+                    )}
+                  >
+                    {activeRow.prompt}
+                  </span>
+                  {isLongPrompt(activeRow.prompt) ? (
+                    <button
+                      type="button"
+                      data-testid="toggle-prompt"
+                      aria-expanded={promptExpanded}
+                      onClick={() => setPromptExpanded((prev) => !prev)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    >
+                      {promptExpanded ? "Less" : "More"}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -920,32 +1420,57 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
               {/* Stage: pair */}
               {!rawJson && review.stage === "pair" ? (
-                <div data-testid="stage-pair" className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border">
-                  <section className="flex min-h-0 flex-col overflow-hidden">
+                <div ref={splitContainerRef} data-testid="stage-pair" className="flex min-h-0 flex-1 overflow-hidden">
+                  <section
+                    data-testid="pair-left-pane"
+                    style={{ width: `${splitRatio}%` }}
+                    className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden"
+                  >
                     <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs font-medium">
-                      <span data-testid="candidate-a-label">
+                      <span data-testid="candidate-a-label" className="truncate">
                         {activeRowBlind ? "Candidate A" : activeRow.a?.label || "Candidate A"}
                       </span>
                       <span className="font-mono text-[11px] text-muted-foreground">A</span>
                     </div>
                     <CandidateContent
+                      paneId="pane-a"
                       candidate={activeRow.a}
                       altLabel={activeRowBlind ? "Candidate A" : activeRow.a?.label || "Candidate A"}
+                      imageTransform={leftImageTransform}
+                      onImageTransformChange={handleLeftImageTransformChange}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
+                      isDragging={isDragging}
                     />
                   </section>
 
-                  <section className="flex min-h-0 flex-col overflow-hidden">
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize split"
+                    data-testid="resize-split-handle"
+                    onPointerDown={handleSplitResizeStart}
+                    onDoubleClick={() => setSplitRatio(DEFAULT_SPLIT_RATIO)}
+                    className="w-1.5 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/50"
+                  />
+
+                  <section
+                    data-testid="pair-right-pane"
+                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                  >
                     <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs font-medium">
-                      <span data-testid="candidate-b-label">
+                      <span data-testid="candidate-b-label" className="truncate">
                         {activeRowBlind ? "Candidate B" : activeRow.b?.label || "Candidate B"}
                       </span>
                       <span className="font-mono text-[11px] text-muted-foreground">B</span>
                     </div>
                     <CandidateContent
+                      paneId="pane-b"
                       candidate={activeRow.b}
                       altLabel={activeRowBlind ? "Candidate B" : activeRow.b?.label || "Candidate B"}
+                      imageTransform={rightImageTransform}
+                      onImageTransformChange={handleRightImageTransformChange}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
+                      isDragging={isDragging}
                     />
                   </section>
                 </div>
@@ -1093,38 +1618,65 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
               {/* Stage: single */}
               {!rawJson && review.stage === "single" ? (
                 <div
+                  ref={splitContainerRef}
                   data-testid="stage-single"
-                  className={cn(
-                    "grid min-h-0 flex-1 divide-border",
-                    activeRow.reference ? "grid-cols-2 divide-x" : "grid-cols-1",
-                  )}
+                  className="flex min-h-0 flex-1 overflow-hidden"
                 >
-                  <section className="flex min-h-0 flex-col overflow-hidden">
+                  <section
+                    data-testid="single-left-pane"
+                    style={activeRow.reference ? { width: `${splitRatio}%` } : undefined}
+                    className={cn(
+                      "flex min-h-0 min-w-0 flex-col overflow-hidden",
+                      activeRow.reference ? "shrink-0" : "flex-1",
+                    )}
+                  >
                     <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs font-medium">
-                      <span data-testid="single-output-label">
+                      <span data-testid="single-output-label" className="truncate">
                         {activeRowBlind || !activeRow.output?.label
                           ? "Output"
                           : `Output · ${activeRow.output.label}`}
                       </span>
                     </div>
                     <CandidateContent
+                      paneId="pane-output"
                       candidate={activeRow.output}
                       altLabel={activeRowBlind ? "Item preview" : activeRow.output?.label || "Item preview"}
+                      imageTransform={leftImageTransform}
+                      onImageTransformChange={setLeftImageTransform}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
+                      isDragging={isDragging}
                     />
                   </section>
 
                   {activeRow.reference ? (
-                    <section className="flex min-h-0 flex-col overflow-hidden">
-                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs font-medium">
-                        <span>{activeRow.reference.label || "Reference"}</span>
-                      </div>
-                      <CandidateContent
-                        candidate={activeRow.reference}
-                        altLabel={activeRow.reference.label || "Reference"}
-                        onZoomImage={(url, alt) => setZoomImage({ url, alt })}
+                    <>
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="Resize split"
+                        data-testid="resize-split-handle"
+                        onPointerDown={handleSplitResizeStart}
+                        onDoubleClick={() => setSplitRatio(DEFAULT_SPLIT_RATIO)}
+                        className="w-1.5 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/50"
                       />
-                    </section>
+                      <section
+                        data-testid="single-right-pane"
+                        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                      >
+                        <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-muted/15 px-3 text-xs font-medium">
+                          <span className="truncate">{activeRow.reference.label || "Reference"}</span>
+                        </div>
+                        <CandidateContent
+                          paneId="pane-reference"
+                          candidate={activeRow.reference}
+                          altLabel={activeRow.reference.label || "Reference"}
+                          imageTransform={rightImageTransform}
+                          onImageTransformChange={setRightImageTransform}
+                          onZoomImage={(url, alt) => setZoomImage({ url, alt })}
+                          isDragging={isDragging}
+                        />
+                      </section>
+                    </>
                   ) : null}
                 </div>
               ) : null}
@@ -1136,6 +1688,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                     rendererHtml={review.rendererHtml ?? ""}
                     row={activeRow}
                     blind={activeRowBlind}
+                    isDragging={isDragging}
                   />
                 </div>
               ) : null}
@@ -1144,9 +1697,27 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
         </main>
       </div>
 
-      {/* Bottom keyboard dock (generous padding, larger verdict buttons, multi-line notes + Talk dictation, tucked Tags popover) */}
-      <footer className="shrink-0 border-t border-border bg-card/50 px-5 py-3.5">
-        <div className="flex flex-col gap-3">
+      {/* Bottom dock horizontal resize handle */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize dock"
+        data-testid="resize-dock-handle"
+        onPointerDown={handleDockResizeStart}
+        onDoubleClick={() => {
+          setDockHeight(DEFAULT_DOCK_HEIGHT);
+          writeStorage(DOCK_HEIGHT_STORAGE_KEY, String(DEFAULT_DOCK_HEIGHT));
+        }}
+        className="h-1.5 shrink-0 cursor-row-resize bg-border/60 transition-colors hover:bg-primary/50"
+      />
+
+      {/* Bottom keyboard dock (resizable height, verdict buttons, Auto-next, Tags popover, flexing notes + Talk dictation) */}
+      <footer
+        data-testid="review-dock"
+        style={{ height: `${dockHeight}px` }}
+        className="flex shrink-0 flex-col bg-card/50 px-5 py-3"
+      >
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             {review.gradingMode === "pairwise" ? (
               <>
@@ -1256,6 +1827,27 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
             <span className="min-w-0 flex-1" />
 
+            <button
+              type="button"
+              data-testid="toggle-auto-next"
+              aria-pressed={autoNext}
+              onClick={() => {
+                setAutoNext((prev) => {
+                  const next = !prev;
+                  writeStorage(AUTO_NEXT_STORAGE_KEY, String(next));
+                  return next;
+                });
+              }}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors",
+                autoNext
+                  ? "border-border bg-state-active text-foreground"
+                  : "border-border/70 bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
+              )}
+            >
+              <span>Auto-next</span>
+            </button>
+
             {/* Tucked-away Tags popover button on the right side of the dock */}
             <div ref={tagsPopoverRef} className="relative">
               <button
@@ -1344,12 +1936,11 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                   [TALK_FIELD_LABEL_ATTR]: `${review.title} · ${activeRow.id}`,
                 }
               : {})}
-            className="relative"
+            className="relative min-h-0 flex-1"
           >
             <textarea
               ref={commentRef}
               data-testid="row-comment-input"
-              rows={3}
               disabled={!activeRow}
               value={commentDraft}
               placeholder="Notes… (C)"
@@ -1365,7 +1956,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                   void persistVerdict(activeRow.id, { comment: commentDraft });
                 }
               }}
-              className="block min-h-[68px] w-full resize-y rounded-md border border-input bg-background py-2 pr-10 pl-3 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+              className="block h-full min-h-[48px] w-full resize-none rounded-md border border-input bg-background py-2 pr-10 pl-3 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
             />
             {activeRow && talk.mode !== "unavailable" ? (
               <button

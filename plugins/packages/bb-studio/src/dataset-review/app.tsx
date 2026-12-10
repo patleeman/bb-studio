@@ -1,12 +1,21 @@
 // Frontend directive card (`::review{id="rev_…"}`) and plugin app registration for dataset_review.
-import { useEffect, useState } from "react";
-import { useBbNavigate, useRpc, type PluginAppBuilder, type PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import { useBbNavigate, useRpc, type JsonValue, type PluginAppBuilder, type PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../contract";
 import { CHAT_CARD, CHAT_CARD_HEAD, Icon, remember } from "../kit/app/index";
+import { member, workbenchOf } from "../kit/app/host-sdk";
+import { requestThreadTab } from "../kit/app/thread-panel";
 import { cn } from "../kit/ui/index";
+import { clickModifiers } from "../links/open";
+import { howFor, secondPane } from "../links/router";
+import { STUDIO_PLUGIN } from "../tab-kinds";
+import { requestPageTab } from "../ui/page-tab-requests";
+import { itemParams, STUDIO_TAB } from "../ui/studio-tab/model";
+import { openStudioTab, pageWorkbenchOf } from "../ui/tab-open";
 import {
   computeReviewStats,
   isReviewId,
+  reviewHref,
   REVIEWS_SUBPATH,
   stageModeBadge,
   type DatasetReviewView,
@@ -39,11 +48,57 @@ function useReviewSummary(reviewId: string): DatasetReviewView | null | undefine
 }
 
 /** `::review{id="rev_…"}` card in chat replies. */
-export function ReviewCard({ attributes }: PluginMessageDirectiveProps) {
+export function ReviewCard({ attributes, message }: PluginMessageDirectiveProps) {
   const navigate = useBbNavigate();
   const id = attributes.id ?? "";
   const valid = isReviewId(id);
   const review = useReviewSummary(valid ? id : "");
+
+  const openReview = useCallback(
+    async (event?: MouseEvent) => {
+      if (!review) return;
+      const href = reviewHref(review.id);
+      const subPath = `${REVIEWS_SUBPATH}/${encodeURIComponent(review.id)}`;
+      const title = review.title.trim() || "Dataset review";
+      const how = howFor(clickModifiers(event));
+
+      if (how === "window") {
+        const popOut = member(navigate, "experimental_popOut");
+        if (typeof popOut === "function") {
+          const popped = await Promise.resolve(
+            (popOut as (options: { path: string; title?: string }) => Promise<boolean>).call(navigate, { path: href, title }),
+          ).catch(() => false);
+          if (popped) return;
+        }
+        navigate.toPluginPanel("studio", { subPath });
+        return;
+      }
+
+      const threadId = message?.threadId ?? null;
+      const wb = threadId ? workbenchOf(navigate, threadId) : null;
+      const pane = how === "secondPane" ? secondPane(wb ?? (threadId ? null : pageWorkbenchOf(navigate))) : undefined;
+      const opened = await openStudioTab(
+        {
+          pluginId: STUDIO_PLUGIN,
+          tabId: STUDIO_TAB,
+          params: itemParams("review", review.id) as JsonValue,
+          title,
+        },
+        { threadId, ...(pane !== undefined ? { pane } : {}) },
+        {
+          workbench: (tid) => workbenchOf(navigate, tid),
+          pageWorkbench: () => pageWorkbenchOf(navigate),
+          requestThreadTab,
+          requestPageTab,
+          noteOpened: () => {},
+        },
+      );
+      if (!opened) {
+        navigate.toPluginPanel("studio", { subPath });
+      }
+    },
+    [message?.threadId, navigate, review],
+  );
 
   if (!valid || review === null) {
     return (
@@ -65,7 +120,6 @@ export function ReviewCard({ attributes }: PluginMessageDirectiveProps) {
 
   const stats = computeReviewStats(review.rows, review.verdicts, review.gradingMode);
   const badge = stageModeBadge(review.stage, review.gradingMode, review.rows);
-  const subPath = `${REVIEWS_SUBPATH}/${encodeURIComponent(review.id)}`;
 
   return (
     <div data-studio-card="" data-testid="dataset-review-card" className={CHAT_CARD}>
@@ -85,7 +139,9 @@ export function ReviewCard({ attributes }: PluginMessageDirectiveProps) {
         <button
           type="button"
           data-testid="open-review-btn"
-          onClick={() => navigate.toPluginPanel("studio", { subPath })}
+          onClick={(event) => {
+            void openReview(event);
+          }}
           className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
         >
           <span>Open Review</span>
