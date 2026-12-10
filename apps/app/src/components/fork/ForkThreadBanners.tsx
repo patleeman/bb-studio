@@ -36,7 +36,7 @@ export function forkThreadBanner(threadId: string): ReactNode {
   if (isBareWindow()) return null;
   return (
     <>
-      <ForkWorkbenchSurface key={threadId} threadId={threadId} />
+      <ForkWorkbenchSurface threadId={threadId} />
       <ForkThreadBanners threadId={threadId} />
     </>
   );
