@@ -15,6 +15,7 @@ the core: one collection that lists every item from every installed add-on.
 | Studio Talk | `talk` | Recordings, dictations | the `talk` skill and `bb talk` |
 | Whiteboards (built into Studio, live in pages) | `excalidraw` | Whiteboards (kind `drawing`) | the `whiteboards` skill, `whiteboard_*` tools and `bb studio whiteboards` |
 | Apps (built into Studio) | `artifacts`, `minis` | Saved apps (artifacts: images, HTML, reports, files) and interactive apps (mini apps) | the `artifacts` and `minis` skills and `apps_*` tools |
+| Dataset Reviews (built into Studio) | `studio` | Interactive eval/dataset review sessions (A/B visual pairs, transcripts, single text/code, custom HTML) | `dataset_review` tool (via `studio_tool_search`) and `::review{id="rev_…"}` card |
 
 Items belong to a BB project or are global. Every item has a link
 (`/plugins/<plugin id>/<panel>/<item id>`); put it in replies as
