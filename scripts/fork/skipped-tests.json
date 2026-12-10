@@ -5,6 +5,14 @@
       "title": "keeps the fork when a failed fork start is retried or messaged"
     },
     {
+      "file": "apps/server/test/public/public-thread-fork.test.ts",
+      "title": "queues an idle fork made during an update hold and starts it when the hold lifts"
+    },
+    {
+      "file": "apps/server/test/public/public-thread-fork.test.ts",
+      "title": "starts a held idle fork with a message grouped behind it as one first turn"
+    },
+    {
       "file": "apps/app/src/components/commands/CommandPalette.test.tsx",
       "title": "keeps a highlighted row in view when server rows push it down"
     },
@@ -606,7 +614,7 @@
     },
     {
       "file": "apps/server/test/public/public-host-management.test.ts",
-      "title": "asks the connect plugin to revoke the removed host's cloud machine"
+      "title": "asks the connect plugin to revoke the removed host's cloud machine for the person removing it"
     },
     {
       "file": "apps/server/test/services/plugin-catalog/plugin-catalog-service.test.ts",
