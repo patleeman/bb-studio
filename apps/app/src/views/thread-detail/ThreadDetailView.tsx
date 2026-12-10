@@ -425,10 +425,7 @@ function ThreadDetailViewInternal(
     panelStateId: threadId,
     syncThreadId: threadId,
     environmentId: isTransitioning ? undefined : thread?.environmentId,
-    workEnvironmentIds:
-      !isTransitioning && thread?.environmentId === null
-        ? thread.workEnvironmentIds
-        : undefined,
+    workEnvironmentIds: !isTransitioning && thread?.environmentId === null ? thread.workEnvironmentIds : undefined,
     onCloseLastTab: secondaryPanelDrawerVisibility.closeDrawer,
     storageFiles: threadStorageFiles,
     terminalSessions: terminalsListQuery.data?.sessions,
