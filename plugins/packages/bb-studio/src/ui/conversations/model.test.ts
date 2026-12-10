@@ -181,3 +181,31 @@ it("says a scheduled worker's next run for its hover", () => {
   expect(nextRunText(now + 20 * DAY, now)).toMatch(/^Next run Dec 20, 10:00 AM$/);
   expect(nextRunText(null, now)).toBe("Next run not known yet");
 });
+
+it("keeps running true when BB live thread has background agents, commands, workflows, or queuedWork", () => {
+  const baseRow = (threadId: string) => ({
+    threadId, title: threadId, isMain: false, forkedFrom: null, running: false, needsYou: null, latest: null,
+    updatedAt: 1, projectId: "p1", hostName: null, mirrored: false, providerId: null,
+  });
+  const live = new Map([
+    ["t_bg_agent", { id: "t_bg_agent", status: "idle", activity: { backgroundAgents: 2, backgroundCommands: 0, workflows: 0 } }],
+    ["t_bg_cmd", { id: "t_bg_cmd", status: "idle", activity: { backgroundAgents: 0, backgroundCommands: 1, workflows: 0 } }],
+    ["t_wf", { id: "t_wf", status: "idle", activity: { backgroundAgents: 0, backgroundCommands: 0, workflows: 1 } }],
+    ["t_pending_queued", { id: "t_pending_queued", status: "pending", queuedWork: "waiting" }],
+    ["t_pending_idle", { id: "t_pending_idle", status: "pending", queuedWork: "none" }],
+    ["t_idle", { id: "t_idle", status: "idle", activity: { backgroundAgents: 0, backgroundCommands: 0, workflows: 0 } }],
+  ]);
+  const lines = conversationLines(
+    [baseRow("t_bg_agent"), baseRow("t_bg_cmd"), baseRow("t_wf"), baseRow("t_pending_queued"), baseRow("t_pending_idle"), baseRow("t_idle")],
+    live,
+    null,
+  );
+  expect(lines.map((each) => [each.threadId, each.running])).toEqual([
+    ["t_bg_agent", true],
+    ["t_bg_cmd", true],
+    ["t_wf", true],
+    ["t_pending_queued", true],
+    ["t_pending_idle", false],
+    ["t_idle", false],
+  ]);
+});

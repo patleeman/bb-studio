@@ -13,6 +13,14 @@ export interface LiveThread {
   status?: string;
   runtimeStatus?: string;
   queuedMessageCount?: number;
+  queuedWork?: string | boolean | null;
+  activeBackgroundAgentCount?: number;
+  activity?: {
+    workflows?: number;
+    backgroundAgents?: number;
+    backgroundCommands?: number;
+    planMode?: number;
+  } | null;
   hasPendingInteraction?: boolean;
   updatedAt?: number;
   displayTitle?: string;
@@ -21,8 +29,21 @@ export interface LiveThread {
 }
 
 const BUSY = new Set(["starting", "active", "stopping", "provisioning", "pending"]);
-const idlePending = (thread: LiveThread) => thread.status === "pending" && !((thread.queuedMessageCount ?? 0) > 0);
-const isBusy = (thread: LiveThread | undefined) => !!thread && !idlePending(thread) && (BUSY.has(thread.status ?? "") || BUSY.has(thread.runtimeStatus ?? ""));
+const hasQueuedWork = (thread: LiveThread) =>
+  (thread.queuedMessageCount ?? 0) > 0 ||
+  (typeof thread.queuedWork === "boolean"
+    ? thread.queuedWork
+    : typeof thread.queuedWork === "string" && thread.queuedWork !== "" && thread.queuedWork !== "none");
+const hasBackgroundActivity = (thread: LiveThread) =>
+  (thread.activeBackgroundAgentCount ?? 0) > 0 ||
+  (thread.activity?.backgroundAgents ?? 0) > 0 ||
+  (thread.activity?.backgroundCommands ?? 0) > 0 ||
+  (thread.activity?.workflows ?? 0) > 0;
+const idlePending = (thread: LiveThread) => thread.status === "pending" && !hasQueuedWork(thread);
+const isBusy = (thread: LiveThread | undefined) =>
+  !!thread &&
+  (hasBackgroundActivity(thread) ||
+    (!idlePending(thread) && (BUSY.has(thread.status ?? "") || BUSY.has(thread.runtimeStatus ?? ""))));
 
 export interface SpaceDot {
   id: string;

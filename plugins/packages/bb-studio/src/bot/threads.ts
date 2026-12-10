@@ -93,11 +93,33 @@ export const WORKER_LIMIT = 30;
 export const WORKER_FINISHED_SHOWN = 30;
 const BUSY = new Set(["starting", "active", "stopping", "pending", "provisioning"]);
 
-export function threadRunning(thread: { status?: string | null; queuedMessageCount?: number; activeBackgroundAgentCount?: number } | null | undefined): boolean {
+export interface ThreadActivityCounts {
+  activeBackgroundAgentCount?: number;
+  activeBackgroundCommandCount?: number;
+  activeWorkflowCount?: number;
+}
+
+export function threadRunning(
+  thread: {
+    status?: string | null;
+    queuedMessageCount?: number;
+    queuedWork?: string | boolean | null;
+    activeBackgroundAgentCount?: number;
+    activity?: ThreadActivityCounts | null;
+  } | null | undefined,
+): boolean {
   if (!thread) return false;
   if ((thread.activeBackgroundAgentCount ?? 0) > 0) return true;
+  if ((thread.activity?.activeBackgroundAgentCount ?? 0) > 0) return true;
+  if ((thread.activity?.activeBackgroundCommandCount ?? 0) > 0) return true;
+  if ((thread.activity?.activeWorkflowCount ?? 0) > 0) return true;
   if (!BUSY.has(thread.status ?? "")) return false;
-  return !(thread.status === "pending" && !((thread.queuedMessageCount ?? 0) > 0));
+  const hasQueued =
+    (thread.queuedMessageCount ?? 0) > 0 ||
+    (typeof thread.queuedWork === "boolean"
+      ? thread.queuedWork
+      : typeof thread.queuedWork === "string" && thread.queuedWork !== "" && thread.queuedWork !== "none");
+  return !(thread.status === "pending" && !hasQueued);
 }
 const LATEST_MAX = 160;
 const TASK_ID_IN_TEXT = /\b(?:task|loop|wc)_[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g;
@@ -170,7 +192,9 @@ export interface ThreadFacts {
   modelName?: string | null;
   status?: string;
   queuedMessageCount?: number;
+  queuedWork?: string | boolean | null;
   activeBackgroundAgentCount?: number;
+  activity?: ThreadActivityCounts | null;
   hasPendingInteraction?: boolean;
   environmentId?: string;
   environmentHostId?: string | null;
