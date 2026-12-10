@@ -31,6 +31,8 @@ struct ThreadTranscriptActions {
     var loadOlder: () -> Void = {}
     /// Toggles a persistent emoji reaction badge on a message.
     var toggleReaction: ((_ messageId: String, _ emoji: String) -> Void)? = nil
+    /// Opens the Bufo & Emoji reaction picker sheet for a message.
+    var openReactionPicker: ((_ messageId: String) -> Void)? = nil
 }
 
 /// One row of a thread's transcript, with everything that changes how it
@@ -178,7 +180,8 @@ struct ThreadTranscriptRowView: View {
                             fork: actions.forkConversation.flatMap { fork in ConversationReplies.canFork(row) ? { fork(row) } : nil },
                             openSideThread: actions.openSideThread,
                             reactions: state.reactions,
-                            toggleReaction: actions.toggleReaction.map { toggle in { emoji in toggle(row.id, emoji) } })
+                            toggleReaction: actions.toggleReaction.map { toggle in { emoji in toggle(row.id, emoji) } },
+                            openReactionPicker: actions.openReactionPicker.map { open in { open(row.id) } })
                     case .activity(let rows):
                         ActivityGroup(rows: rows)
                     }

@@ -67,6 +67,11 @@ extension ThreadView {
             }
         }
         .sheet(item: $savingFiles) { SaveToStudioSheet(request: $0) }
+        .sheet(item: $pickingReaction) { request in
+            ReactionPickerSheet(existingBadges: model.reactions.badges(for: request.messageId)) { emoji in
+                Task { await model.reactions.toggle(messageId: request.messageId, emoji: emoji) }
+            }
+        }
         .sheet(isPresented: $showingHistory) {
             PromptHistoryView(threadId: model.threadId) { text in
                 showingHistory = false

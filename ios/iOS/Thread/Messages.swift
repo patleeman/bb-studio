@@ -23,6 +23,8 @@ struct MessageBubble: View {
     var reactions: [MessageReactionBadge] = []
     /// Toggles a persistent emoji reaction on this message without drafting a chat message.
     var toggleReaction: ((String) -> Void)? = nil
+    /// Opens the full Bufo & Emoji reaction picker sheet for this message.
+    var openReactionPicker: (() -> Void)? = nil
     @EnvironmentObject private var app: AppModel
     /// Its text selected in place (`MessageTextSelection`).
     @State private var selection: MessageTextSelection?
@@ -42,9 +44,12 @@ struct MessageBubble: View {
                         .modifier(MessageTextSelecting(selection: activeSelection, text: text, start: { startSelecting(at: $0) }) { menu })
                 }
                 if !reactions.isEmpty {
-                    MessageReactionBadges(badges: reactions, alignment: .trailing) { emoji in
-                        toggleReaction?(emoji)
-                    }
+                    MessageReactionBadges(
+                        badges: reactions,
+                        alignment: .trailing,
+                        onToggle: { emoji in toggleReaction?(emoji) },
+                        onAdd: openReactionPicker
+                    )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -59,9 +64,12 @@ struct MessageBubble: View {
                     .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
                     .modifier(MessageTextSelecting(selection: activeSelection, text: text, start: { startSelecting(at: $0) }) { menu })
                 if !reactions.isEmpty {
-                    MessageReactionBadges(badges: reactions, alignment: .leading) { emoji in
-                        toggleReaction?(emoji)
-                    }
+                    MessageReactionBadges(
+                        badges: reactions,
+                        alignment: .leading,
+                        onToggle: { emoji in toggleReaction?(emoji) },
+                        onAdd: openReactionPicker
+                    )
                 }
                 let lastDirective = Directive.last(in: text)
                 let reactions = Directive.reactions(from: lastDirective)
@@ -107,13 +115,22 @@ struct MessageBubble: View {
             ControlGroup {
                 ForEach(MessageReactions.quickEmojis, id: \.self) { emoji in
                     let active = reactions.contains { $0.emoji == emoji && $0.userReacted }
-                    Toggle(isOn: Binding(get: { active }, set: { _ in toggleReaction(emoji) })) {
+                    Toggle(isOn: Binding(get: { active }, set: { isOn in
+                        if isOn { ReactionPacksStore.shared.recordRecent(emoji) }
+                        toggleReaction(emoji)
+                    })) {
                         Text(emoji)
                     }
                     .accessibilityLabel(active ? "Remove \(emoji) reaction" : "Add \(emoji) reaction")
                 }
             }
             .controlGroupStyle(.palette)
+        }
+        if let openReactionPicker {
+            Button(action: openReactionPicker) {
+                Label("React", systemImage: "face.smiling")
+            }
+            .accessibilityIdentifier("message-context-react")
         }
         if let createdAt = row.createdAt {
             Section {
@@ -527,34 +544,42 @@ struct ReactionChips: View {
     }
 }
 
-/// Compact persistent emoji reaction pills attached to a message.
+/// Compact persistent Bufo & emoji reaction pills attached to a message.
 /// Tapping a pill immediately toggles the user's reaction without drafting a message.
 struct MessageReactionBadges: View {
     let badges: [MessageReactionBadge]
     var alignment: HorizontalAlignment = .leading
     let onToggle: (String) -> Void
+    var onAdd: (() -> Void)? = nil
     @Environment(\.look) private var look
     @State private var taps = 0
 
     var body: some View {
         FlowLayout(spacing: 6, alignment: alignment) {
             ForEach(badges) { badge in
+                let isBufo = parseBufoShortcode(badge.emoji) != nil
+                let accessibleName = parseBufoShortcode(badge.emoji)?
+                    .replacingOccurrences(of: "-", with: " ") ?? badge.emoji
                 Button {
                     taps += 1
                     onToggle(badge.emoji)
                 } label: {
                     HStack(spacing: 4) {
-                        Text(badge.emoji)
-                            .font(.footnote)
+                        if isBufo {
+                            BufoReactionImage(shortcode: badge.emoji, size: 22)
+                        } else {
+                            Text(badge.emoji)
+                                .font(.subheadline)
+                        }
                         if badge.count > 1 {
                             Text("\(badge.count)")
                                 .font(.caption2.weight(.medium))
                                 .monospacedDigit()
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .frame(minWidth: 36, minHeight: 32)
+                    .padding(.horizontal, isBufo ? 6 : 8)
+                    .frame(minWidth: 32, minHeight: 28)
+                    .frame(height: 28)
                     .foregroundStyle(badge.userReacted ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .background(
                         badge.userReacted ? AnyShapeStyle(look.accent.opacity(0.14)) : AnyShapeStyle(.fill.tertiary),
@@ -569,9 +594,34 @@ struct MessageReactionBadges: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(badge.count > 1 ? "\(badge.emoji) reaction, \(badge.count)" : "\(badge.emoji) reaction")
+                .accessibilityLabel(badge.count > 1 ? "\(accessibleName) reaction, \(badge.count)" : "\(accessibleName) reaction")
                 .accessibilityAddTraits(badge.userReacted ? [.isButton, .isSelected] : [.isButton])
                 .accessibilityIdentifier("message-reaction-\(badge.emoji)")
+            }
+            if let onAdd {
+                Button {
+                    taps += 1
+                    onAdd()
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "face.smiling")
+                            .font(.caption.weight(.medium))
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 32, minHeight: 28)
+                    .frame(height: 28)
+                    .foregroundStyle(.secondary)
+                    .background(.fill.tertiary, in: .capsule)
+                    .overlay(
+                        Capsule().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
+                    )
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add reaction")
+                .accessibilityIdentifier("message-reaction-add")
             }
         }
         .sensoryFeedback(.selection, trigger: taps)

@@ -57,6 +57,7 @@ struct ThreadView: View {
     @State var showingFiles = false
     @State var showingHistory = false
     @State var savingFiles: SaveToStudioRequest?
+    @State var pickingReaction: ReactionPickerRequest?
     @State var confirmingCompact = false
     @State var confirmingClearContext = false
     @State var showingContext = false

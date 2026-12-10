@@ -743,13 +743,19 @@
       "file": "ios/Shared/MessageReactions.swift",
       "plugin": "studio",
       "method": "reactions.list",
-      "coverage": "literal method checked against contract"
+      "coverage": "generated method"
     },
     {
       "file": "ios/Shared/MessageReactions.swift",
       "plugin": "studio",
       "method": "reactions.toggle",
-      "coverage": "literal method checked against contract"
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/MessageReactions.swift",
+      "plugin": "studio",
+      "method": "reaction_packs",
+      "coverage": "generated method"
     },
     {
       "file": "ios/Shared/Minis.swift",
