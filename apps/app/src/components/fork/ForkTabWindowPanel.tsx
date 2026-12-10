@@ -162,6 +162,7 @@ export function ForkTabWindowPanel({
       threadId,
       environmentId,
       hostId: environment?.hostId ?? null,
+      worktrees: [],
     },
   });
   const capabilities = useMemo(
@@ -176,6 +177,8 @@ export function ForkTabWindowPanel({
     tabs: orderedSecondaryFileTabs,
     terminalsById: NO_TERMINALS,
     pluginActions: threadPanelActions,
+    workspaceTags: new Map(),
+    onPluginDetailTitleResolved: noop,
   });
   const tabEnvironment = useMemo(
     () => (environmentId === null ? null : { id: environmentId }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listQueuedThreadMessages, markThreadDeleted } from "@bb/db";
+import { getOwnerUserId, listQueuedThreadMessages, markThreadDeleted } from "@bb/db";
 import { listEvents } from "@bb/db/testing";
 import {
   encodeClientTurnRequestIdNumber,
@@ -222,6 +222,7 @@ describe("bb thread spawn with a prompt from an agent (BB Studio)", () => {
       markThreadDeleted(harness.db, harness.hub, { threadId: callerThread.id });
     }
     const thread = await createThreadFromRequest(harness.deps, {
+      createdByUserId: getOwnerUserId(harness.db),
       environment: {
         type: "host",
         hostId: host.id,
@@ -314,6 +315,7 @@ describe("a pending thread's first turn from another thread (BB Studio)", () => 
         "host-idle-first-turn",
       );
       const idle = await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: {
           type: "host",
           hostId: host.id,
@@ -371,6 +373,7 @@ describe("a pending thread's first turn from another thread (BB Studio)", () => 
         providerThreadId: "provider-agent-fork-source",
       });
       const fork = await createThreadFromRequest(harness.deps, {
+        createdByUserId: getOwnerUserId(harness.db),
         environment: {
           type: "host",
           hostId: host.id,
@@ -472,6 +475,7 @@ describe("editing a message as its own thread (BB Studio)", () => {
       await expect(
         editThreadMessage(harness.deps, {
           environment,
+          senderUserId: null,
           thread,
           payload: {
             operationId: "edit-op-self",

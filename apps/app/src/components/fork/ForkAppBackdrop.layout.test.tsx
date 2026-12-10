@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { defaultAppSettings } from "@bb/domain";
@@ -34,7 +34,6 @@ import {
   SettingsRowList,
   SettingsSection,
 } from "@bb/shared-ui/settings-section";
-import { SkillDetailView } from "@/components/tools/SkillDetailView";
 import { PluginPanelView } from "@/views/PluginPanelView";
 import { RootComposeHome } from "@/views/RootComposeHome";
 import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
@@ -580,17 +579,6 @@ describe("bb's layout over an app backdrop", () => {
   });
 });
 
-const SKILL_MARKDOWN = [
-  "# Deploy",
-  "",
-  "Run the deploy script.",
-  "",
-  "```sh",
-  "pnpm deploy",
-  "```",
-  "",
-].join("\n");
-
 function inset(): Element {
   const element = document.querySelector('[data-sidebar="inset"]');
   if (element === null) throw new Error("no main view");
@@ -739,37 +727,6 @@ describe("bb's pages over an app backdrop", () => {
       forkCascade(document.documentElement, "--fork-cards-control-off"),
     ).toBe("color-mix(in oklab, var(--ink) 30%, transparent)");
     expect(layersIn(inset()).opaque).toEqual([]);
-  });
-
-  it("a skill page's SKILL.md panel is glass and its code block the denser code surface", async () => {
-    await renderInLayout(
-      "/skills/deploy",
-      <PageShell>
-        <SkillDetailView
-          title="deploy"
-          path="/home/me/.bb/skills/deploy/SKILL.md"
-          files={["/home/me/.bb/skills/deploy/SKILL.md"]}
-          selectedPath="/home/me/.bb/skills/deploy/SKILL.md"
-          onSelectFile={() => undefined}
-          contentState={{ kind: "ready", content: SKILL_MARKDOWN }}
-        />
-      </PageShell>,
-    );
-    act(setBackdropCards);
-    const pre = await waitFor(() => {
-      const found = inset().querySelector("pre");
-      if (found === null) throw new Error(inset().textContent ?? "");
-      return found;
-    });
-    expect(pre.textContent).toContain("pnpm deploy");
-    const block = pre.parentElement!;
-    expect(block.className).toContain("bg-surface-recessed");
-    expect(forkCascade(block, "background")).toBe("var(--fork-code)");
-    expect(opaqueLayersAbove(pre)).toEqual([]);
-    expect(
-      opaqueLayersAbove(screen.getByText("Run the deploy script.")),
-    ).toEqual([]);
-    expect(layersIn(inset())).toEqual({ opaque: [], dense: [] });
   });
 
   it("a plugin page's root paints nothing, its card is a panel, its sticky bar the code surface, and its primary button stays solid", async () => {

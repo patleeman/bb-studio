@@ -4,8 +4,12 @@ import { ApiError } from "../../errors.js";
 import {
   resolveRequestSource,
   type RequestHeaderReader,
-  type ResolvePluginRpcCaller,
 } from "../../request-context.js";
+import type { PluginRpcCallerResolution } from "../plugins/plugin-rpc-caller.js";
+
+export type ResolvePluginRpcCaller = (
+  token: string | undefined,
+) => PluginRpcCallerResolution;
 import type { AppDeps } from "../../types.js";
 import { loadThreadExecutionDefaults } from "./project-execution-defaults.js";
 import { getLastExecutionOptions } from "./thread-events.js";
@@ -63,7 +67,10 @@ export function registerForkRunLockCallers(
 /** The plugin making this request, or null for the app, the CLI and the API. */
 export function runLockCallerOf(context: RequestHeaderReader): string | null {
   if (resolveCaller === null) return null;
-  const source = resolveRequestSource(context, resolveCaller);
+  const source = resolveRequestSource(context, {
+    resolvePluginCaller: resolveCaller,
+    threadTokens: { verify: () => false },
+  });
   return source.kind === "plugin" ? source.pluginId : null;
 }
 
