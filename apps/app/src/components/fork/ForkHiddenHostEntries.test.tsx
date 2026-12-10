@@ -15,8 +15,8 @@ import {
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { buildSettingsSearchItems } from "@/components/settings/settings-search";
 import { SETTINGS_NAV_SECTIONS } from "@/components/settings/settings-sections";
-import { SkillsView } from "@/views/ToolsView";
 import {
+  useForkHiddenHostPage,
   useForkHostSettingHidden,
   useForkVisibleNavigationRows,
 } from "./ForkHiddenHostEntries";
@@ -60,12 +60,15 @@ describe("hidden host entries", () => {
   });
 
   it("sends a hidden page's address home", () => {
+    function HiddenSkillsPage() {
+      return useForkHiddenHostPage("skills") ?? <p>Skills</p>;
+    }
     hideSkills();
     render(
       <MemoryRouter initialEntries={["/skills"]}>
         <Routes>
           <Route path="/" element={<p>Home</p>} />
-          <Route path="/skills" element={<SkillsView />} />
+          <Route path="/skills" element={<HiddenSkillsPage />} />
         </Routes>
       </MemoryRouter>,
     );
