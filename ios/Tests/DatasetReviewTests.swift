@@ -96,14 +96,12 @@ final class DatasetReviewTests: XCTestCase {
                 "stepComments": [],
                 "updatedAt": 1700000005000
               },
-              "tags": ["good", "bad"],
-              "sidecarPath": "/tmp/eval.verdicts.jsonl"
+              "tags": ["good", "bad"]
             }
             """#.utf8)
         let saved = try JSONDecoder().decode(SaveVerdictResult.self, from: saveJSON)
         XCTAssertEqual(saved.verdict.verdict, "pass")
         XCTAssertEqual(saved.tags, ["good", "bad"])
-        XCTAssertEqual(saved.sidecarPath, "/tmp/eval.verdicts.jsonl")
 
         let feedbackJSON = Data(#"""
             {

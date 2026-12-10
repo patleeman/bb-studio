@@ -304,12 +304,10 @@ public enum AgreementState: String, Equatable, Hashable, Sendable {
 public struct SaveVerdictResult: Decodable, Equatable, Sendable {
     public var verdict: VerdictRecord
     public var tags: [String]
-    public var sidecarPath: String?
 
-    public init(verdict: VerdictRecord, tags: [String], sidecarPath: String? = nil) {
+    public init(verdict: VerdictRecord, tags: [String]) {
         self.verdict = verdict
         self.tags = tags
-        self.sidecarPath = sidecarPath
     }
 }
 

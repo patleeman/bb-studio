@@ -36,6 +36,8 @@ final class DatasetReviewModel: ObservableObject {
     }
 
     private var loadGeneration: UInt64 = 0
+    private var saveGenerations: [String: UInt64] = [:]
+    private var blindGeneration: UInt64 = 0
     private var commentSaveTask: Task<Void, Never>?
     private var bannerClearTask: Task<Void, Never>?
     private var loadedRowId: String?
@@ -199,25 +201,28 @@ final class DatasetReviewModel: ObservableObject {
         }
     }
 
-    func flushCommentSaveIfNeeded() {
+    @discardableResult
+    func flushCommentSaveIfNeeded() -> Task<Void, Never>? {
         commentSaveTask?.cancel()
         commentSaveTask = nil
-        guard let rowId = loadedRowId else { return }
+        guard let rowId = loadedRowId else { return nil }
         let saved = review?.verdicts[rowId]?.comment ?? ""
         if commentDraft != saved {
-            persistComment(for: rowId)
+            return persistComment(for: rowId)
         }
+        return nil
     }
 
-    private func persistComment(for rowId: String) {
-        guard var current = review else { return }
+    @discardableResult
+    private func persistComment(for rowId: String) -> Task<Void, Never>? {
+        guard let current = review else { return nil }
         let existing = current.verdicts[rowId] ?? VerdictRecord(rowId: rowId)
         let nextComment = commentDraft
-        guard existing.comment != nextComment else { return }
+        guard existing.comment != nextComment else { return nil }
         var updated = existing
         updated.comment = nextComment
         updated.updatedAt = Date().timeIntervalSince1970 * 1000
-        saveVerdictOptimistically(rowId: rowId, next: updated)
+        return saveVerdictOptimistically(rowId: rowId, next: updated)
     }
 
     func setVerdict(_ verdict: String?) {
@@ -251,6 +256,9 @@ final class DatasetReviewModel: ObservableObject {
             syncCommentDraftForActiveRow()
         } else {
             clampActiveIndex()
+            if activeRow?.id != loadedRowId {
+                syncCommentDraftForActiveRow()
+            }
         }
     }
 
@@ -298,15 +306,18 @@ final class DatasetReviewModel: ObservableObject {
         saveVerdictOptimistically(rowId: row.id, next: updated)
     }
 
-    private func saveVerdictOptimistically(rowId: String, next: VerdictRecord) {
-        guard var current = review else { return }
+    @discardableResult
+    private func saveVerdictOptimistically(rowId: String, next: VerdictRecord) -> Task<Void, Never> {
+        guard var current = review else { return Task {} }
         let previous = current.verdicts[rowId]
         current.verdicts[rowId] = next
         review = current
 
+        saveGenerations[rowId, default: 0] &+= 1
+        let gen = saveGenerations[rowId]
         let revId = reviewId
         let activeClient = client
-        Task { [weak self] in
+        return Task { [weak self] in
             do {
                 let res = try await activeClient.saveDatasetReviewVerdict(
                     reviewId: revId,
@@ -316,12 +327,12 @@ final class DatasetReviewModel: ObservableObject {
                     comment: next.comment,
                     stepComments: next.stepComments
                 )
-                guard let self, var latest = self.review else { return }
+                guard let self, self.saveGenerations[rowId] == gen, var latest = self.review else { return }
                 latest.verdicts[rowId] = res.verdict
                 latest.tags = res.tags
                 self.review = latest
             } catch {
-                guard let self, var latest = self.review else { return }
+                guard let self, self.saveGenerations[rowId] == gen, var latest = self.review else { return }
                 if let previous {
                     latest.verdicts[rowId] = previous
                 } else {
@@ -343,16 +354,18 @@ final class DatasetReviewModel: ObservableObject {
         current.blind = next
         review = current
 
+        blindGeneration &+= 1
+        let gen = blindGeneration
         let revId = reviewId
         let activeClient = client
         Task { [weak self] in
             do {
                 let confirmed = try await activeClient.setDatasetReviewBlind(reviewId: revId, blind: next)
-                guard let self, var latest = self.review else { return }
+                guard let self, self.blindGeneration == gen, var latest = self.review else { return }
                 latest.blind = confirmed
                 self.review = latest
             } catch {
-                guard let self, var latest = self.review else { return }
+                guard let self, self.blindGeneration == gen, var latest = self.review else { return }
                 latest.blind = previous
                 self.review = latest
                 self.flash(BBClient.describe(error, plugin: "Studio", server: activeClient.baseURL), isError: true)
@@ -362,13 +375,14 @@ final class DatasetReviewModel: ObservableObject {
 
     func sendFeedback() {
         guard !sending, let current = review else { return }
-        flushCommentSaveIfNeeded()
+        let pendingFlush = flushCommentSaveIfNeeded()
         sending = true
         let revId = reviewId
         let threadId = current.threadId
         let activeClient = client
         Task { [weak self] in
             defer { self?.sending = false }
+            await pendingFlush?.value
             do {
                 let result = try await activeClient.sendDatasetReviewFeedback(reviewId: revId, threadId: threadId)
                 self?.flash(result.sent ? "Feedback sent to thread." : "Feedback saved.", isError: false)
@@ -982,6 +996,10 @@ private struct DatasetReviewTranscriptStage: View {
                 }
             }
             .padding(12)
+        }
+        .onChange(of: row.id) { _, _ in
+            pinningStepIndex = nil
+            pinDraft = ""
         }
     }
 
