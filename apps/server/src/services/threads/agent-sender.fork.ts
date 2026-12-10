@@ -22,11 +22,13 @@ export function withCallerSender(
   thread: Pick<Thread, "id">,
   source: RequestSource,
 ): SendMessageRequest {
-  if (
-    payload.senderThreadId !== undefined ||
-    source.kind !== "cli" ||
-    source.callerThreadId !== thread.id
-  ) {
+  const callerThreadId =
+    source.kind === "agent"
+      ? source.threadId
+      : source.kind === "cli"
+        ? source.unverifiedThreadId
+        : null;
+  if (payload.senderThreadId !== undefined || callerThreadId !== thread.id) {
     return payload;
   }
   return { ...payload, senderThreadId: thread.id };
