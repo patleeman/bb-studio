@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,21 @@ function pixelWidth(file) {
   return Number(/pixelWidth: (\d+)/u.exec(output)?.[1]);
 }
 
+const hasSips =
+  process.platform === "darwin" && spawnSync("which", ["sips"]).status === 0;
+if (!hasSips) {
+  const iconDiff = spawnSync(
+    "git",
+    ["diff", "--quiet", "desktop", "--", "scripts/fork/brand/icon.png"],
+    { cwd: root },
+  );
+  if (iconDiff.status !== 0) {
+    throw new Error(
+      "sips unavailable and scripts/fork/brand/icon.png differs from desktop; regenerate icons on macOS",
+    );
+  }
+}
+
 let icons = 0;
 for (const file of readdirSync(publicDir)) {
   if (!file.endsWith(".png") || file.includes("monochrome")) continue;
@@ -23,15 +38,23 @@ for (const file of readdirSync(publicDir)) {
     continue;
   }
   const target = join(publicDir, file);
-  const size = pixelWidth(target);
-  if (!Number.isFinite(size) || size <= 0) continue;
-  execFileSync(
-    "sips",
-    ["-z", String(size), String(size), source, "--out", target],
-    {
-      stdio: "ignore",
-    },
-  );
+  if (hasSips) {
+    const size = pixelWidth(target);
+    if (!Number.isFinite(size) || size <= 0) continue;
+    execFileSync(
+      "sips",
+      ["-z", String(size), String(size), source, "--out", target],
+      {
+        stdio: "ignore",
+      },
+    );
+  } else {
+    const data = execFileSync("git", ["show", `desktop:apps/app/public/${file}`], {
+      cwd: root,
+      maxBuffer: 50 * 1024 * 1024,
+    });
+    writeFileSync(target, data);
+  }
   icons += 1;
 }
 
@@ -148,11 +171,6 @@ const replacements = [
     `" Nothing is ready, so ${NAME} falls back."`,
   ],
   [
-    "apps/app/src/components/settings/AiServicesSettingsSection.tsx",
-    "Automatic prefers bb cloud, then other available services.",
-    "Automatic tries the conversation's own provider first, then other signed-in services.",
-  ],
-  [
     "apps/app/src/components/promptbox/follow-up-placeholder.ts",
     '"Ask for a follow-up. @ to mention files, folders, sections, or threads"',
     '"Ask for a follow-up. @ to mention files, folders, sections, or conversations"',
@@ -169,13 +187,13 @@ const replacements = [
   ],
   [
     "apps/app/src/components/settings/MachinesSettingsSection.tsx",
-    'aria-label="About the bb server"',
-    `aria-label="About the ${NAME} server"`,
+    'ariaLabel="About the bb server"',
+    `ariaLabel="About the ${NAME} server"`,
   ],
   [
     "apps/app/src/components/settings/MachinesSettingsSection.tsx",
-    "All your machines connect to one central bb server, where your\n              threads and settings are stored.",
-    `All your machines connect to one central ${NAME} server, where your\n              conversations and settings are stored.`,
+    "All your machines connect to one central bb server, where your\n            threads and settings are stored.",
+    `All your machines connect to one central ${NAME} server, where your\n            conversations and settings are stored.`,
   ],
   [
     "apps/app/src/components/machines/machine-server-access.ts",
@@ -191,16 +209,6 @@ const replacements = [
     "apps/app/src/components/dialogs/AddMachineDialog.tsx",
     "`The new machine will connect to the bb server on ${serverMachineName}.",
     `\`The new machine will connect to the ${NAME} server on \${serverMachineName}.`,
-  ],
-  [
-    "apps/app/src/components/dialogs/AddMachineDialog.test.tsx",
-    '"The new machine will connect to the bb server on Mac mini.',
-    `"The new machine will connect to the ${NAME} server on Mac mini.`,
-  ],
-  [
-    "apps/app/src/components/dialogs/AddMachineDialog.test.tsx",
-    '"The new machine will connect to your bb server.',
-    `"The new machine will connect to your ${NAME} server.`,
   ],
   [
     "apps/app/src/components/ui/bb-logo.tsx",
@@ -237,11 +245,6 @@ const replacements = [
     "apps/app/src/components/sidebar/SidebarUpdatesBadge.test.tsx",
     '.toContain("bb 5c1cf4e")',
     `.toContain("${NAME} 5c1cf4e")`,
-  ],
-  [
-    "apps/app/src/components/sidebar/SidebarUpdatesBadge.test.tsx",
-    '"Installs when bb restarts"',
-    `"Installs when ${NAME} restarts"`,
   ],
   [
     "apps/app/src/components/settings/UpdatesSettingsSection.tsx",
@@ -292,7 +295,6 @@ const replacements = [
     "apps/app/src/components/settings/UpdatesSettingsSection.test.tsx",
     'name: "Restart and update bb automatically",',
     `name: "Restart and update ${NAME} automatically",`,
-    2,
   ],
   [
     "apps/app/src/components/settings/UpdatesSettingsSection.test.tsx",
@@ -330,19 +332,9 @@ const replacements = [
     '"Archived conversations",',
   ],
   [
-    "apps/app/src/components/settings/ArchivedThreadsSettingsSection.tsx",
-    "          Archived threads\n        </h2>",
-    "          Archived conversations\n        </h2>",
-  ],
-  [
-    "apps/app/src/components/settings/ArchivedThreadsSettingsSection.tsx",
-    "Find and restore archived threads from across your projects.",
-    "Find and restore archived conversations from across your projects.",
-  ],
-  [
     "apps/app/src/views/SettingsView.tsx",
-    '<SettingsSection title="Threads & editing">',
-    '<SettingsSection title="Conversations & editing">',
+    '<SettingsSection title="Threads">',
+    '<SettingsSection title="Conversations">',
   ],
   [
     "apps/app/src/components/promptbox/FollowUpPromptBox.tsx",
@@ -378,19 +370,7 @@ const replacements = [
     "apps/app/src/components/settings/UpdatesSettingsSection.test.tsx",
     "Download the update and restart bb",
     `Download the update and restart ${NAME}`,
-    11,
-  ],
-  [
-    "apps/app/src/components/settings/UpdatesSettingsSection.test.tsx",
-    "Relaunch bb to finish updating",
-    `Relaunch ${NAME} to finish updating`,
-    2,
-  ],
-  [
-    "apps/app/src/components/settings/UpdatesSettingsSection.test.tsx",
-    "View the failed bb update",
-    `View the failed ${NAME} update`,
-    2,
+    8,
   ],
   [
     "apps/app/src/components/pickers/ModelReasoningPicker.test.tsx",
@@ -403,11 +383,6 @@ const replacements = [
     '"Search threads"',
     '"Search"',
     5,
-  ],
-  [
-    "apps/app/src/components/sidebar/SidebarNavigationList.test.tsx",
-    '"Search threads"',
-    '"Search"',
   ],
   [
     "apps/app/src/components/sidebar/SidebarNavigationRail.test.tsx",
@@ -426,15 +401,9 @@ const replacements = [
     2,
   ],
   [
-    "apps/app/src/lib/localhost-link-rewrite-description.test.ts",
-    "you use to open BB.",
-    `you use to open ${NAME}.`,
-    2,
-  ],
-  [
-    "apps/app/src/components/sidebar/AppSidebar.tsx",
-    'const BUG_REPORT_NEW_ISSUE_URL = "https://github.com/get-bb/bb/issues/new";',
-    'const BUG_REPORT_NEW_ISSUE_URL = "https://github.com/patleeman/bb-studio/issues/new";',
+    "apps/app/src/lib/bug-report-url.ts",
+    '"https://github.com/get-bb/bb/issues/new";',
+    '"https://github.com/patleeman/bb-studio/issues/new";',
   ],
   [
     "apps/desktop/src/menu.ts",
@@ -471,11 +440,6 @@ const replacements = [
     '"Source code, issues, and releases for the bb project."',
     `"Source code, issues, and releases for ${NAME}."`,
   ],
-  [
-    "apps/app/src/components/settings/CommunitySettingsSection.tsx",
-    '"Chat with other bb users and follow development on GitHub."',
-    `"Follow ${NAME} on GitHub."`,
-  ],
   // bb's Discord is bb's community, not BB Studio's: the row goes.
   [
     "apps/app/src/components/settings/CommunitySettingsSection.tsx",
@@ -484,7 +448,7 @@ const replacements = [
   ],
   [
     "apps/app/src/components/settings/CommunitySettingsSection.tsx",
-    '        <CommunityLinkRow\n          label="Discord"\n          description="Join the server for support, feedback, and announcements."\n          href={DISCORD_INVITE_URL}\n          icon="DiscordLogo"\n          iconClassName="text-brand-discord"\n          openLabel="Join Discord"\n        />\n',
+    '          <CommunityLinkRow\n            label="Discord"\n            description="Join the server for support, feedback, and announcements."\n            href={DISCORD_INVITE_URL}\n            icon="DiscordLogo"\n            iconClassName="text-brand-discord"\n            openLabel="Join Discord"\n          />\n',
     "",
   ],
   [
@@ -579,19 +543,9 @@ const replacements = [
     'label: "Conversation titles",',
   ],
   [
-    "apps/app/src/components/settings/AiServicesSettingsSection.test.tsx",
-    "Thread titles",
-    "Conversation titles",
-  ],
-  [
     "apps/app/src/components/settings/settings-search.ts",
     "Thread titles",
     "Conversation titles",
-  ],
-  [
-    "apps/app/src/components/settings/AiServicesSettingsSection.tsx",
-    "Choose services for thread titles,",
-    "Choose services for conversation titles,",
   ],
   [
     "apps/app/src/components/settings/ArchivedThreadsSettingsSection.tsx",
@@ -717,16 +671,6 @@ const replacements = [
     "when the agent asks a question.",
   ],
   [
-    "apps/app/src/components/settings/KeyboardSettingsSection.tsx",
-    "Changes sync to every bb window.",
-    `Changes sync to every ${NAME} window.`,
-  ],
-  [
-    "apps/app/src/components/settings/ProvidersSettingsSection.tsx",
-    "Choose which agents you use in BB.",
-    `Choose which agents you use in ${NAME}.`,
-  ],
-  [
     "apps/app/src/components/settings/ProvidersSettingsSection.tsx",
     "Threads keep their history and pick up on your next message.",
     "Conversations keep their history and pick up on your next message.",
@@ -783,20 +727,14 @@ const replacements = [
     2,
   ],
   [
-    "apps/app/src/components/promptbox/ThreadEnvironmentSummary.test.tsx",
-    "New thread in this environment",
-    "New conversation in this workspace",
-    2,
+    "apps/app/src/components/pickers/ProjectSelector.tsx",
+    '(noProjectLabel ?? "No project")',
+    '(noProjectLabel ?? "Personal workspace")',
   ],
   [
     "apps/app/src/components/pickers/ProjectSelector.tsx",
-    '(noProjectSelected ? "No project" : "Work in a project")',
-    '(noProjectSelected ? "Personal workspace" : "Work in a project")',
-  ],
-  [
-    "apps/app/src/components/pickers/ProjectSelector.tsx",
-    '(allProjectsSelected ? "All projects" : "No project")',
-    '(allProjectsSelected ? "All projects" : "Personal workspace")',
+    ': "No project"));',
+    ': "Personal workspace"));',
   ],
   [
     "apps/app/src/components/pickers/ProjectSelector.test.tsx",
@@ -885,23 +823,18 @@ const replacements = [
     "apps/app/src/components/settings/KeyboardSettingsSection.test.tsx",
     "Open thread 1",
     "Open conversation 1",
-    6,
+    4,
   ],
   [
     "apps/app/src/components/settings/AiServicesSettingsSection.test.tsx",
     '"Test thread titles"',
     '"Test conversation titles"',
-    3,
+    2,
   ],
   [
     "apps/app/src/components/commands/ForkCommandPalette.test.tsx",
     'expect(newThread.dataset.group).toBe("Threads");',
     'expect(newThread.dataset.group).toBe("Conversations");',
-  ],
-  [
-    "apps/app/src/lib/command-palette/palette-app-commands.test.ts",
-    'bucket: "Threads",\n      group: "Threads",',
-    'bucket: "Threads",\n      group: "Conversations",',
   ],
   [
     "apps/app/src/lib/command-palette/palette-app-commands.ts",
@@ -941,24 +874,24 @@ const replacements = [
   ],
   // Studio's CLI is `bbs` (alias `bb-studio`); stock bb keeps `bb`.
   // packages/config/src/studio-cli.fork.ts has the names and the env guard.
-  ["apps/cli/src/index.ts", '.name("bb")', '.name("bbs")'],
+  ["apps/cli/src/main.ts", '.name("bb")', '.name("bbs")'],
   [
-    "apps/cli/src/index.ts",
+    "apps/cli/src/main.ts",
     '.description("BB CLI - manage your AI coding agents")',
     `.description("${NAME} CLI (bbs, also bb-studio) - manage your AI coding agents")`,
   ],
   [
-    "apps/cli/src/index.ts",
+    "apps/cli/src/main.ts",
     "  bb status\n  bb project list\n  bb thread show <id>\n  bb thread spawn ",
     "  bbs status\n  bbs project list\n  bbs thread show <id>\n  bbs thread spawn ",
   ],
   [
-    "apps/cli/src/index.ts",
+    "apps/cli/src/main.ts",
     "`bb ${candidate} is provided by the",
     "`bbs ${candidate} is provided by the",
   ],
   [
-    "apps/cli/src/index.ts",
+    "apps/cli/src/main.ts",
     "`run \\`bb plugin enable ${disabledId}\\`",
     "`run \\`bbs plugin enable ${disabledId}\\`",
   ],
@@ -1042,16 +975,6 @@ const replacements = [
     "apps/cli/src/__tests__/command-output/guide.test.ts",
     '"bb terminal output|read <terminalId>',
     '"bbs terminal output|read <terminalId>',
-  ],
-  [
-    "apps/cli/src/__tests__/command-output/guide.test.ts",
-    'toContain("bb thread tell|message|send <id> [message]\\n");',
-    'toContain("bbs thread tell|message|send <id> [message]\\n");',
-  ],
-  [
-    "apps/cli/src/__tests__/command-output/guide.test.ts",
-    'toContain("bb guide commands <group>");',
-    'toContain("bbs guide commands <group>");',
   ],
   [
     "apps/app/src/components/settings/settings-search.ts",
