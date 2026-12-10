@@ -1,7 +1,7 @@
 import { PLUGIN_RPC_CALLER_HEADER } from "../../src/services/plugins/plugin-rpc-caller.js";
 import type { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ResolvePluginRpcCaller } from "../../src/request-context.js";
+import type { ResolvePluginRpcCaller } from "../../src/services/threads/thread-run-lock.fork.js";
 import {
   keepDeletedThread,
   planThreadDeletes,

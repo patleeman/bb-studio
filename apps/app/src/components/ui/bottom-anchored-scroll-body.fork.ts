@@ -1,5 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { useLatestRef } from "@/hooks/useLatestRef";
+import { useLatestRef } from "@bb/shared-ui/hooks/use-latest-ref";
 import type { ScrollPositionKeeper } from "./scroll-position-keeper.js";
 
 export function useThreadScrollPositionKeeper(

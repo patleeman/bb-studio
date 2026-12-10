@@ -36,10 +36,11 @@ export function useRetainedTimelineRows({
   let effectiveLastLoaded = lastLoaded;
   if (!isPending) {
     const next = rows.length > 0 ? { threadId, rows } : null;
-    if (
-      next?.threadId !== lastLoaded?.threadId ||
-      next?.rows !== lastLoaded?.rows
-    ) {
+    const nextThreadId = next !== null ? next.threadId : null;
+    const prevThreadId = lastLoaded !== null ? lastLoaded.threadId : null;
+    const nextRows = next !== null ? next.rows : null;
+    const prevRows = lastLoaded !== null ? lastLoaded.rows : null;
+    if (nextThreadId !== prevThreadId || nextRows !== prevRows) {
       effectiveLastLoaded = next;
       setLastLoaded(next);
     }
