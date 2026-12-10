@@ -1,6 +1,5 @@
 import { useForkNewConversation } from "@/components/fork/ForkNewConversation";
 import { PluginSidebarSections } from "./ForkSidebarSections";
-import { useForkSidebarStyle } from "./ForkSidebarStyle";
 import { BUG_REPORT_NEW_ISSUE_URL } from "@/lib/bug-report-url";
 import {
   useCallback,

@@ -9,8 +9,12 @@ import { ApiError } from "../../errors.js";
 import {
   resolveRequestSource,
   type RequestHeaderReader,
-  type ResolvePluginRpcCaller,
 } from "../../request-context.js";
+import type { PluginRpcCallerResolution } from "../plugins/plugin-rpc-caller.js";
+
+type ResolvePluginRpcCaller = (
+  token: string | undefined,
+) => PluginRpcCallerResolution;
 import type { AppDeps } from "../../types.js";
 import { requirePublicThread } from "../lib/entity-lookup.js";
 
@@ -108,9 +112,13 @@ function sourceOf(
   context: RequestHeaderReader | undefined,
 ): ExperimentalDeleteSource {
   if (!context || !resolveCaller) return { kind: "api" };
-  const source = resolveRequestSource(context, resolveCaller);
+  const source = resolveRequestSource(context, {
+    resolvePluginCaller: resolveCaller,
+    threadTokens: { verify: () => false },
+  });
   if (source.kind === "plugin")
     return { kind: "plugin", pluginId: source.pluginId };
+  if (source.kind === "agent") return { kind: "cli" };
   return { kind: source.kind };
 }
 
