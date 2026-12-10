@@ -243,6 +243,7 @@ export function restartForkFromTranscript(
       execution,
       initiator: "agent",
       originPluginId: null,
+      senderUserId: null,
       senderThreadId: thread.sourceThreadId ?? thread.id,
       requestMethod: "thread/start",
       source: "spawn",

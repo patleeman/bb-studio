@@ -8,7 +8,7 @@ import {
   type SetStateAction,
 } from "react";
 import { cn } from "@bb/shared-ui/lib/utils";
-import { useLatestRef } from "@/hooks/useLatestRef";
+import { useLatestRef } from "@bb/shared-ui/hooks/use-latest-ref";
 import type { PluginPaletteSearchSlot } from "@/lib/fork-slots";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { resolveRouteHref } from "@/lib/route-paths";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createProject,
   createThread,
+  getOwnerUserId,
   noopNotifier,
   patchThreadPluginMetadata,
   upsertHost,
@@ -17,6 +18,7 @@ function setup(originPluginId?: string) {
     source: { type: "local_path", hostId: host.id, path: "/tmp/source" },
   });
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "codex",
     ...(originPluginId ? { originPluginId } : {}),

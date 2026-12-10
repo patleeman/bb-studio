@@ -40,6 +40,7 @@ function model(rows: SidebarUpdateRow[], app = false): SidebarUpdateModel {
           canRestart: false,
         }
       : null,
+    mobileApp: null,
     rows,
     fingerprints: rows.map((row) => row.fingerprint),
     visible: true,
