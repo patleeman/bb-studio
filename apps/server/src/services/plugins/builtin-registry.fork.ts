@@ -5,7 +5,6 @@ import semver from "semver";
 import {
   deleteInstalledPlugin,
   getInstalledPlugin,
-  getInstalledPluginRegistration,
   upsertInstalledPlugin,
   type DbConnection,
   type InstalledPluginRow,
@@ -180,12 +179,10 @@ export async function releaseDeadBundledInstalls(args: {
       continue;
     }
     const id = manifest.id;
-    const row = getInstalledPluginRegistration(args.db, id);
+    const row = getInstalledPlugin(args.db, id);
     if (row === undefined || row.sourceKind === "builtin") continue;
-    const removed = row.removedAt !== null;
     const shadowedForkBundled =
       adoptAllowed &&
-      !removed &&
       row.sourceKind !== "path" &&
       FORK_BUNDLED_PLUGINS.some((plugin) => plugin.pluginId === id);
     if (shadowedForkBundled) {
@@ -218,7 +215,6 @@ export async function releaseDeadBundledInstalls(args: {
         rootDir: bundled.rootDir,
         version: manifest.version,
         enabled: row.enabled,
-        enabledFollowsDefault: row.enabledFollowsDefault,
       });
       const note = `bundled copy; adopted from ${row.source}`;
       replacedInstalls.set(id, note);
@@ -228,9 +224,9 @@ export async function releaseDeadBundledInstalls(args: {
     const missing =
       row.sourceKind === "path" &&
       !existsSync(join(row.rootDir, "package.json"));
-    if (!removed && !missing) continue;
+    if (!missing) continue;
     deleteInstalledPlugin(args.db, id);
-    const note = `bundled copy; ${row.source} was ${removed ? "removed" : "not found"}`;
+    const note = `bundled copy; ${row.source} was not found`;
     replacedInstalls.set(id, note);
     args.logger.warn(`plugin ${id}: ${note}`);
   }

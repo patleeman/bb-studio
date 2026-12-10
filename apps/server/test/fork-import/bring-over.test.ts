@@ -244,7 +244,6 @@ async function fixture(): Promise<Fixture> {
       source_kind: kind,
       source_path: kind === "path" ? path : null,
       version: "1.0.0",
-      removed_at: null,
     });
   }
   bb.prepare(
@@ -731,8 +730,7 @@ describe("bring things over from bb", () => {
           enabled: 1,
           source_kind: "path",
           source_path: path,
-          removed_at: null,
-        });
+            });
         return { id: "acme-tool" };
       },
       reload: async () => undefined,
@@ -2213,7 +2211,6 @@ describe("bring-over API and review fixes", () => {
       enabled: 1,
       source_kind: "path",
       source_path: "/x",
-      removed_at: null,
     });
     const removed: string[] = [];
     const installer = {
