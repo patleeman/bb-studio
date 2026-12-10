@@ -1,5 +1,5 @@
 // Interactive Dataset Review Workbench surface (/plugins/studio/studio/reviews/:reviewId).
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { rpcContract } from "../../contract";
@@ -66,7 +66,7 @@ function clamp(value: number, min: number, max: number): number {
 function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
   try {
     const raw = window.localStorage.getItem(key);
-    if (raw === null) return fallback;
+    if (raw === null || raw.trim() === "") return fallback;
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) return fallback;
     return clamp(parsed, min, max);
@@ -142,15 +142,26 @@ function ZoomableImagePane({
 }) {
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const [panning, setPanning] = useState(false);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const panCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     setNaturalSize(null);
   }, [assetUrl]);
 
+  useEffect(() => {
+    return () => {
+      panCleanupRef.current?.();
+      panCleanupRef.current = null;
+    };
+  }, []);
+
   const isZoomed = transform.zoom !== null;
 
-  const handleWheel = useCallback(
-    (event: ReactWheelEvent<HTMLDivElement>) => {
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
       if (event.deltaY === 0) return;
       event.preventDefault();
       const delta = event.deltaY < 0 ? 15 : -15;
@@ -158,9 +169,10 @@ function ZoomableImagePane({
         const nextZoom = clamp((prev.zoom ?? 100) + delta, MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
         return { ...prev, zoom: nextZoom };
       });
-    },
-    [onTransformChange],
-  );
+    };
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", onWheel);
+  }, [onTransformChange]);
 
   const handleDoubleClick = useCallback(() => {
     onTransformChange((prev) =>
@@ -172,6 +184,7 @@ function ZoomableImagePane({
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!isZoomed || event.button !== 0) return;
       event.preventDefault();
+      panCleanupRef.current?.();
       const startX = event.clientX;
       const startY = event.clientY;
       const originX = transform.panX;
@@ -187,16 +200,21 @@ function ZoomableImagePane({
           panY: originY + dy,
         }));
       };
-      const onPointerUp = () => {
-        setPanning(false);
+      const cleanup = () => {
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("pointercancel", onPointerUp);
+      };
+      const onPointerUp = () => {
+        setPanning(false);
+        cleanup();
+        panCleanupRef.current = null;
       };
 
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
       window.addEventListener("pointercancel", onPointerUp);
+      panCleanupRef.current = cleanup;
     },
     [isZoomed, onTransformChange, transform.panX, transform.panY],
   );
@@ -297,8 +315,8 @@ function ZoomableImagePane({
       </div>
 
       <div
+        ref={viewportRef}
         data-testid={`${paneId}-image-viewport`}
-        onWheel={handleWheel}
         onDoubleClick={handleDoubleClick}
         onPointerDown={handlePointerDown}
         className={cn(
@@ -553,8 +571,10 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
   // Inline image zoom/pan + ergonomics state
   const [syncZoom, setSyncZoom] = useState(true);
-  const [leftImageTransform, setLeftImageTransform] = useState<ImageTransform>(DEFAULT_IMAGE_TRANSFORM);
-  const [rightImageTransform, setRightImageTransform] = useState<ImageTransform>(DEFAULT_IMAGE_TRANSFORM);
+  const [imageTransforms, setImageTransforms] = useState<{ left: ImageTransform; right: ImageTransform }>({
+    left: DEFAULT_IMAGE_TRANSFORM,
+    right: DEFAULT_IMAGE_TRANSFORM,
+  });
   const [autoNext, setAutoNext] = useState<boolean>(() => readStoredBoolean(AUTO_NEXT_STORAGE_KEY, false));
   const [promptExpanded, setPromptExpanded] = useState(false);
 
@@ -647,8 +667,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
     setPinStepIndex(null);
     setPinDraft("");
     setPromptExpanded(false);
-    setLeftImageTransform(DEFAULT_IMAGE_TRANSFORM);
-    setRightImageTransform(DEFAULT_IMAGE_TRANSFORM);
+    setImageTransforms({ left: DEFAULT_IMAGE_TRANSFORM, right: DEFAULT_IMAGE_TRANSFORM });
   }, [activeRow?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cleanup any active panel resize listeners on unmount
@@ -741,12 +760,11 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
   const handleLeftImageTransformChange = useCallback(
     (updater: (prev: ImageTransform) => ImageTransform) => {
-      setLeftImageTransform((prev) => {
-        const next = updater(prev);
-        if (pairHasBothImages && syncZoom) {
-          setRightImageTransform(next);
-        }
-        return next;
+      setImageTransforms((prev) => {
+        const nextLeft = updater(prev.left);
+        return pairHasBothImages && syncZoom
+          ? { left: nextLeft, right: nextLeft }
+          : { ...prev, left: nextLeft };
       });
     },
     [pairHasBothImages, syncZoom],
@@ -754,15 +772,28 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
 
   const handleRightImageTransformChange = useCallback(
     (updater: (prev: ImageTransform) => ImageTransform) => {
-      setRightImageTransform((prev) => {
-        const next = updater(prev);
-        if (pairHasBothImages && syncZoom) {
-          setLeftImageTransform(next);
-        }
-        return next;
+      setImageTransforms((prev) => {
+        const nextRight = updater(prev.right);
+        return pairHasBothImages && syncZoom
+          ? { left: nextRight, right: nextRight }
+          : { ...prev, right: nextRight };
       });
     },
     [pairHasBothImages, syncZoom],
+  );
+
+  const handleSingleOutputImageTransformChange = useCallback(
+    (updater: (prev: ImageTransform) => ImageTransform) => {
+      setImageTransforms((prev) => ({ ...prev, left: updater(prev.left) }));
+    },
+    [],
+  );
+
+  const handleSingleReferenceImageTransformChange = useCallback(
+    (updater: (prev: ImageTransform) => ImageTransform) => {
+      setImageTransforms((prev) => ({ ...prev, right: updater(prev.right) }));
+    },
+    [],
   );
 
   // Close tags popover on outside click
@@ -1436,7 +1467,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                       paneId="pane-a"
                       candidate={activeRow.a}
                       altLabel={activeRowBlind ? "Candidate A" : activeRow.a?.label || "Candidate A"}
-                      imageTransform={leftImageTransform}
+                      imageTransform={imageTransforms.left}
                       onImageTransformChange={handleLeftImageTransformChange}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                       isDragging={isDragging}
@@ -1467,7 +1498,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                       paneId="pane-b"
                       candidate={activeRow.b}
                       altLabel={activeRowBlind ? "Candidate B" : activeRow.b?.label || "Candidate B"}
-                      imageTransform={rightImageTransform}
+                      imageTransform={imageTransforms.right}
                       onImageTransformChange={handleRightImageTransformChange}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                       isDragging={isDragging}
@@ -1641,8 +1672,8 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                       paneId="pane-output"
                       candidate={activeRow.output}
                       altLabel={activeRowBlind ? "Item preview" : activeRow.output?.label || "Item preview"}
-                      imageTransform={leftImageTransform}
-                      onImageTransformChange={setLeftImageTransform}
+                      imageTransform={imageTransforms.left}
+                      onImageTransformChange={handleSingleOutputImageTransformChange}
                       onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                       isDragging={isDragging}
                     />
@@ -1670,8 +1701,8 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
                           paneId="pane-reference"
                           candidate={activeRow.reference}
                           altLabel={activeRow.reference.label || "Reference"}
-                          imageTransform={rightImageTransform}
-                          onImageTransformChange={setRightImageTransform}
+                          imageTransform={imageTransforms.right}
+                          onImageTransformChange={handleSingleReferenceImageTransformChange}
                           onZoomImage={(url, alt) => setZoomImage({ url, alt })}
                           isDragging={isDragging}
                         />
