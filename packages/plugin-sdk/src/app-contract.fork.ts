@@ -1195,6 +1195,22 @@ export interface ForkBbNavigate {
     params?: JsonValue;
   }): boolean;
   /**
+   * Warm the thread detail and timeline query caches for `threadId` ahead of
+   * navigation (e.g. on sidebar row hover or pointerDown). No-op if `threadId`
+   * is empty or already fresh. Experimental: see docs/api_to_audit.fork.md.
+   */
+  experimental_prefetchThread(threadId: string): void;
+  /**
+   * Navigate directly to `threadId` when the caller already knows its
+   * `projectId`, skipping the cache-miss `threads.get` lookup before changing
+   * the route and warming the thread bootstrap + timeline reads in parallel.
+   * Experimental: see docs/api_to_audit.fork.md.
+   */
+  experimental_openThread(
+    threadId: string,
+    options: { projectId: string; messageSeq?: number; split?: boolean },
+  ): void;
+  /**
    * Give an open action tab a new title, wherever it is open: as a fixed
    * tab and in every thread's side panel opened in this window. The tab is
    * found by its registration and `params`, as `openTab` finds it. Returns
