@@ -117,7 +117,7 @@ private struct ZoomableDrawing: View {
 
     var body: some View {
         ExcalidrawCanvas(scene: scene)
-            .scaleEffect(zoom * pinch)
+            .scaleEffect(min(max(zoom * pinch, 0.5), 12))
             .offset(x: pan.width + drag.width, y: pan.height + drag.height)
             .contentShape(.rect)
             .gesture(

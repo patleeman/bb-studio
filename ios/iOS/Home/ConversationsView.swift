@@ -31,7 +31,7 @@ struct ConversationsView: View {
                     botSection(for: sectionBot)
                 }
             } else {
-                Section { HomeBotHeader(bot: bot, view: view, store: store, compact: column, refresh: { await store.refresh() }) }
+                Section { HomeBotHeader(bot: bot, view: view, store: store, role: store.role(for: bot.id), compact: column, refresh: { await store.refresh() }) }
                     .listRowBackground(Color.clear)
                 conversations(for: bot)
             }
@@ -92,6 +92,7 @@ struct ConversationsView: View {
                 isPrimaryShown: sectionBot.id == bot.id,
                 view: sectionView,
                 store: store,
+                role: store.role(for: sectionBot.id),
                 compact: column,
                 collapsed: isCollapsed,
                 onToggle: { withAnimation(.snappy) { collapse.toggle(sectionBot.id) } },
@@ -277,6 +278,7 @@ struct BotGroupHeaderRow: View {
     let isPrimaryShown: Bool
     let view: BotThreadsView?
     var store: BotSpacesStore = .shared
+    var role: String? = nil
     var compact = false
     let collapsed: Bool
     let onToggle: () -> Void
@@ -285,6 +287,8 @@ struct BotGroupHeaderRow: View {
     var refresh: () async -> Void
     @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
+
+    private var displayRole: String? { BotInfo.trimmedRole(role ?? store.role(for: bot.id)) }
 
     var body: some View {
         HStack(spacing: compact ? 8 : 10) {
@@ -301,6 +305,13 @@ struct BotGroupHeaderRow: View {
                     Text(HomeBotHeader.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .accessibilityIdentifier(isPrimaryShown ? "homeBotStatus" : "botGroupStatus-\(bot.id)")
+                    if let displayRole {
+                        Text(displayRole)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(compact ? 1 : 2)
+                            .accessibilityIdentifier(isPrimaryShown ? "homeBotRole" : "botGroupRole-\(bot.id)")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -324,7 +335,7 @@ struct BotGroupHeaderRow: View {
             }
 
             if !compact {
-                BotControlsMenu(bot: bot, view: view, store: store, refresh: refresh, onReorder: onReorder,
+                BotControlsMenu(bot: bot, view: view, store: store, role: displayRole, refresh: refresh, onReorder: onReorder,
                                 identifier: isPrimaryShown ? "botControls" : "botControls-\(bot.id)")
             }
 
@@ -398,11 +409,14 @@ struct HomeBotHeader: View {
     let bot: BotSpace
     let view: BotThreadsView?
     var store: BotSpacesStore = .shared
+    var role: String? = nil
     /// The flat Duo's narrow column: a small still, and the controls only in the name's menu.
     var compact = false
     var refresh: () async -> Void
     @ObservedObject private var router = Router.shared
     @EnvironmentObject private var app: AppModel
+
+    private var displayRole: String? { BotInfo.trimmedRole(role ?? store.role(for: bot.id)) }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -426,9 +440,16 @@ struct HomeBotHeader: View {
                 Text(Self.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
                     .font(compact ? .footnote : .subheadline).foregroundStyle(.secondary).lineLimit(1)
                     .accessibilityIdentifier("homeBotStatus")
+                if let displayRole {
+                    Text(displayRole)
+                        .font(compact ? .caption : .footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(compact ? 1 : 2)
+                        .accessibilityIdentifier("homeBotRole")
+                }
             }
             Spacer(minLength: 0)
-            if !compact { BotControlsMenu(bot: bot, view: view, store: store, refresh: refresh) }
+            if !compact { BotControlsMenu(bot: bot, view: view, store: store, role: displayRole, refresh: refresh) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("homeBot")
@@ -669,10 +690,19 @@ private struct ArchivedBotsSection: View {
                         HStack(spacing: 10) {
                             BotAvatar(archived.look, size: 24)
                                 .opacity(0.75)
-                            Text(archived.name)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(archived.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                if let role = archived.trimmedRole {
+                                    Text(role)
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                        .accessibilityIdentifier("archivedBotRole-\(botId)")
+                                }
+                            }
                             Spacer(minLength: 8)
                             Button("Restore") { restore(botId: botId, name: archived.name) }
                                 .font(.footnote.weight(.medium))

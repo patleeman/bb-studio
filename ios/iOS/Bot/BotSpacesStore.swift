@@ -10,6 +10,7 @@ final class BotSpacesStore: ObservableObject {
     @Published private(set) var spaces: BotSpaces?
     @Published private(set) var views: [String: BotThreadsView] = [:]
     @Published private(set) var archivedBots: [BotInfo] = []
+    @Published private(set) var botRoles: [String: String] = [:]
     @Published private(set) var archivedBotsLoading = false
     @Published private(set) var archivedBotsError: String?
     @Published private(set) var error: String?
@@ -79,6 +80,8 @@ final class BotSpacesStore: ObservableObject {
     }
 
     func view(for botId: String) -> BotThreadsView? { views[botId] }
+
+    func role(for botId: String) -> String? { botRoles[botId] }
 
     /// Which Bot owns `threadId` (Main, a conversation, or a worker), if known.
     func botId(forThreadId threadId: String) -> String? {
@@ -210,6 +213,14 @@ final class BotSpacesStore: ObservableObject {
         do {
             let all = try await client.listBots(includeArchived: true)
             guard generation == archivedBotsGeneration else { return }
+            var roles: [String: String] = [:]
+            let primaryId = spaces?.bots.first(where: \.primary)?.id
+            for info in all {
+                if let botId = info.id ?? (info.primary ? primaryId : nil), let trimmed = info.trimmedRole {
+                    roles[botId] = trimmed
+                }
+            }
+            botRoles = roles
             archivedBots = all
                 .filter { $0.archivedAt != nil }
                 .sorted { lhs, rhs in

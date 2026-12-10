@@ -160,7 +160,9 @@ final class DesignStillView: UIView, UIScrollViewDelegate {
         failure.frame = bounds.insetBy(dx: 32, dy: 0)
         guard bounds.width > 0 else { return }
         if !started, window != nil { render() }
-        if imageView.image != nil, bounds.width != laidOutWidth { fitToWidth(keepingZoom: laidOutWidth > 0) }
+        if imageView.image != nil, !scroll.isZooming, !scroll.isZoomBouncing, abs(bounds.width - laidOutWidth) > 1 {
+            fitToWidth(keepingZoom: laidOutWidth > 0)
+        }
         // Not inside SwiftUI's layout pass: the overlay updates on the next turn.
         DispatchQueue.main.async { [weak self] in self?.reportGeometry() }
     }

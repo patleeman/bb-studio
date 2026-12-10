@@ -357,6 +357,14 @@ public struct BotInfo: Hashable, Sendable, Codable {
 
     public var isArchived: Bool { archivedAt != nil }
 
+    /// Trimmed role description, or nil when absent or blank.
+    public var trimmedRole: String? { Self.trimmedRole(role) }
+
+    public static func trimmedRole(_ role: String?) -> String? {
+        guard let trimmed = role?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
     public init(name: String, avatar: String, state: State, lead: ThreadLead, shape: String? = nil, color: String? = nil, role: String? = nil, archivedAt: Double? = nil) {
         self.name = name
         self.avatar = avatar
