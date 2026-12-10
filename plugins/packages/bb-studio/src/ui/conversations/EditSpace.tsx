@@ -17,6 +17,7 @@ import { Button } from "../../kit/ui/button";
 import { Icon } from "../../kit/ui/icon";
 import { Input } from "../../kit/ui/input";
 import { SettingsWithControl } from "../../kit/ui/settings-section";
+import { Textarea } from "../../kit/ui/textarea";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { PresenceSection } from "../../presence/ui/PresenceSection";
 import { markPresenceSaved, setPresenceDraft } from "../../presence/ui/state";
@@ -60,6 +61,9 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
   const stored = useLive("bot_get", { botId: bot.id }, { pollMs: 0 });
   const [model, setModel] = useState<DefaultModelChoice | null>(null);
   const [name, setName] = useState(bot.name);
+  const [role, setRole] = useState<string | null>(null);
+  const storedRole = stored.data?.bot?.role ?? "";
+  const shownRole = role ?? storedRole;
   const [saved] = useState<Presence>(() => bot.presence ?? defaultPresence(bot.id, bot.primary));
   const [presence, setPresence] = useState<Presence>(saved);
   const [appearance, setAppearance] = useState<Appearance | null>(bot.appearance ?? null);
@@ -86,7 +90,15 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
     setBusy(true);
     setError(null);
     try {
-      if (nextName !== bot.name) await call("bot_set", { botId: bot.id, name: nextName });
+      const nextRole = shownRole.trim();
+      const roleChanged = role !== null && nextRole !== storedRole.trim();
+      if (nextName !== bot.name || roleChanged) {
+        await call("bot_set", {
+          botId: bot.id,
+          ...(nextName !== bot.name ? { name: nextName } : {}),
+          ...(roleChanged ? { role: nextRole } : {}),
+        });
+      }
       if (!samePresence(presence, saved)) { await call("bot_set_presence", { botId: bot.id, presence }); markPresenceSaved(bot.id, presence); }
       await saveAppearance(call, bot.id, bot.appearance ?? null, appearance, everyBot ? bots ?? [bot] : null);
       const storedBot = stored.data?.bot ?? null;
@@ -111,6 +123,18 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
         <BotPresence bot={bot} size={28} />
         <Input aria-label="Name" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} />
       </div>
+    </SettingsWithControl>
+  );
+  const descriptionField = (
+    <SettingsWithControl label="Description" controlPlacement="below">
+      <Textarea
+        aria-label="Description"
+        rows={2}
+        maxLength={400}
+        placeholder="Brief description of what this Bot handles"
+        value={shownRole}
+        onChange={(event) => setRole(event.target.value)}
+      />
     </SettingsWithControl>
   );
   const presenceField = (
@@ -147,7 +171,7 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
             {glass ? titleRow(STAGE_BARE_TITLE_ROW) : null}
             <div data-testid="edit-space-pane" className={glass ? STAGE_PANE_BARE : STAGE_PANE}>
               {glass ? null : titleRow(STAGE_TITLE_ROW)}
-              <div data-testid="edit-space-profile" className="flex flex-col gap-4 border-b border-border pb-4"><div className="w-full max-w-sm">{nameField}</div>{presenceField}</div>
+              <div data-testid="edit-space-profile" className="flex flex-col gap-4 border-b border-border pb-4"><div className="flex w-full max-w-sm flex-col gap-3">{nameField}{descriptionField}</div>{presenceField}</div>
               {picker}
             </div>
           </div>
@@ -158,7 +182,7 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
   return (
     <section aria-label={title} data-testid="edit-space" data-studio-no-drag="all" className="flex flex-col gap-3 px-1 pt-3">
       <h2 className="px-2 text-sm font-semibold">{title}</h2>
-      <div data-testid="edit-space-profile" className="flex flex-col gap-5 px-2">{nameField}{presenceField}</div>
+      <div data-testid="edit-space-profile" className="flex flex-col gap-5 px-2">{nameField}{descriptionField}{presenceField}</div>
       <div className="px-2">{picker}</div>
     </section>
   );
