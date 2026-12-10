@@ -1,9 +1,13 @@
 import { useMemo } from "react";
 import { useLocation, type NavigateFunction } from "react-router-dom";
+import type { QueryClient } from "@tanstack/react-query";
 import type { useStore } from "jotai";
 import type { ExperimentalAppRoute, ForkBbNavigate } from "@get-bb/plugin-sdk";
+import { getThreadConversationCollapsedAtom } from "@/components/secondary-panel/threadSecondaryPanelAtoms";
+import { startThreadOpenReads } from "@/hooks/queries/thread-queries";
 import { resolveRouteHref } from "@/lib/route-paths";
 import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
+import { openThread } from "@/lib/split-layout/openThread";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
 import { renamePluginTabs } from "./fork-tab-titles";
 import { closePluginFixedTab } from "./fork-plugin-global-tabs";
@@ -12,7 +16,14 @@ import { workbenchFor } from "./fork-workbench";
 
 interface ForkNavigateDeps {
   navigate: NavigateFunction;
+  navigateRoute: (
+    route: string,
+    options?: { replace?: boolean; state?: Record<string, unknown> },
+  ) => void | Promise<void>;
   onNavigate: (() => void) | null;
+  paneThreadId: string | null;
+  routeThreadId: string | undefined;
+  queryClient: QueryClient;
   store: ReturnType<typeof useStore>;
   isCompact: boolean;
 }
@@ -56,6 +67,48 @@ export function createForkNavigate(
         options?.replace ? { replace: true } : undefined,
       );
       return true;
+    },
+    experimental_prefetchThread(threadId) {
+      if (!threadId) return;
+      const { queryClient } = latest();
+      startThreadOpenReads(queryClient, threadId);
+    },
+    experimental_openThread(threadId, options) {
+      if (!threadId || !options?.projectId) return;
+      const {
+        isCompact,
+        navigateRoute,
+        onNavigate,
+        paneThreadId,
+        queryClient,
+        routeThreadId,
+        store,
+      } = latest();
+      const messageSeq = options.messageSeq;
+      if (
+        messageSeq !== undefined &&
+        (!Number.isSafeInteger(messageSeq) || messageSeq < 0)
+      ) {
+        throw new RangeError(
+          `messageSeq must be a non-negative integer, got ${messageSeq}`,
+        );
+      }
+      const revealInPlace =
+        messageSeq !== undefined &&
+        (routeThreadId === threadId || paneThreadId === threadId);
+      startThreadOpenReads(queryClient, threadId);
+      onNavigate?.();
+      store.set(getThreadConversationCollapsedAtom(threadId), false);
+      openThread({
+        navigate: navigateRoute,
+        projectId: options.projectId,
+        threadId,
+        ...(options.split
+          ? { split: { zone: "right", store, isCompact } }
+          : {}),
+        ...(messageSeq === undefined ? {} : { messageSeq }),
+        ...(revealInPlace ? { replace: true } : {}),
+      });
     },
     experimental_popOut: popOutAppPath,
     experimental_workbench: (threadId) => workbenchFor(pluginId, threadId),
