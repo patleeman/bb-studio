@@ -26,10 +26,10 @@ index 633d455539..8aed7162b3 100644
  const noop = () => {};
  
 diff --git a/apps/app/src/components/onboarding/onboarding-model.ts b/apps/app/src/components/onboarding/onboarding-model.ts
-index 91e743bbb1..346bbb82a1 100644
+index 5ccdff1301..369d96b396 100644
 --- a/apps/app/src/components/onboarding/onboarding-model.ts
 +++ b/apps/app/src/components/onboarding/onboarding-model.ts
-@@ -28,10 +28,6 @@ export const ONBOARDING_PLUGIN_MARKETPLACE = OFFICIAL_PLUGIN_MARKETPLACE;
+@@ -27,10 +27,6 @@ export const ONBOARDING_PLUGIN_MARKETPLACE = OFFICIAL_PLUGIN_MARKETPLACE;
  
  export const ONBOARDING_PLUGIN_ENTRY_IDS: readonly string[] = [
    "browser-automation",
@@ -62,7 +62,7 @@ index b427084784..ff54ae9b2a 100644
  const remoteHost = makeHost({ id: HOST_IDS.local, name: "studio-mac-mini" });
  const longRemoteHost = makeHost({
 diff --git a/apps/app/src/components/plugin/management/BrowsePluginsTab.tsx b/apps/app/src/components/plugin/management/BrowsePluginsTab.tsx
-index 13c3cc2696..43eabea7e4 100644
+index fee9707c2b..b166d5f31f 100644
 --- a/apps/app/src/components/plugin/management/BrowsePluginsTab.tsx
 +++ b/apps/app/src/components/plugin/management/BrowsePluginsTab.tsx
 @@ -6,7 +6,6 @@ import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
@@ -73,7 +73,7 @@ index 13c3cc2696..43eabea7e4 100644
  import { cn } from "@bb/shared-ui/lib/utils";
  import {
    ResourceCollectionViewport,
-@@ -241,7 +240,6 @@ export function BrowsePluginsTab({
+@@ -243,7 +242,6 @@ export function BrowsePluginsTab({
                </ResourceTabDescription>
              ) : (
                <div className="flex items-center justify-between gap-3">
@@ -82,7 +82,7 @@ index 13c3cc2696..43eabea7e4 100644
                </div>
              )}
 diff --git a/apps/app/src/components/promptbox/banner/ThreadMachineStatus.stories.tsx b/apps/app/src/components/promptbox/banner/ThreadMachineStatus.stories.tsx
-index 105c0bc6af..e4003065c4 100644
+index cfbc8adc6c..9e6f5bf1ec 100644
 --- a/apps/app/src/components/promptbox/banner/ThreadMachineStatus.stories.tsx
 +++ b/apps/app/src/components/promptbox/banner/ThreadMachineStatus.stories.tsx
 @@ -1,9 +1,11 @@
@@ -99,10 +99,10 @@ index 105c0bc6af..e4003065c4 100644
    title: "promptbox/banner/Machine Status",
  };
 diff --git a/apps/server/src/services/plugins/builtin-registry.ts b/apps/server/src/services/plugins/builtin-registry.ts
-index 6a5073747e..1b1a003e9b 100644
+index b057c96c1f..6e21b469f6 100644
 --- a/apps/server/src/services/plugins/builtin-registry.ts
 +++ b/apps/server/src/services/plugins/builtin-registry.ts
-@@ -35,11 +35,6 @@ export function accountPoolDefaultEnabled(
+@@ -36,11 +36,6 @@ export function accountPoolDefaultEnabled(
  const REPO_PLUGINS_DIRECTORY_NAME = "plugins";
  
  export const BUILTIN_PLUGINS = [
@@ -114,7 +114,7 @@ index 6a5073747e..1b1a003e9b 100644
    {
      name: "bb-guide",
      pluginId: "bb-guide",
-@@ -60,21 +55,6 @@ export const BUILTIN_PLUGINS = [
+@@ -61,21 +56,6 @@ export const BUILTIN_PLUGINS = [
      pluginId: "automations",
      defaultEnabled: true,
    },
@@ -136,7 +136,7 @@ index 6a5073747e..1b1a003e9b 100644
    {
      name: "environment-project-checkout",
      pluginId: "environment-project-checkout",
-@@ -90,26 +70,6 @@ export const BUILTIN_PLUGINS = [
+@@ -91,26 +71,6 @@ export const BUILTIN_PLUGINS = [
      pluginId: "environment-personal-workspace",
      defaultEnabled: true,
    },
@@ -163,7 +163,7 @@ index 6a5073747e..1b1a003e9b 100644
    {
      name: "pdf-preview",
      pluginId: "pdf-preview",
-@@ -145,11 +105,6 @@ export const BUILTIN_PLUGINS = [
+@@ -152,11 +112,6 @@ export const BUILTIN_PLUGINS = [
      pluginId: "keep-awake",
      defaultEnabled: true,
    },
@@ -175,7 +175,7 @@ index 6a5073747e..1b1a003e9b 100644
    {
      name: "provider-retry",
      pluginId: "provider-retry",
-@@ -190,16 +145,6 @@ export const BUILTIN_PLUGINS = [
+@@ -202,21 +157,11 @@ export const BUILTIN_PLUGINS = [
      pluginId: "navigation",
      defaultEnabled: true,
    },
@@ -184,6 +184,11 @@ index 6a5073747e..1b1a003e9b 100644
 -    pluginId: "bb--prompt-library",
 -    defaultEnabled: false,
 -  },
+   {
+     name: "mcp-gateway",
+     pluginId: "bb--mcp-gateway",
+     defaultEnabled: true,
+   },
 -  {
 -    name: "mcp",
 -    pluginId: "bb--mcp",
@@ -192,7 +197,7 @@ index 6a5073747e..1b1a003e9b 100644
    {
      name: "scheduled-send",
      pluginId: "scheduled-send",
-@@ -210,36 +155,16 @@ export const BUILTIN_PLUGINS = [
+@@ -227,36 +172,16 @@ export const BUILTIN_PLUGINS = [
      pluginId: "bulk-reply",
      defaultEnabled: true,
    },
@@ -229,7 +234,7 @@ index 6a5073747e..1b1a003e9b 100644
    {
      name: "server-switcher",
      pluginId: "bb--server-switcher",
-@@ -251,41 +176,11 @@ export const BUILTIN_PLUGINS = [
+@@ -268,41 +193,11 @@ export const BUILTIN_PLUGINS = [
  }));
  
  export const OFFICIAL_PLUGINS = [
@@ -320,10 +325,10 @@ index c528645c78..fce2ab8fee 100644
  
  describe("bundled plugin ids", () => {
 diff --git a/apps/web/src/marketplace/bundled-marketplace.test.ts b/apps/web/src/marketplace/bundled-marketplace.test.ts
-index 0182b482d9..81bc29fd76 100644
+index 784d3cefc5..b96525004a 100644
 --- a/apps/web/src/marketplace/bundled-marketplace.test.ts
 +++ b/apps/web/src/marketplace/bundled-marketplace.test.ts
-@@ -164,12 +164,12 @@ describe("bundled plugin setup", () => {
+@@ -142,12 +142,12 @@ describe("bundled plugin setup", () => {
    });
  
    it("uses the source name for install commands", () => {
@@ -341,18 +346,18 @@ index 0182b482d9..81bc29fd76 100644
      const guide = bundledMarketplace().plugins.find(
        (entry) => entry.id === "bb-guide",
 diff --git a/apps/web/src/marketplace/bundled-marketplace.ts b/apps/web/src/marketplace/bundled-marketplace.ts
-index 7ce4baf398..18a841dc09 100644
+index 9ef3a5ee26..01508f8e20 100644
 --- a/apps/web/src/marketplace/bundled-marketplace.ts
 +++ b/apps/web/src/marketplace/bundled-marketplace.ts
-@@ -11,7 +11,6 @@ export const UNLISTED_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
-   "environment-git-worktree",
+@@ -13,7 +13,6 @@ export const UNLISTED_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
    "environment-personal-workspace",
    "environment-project-checkout",
+   "mcp-gateway",
 -  "plugin-api-tester",
    "provider-acp",
    "provider-claude-code",
    "provider-codex",
-@@ -20,25 +19,12 @@ export const UNLISTED_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
+@@ -22,25 +21,12 @@ export const UNLISTED_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
  
  export const INSTALL_ON_REQUEST_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
    "browser-automation",
@@ -1133,10 +1138,10 @@ index ac11a16697..c8d062efda 100644
 -  };
 -}
 diff --git a/packages/templates/src/templates/bb-guide-machines.md b/packages/templates/src/templates/bb-guide-machines.md
-index c398daaf5b..5488ab89da 100644
+index 68de0228aa..426c57ca7d 100644
 --- a/packages/templates/src/templates/bb-guide-machines.md
 +++ b/packages/templates/src/templates/bb-guide-machines.md
-@@ -336,16 +336,6 @@ a getbb.app machine credential that `bb machine remove` revokes; if that
+@@ -360,16 +360,6 @@ a getbb.app machine credential that `bb machine remove` revokes; if that
  revocation fails, the machine is still removed and the response carries a
  warning (printed to stderr) to revoke the machine in the getbb.app dashboard.
  
@@ -1154,10 +1159,10 @@ index c398daaf5b..5488ab89da 100644
  
  Sign-in is optional until it is turned on. It needs the `serverRoutes`
 diff --git a/packages/templates/src/templates/bb-guide-plugins.md b/packages/templates/src/templates/bb-guide-plugins.md
-index 0e341a643f..81353aded3 100644
+index f588cad480..5d045bca71 100644
 --- a/packages/templates/src/templates/bb-guide-plugins.md
 +++ b/packages/templates/src/templates/bb-guide-plugins.md
-@@ -196,17 +196,9 @@ Each bundled plugin documents its commands and behavior in its own skill.
+@@ -201,17 +201,9 @@ Each bundled plugin documents its commands and behavior in its own skill.
  - MCP server (builtin, disabled by default): `bb plugin enable bb--mcp` lets
    ChatGPT, Claude, or another MCP client control this bb; an approved app can
    run any `bb` command. `bb mcp status|clients|revoke`; see the `mcp` skill.
@@ -1176,33 +1181,40 @@ index 0e341a643f..81353aded3 100644
    agent memory. `bb memory catalog|search|get|add|update|forget|history`;
    see the `memory` skill.
 diff --git a/packages/templates/src/templates/bb-guide-threads.md b/packages/templates/src/templates/bb-guide-threads.md
-index 7235cf3c04..e49334a61f 100644
+index f566361a94..3ddb0c0d01 100644
 --- a/packages/templates/src/templates/bb-guide-threads.md
 +++ b/packages/templates/src/templates/bb-guide-threads.md
-@@ -193,8 +193,7 @@ Editing a sent message:
+@@ -210,8 +210,7 @@ Editing a sent message:
    replacement history. If the thread is running,
    submission stops the current turn and waits for it to settle. Provider-owned
    background commands, agents, and workflows are stopped before replacing the
 -  session, and retained task cards keep their terminal status. Durable runs
 -  managed by the Workflows plugin continue independently. It then
 +  session, and retained task cards keep their terminal status. It then
-   replaces the selected turn and every later turn while retaining workspace
+   replaces the selected turn and every later turn while retaining folder
    changes. Unsent queued messages remain in the queue and dispatch after the
    replacement turn when their waits clear. An already-sending queued message
 diff --git a/plugins/plugin-api-docs/src/surfaces.ts b/plugins/plugin-api-docs/src/surfaces.ts
-index f6f0cb2a78..f414d0c4d6 100644
+index c8919cf7e7..d1e88f75e1 100644
 --- a/plugins/plugin-api-docs/src/surfaces.ts
 +++ b/plugins/plugin-api-docs/src/surfaces.ts
-@@ -115,7 +115,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -116,14 +116,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "BbNavigate.toPluginPanel",
            "BbNavigate.experimental_openTerminal",
          ],
--        firstParty: ["Automations", "Docs", "GitHub", "Tasks", "Theme Preview"],
-+        firstParty: ["Automations"],
+-        firstParty: [
+-          "Automations",
+-          "Docs",
+-          "GitHub",
+-          "Skills",
+-          "Tasks",
+-          "Theme Preview",
+-        ],
++        firstParty: ["Automations", "Skills"],
        },
        {
          id: "thread-row-status",
-@@ -413,13 +413,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -422,13 +415,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginMessageDirectiveProps",
            "PluginMessageDirectiveOpenWorkspaceFile",
          ],
@@ -1217,7 +1229,7 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
        {
          id: "code-fence-renderers",
-@@ -478,7 +472,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -489,7 +476,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ThreadChatProps.experimental_messageActions",
            "ExperimentalThreadChatMessageAction",
          ],
@@ -1226,7 +1238,7 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
        {
          id: "message-metadata",
-@@ -612,7 +606,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -623,7 +610,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ExperimentalPluginBrowserPageEvaluateOptions",
            "ExperimentalPluginBrowserPageWorld",
          ],
@@ -1235,7 +1247,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          experimental: true,
        },
        {
-@@ -656,14 +650,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -667,14 +654,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ExperimentalThreadTabActionContext",
            "ExperimentalPluginActionContext.panel",
          ],
@@ -1251,16 +1263,16 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
        {
          id: "file-opener",
-@@ -681,7 +668,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
-           "PluginFileOpenerProps",
+@@ -694,7 +674,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginFileOpenerSource",
+           "experimental_matchFileName",
          ],
 -        firstParty: ["Docs", "File Editor", "PDF preview"],
 +        firstParty: ["PDF preview"],
        },
        {
          id: "app-overlay",
-@@ -748,7 +735,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -761,7 +741,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "experimental_matchesShortcutKey",
            "ExperimentalShortcutKeyEvent",
          ],
@@ -1269,7 +1281,7 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
      ],
    },
-@@ -833,7 +820,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -846,7 +826,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "Send later",
@@ -1277,7 +1289,7 @@ index f6f0cb2a78..f414d0c4d6 100644
            "GitHub PR Status",
            "Codex provider",
          ],
-@@ -863,7 +849,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -876,7 +855,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginComposerApi.insert",
            "ComposerMention",
          ],
@@ -1286,7 +1298,7 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
        {
          id: "mention-provider",
-@@ -880,7 +866,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -893,7 +872,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginMentionSearchContext",
            "PluginMentionItem",
          ],
@@ -1295,7 +1307,7 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
        {
          id: "composer-rich-text",
-@@ -1054,16 +1040,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1067,16 +1046,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "ACP providers",
@@ -1312,7 +1324,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          ],
        },
        {
-@@ -1087,12 +1068,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1100,12 +1074,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "Account Pooler [Experimental]",
@@ -1325,7 +1337,7 @@ index f6f0cb2a78..f414d0c4d6 100644
            "Provider usage",
            "Push notifications",
          ],
-@@ -1116,12 +1093,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1129,12 +1099,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Send them to Settings; saving a changed value loads the plugin again",
          ],
          apiSymbols: ["PluginStatusApi"],
@@ -1337,9 +1349,9 @@ index f6f0cb2a78..f414d0c4d6 100644
 -        ],
 +        firstParty: ["Account Pooler [Experimental]"],
        },
-     ],
-   },
-@@ -1195,23 +1167,13 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+       {
+         id: "plugin-management",
+@@ -1220,23 +1185,13 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1363,7 +1375,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          ],
        },
        {
-@@ -1234,29 +1196,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1259,29 +1214,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1393,7 +1405,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          ],
        },
        {
-@@ -1275,17 +1225,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1300,17 +1243,9 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Account Pooler [Experimental]",
            "ACP providers",
            "Automations",
@@ -1411,7 +1423,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          ],
        },
        {
-@@ -1358,30 +1300,16 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1384,30 +1319,16 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1442,7 +1454,7 @@ index f6f0cb2a78..f414d0c4d6 100644
            "Worktree",
          ],
        },
-@@ -1405,15 +1333,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1431,15 +1352,11 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          ],
          firstParty: [
            "Automations",
@@ -1458,7 +1470,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          ],
        },
        {
-@@ -1455,7 +1379,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1481,7 +1398,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ThreadDeleteFinalizeHookContext",
            "ThreadDeleteFinalizeHookDecision",
          ],
@@ -1467,21 +1479,21 @@ index f6f0cb2a78..f414d0c4d6 100644
          experimental: true,
        },
        {
-@@ -1507,12 +1431,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1533,12 +1450,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginEnvironmentProviderLocateContext",
            "PluginBbSdk.environments.experimental_create",
          ],
 -        firstParty: [
 -          "Modal Sandbox [Experimental]",
--          "Personal workspace",
+-          "Personal folder",
 -          "Project checkout",
 -          "Worktree",
 -        ],
-+        firstParty: ["Personal workspace", "Project checkout", "Worktree"],
++        firstParty: ["Personal folder", "Project checkout", "Worktree"],
          experimental: true,
        },
        {
-@@ -1558,7 +1477,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1584,7 +1496,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginMachineProviderResource",
            "PluginMachineProviderRemoveResult",
          ],
@@ -1490,7 +1502,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          experimental: true,
        },
        {
-@@ -1583,7 +1502,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1609,7 +1521,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginHosts.ensureSharedPortTunnel",
            "PluginSharedPortTunnelIdentity",
          ],
@@ -1499,7 +1511,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          experimental: true,
        },
        {
-@@ -1769,24 +1688,12 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1795,24 +1707,12 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          apiSymbols: ["PluginStorage"],
          firstParty: [
            "Account Pooler [Experimental]",
@@ -1524,7 +1536,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          ],
        },
        {
-@@ -1870,29 +1777,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1896,29 +1796,17 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Account Pooler [Experimental]",
            "ACP providers",
            "Automations",
@@ -1554,7 +1566,7 @@ index f6f0cb2a78..f414d0c4d6 100644
            "Worktree",
          ],
        },
-@@ -1914,7 +1809,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1940,7 +1828,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "ReadonlyJsonValue",
            "BbPluginApi",
          ],
@@ -1563,7 +1575,7 @@ index f6f0cb2a78..f414d0c4d6 100644
        },
        {
          id: "desktop-browsers",
-@@ -1955,7 +1850,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -1981,7 +1869,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "PluginAiServiceDeclaration",
            "PluginAiServiceStatus",
          ],
@@ -1572,7 +1584,7 @@ index f6f0cb2a78..f414d0c4d6 100644
          experimental: true,
        },
        {
-@@ -2029,15 +1924,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2058,15 +1946,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1588,7 +1600,7 @@ index f6f0cb2a78..f414d0c4d6 100644
            "Thread list",
          ],
        },
-@@ -2062,7 +1949,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2091,7 +1971,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "Automations",
@@ -1596,7 +1608,7 @@ index f6f0cb2a78..f414d0c4d6 100644
            "Git",
          ],
          experimental: true,
-@@ -2107,26 +1993,15 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2136,26 +2015,15 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
          firstParty: [
            "Account Pooler [Experimental]",
            "ACP providers",
@@ -1621,9 +1633,9 @@ index f6f0cb2a78..f414d0c4d6 100644
 -          "Memory",
 -          "Modal Sandbox [Experimental]",
            "PDF preview",
-           "Personal workspace",
+           "Personal folder",
            "Pi provider",
-@@ -2136,11 +2011,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
+@@ -2165,11 +2033,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
            "Push notifications",
            "Secrets",
            "Send later",
@@ -1635,52 +1647,6 @@ index f6f0cb2a78..f414d0c4d6 100644
            "Worktree",
          ],
        },
-diff --git a/plugins/plugin-api-docs/test/mobile-guide.test.ts b/plugins/plugin-api-docs/test/mobile-guide.test.ts
-index c3d5714694..a7db19b973 100644
---- a/plugins/plugin-api-docs/test/mobile-guide.test.ts
-+++ b/plugins/plugin-api-docs/test/mobile-guide.test.ts
-@@ -175,37 +175,10 @@ it("pages mobile panes without using annotation selection as navigation", () =>
-     ).toBe("Full-page panels");
-     const examples = () =>
-       container.querySelector('[role="group"][aria-label="Example plugins"]')!;
--    const previousExample = () =>
--      examples().querySelector<HTMLButtonElement>(
--        '[aria-label="Previous example plugin"]',
--      )!;
--    const nextExample = () =>
--      examples().querySelector<HTMLButtonElement>(
--        '[aria-label="Next example plugin"]',
--      )!;
--    expect(previousExample().disabled).toBe(true);
--    for (const name of [
--      "Automations",
--      "Docs",
--      "GitHub",
--      "Tasks",
--      "Theme Preview",
--    ]) {
--      expect(examples().textContent).toContain(name);
--      expect(
--        examples().querySelectorAll(
--          '[aria-live="polite"] > span:not(.sr-only)',
--        ),
--      ).toHaveLength(1);
--      if (name !== "Theme Preview") act(() => nextExample().click());
--    }
--    expect(nextExample().disabled).toBe(true);
--    act(() => {
--      previousExample().dispatchEvent(
--        new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
--      );
--    });
--    expect(examples().textContent).toContain("Tasks");
-+    expect(examples().textContent).toContain("Automations");
-+    expect(
-+      examples().querySelectorAll('[aria-live="polite"] > span:not(.sr-only)'),
-+    ).toHaveLength(1);
-     expect(visiblePage()).toBe("Sidebar");
-     expect(navigate).not.toHaveBeenCalled();
-     act(() => {
 diff --git a/scripts/check-plugin-forks.mjs b/scripts/check-plugin-forks.mjs
 index f0d9a0f4d4..7bf51f7138 100644
 --- a/scripts/check-plugin-forks.mjs
