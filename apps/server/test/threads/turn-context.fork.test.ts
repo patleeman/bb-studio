@@ -186,7 +186,9 @@ describe("turn context providers", () => {
           input: textInput("continue"),
           providerThreadId: "provider-session",
           target:
-            mode === "start" ? { mode } : { mode, expectedTurnId: "turn_1" },
+            mode === "start"
+              ? { mode }
+              : { mode, expectedTurnId: "turn_1", interrupt: false },
           thread,
         });
       const next = await submit("start");
@@ -234,7 +236,7 @@ describe("turn context providers", () => {
           permissionEscalation: "ask",
           input: textInput("again"),
           providerThreadId: "provider-session",
-          target: { mode: "auto", expectedTurnId: null },
+          target: { mode: "auto", expectedTurnId: null, interrupt: false },
           thread,
         });
       expect((await submitAuto()).input).toHaveLength(1);

@@ -6,10 +6,12 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
-import {
-  resolveRequestSource,
-  type ResolvePluginRpcCaller,
-} from "../../request-context.js";
+import { resolveRequestSource } from "../../request-context.js";
+import type { PluginRpcCallerResolution } from "../plugins/plugin-rpc-caller.js";
+
+type ResolvePluginRpcCaller = (
+  token: string | undefined,
+) => PluginRpcCallerResolution;
 import { requirePublicThread } from "../lib/entity-lookup.js";
 import {
   getLatestProviderMove,
@@ -54,14 +56,19 @@ function callerOf(
   context: Context,
   resolveRpcCaller: ResolvePluginRpcCaller,
 ): string {
-  const source = resolveRequestSource(context, resolveRpcCaller);
+  const source = resolveRequestSource(context, {
+    resolvePluginCaller: resolveRpcCaller,
+    threadTokens: { verify: () => false },
+  });
   switch (source.kind) {
     case "plugin":
       return `plugin:${source.pluginId}`;
+    case "agent":
+      return `thread:${source.threadId}`;
     case "cli":
-      return source.callerThreadId === null
+      return source.unverifiedThreadId === null
         ? "cli"
-        : `thread:${source.callerThreadId}`;
+        : `thread:${source.unverifiedThreadId}`;
     case "app":
       return `app:${source.surface}`;
     case "api":

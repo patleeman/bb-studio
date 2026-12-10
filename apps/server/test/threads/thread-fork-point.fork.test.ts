@@ -3,6 +3,7 @@ import {
   createProject,
   createThread,
   getLatestThreadSequence,
+  getOwnerUserId,
   insertEvents,
   noopNotifier,
   upsertHost,
@@ -75,11 +76,13 @@ function seed(db: DbConnection) {
     source: { type: "local_path", hostId: host.id, path: "/tmp/fork-point" },
   });
   const source = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "codex",
   });
   const forkOf = (sourceThreadId: string) =>
     createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
       status: "pending",

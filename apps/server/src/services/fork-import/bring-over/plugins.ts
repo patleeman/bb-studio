@@ -82,11 +82,21 @@ export interface PluginInstaller {
   reload(id?: string): Promise<unknown>;
 }
 
+function hasRemovedAtColumn(source: Sqlite): boolean {
+  const columns = source
+    .prepare<[], { name: string }>("PRAGMA table_info(plugins)")
+    .all();
+  return columns.some((column) => column.name === "removed_at");
+}
+
 function sourceRows(source: Sqlite): SourcePluginRow[] {
   try {
+    const whereClause = hasRemovedAtColumn(source)
+      ? " WHERE removed_at IS NULL"
+      : "";
     return source
       .prepare<[], SourcePluginRow>(
-        "SELECT id, version, source, source_kind, source_path, source_git_subdirectory, source_git_url, git_resolved_commit, source_npm_package, source_npm_registry, npm_resolved_version, root_dir, enabled FROM plugins WHERE removed_at IS NULL ORDER BY id",
+        `SELECT id, version, source, source_kind, source_path, source_git_subdirectory, source_git_url, git_resolved_commit, source_npm_package, source_npm_registry, npm_resolved_version, root_dir, enabled FROM plugins${whereClause} ORDER BY id`,
       )
       .all();
   } catch {
@@ -123,7 +133,7 @@ function installedHere(target: Sqlite, id: string): boolean {
   return (
     target
       .prepare<[string], { found: number }>(
-        "SELECT 1 AS found FROM plugins WHERE id = ? AND removed_at IS NULL",
+        "SELECT 1 AS found FROM plugins WHERE id = ?",
       )
       .get(id) !== undefined
   );
@@ -354,9 +364,7 @@ async function addPluginOnce(
   }
   const installedBefore = new Set(
     target
-      .prepare<[], { id: string }>(
-        "SELECT id FROM plugins WHERE removed_at IS NULL",
-      )
+      .prepare<[], { id: string }>("SELECT id FROM plugins")
       .all()
       .map((plugin) => plugin.id),
   );

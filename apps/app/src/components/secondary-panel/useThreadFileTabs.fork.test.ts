@@ -89,6 +89,7 @@ function registerHandlingOpener(
           id: "editor",
           title: "Notes editor",
           extensions: ["md"],
+          filenames: [],
           component: NotesEditor,
           experimental_handleOpen: handleOpen,
         },
