@@ -75,7 +75,7 @@ interface ReconcileLoadedTimelineArgs {
   surfaceKey: string;
 }
 
-const MAX_RETAINED_LOADED_TIMELINES = 8;
+const MAX_RETAINED_LOADED_TIMELINES = 24;
 const retainedLoadedTimelines = new WeakMap<
   QueryClient,
   Map<string, LoadedTimelineState>
