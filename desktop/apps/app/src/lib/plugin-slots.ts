@@ -22,7 +22,6 @@ import type {
   PluginEnvironmentProviderInputsRegistration,
   PluginMachineProviderInputsRegistration,
   PluginPendingInteractionRegistration,
-  PluginFileOpenerRegistration,
   PluginHomepageSectionRegistration,
   ExperimentalMessageMetadataRegistration,
   PluginMessageDirectiveRegistration,
@@ -59,6 +58,7 @@ import {
   type CollectedManagedSidebarFooterItem,
   type CollectedSidebarFooterItem,
   type CollectedSidebarNavigationRegistration,
+  type CollectedFileOpenerRegistration,
   type CollectedThreadContextCardSectionRegistration,
   collectPluginAppRegistrations,
   type CollectedThreadContextItemRegistration,
@@ -109,7 +109,7 @@ export interface PluginRegistrationSet extends ForkRegistrationSet {
   threadContextCardSections?: readonly CollectedThreadContextCardSectionRegistration[];
   threadActions?: readonly PluginThreadActionRegistration<unknown>[];
   browserToolbarActions?: readonly ExperimentalPluginBrowserToolbarActionRegistration[];
-  fileOpeners: readonly PluginFileOpenerRegistration[];
+  fileOpeners: readonly CollectedFileOpenerRegistration[];
   sourceCodeRenderers?: readonly PluginSourceCodeRendererRegistration[];
   diffRenderers?: readonly PluginDiffRendererRegistration[];
   composers?: readonly ExperimentalComposerRegistration[];
@@ -197,7 +197,7 @@ export interface PluginThreadActionSlot
 export interface PluginBrowserToolbarActionSlot
   extends ExperimentalPluginBrowserToolbarActionRegistration, PluginSlotBase {}
 export interface PluginFileOpenerSlot
-  extends PluginFileOpenerRegistration, PluginSlotBase {}
+  extends CollectedFileOpenerRegistration, PluginSlotBase {}
 export interface PluginSourceCodeRendererSlot
   extends PluginSourceCodeRendererRegistration, PluginSlotBase {}
 export interface PluginDiffRendererSlot

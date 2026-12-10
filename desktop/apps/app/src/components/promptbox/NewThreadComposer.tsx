@@ -1,5 +1,6 @@
 import { applyAutoRouterToRequest, autoRouterReadyCheck, useNewThreadAutoRouter } from "./autoRouter.fork";
 import { useProviderModelPick, useSignedInProviderDefault } from "@/hooks/useSignedInProviderDefault.fork";
+import { useThreads } from "@/hooks/queries/thread-queries";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import {
   readPendingAttachmentUploads,
@@ -13,11 +14,13 @@ import { ProviderRequirementBanner } from "./banner/ProviderRequirementBanner";
 import {
   findServerPlacedProvider,
   resolveServerPlacedSignInPrompt,
+  SERVER_PLACED_NO_PROJECT_ICON,
+  SERVER_PLACED_NO_PROJECT_LABEL,
   SERVER_PLACED_THREAD_ENVIRONMENT,
 } from "./server-placed-provider";
 import { Button } from "@bb/shared-ui/button";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
-import { operationFailureReason } from "@/components/onboarding/onboarding-model";
+import { operationFailureReason } from "@/components/onboarding/operation-failure-reason";
 import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 import {
   useCallback,
@@ -98,7 +101,7 @@ import { usePluginSlotKind } from "@/lib/plugin-slots";
 import { useUploadPromptAttachment } from "@/hooks/mutations/project-mutations";
 import { useSystemEnvironmentProviders } from "@/hooks/queries/environment-provider-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
-import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
+import { usePluginShellSummary } from "@/hooks/queries/plugin-shell-summary-queries";
 import {
   selectHosts,
   selectPrimaryHost,
@@ -867,18 +870,47 @@ export function NewThreadComposer({
       ? null
       : new Map(hosts.map((host) => [host.id, host.name]));
   }, [availableHosts]);
+  const machineByHostId = useMemo(
+    () => new Map(availableHosts.map((host) => [host.id, host])),
+    [availableHosts],
+  );
+  const [requestedReuseOptions, setRequestedReuseOptions] = useState(false);
+  const hasPartialNavigation = sidebarNavigationQuery.data?.page !== undefined;
+  const projectThreadQuery = useThreads(
+    { projectId, archived: false },
+    {
+      enabled:
+        hasPartialNavigation &&
+        requestedReuseOptions &&
+        sidebarNavigationSettled,
+    },
+  );
   const projectThreads = useMemo(() => {
     const navigation = sidebarNavigationQuery.data;
     if (!navigation) return undefined;
+    if (hasPartialNavigation && projectThreadQuery.data !== undefined) {
+      return projectThreadQuery.data;
+    }
     if (isProjectless) return navigation.personalProject.threads;
     return navigation.projects.find((project) => project.id === projectId)
       ?.threads;
-  }, [isProjectless, projectId, sidebarNavigationQuery.data]);
+  }, [
+    hasPartialNavigation,
+    isProjectless,
+    projectId,
+    projectThreadQuery.data,
+    sidebarNavigationQuery.data,
+  ]);
   const reuseThreadOptionsLoading =
-    projectThreads === undefined && !sidebarNavigationSettled;
+    !sidebarNavigationSettled || projectThreadQuery.isLoading;
   const threadDerivedReuseOptions = useMemo(
-    () => buildReuseThreadOptions(projectThreads ?? [], worktreeHostNameById),
-    [projectThreads, worktreeHostNameById],
+    () =>
+      buildReuseThreadOptions(
+        projectThreads ?? [],
+        worktreeHostNameById,
+        machineByHostId,
+      ),
+    [projectThreads, worktreeHostNameById, machineByHostId],
   );
 
   const { providers: registeredEnvironmentProviders } =
@@ -930,7 +962,7 @@ export function NewThreadComposer({
     ],
   );
   const { providers: machineProviders } = useSystemMachineProviders();
-  const pluginList = usePluginList({ enabled: true });
+  const pluginList = usePluginShellSummary();
 
   const seedSignature = JSON.stringify([
     projectId,
@@ -966,6 +998,7 @@ export function NewThreadComposer({
   const selectedReuseEnvironmentRow =
     selectedReuseLookupId !== null &&
     selectedReuseEnvironmentQuery.data?.id === selectedReuseLookupId &&
+    selectedReuseEnvironmentQuery.data.projectId === projectId &&
     selectedReuseEnvironmentQuery.data.status !== "destroyed"
       ? selectedReuseEnvironmentQuery.data
       : null;
@@ -1004,6 +1037,7 @@ export function NewThreadComposer({
           selectedReuseEnvironmentRow.environmentProviderId ?? null,
         hostName:
           worktreeHostNameById?.get(selectedReuseEnvironmentRow.hostId) ?? null,
+        host: machineByHostId.get(selectedReuseEnvironmentRow.hostId) ?? null,
         threads: [],
       },
     ];
@@ -1011,6 +1045,7 @@ export function NewThreadComposer({
     selectedReuseEnvironmentRow,
     threadDerivedReuseOptions,
     worktreeHostNameById,
+    machineByHostId,
   ]);
   const { value: storedMachineId, setValue: setStoredMachineId } =
     usePromptBoxMachinePreference(projectId);
@@ -1462,7 +1497,7 @@ export function NewThreadComposer({
   const configurationPlugin =
     configurationMachineProvider === undefined
       ? undefined
-      : pluginList.data?.plugins.find(
+      : pluginList.data?.find(
           (plugin) => plugin.id === configurationMachineProvider.pluginId,
         );
   const setupRequiredProvider =
@@ -1895,14 +1930,18 @@ export function NewThreadComposer({
       supportsServiceTier,
     ],
   );
-  const submissionEnvironment =
-    serverPlacedProvider !== null
+  const pickedEnvironment = selectedProviderMachineUnavailable
+    ? null
+    : (selectedEnvironment ??
+      (selectionScope === "new-thread" ? seed?.environment : undefined) ??
+      null);
+  const environmentIsHint = serverPlacedProvider !== null;
+  const hintHidden = environmentIsHint && isProjectless;
+  const submissionEnvironment = !environmentIsHint
+    ? pickedEnvironment
+    : hintHidden
       ? SERVER_PLACED_THREAD_ENVIRONMENT
-      : selectedProviderMachineUnavailable
-        ? null
-        : (selectedEnvironment ??
-          (selectionScope === "new-thread" ? seed?.environment : undefined) ??
-          null);
+      : (pickedEnvironment ?? SERVER_PLACED_THREAD_ENVIRONMENT);
   const { auto: autoModelConfig, isAutoSelected, isAutoActive } = useNewThreadAutoRouter({ enabled: selectionScope === "new-thread", resetKey: `${projectId}\0${seedSignature}`, seedProviderId: seed?.providerId, seedModel: seed?.model });
   const submissionBlocker = resolveNewThreadBlocker({
     environmentProviderInputsBlocker:
@@ -2055,6 +2094,7 @@ export function NewThreadComposer({
     [changeEnvironment],
   );
   const handleSelectReuse = useCallback(() => {
+    setRequestedReuseOptions(true);
     changeEnvironment(REUSE_VALUE_WITHOUT_ENVIRONMENT);
   }, [changeEnvironment]);
 
@@ -2220,7 +2260,7 @@ export function NewThreadComposer({
           promptActions={promptActions}
           modeConfig={{
             environment: {
-              hidden: serverPlacedProvider !== null,
+              hidden: hintHidden,
               value: effectiveEnvironmentValue,
               sources: projectSources,
               disabled: locks.environment,
@@ -2329,6 +2369,12 @@ export function NewThreadComposer({
             value: options.allowNoProject && isProjectless ? null : projectId,
             onChange: handleProjectChange,
             allowNoProject: options.allowNoProject,
+            ...(environmentIsHint
+              ? {
+                  noProjectLabel: SERVER_PLACED_NO_PROJECT_LABEL,
+                  noProjectIcon: SERVER_PLACED_NO_PROJECT_ICON,
+                }
+              : {}),
             createProject: options.createProject,
             isLoading: !sidebarNavigationSettled,
             disabled:
@@ -2446,6 +2492,8 @@ export function NewThreadComposer({
       submissionBlockerReason,
       machineServerAccessReason,
       serverPlacedProvider,
+      environmentIsHint,
+      hintHidden,
       serverPlacedSignInPrompt,
       setupRequiredProvider,
       environmentSetupRequiredReason,

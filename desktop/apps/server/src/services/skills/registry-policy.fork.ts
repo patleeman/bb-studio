@@ -67,9 +67,7 @@ function ownersNotLoaded(db: DbConnection | null): string[] {
     .filter((pluginId) => {
       if (policies.has(pluginId)) return false;
       const plugin = getInstalledPlugin(db, pluginId);
-      return (
-        plugin !== undefined && plugin.enabled && plugin.removedAt === null
-      );
+      return plugin !== undefined && plugin.enabled;
     });
 }
 

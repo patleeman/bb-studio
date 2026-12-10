@@ -39,11 +39,13 @@ import {
   type ExperimentalPluginProviderEnvHealthContext,
   type PluginRpcError,
   type ExperimentalPluginRpcCaller,
+  type ExperimentalPluginRpcUser,
 } from "@get-bb/plugin-sdk";
 import {
   enforcePluginCliOutputLimit,
   pluginCliFailureResult,
   normalizePluginAgentConfiguration,
+  normalizePluginMcpServers,
   normalizeRpcJsonResult,
   readPluginRpcRefusal,
   RESERVED_AGENT_TOOL_NAMES,
@@ -62,9 +64,13 @@ import {
 import { deleteSecretFile, readOrCreateSecretFile } from "@bb/secret-storage";
 import {
   CURATED_PLUGIN_MARKETPLACE_NAME,
+  PLUGIN_SHELL_SUMMARY_VERSION,
   ROOT_PLUGIN_SOURCE_SELECTION,
+  toPluginShellSummary,
   type InstalledPlugin,
   type PluginCapabilitySummary,
+  type PluginShellSource,
+  type PluginShellSummaryResponse,
   type PluginCachePruneResponse,
   type PluginSafeModeUpdateResponse,
   type PluginSourceDetail,
@@ -73,14 +79,12 @@ import {
 } from "@bb/server-contract";
 import {
   claimPluginScheduledRun,
-  deleteAllPluginKvValues,
   deleteAllPluginSettings,
   deleteInstalledPlugin,
   deletePluginSchedules,
   forgetPluginProviders,
   getDisabledPluginProviderCatalog,
   getInstalledPlugin,
-  getInstalledPluginRegistration,
   getPluginSafeMode,
   getThread,
   getLatestThreadSequence,
@@ -92,13 +96,14 @@ import {
   listPluginMarketplaces,
   listPluginSchedules,
   listThreadPluginMetadataRows,
-  markInstalledPluginRemoved,
+  getPluginSourceInstall,
+  listPluginSourceInstalls,
+  type PluginSourceInstallRow,
+  recordUserPluginEnabledChoice,
+  recordUserPluginRemoval,
   recordPluginScheduleResult,
-  restoreRemovedInstalledPlugin,
   setDisabledPluginProviderCatalog,
-  getPluginSettingsValues,
   setInstalledPluginEnabled,
-  setPluginSettingsValues,
   setPluginSafeMode,
   type InstalledPluginRow,
   type PluginMarketplaceRow,
@@ -113,6 +118,7 @@ import {
   parseStoredMarketplaceManifest,
   type MarketplaceManifest,
 } from "../plugin-catalog/marketplace-manifest.js";
+import { storedMarketplaceScreenshots } from "../plugin-catalog/marketplace-screenshots.js";
 import {
   getLastThreadErrorMessage,
   getLatestTurnFinalOutput,
@@ -193,6 +199,8 @@ import {
   raceTimeout,
   settledWithin,
 } from "./plugin-time-box.js";
+import { builtinPluginOfferSource } from "./builtin-plugin-source.js";
+import { createPluginListReconciler } from "./plugin-list-reconciler.js";
 import {
   createPluginUpdates,
   parsePersistedUpdateEntry,
@@ -213,6 +221,7 @@ import type {
   PluginThreadEventEmitter,
   PluginWireLookup,
   PluginResolvedAgentConfiguration,
+  PluginResolvedMcpServer,
   PluginResolvedProviderEnv,
   PluginResolvedProviderEnvHealth,
 } from "./plugin-service-internal.js";
@@ -297,6 +306,7 @@ export interface PluginService {
   handleUncaughtException(error: unknown): boolean;
   listCodeOwners(): { location: string; owner: string }[];
   list(): InstalledPlugin[];
+  shellSummary(): PluginShellSummaryResponse;
   getDisplayName(id: string): string;
   providerCatalog(): Array<{
     id: string;
@@ -473,6 +483,7 @@ export interface PluginService {
     handler: PluginRpcHandler,
     input: unknown,
     caller: ExperimentalPluginRpcCaller,
+    user: ExperimentalPluginRpcUser,
     signal: AbortSignal | null,
   ): Promise<
     { ok: true; result: JsonValue } | { ok: false; error: PluginRpcError }
@@ -493,6 +504,9 @@ export interface PluginService {
     context: Omit<PluginAgentConfigurationContext, "pluginMetadata">;
     skillIdsByPlugin: ReadonlyMap<string, readonly string[]>;
   }): Promise<PluginResolvedAgentConfiguration>;
+  resolveAgentMcpServers(args: {
+    context: Omit<PluginAgentConfigurationContext, "pluginMetadata">;
+  }): Promise<PluginResolvedMcpServer[]>;
   resolveProviderEnv(args: {
     providerId: string;
     context: ExperimentalPluginProviderEnvContext;
@@ -518,7 +532,7 @@ export interface PluginService {
     projectId: string | null;
     threadId: string | null;
     signal: AbortSignal;
-  }): Promise<PluginMentionSearchGroup[]>;
+  }): AsyncIterable<PluginMentionSearchGroup>;
   resolveMention(args: {
     pluginId: string;
     itemId: string;
@@ -533,6 +547,11 @@ export interface PluginService {
 }
 
 const DEFAULT_MENTION_SEARCH_TIMEOUT_MS = 2_000;
+
+interface PendingMentionSearch {
+  index: number;
+  group: PluginMentionSearchGroup;
+}
 const DEFAULT_MENTION_RESOLVE_TIMEOUT_MS = 10_000;
 const DEFAULT_PROVIDER_ENV_RESOLVE_TIMEOUT_MS = 5_000;
 const DEFAULT_STABILIZATION_WINDOW_MS = 30_000;
@@ -653,6 +672,18 @@ function normalizeMentionSearchItems(
           : null,
     };
   });
+}
+
+function installedPluginOfferedBy(
+  record: PluginSourceInstallRow | undefined,
+): InstalledPlugin["offeredBy"] {
+  return record === undefined
+    ? null
+    : {
+        sourceId: record.sourceId,
+        sourceName: record.sourceName,
+        installedBy: record.installedBy,
+      };
 }
 
 export function createPluginService(deps: PluginServiceDeps): PluginService {
@@ -798,7 +829,6 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     pathSourceNotice,
     preservePathPluginsInside,
     provenanceForRow,
-    reconcileBundled,
     registerInstalled,
     registrationMatchesForActivation,
     refuseBuiltinShadow,
@@ -935,9 +965,31 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         description: record.description,
         inputSchema,
         presentation: resolveAgentToolPresentation(pluginId, record),
+        ...(record.alwaysListed ? { alwaysListed: true } : {}),
       },
       instructions: record.instructions,
     };
+  }
+
+  function readThreadPluginMetadata(
+    threadId: string,
+    pluginIds: string[],
+  ): Map<string, JsonObject> {
+    const metadataByPluginId = new Map<string, JsonObject>();
+    for (const row of listThreadPluginMetadataRows(
+      deps.db,
+      threadId,
+      pluginIds,
+    )) {
+      const metadata = parsePersistedPluginMetadata(row.metadataJson);
+      if (metadata === undefined) {
+        logger.warn(
+          `Ignoring corrupt plugin metadata for thread ${threadId}, plugin ${row.pluginId}`,
+        );
+      }
+      metadataByPluginId.set(row.pluginId, metadata ?? {});
+    }
+    return metadataByPluginId;
   }
 
   function collectAgentTools(): Array<{
@@ -1118,108 +1170,125 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     return capabilities;
   }
 
+  function shellSourceForRow(row: InstalledPluginRow): PluginShellSource {
+    const runtime = getStatus(row);
+    const loadedPlugin = loaded.get(row.id);
+    const manifest =
+      loadedPlugin?.manifest ?? identities.get(row.id)?.manifest ?? null;
+    const brandingSet = brandingAssetSetFor(row.id);
+    return {
+      id: row.id,
+      source: row.source,
+      version: loadedPlugin?.manifest.version ?? row.version,
+      provenance: row.provenance,
+      ...(row.catalogMarketplaceName === null
+        ? {}
+        : { catalogMarketplaceName: row.catalogMarketplaceName }),
+      updateState: updateStateForRow(row),
+      enabled: row.enabled,
+      name: manifest?.name ?? null,
+      icon: manifest?.branding.icon ?? null,
+      iconUrl: brandingSet?.compactIcon?.url ?? null,
+      status: runtime.status,
+      statusDetail: runtime.detail ?? forkReplacedInstallNote(row.id),
+      hasSettings:
+        loadedPlugin !== undefined &&
+        Object.keys(loadedPlugin.handle.settings.descriptors).length > 0,
+      app: appBundles.get(row.id)?.state ?? { hasApp: false, bundle: null },
+      logoUrl: brandingSet?.logo?.url ?? null,
+      logoDarkUrl: brandingSet?.logoDark?.url ?? null,
+      icons: Object.fromEntries(
+        [...(brandingSet?.icons ?? [])].map(([name, asset]) => [
+          name,
+          asset.url,
+        ]),
+      ),
+    };
+  }
+
+  function installedRowsById(): InstalledPluginRow[] {
+    return listInstalledPlugins(deps.db).sort((a, b) =>
+      a.id.localeCompare(b.id),
+    );
+  }
+
   function list(): InstalledPlugin[] {
     const scheduleRows = listPluginSchedules(deps.db);
-    const rows = listInstalledPlugins(deps.db);
+    const rows = installedRowsById();
     const catalogData = installedCatalogData(rows);
-    return rows
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((row) => {
-        const runtime = getStatus(row);
-        const stats = handlerStats.get(row.id);
-        const loadedPlugin = loaded.get(row.id);
-        const cliRegistration = loadedPlugin?.handle.cli.registration;
-        const identity =
-          loadedPlugin === undefined ? identities.get(row.id) : undefined;
-        const brandingSet = brandingAssetSetFor(row.id);
-        const catalogMetadata = catalogData.metadataByPluginId.get(row.id) ?? {
-          screenshots: [],
-          collections: [],
-        };
-        return {
-          id: row.id,
-          source: row.source,
-          rootDir: row.rootDir,
-          version: loadedPlugin?.manifest.version ?? row.version,
+    const offeredBy = new Map(
+      listPluginSourceInstalls(deps.db).map((record) => [
+        record.pluginId,
+        record,
+      ]),
+    );
+    return rows.map((row) => {
+      const stats = handlerStats.get(row.id);
+      const loadedPlugin = loaded.get(row.id);
+      const cliRegistration = loadedPlugin?.handle.cli.registration;
+      const manifest =
+        loadedPlugin?.manifest ?? identities.get(row.id)?.manifest;
+      const catalogMetadata = catalogData.metadataByPluginId.get(row.id) ?? {
+        screenshots: [],
+        collections: [],
+      };
+      return {
+        ...shellSourceForRow(row),
+        rootDir: row.rootDir,
+        ...(row.catalogEntryId === null
+          ? {}
+          : { catalogEntryId: row.catalogEntryId }),
+        offeredBy: installedPluginOfferedBy(offeredBy.get(row.id)),
+        publisherLabel: pluginPublisherLabel({
+          sourceKind: row.sourceKind,
           provenance: row.provenance,
-          ...(row.catalogEntryId === null
-            ? {}
-            : { catalogEntryId: row.catalogEntryId }),
-          ...(row.catalogMarketplaceName === null
-            ? {}
-            : { catalogMarketplaceName: row.catalogMarketplaceName }),
-          publisherLabel: pluginPublisherLabel({
-            sourceKind: row.sourceKind,
-            provenance: row.provenance,
-            catalogMarketplaceName: row.catalogMarketplaceName,
-            labels: catalogData.publisherLabels,
-          }),
-          isOrphanedBuiltin: isOrphanedBuiltinRow(row),
-          sourceDisplay: sourceDisplayForRow(row),
-          sourceNotice:
-            row.sourceKind === "path"
-              ? pathSourceNotice({ id: row.id, rootDir: row.rootDir })
-              : null,
-          updateState: updateStateForRow(row),
-          enabled: row.enabled,
-          description:
-            loadedPlugin?.manifest.description ??
-            identity?.manifest.description ??
-            null,
-          name: loadedPlugin?.manifest.name ?? identity?.manifest.name ?? null,
-          ...catalogMetadata,
-          icon:
-            loadedPlugin?.manifest.branding.icon ??
-            identity?.manifest.branding.icon ??
-            null,
-          iconUrl: brandingSet?.compactIcon?.url ?? null,
-          status: runtime.status,
-          statusDetail: runtime.detail ?? forkReplacedInstallNote(row.id),
-          handlerStats: stats
-            ? { ...stats }
-            : { count: 0, totalMs: 0, maxMs: 0, errorCount: 0 },
-          services: (loadedPlugin?.services ?? []).map((service) => ({
-            name: service.record.name,
-            state: service.state,
-          })),
-          schedules: scheduleRows
-            .filter((schedule) => schedule.pluginId === row.id)
-            .map((schedule) => ({
-              name: schedule.name,
-              cron: schedule.cron,
-              nextRunAt: schedule.nextRunAt,
-              lastRunAt: schedule.lastRunAt,
-              lastStatus: schedule.lastStatus,
-              lastError: schedule.lastError,
-            })),
-          cliCommand: cliRegistration
-            ? { name: cliRegistration.name, summary: cliRegistration.summary }
+          catalogMarketplaceName: row.catalogMarketplaceName,
+          labels: catalogData.publisherLabels,
+        }),
+        isOrphanedBuiltin: isOrphanedBuiltinRow(row),
+        sourceDisplay: sourceDisplayForRow(row),
+        sourceNotice:
+          row.sourceKind === "path"
+            ? pathSourceNotice({ id: row.id, rootDir: row.rootDir })
             : null,
-          capabilities: capabilitySummary(
-            loadedPlugin?.manifest ?? identity?.manifest,
-            loadedPlugin,
-          ),
-          hasSettings:
-            loadedPlugin !== undefined &&
-            Object.keys(loadedPlugin.handle.settings.descriptors).length > 0,
-          app: appBundles.get(row.id)?.state ?? { hasApp: false, bundle: null },
-          logoUrl: brandingSet?.logo?.url ?? null,
-          logoDarkUrl: brandingSet?.logoDark?.url ?? null,
-          providerIds:
-            loadedPlugin?.handle
-              .listProviderDeclarations()
-              .map((declaration) => declaration.id) ?? [],
-          // Declared icons ride the identity like the compact icon, so a
-          // row referencing "<pluginId>/<name>" resolves while the plugin is
-          // disabled and stops resolving only once it is uninstalled.
-          icons: Object.fromEntries(
-            [...(brandingSet?.icons ?? [])].map(([name, asset]) => [
-              name,
-              asset.url,
-            ]),
-          ),
-        };
-      });
+        description: manifest?.description ?? null,
+        ...catalogMetadata,
+        handlerStats: stats
+          ? { ...stats }
+          : { count: 0, totalMs: 0, maxMs: 0, errorCount: 0 },
+        services: (loadedPlugin?.services ?? []).map((service) => ({
+          name: service.record.name,
+          state: service.state,
+        })),
+        schedules: scheduleRows
+          .filter((schedule) => schedule.pluginId === row.id)
+          .map((schedule) => ({
+            name: schedule.name,
+            cron: schedule.cron,
+            nextRunAt: schedule.nextRunAt,
+            lastRunAt: schedule.lastRunAt,
+            lastStatus: schedule.lastStatus,
+            lastError: schedule.lastError,
+          })),
+        cliCommand: cliRegistration
+          ? { name: cliRegistration.name, summary: cliRegistration.summary }
+          : null,
+        capabilities: capabilitySummary(manifest, loadedPlugin),
+        providerIds:
+          loadedPlugin?.handle
+            .listProviderDeclarations()
+            .map((declaration) => declaration.id) ?? [],
+      };
+    });
+  }
+
+  function shellSummary(): PluginShellSummaryResponse {
+    return {
+      version: PLUGIN_SHELL_SUMMARY_VERSION,
+      plugins: installedRowsById().map((row) =>
+        toPluginShellSummary(shellSourceForRow(row)),
+      ),
+    };
   }
 
   type InstalledCatalogMetadata = Pick<
@@ -1320,6 +1389,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
       if (manifest === null) continue;
       const marketplaceRows = rowsByMarketplace.get(marketplaceName) ?? [];
+      const screenshotsByEntry =
+        marketplace.sourceKind === "https"
+          ? null
+          : storedMarketplaceScreenshots(deps.dataDir, marketplace.name);
       const entriesById = new Map<
         string,
         MarketplaceManifest["plugins"][number]
@@ -1333,12 +1406,14 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       for (const row of marketplaceRows) {
         const entry = entriesById.get(row.catalogEntryId ?? "");
         if (entry === undefined) continue;
+        const storedScreenshots = screenshotsByEntry?.get(entry.id);
         try {
           metadataByPluginId.set(row.id, {
             ...catalogEntryMetadata({
               manifest,
               entry,
               base: marketplaceRowIconBase(marketplace),
+              ...(storedScreenshots === undefined ? {} : { storedScreenshots }),
             }),
             collections: marketplaceEntryCollections(manifest, entry.id),
           });
@@ -1400,53 +1475,59 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     }
   }
 
-  async function handOverRetiredBuiltins(): Promise<void> {
-    for (const retired of retiredBundledPlugins) {
-      const row = getInstalledPlugin(deps.db, retired.pluginId);
-      if (row === undefined || !isOrphanedBuiltinRow(row)) continue;
-      if (row.enabled) {
-        const stored = getPluginSettingsValues(deps.db, row.id);
-        const carried = Object.fromEntries(
-          retired.carriedSettings.flatMap((key) =>
-            Object.hasOwn(stored, key) ? [[key, stored[key]]] : [],
-          ),
-        );
-        if (Object.keys(carried).length > 0) {
-          setPluginSettingsValues(deps.db, retired.successorPluginId, carried);
-        }
-        const successor = getInstalledPluginRegistration(
-          deps.db,
-          retired.successorPluginId,
-        );
-        if (
-          successor?.removedAt !== null &&
-          successor?.removedAt !== undefined
-        ) {
-          restoreRemovedInstalledPlugin(deps.db, successor.id);
-        } else if (successor !== undefined && !successor.enabled) {
-          setInstalledPluginEnabled(deps.db, successor.id, true);
-        }
-      }
-      await deleteRemovedPluginData(row, new Set());
-      deleteAllPluginKvValues(deps.db, row.id);
-      deleteInstalledPlugin(deps.db, row.id);
-      logger.info(
-        row.enabled
-          ? `plugin ${row.id} retired; its settings moved to ${retired.successorPluginId}, which is now enabled`
-          : `plugin ${row.id} retired because bb no longer bundles ${row.source}`,
-      );
-    }
+  async function forgetLoadedPlugin(id: string): Promise<void> {
+    await withLifecycleLock(id, () => disposeOne(id));
+    statuses.delete(id);
+    handlerStats.delete(id);
+    registrationProblems.delete(id);
+    appBundles.delete(id);
+    brandingAssets.delete(id);
+    identities.delete(id);
   }
 
-  async function removeUnbundledBuiltins(): Promise<void> {
-    for (const row of listInstalledPlugins(deps.db)) {
-      if (!isOrphanedBuiltinRow(row)) continue;
-      await deleteRemovedPluginData(row, pluginProviderIds(row));
-      deleteInstalledPlugin(deps.db, row.id);
-      logger.info(
-        `plugin ${row.id} removed because bb no longer bundles ${row.source}; its settings, secrets, stored files, and schedules were deleted`,
-      );
+  async function removeInstalled(row: InstalledPluginRow): Promise<void> {
+    const providerIds = pluginProviderIds(row);
+    await forgetLoadedPlugin(row.id);
+    await deleteRemovedPluginData(row, providerIds);
+    deleteInstalledPlugin(deps.db, row.id);
+    const managedDir =
+      row.activeArtifactId === null && row.sourceKind === "git"
+        ? row.rootDir
+        : row.activeArtifactId === null &&
+            row.sourceKind === "npm" &&
+            row.sourceNpmPackage !== null &&
+            row.sourceNpmRequestedSpec !== null
+          ? npmInstallPrefix(
+              deps.dataDir,
+              row.sourceNpmPackage,
+              row.sourceNpmRequestedSpec || "latest",
+            )
+          : undefined;
+    if (managedDir !== undefined) {
+      await rm(managedDir, { recursive: true, force: true });
     }
+    await removeUnusedPluginArtifacts({
+      db: deps.db,
+      dataDir: deps.dataDir,
+      pluginId: row.id,
+      warn: (message) => logger.warn(message),
+    });
+  }
+
+  const pluginListReconciler = createPluginListReconciler({
+    deps,
+    emptyPluginUpdateState,
+    removeInstalled,
+    deleteRetiredPluginData: (row) => deleteRemovedPluginData(row, new Set()),
+  });
+
+  async function reconcileBuiltinPlugins(): Promise<void> {
+    await pluginListReconciler.reconcileBeforeLoad([
+      await builtinPluginOfferSource({
+        bundledPlugins,
+        retiredPlugins: retiredBundledPlugins,
+      }),
+    ]);
   }
 
   return {
@@ -1669,10 +1750,8 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           }
           await recoverIncompletePluginRollbacks();
         });
-        await handOverRetiredBuiltins();
         const adoptedPrior = await releaseDeadBundledInstalls({ db: deps.db, bundledPlugins, appVersion: deps.appVersion, logger });
-        await reconcileBundled();
-        await removeUnbundledBuiltins();
+        await reconcileBuiltinPlugins();
         await loadAll();
         await rollbackFailedBundledAdoptions({ db: deps.db, adoptedPrior, statuses, disposeOne, restoreRegistration, loadOne, logger });
       } finally {
@@ -1791,6 +1870,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     listCodeOwners: listPluginCodeOwners,
 
     list,
+    shellSummary,
     getDisplayName(id) {
       return (
         loaded.get(id)?.manifest.name ?? identities.get(id)?.manifest.name ?? id
@@ -1899,50 +1979,20 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     async remove(id) {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
         const row = getInstalledPlugin(deps.db, id);
-        const providerIds = row ? pluginProviderIds(row) : new Set<string>();
-        await withLifecycleLock(id, () => disposeOne(id));
-        statuses.delete(id);
-        handlerStats.delete(id);
-        registrationProblems.delete(id);
-        appBundles.delete(id);
-        brandingAssets.delete(id);
-        identities.delete(id);
-        const removed = row
-          ? row.sourceKind === "builtin"
-            ? markInstalledPluginRemoved(deps.db, id)
-            : deleteInstalledPlugin(deps.db, id)
-          : false;
-        if (removed && row) {
-          await deleteRemovedPluginData(row, providerIds);
-          logger.info(
-            `plugin ${id} removed from ${row.source}; its settings, secrets, stored files, and schedules were deleted`,
-          );
-          const managedDir =
-            row.activeArtifactId === null && row.sourceKind === "git"
-              ? row.rootDir
-              : row.activeArtifactId === null &&
-                  row.sourceKind === "npm" &&
-                  row.sourceNpmPackage !== null &&
-                  row.sourceNpmRequestedSpec !== null
-                ? npmInstallPrefix(
-                    deps.dataDir,
-                    row.sourceNpmPackage,
-                    row.sourceNpmRequestedSpec || "latest",
-                  )
-                : undefined;
-          if (managedDir !== undefined) {
-            await rm(managedDir, { recursive: true, force: true });
-          }
-          await removeUnusedPluginArtifacts({
-            db: deps.db,
-            dataDir: deps.dataDir,
-            pluginId: id,
-            warn: (message) => logger.warn(message),
-          });
+        if (row === undefined) {
+          await forgetLoadedPlugin(id);
+          await syncCliSkill();
+          notifyPluginsChanged();
+          return false;
         }
+        await removeInstalled(row);
+        recordUserPluginRemoval(deps.db, id, Date.now());
+        logger.info(
+          `plugin ${id} removed from ${row.source}; its settings, secrets, stored files, and schedules were deleted`,
+        );
         await syncCliSkill();
         notifyPluginsChanged();
-        return removed;
+        return true;
       });
     },
 
@@ -1998,6 +2048,9 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         const applied = await applyEnabled(id, enabled);
         if (applied === null) return undefined;
         if (!enabled) forgetPluginRecommendation(deps.db, id);
+        if (getPluginSourceInstall(deps.db, id) !== undefined) {
+          recordUserPluginEnabledChoice(deps.db, id, enabled, Date.now());
+        }
         await syncCliSkill();
         notifyPluginsChanged();
         const plugin = list().find((p) => p.id === id);
@@ -2397,7 +2450,15 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
     },
 
-    async invokeRpcHandler(owner, method, handler, input, caller, signal) {
+    async invokeRpcHandler(
+      owner,
+      method,
+      handler,
+      input,
+      caller,
+      user,
+      signal,
+    ) {
       const outcome = await invokeWrapped(
         owner,
         `rpc ${method}`,
@@ -2412,6 +2473,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           try {
             result = await handler.handler(parsedInput, {
               experimental_caller: caller,
+              experimental_user: user,
               experimental_signal: invocationSignal,
             });
           } catch (error) {
@@ -2555,20 +2617,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       const configuringPluginIds = plugins
         .filter(({ provider }) => provider !== null)
         .map(({ pluginId }) => pluginId);
-      const metadataByPluginId = new Map<string, JsonObject>();
-      for (const row of listThreadPluginMetadataRows(
-        deps.db,
+      const metadataByPluginId = readThreadPluginMetadata(
         context.thread.id,
         configuringPluginIds,
-      )) {
-        const metadata = parsePersistedPluginMetadata(row.metadataJson);
-        if (metadata === undefined) {
-          logger.warn(
-            `Ignoring corrupt plugin metadata for thread ${context.thread.id}, plugin ${row.pluginId}`,
-          );
-        }
-        metadataByPluginId.set(row.pluginId, metadata ?? {});
-      }
+      );
 
       for (const { pluginId, plugin, provider } of plugins) {
         const pluginTools = allTools.filter(
@@ -2630,6 +2682,57 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       return { tools, selectedSkillIdsByPlugin, dynamicInstructions };
     },
 
+    async resolveAgentMcpServers({ context }) {
+      const contributors = [...loaded.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .flatMap(([pluginId, plugin]) => {
+          const provider = plugin.handle.mcpServersProvider;
+          return provider === null ? [] : [{ pluginId, plugin, provider }];
+        });
+      if (contributors.length === 0) return [];
+      const metadataByPluginId = readThreadPluginMetadata(
+        context.thread.id,
+        contributors.map(({ pluginId }) => pluginId),
+      );
+      const servers: PluginResolvedMcpServer[] = [];
+      const ownerByName = new Map<string, string>();
+      for (const { pluginId, plugin, provider } of contributors) {
+        const outcome = await invokeWrapped(plugin, "agent MCP servers", () =>
+          normalizePluginMcpServers({
+            pluginId,
+            routePaths: new Set(
+              plugin.handle.httpRoutes.map((route) => route.path),
+            ),
+            value: provider({
+              ...context,
+              pluginMetadata: deepFreezePluginMetadata(
+                metadataByPluginId.get(pluginId) ?? {},
+              ),
+            }),
+          }),
+        );
+        if (!outcome.ok) continue;
+        for (const server of outcome.value) {
+          const earlierPluginId = ownerByName.get(server.name);
+          if (earlierPluginId !== undefined) {
+            logger.error(
+              {
+                threadId: context.thread.id,
+                name: server.name,
+                winnerPluginId: earlierPluginId,
+                loserPluginId: pluginId,
+              },
+              "Plugin MCP server name conflict; later contribution dropped",
+            );
+            continue;
+          }
+          ownerByName.set(server.name, pluginId);
+          servers.push({ ...server, source: { plugin: pluginId } });
+        }
+      }
+      return servers;
+    },
+
     async resolveProviderEnv({ providerId, context }) {
       const entries: PluginResolvedProviderEnv["entries"] = [];
       const ownerByName = new Map<string, string>();
@@ -2664,7 +2767,13 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
             continue;
           }
           ownerByName.set(entry.name, pluginId);
-          entries.push({ ...entry, source: { plugin: pluginId } });
+          entries.push({
+            name: entry.name,
+            value: entry.value,
+            source: { plugin: pluginId },
+            reason: entry.reason,
+            recordValue: entry.recordValue ?? false,
+          });
         }
       }
       return { entries };
@@ -2798,16 +2907,17 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       return contributions;
     },
 
-    async searchMentions(args) {
+    async *searchMentions(args) {
       const entries = [...loaded.entries()].sort(([a], [b]) =>
         a.localeCompare(b),
       );
-      if (entries.length === 0) return [];
-      const tasks: Array<Promise<PluginMentionSearchGroup | null>> = [];
+      const pending = new Map<number, Promise<PendingMentionSearch>>();
       for (const [id, plugin] of entries) {
         for (const record of [...plugin.handle.mentionProviders]) {
           if (!record.triggers.includes(args.trigger)) continue;
-          tasks.push(
+          const index = pending.size;
+          pending.set(
+            index,
             (async () => {
               const outcome = await invokeWrapped(
                 plugin,
@@ -2831,20 +2941,24 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
                 },
                 args.signal,
               );
-              if (!outcome.ok || outcome.value.length === 0) return null;
               return {
-                pluginId: id,
-                providerId: record.id,
-                label: record.label,
-                items: outcome.value,
+                index,
+                group: {
+                  pluginId: id,
+                  providerId: record.id,
+                  label: record.label,
+                  items: outcome.ok ? outcome.value : [],
+                },
               };
             })(),
           );
         }
       }
-      return (await Promise.all(tasks)).filter(
-        (group): group is PluginMentionSearchGroup => group !== null,
-      );
+      while (pending.size > 0) {
+        const settled = await Promise.race(pending.values());
+        pending.delete(settled.index);
+        yield settled.group;
+      }
     },
 
     async resolveMention({ pluginId, itemId }) {

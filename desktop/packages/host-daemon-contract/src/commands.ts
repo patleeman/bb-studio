@@ -198,16 +198,31 @@ export const hostDaemonContributedEnvEntrySchema = z
             "machine-git",
             "machine-environment",
             "project-environment",
+            "thread-token",
           ]),
         })
         .strict(),
     ]),
     reason: z.string(),
+    recordValue: z.boolean(),
   })
   .strict();
 export type HostDaemonContributedEnvEntry = z.infer<
   typeof hostDaemonContributedEnvEntrySchema
 >;
+
+export const hostDaemonMcpServerSchema = z
+  .object({
+    name: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/u),
+    url: z.union([
+      z.url({ protocol: /^https?$/u }),
+      z.object({ serverPath: z.string().startsWith("/") }).strict(),
+    ]),
+    headers: z.record(z.string().min(1), z.string()),
+    source: z.object({ plugin: z.string().min(1) }).strict(),
+  })
+  .strict();
+export type HostDaemonMcpServer = z.infer<typeof hostDaemonMcpServerSchema>;
 
 const hostDaemonThreadRuntimeContextSchema = z
   .object({
@@ -220,6 +235,7 @@ const hostDaemonThreadRuntimeContextSchema = z
     additionalWorkspaceFolders: z.array(z.string().min(1)),
     dynamicTools: z.array(dynamicToolSchema),
     contributedEnv: z.array(hostDaemonContributedEnvEntrySchema).default([]),
+    mcpServers: z.array(hostDaemonMcpServerSchema),
     injectedSkillSources: z.array(hostDaemonInjectedSkillSourceSchema),
     instructionMode: instructionModeSchema,
   })
@@ -331,10 +347,12 @@ const turnSubmitTargetSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("auto"),
     expectedTurnId: z.string().min(1).nullable(),
+    interrupt: z.boolean(),
   }),
   z.object({
     mode: z.literal("steer"),
     expectedTurnId: z.string().min(1).nullable(),
+    interrupt: z.boolean(),
   }),
 ]);
 export type TurnSubmitTarget = z.infer<typeof turnSubmitTargetSchema>;

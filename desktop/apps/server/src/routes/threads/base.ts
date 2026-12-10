@@ -4,6 +4,7 @@ import { countUnarchivedThreadDescendants } from "../../services/threads/thread-
 import { askBeforeThreadDelete } from "../../services/threads/thread-delete-hooks.fork.js";
 import { keepDeletedThread } from "../../services/threads/thread-recently-deleted.fork.js";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
+import { readSidebarThreadPage } from "../../services/threads/sidebar-thread-page.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
 import {
   THREAD_SEARCH_LIMIT_PER_GROUP_DEFAULT,
@@ -65,6 +66,11 @@ import { syncThreadTitleToProvider } from "../../services/threads/thread-command
 import { requestThreadStorageDeletion } from "../../services/threads/thread-lifecycle.js";
 import { createThreadFromRequest } from "../../services/threads/thread-create.js";
 import { createThreadForkFromRequest } from "../../services/threads/thread-fork.js";
+import {
+  attributeToVerifiedCaller,
+  getRequestSource,
+  getRequestUser,
+} from "../../request-context.js";
 import { requireChildThreadsConfirmation } from "../../services/threads/child-thread-confirmation.js";
 import {
   toThreadListEntryResponses,
@@ -309,6 +315,15 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
     );
   });
 
+  get(routes.sidebarPage, (context, query) => {
+    if (query.sectionId) requireThreadSection(deps, query.sectionId);
+    const { rows, nextCursor } = readSidebarThreadPage(deps, query);
+    return context.json({
+      threads: toThreadListEntryResponses(deps, { threads: rows }),
+      nextCursor,
+    });
+  });
+
   get(routes.list, (context, query) => {
     const { limit, offset } = parsePaginationQuery({
       limit: query.limit,
@@ -404,6 +419,11 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
     }
     const thread = await createThreadFromRequest(deps, {
       ...payload,
+      ...attributeToVerifiedCaller(deps.logger, getRequestSource(context), {
+        senderThreadId: payload.senderThreadId,
+        originPluginId: payload.originPluginId,
+      }),
+      createdByUserId: getRequestUser(context),
       origin: payload.origin,
     });
     return context.json(toThreadResponseFromThread(deps, { thread }), 201);
@@ -411,7 +431,9 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.fork, async (context, payload) => {
     assertRunLockAllowsCreate(deps, context, payload);
-    const thread = await createThreadForkFromRequest(deps, payload);
+    const thread = await createThreadForkFromRequest(deps, payload, {
+      createdByUserId: getRequestUser(context),
+    });
     return context.json(toThreadResponseFromThread(deps, { thread }), 201);
   });
 

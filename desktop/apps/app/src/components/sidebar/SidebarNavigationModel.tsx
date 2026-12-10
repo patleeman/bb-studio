@@ -343,8 +343,7 @@ export function SidebarNavigationModelProvider({
             current.host.onSearchThreads?.();
             current.commandRunner.dispatch("thread.search", null);
             return;
-          case "open-extensions":
-          case "open-skills": {
+          case "open-extensions": {
             const routePath = getResourceNavigationRoutePath(row.action);
             if (routePath === null) return;
             if (target === "tab") {
@@ -354,6 +353,7 @@ export function SidebarNavigationModelProvider({
             void current.navigate(routePath);
             return;
           }
+          case "open-skills":
           case "open-plugin-panel": {
             const chrome = row.panelEntry?.chrome;
             if (!chrome) return;

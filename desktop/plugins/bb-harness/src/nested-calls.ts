@@ -9,6 +9,8 @@ import {
   type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
 import { PI_CONTEXT } from "./harness.js";
+import { withoutPictureData } from "./read-pictures.js";
+import { SCRIPT_JOB_TOOL_NAME } from "./script-jobs.js";
 import type { ToolResultView } from "./translate.js";
 
 export interface NestedCallRecord {
@@ -71,7 +73,7 @@ export function createNestedCalls(): NestedCalls {
     hooks: [
       hook(ToolTask, {
         afterTool(call, result, api) {
-          if (call.parent === undefined) {
+          if (call.parent === undefined || call.name === SCRIPT_JOB_TOOL_NAME) {
             return undefined;
           }
           const diagnostics = result.diagnostics ?? [];
@@ -89,7 +91,7 @@ export function createNestedCalls(): NestedCalls {
                       .map((diagnostic) => diagnostic.message)
                       .join("\n"),
               isError: result.isError === true,
-              details: result.details ?? null,
+              details: withoutPictureData(result.details ?? null),
               durationMs: undefined,
               codes: diagnostics.flatMap((diagnostic) =>
                 diagnostic.code === undefined ? [] : [diagnostic.code],
@@ -157,7 +159,7 @@ export function createNestedCalls(): NestedCalls {
                 ? errors
                 : textOfValue(result.structuredOutput),
             isError: result.isError,
-            details: result.details ?? null,
+            details: withoutPictureData(result.details ?? null),
             durationMs: result.durationMs,
             codes: result.diagnostics.flatMap((diagnostic) =>
               diagnostic.code === undefined ? [] : [diagnostic.code],

@@ -1,3 +1,4 @@
+import { requestCaller } from "../../request-access.js";
 import {
   rpcInvalidationTags,
   type ContractTagDeclarations,
@@ -67,6 +68,7 @@ import type {
   PluginMachines,
   PluginAiServices,
   PluginProviderDeclaration,
+  ExperimentalPluginMcpServer,
   ExperimentalPluginProviderEnvContext,
   ExperimentalPluginProviderEnvEntry,
   ExperimentalPluginProviderEnvHealth,
@@ -223,6 +225,7 @@ export interface PluginAgentToolRecord {
   description: string;
   presentation: PluginRowPresentation | null;
   instructions: string | null;
+  alwaysListed: boolean;
   inputSchema: unknown;
   parse(
     input: unknown,
@@ -315,6 +318,7 @@ export interface PluginApiHandle {
   >;
   agentConfigurationProvider: PluginAgentConfigurationProvider | null;
   instructionProvider: PluginInstructionProvider | null;
+  mcpServersProvider: PluginMcpServersProvider | null;
   mentionProviders: PluginMentionProviderRecord[];
   activate(): void;
   closeWebSockets(): void;
@@ -343,6 +347,10 @@ type PluginAgentConfigurationProvider = (
   context: PluginAgentConfigurationContext,
 ) => PluginAgentConfiguration;
 
+type PluginMcpServersProvider = (
+  context: PluginAgentConfigurationContext,
+) => readonly ExperimentalPluginMcpServer[] | null;
+
 export type PluginProviderEnvResolver = (
   context: ExperimentalPluginProviderEnvContext,
 ) =>
@@ -363,7 +371,7 @@ function withPluginThreadAttribution<
     args.pluginMetadata !== undefined
       ? { origin: "plugin", originPluginId: pluginId }
       : args.origin === undefined || args.origin === "plugin"
-        ? { origin: "plugin", originPluginId: args.originPluginId ?? pluginId }
+        ? { origin: "plugin", originPluginId: pluginId }
         : { origin: args.origin };
   return { ...args, ...attribution };
 }
@@ -875,6 +883,10 @@ export function createPluginApi(options: {
   };
 
   const http: PluginHttp = {
+    experimental_caller(context) {
+      assertLive();
+      return requestCaller(context, db, dataDir);
+    },
     route(method, path, handler, opts) {
       assertLive();
       const route = normalizeHttpRouteRegistration(
@@ -1003,6 +1015,7 @@ export function createPluginApi(options: {
   let agentConfigurationProvider: PluginAgentConfigurationProvider | null =
     null;
   let instructionProvider: PluginInstructionProvider | null = null;
+  let mcpServersProvider: PluginMcpServersProvider | null = null;
 
   const agents: PluginAgents = {
     configure(provider) {
@@ -1029,11 +1042,24 @@ export function createPluginApi(options: {
       }
       instructionProvider = provider;
     },
+    experimental_contributeMcpServers(provider) {
+      assertLive();
+      if (mcpServersProvider !== null) {
+        throw new Error("agent MCP servers are already registered");
+      }
+      if (typeof provider !== "function") {
+        throw new Error(
+          "experimental_contributeMcpServers requires a provider function (context) => servers | null",
+        );
+      }
+      mcpServersProvider = provider;
+    },
     registerTool(tool: {
       name: string;
       description: string;
       instructions?: string;
       presentation?: PluginRowPresentation;
+      experimental_alwaysListed?: boolean;
       parameters: unknown;
       execute(
         params: never,
@@ -1525,6 +1551,9 @@ export function createPluginApi(options: {
     },
     get instructionProvider() {
       return instructionProvider;
+    },
+    get mcpServersProvider() {
+      return mcpServersProvider;
     },
     mentionProviders,
     activate() {

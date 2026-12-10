@@ -61,6 +61,7 @@ export const UPDATE_ENVIRONMENT_DIRECTORY_TOOL: DynamicTool = {
     },
     icon: { glyph: "FolderOpen" },
   },
+  alwaysListed: true,
 };
 
 interface HandleUpdateEnvironmentDirectoryToolCallArgs {
@@ -318,7 +319,7 @@ export async function handleUpdateEnvironmentDirectoryToolCall(
   if (existingEnvironment) {
     if (
       existingEnvironment.heldBy !== null &&
-      existingEnvironment.heldBy !== "user"
+      existingEnvironment.heldBy.startsWith("plugin:")
     ) {
       return toolCallFailure(
         `${normalizedPath} belongs to environment ${existingEnvironment.id}, which is held by ${existingEnvironment.heldBy.slice("plugin:".length)}. Use a different directory.`,

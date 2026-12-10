@@ -60,13 +60,18 @@
     "icon": "ComputerCloud"
   },
   {
+    "id": "bb--skills",
+    "name": "Skills",
+    "icon": "Zap"
+  },
+  {
     "id": "navigation",
     "name": "Navigation",
     "icon": "PanelLeft"
   },
   {
     "id": "environment-personal-workspace",
-    "name": "Personal workspace",
+    "name": "Personal folder",
     "icon": "Folder"
   },
   {

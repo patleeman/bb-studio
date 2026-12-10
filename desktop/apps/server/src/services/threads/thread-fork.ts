@@ -65,6 +65,7 @@ function requireSourceEnvironment(
 export async function createThreadForkFromRequest(
   deps: ThreadForkDeps,
   request: ForkThreadRequest,
+  attribution: { createdByUserId: string },
 ) {
   const sourceThread = requireForkSourceThread(deps, request.sourceThreadId);
   assertNotBeforeProviderMove(deps.db, sourceThread.id, request.sourceSeqEnd);
@@ -87,6 +88,7 @@ export async function createThreadForkFromRequest(
   return createThreadFromRequest(
     deps,
     {
+      createdByUserId: attribution.createdByUserId,
       environment: request.environment ?? {
         type: "reuse",
         environmentId: sourceEnvironment.id,

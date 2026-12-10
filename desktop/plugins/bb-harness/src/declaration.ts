@@ -18,7 +18,7 @@ export const providerDeclaration = {
     supportsServiceTier: false,
     supportsNativeUserQuestion: false,
     fork: "none",
-    supportsManualCompaction: false,
+    supportsManualCompaction: true,
     supportsThreadArchive: false,
     supportsThreadRename: false,
     permissionModes: ["full"],
@@ -33,5 +33,6 @@ export const providerDeclaration = {
     { id: "max", label: "Max" },
   ],
   composerActions: [],
+  experimental_activeTurnDisplay: "rollup",
   models: {},
 } as const;

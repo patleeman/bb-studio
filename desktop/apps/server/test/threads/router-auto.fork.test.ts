@@ -96,7 +96,7 @@ function createFakeRouterRpc(handlers: {
       }
       return { outcome: "not-found" };
     },
-    async invokeRpcHandler(_owner, method, _handler, input, _caller, signal) {
+    async invokeRpcHandler(_owner, method, _handler, input, _caller, _user, signal) {
       calls.push({ method, input });
       try {
         if (method === "router.resolve" && handlers.resolve) {

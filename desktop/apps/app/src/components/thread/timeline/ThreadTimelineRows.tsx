@@ -18,7 +18,11 @@ import { QuietTurnMarker } from "./ForkQuietTurnMarker.js";
 import type { ComponentProps, CSSProperties } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { TimelineImageGallery } from "./TimelineImageGallery";
-import type { PromptInput, ThreadRuntimeDisplayStatus } from "@bb/domain";
+import type {
+  ActiveTurnDisplay,
+  PromptInput,
+  ThreadRuntimeDisplayStatus,
+} from "@bb/domain";
 import type {
   TimelineParentChange,
   TimelineRow,
@@ -133,7 +137,7 @@ import {
 } from "./timeline-row-containment.js";
 import { NESTED_TIMELINE_GROUP_LINE_CLASS_NAME } from "./timeline-nested-group-line.js";
 import { GeneratedConversationMessage } from "./GeneratedConversationMessage.js";
-import { useThreadTimelineTurnSummaryDetails } from "@/hooks/queries/thread-panel-queries";
+import { useThreadTimelineTurnSummaryDetails } from "@/hooks/queries/thread-detail-queries";
 import { useThreadTimelineNavigation } from "./ThreadTimelineNavigationContext.js";
 import { type ThreadTimelineTurnSummaryDetailsQueryIdentity } from "@/hooks/queries/query-keys";
 import { useSenderThreadMetadata } from "@/hooks/useSenderThreadMetadataById";
@@ -172,6 +176,7 @@ import {
 } from "./TimelineWindowedItems.js";
 
 export interface ThreadTimelineRowsProps {
+  activeTurnDisplay?: ActiveTurnDisplay;
   initialExpanded?: ReadonlySet<string>;
   onEditMessage?: ThreadTimelineEditMessageHandler;
   inlineMessageEditor?: ThreadTimelineInlineMessageEditor;
@@ -185,6 +190,8 @@ export interface ThreadTimelineRowsProps {
   isCatchingUpTimeline?: boolean;
   isLoadingOlderTimelineRows?: boolean;
   onLoadOlderRows?: () => Promise<void> | void;
+  onPinnedToLatestRows?: () => void;
+  rollUpIdleLabel?: string;
   timelineRows: TimelineRow[];
   threadId?: string;
   threadRuntimeDisplayStatus: ThreadRuntimeDisplayStatus;
@@ -226,6 +233,7 @@ interface TimelineRowsListProps {
   isCatchingUpTimeline?: boolean;
   isLoadingOlderTimelineRows?: boolean;
   onLoadOlderRows?: () => Promise<void> | void;
+  onPinnedToLatestRows?: () => void;
   rows: readonly ThreadTimelineViewRow[];
   scopeActive: boolean;
   showAssistantMessageActions: boolean;
@@ -307,7 +315,12 @@ interface ActiveSummaryTreatmentArgs {
 
 interface TimelineRowTitleRenderStateArgs extends ActiveSummaryTreatmentArgs {
   compactActivityIntents: boolean;
+  rollUpIdleLabel: string | undefined;
 }
+
+const TimelineRollUpIdleLabelContext = createContext<string | undefined>(
+  undefined,
+);
 
 type TimelineConversationViewRow = Extract<
   ThreadTimelineViewRow,
@@ -389,6 +402,7 @@ function useTimelineTurnStateContext(): TimelineTurnStateContextValue {
 function buildTimelineRowTitleRenderState({
   activeLatestBundleId,
   compactActivityIntents,
+  rollUpIdleLabel,
   row,
   scopeActive,
 }: TimelineRowTitleRenderStateArgs): TimelineRowTitleRenderState {
@@ -402,14 +416,14 @@ function buildTimelineRowTitleRenderState({
     }
   }
 
-  const title = buildTimelineRowTitle(
-    row,
-    timelineRowTitleOptions({
+  const title = buildTimelineRowTitle(row, {
+    ...timelineRowTitleOptions({
       activeLatestBundleId,
       row,
       scopeActive,
     }),
-  );
+    rollUpIdleLabel,
+  });
   return {
     kind: "row-title",
     title,
@@ -549,12 +563,17 @@ function useTimelineSearchExpansionRowIds(
   }, [inheritedRowIds, rows, target, threadId]);
 }
 
-function useTimelineViewRowsCache(): GetTimelineViewRows {
-  const cacheRef = useRef(createTimelineViewRowsCache());
+function useTimelineViewRowsCache(
+  rollUpOpenStep: boolean,
+): GetTimelineViewRows {
+  const cache = useMemo(
+    () => ({ rollUpOpenStep, rows: createTimelineViewRowsCache() }),
+    [rollUpOpenStep],
+  );
   return useCallback<GetTimelineViewRows>(
     (rawRows, options) =>
-      buildTimelineViewRows(rawRows, { ...options, cache: cacheRef.current }),
-    [],
+      buildTimelineViewRows(rawRows, { ...options, cache: cache.rows }),
+    [cache],
   );
 }
 
@@ -1137,7 +1156,10 @@ function TimelineExpandableBodyContent({
     case "system":
       if (row.systemKind === "operation" && row.operationKind === "reasoning") {
         return row.detail ? (
-          <TimelineReasoningDetail text={row.detail} />
+          <TimelineReasoningDetail
+            text={row.detail}
+            streaming={row.status === "pending"}
+          />
         ) : null;
       }
       return forkSignInErrorBody(row) ?? (row.detail ? (
@@ -1652,9 +1674,11 @@ function TimelineRowView({
 }: TimelineRowViewProps) {
   const horizontalPadding = timelineRowHorizontalPadding(spacing);
   const { onTitleAction } = useTimelineRendererStaticContext();
+  const rollUpIdleLabel = useContext(TimelineRollUpIdleLabelContext);
   const titleState = buildTimelineRowTitleRenderState({
     activeLatestBundleId,
     compactActivityIntents,
+    rollUpIdleLabel,
     row,
     scopeActive,
   });
@@ -2167,6 +2191,7 @@ function TimelineRowsList({
   isCatchingUpTimeline,
   isLoadingOlderTimelineRows,
   onLoadOlderRows,
+  onPinnedToLatestRows,
   rows,
   scopeActive,
   showAssistantMessageActions,
@@ -2246,6 +2271,30 @@ function TimelineRowsList({
     return keys;
   }, [items, rowKeyAliases, rows, stableSearchExpandedRowIds]);
   const isTopLevelList = spacing === "top-level";
+  const searchTarget = useSearchMessageLocation().target;
+  const canReleaseRowsAboveLatest =
+    isTopLevelList &&
+    detailScrollRoot === null &&
+    searchTarget === null &&
+    !isInitialRevealPending &&
+    isLoadingOlderTimelineRows !== true;
+  const isAtBottom = bottomAnchor?.isAtBottom === true;
+  useEffect(() => {
+    if (
+      !canReleaseRowsAboveLatest ||
+      !isAtBottom ||
+      bottomAnchor?.positionKeeper.isAttached() !== true
+    ) {
+      return;
+    }
+    onPinnedToLatestRows?.();
+  }, [
+    bottomAnchor,
+    canReleaseRowsAboveLatest,
+    isAtBottom,
+    onPinnedToLatestRows,
+    rows,
+  ]);
   return (
     <RelayedFoldContext.Provider value={relayedFold.folded}>
     <TimelineSearchExpansionContext.Provider value={stableSearchExpandedRowIds}>
@@ -2334,11 +2383,15 @@ function ThreadTimelineRowsComponent(props: ThreadTimelineRowsProps) {
 }
 
 function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
-  const getViewRows = useTimelineViewRowsCache();
+  const scopeActive = isRunningThreadRuntimeDisplayStatus(
+    props.threadRuntimeDisplayStatus,
+  );
+  const rollUpOpenStep = scopeActive && props.activeTurnDisplay === "rollup";
+  const getViewRows = useTimelineViewRowsCache(rollUpOpenStep);
   const [windowingMeasurements] = useState(() => new Map<string, number>());
   const rows = useMemo(
-    () => getViewRows(props.timelineRows),
-    [getViewRows, props.timelineRows],
+    () => getViewRows(props.timelineRows, { rollUpOpenStep }),
+    [getViewRows, props.timelineRows, rollUpOpenStep],
   );
   const latestActionableAssistantMessageId = useMemo(
     () => findLastActionableAssistantMessageId(rows),
@@ -2356,9 +2409,6 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
         hasMessageComposer || props.onEditMessage !== undefined,
       ),
     [hasMessageComposer, props.onEditMessage, rows],
-  );
-  const scopeActive = isRunningThreadRuntimeDisplayStatus(
-    props.threadRuntimeDisplayStatus,
   );
   const streamingAssistantMessageId = useMemo(
     () => (scopeActive ? findStreamingAssistantMessageId(rows) : null),
@@ -2572,33 +2622,40 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                     <TimelineWindowingMeasurementsContext.Provider
                       value={windowingMeasurements}
                     >
-                      <div className="relative">
-                        <TimelineRowsList
-                          hasOlderTimelineRows={props.hasOlderTimelineRows}
-                          isCatchingUpTimeline={props.isCatchingUpTimeline}
-                          isLoadingOlderTimelineRows={
-                            props.isLoadingOlderTimelineRows
-                          }
-                          onLoadOlderRows={props.onLoadOlderRows}
-                          rows={rows}
-                          scopeActive={scopeActive}
-                          showAssistantMessageActions={true}
-                          compactActivityIntents={false}
-                          spacing="top-level"
-                          unreadDividerAutoScroll={
-                            props.unreadDividerAutoScroll ?? true
-                          }
-                          unreadDividerPlacement={
-                            props.unreadDividerPlacement ?? null
-                          }
-                        />
-                        {hasSelectionActions ? (
-                          <div
-                            ref={setSelectionMenuLayer}
-                            className="pointer-events-none absolute inset-0 z-10 [contain:layout]"
+                      <TimelineRollUpIdleLabelContext.Provider
+                        value={
+                          rollUpOpenStep ? props.rollUpIdleLabel : undefined
+                        }
+                      >
+                        <div className="relative">
+                          <TimelineRowsList
+                            hasOlderTimelineRows={props.hasOlderTimelineRows}
+                            isCatchingUpTimeline={props.isCatchingUpTimeline}
+                            isLoadingOlderTimelineRows={
+                              props.isLoadingOlderTimelineRows
+                            }
+                            onLoadOlderRows={props.onLoadOlderRows}
+                            onPinnedToLatestRows={props.onPinnedToLatestRows}
+                            rows={rows}
+                            scopeActive={scopeActive}
+                            showAssistantMessageActions={true}
+                            compactActivityIntents={false}
+                            spacing="top-level"
+                            unreadDividerAutoScroll={
+                              props.unreadDividerAutoScroll ?? true
+                            }
+                            unreadDividerPlacement={
+                              props.unreadDividerPlacement ?? null
+                            }
                           />
-                        ) : null}
-                      </div>
+                          {hasSelectionActions ? (
+                            <div
+                              ref={setSelectionMenuLayer}
+                              className="pointer-events-none absolute inset-0 z-10 [contain:layout]"
+                            />
+                          ) : null}
+                        </div>
+                      </TimelineRollUpIdleLabelContext.Provider>
                     </TimelineWindowingMeasurementsContext.Provider>
                     {hasSelectionActions ? (
                       <TimelineSelectionMenu

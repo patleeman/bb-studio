@@ -63,15 +63,32 @@ Create an environment before any thread exists; setup runs as for a thread. Expe
 {
   hold: "user";
   hostId?: string;
+  machine?: {
+    hostId: string;
+    type: "existing";
+  } | {
+    inputs?: string | number | unknown[] | { [key: string]: unknown } | boolean | null;
+    machineProviderId: string;
+    type: "new";
+  };
   name?: string;
   projectId: string;
   provider?: {
     id: string;
     inputs?: string | number | unknown[] | { [key: string]: unknown } | boolean | null;
   };
+  wait?: boolean;
 } | {
   hold: "plugin";
   hostId?: string;
+  machine?: {
+    hostId: string;
+    type: "existing";
+  } | {
+    inputs?: string | number | unknown[] | { [key: string]: unknown } | boolean | null;
+    machineProviderId: string;
+    type: "new";
+  };
   name?: string;
   pluginId: string;
   projectId: string;
@@ -79,6 +96,26 @@ Create an environment before any thread exists; setup runs as for a thread. Expe
     id: string;
     inputs?: string | number | unknown[] | { [key: string]: unknown } | boolean | null;
   };
+  wait?: boolean;
+} | {
+  hold: "thread";
+  hostId?: string;
+  machine?: {
+    hostId: string;
+    type: "existing";
+  } | {
+    inputs?: string | number | unknown[] | { [key: string]: unknown } | boolean | null;
+    machineProviderId: string;
+    type: "new";
+  };
+  name?: string;
+  projectId: string;
+  provider?: {
+    id: string;
+    inputs?: string | number | unknown[] | { [key: string]: unknown } | boolean | null;
+  };
+  threadId: string;
+  wait?: boolean;
 }
 ```
 
@@ -111,6 +148,8 @@ Returns: `{ repos: { rootPath: string; path: string; label: string; source: "mai
 Returns: `{ id: string; name: string | null; projectId: string; hostId: string; path: string | null; additionalPaths: { path: string; replaces: string | null; }[]; isGitRepo: boolean; isWorktree: boolean; branchName: string | null; baseBranch: string | null; defaultBranch: string | null; mergeBaseBranch: str…`
 
 ## environments.list
+
+A page of the environments that match every filter given; `limit`, the page size, is required. `heldBy` is `"user"`, `"plugin:<pluginId>"` or `"thread:<threadId>"`. Destroyed environments are listed only with `status: "destroyed"`.
 
 `args`:
 
@@ -151,9 +190,9 @@ Returns: `{ machineProviderId: string | null; id: string; displayName: string; d
 {
   environmentId: string;
   folders?: "extra" | "main";
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   query?: string;
 }
 ```
@@ -243,9 +282,9 @@ Returns: `{ id: string; name: string | null; projectId: string; hostId: string; 
 {
   environmentId: string;
   folders?: "extra" | "main";
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   query?: string;
 }
 ```

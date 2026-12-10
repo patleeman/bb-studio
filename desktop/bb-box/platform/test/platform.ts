@@ -5,12 +5,12 @@
  *
  * With `BB_BOX_PACKAGE_DIR` set (by `pnpm check:package`), the platform is the packed package
  * installed in that folder, started with its one command, `npx <name>`. Given no apps, or
- * exactly the bundled one (Do Code), it runs the package's own; any other apps folder is passed
+ * exactly the bundled one (Machines), it runs the package's own; any other apps folder is passed
  * as `BB_BOX_APPS`, as a person would.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { createServer } from "node:net";
+import { createServer, type Server } from "node:net";
 import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
@@ -34,11 +34,11 @@ export const packageDir = process.env["BB_BOX_PACKAGE_DIR"] || undefined;
 export const packageName: string = JSON.parse(
   readFileSync(new URL("../../package/package.json", import.meta.url), "utf8"),
 ).name;
-const bundledApps = ["do-code"].map((name) =>
+const bundledApps = ["machines"].map((name) =>
   realpathSync(fileURLToPath(new URL(`../../apps/${name}`, import.meta.url))),
 );
 /**
- * Whether this apps folder holds only apps the package bundles (Do Code): a test of those runs
+ * Whether this apps folder holds only apps the package bundles (Machines): a test of those runs
  * against the package's own apps.
  */
 const isBundled = (apps: string) => {
@@ -56,9 +56,11 @@ export const helloApp = fileURLToPath(
  * run their tests at once on different bases.
  */
 export const portBase = Number(process.env["BB_BOX_TEST_PORT"] ?? 20900);
+/** A platform's ports: its own, and five above it for its backends. */
+const blockSize = 6;
 /**
  * The block kept for a test that stops a platform and starts it again on its port, and that
- * cannot take any block (Do Code's restart test). A test that starts a platform on it holds it
+ * cannot take any block (a browser restart test). A test that starts a platform on it holds it
  * until the test is over (`holdPort`), waiting its turn. A test that can take any block asks for
  * one to be held (`hold`), and does not wait on this one.
  */
@@ -174,12 +176,63 @@ export const tempDir = (label: string) => {
 
 /** Stops every platform a test started and removes every temporary directory. */
 export const cleanUp = async () => {
-  await Promise.all(running.splice(0).map((platform) => platform.stop()));
+  const stopped = running.splice(0);
+  await Promise.all(stopped.map((platform) => platform.stop()));
   await Promise.all(spawned.splice(0).map((stop) => stop()));
   for (const release of held.values()) release();
+  await Promise.all([...beside.keys()].map(letBesideGo));
   for (const dir of temporary.splice(0))
     rmSync(dir, { recursive: true, force: true });
+  const strayed = stopped.flatMap(strays);
+  if (strayed.length > 0) throw new Error(strayed.join("\n"));
 };
+
+/**
+ * The block after a platform's own, kept for it (`wide`) by listening on its first port: no
+ * other platform starts there, since a start takes a block by its first port.
+ */
+const beside = new Map<number, Server>();
+const takeBeside = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    if (beside.has(port)) return resolve(true);
+    const server = createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port + blockSize, "127.0.0.1", () => {
+      beside.set(port, server);
+      resolve(true);
+    });
+  });
+const letBesideGo = (port: number) =>
+  new Promise<void>((resolve) => {
+    const server = beside.get(port);
+    beside.delete(port);
+    if (server === undefined) return resolve();
+    server.close(() => resolve());
+  });
+
+/** The ports of a platform's block, or of its two (`wide`), that its backends may take. */
+const widePorts = new WeakSet<Running>();
+const ownPort = (platform: Running, port: number) => {
+  const above = port - platform.port;
+  return (
+    (above >= 1 && above < blockSize) ||
+    (widePorts.has(platform) && above > blockSize && above < 2 * blockSize)
+  );
+};
+
+/**
+ * The backends of a platform that came up outside its own ports, each as a sentence. The
+ * platform gives a backend the first free port above its own, so one with more backends at
+ * once than its block has ports takes the next block's, where another test's platform is: that
+ * platform then takes this one's backend for its own app, and it is the other test that fails.
+ */
+const strays = (platform: Running) =>
+  [...platform.output().matchAll(/^\[(.+?)\] ready on 127\.0\.0\.1:(\d+)$/gm)]
+    .filter(([, , port]) => !ownPort(platform, Number(port)))
+    .map(
+      ([, app, port]) =>
+        `The platform at port ${platform.port} ran the backend of ${app} on port ${port}, which is outside its own ports and may be another test's: it runs more backends at once than it has ports for. Start it with \`wide: true\`, or with fewer apps.`,
+    );
 
 /** An apps directory holding these app folders (as links). */
 export const appsDir = (...folders: string[]) => {
@@ -209,6 +262,20 @@ export interface Running {
 export interface StartOptions {
   /** Use the test-only entry point with short body, publish-idle and answer deadlines. */
   readonly shortDeadlines?: boolean;
+  /**
+   * Sign-in with GitHub, against this stand-in (test/github.ts): the test-only entry point that
+   * sends the platform's requests to GitHub there, with the stand-in's OAuth app set.
+   */
+  readonly github?: {
+    readonly url: string;
+    readonly clientId: string;
+    readonly clientSecret: string;
+  };
+  /**
+   * Where MCP clients' documents are published instead of their https addresses (the test-only
+   * entry point fixtures/oauth.ts): `<url>/<host><path>`.
+   */
+  readonly clientMetadata?: string;
   readonly dataDir?: string;
   readonly apps?: string;
   readonly env?: Record<string, string>;
@@ -219,6 +286,12 @@ export interface StartOptions {
    * starts it again on `port`: no other test's platform starts there meanwhile.
    */
   readonly hold?: boolean;
+  /**
+   * Give it the block after its own too: for a platform that runs more than five backends at
+   * once (Machines and four apps a test installs, or a version tried beside the live
+   * one), which would otherwise take the ports of the next block's platform.
+   */
+  readonly wide?: boolean;
 }
 
 /**
@@ -246,18 +319,26 @@ export const freeStartPort = async (
   // The packed package's check has thirty ports (`portBase` 20960): four blocks of six.
   blocks = Array.from(
     { length: packageDir === undefined ? 8 : 4 },
-    (_, i) => portBase + 6 * i,
+    (_, i) => portBase + blockSize * i,
   ),
+  // With the block after it free as well, for a platform given two.
+  wide = false,
 ) => {
   while (Date.now() < until) {
     const candidates =
       wanted !== undefined
         ? [wanted]
-        : blocks.toSorted(() => Math.random() - 0.5);
+        : (wide ? blocks.slice(0, -1) : blocks).toSorted(
+            () => Math.random() - 0.5,
+          );
     for (const port of candidates) {
       if (
         (wanted !== undefined || !heldByAnother(port)) &&
-        (await portFree(port))
+        (await portFree(port)) &&
+        (!wide ||
+          beside.has(port) ||
+          (!heldByAnother(port + blockSize) &&
+            (await portFree(port + blockSize))))
       )
         return port;
     }
@@ -283,6 +364,10 @@ export async function startPlatform(
   const until = Date.now() + startWaitMs;
   // A port another test holds, or the one kept for restarts, is waited for in turn.
   const wanted = options.port;
+  if (options.wide && wanted === restartPort)
+    throw new Error(
+      "The block kept for restarts has no block after it: the tests' own listeners are there.",
+    );
   if (
     wanted !== undefined &&
     (wanted === restartPort || heldByAnother(wanted)) &&
@@ -294,15 +379,18 @@ export async function startPlatform(
   }
   for (;;) {
     // Ports come in blocks of six (base, base + 6, ... base + 42): the platform takes the first and
-    // its backends the ones above, so two platforms running at once do not take each other's.
+    // its backends the ones above, so two platforms running at once do not take each other's
+    // (one with more than five backends at once is given two blocks: `wide`).
     // base + 48 is kept for a platform that must come back on its own port (`restartPort`), and
     // base + 54 to base + 59 for the tests' own listeners.
-    const port = await freeStartPort(wanted, until);
+    const port = await freeStartPort(wanted, until, undefined, options.wide);
     if (port === undefined) {
       throw new Error(
         `No block of ports was free for ${startWaitMs / 1000} s:\n${lastOutput}`,
       );
     }
+    // The block after it, taken by another start since it was looked at: then another block.
+    if (options.wide && !(await takeBeside(port))) continue;
     // Another start may have asked for the block since it was looked at: then another block.
     if (
       options.hold &&
@@ -314,6 +402,16 @@ export async function startPlatform(
       ...process.env,
       BB_BOX_DATA: dataDir,
       BB_BOX_APPS: apps,
+      ...(options.github === undefined
+        ? {}
+        : {
+            BB_BOX_TEST_GITHUB: options.github.url,
+            BB_BOX_GITHUB_CLIENT_ID: options.github.clientId,
+            BB_BOX_GITHUB_CLIENT_SECRET: options.github.clientSecret,
+          }),
+      ...(options.clientMetadata === undefined
+        ? {}
+        : { BB_BOX_TEST_CLIENT_METADATA: options.clientMetadata }),
       ...options.env,
     };
     // npx and the shell it starts the command with do not pass a signal on: the package's
@@ -323,7 +421,13 @@ export async function startPlatform(
         ? spawn(
             process.execPath,
             [
-              options.shortDeadlines ? fixture("deadlines.ts") : main,
+              options.shortDeadlines
+                ? fixture("deadlines.ts")
+                : options.github
+                  ? fixture("github.ts")
+                  : options.clientMetadata
+                    ? fixture("oauth.ts")
+                    : main,
               "--port",
               String(port),
             ],
@@ -393,6 +497,7 @@ export async function startPlatform(
       if (!/is in use by another program|EADDRINUSE/.test(output)) break;
       // A block held for this start, taken by another meanwhile: let go, and look again.
       if (options.hold && wanted === undefined) held.get(port)?.();
+      if (wanted === undefined) await letBesideGo(port);
       continue;
     }
     const platform: Running = {
@@ -409,6 +514,7 @@ export async function startPlatform(
         await done;
       },
     };
+    if (options.wide) widePorts.add(platform);
     running.push(platform);
     return platform;
   }
@@ -439,6 +545,16 @@ export class Person {
     return other;
   }
 
+  /** Keeps the cookies an answer sets, and forgets those it ends, as a browser does. */
+  keep(response: Response) {
+    for (const line of response.headers.getSetCookie()) {
+      const [pair] = line.split(";");
+      const [name, value] = pair!.split("=");
+      if (value === "" || /Max-Age=0/i.test(line)) this.cookies.delete(name!);
+      else this.cookies.set(name!, value!);
+    }
+  }
+
   cookieHeader() {
     return [...this.cookies]
       .map(([name, value]) => `${name}=${value}`)
@@ -455,23 +571,25 @@ export class Person {
       method,
       headers: {
         ...(this.origin === null ? {} : { origin: this.origin }),
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(body === undefined
+          ? {}
+          : {
+              "content-type":
+                body instanceof Uint8Array
+                  ? "application/gzip"
+                  : "application/json",
+            }),
         ...(this.cookies.size > 0 ? { cookie: this.cookieHeader() } : {}),
         ...headers,
       },
       body:
         body === undefined
           ? null
-          : typeof body === "string"
-            ? body
+          : typeof body === "string" || body instanceof Uint8Array
+            ? (body as string | Uint8Array<ArrayBuffer>)
             : JSON.stringify(body),
     });
-    for (const line of response.headers.getSetCookie()) {
-      const [pair] = line.split(";");
-      const [name, value] = pair!.split("=");
-      if (value === "" || /Max-Age=0/i.test(line)) this.cookies.delete(name!);
-      else this.cookies.set(name!, value!);
-    }
+    this.keep(response);
     const text = await response.text();
     let parsed: any = {};
     try {

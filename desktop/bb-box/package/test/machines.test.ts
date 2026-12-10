@@ -1,21 +1,15 @@
-/**
- * The server's computer in the installed package (`pnpm check:package`): Machines enrolls the
- * computer the package runs on as its owner's at the first start, with the daemon the tarball
- * holds, and a thread of the owner's runs a real command there, as the user the server runs as,
- * in the server's home. Bea, a member, has no computer until one is shared with her.
- */
-import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+/** Machines in the installed tarball, including its bundled daemon. */
+import { existsSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vitest";
+import { withToken } from "../../platform/test/git.ts";
 import {
   cleanUp,
   frameCall,
   packageDir,
   packageName,
   type Person,
-  type Running,
   tempDir,
   waitUntil,
   withTwo,
@@ -24,30 +18,17 @@ import {
 if (packageDir === undefined)
   throw new Error("Run these with pnpm check:package.");
 const installed = packageDir;
-
 afterAll(cleanUp);
 
-/** Do Code's API, as a person's frame calls it. */
-const doCode = (platform: Running, person: Person, workspace: string) => {
-  let token: string | undefined;
-  return async (op: string, input: unknown) => {
-    token ??= await person.frameToken("do-code");
-    return frameCall(
-      platform.url,
-      token,
-      `/api/w/${workspace}/app.bb.docode/${op}`,
+const client =
+  (person: Person, workspace: string) =>
+  async (op: string, input = {}) =>
+    frameCall(
+      person.url,
+      await person.frameToken("machines"),
+      "/api/w/" + workspace + "/app.bb.machines/" + op,
       input,
     );
-  };
-};
-
-type Listed = { name: string; online?: boolean; report?: { home: string } };
-type Tool = { type: "tool"; status: string; output: unknown };
-type State = {
-  busy: boolean;
-  status: string;
-  messages: { role: string; parts: { type: string }[] }[];
-};
 
 test("the daemon is in the tarball, beside Machines", () => {
   expect(
@@ -57,57 +38,73 @@ test("the daemon is in the tarball, beside Machines", () => {
   ).toBe(true);
 });
 
-test("the server's computer is the owner's, and her thread runs a command there as the server's user", async () => {
-  const home = tempDir("home");
+test("the server's computer is the owner's, and runs a command as the server's user", async () => {
+  const home = realpathSync(tempDir("home"));
   const { platform, ada, bea, workspace } = await withTwo({
-    env: { OPENROUTER_API_KEY: "", ANTHROPIC_API_KEY: "", HOME: home },
+    env: { HOME: home },
   });
   try {
-    await platform.waitFor(/\[do-code\] ready/, 60_000);
-    const asAda = doCode(platform, ada, workspace);
-    const asBea = doCode(platform, bea, workspace);
-
-    // Enrolled at the first start once there is an owner, and online once its daemon dialled in.
-    let server: Listed | undefined;
+    await platform.waitFor(/\[machines\] ready/, 60_000);
+    const asAda = client(ada, workspace);
+    const asBea = client(bea, workspace);
+    let server: { id: string; home: string } | undefined;
     await waitUntil(async () => {
-      const { status, body } = await asAda("machines.list", {});
+      const { status, body } = await asAda("list");
       if (status !== 200) return false;
-      server = (body.machines as Listed[]).find(
-        (one) => one.name === "server" && one.online,
+      server = body.machines.find(
+        (one: { server: boolean; online: boolean }) => one.server && one.online,
       );
-      return server?.report !== undefined;
+      return server?.home !== undefined;
     }, 60_000);
-    expect(server!.report?.home).toBe(home);
-    const listed = await asBea("machines.list", {});
-    expect(listed).toMatchObject({ status: 200, body: { machines: [] } });
-
-    const requestId = () => `r-${randomBytes(8).toString("hex")}`;
-    const made = await asAda("threads.create", { requestId: requestId() });
-    expect(made.status).toBe(200);
-    const threadId = made.body.id as string;
-    const sent = await asAda("threads.send", {
-      threadId,
-      text: `/tool bash ${JSON.stringify({ command: "echo hi; id -un; pwd" })}`,
-      requestId: requestId(),
+    expect(server?.home).toBe(home);
+    expect(await asBea("list")).toMatchObject({
+      status: 200,
+      body: { machines: [] },
     });
-    expect(sent.status).toBe(200);
-    let ran: Tool | undefined;
-    await waitUntil(async () => {
-      const { body } = await asAda("threads.state", { threadId });
-      const state = body as State;
-      if (
-        state.busy ||
-        state.status === "working" ||
-        state.messages.at(-1)?.role !== "assistant"
-      )
-        return false;
-      ran = state.messages
-        .flatMap((message) => message.parts)
-        .find((part): part is Tool => part.type === "tool");
-      return ran !== undefined;
-    }, 60_000);
-    expect(ran, JSON.stringify(ran)).toMatchObject({ status: "done" });
-    expect(String(ran!.output)).toBe(`hi\n${userInfo().username}\n${home}\n`);
+    // A frame may list computers but cannot run commands. Use the owner's
+    // personal token, as a caller outside the browser would.
+    const made = await ada.call("POST", "/shell/tokens", {
+      name: "Package test",
+    });
+    expect(made.status, JSON.stringify(made.body.error ?? {})).toBe(200);
+    const ran = await withToken(
+      platform,
+      made.body.token,
+      "/api/w/" + workspace + "/app.bb.machines/exec.start",
+      {
+        machine: server!.id,
+        run: "packaged",
+        command: "echo hi; id -un; pwd",
+        waitMs: 25_000,
+      },
+    );
+    expect(ran).toMatchObject({
+      status: 200,
+      body: {
+        exitCode: 0,
+        output: "hi\n" + userInfo().username + "\n" + home + "\n",
+      },
+    });
+  } finally {
+    await platform.stop();
+  }
+});
+
+test("the setting to turn off the server's computer reaches the installed app", async () => {
+  const { platform, ada, workspace } = await withTwo({
+    env: { HOME: tempDir("home"), BB_MACHINES_SERVER_COMPUTER: "0" },
+  });
+  try {
+    await platform.waitFor(/\[machines\] ready/, 60_000);
+    expect(
+      await client(ada, workspace)("list", { settle: true }),
+    ).toMatchObject({
+      status: 200,
+      body: { machines: [] },
+    });
+    expect(
+      existsSync(join(platform.dataDir, "apps/machines/server-daemon")),
+    ).toBe(false);
   } finally {
     await platform.stop();
   }

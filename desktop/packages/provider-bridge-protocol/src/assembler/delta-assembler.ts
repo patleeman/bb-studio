@@ -166,7 +166,9 @@ export interface DeltaAssembler {
   getBbTurnId(threadId: string, providerTurnId: string): string | undefined;
   getProviderTurnId(threadId: string, bbTurnId: string): string | undefined;
   getOpenTurnId(threadId: string): string | undefined;
+  getLastTurnId(threadId: string): string | undefined;
   adoptOpenTurn(threadId: string, turnId: string): void;
+  adoptLastTurn(threadId: string, turnId: string): void;
 }
 
 const SEP = THREAD_DELTA_KEY_SEPARATOR;
@@ -584,6 +586,7 @@ export function createDeltaAssembler(
         ...(shape.outputFile === undefined
           ? {}
           : { outputFile: shape.outputFile }),
+        ...(shape.script === undefined ? {} : { script: shape.script }),
         ...(shape.stoppable === undefined
           ? {}
           : { stoppable: shape.stoppable }),
@@ -1550,13 +1553,25 @@ export function createDeltaAssembler(
       case "item.progress": {
         const keyStr = itemKeyString(delta.key);
         const open = state.openItemsByKey.get(keyStr);
+        const stableItemId =
+          delta.key.providerItemId !== undefined &&
+          options.stableItemId !== undefined
+            ? mintItemId(state, delta.key.providerItemId)
+            : undefined;
         const bbItemId =
           open?.bbItemId ??
           (delta.key.providerItemId !== undefined
             ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
             : undefined) ??
+          stableItemId ??
           delta.key.providerItemId ??
           mintItemId();
+        if (
+          delta.key.providerItemId !== undefined &&
+          bbItemId === stableItemId
+        ) {
+          registerItemId(state, delta.key.providerItemId, bbItemId);
+        }
         const parentToolCallId = mapParentRef(state, delta.key.parentRef);
         let event: ThreadEvent;
         if (delta.snapshot?.type === "delegation") {
@@ -2245,8 +2260,16 @@ export function createDeltaAssembler(
       return states.get(threadId)?.currentTurnId;
     },
 
+    getLastTurnId(threadId) {
+      return states.get(threadId)?.lastTurnId;
+    },
+
     adoptOpenTurn(threadId, turnId) {
       stateFor(threadId).currentTurnId = turnId;
+    },
+
+    adoptLastTurn(threadId, turnId) {
+      stateFor(threadId).lastTurnId = turnId;
     },
   };
 }

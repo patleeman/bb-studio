@@ -13,7 +13,7 @@ export const BB_HARNESS_PLUGIN_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../../plugins/bb-harness",
 );
-export const BB_HARNESS_PLUGIN_ID = "bb-harness";
+export const BB_HARNESS_PLUGIN_ID = "bb--harness";
 export const BB_HARNESS_PROVIDER_ID = "bb-harness";
 
 process.env.BB_HARNESS_ECHO = "1";
@@ -60,8 +60,33 @@ export async function setToolMode(
   }
 }
 
+export async function setIdleCompactTokens(
+  harness: TestAppHarness,
+  tokens: number,
+): Promise<void> {
+  const response = await harness.app.request(
+    `/api/v1/plugins/${BB_HARNESS_PLUGIN_ID}/settings`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ values: { idleCompactTokens: tokens } }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(
+      `the size to compact at was not set: ${response.status} ${await response.text()}`,
+    );
+  }
+}
+
 export function turnOnBbHarness(harness: Pick<TestAppHarness, "db">): void {
   setExperiments(harness.db, { bbHarness: true });
+}
+
+export function installBbHarnessPlugin(
+  harness: Pick<TestAppHarness, "pluginService">,
+): ReturnType<TestAppHarness["pluginService"]["install"]> {
+  return harness.pluginService.install("builtin:bb-harness", { kind: "root" });
 }
 
 export async function installBbHarness(
@@ -69,7 +94,7 @@ export async function installBbHarness(
   mode?: ToolMode,
 ): Promise<void> {
   turnOnBbHarness(harness);
-  const entry = await harness.pluginService.installPath(BB_HARNESS_PLUGIN_ROOT);
+  const entry = await installBbHarnessPlugin(harness);
   if ((entry.statusDetail ?? entry.status) !== "running") {
     throw new Error(
       `bb harness plugin is ${entry.statusDetail ?? entry.status}`,
@@ -88,10 +113,29 @@ export function scriptLine(code: string): string {
   return toolLine("codemode", { code });
 }
 
+export interface EchoAsked {
+  model: string;
+  messages: readonly { role: string; content: unknown }[];
+  options: { cacheRetention?: string; sessionId?: string } | undefined;
+}
+
+export interface EchoReply {
+  text?: string;
+  error?: string;
+}
+
 export interface TestSeam {
   crashOnClose?: boolean;
   unreachableAfterMs?: number;
   startWithinMs?: number;
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  idleAfterMs?: number;
+  keepRecentTokens?: number;
+  echo?: {
+    contextWindow?: number;
+    longCacheSeconds?: number;
+    answer?: (asked: EchoAsked) => EchoReply | undefined;
+  };
 }
 
 export function setSeam(seam: TestSeam): void {
@@ -158,6 +202,21 @@ export function connectMachine(
           call.abort();
         }
         return { ok: true, result: { disposed: true } } as never;
+      }
+      if (command.type === "environment.hook.run") {
+        return { ok: true, result: {} } as never;
+      }
+      if (command.type === "environment.attach") {
+        return {
+          ok: true,
+          result: {
+            path: command.path,
+            branchName: null,
+            defaultBranch: "main",
+            isGitRepo: true,
+            isWorktree: true,
+          },
+        } as never;
       }
       if (command.type !== "plugin.host.call") {
         throw new Error(`Unexpected RPC ${command.type}`);

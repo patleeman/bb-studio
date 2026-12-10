@@ -260,12 +260,14 @@ describe("createAgentRuntime lifecycle", () => {
           value: "/plugin/bin",
           source: { plugin: "env-test" },
           reason: "Use the plugin toolchain",
+          recordValue: false,
         },
         {
           name: "AUTH_PROXY_URL",
           value: { serverPath: "/plugins/env-test/auth" },
           source: { plugin: "env-test" },
           reason: "Use the authenticated server proxy",
+          recordValue: false,
         },
       ] as const;
       const runtime = createScriptedEchoRuntime({
@@ -320,18 +322,16 @@ describe("createAgentRuntime lifecycle", () => {
           {
             name: "PATH",
             source: { plugin: "env-test" },
-            value: "/plugin/bin",
             reason: "Use the plugin toolchain",
           },
           {
             name: "AUTH_PROXY_URL",
             source: { plugin: "env-test" },
-            value: "http://127.0.0.1:3334/plugins/env-test/auth",
             reason: "Use the authenticated server proxy",
           },
         ]),
       });
-      expect(JSON.stringify(events)).toContain("/plugins/env-test/auth");
+      expect(JSON.stringify(events)).not.toContain("/plugins/env-test/auth");
 
       await runtime.runTurn({
         additionalDirectories: [],
@@ -365,6 +365,7 @@ describe("createAgentRuntime lifecycle", () => {
           value,
           source: { core: "machine-git" as const },
           reason: "Server gh login",
+          recordValue: false,
         },
       ];
       try {
@@ -422,10 +423,11 @@ describe("createAgentRuntime lifecycle", () => {
           expect.arrayContaining([
             expect.objectContaining({
               entries: expect.arrayContaining([
-                expect.objectContaining({
+                {
                   name: "GH_TOKEN",
-                  value: { masked: true },
-                }),
+                  source: { core: "machine-git" },
+                  reason: "Server gh login",
+                },
               ]),
             }),
           ]),
@@ -458,6 +460,7 @@ describe("createAgentRuntime lifecycle", () => {
               value: "project-private",
               reason: "Project",
               source: { core: "project-environment" },
+              recordValue: false,
             },
           ],
         });
@@ -509,6 +512,7 @@ describe("createAgentRuntime lifecycle", () => {
             value: { serverPath: "/plugins/env-test/auth" },
             source: { plugin: "env-test" },
             reason: "Use the authenticated server proxy",
+            recordValue: false,
           },
         ],
         options: fullRuntimeOptions,
@@ -532,7 +536,6 @@ describe("createAgentRuntime lifecycle", () => {
           {
             name: "AUTH_PROXY_URL",
             source: { plugin: "env-test" },
-            value: { masked: true },
             reason:
               "Use the authenticated server proxy (dropped: no BB_SERVER_URL)",
           },
@@ -890,6 +893,7 @@ describe("createAgentRuntime lifecycle", () => {
 
       await expect(
         runtime.steerTurn({
+          interrupt: true,
           additionalDirectories: [],
           additionalWorkspaceWriteRoots: [],
           clientRequestId: "creq_222222223r",
@@ -1220,6 +1224,7 @@ describe("createAgentRuntime lifecycle", () => {
       const methodsBeforeSteer = recordedMethods(record).length;
 
       await runtime.steerTurn({
+        interrupt: true,
         additionalDirectories: [],
         additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_222222223x",
@@ -1243,26 +1248,6 @@ describe("createAgentRuntime lifecycle", () => {
         },
       });
       expect(turnId).not.toBe("turn-1");
-      await runtime.shutdown();
-    });
-  });
-
-  describe("models", () => {
-    it("lists models", async () => {
-      const runtime = createScriptedEchoRuntime({
-        runtime: {
-          workspacePath: tmpDir,
-          onEvent: () => {},
-        },
-      });
-
-      const { models } = await runtime.listModels({
-        providerId: "fake",
-        contributedEnv: [],
-      });
-      expect(models).toHaveLength(1);
-      expect(models[0]?.id).toBe("fake-model");
-      expect(models[0]?.isDefault).toBe(true);
       await runtime.shutdown();
     });
   });

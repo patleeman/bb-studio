@@ -196,6 +196,7 @@ function applyTransactionEffect(
       return;
     case "settle-background-tasks":
       settleDanglingBackgroundTasksForStoppedThreadInTransaction(deps, {
+        keepScripts: effect.keepScripts,
         threadId: thread.id,
       });
       return;

@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   describeSdkMethod,
+  describeSdkMethodInFull,
   findSdkMethod,
+  listSdkAreas,
+  listSdkMethods,
   SDK_CATALOG,
   sdkPageOf,
   suggestSdkMethods,
@@ -120,6 +123,183 @@ describe("checking a call against the catalog", () => {
     expect(problems("theme.set", "dark")).toEqual([]);
   });
 
+  const PATH_KINDS = { includeFiles: "true", includeDirectories: "false" };
+  const NUMBER_LIKE_ARGUMENTS: {
+    method: string;
+    param: string;
+    rest: Record<string, unknown>;
+  }[] = [
+    {
+      method: "threads.events.list",
+      param: "limit",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.events.list",
+      param: "afterSeq",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.events.list",
+      param: "beforeSeq",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.events.wait",
+      param: "afterSeq",
+      rest: { threadId: "thr_1", type: "x", waitMs: 0 },
+    },
+    {
+      method: "threads.events.wait",
+      param: "waitMs",
+      rest: { threadId: "thr_1", type: "x" },
+    },
+    {
+      method: "threads.timeline",
+      param: "segmentLimit",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.timeline",
+      param: "beforeAnchorSeq",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.timelineTurnSummaryDetails",
+      param: "sourceSeqStart",
+      rest: { threadId: "thr_1", turnId: "turn", sourceSeqEnd: 2 },
+    },
+    {
+      method: "threads.timelineTurnSummaryDetails",
+      param: "sourceSeqEnd",
+      rest: { threadId: "thr_1", turnId: "turn", sourceSeqStart: 1 },
+    },
+    {
+      method: "threads.search",
+      param: "limitPerGroup",
+      rest: { query: "words" },
+    },
+    {
+      method: "threads.promptHistory",
+      param: "limit",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.storageFiles",
+      param: "limit",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.storagePaths",
+      param: "limit",
+      rest: { threadId: "thr_1", ...PATH_KINDS },
+    },
+    { method: "projects.files", param: "limit", rest: { projectId: "proj_1" } },
+    {
+      method: "projects.paths",
+      param: "limit",
+      rest: { projectId: "proj_1", ...PATH_KINDS },
+    },
+    {
+      method: "projects.branches",
+      param: "limit",
+      rest: { projectId: "proj_1", hostId: "host_1" },
+    },
+    {
+      method: "projects.promptHistory",
+      param: "limit",
+      rest: { projectId: "proj_1" },
+    },
+    {
+      method: "environments.paths",
+      param: "limit",
+      rest: { environmentId: "env_1", ...PATH_KINDS },
+    },
+    { method: "experimental_promptHistory.list", param: "limit", rest: {} },
+  ];
+
+  it("takes a size, a sequence number or a wait as a number or a decimal string, and nothing else", () => {
+    for (const { method: name, param, rest } of NUMBER_LIKE_ARGUMENTS) {
+      const label = `${name} ${param}`;
+      for (const value of [50, "50"]) {
+        expect(problems(name, { ...rest, [param]: value }), label).toEqual([]);
+      }
+      expect(problems(name, { ...rest, [param]: true }), label).toEqual([
+        `args.${param}: expected a string, got true`,
+      ]);
+    }
+  });
+
+  const TURN = { turnId: "turn", sourceSeqStart: 1, sourceSeqEnd: 2 };
+  const BOOLEAN_LIKE_ARGUMENTS: {
+    method: string;
+    param: string;
+    rest: Record<string, unknown>;
+  }[] = [
+    { method: "threads.count", param: "includeArchived", rest: {} },
+    { method: "threads.count", param: "includeHidden", rest: {} },
+    {
+      method: "threads.timeline",
+      param: "includeNestedRows",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.timeline",
+      param: "deferContent",
+      rest: { threadId: "thr_1" },
+    },
+    {
+      method: "threads.timelineTurnSummaryDetails",
+      param: "deferContent",
+      rest: { threadId: "thr_1", ...TURN },
+    },
+    {
+      method: "threads.storagePaths",
+      param: "includeFiles",
+      rest: { threadId: "thr_1", includeDirectories: true },
+    },
+    {
+      method: "threads.storagePaths",
+      param: "includeDirectories",
+      rest: { threadId: "thr_1", includeFiles: true },
+    },
+    {
+      method: "projects.paths",
+      param: "includeFiles",
+      rest: { projectId: "proj_1", includeDirectories: true },
+    },
+    {
+      method: "projects.paths",
+      param: "includeDirectories",
+      rest: { projectId: "proj_1", includeFiles: true },
+    },
+    {
+      method: "environments.paths",
+      param: "includeFiles",
+      rest: { environmentId: "env_1", includeDirectories: true },
+    },
+    {
+      method: "environments.paths",
+      param: "includeDirectories",
+      rest: { environmentId: "env_1", includeFiles: true },
+    },
+  ];
+
+  it('takes a flag that travels in a query as a boolean or as "true" or "false", and nothing else', () => {
+    for (const { method: name, param, rest } of BOOLEAN_LIKE_ARGUMENTS) {
+      const label = `${name} ${param}`;
+      for (const value of [true, false, "true", "false"]) {
+        expect(problems(name, { ...rest, [param]: value }), label).toEqual([]);
+      }
+      expect(problems(name, { ...rest, [param]: 1 }), label).toEqual([
+        `args.${param}: expected a boolean, got 1`,
+      ]);
+      expect(problems(name, { ...rest, [param]: "yes" }), label).toEqual([
+        `args.${param}: expected a boolean, got "yes"`,
+      ]);
+    }
+  });
+
   it("names a missing field, an unknown field with the nearest name, and a wrong kind of value", () => {
     expect(problems("threads.get")).toEqual(["args: missing"]);
     expect(problems("threads.get", {})).toEqual(["args.threadId: missing"]);
@@ -147,7 +327,7 @@ describe("checking a call against the catalog", () => {
       }),
     ).toEqual([
       "args.input[0].text: expected a string, got 5",
-      'args.mode: expected one of "auto", "queue-if-active", "start", "steer", "steer-if-active", got "soon"',
+      'args.mode: expected one of "auto", "queue-if-active", "start", "steer", "steer-if-active", "steer-if-supported", got "soon"',
     ]);
     expect(
       problems("threads.spawn", {
@@ -254,5 +434,75 @@ describe("helping with a name", () => {
     expect(sdkPageOf(SDK_CATALOG, method("plugins.catalog.search"))).toBe(
       "references/plugins.md",
     );
+  });
+});
+
+describe("telling of the SDK on request", () => {
+  it("tells the whole of every method: its arguments to the last field, each named type once, and what it returns", () => {
+    for (const entry of SDK_CATALOG.methods) {
+      const told = describeSdkMethodInFull(SDK_CATALOG, entry);
+      expect(told.length, entry.name).toBeLessThan(8_000);
+      expect(
+        told.startsWith(
+          `${entry.name}(${entry.params.map((param) => `${param.name}${param.optional ? "?" : ""}`).join(", ")})`,
+        ),
+        entry.name,
+      ).toBe(true);
+      expect(told, entry.name).toContain(`\nReturns: ${entry.returns}`);
+      expect(told.includes("Cannot be called from a script."), entry.name).toBe(
+        entry.blocked !== undefined,
+      );
+      expect(told, entry.name).not.toContain("{…}");
+    }
+    const spawn = describeSdkMethodInFull(SDK_CATALOG, method("threads.spawn"));
+    expect(spawn).toContain(
+      '\n      baseBranch: {\n        kind: "named";\n        name: string;\n      } | {\n        kind: "default";\n      };\n      type: "managed-worktree";\n',
+    );
+    expect(spawn).toContain(
+      "\n  input: ({\n    mentions: {\n      end: number;",
+    );
+    expect(spawn).toContain(
+      "\n  pluginMetadata?: { [key: string]: unknown };\n",
+    );
+    const named = describeSdkMethodInFull(
+      SDK_CATALOG,
+      method("experimental_access.pairDevice"),
+    );
+    expect(named).toContain(
+      "\n  signer: DpopSigner;\n}\n\nTypes named above:\nDpopPublicJwk = {\n",
+    );
+    expect(named.split("DpopSigner = {")).toHaveLength(2);
+    expect(named).toContain("\n  publicJwk: DpopPublicJwk;\n");
+    expect(
+      describeSdkMethodInFull(SDK_CATALOG, method("hosts.createJoinCode")),
+    ).toContain("hosts.createJoinCode()\nTakes no arguments.\n\nReturns: ");
+    const two = SDK_CATALOG.methods.find((entry) => entry.params.length > 1);
+    expect(
+      two === undefined ? "" : describeSdkMethodInFull(SDK_CATALOG, two),
+    ).toContain("Pass `args` as the array of them, in this order.");
+  });
+
+  it("lists every method once under its area, a line each that stays short, and an area inside an area by its prefix", () => {
+    const areas = listSdkAreas(SDK_CATALOG);
+    for (const entry of SDK_CATALOG.methods) {
+      const lines = (listSdkMethods(SDK_CATALOG, entry.area) ?? "").split("\n");
+      expect(
+        lines.filter((line) => line.startsWith(`${entry.name}(`)),
+        entry.name,
+      ).toHaveLength(1);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(240);
+      expect(areas).toContain(`${entry.area} (`);
+    }
+    expect(listSdkMethods(SDK_CATALOG, "threads.events")?.split("\n")).toEqual([
+      expect.stringMatching(/^\d+ methods of threads\.events, /u),
+      ...SDK_CATALOG.methods
+        .filter((entry) => entry.name.startsWith("threads.events."))
+        .map((entry) => expect.stringContaining(`${entry.name}(`)),
+    ]);
+    expect(listSdkMethods(SDK_CATALOG, "threads")).toContain(
+      "\nthreads.archive(args: { ",
+    );
+    expect(listSdkMethods(SDK_CATALOG, "thread")).toBeUndefined();
+    expect(listSdkMethods(SDK_CATALOG, "threads.get")).toBeUndefined();
   });
 });

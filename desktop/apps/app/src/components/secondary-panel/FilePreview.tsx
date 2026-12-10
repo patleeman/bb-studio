@@ -32,6 +32,7 @@ import {
 } from "@bb/shared-ui/coarse-pointer-sizing";
 import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
 import { CopyButton } from "@/components/ui/copy-button.js";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { OpenInEditorButton } from "@bb/shared-ui/open-in-editor-button";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
@@ -128,11 +129,14 @@ interface FilePreviewProps {
   isRefreshing?: boolean;
   markdownLinkRouting?: MarkdownLinkRouting;
   statusLabel?: string | null;
+  headerAccessory?: ReactNode;
+  notFoundMessage?: string;
   localPath?: ForkLocalPath | null;
 }
 
 interface FilePreviewBodyProps {
   iframePreview: ReactNode;
+  notFoundMessage: string;
   state: FilePreviewState;
   path: string;
   lineOverflowMode: CodeOverflowMode;
@@ -150,6 +154,7 @@ interface HtmlFilePreviewBodyProps {
 }
 
 interface FilePreviewHeaderProps {
+  accessory: ReactNode;
   download: FilePreviewDownload | null;
   previewIcon: ReactNode;
   path: string;
@@ -465,6 +470,8 @@ export function FilePreview({
   isRefreshing = false,
   markdownLinkRouting,
   statusLabel = null,
+  headerAccessory = null,
+  notFoundMessage = "File not found.",
   localPath = null,
 }: FilePreviewProps) {
   const iframeTarget = state.kind === "html" ? state.iframe : null;
@@ -580,6 +587,7 @@ export function FilePreview({
     >
       {headerMode === "file" ? (
         <FilePreviewHeader
+          accessory={headerAccessory}
           download={download}
           previewIcon={
             <FilePreviewIcon
@@ -614,6 +622,7 @@ export function FilePreview({
       ) : (
         <FilePreviewBody
           iframePreview={iframePreview}
+          notFoundMessage={notFoundMessage}
           state={state}
           path={path}
           lineOverflowMode={lineOverflowMode}
@@ -628,6 +637,7 @@ export function FilePreview({
 
 function FilePreviewBody({
   iframePreview,
+  notFoundMessage,
   state,
   path,
   lineOverflowMode,
@@ -642,7 +652,7 @@ function FilePreviewBody({
     return <FilePreviewMessage message="Empty file." />;
   }
   if (state.kind === "not-found") {
-    return <FilePreviewMessage message="File not found." role="alert" />;
+    return <FilePreviewMessage message={notFoundMessage} role="alert" />;
   }
   if (state.kind === "error") {
     return (
@@ -701,6 +711,7 @@ function FilePreviewBody({
 }
 
 function FilePreviewHeader({
+  accessory,
   download,
   previewIcon,
   path,
@@ -856,8 +867,9 @@ function FilePreviewHeader({
           ) : null}
         </TooltipProvider>
       </div>
-      {showHeaderControls || isNarrow ? (
+      {showHeaderControls || isNarrow || accessory !== null ? (
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {accessory}
           <FilePreviewLineWrapButton
             showLineOverflowToggle={showLineOverflowToggle && !isNarrow}
             lineOverflowMode={lineOverflowMode}
@@ -1294,12 +1306,12 @@ function FilePreviewIcon({ loading }: { loading: boolean }) {
         COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
       )}
     >
-      <Icon
-        name={spinning ? "Spinner" : "File"}
-        className={cn(
-          "size-full",
-          spinning && "animate-spin motion-reduce:animate-none",
-        )}
+      <ActivityMotion
+        motion="spin"
+        active={spinning}
+        icon={spinning ? "Spinner" : "File"}
+        className="size-full"
+        iconClassName="size-full"
         aria-hidden
       />
       {spinning ? (

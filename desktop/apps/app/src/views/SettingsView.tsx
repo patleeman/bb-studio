@@ -1,4 +1,3 @@
-import { SHOW_HOST_SETUP_GUIDE_ROW } from "./settings-rows.fork";
 import { ApplicationLinkApprovalsSettings } from "@/components/settings/ApplicationLinkApprovalsSettings";
 import { useOpenNewThread } from "@/hooks/useOpenNewThread";
 import { MobileAppSection } from "@/components/settings/MobileAppSection";
@@ -60,6 +59,10 @@ import {
 } from "@/components/settings/PluginChoiceSettings";
 import { SplitDimmingSetting } from "@/components/settings/SplitDimmingSetting";
 import { useSettingsNavState } from "@/components/settings/settings-nav";
+import {
+  SettingsPage,
+  settingsPageOwnsHeader,
+} from "@/components/settings/SettingsPage";
 import { useRevealSettingsSearchTarget } from "@/components/settings/useRevealSettingsSearchTarget";
 import { PluginsOverview } from "@/components/plugin/PluginsOverview";
 import { PluginDetailPaneView } from "@/views/ToolsView";
@@ -77,11 +80,11 @@ import { ArchivedThreadsSettingsSection } from "@/components/settings/ArchivedTh
 import { CliCommandSettingsSection } from "@/components/settings/CliCommandSettingsSection";
 import { CliSkillsSettingsSection } from "@/components/settings/CliSkillsSettingsSection";
 import { MarketplacesSettingsSection } from "@/components/settings/MarketplacesSettingsSection";
+import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import {
-  useUpdateGeneralSettings,
   useUpdateAppearance,
   useUpdateExperiments,
-} from "@/hooks/mutations/settings-mutations";
+} from "@/hooks/mutations/settings-page-mutations";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useWorkspaceOpenTargets } from "@/hooks/useWorkspaceOpenTargets";
 import { useIsDesktopLocalServerActive } from "@/hooks/useServerChoices";
@@ -187,7 +190,6 @@ interface GeneralSettingsSectionProps {
   onManagedBranchPrefixChange: (prefix: string) => Promise<void> | void;
   onNavigateToThreadAfterCreateChange: (enabled: boolean) => void;
   onOpenLinksInAppBrowserChange: (enabled: boolean) => void;
-  onReplaySetupGuide: () => void;
   onRewriteLocalhostLinksChange: (enabled: boolean) => void;
   onSteerActiveThreadOnEnterChange: (enabled: boolean) => void;
   onTerminalCopyOnSelectChange: (enabled: boolean) => void;
@@ -545,7 +547,7 @@ export function LocalOpenTargetSettingsSection({
           : "Enable";
 
     return (
-      <SettingsSection title="File preferences">
+      <SettingsSection title="Default apps">
         <SettingsWithControl
           label="Local editor integration"
           description={
@@ -586,7 +588,7 @@ export function LocalOpenTargetSettingsSection({
   }
 
   return (
-    <SettingsSection title="File preferences">
+    <SettingsSection title="Default apps">
       <div className="space-y-5">
         <LocalOpenTargetPreferenceControl
           definition={DIRECTORY_TARGET_PREFERENCE}
@@ -723,8 +725,8 @@ export function AppearanceSettingsSection({
     onAppearanceThemeChange(themeId);
   };
   return (
-    <div className="space-y-6">
-      <SettingsSection title="Appearance">
+    <>
+      <SettingsSection title="Theme">
         <div className="space-y-5">
           <SettingsWithControl label="Theme">
             <DropdownMenu>
@@ -858,17 +860,17 @@ export function AppearanceSettingsSection({
             faviconColor={faviconColor}
             onFaviconColorChange={onFaviconColorChange}
           />
-          <SplitDimmingSetting />
         </div>
       </SettingsSection>
       <SettingsSection title="Interface">
         <div className="space-y-5">
+          <SplitDimmingSetting />
           <PluginSlotChoiceRows />
           <SidebarFooterSettings />
         </div>
       </SettingsSection>
       <MarkdownRendererChoicesSection />
-    </div>
+    </>
   );
 }
 
@@ -891,7 +893,6 @@ export function GeneralSettingsSection({
   onManagedBranchPrefixChange,
   onNavigateToThreadAfterCreateChange,
   onOpenLinksInAppBrowserChange,
-  onReplaySetupGuide,
   onRewriteLocalhostLinksChange,
   onSteerActiveThreadOnEnterChange,
   onTerminalCopyOnSelectChange,
@@ -905,7 +906,7 @@ export function GeneralSettingsSection({
   );
   return (
     <>
-      <SettingsSection title="Conversations & editing">
+      <SettingsSection title="Conversations">
         <div className="space-y-5">
           <SettingsWithControl
             label={NAVIGATE_TO_THREAD_AFTER_CREATE_SETTING_LABEL}
@@ -1031,23 +1032,6 @@ export function GeneralSettingsSection({
               aria-label="Summarize shell commands"
             />
           </SettingsWithControl>
-
-          {SHOW_HOST_SETUP_GUIDE_ROW ? (
-          <SettingsWithControl
-            label="Setup guide"
-            description="Walk through connecting an agent, adding projects, plugins, and devices again."
-          >
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={generalSettingsDisabled}
-              onClick={onReplaySetupGuide}
-            >
-              Show setup guide
-            </Button>
-          </SettingsWithControl>
-          ) : null}
         </div>
       </SettingsSection>
       <SettingsSection title="Links">
@@ -1187,6 +1171,16 @@ const EXPERIMENT_DEFINITIONS: Record<
     description:
       "An agent that runs inside the bb server and reaches your machines through its tools, so a thread needs no project and no machine to start. Adds bb harness to the model picker; sign in to a model provider under Settings → Plugins → bb harness. While this is off, bb harness threads can be read but not continued.",
   },
+  mcpGateway: {
+    label: "MCP connections",
+    description:
+      "Connect an MCP server to bb once and its tools are there for agents. Manage connections with bb mcp-gateway; header values such as API keys are stored encrypted on this server and are never shown again.",
+  },
+  sidebarPagination: {
+    label: "Sidebar pagination",
+    description:
+      "Load the Custom thread list in pages on desktop and mobile when using default sorting and grouping. Pinned threads are always shown.",
+  },
   serverMove: {
     label: "Server move",
     description:
@@ -1216,8 +1210,6 @@ export function ExperimentsSettingsSection({
   return (
     <>
       <SettingsSection
-        title="Experiments"
-        description="Early features that are off by default. Opt in to try them."
         banner={
           <section
             data-settings-anchor={EARLY_ADOPTER_LABEL}
@@ -1419,10 +1411,9 @@ export function SettingsView() {
     content = <ProjectsSettingsSection />;
   } else if (activeSection === "machines") {
     content = (
-      <>
-        <MachinesSettingsSection />
+      <MachinesSettingsSection>
         <MachineAccessSettings />
-      </>
+      </MachinesSettingsSection>
     );
   } else if (activeSection === "environment-variables") {
     content = <MachineEnvironmentSettings />;
@@ -1452,7 +1443,17 @@ export function SettingsView() {
   } else if (activeSection === "marketplaces") {
     content = <MarketplacesSettingsSection />;
   } else if (activeSection === "community") {
-    content = <CommunitySettingsSection />;
+    content = (
+      <CommunitySettingsSection
+        setupGuideDisabled={systemConfigQuery.data === undefined}
+        onReplaySetupGuide={() =>
+          updateGeneralSettingsMutation.mutate({
+            ...generalSettings,
+            onboardingCompletedAt: null,
+          })
+        }
+      />
+    );
   } else if (activeSection === "archived") {
     content = <ArchivedThreadsSettingsSection />;
   } else {
@@ -1491,12 +1492,6 @@ export function SettingsView() {
           onSummarizeShellCommandsChange={(enabled) =>
             updateGeneralSettingsMutation.mutate({
               summarizeShellCommands: enabled,
-            })
-          }
-          onReplaySetupGuide={() =>
-            updateGeneralSettingsMutation.mutate({
-              ...generalSettings,
-              onboardingCompletedAt: null,
             })
           }
           desktopBrowserAvailable={desktopBrowserAvailable}
@@ -1557,7 +1552,13 @@ export function SettingsView() {
 
   return (
     <PageShell contentClassName="pt-4 md:pt-5">
-      <div className="mx-auto w-full max-w-3xl space-y-10">{content}</div>
+      <div className="mx-auto w-full max-w-3xl pb-10">
+        {activeSection === null || settingsPageOwnsHeader(activeSection) ? (
+          content
+        ) : (
+          <SettingsPage section={activeSection}>{content}</SettingsPage>
+        )}
+      </div>
     </PageShell>
   );
 }

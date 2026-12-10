@@ -2,7 +2,7 @@
 
 The computers of a bb box workspace, as an app of its own (`app.bb.machines`), which other apps'
 backends call to run commands and work with files there. There is one kind of computer: one
-running the daemon (`do-code/apps/daemon`), reached over the daemon's link. Machines knows
+running the daemon (`packages/machine-daemon`), reached over the daemon's link. Machines knows
 members, apps and computers, and nothing of what an app does with them.
 
 - **The server's own computer** is one of them. As soon as the workspace has an owner (Machines
@@ -13,16 +13,31 @@ members, apps and computers, and nothing of what an app does with them.
   commands run as the user who started bb box, with that user's home. Removed by the owner, it
   is not made again. `BB_MACHINES_SERVER_DAEMON` names another script for it to run with Node
   (a test's, which holds the daemon back).
-- **While it starts**, `list` with `settle` (what Do Code asks before it decides a thread has no
-  computer) is answered once it is online, at most 20 s from the daemon's first start, for a
+- **Turned off**, `BB_MACHINES_SERVER_COMPUTER=0` (default 1), for a server where no agent's
+  command should run at all: nothing is enrolled for the server's computer and no daemon is
+  started; its owner pairs her own computers, as any member. On a server that had it, the
+  record is kept (its name and sharing), offline, with `off`
+  saying why in words that start with its name; every command, file, job and terminal there is
+  refused (`Unavailable`) with those words, and its page row says "Turned off". Its token
+  connects nothing and an enroll token made for it enrolls nothing. What a start before left
+  running there is stopped as Machines starts: the daemon left over is told to stop everything
+  (`SIGUSR2`, each job's log ending "[Stopped when the server stopped.]") and killed after 6 s,
+  then any job still running from its record (its daemon killed outright) is stopped by
+  Machines, its log ending "[Stopped: this server is set to run no commands on its own
+  computer.]". Its folder and the token its daemon kept stay: started again with it on, it is
+  the same computer, and the ends of jobs watched there are told then. Its owner may still
+  rename, share or remove it. Another value is refused in a sentence, and Machines does not
+  start. The platform gives Machines every `BB_MACHINES_...` variable of its environment, in
+  the packaged install too.
+- **While it starts**, `list` with `settle` (for a caller that needs to know whether a computer is coming online) is answered once it is online, at most 20 s from the daemon's first start, for a
   caller who sees it: whoever signs up and sends at once has her command run there. After that
   it is answered at once, the computer offline if it is.
 - **A person pairs a computer of theirs** by running the line `install` answers there (`curl
--fsSL <BB_OPEN_URL>/install.sh | sh`). It puts the daemon in this server's own folder on that
+  -fsSL <BB_OPEN_URL>/install.sh | sh`). It puts the daemon in this server's own folder on that
   computer, `~/.bb-box/daemon/<host>-<port>/` (`daemonFolderName` from
-  `@do-code/computers/folder`; `BB_BOX_DAEMON_DIR` in its place), where the daemon also keeps
-  its config, jobs, log and audit: nothing of Do Code's own daemon (`~/.do-code`, its unit
-  `do-code-daemon`) is read or written, and a computer paired with two bb boxes has a folder
+  `@bb-box/machine-link/folder`; `BB_BOX_DAEMON_DIR` in its place), where the daemon also keeps
+  its config, jobs, log and audit: nothing of Agents' own daemon (`~/.agents`, its unit
+  `agents-daemon`) is read or written, and a computer paired with two bb boxes has a folder
   for each. Given a server, the daemon connects to it or to none: a folder paired with another
   is refused in words. `--install-service` writes `bb-box-daemon-<host>-<port>.service`
   (systemd) or `com.bb-box.daemon.<host>-<port>` (launchd). The daemon asks to be paired (`/api/computers/pair/start`),
@@ -41,7 +56,7 @@ members, apps and computers, and nothing of what an app does with them.
   is `127.0.0.1`, so the bound is one for everyone, unless the platform runs with
   `BB_BOX_TRUST_PROXY=1`.
 - **Another computer is enrolled** with a token from `enroll`: `node daemon.cjs <server> --enroll
-<token>` there, where `<server>` is what `enroll` answers (`BB_OPEN_URL`) and the daemon is at
+  <token>` there, where `<server>` is what `enroll` answers (`BB_OPEN_URL`) and the daemon is at
   `<server>/daemon.js`. The token works once, within an hour. Asked by a member, the computer is
   theirs; asked by an app as itself, it is that app's. No person confirms anything: this is for
   an app that starts the daemon itself (and for the server's own computer).
@@ -120,21 +135,13 @@ members, apps and computers, and nothing of what an app does with them.
   2 s later); `stopSeconds` is 10 for that. Machines killed outright ends the server daemon it
   left at its next start, by its process id (its jobs carry on). Another computer's daemon is
   its owner's and carries on through any of this.
-- **Do Code** (`apps/do-code/src/machines.ts`) gives a thread a computer of its starter's: their
-  own first, oldest first (for the owner, the server's computer), else one shared with them,
-  else none. Only a thread's creator makes it act, so each call is for them; a member who
-  reads someone else's thread does not reach its computer (its terminal, files and repository
-  are refused in words), shared with her or not: sharing is for threads of her own.
+  **If you host a box:** apps can run commands on the server's computer with the owner's
+  permission. Commands run as the user who started bb box and can reach anything that user can.
+  Run bb box as a separate user to limit that access, or set `BB_MACHINES_SERVER_COMPUTER=0`
+  to leave the server's computer out. Other members can pair a computer or use one shared with them.
 
-**Whoever hosts a server**: the owner's threads in Do Code run real commands on the server's
-computer, as the user the server runs as, with that user's home, and can read and change
-whatever that user can, bb box's own data folder included; start bb box as a user of its own
-where that is too much. A member has no computer until one is shared with her or she pairs her
-own, and until then her threads have no machine. Do Code has no shell and no sandboxes of its
-own: every computer a thread works on is one here.
-
-Machines follows the daemon protocol (`@do-code/protocol`), and uses its host side, `LinkCore`
-(`@do-code/computers/link`). **A daemon cannot hurt Machines**: every frame is decoded against
+Machines follows the daemon protocol (`@bb-box/machine-link/wire`), and uses its host side, `LinkCore`
+(`@bb-box/machine-link/link`). **A daemon cannot hurt Machines**: every frame is decoded against
 the protocol (`decodeDaemonFrame`) before it touches anything; one that does not fit is dropped,
 the first of a connection's logged with the computer's id, and a connection that sends 20 is
 closed (1008). A handler's failure is caught and logged, and the link carries on. Only a
@@ -168,16 +175,14 @@ from that moment, `hello` included, and is cut a second later.
 the server's computer enrolled and worked on; a page refused; a member refused until it is
 shared; read-only; a second computer enrolled by token and worked on the same way, followed
 after Machines is killed and started again, then removed; an app's own computer refused to
-another app; a value split across two polls masked by Do Code's masker; what a call costs,
-printed; what a daemon, a page or a member cannot do (frames that do not fit, a replaced
+another app; what a call costs (extended tests); what a daemon, a page or a member cannot do (frames that do not fit, a replaced
 connection, an app's own computer, a staged write, the limits); and ending access (whose work
 is whose, a computer removed, unshared, made read-only, a member removed while its daemon is
 away, Machines stopping, a daemon killed outright, a job id, a daemon enrolled `--read-only`),
-each watched in `/proc`; the topic `computers`; and what a page manages itself. Do Code on a computer here is `apps/do-code/test/machines-app.test.ts`; a computer a
-member pairs by its code, shares, makes read-only and loses with her membership, through Do
-Code's catalog, is `apps/do-code/test/computers.test.ts`; a thread's terminal, worktree diff and
-files, a command's end said on the topic, and a daemon followed again after Machines restarts,
-is `apps/do-code/test/panels.test.ts`. Its `pnpm build`
+each watched in `/proc`; the topic `computers`; what a page manages itself; and the server's
+computer turned off (`test/server-off.test.ts`: none made on a fresh server, a value refused,
+the record kept and refused in words, a daemon and a job left running stopped, and the same
+computer back once it is on). Its `pnpm build`
 builds the daemon it serves and runs.
 
 `test/page.test.ts` is Machines' page in Chromium, as a person sees it: its layout in a narrow

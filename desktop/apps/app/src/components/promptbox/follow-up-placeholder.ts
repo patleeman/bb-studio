@@ -7,7 +7,7 @@ export function getFollowUpPromptPlaceholder(
 ): string {
   switch (displayStatus) {
     case "provisioning":
-      return "Setting up workspace...";
+      return "Setting up environment...";
     case "starting":
       return "Starting thread...";
     case "stopping":
@@ -15,7 +15,7 @@ export function getFollowUpPromptPlaceholder(
     case "waiting-for-host":
       return "Queue a message for when the host reconnects";
     case "error":
-      return "Retry by sending a follow-up message";
+      return "Send a follow-up message";
     case "pending":
       return FIRST_MESSAGE_PLACEHOLDER;
     case "idle":

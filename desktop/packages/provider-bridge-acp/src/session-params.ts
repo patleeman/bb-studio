@@ -5,6 +5,7 @@ import type {
   ReasoningLevel,
   ServiceTier,
 } from "@bb/domain";
+import type { BridgeMcpServer } from "@bb/provider-bridge-protocol";
 import { withoutThreadIdentityEnv } from "@bb/provider-bridge-protocol/bridge-kit";
 import path from "node:path";
 
@@ -15,6 +16,12 @@ import {
   type AcpBridgeReasoningCli,
 } from "./bridge-protocol.js";
 import type { AcpLaunchSpec } from "./launch-spec.js";
+import {
+  deferredToolInstructions,
+  planBridgeToolListing,
+  type BridgeToolListing,
+} from "./bridge/deferred-tools.js";
+import { resolveAcpDialect } from "./dialect.js";
 
 export interface AcpSessionExecutionOptions {
   model?: string | undefined;
@@ -78,6 +85,8 @@ export interface AcpSessionParams {
   envVars?: Record<string, string>;
   instructions?: string;
   dynamicTools?: readonly DynamicTool[];
+  deferBridgeTools: boolean;
+  mcpServers?: readonly BridgeMcpServer[];
 }
 
 function sanitizeAcpSkillDescription(description: string): string {
@@ -122,12 +131,15 @@ function buildAcpSkillsInstructions(
 
 function buildAcpSessionInstructions(
   options: AcpSessionExecutionOptions,
+  toolListing: BridgeToolListing,
 ): string | undefined {
   const baseInstructions = options.instructions?.trim();
   const skillsInstructions = buildAcpSkillsInstructions(options.skillRoots);
-  const instructions = [baseInstructions, skillsInstructions].filter(
-    (value): value is string => value !== undefined && value.length > 0,
-  );
+  const instructions = [
+    baseInstructions,
+    skillsInstructions,
+    deferredToolInstructions(toolListing),
+  ].filter((value): value is string => value !== undefined && value.length > 0);
   return instructions.length > 0 ? instructions.join("\n\n") : undefined;
 }
 
@@ -267,6 +279,7 @@ interface BuildAcpSessionParamsArgs {
   cwd: string;
   dialectId?: string | undefined;
   dynamicTools?: readonly DynamicTool[] | undefined;
+  mcpServers?: readonly BridgeMcpServer[] | undefined;
   launchSpec: AcpLaunchSpec;
   options: AcpSessionExecutionOptions;
   providerLabel: string;
@@ -277,7 +290,15 @@ export function buildAcpSessionParams(
   args: BuildAcpSessionParamsArgs,
 ): AcpSessionParams {
   const { options, launchSpec } = args;
-  const instructions = buildAcpSessionInstructions(options);
+  const deferBridgeTools =
+    resolveAcpDialect({
+      ...(args.dialectId === undefined ? {} : { dialectId: args.dialectId }),
+      command: launchSpec.command,
+    }).deferBridgeTools === true;
+  const instructions = buildAcpSessionInstructions(
+    options,
+    planBridgeToolListing(args.dynamicTools ?? [], deferBridgeTools),
+  );
   const cwd = launchSpec.cwd ?? args.cwd;
   const envVars = {
     ...launchSpec.env,
@@ -313,6 +334,10 @@ export function buildAcpSessionParams(
     ...(instructions ? { instructions } : {}),
     ...(args.dynamicTools && args.dynamicTools.length > 0
       ? { dynamicTools: args.dynamicTools }
+      : {}),
+    deferBridgeTools,
+    ...(args.mcpServers && args.mcpServers.length > 0
+      ? { mcpServers: args.mcpServers }
       : {}),
   };
 }

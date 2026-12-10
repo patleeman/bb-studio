@@ -7,7 +7,7 @@ import { applyPluginSettingsView } from "@/hooks/cache-owners/plugin-cache-owner
 import {
   updatePluginSettings,
   type PluginSettingFieldDescriptor,
-} from "@/hooks/queries/plugin-settings-queries";
+} from "@/hooks/queries/plugin-management-queries";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 
 const REDACTED_LABEL = "[redacted";

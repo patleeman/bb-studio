@@ -30,6 +30,7 @@ import { createMigratedConnection } from "@bb/db/testing";
 import { createApp } from "../../src/server.js";
 import { PendingInteractionLifecycle } from "../../src/services/interactions/pending-interactions.js";
 import { createMachineAuthService } from "../../src/services/machine-auth.js";
+import { createThreadTokens } from "../../src/services/threads/thread-tokens.js";
 import { createProviderRegistryService } from "../../src/services/providers/provider-registry.js";
 import { registerFirstPartyProviders } from "./provider-registry.js";
 import { validatePluginProviderDeclaration } from "@get-bb/plugin-sdk/internal/host-policy";
@@ -61,6 +62,7 @@ import {
   NotificationHub as NotificationHubImpl,
 } from "../../src/ws/hub.js";
 import { WatchInterestCoordinator } from "../../src/ws/watch-interests.js";
+import { notifyThreadsOfWorkEnvironmentChanges } from "../../src/services/threads/thread-work-environment-changes.js";
 import { HostSharedPortCoordinator } from "../../src/ws/host-shared-ports.js";
 import {
   PluginToolCallRegistry,
@@ -204,6 +206,7 @@ export async function createTestAppHarness(
   });
   const hub = new NotificationHubImpl();
   const watchInterests = new WatchInterestCoordinator({ db, hub });
+  notifyThreadsOfWorkEnvironmentChanges({ db, hub });
   const sharedPorts = new HostSharedPortCoordinator({ db, hub });
   const providerRegistry = createProviderRegistryService({
     deferRegistrationsSettled: deferProviderRegistrations,
@@ -246,6 +249,7 @@ export async function createTestAppHarness(
     logger,
   });
   await machineAuth.ensureReady();
+  const threadTokens = await createThreadTokens({ dataDir, db });
   const testMachineAuth = {
     ...machineAuth,
     async verifyDaemonHostKey(token: string) {
@@ -301,6 +305,7 @@ export async function createTestAppHarness(
     lifecycleDedupers,
     logger,
     machineAuth: testMachineAuth,
+    threadTokens,
     providerRegistry,
     pluginHostArtifacts,
     aiServices,
@@ -344,6 +349,7 @@ export async function createTestAppHarness(
           lifecycleDedupers,
           logger,
           machineAuth: testMachineAuth,
+          threadTokens,
           pendingInteractions,
           pluginHostArtifacts,
           providerRegistry,
@@ -392,6 +398,7 @@ export async function createTestAppHarness(
     lifecycleDedupers,
     logger,
     machineAuth: testMachineAuth,
+    threadTokens,
     pendingInteractions,
     providerRegistry,
     pluginHostArtifacts,

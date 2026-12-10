@@ -9,6 +9,7 @@ import type { WorkerPoolManager, WorkerStats } from "@pierre/diffs/worker";
 import { type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginSourceCode } from "@/components/plugin/PluginSourceCode";
+import { SOURCE_CODE_MAX_LINES } from "./source-code-budget";
 import { FilePreview } from "@/components/secondary-panel/FilePreview";
 import {
   PierreWorkerPoolGateContext,
@@ -57,10 +58,14 @@ const pierreHarness = vi.hoisted(() => {
   const stats: WorkerStats = {
     activeTasks: 0,
     busyWorkers: 0,
+    configuredWorkers: 1,
     diffCacheSize: 0,
+    failedWorkerSlots: 0,
     fileCacheSize: 0,
     managerState: "initialized",
     queuedTasks: 0,
+    readyWorkers: 1,
+    retryingWorkerSlots: 0,
     themeSubscribers: 0,
     totalWorkers: 1,
     workersFailed: false,
@@ -74,6 +79,10 @@ const pierreHarness = vi.hoisted(() => {
 
   const workerPool = {
     isWorkingPool: () => true,
+    shouldHighlightOnMainThread: () => false,
+    didHighlightFail: () => false,
+    renderWhenLocalThemeLoads: () => false,
+    cancelLocalThemeRender: () => undefined,
     getFileRenderOptions: () => renderOptions,
     getFileResultCache: (file: FileContents) =>
       file.cacheKey != null ? fileCache.get(file.cacheKey) : undefined,
@@ -106,7 +115,7 @@ const pierreHarness = vi.hoisted(() => {
     fileCache,
     recordedFiles,
     workerPool,
-    setRenderOptions: (options: FileOptions<undefined>) => {
+    setRenderOptions: (options: FileOptions<undefined, undefined>) => {
       renderOptions = {
         theme: options.theme ?? { dark: "pierre-dark", light: "pierre-light" },
         useTokenTransformer: false,
@@ -130,19 +139,19 @@ vi.mock("@pierre/diffs/react", async () => {
       options,
     }: {
       file: FileContents;
-      options: FileOptions<undefined>;
+      options: FileOptions<undefined, undefined>;
     }) => {
       pierreHarness.recordedFiles.push(file);
       pierreHarness.setRenderOptions(options);
       const renderer = new FileRenderer(
         options,
         undefined,
+        undefined,
         pierreHarness.workerPool as unknown as WorkerPoolManager,
       );
       const output = renderer.renderFile(file);
       const renderedLines =
-        output?.contentAST.map((lineNode) => extractRenderedText(lineNode)) ??
-        [];
+        output?.column.map((row) => extractRenderedText(row.content)) ?? [];
       return React.createElement(
         "pre",
         { "data-testid": "pierre-file" },
@@ -250,5 +259,49 @@ describe("BbSourceCode cache key isolation", () => {
     await settleLazyModules();
     expect((await screen.findByTestId("pierre-file")).textContent).toBe(longer);
     secondView.unmount();
+  });
+});
+
+describe("BbSourceCode line count", () => {
+  it.each([
+    ["no final newline", ""],
+    ["a final newline", "\n"],
+    ["a final CRLF", "\r\n"],
+  ])("renders one row per line for a file with %s", async (_name, ending) => {
+    const lines = makeLines("eof", 5);
+    renderWithWorkerPool(
+      <PluginSourceCode path="src/eof.ts" content={lines + ending} />,
+    );
+    await settleLazyModules();
+
+    const rendered = await screen.findByTestId("pierre-file");
+    expect(rendered.textContent?.split("\n")).toHaveLength(5);
+    expect(rendered.textContent).toBe(lines);
+  });
+});
+
+describe("PluginSourceCode highlight scrolling", () => {
+  it.each([
+    { name: "within the preview", line: 40 },
+    { name: "beyond the preview", line: SOURCE_CODE_MAX_LINES + 1 },
+  ])("scrolls to a highlighted line $name", async ({ line }) => {
+    const content = makeLines("highlight", line + 1);
+    renderWithWorkerPool(
+      <PluginSourceCode
+        path="src/highlight.ts"
+        content={content}
+        highlightedLines={{ start: line, end: line }}
+      />,
+    );
+
+    await settleLazyModules();
+    const file = await screen.findByTestId("pierre-file");
+    const viewport = file.closest<HTMLElement>(
+      "[data-bb-source-code-viewport]",
+    );
+    expect(viewport?.scrollTop).toBeGreaterThan(0);
+    expect(file.textContent?.split("\n").at(-1)).toBe(
+      `const highlight_${line + 1} = ${line + 1};`,
+    );
   });
 });

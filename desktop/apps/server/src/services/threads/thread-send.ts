@@ -113,6 +113,7 @@ interface SendThreadMessageArgs {
   };
   originPluginId: string | null;
   payload: SendThreadMessagePayload;
+  senderUserId: string | null;
   systemNotice?: QueuedMessageSystemNotice;
   thread: Thread;
   trigger: SendThreadMessageTrigger;
@@ -170,6 +171,7 @@ interface AppendAndQueueSendThreadMessageArgs {
   queueInTransaction: SendThreadMessageQueueRequest;
   requestId: ClientTurnRequestId;
   senderThreadId: string | null;
+  senderUserId: string | null;
   systemNotice: QueuedMessageSystemNotice | undefined;
   target: TurnRequestTarget;
   thread: Thread;
@@ -429,6 +431,7 @@ export function appendAndQueueSendThreadMessageInTransaction({
   queueInTransaction,
   requestId,
   senderThreadId,
+  senderUserId,
   systemNotice,
   target,
   thread,
@@ -452,6 +455,7 @@ export function appendAndQueueSendThreadMessageInTransaction({
             initiator,
             originPluginId,
             senderThreadId,
+            senderUserId,
             ...(systemNotice !== undefined
               ? {
                   systemMessageKind: systemNotice.kind,
@@ -547,6 +551,7 @@ async function sendThreadMessageWithoutContextClear(
     ensureThreadIsNotAwaitingUserInteraction(deps, thread.id);
   }
   const mode = resolveSendMode(thread, payload.mode);
+  const interrupt = payload.mode !== "steer-if-supported";
   ensureRuntimeCanAcceptActiveSend(deps, args);
   if (mode === "start") {
     ensureThreadCanStartRequest(thread);
@@ -674,6 +679,7 @@ async function sendThreadMessageWithoutContextClear(
     originPluginId: args.originPluginId,
     ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
     senderThreadId,
+    senderUserId: args.senderUserId,
     ...(args.systemNotice !== undefined
       ? {
           systemMessageKind: args.systemNotice.kind,
@@ -748,10 +754,12 @@ async function sendThreadMessageWithoutContextClear(
         }
       : await prepareReadyThreadTurnCommand(deps, {
           ...commandArgs,
-          mayJoinRunningTurn:
+          joinRunningTurn:
             payload.mode !== "start" &&
             args.retryOf === undefined &&
-            !hasCommandMention(input),
+            !hasCommandMention(input)
+              ? { interrupt }
+              : null,
         });
     const queuedRequest = appendAndQueueSendThreadMessageInTransaction({
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
@@ -779,6 +787,7 @@ async function sendThreadMessageWithoutContextClear(
       }),
       requestId,
       senderThreadId,
+      senderUserId: args.senderUserId,
       systemNotice: args.systemNotice,
       target,
       thread,
@@ -828,6 +837,7 @@ async function sendThreadMessageWithoutContextClear(
     target: {
       mode,
       expectedTurnId: expectedSteerTurnId,
+      interrupt,
     },
     environment: {
       id: readyEnvironment.id,
@@ -863,6 +873,7 @@ async function sendThreadMessageWithoutContextClear(
     }),
     requestId,
     senderThreadId,
+    senderUserId: args.senderUserId,
     systemNotice: args.systemNotice,
     target,
     thread,

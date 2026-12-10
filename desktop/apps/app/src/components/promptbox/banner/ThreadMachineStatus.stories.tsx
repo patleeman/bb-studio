@@ -32,6 +32,8 @@ function PausedMachine({ hostName }: { hostName: string }) {
         name: hostName,
         type: "ephemeral",
         machineProviderId: modalProvider.id,
+        kind: null,
+        os: null,
       }}
       phase="suspended"
       error={null}
@@ -56,6 +58,8 @@ export function States() {
               name: "Modal Sandbox",
               type: "ephemeral",
               machineProviderId: modalProvider.id,
+              kind: null,
+              os: null,
             }}
             phase="suspending"
             error={null}
@@ -71,6 +75,8 @@ export function States() {
               name: "Modal Sandbox",
               type: "ephemeral",
               machineProviderId: modalProvider.id,
+              kind: null,
+              os: null,
             }}
             phase="resuming"
             error={null}
@@ -89,6 +95,8 @@ export function States() {
               name: "Modal Sandbox",
               type: "ephemeral",
               machineProviderId: modalProvider.id,
+              kind: null,
+              os: null,
             }}
             phase="suspended"
             error="Modal is temporarily unavailable. Your machine is still paused."

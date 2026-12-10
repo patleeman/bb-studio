@@ -87,7 +87,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Add a navigation rail destination that opens a full page your plugin renders. With this, a plugin can:",
         bullets: [
           "Build dashboards, boards or inboxes with a custom sidebar on their own routes",
-          "Give the page a shareable URL, its own title-bar title or breadcrumb, and a focused window title",
+          "Share filtered views by URL and give each pane a title, breadcrumbs and a focused window title",
           "Add fixed tabs beside Browser and Terminal, and open terminals it started in any folder",
           "Show a live count or dot on its navigation entry, or keep the page out of navigation and the palette",
         ],
@@ -95,6 +95,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "PluginNavPanelRegistration",
           "PluginNavPanelRegistration.experimental_sidebar",
           "PluginNavPanelProps",
+          "PluginNavPanelProps.experimental_search",
           "ExperimentalBadge",
           "ExperimentalBadgeTone",
           "ExperimentalFixedTabTargetContract",
@@ -115,7 +116,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "BbNavigate.toPluginPanel",
           "BbNavigate.experimental_openTerminal",
         ],
-        firstParty: ["Automations"],
+        firstParty: ["Automations", "Skills"],
       },
       {
         id: "thread-row-status",
@@ -160,7 +161,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Replace the sidebar's thread list with one your plugin renders. With this, a plugin can:",
         bullets: [
           "Group, sort, and draw every row your own way",
-          "Read live threads, sections, projects, and run status",
+          "Read live threads, sections, projects, and run status, with opt-in paging for active threads",
           "Use optimistic SDK writes and bb's actions to move, pin, rename, restore, archive, and split threads",
           "Keep bb's New thread button, search, and footer around it",
         ],
@@ -172,6 +173,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "experimental_useThread",
           "ExperimentalThreadState",
           "ExperimentalThread",
+          "PluginSidebarThreadsState.experimental_page",
           "PluginSidebarThreadsState.experimental_archived",
           "PluginSidebarThreadsState.experimental_hosts",
           "PluginSidebarThreadsState",
@@ -250,7 +252,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         summary:
           "Replace the thread title text in the header of every thread pane. With this, a plugin can:",
         bullets: [
-          "Show a project › workspace breadcrumb when a [header row](thread-header-row) shows the title",
+          "Show a project › branch breadcrumb when a [header row](thread-header-row) shows the title",
           "Put links and buttons in the title while bb keeps the thread menu, header buttons and pane controls",
           "Step aside for bb's rename field while the user renames the thread",
           "Fall back to bb's title on a crash; users pick one title ([exclusive slots](exclusive-slots))",
@@ -268,7 +270,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         summary:
           'Add a button to the header of an open thread: a thread action with placement "header". With this, a plugin can:',
         bullets: [
-          "Show an icon-and-label button after the workspace's Open button while it applies",
+          "Show an icon-and-label button after the thread's Open button while it applies",
           "Fold into the thread menu on phones and in narrow split panes",
           "Load data only for the threads whose header is on screen",
         ],
@@ -405,7 +407,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         bullets: [
           "Let an agent write `::name` to place your component in its message",
           "Show charts, task lists, or previews inline in the conversation",
-          "Open workspace files when someone clicks the embed",
+          "Open the thread's files when someone clicks the embed",
           "Share a name only by the [user's pick](exclusive-slots); it shows as text until then",
         ],
         apiSymbols: [
@@ -430,6 +432,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "ExperimentalCodeFenceRendererRegistration",
           "ExperimentalCodeFenceRendererProps",
           "ExperimentalCodeFenceStatus",
+          "experimental_WideBlock",
+          "ExperimentalWideBlockProps",
         ],
         experimental: true,
       },
@@ -660,6 +664,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         bullets: [
           "Open files such as `.csv` or `.excalidraw` in your own view",
           "Use lowercase alphanumeric extension names with single `_` or `-` separators between segments",
+          "Claim files by whole name or `*` pattern, such as `Dockerfile` or `.env.*`",
           "Jump to the linked lines when someone opens a file reference",
           "Hand individual files back to bb's built-in preview",
         ],
@@ -667,6 +672,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "PluginFileOpenerRegistration",
           "PluginFileOpenerProps",
           "PluginFileOpenerSource",
+          "experimental_matchFileName",
         ],
         firstParty: ["PDF preview"],
       },
@@ -1095,6 +1101,18 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         apiSymbols: ["PluginStatusApi"],
         firstParty: ["Account Pooler [Experimental]"],
       },
+      {
+        id: "plugin-management",
+        title: "Installed plugin management",
+        summary:
+          "Use bb's management page for an installed plugin. With this, a plugin can:",
+        bullets: [
+          "Open the selected installation from a catalog entry or command",
+          "Let people inspect its status and manage it with the same controls as the installed list",
+        ],
+        apiSymbols: ["BbNavigate.experimental_toPluginManagement"],
+        experimental: true,
+      },
     ],
   },
   {
@@ -1261,6 +1279,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "ExperimentalPluginRpcHandlersWithContext",
           "ExperimentalPluginRpcHandlerContext",
           "ExperimentalPluginRpcCaller",
+          "ExperimentalPluginRpcUser",
           "PluginBbSdk.plugins.experimental_discoverRpc",
           "PluginHttp",
           "PluginHttpRouteOptions",
@@ -1389,10 +1408,10 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         summary:
           "Provide new places a thread can run, picked like any environment. With this, a plugin can:",
         bullets: [
-          "Create a workspace for each thread, such as a worktree or a cloud checkout",
+          "Create a folder for each thread, such as a worktree or a cloud checkout",
           "Ask for inputs, such as a branch, on the new-thread screen",
           "Stream setup progress, and clean up when the thread is done",
-          "Restore a workspace, or keep ready ones to hand to new threads",
+          "Restore a folder, or keep ready ones to hand to new threads",
         ],
         reference: [
           "Keep prebuilt environments by creating them with bb.sdk.environments.experimental_create({ projectId, hostId, provider: { id }, hold: 'plugin' }). Core runs your create and setup without a thread, and threads cannot join them. Your create also runs for these, with heldBy set to your plugin; for any other environment, list yours with sdk.environments.list({ heldBy: 'plugin:<id>' }), call ctx.adopt(environmentId, resource) on a ready one, and return created with its path and resource. The thread takes the environment as it is, setup and additionalPaths included; returning additionalPaths replaces them. A rejected adopt changes nothing. restore builds a new environment, so return the folders it built (previous.environment.additionalPaths lists the ones it had), or adopt a warm one.",
@@ -1431,7 +1450,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "PluginEnvironmentProviderLocateContext",
           "PluginBbSdk.environments.experimental_create",
         ],
-        firstParty: ["Personal workspace", "Project checkout", "Worktree"],
+        firstParty: ["Personal folder", "Project checkout", "Worktree"],
         experimental: true,
       },
       {
@@ -1514,7 +1533,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
         bullets: [
           "Watch files, hold a wake lock, or run local commands on that machine",
           "Call the worker from server code over typed RPC",
-          "Stop leftover processes before a workspace is deleted",
+          "Stop leftover processes before a thread's folder is deleted",
           "Queue git and gh with priority, cancellation, and reserved foreground capacity",
         ],
         apiSymbols: [
@@ -1547,7 +1566,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Concurrency limit",
           "GitHub PR Status",
           "Keep Awake",
-          "Personal workspace",
+          "Personal folder",
           "Pi provider",
           "Project checkout",
           "Worktree",
@@ -1708,7 +1727,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Count on the same rule that bb's own bundled views follow",
         ],
         reference: [
-          "Exclusive slots. The composer, thread list, sidebar navigation, diff renderer, source code renderer and thread header title and thread outline each show one plugin. File openers (per extension), code fence renderers (per language) and message directives (per name) show one plugin per key. Which one wins is a user setting, stored as a synced UI preference whose value is <pluginId>/<registrationId>, __automatic__ or __builtin__: composer.provider, sidebar.threadListProvider, sidebar.navigationProvider, diff.provider, sourceCode.provider, threadHeader.titleProvider, threadRail.outlineProvider, and the maps fileOpener.byExtension, codeFence.byLanguage and messageDirective.byName, where a missing key means Automatic",
+          "Exclusive slots. The composer, thread list, sidebar navigation, diff renderer, source code renderer and thread header title and thread outline each show one plugin. File openers (per extension or file name), code fence renderers (per language) and message directives (per name) show one plugin per key. Which one wins is a user setting, stored as a synced UI preference whose value is <pluginId>/<registrationId>, __automatic__ or __builtin__: composer.provider, sidebar.threadListProvider, sidebar.navigationProvider, diff.provider, sourceCode.provider, threadHeader.titleProvider, threadRail.outlineProvider, and the maps fileOpener.byExtension, fileOpener.byFilename, codeFence.byLanguage and messageDirective.byName, where a missing key means Automatic",
           "The user's pick wins while that plugin is installed and enabled. Otherwise Automatic picks the first plugin the user installed (by plugin id), then bb's own (bundled or from bb's official marketplace), then bb's built-in view. bb's own plugins go through the same rule. While plugins are still loading, a surface whose picked plugin has not arrived yet waits for it instead of drawing another one",
           "A message directive claimed by more than one plugin has no automatic winner. It shows a plugin picker in the message, with the directive text, until the user picks",
           "Users change picks in Settings → Appearance (its Markdown section for code blocks and directives), Settings → Files → File openers, or with bb settings ui set <key> <value>. Your plugin may write a pick through sdk.system.uiPreferences.set, for example on install or when the user turns your view on. The user can change it back at any time. Do not overwrite a pick the user made",
@@ -1727,7 +1746,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Create threads attributed to the plugin, send messages, and manage projects and machines",
           "Run plugin updates and provider CLI installs in the background and follow them to the end",
           "Find plugin releases outside the saved version range and change the range to take one",
-          "Retry failed environment cleanup with recover: true after inspecting processes using the workspace",
+          "Retry failed environment cleanup with recover: true after inspecting processes using the folder",
         ],
         reference: [
           "Normalize and resolve host paths with experimental_normalizeHostPath(path) and experimental_resolveHostPath({ rootPath, path }) from @get-bb/plugin-sdk; invalid paths return null",
@@ -1861,7 +1880,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Use bb's own chat, prompt box, and pickers inside plugin pages. With this, a plugin can:",
         bullets: [
           "Embed a thread, a prompt box for new or existing threads, or a voice textarea",
-          "Render Markdown, code, diffs, and file links, copy text, save files, and toast errors as bb does",
+          "Render Markdown with images from a skill folder, or show code, diffs, and file links",
           "Open app links with device approval, remember allowed apps, and revoke approvals in Settings",
           "Add or override app icons while matching bb's styling",
         ],
@@ -1869,6 +1888,8 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "experimental_getApplicationLinkApprovals",
           "experimental_revokeApplicationLinkApproval",
           "experimental_Icon",
+          "experimental_machineIconName",
+          "ExperimentalMachineIconInput",
           "experimental_ProviderIcon",
           "ExperimentalProviderIconProps",
           "ExperimentalIconProps",
@@ -1878,6 +1899,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "ThreadChat",
           "Markdown",
           "MarkdownProps.experimental_document",
+          "ExperimentalLiveFileTarget.hostId",
           "MarkdownProps.experimental_message",
           "experimental_NewThreadComposer",
           "NewThreadRequest.pluginSubmission",
@@ -2003,7 +2025,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = withForkApiSymbols([
           "Drafts",
           "Keep Awake",
           "PDF preview",
-          "Personal workspace",
+          "Personal folder",
           "Pi provider",
           "Project checkout",
           "Provider retry",

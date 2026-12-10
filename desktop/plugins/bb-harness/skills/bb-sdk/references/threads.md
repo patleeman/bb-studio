@@ -1,6 +1,6 @@
 # bb SDK: threads
 
-52 methods of `threads`: threads: read, start, send to, stop, organise.
+53 methods of `threads`: threads: read, start, send to, stop, organise.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -115,12 +115,16 @@ Returns: `{ items: { id: string; messageSeq: number; role: "user" | "assistant";
 
 ## threads.count
 
+How many threads match every filter given, counted in the database without listing them; `groupBy` adds a count per host, provider or project. Archived threads are counted only with `includeArchived: true` and hidden threads only with `includeHidden: true`; deleted threads never are. `parentThreadId: "none"` counts threads with no parent.
+
 `args` (optional):
 
 ```ts
 {
   groupBy?: "host" | "project" | "provider";
   hostId?: string;
+  includeArchived?: boolean | "false" | "true";
+  includeHidden?: boolean | "false" | "true";
   parentThreadId?: string;
   projectId?: string;
   providerId?: string;
@@ -443,6 +447,8 @@ Returns: `JsonObject`
 
 ## threads.list
 
+A page of the threads that match every filter given; `limit`, the page size, is required. `threadIds` reads up to 200 threads by ID in one call, which is how to read the status of many threads at once.
+
 `args`:
 
 ```ts
@@ -526,7 +532,7 @@ Returns: `{ message: { id: string; threadId: string; turnId: string | null; sour
   file: {
     lineNumber: number | null;
     path: string;
-    source: "thread-storage" | "workspace";
+    source: "host" | "thread-storage" | "workspace";
   } | null;
   split?: "down" | "left" | "replace" | "right" | "top";
   threadId: string;
@@ -578,7 +584,7 @@ Returns: `{ id: string; projectId: string; environmentId: string | null; provide
 
 ```ts
 {
-  limit?: string;
+  limit?: string | number;
   threadId: string;
 }
 ```
@@ -613,7 +619,7 @@ Returns: `{ threadId: string; projectId: string; label: string; }[]`
 
 ## threads.restoreEnvironment
 
-Ask the environment provider to restore the destroyed workspace of a thread and attach it; the provider decides what restoring means, such as checking the recorded branch out again. Sends fail until this runs. Starts no turn: the thread settles back to `idle` once the workspace is ready. Refused unless the thread's `canRestoreEnvironment` is true.
+Ask the environment provider to restore the destroyed environment of a thread and attach it; the provider decides what restoring means, such as checking the recorded branch out again. Sends fail until this runs. Starts no turn: the thread settles back to `idle` once the environment is ready. Refused unless the thread's `canRestoreEnvironment` is true.
 
 `args`:
 
@@ -626,6 +632,8 @@ Ask the environment provider to restore the destroyed workspace of a thread and 
 Returns: `{ id: string; projectId: string; environmentId: string | null; providerId: string; title: string | null; titleFallback: string | null; sectionId: string | null; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; parentThreadId: string | null; lifecycleOwnerThreadId: string |…`
 
 ## threads.retry
+
+Re-submit a failed turn. The retry is an ordinary dispatch attempt, so a `sendAt` in the future queues it on the clock and a `message.dispatch` hook can still hold it; the response says which of the two happened. Refused unless the thread's `failedTurn` is set and its `retryQueued` is false.
 
 `args`:
 
@@ -646,7 +654,7 @@ Returns: `{ ok: true; delivery: "sent"; turnRequestId: string; attempt: number; 
 
 ```ts
 {
-  limitPerGroup?: string;
+  limitPerGroup?: string | number;
   query: string;
 }
 ```
@@ -691,7 +699,7 @@ Returns: `{ active: { total: number; totalCapped: boolean; results: { thread: { 
     type: "localFile";
     visibility?: "agent-only";
   })[];
-  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active";
+  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
   model?: string;
   originPluginId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
@@ -711,7 +719,24 @@ Deeper fields are named only. The whole shape: `references/full/threads.send.md`
 
 Returns: `{ ok: true; delivery: "sent"; messageSequence: number | null; } | { ok: true; delivery: "queued"; queuedMessage: { id: string; origin: "plugin" | "app" | "cli" | "sdk" | null; originPluginId: string | null; initiator: "user" | "agent" | "system"; senderThreadId: string | null; threadId: string; con…`
 
+## threads.sidebarPage
+
+`args` (optional):
+
+```ts
+{
+  cursor?: string;
+  limit?: number;
+  sectionId?: string;
+  unsectioned?: boolean;
+}
+```
+
+Returns: `{ threads: { id: string; projectId: string; environmentId: string | null; providerId: string; title: string | null; titleFallback: string | null; sectionId: string | null; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; parentThreadId: string | null; lifecycleOwnerThreadI…`
+
 ## threads.spawn
+
+Start a thread with its first message. `environment` says where it works. A provider that runs in the bb server (`placement: "server"`, such as bb harness) has no environment, so for it `environment` is not made or reused: anything but `project-default` is a hint the agent is told once, with the first message, and `project-default` leaves the agent to decide.
 
 `args`:
 
@@ -875,7 +900,7 @@ Returns: `{ ok: true; progress: "complete" | "in-progress"; } & { status: "error
 
 ```ts
 {
-  limit?: string;
+  limit?: string | number;
   query?: string;
   threadId: string;
 }
@@ -901,9 +926,9 @@ Returns: `{ hostId: string; storageRootPath: string; }`
 
 ```ts
 {
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   query?: string;
   threadId: string;
 }
@@ -913,16 +938,18 @@ Returns: `{ paths: { kind: "file" | "directory"; path: string; name: string; sco
 
 ## threads.timeline
 
+A page of the thread's timeline, the rows the app shows: the latest page unless a cursor is given. `beforeAnchorSeq` and `beforeAnchorId` are that cursor and go together: both come from `timelinePage.olderCursor` of the page read before, unchanged (`anchorSeq` may also be a decimal string), and there is no older page once `olderCursor` is null. They are not an event sequence to choose: for the messages around one sequence use `threads.message`, and for stored events `threads.events.list`. With `afterTag`, the `tag` of an earlier read, the result can be the `delta` since that read instead of a page.
+
 `args`:
 
 ```ts
 {
   afterTag?: string;
   beforeAnchorId?: string;
-  beforeAnchorSeq?: string;
-  deferContent?: "false" | "true";
-  includeNestedRows?: "false" | "true";
-  segmentLimit?: string;
+  beforeAnchorSeq?: string | number;
+  deferContent?: boolean | "false" | "true";
+  includeNestedRows?: boolean | "false" | "true";
+  segmentLimit?: string | number;
   threadId: string;
 }
 ```
@@ -936,10 +963,10 @@ Returns: `{ maxSeq: number; tag: string; delta: { afterTag: string; upsertRows: 
 ```ts
 {
   beforeCursor?: string;
-  deferContent?: "false" | "true";
+  deferContent?: boolean | "false" | "true";
   itemId?: string;
-  sourceSeqEnd: string;
-  sourceSeqStart: string;
+  sourceSeqEnd: string | number;
+  sourceSeqStart: string | number;
   threadId: string;
   turnId: string;
 }

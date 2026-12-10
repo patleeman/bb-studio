@@ -112,6 +112,7 @@ test("removing a member goes through endEverything", async () => {
     track: () => () => undefined,
     count: () => 0,
     revoking: () => false,
+    tokenHolds: () => false,
     endSession: () => Effect.void,
     closeAll: () => undefined,
   });
@@ -155,6 +156,8 @@ test("removal ends the sessions first and closes after, so what opens meanwhile 
     deleteUser: () => Effect.sync(() => void steps.push("account deleted")),
     setupLink: undefined,
     onCreated: () => () => undefined,
+    waysIn: () => ({ password: true, github: null }),
+    disconnectGitHub: () => false,
   });
   const noDb = Layer.succeed(Db)({
     file: "",
@@ -230,6 +233,8 @@ test("the sweep asks once per sign-in, however much it has open, and closes what
       deleteUser: () => Effect.void,
       setupLink: undefined,
       onCreated: () => () => undefined,
+      waysIn: () => ({ password: true, github: null }),
+      disconnectGitHub: () => false,
     });
     await Effect.runPromise(
       Effect.gen(function* () {

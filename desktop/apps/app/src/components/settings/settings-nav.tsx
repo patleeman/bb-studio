@@ -7,7 +7,7 @@ import {
   usePluginSlotKind,
   type PluginFileOpenerSlot,
 } from "@/lib/plugin-slots";
-import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
+import { usePluginShellSummary } from "@/hooks/queries/plugin-shell-summary-queries";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import {
   SETTINGS_MACHINE_ROUTE_PATH,
@@ -123,13 +123,13 @@ export function useSettingsNavState(): SettingsNavState {
   const fileOpeners = usePluginSlotKind("fileOpeners");
   const settingsSections = usePluginSlotKind("settingsSections");
   const sections = useSettingsNavSections(fileOpeners);
-  const pluginListQuery = usePluginList({ enabled: true });
+  const pluginListQuery = usePluginShellSummary();
 
   const { activePluginId, activeSection, hasUnknownSection } =
     resolveSettingsRoute(location);
   const forkHiddenSection = useForkSettingsSectionHidden(activeSection);
 
-  const installedPlugins = pluginListQuery.data?.plugins ?? [];
+  const installedPlugins = pluginListQuery.data ?? [];
   const pluginEntries = buildPluginSettingsEntries({
     installedPlugins,
     settingsSections,

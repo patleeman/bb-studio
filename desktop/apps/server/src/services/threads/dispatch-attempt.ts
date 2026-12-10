@@ -280,6 +280,7 @@ export interface DispatchAttemptArgs {
   retryOf?: TurnRequestRetryMarker;
   origin: ThreadCreateOrigin | null;
   originPluginId: string | null;
+  senderUserId: string | null;
   startedOnBehalfOf: StartedOnBehalfOf | null;
   /** Execution defaults resolved by creation, which the thread row lacks. */
   executionDefaults?: Parameters<typeof buildExecutionOptions>[2];
@@ -304,7 +305,10 @@ export function resolveDispatchAttemptKind(
   mode: SendMessageRequest["mode"],
 ): DispatchAttemptKind {
   if (thread.status !== "active") return "start-turn";
-  return mode === "steer" || mode === "steer-if-active" || mode === "auto"
+  return mode === "steer" ||
+    mode === "steer-if-active" ||
+    mode === "steer-if-supported" ||
+    mode === "auto"
     ? "join-turn"
     : "start-turn";
 }
@@ -343,7 +347,8 @@ export function attemptDispatch(
 function deliveryModeForSendMode(
   mode: SendMessageRequest["mode"],
 ): QueuedMessageDeliveryMode {
-  return mode === "queue-if-active" || mode === "start" ? "queue" : "steer";
+  if (mode === "queue-if-active" || mode === "start") return "queue";
+  return mode === "steer-if-supported" ? "steer-if-supported" : "steer";
 }
 
 async function runOperationDispatch(
@@ -355,6 +360,7 @@ async function runOperationDispatch(
     environment: source.environment,
     originPluginId: args.originPluginId,
     payload: args.payload,
+    senderUserId: args.senderUserId,
     thread: args.thread,
     trigger: args.trigger,
     ...(args.systemNotice !== null ? { systemNotice: args.systemNotice } : {}),
@@ -493,6 +499,7 @@ async function runDispatchAttempt(
     senderThreadId,
     origin: args.origin,
     originPluginId: args.originPluginId,
+    senderUserId: args.senderUserId,
     requestedBy: args.startedOnBehalfOf,
     payload: args.queuePayload,
     systemNotice,
@@ -679,7 +686,7 @@ async function runDispatchAttempt(
     }
 
     if (payload.compactFirst === true) {
-      await compactThreadContext(deps, thread);
+      await compactThreadContext(deps, thread, args.senderUserId);
       const { compactFirst: _compacted, ...request } = payload;
       payload = request;
       args = { ...args, payload };
@@ -708,6 +715,7 @@ async function runDispatchAttempt(
               },
         respectManualStopPause,
         retryOf: args.retryOf,
+        senderUserId: args.senderUserId,
         startContext: args.startContext ?? retryStartContext,
         thread,
       });
@@ -820,12 +828,17 @@ async function runDispatchAttempt(
         input,
         originPluginId: args.originPluginId,
         ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
+        senderUserId: args.senderUserId,
         steer:
           steeredTurnId === null
             ? null
             : {
                 expectedTurnId: steeredTurnId,
-                mode: payload.mode === "auto" ? "auto" : "steer",
+                mode:
+                  payload.mode === "auto" ||
+                  payload.mode === "steer-if-supported"
+                    ? "auto"
+                    : "steer",
               },
         systemNotice,
         thread,
@@ -872,6 +885,7 @@ async function runDispatchAttempt(
       environment,
       originPluginId: args.originPluginId,
       payload: resolvedPayload,
+      senderUserId: args.senderUserId,
       thread,
       trigger: args.trigger,
       ...(systemNotice !== null ? { systemNotice } : {}),
@@ -983,6 +997,7 @@ interface AdmitPendingThreadArgs {
   payload: SendMessageRequest & { inputGroups?: PromptInput[][] };
   respectManualStopPause: boolean;
   retryOf: TurnRequestRetryMarker | undefined;
+  senderUserId: string | null;
   /** Creation's own record; null on a re-attempt, which reads it back. */
   startContext: PendingThreadStartContext | null;
   thread: Thread;
@@ -1082,6 +1097,7 @@ async function admitPendingThread(
             ? {}
             : { providerInput: startContext.providerInput }),
           ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
+          senderUserId: args.senderUserId,
           startedOnBehalfOf: startContext.startedOnBehalfOf,
           titleProvided: startContext.titleProvided,
         });
@@ -1173,9 +1189,33 @@ export function assertThreadCanCompact(
 export async function compactThreadContext(
   deps: LoggedPendingInteractionWorkSessionDeps,
   thread: Thread,
+  senderUserId: string | null,
   reason: string | null = null,
 ): Promise<void> {
   assertThreadCanCompact(deps, thread);
+  if (isServerPlacedProvider(deps, thread.providerId)) {
+    const input = createStandaloneBuiltinCompactCommandInput();
+    sendServerPlacedThreadMessage(deps, {
+      author: { initiator: "user", senderThreadId: null },
+      beforeAppendInTransaction: ({ tx }) => {
+        if (getThread(tx, thread.id)?.status !== thread.status) {
+          throw new ApiError(
+            409,
+            "invalid_request",
+            "Context can only be compacted while the thread is idle or errored",
+          );
+        }
+      },
+      execution: await buildExecutionOptions(deps, {}, { threadId: thread.id }),
+      input,
+      originPluginId: null,
+      senderUserId,
+      steer: null,
+      systemNotice: null,
+      thread,
+    });
+    return;
+  }
   const environment = await requireThreadCommandEnvironment(deps, { thread });
   await attemptDispatch(deps, {
     thread,
@@ -1189,6 +1229,7 @@ export async function compactThreadContext(
     systemNotice: systemCompactionNotice(reason),
     origin: null,
     originPluginId: null,
+    senderUserId,
     startedOnBehalfOf: null,
     trigger: "user",
   });

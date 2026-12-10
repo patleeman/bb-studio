@@ -365,6 +365,7 @@ interface StartupErrorPage {
 }
 
 interface LoadWindowUrlArgs {
+  responseTimeoutMs: number | null;
   url: string;
 }
 
@@ -2360,12 +2361,16 @@ async function loadWindowUrl(args: LoadWindowUrlArgs): Promise<void> {
     return;
   }
 
-  await desktopWindowFactory.loadUrl({ url: args.url });
+  await desktopWindowFactory.loadUrl({
+    responseTimeoutMs: args.responseTimeoutMs,
+    url: args.url,
+  });
 }
 
 async function loadLoadingView(): Promise<void> {
   bbAppLoaded = false;
   await loadWindowUrl({
+    responseTimeoutMs: null,
     url: createLocalViewUrl({
       viewModel: {
         kind: "loading",
@@ -2379,6 +2384,7 @@ async function loadLoadingView(): Promise<void> {
 async function loadWindowsInstallerWaitView(): Promise<void> {
   bbAppLoaded = false;
   await loadWindowUrl({
+    responseTimeoutMs: null,
     url: createLocalViewUrl({
       viewModel: {
         kind: "loading",
@@ -2415,7 +2421,7 @@ async function loadActionView(args: LoadStartupErrorArgs): Promise<void> {
       title: args.title,
     },
   });
-  const loading = loadWindowUrl({ url });
+  const loading = loadWindowUrl({ responseTimeoutMs: null, url });
   startupErrorPage =
     args.actions.length === 0
       ? null
@@ -2439,7 +2445,7 @@ async function loadBbApp(serverUrl: string): Promise<void> {
       `[desktop] could not sign this window in to the local bb server (${localSession.kind}${localSession.kind === "failed" ? `: ${localSession.detail}` : ""}); it will show the sign-in screen`,
     );
   }
-  await loadWindowUrl({ url: serverUrl });
+  await loadWindowUrl({ responseTimeoutMs: null, url: serverUrl });
   if (shouldOpenDevTools()) {
     desktopWindowFactory?.openDevTools();
   }

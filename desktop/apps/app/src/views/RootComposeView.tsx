@@ -1,3 +1,4 @@
+import { useCompactSidebarPages } from "@/hooks/queries/compact-sidebar-pages";
 import { AppPanelTabsPublisher } from "@/lib/app-panel-tabs";
 import { appendQuoteAndAttachmentsToDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 import type { ComposerAttachment, NewThreadRequest } from "@get-bb/plugin-sdk";
@@ -37,6 +38,10 @@ import {
   ProviderCliBanner,
   providerCliBlockedReason,
 } from "@/components/promptbox/banner/ProviderCliBanner";
+import { MobileAppUpdateBanner } from "@/components/promptbox/banner/MobileAppUpdateBanner";
+import { getNativeShell } from "@/lib/native-shell";
+import { mobileAppInstall } from "@/lib/native-shell/mobile-app-update";
+import { useSystemConfig } from "@/hooks/queries/system-queries";
 import {
   buildProviderCliIssue,
   hasProviderCliAction,
@@ -84,9 +89,15 @@ import {
   useEnvironmentTerminals,
   useTerminals,
 } from "@/hooks/queries/thread-terminal-queries";
-import { usePanelTabPresenter } from "@/components/secondary-panel/usePanelTabPresenter";
+import {
+  NO_WORKSPACE_TAGS,
+  usePanelTabPresenter,
+} from "@/components/secondary-panel/usePanelTabPresenter";
 import { usePanelBrowser } from "@/components/secondary-panel/usePanelBrowser";
-import { usePanelFiles } from "@/components/secondary-panel/usePanelFiles";
+import {
+  NO_PANEL_FILE_WORKTREES,
+  usePanelFiles,
+} from "@/components/secondary-panel/usePanelFiles";
 import { usePanelTerminals } from "@/components/secondary-panel/usePanelTerminals";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHostProviderCliStatus } from "@/hooks/queries/system-queries";
@@ -651,9 +662,11 @@ function RootComposeSurface({
     return () => window.cancelAnimationFrame(handle);
   }, [focusPromptBox, isPointerCoarse, location.key, shouldFocusPrompt]);
 
+  const { data: recentsNavigation, ...recentsPage } =
+    useCompactSidebarPages(sidebarNavigation);
   const mobileRecentThreads = useMemo(
-    () => buildMobileRecentThreads({ sidebarNavigation }),
-    [sidebarNavigation],
+    () => buildMobileRecentThreads({ sidebarNavigation: recentsNavigation }),
+    [recentsNavigation],
   );
   const systemProviders = useProviderDirectory().data;
   const mobileRecentProvidersById = useMemo(() => {
@@ -851,6 +864,7 @@ function RootComposeSurface({
     openPluginPanel,
     openTab,
     orderedSecondaryFileTabs,
+    renamePluginDetailTab,
     reopenClosedTab,
     reorderTab,
     selectFileSearchResult,
@@ -892,6 +906,8 @@ function RootComposeSurface({
     tabs: syncedOrderedSecondaryFileTabs,
     terminalsById,
     pluginActions: rootPanelNewThreadPanelActions,
+    workspaceTags: NO_WORKSPACE_TAGS,
+    onPluginDetailTitleResolved: renamePluginDetailTab,
   });
   useEffect(() => {
     if (!terminalsListLoaded) {
@@ -924,6 +940,7 @@ function RootComposeSurface({
       threadId: rootPanelThreadId,
       environmentId: rootPanelEnvironmentId,
       hostId: rootPanelEnvironment?.hostId ?? null,
+      worktrees: NO_PANEL_FILE_WORKTREES,
     },
   });
   const openLiveFilePreview = panelFiles.openFilePreview;
@@ -1099,7 +1116,7 @@ function RootComposeSurface({
   );
   const handleSelectFileSearchResult = useCallback(
     (selection: FileSearchSelection) => {
-      selectFileSearchResult(selection);
+      selectFileSearchResult(selection, null);
       openCompactDrawer();
     },
     [openCompactDrawer, selectFileSearchResult],
@@ -1350,9 +1367,20 @@ function RootComposeSurface({
     },
     [parsedEnvironment, setEnvironmentSelectionValue],
   );
+  const [nativeShellHandshake] = useState(
+    () => getNativeShell()?.handshake ?? null,
+  );
+  const deviceSignInAvailable =
+    useSystemConfig().data?.experiments.serverRoutes === true;
+  const mobileApp = useMemo(
+    () => mobileAppInstall(nativeShellHandshake, deviceSignInAvailable),
+    [nativeShellHandshake, deviceSignInAvailable],
+  );
   const promptBanner = useMemo(() => {
     if (blockingProviderCliStatus === null) {
-      return null;
+      return mobileApp?.updateNeeded === true ? (
+        <MobileAppUpdateBanner install={mobileApp} />
+      ) : null;
     }
     return (
       <ProviderCliBanner
@@ -1376,6 +1404,7 @@ function RootComposeSurface({
     );
   }, [
     blockingProviderCliStatus,
+    mobileApp,
     rootProjectHostId,
     handleRunProviderCliAction,
     queuedJobKeys,
@@ -1465,6 +1494,7 @@ function RootComposeSurface({
                 compactScrollContent={
                   <RootComposeMobileRecents
                     highlightedThreadId={lastCreatedThreadId}
+                    page={recentsPage}
                     projectNamesById={mobileRecentProjectNamesById}
                     providersById={mobileRecentProvidersById}
                     showCreatingRow={isSubmitting}

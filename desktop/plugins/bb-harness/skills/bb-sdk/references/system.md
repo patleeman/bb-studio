@@ -173,8 +173,8 @@ Returns: `{ installedPath: string | null; onPath: boolean; shadowedBy: { path: s
 } | {
   name: "onboarding_agent_state";
   properties: {
-    agent_installed: false | null | true;
-    agent_ready: false | null | true;
+    agent_installed: boolean | null;
+    agent_ready: boolean | null;
     agent_statuses?: { [key: string]: unknown };
     entry: "first_run" | "replay";
   };
@@ -476,15 +476,17 @@ Returns: `UiPreferenceResponse<Key>`
   bbHarness?: boolean;
   compactExpiredCache?: boolean;
   inlineVisEmbedAssets?: boolean;
+  mcpGateway?: boolean;
   performanceDiagnostics?: boolean;
   pluginUpdates?: boolean;
   replyToThreads?: boolean;
   serverMove?: boolean;
   serverRoutes?: boolean;
+  sidebarPagination?: boolean;
 }
 ```
 
-Returns: `{ compactExpiredCache: boolean; serverMove: boolean; performanceDiagnostics: boolean; pluginUpdates: boolean; serverRoutes: boolean; inlineVisEmbedAssets: boolean; replyToThreads: boolean; bbHarness: boolean; }`
+Returns: `{ compactExpiredCache: boolean; serverMove: boolean; performanceDiagnostics: boolean; pluginUpdates: boolean; serverRoutes: boolean; inlineVisEmbedAssets: boolean; replyToThreads: boolean; bbHarness: boolean; mcpGateway: boolean; sidebarPagination: boolean; }`
 
 ## system.updateGeneralSettings
 
@@ -590,7 +592,7 @@ Returns: `{ [x: string]: { [x: string]: unknown; status: "ok"; accountEmail: str
 }
 ```
 
-Returns: `{ currentCommit: string | null; installKind: "source" | "npm" | "desktop" | null; currentVersion: string; latestVersion: string | null; source: "npm"; updateAvailable: boolean; isDevelopment: boolean; upgradeCommand: string; }`
+Returns: `{ currentCommit: string | null; installKind: "source" | "desktop" | "npm" | null; currentVersion: string; latestVersion: string | null; source: "npm"; updateAvailable: boolean; isDevelopment: boolean; upgradeCommand: string; }`
 
 ## Types named above
 

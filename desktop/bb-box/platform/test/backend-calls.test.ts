@@ -1,11 +1,10 @@
 /**
  * One backend calling another, and following its topics (docs/protocol/2-calls.md, "One
  * backend calling another"; docs/protocol/3-live.md, "Following a topic from a backend"). The
- * `client` fixture calls the `servant` fixture with app-kit's `call` and `follow`, as Do Code
- * will call Machines; the tests drive the client through its own operations.
+ * `client` fixture calls the `servant` fixture with app-kit's `call` and `follow`; the tests drive the client through its own operations.
  */
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { maxCallsInFlight } from "../src/http/api.ts";
+import { maxCallsInFlight } from "../src/calls.ts";
 import { openEvents } from "./events.ts";
 import {
   appsDir,

@@ -1,5 +1,6 @@
 /** app-kit for a backend: declare an API, write its catalog, serve it. */
 export { catalogOf, defineApi, mutation, query, topic } from "./api.ts";
+export { apiOf } from "./api-of.ts";
 export type {
   Api,
   ErrorOf,
@@ -44,5 +45,6 @@ export type {
   ServeOptions,
 } from "./backend.ts";
 export { addressKey, remoteAddress } from "./address.ts";
+export { workspaceItems, type WorkspaceItem } from "./items.ts";
 export { s } from "./schema.ts";
 export type { Infer, JsonSchema, Schema } from "./schema.ts";

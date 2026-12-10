@@ -1,5 +1,6 @@
 import type { PromptInput } from "@bb/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { getOwnerUserId, type DbConnection } from "@bb/db";
 import type { PluginService } from "../plugins/plugin-service.js";
 import type { ThreadCreateServiceRequestInput } from "./thread-create-request.js";
 
@@ -84,6 +85,12 @@ async function invokeStudioRouterRpc(
         lookup.value,
         input,
         { kind: "client" },
+        {
+          id:
+            typeof (db as Partial<DbConnection>).select === "function"
+              ? getOwnerUserId(db as DbConnection)
+              : "owner",
+        },
         controller.signal,
       )
       .then(

@@ -15,7 +15,11 @@ import type { ExperimentalMessageActionSurface } from "@get-bb/plugin-sdk";
 import { MessageActionSurfaceProvider } from "@/lib/message-action-surface";
 import { nanoid } from "nanoid";
 import type { Environment } from "@bb/domain";
-import type { ThreadResponse, TimelineRow } from "@bb/server-contract";
+import type {
+  ThreadFailedTurn,
+  ThreadResponse,
+  TimelineRow,
+} from "@bb/server-contract";
 import { appendQuoteAndAttachmentsToDraft } from "@get-bb/plugin-sdk/internal/composer-handle";
 import {
   arePromptDraftStatesEqual,
@@ -26,6 +30,9 @@ import {
   type PromptMentionLinkResolver,
 } from "@bb/client-core";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { Button } from "@bb/shared-ui/button";
+import { Icon } from "@bb/shared-ui/icon";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import {
@@ -44,6 +51,7 @@ import { ThreadTimelinePanelLoadingSkeleton } from "@/components/thread/timeline
 import { PluginThreadRail } from "@/components/plugin/PluginThreadRail";
 import { collectConversationRows } from "@/lib/conversation-outline";
 import { TimelineViewportProvider } from "@/lib/timeline-viewport";
+import { useProviderActiveTurnDisplay } from "@/lib/provider-directory-state";
 import { TimelineViewportScrollSource } from "@/lib/timeline-viewport-scroll-source";
 import {
   ThreadContextCard,
@@ -81,6 +89,7 @@ import {
 } from "@/hooks/queries/child-thread-pending-interactions";
 import {
   useEditThreadMessage,
+  useRetryThreadTurn,
   useSendThreadMessage,
 } from "@/hooks/mutations/thread-runtime-mutations";
 import {
@@ -514,6 +523,54 @@ function useComposerFocusRequestKey(
   return focusRequest === undefined ? nonce : `${nonce}:${focusRequest}`;
 }
 
+function FailedTurnNotice({
+  failedTurn,
+  threadId,
+}: {
+  failedTurn: ThreadFailedTurn;
+  threadId: string;
+}) {
+  const retry = useRetryThreadTurn();
+
+  return (
+    <PromptStackCard ariaLabel="Failed turn" className="mb-2 overflow-hidden">
+      <div
+        role="status"
+        className="flex min-h-8 items-center gap-1.5 py-1 pr-1 pl-3 text-xs"
+      >
+        <Icon
+          name="AlertTriangle"
+          className="size-3.5 shrink-0 text-warning-text"
+          aria-hidden="true"
+        />
+        <span className="shrink-0 font-medium text-foreground">
+          {failedTurn.inputAccepted ? "Turn failed" : "Not delivered"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+          {failedTurn.inputAccepted
+            ? "The agent stopped before finishing this turn."
+            : "The agent never received this message."}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 px-2"
+          disabled={retry.isPending}
+          onClick={() =>
+            retry.mutate({
+              threadId,
+              turnRequestId: failedTurn.turnRequestId,
+            })
+          }
+        >
+          {failedTurn.inputAccepted ? "Continue" : "Resend"}
+        </Button>
+      </div>
+    </PromptStackCard>
+  );
+}
+
 export function ThreadScreen({
   composer,
   environment,
@@ -528,6 +585,7 @@ export function ThreadScreen({
     enabled: timelineEnabled,
     threadId: thread.id,
   });
+  const activeTurnDisplay = useProviderActiveTurnDisplay(thread.providerId);
   const transcriptCenteredMinWidth =
     useThreadContextCardTranscriptCenteredMinWidth();
   const pendingInteractionsQuery = useThreadPendingInteractions(thread.id);
@@ -565,6 +623,10 @@ export function ThreadScreen({
     () => new Set(collectConversationRows(timelineRows).map((row) => row.id)),
     [timelineRows],
   );
+  const failedTurn =
+    thread.failedTurn !== null && !thread.failedTurn.retryQueued
+      ? thread.failedTurn
+      : null;
   const isThreadTimelinePending = timelineLoading && timelineRows.length === 0;
 
   const { handleEditSentMessage, inlineMessageEditor, sentMessageEdit } =
@@ -589,6 +651,7 @@ export function ThreadScreen({
       <MessageActionSurfaceProvider value={timelineHost.messageActionSurface}>
         <ThreadTimelineSurface
           activeThinking={timeline.activeThinking}
+          activeTurnDisplay={activeTurnDisplay}
           contextBoundarySeq={timeline.contextBoundarySeq}
           hasOlderTimelineRows={timeline.hasOlderTimelineRows}
           hostConnectionNotice={buildHostConnectionNotice(
@@ -612,6 +675,7 @@ export function ThreadScreen({
           onEditMessage={handleEditSentMessage}
           inlineMessageEditor={inlineMessageEditor}
           onLoadOlderRows={timeline.loadOlderTimelineRows}
+          onPinnedToLatestRows={timeline.releaseRowsAboveLatestWindow}
           onTitleAction={timelineHost.onTitleAction ?? undefined}
           projectId={projectId}
           resolveMentionLink={resolveMentionLink}
@@ -682,6 +746,20 @@ export function ThreadScreen({
   ) : null;
   const promptArea = forkComposerArea(thread.id, bbPromptArea);
 
+  const composerFooter =
+    promptArea !== null ? (
+      <>
+        {failedTurn !== null ? (
+          <FailedTurnNotice
+            key={failedTurn.turnRequestId}
+            failedTurn={failedTurn}
+            threadId={thread.id}
+          />
+        ) : null}
+        {promptArea}
+      </>
+    ) : null;
+
   switch (presentation.kind) {
     case "page":
       return (
@@ -702,7 +780,7 @@ export function ThreadScreen({
               scrollAreaClassName="scroll-pt-4"
               contentClassName="gap-2 pt-4"
               footerClassName="chat-prompt-box"
-              footer={promptArea}
+              footer={composerFooter}
               scrollOverlay={
                 <>
                   <ThreadContextCard />
@@ -725,7 +803,7 @@ export function ThreadScreen({
         <WithoutThreadContextCard>
           <ThreadScreenPanelShell
             presentation={presentation}
-            promptArea={promptArea}
+            promptArea={composerFooter}
             surface={surface}
             threadId={thread.id}
           />
@@ -759,11 +837,18 @@ function ThreadScreenPanelShell({
 }) {
   const { layout, measure, tone } = presentation;
   const surfaceClassName = tone === "sidebar" ? "bg-sidebar" : "bg-background";
-  const maxWidthClassName = measure === "page" ? "max-w-[760px]" : "max-w-none";
+  const pageWidthClassName = "max-w-[760px]";
   const footer = (
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={tone} />
-      <div className="px-4 pb-4 pt-2">{promptArea}</div>
+      <div
+        className={cn(
+          "px-4 pb-4 pt-2",
+          layout === "contained" && ["mx-auto w-full", pageWidthClassName],
+        )}
+      >
+        {promptArea}
+      </div>
     </div>
   );
   if (layout === "document") {
@@ -778,7 +863,7 @@ function ThreadScreenPanelShell({
           className={cn(
             "mx-auto flex w-full min-w-0 flex-col",
             measure === "page" ? "px-4 pb-3 pt-3" : "px-2 pb-3 pt-3",
-            maxWidthClassName,
+            measure === "page" ? pageWidthClassName : "max-w-none",
           )}
         >
           {surface}
@@ -796,10 +881,8 @@ function ThreadScreenPanelShell({
       <BottomAnchoredScrollBody
         key={threadId}
         scrollAreaClassName={cn(surfaceClassName, "scroll-pt-4")}
-        contentClassName={
-          measure === "page" ? "!pb-3 !pt-4" : "!px-2 !pb-3 !pt-4"
-        }
-        maxWidthClassName={maxWidthClassName}
+        contentClassName="!pb-3 !pt-4"
+        maxWidthClassName={pageWidthClassName}
         footer={footer}
         scrollAnchorThreadId={threadId}
       >

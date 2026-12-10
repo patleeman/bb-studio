@@ -22,12 +22,12 @@ import {
   type Handlers,
   members,
 } from "@bb-box/app-kit";
-import { RemoteError } from "@do-code/computers/link";
+import { RemoteError } from "@bb-box/machine-link/link";
 import { Context, Effect, Layer } from "effect";
 import { pairingCode } from "./code.ts";
 import { LIMITS, type MachinesApi } from "./api.ts";
 import { Links, slug } from "./links.ts";
-import { ServerComputer } from "./server-computer.ts";
+import { offWords, ServerComputer } from "./server-computer.ts";
 import { Settings } from "./settings.ts";
 import { type MachineRow, newId, sha256, Store } from "./store.ts";
 import { seers, tell } from "./told.ts";
@@ -163,6 +163,9 @@ export class Operations extends Context.Service<
           ? ("updating" as const)
           : ("outdated" as const);
       };
+      /** Whether it is the server's own computer, turned off here: nothing runs there. */
+      const isOff = (row: MachineRow) =>
+        row.server === 1 && !settings.serverComputer;
       const view = (row: MachineRow, who?: Who) => {
         const said = hello(row);
         return {
@@ -183,6 +186,7 @@ export class Operations extends Context.Service<
           home: row.home,
           jobsDir: typeof said.jobsDir === "string" ? said.jobsDir : null,
           online: links.online(row.id),
+          off: isOff(row) ? offWords(row.name) : null,
           capabilities: {
             jobs: said.jobs === true,
             terminals: said.terminals === true,
@@ -235,6 +239,7 @@ export class Operations extends Context.Service<
             "An app works on a computer for a member it names.",
           );
         }
+        if (isOff(row)) throw new AppError("Unavailable", offWords(row.name));
         if (change && readOnly(row)) {
           throw new AppError("ReadOnly", `${row.name} is read-only.`);
         }
@@ -538,7 +543,23 @@ export class Operations extends Context.Service<
         return bytes;
       };
 
+      const visible = (who: Who) =>
+        store
+          .all<MachineRow>("select * from machine order by created_at")
+          .filter((row) => sees(row, who));
       return Operations.of({
+        "items.list": (_, who) => {
+          const items = visible(who).map((row) => ({
+            label: row.name,
+            path: "/",
+            detail: links.online(row.id) ? "Online" : "Offline",
+            updatedAt: row.changed_at ?? row.created_at,
+          }));
+          return {
+            items,
+            summary: `${items.filter((item) => item.detail === "Online").length} of ${items.length} online`,
+          };
+        },
         list: async ({ settle }, who) => {
           if (settle === true) {
             await serverComputer.settle((id) => {
@@ -547,10 +568,7 @@ export class Operations extends Context.Service<
             });
           }
           return {
-            machines: store
-              .all<MachineRow>("select * from machine order by created_at")
-              .filter((row) => sees(row, who))
-              .map((row) => view(row, who)),
+            machines: visible(who).map((row) => view(row, who)),
           };
         },
         get: ({ machine }, who) => view(seen(machine, who), who),

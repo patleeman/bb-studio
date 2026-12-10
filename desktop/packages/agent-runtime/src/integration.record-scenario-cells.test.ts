@@ -154,6 +154,7 @@ function contributed(value: string): AgentRuntimeContributedEnvEntry[] {
       value,
       reason: "Conformance settings probe",
       source: { core: "machine-environment" },
+      recordValue: false,
     },
   ];
 }
@@ -237,7 +238,8 @@ function supportedLevel(
   const levels = model.supportedReasoningEfforts.map(
     (effort) => effort.reasoningEffort,
   );
-  return (levels.includes(wanted) ? wanted : levels[0]) as ReasoningLevel;
+  if (levels.length === 0 || levels.includes(wanted)) return wanted;
+  return levels[0] as ReasoningLevel;
 }
 
 async function startThread(ctx: Ctx, settings: Settings): Promise<string> {
@@ -288,6 +290,7 @@ async function steer(
   const clientRequestId = nextClientRequestId();
   note(ctx, `turn/steer ${JSON.stringify(settings)}: ${text}`);
   const result = await ctx.runtime.steerTurn({
+    interrupt: true,
     additionalDirectories: [],
     additionalWorkspaceWriteRoots: [],
     threadId,
@@ -302,6 +305,7 @@ async function steer(
     if (result.activeTurnId !== null) {
       note(ctx, `re-steering into ${result.activeTurnId}`);
       const second = await ctx.runtime.steerTurn({
+        interrupt: true,
         additionalDirectories: [],
         additionalWorkspaceWriteRoots: [],
         threadId,

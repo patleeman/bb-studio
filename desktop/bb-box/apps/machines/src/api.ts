@@ -7,7 +7,14 @@
  * decides from the caller what it may touch. Commands, files and jobs refuse a page's call
  * (`via: browser`): a page reaches them through its own app.
  */
-import { defineApi, mutation, query, s, topic } from "@bb-box/app-kit";
+import {
+  workspaceItems,
+  defineApi,
+  mutation,
+  query,
+  s,
+  topic,
+} from "@bb-box/app-kit";
 
 /** A computer, as anyone who may see it is told. */
 const machine = s.object({
@@ -25,7 +32,7 @@ const machine = s.object({
   sharedWith: s.array(s.string()),
   /**
    * What sharing it means, in words for a page to show beside the choice: commands from the
-   * threads of whoever it is shared with run there as the user its program was started by. In a
+   * apps run there for whoever it is shared with as the user its program was started by. In a
    * person's words: no "daemon".
    */
   sharing: s.string(),
@@ -49,6 +56,13 @@ const machine = s.object({
    */
   jobsDir: s.oneOf(s.string(), s.null()),
   online: s.boolean(),
+  /**
+   * Why nothing runs there whatever its program does, in words that start with its name, for a
+   * page to show and an app to pass on; null where it is not so. Only the server's own computer,
+   * on a server started with `BB_MACHINES_SERVER_COMPUTER=0`: it is kept, offline, and every
+   * command, file, job and terminal there is refused (`Unavailable`) with these words.
+   */
+  off: s.oneOf(s.string(), s.null()),
   /** What its program said it can do when it last connected. */
   capabilities: s.object({ jobs: s.boolean(), terminals: s.boolean() }),
   createdAt: s.integer(),
@@ -165,10 +179,16 @@ const FILE_INPUT_BYTES = 2 * 1024 * 1024;
 
 export const machinesApi = defineApi({
   name: "app.bb.machines",
+  description: "Connect and share computers, including the server's own.",
   permissions: {
     use: { title: "Use computers", grantedTo: "member", apps: true },
   },
   operations: {
+    "items.list": query({
+      permission: "use",
+      input: s.object({}),
+      output: workspaceItems,
+    }),
     /**
      * `settle`: where the server's own computer is starting (its program started at most 20 s ago
      * and not yet connected) and the caller sees it, answered once it is online, or at the end of

@@ -17,6 +17,7 @@ import type {
 } from "@bb/server-contract";
 import {
   isBackgroundAgentTaskType,
+  isBackgroundScriptTaskType,
   type ActiveThinking,
   type CompletedTurnDisplay,
   type JsonValue,
@@ -26,7 +27,10 @@ import {
   type ThreadTimelineModelFallback,
   type ThreadTimelinePendingTodos,
 } from "@bb/domain";
-import { readTerminalOutputLines } from "@bb/text-utils";
+import {
+  getFileChangeDiffStats,
+  readTerminalOutputLines,
+} from "@bb/text-utils";
 import type {
   BuildEventProjectionMessagesOptions,
   EventProjectionFileEditChange,
@@ -41,7 +45,6 @@ import {
   durationToCompactString,
   getMessageStartedAt,
 } from "./format-helpers.js";
-import { getFileChangeDiffStats } from "./file-change-summary.js";
 import { getEventProjectionMessageScopeTurnId } from "./message-scope.js";
 import {
   buildEventProjection,
@@ -350,6 +353,18 @@ function buildWorkflowWorkRow(
     usage: message.usage,
     summary: message.summary,
     error: message.error,
+    script:
+      message.script === null
+        ? null
+        : {
+            jobId: message.script.jobId,
+            startedAt: message.script.startedAt ?? null,
+            currentCall: message.script.currentCall ?? null,
+            lastNotice: message.script.lastNotice ?? null,
+            outputTail: message.script.outputTail ?? null,
+            outputBytes: message.script.outputBytes ?? 0,
+            result: message.script.result ?? null,
+          },
     completedAt: message.completedAt,
     ...rowPresentation(message),
   };
@@ -359,8 +374,34 @@ function isDelegationLifecycleChildRow(row: TimelineRow): boolean {
   return (
     row.kind === "work" &&
     row.workKind === "workflow" &&
-    isBackgroundAgentTaskType(row.taskType)
+    (isBackgroundAgentTaskType(row.taskType) ||
+      isBackgroundScriptTaskType(row.taskType))
   );
+}
+
+/**
+ * The background script a call went on as: the script's task hangs under
+ * the call, and the call's row stands for it, so the task has no row of
+ * its own there.
+ */
+function findBackgroundScriptOfCall(
+  projection: EventProjection,
+): TimelineWorkflowMessage | null {
+  let found: TimelineWorkflowMessage | null = null;
+  for (const entry of projection.entries) {
+    const messages =
+      entry.kind === "turn" ? (entry.turn.messages ?? []) : [entry.message];
+    for (const message of messages) {
+      if (
+        message.kind === "workflow" &&
+        isBackgroundScriptTaskType(message.taskType) &&
+        message.script !== null
+      ) {
+        found = message;
+      }
+    }
+  }
+  return found;
 }
 
 function filterDelegationChildRows(childRows: TimelineRow[]): TimelineRow[] {
@@ -449,7 +490,7 @@ function toTimelineFileChange(
         ? null
         : relativizeWorkspacePath(change.movePath, workspaceRoot),
     diff: change.diff ?? null,
-    diffStats: getFileChangeDiffStats(change),
+    diffStats: change.truncation?.diffStats ?? getFileChangeDiffStats(change),
   };
 }
 
@@ -768,6 +809,7 @@ function convertMessage(
         options.omitSettledDelegationChildRows &&
         base.turnId !== null &&
         message.status !== "pending";
+      const script = findBackgroundScriptOfCall(message.childProjection);
       return [
         {
           ...base,
@@ -783,8 +825,17 @@ function convertMessage(
           ...(message.toolArgs === undefined
             ? {}
             : { toolArgs: message.toolArgs }),
-          output: message.output,
+          output: script?.script?.result ?? message.output,
           completedAt: message.completedAt,
+          backgroundScript:
+            script === null || script.script === null
+              ? null
+              : {
+                  itemId: script.itemId,
+                  jobId: script.script.jobId,
+                  status: script.status,
+                  completedAt: script.completedAt,
+                },
           childRows: omitChildRows
             ? hasDelegationChildRows(message.childProjection, childOptions)
               ? null

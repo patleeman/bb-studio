@@ -190,6 +190,10 @@ function getRenderedLineBounds(
 function scrollTargetLine(container: HTMLElement, line: HTMLElement) {
   const viewport = findVirtualizedViewport(container);
   if (viewport === null) return;
+  if (viewport.scrollHeight <= viewport.clientHeight) {
+    line.scrollIntoView({ block: "nearest" });
+    return;
+  }
 
   const lineRect = line.getBoundingClientRect();
   const viewportRect = viewport.getBoundingClientRect();
@@ -230,6 +234,14 @@ function buildLineSelectionText({
   return `${path}:${formatLineRange(startLineNumber, endLineNumber)}\n${selectedText}`;
 }
 
+function withoutFinalLineBreak(contents: string): string {
+  if (contents.endsWith("\r\n")) return contents.slice(0, -2);
+  if (contents.endsWith("\n") || contents.endsWith("\r")) {
+    return contents.slice(0, -1);
+  }
+  return contents;
+}
+
 function BbSourceCode({
   content,
   path,
@@ -245,7 +257,11 @@ function BbSourceCode({
     [cacheKey, content, path],
   );
   const file = useMemo<PierreFileContents>(
-    () => ({ name: path, contents: content, cacheKey: fileCacheKey }),
+    () => ({
+      name: path,
+      contents: withoutFinalLineBreak(content),
+      cacheKey: fileCacheKey,
+    }),
     [content, fileCacheKey, path],
   );
   const preferredTheme = usePreferredTheme();
@@ -273,7 +289,7 @@ function BbSourceCode({
     enabled: onSelectionAddToChat !== undefined,
     onSelectionAddToChat,
   });
-  const baseOptions = useMemo<FileOptions<undefined>>(
+  const baseOptions = useMemo<FileOptions<undefined, undefined>>(
     () => ({
       themeType: preferredTheme,
       theme: codeTheme,

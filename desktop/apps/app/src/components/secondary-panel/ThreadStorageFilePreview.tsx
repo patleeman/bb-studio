@@ -5,7 +5,7 @@ import {
   type FilePreviewState,
   type TextFilePreviewKind,
 } from "./FilePreview";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { MarkdownLocalImageRecheckContext } from "@/components/ui/markdown-local-image-recheck";
 import { BbSourceCodeSplit } from "@/components/code/BbSourceCodeSplit";
 import { hashSourceContents } from "@/components/code/source-code-budget";
@@ -42,6 +42,8 @@ interface SecondaryPanelFilePreviewProps {
   onOpenInEditor?: (path: string) => void;
   onRefresh?: () => void;
   statusLabel?: string | null;
+  headerAccessory?: ReactNode;
+  notFoundMessage?: string;
   localPath?: ForkLocalPath | null;
 }
 
@@ -190,6 +192,8 @@ export function SecondaryPanelFilePreview({
   onOpenInEditor,
   onRefresh,
   statusLabel = null,
+  headerAccessory = null,
+  notFoundMessage,
   localPath = null,
 }: SecondaryPanelFilePreviewProps) {
   const requestCodeWorkers = useRequestPierreWorkerPool();
@@ -233,6 +237,8 @@ export function SecondaryPanelFilePreview({
           state.kind === "ready" ? markdownLinkRouting : undefined
         }
         statusLabel={statusLabel}
+        headerAccessory={headerAccessory}
+        {...(notFoundMessage === undefined ? {} : { notFoundMessage })}
         state={state}
       />
     </ForkFolderFallback>

@@ -14,6 +14,7 @@ import type {
   PromptInput,
   ReasoningLevel,
   SessionOptionSelections,
+  ThreadEventTokenUsageBreakdown,
   ThreadSessionOption,
 } from "@bb/domain";
 import { acpLaunchSpecSchema, type AcpLaunchSpec } from "../launch-spec.js";
@@ -86,9 +87,12 @@ import {
   grokContextWindowSizeFromSessionModels,
   resolveAcpDialect,
   type AcpDialect,
-  type AcpModelCatalogSettle,
   type AcpNativeQuestion,
 } from "../dialect.js";
+import {
+  nextPromptTokenUsage,
+  promptUsageFromResult,
+} from "../prompt-usage.js";
 import type { AcpMaintenanceDialect } from "./provider-maintenance.js";
 import { describeAcpSignIn } from "../auth-guidance.js";
 import {
@@ -156,6 +160,12 @@ import {
   type AcpAgentRequestResponder,
 } from "./agent-connection.js";
 import type { AcpAgentCapabilities } from "../client/capabilities.js";
+import {
+  SESSION_STEERING,
+  type AcpSessionSteering,
+  type AcpSteerAgent,
+  type AcpSteerOutcome,
+} from "../steering.js";
 import { ACP_RESOURCE_NOT_FOUND_CODE } from "../client/acp-client.js";
 import {
   createAcpSessionModel,
@@ -182,6 +192,7 @@ import {
   type AcpNativeModelSupport,
   type AgentModelCatalog,
 } from "./model-catalog.js";
+import { bridgeProxyTools, planBridgeToolListing } from "./deferred-tools.js";
 import {
   ACP_BRIDGE_MCP_SERVER_NAME,
   buildAcpMcpServerConfig,
@@ -191,6 +202,7 @@ import {
 } from "./tool-proxy-mcp.js";
 import {
   readWorkspaceMcpServers,
+  toContributedMcpServers,
   type AcpSessionMcpServer,
 } from "./workspace-mcp-servers.js";
 
@@ -207,10 +219,12 @@ interface PendingAcpPermission {
 
 interface AcpPendingTurnInput {
   clientRequestId: string;
+  accepted: boolean;
   input: PromptInput[];
   requestId: AcpBridgeRequestId | null;
   options: BridgeExecutionOptions;
   source: "turn" | "steer";
+  interrupt: boolean;
 }
 
 interface AcpNativeConfigState {
@@ -247,14 +261,19 @@ interface AcpThreadSession {
   openExtensionCompactionIds: Map<string, string>;
   awaitingLateCompactionReport: boolean;
   queuedInputs: AcpPendingTurnInput[];
+  steering: AcpSessionSteering | undefined;
+  steersInFlight: Set<Promise<void>>;
+  promptOptions: BridgeExecutionOptions | undefined;
   promptRequestPending: boolean;
   cancelRequested: boolean;
+  steerCancelHeld: boolean;
   turnStartedAtMs: number | undefined;
   rebuildBeforeNextPrompt: AcpSessionRebuildCause | null;
   loading: boolean;
   loadingSessionId: string | undefined;
   pendingLoadUsageUpdate: AcpUsageUpdate | undefined;
   grokContextWindowSize: number | undefined;
+  promptUsageTotal: ThreadEventTokenUsageBreakdown | null;
   stopping: boolean;
   turnSettled: Promise<void> | undefined;
   pendingPermissions: Set<PendingAcpPermission>;
@@ -301,6 +320,7 @@ const unrestoredThreads = new Map<
     construction: AcpSessionParams;
     providerThreadId: string;
     instructionsPending: boolean;
+    promptUsageTotal: ThreadEventTokenUsageBreakdown | null;
   }
 >();
 const pendingRuntimeRequests = new Map<
@@ -438,6 +458,26 @@ function emitGrokContextWindow(session: AcpThreadSession, used: number): void {
   ]);
 }
 
+function emitPromptTokenUsage(
+  session: AcpThreadSession,
+  result: unknown,
+): void {
+  const usage = promptUsageFromResult(result);
+  if (usage === undefined) {
+    return;
+  }
+  const { last, total } = nextPromptTokenUsage(session.promptUsageTotal, usage);
+  session.promptUsageTotal = total;
+  sendThreadDeltas(session.bbThreadId, [
+    {
+      kind: "usage",
+      last,
+      total,
+      modelContextWindow: session.model.snapshot().usage?.size ?? null,
+    },
+  ]);
+}
+
 function emitForSession(
   session: AcpThreadSession,
   method: string,
@@ -450,6 +490,13 @@ function emitForSession(
       { threadId: session.bbThreadId },
     ),
   );
+  releaseHeldSteerCancel(session);
+}
+
+function releaseHeldSteerCancel(session: AcpThreadSession): void {
+  if (session.steerCancelHeld) {
+    requestSteerCancel(session);
+  }
 }
 
 function emitSessionError(session: AcpThreadSession, message: string): void {
@@ -469,8 +516,10 @@ function emitSessionError(session: AcpThreadSession, message: string): void {
   });
 }
 
-function resolveBridgeProcessArgsForMcpServer(): string[] {
-  return [...process.execArgv, fileURLToPath(import.meta.url), "--mcp-stdio"];
+function resolveBridgeProcessArgsForMcpServer(
+  mode: "--mcp-stdio" | "--mcp-http-proxy",
+): string[] {
+  return [...process.execArgv, fileURLToPath(import.meta.url), mode];
 }
 
 function resolveBridgeProcessEnvForMcpServer(): AcpMcpServerConfig["env"] {
@@ -514,7 +563,11 @@ async function forwardDynamicToolCall(
 
   const controller = new AbortController();
   session.pendingToolCalls.add(controller);
-  session.translator.noteInjectedToolCall(session.bbThreadId, args.tool);
+  session.translator.noteInjectedToolCall(
+    session.bbThreadId,
+    args.tool,
+    args.arguments,
+  );
   try {
     const result = await sendRuntimeRequest(
       "item/tool/call",
@@ -632,11 +685,32 @@ async function buildSessionMcpServers(args: {
   capabilities: AcpAgentCapabilities;
   warn: (summary: string) => void;
 }): Promise<AcpSessionMcpServer[]> {
+  const contributedServers = toContributedMcpServers({
+    mcpServers: args.params.mcpServers ?? [],
+    capabilities: args.capabilities.mcp,
+    reservedNames: new Set([ACP_BRIDGE_MCP_SERVER_NAME]),
+    stdioProxy: ({ name, url, headers }) => ({
+      name,
+      command: process.execPath,
+      args: resolveBridgeProcessArgsForMcpServer("--mcp-http-proxy"),
+      env: [
+        ...resolveBridgeProcessEnvForMcpServer(),
+        { name: "BB_ACP_MCP_HTTP", value: JSON.stringify({ url, headers }) },
+      ],
+    }),
+    log: (message) =>
+      process.stderr.write(
+        `acp bridge: ${message} for thread "${args.params.threadId}"\n`,
+      ),
+  });
   const workspaceServers = await readWorkspaceMcpServers({
     cwd: args.params.cwd,
     env: args.env,
     capabilities: args.capabilities.mcp,
-    reservedNames: new Set([ACP_BRIDGE_MCP_SERVER_NAME]),
+    reservedNames: new Set([
+      ACP_BRIDGE_MCP_SERVER_NAME,
+      ...contributedServers.map((server) => server.name),
+    ]),
     warn: args.warn,
   });
   if (workspaceServers.length > 0) {
@@ -645,9 +719,11 @@ async function buildSessionMcpServers(args: {
     );
   }
   const bridgeServer = await buildDynamicToolMcpServer(args.params);
-  return bridgeServer === null
-    ? workspaceServers
-    : [bridgeServer, ...workspaceServers];
+  return [
+    ...(bridgeServer === null ? [] : [bridgeServer]),
+    ...contributedServers,
+    ...workspaceServers,
+  ];
 }
 
 async function buildDynamicToolMcpServer(
@@ -659,8 +735,9 @@ async function buildDynamicToolMcpServer(
   }
   const bridge = await ensureDynamicToolBridge();
   const config = buildAcpMcpServerConfig({
-    bridgeArgs: resolveBridgeProcessArgsForMcpServer(),
+    bridgeArgs: resolveBridgeProcessArgsForMcpServer("--mcp-stdio"),
     command: process.execPath,
+    deferTools: params.deferBridgeTools,
     dynamicTools,
     host: bridge.host,
     port: bridge.port,
@@ -1189,19 +1266,12 @@ function settleDeclaredSessionOptions(key: string): ThreadSessionOption[] {
   return [];
 }
 
-interface DiscoveryConfigUpdates {
-  record(method: string, params: unknown): void;
-  latest(sessionId: string): readonly AcpConfigOption[] | undefined;
-  settle(sessionId: string, settle: AcpModelCatalogSettle): Promise<void>;
-}
-
-function watchDiscoveryConfigUpdates(): DiscoveryConfigUpdates {
-  const latestBySession = new Map<
-    string,
-    { configOptions: readonly AcpConfigOption[]; receivedAt: number }
-  >();
+function watchDiscoveryConfigUpdates() {
+  const latestBySession = new Map<string, readonly AcpConfigOption[]>();
+  let checkForUpdate: (() => void) | undefined;
+  let closed = false;
   return {
-    record(method, params) {
+    record(method: string, params: unknown) {
       if (method !== "session/update") {
         return;
       }
@@ -1216,30 +1286,44 @@ function watchDiscoveryConfigUpdates(): DiscoveryConfigUpdates {
         notification.data.update,
       );
       if (state.success && state.data.configOptions) {
-        latestBySession.set(notification.data.sessionId, {
-          configOptions: state.data.configOptions,
-          receivedAt: Date.now(),
-        });
-      }
-    },
-    latest(sessionId) {
-      return latestBySession.get(sessionId)?.configOptions;
-    },
-    async settle(sessionId, { quietMs, maxMs }) {
-      const startedAt = Date.now();
-      const deadline = startedAt + maxMs;
-      for (;;) {
-        const lastUpdateAt = Math.max(
-          startedAt,
-          latestBySession.get(sessionId)?.receivedAt ?? startedAt,
+        latestBySession.set(
+          notification.data.sessionId,
+          state.data.configOptions,
         );
-        const wakeAt = Math.min(deadline, lastUpdateAt + quietMs);
-        const remainingMs = wakeAt - Date.now();
-        if (remainingMs <= 0) {
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, remainingMs));
+        checkForUpdate?.();
       }
+    },
+    latest(sessionId: string) {
+      return latestBySession.get(sessionId);
+    },
+    close() {
+      closed = true;
+      checkForUpdate?.();
+    },
+    async waitForModelUpdate(
+      sessionId: string,
+      initialModelIds: ReadonlySet<string>,
+      timeoutMs: number,
+    ) {
+      await new Promise<void>((resolve) => {
+        const timeout = setTimeout(resolve, timeoutMs);
+        checkForUpdate = () => {
+          const options = findAcpModelConfigOption(
+            latestBySession.get(sessionId),
+          )?.options;
+          if (
+            closed ||
+            (options !== undefined &&
+              (options.length !== initialModelIds.size ||
+                options.some(({ value }) => !initialModelIds.has(value))))
+          ) {
+            clearTimeout(timeout);
+            resolve();
+          }
+        };
+        checkForUpdate();
+      });
+      checkForUpdate = undefined;
     },
   };
 }
@@ -1280,7 +1364,7 @@ async function loadSessionDiscoveredModels(
     onRequest: (_method, _params, responder) => {
       responder.error(-32601, "ACP model discovery does not support requests");
     },
-    onExit: () => {},
+    onExit: () => configUpdates.close(),
   });
 
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -1324,10 +1408,16 @@ async function loadSessionDiscoveredModels(
       timeout = undefined;
     }
 
-    if (dialect.modelCatalogSettle !== undefined) {
-      await configUpdates.settle(
+    if (dialect.modelCatalogUpdateTimeoutMs !== undefined) {
+      const modelOption = findAcpModelConfigOption(newSession.configOptions);
+      const initialModelIds = new Set(
+        modelOption?.options?.map(({ value }) => value) ??
+          newSession.models?.availableModels?.map(({ modelId }) => modelId),
+      );
+      await configUpdates.waitForModelUpdate(
         newSession.sessionId,
-        dialect.modelCatalogSettle,
+        initialModelIds,
+        dialect.modelCatalogUpdateTimeoutMs,
       );
     }
     const configOptions =
@@ -1942,17 +2032,25 @@ function buildPromptContentBlocks(
   session: AcpThreadSession,
   input: PromptInput[],
 ): AcpContentBlock[] {
-  const blocks: AcpContentBlock[] = [];
-
   const instructions = session.pendingInstructions;
-  if (instructions) {
-    session.pendingInstructions = undefined;
-    blocks.push({
+  if (!instructions) {
+    return buildInputContentBlocks(session, input);
+  }
+  session.pendingInstructions = undefined;
+  return [
+    {
       type: "text",
       text: `${SYSTEM_INSTRUCTIONS_OPEN_TAG}\n${instructions}\n</system_instructions>`,
-    });
-  }
+    },
+    ...buildInputContentBlocks(session, input),
+  ];
+}
 
+function buildInputContentBlocks(
+  session: AcpThreadSession,
+  input: PromptInput[],
+): AcpContentBlock[] {
+  const blocks: AcpContentBlock[] = [];
   for (const item of input) {
     switch (item.type) {
       case "text":
@@ -2132,6 +2230,7 @@ function handleElicitationRequest(
   }
   const withdrawal = new AbortController();
   session.pendingElicitations.set(responder, withdrawal);
+  releaseHeldSteerCancel(session);
   void sendRuntimeRequest(
     BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
     {
@@ -2293,6 +2392,7 @@ function handlePermissionRequest(
     openAgentTurn(session);
   }
   session.pendingPermissions.add(pending);
+  releaseHeldSteerCancel(session);
   void sendRuntimeRequest(
     BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
     {
@@ -2344,7 +2444,13 @@ function namesSessionBridgeTool(
     return false;
   }
   const name = toolCall.name;
-  return (session.construction.dynamicTools ?? []).some(
+  const tools = session.construction.dynamicTools ?? [];
+  return [
+    ...tools,
+    ...bridgeProxyTools(
+      planBridgeToolListing(tools, session.construction.deferBridgeTools),
+    ),
+  ].some(
     (tool) =>
       name === `mcp_${ACP_BRIDGE_MCP_SERVER_NAME}_${tool.name}` ||
       name === `mcp__${ACP_BRIDGE_MCP_SERVER_NAME}__${tool.name}`,
@@ -2433,7 +2539,7 @@ async function handleFsWriteTextFile(
   ) {
     responder.error(
       -32000,
-      `File writes outside the workspace are denied by BB's accept-edits permission mode: ${parsed.data.path}`,
+      `File writes outside the thread's folders are denied by BB's accept-edits permission mode: ${parsed.data.path}`,
     );
     return;
   }
@@ -2578,7 +2684,15 @@ async function startAgentSession(
       fileCreatedSince(path, session.turnStartedAtMs),
   });
   translator.configureInjectedTools(
-    (params.dynamicTools ?? []).map((tool) => ({
+    [
+      ...(params.dynamicTools ?? []),
+      ...bridgeProxyTools(
+        planBridgeToolListing(
+          params.dynamicTools ?? [],
+          params.deferBridgeTools,
+        ),
+      ),
+    ].map((tool) => ({
       name: tool.name,
       ...(tool.presentation === undefined
         ? {}
@@ -2636,6 +2750,7 @@ async function startAgentSession(
       handleAgentNotification(session, method, notificationParams),
     onRequest: (method, requestParams, responder) =>
       handleAgentRequest(session, method, requestParams, responder),
+    isSessionIdle: () => session.activePromptKind === null,
     onExit: (info) => {
       const wasCurrent = sessionsByBbThreadId.get(bbThreadId) === session;
       cancelPendingPermissions(session);
@@ -2643,12 +2758,14 @@ async function startAgentSession(
         removeSession(session);
         return;
       }
-      emitSessionError(
-        session,
-        `ACP agent "${agentLabel}" exited unexpectedly` +
-          `${info.code !== null ? ` (code ${info.code})` : ""}` +
-          `${info.stderrTail ? `: ${info.stderrTail}` : ""}`,
-      );
+      if (!connection.exitedCleanlyWhileIdle) {
+        emitSessionError(
+          session,
+          `ACP agent "${agentLabel}" exited unexpectedly` +
+            `${info.code !== null ? ` (code ${info.code})` : ""}` +
+            `${info.stderrTail ? `: ${info.stderrTail}` : ""}`,
+        );
+      }
       setActivePromptKind(session, null);
     },
   });
@@ -2683,14 +2800,19 @@ async function startAgentSession(
     openExtensionCompactionIds: new Map(),
     awaitingLateCompactionReport: false,
     queuedInputs: [],
+    steering: undefined,
+    steersInFlight: new Set(),
+    promptOptions: undefined,
     promptRequestPending: false,
     cancelRequested: false,
+    steerCancelHeld: false,
     turnStartedAtMs: undefined,
     rebuildBeforeNextPrompt: null,
     loading: false,
     loadingSessionId: undefined,
     pendingLoadUsageUpdate: undefined,
     grokContextWindowSize: undefined,
+    promptUsageTotal: null,
     stopping: false,
     turnSettled: undefined,
     pendingPermissions: new Set(),
@@ -2708,6 +2830,9 @@ async function startAgentSession(
       elicitation: true,
     });
     session.capabilities = capabilities;
+    session.steering = capabilities.steering
+      ? SESSION_STEERING
+      : dialect.steering?.(capabilities);
     await authenticateAcpAgent({
       connection,
       env: childEnv,
@@ -3064,6 +3189,7 @@ function agentTurnHasOpenWork(session: AcpThreadSession): boolean {
   return (
     session.pendingPermissions.size > 0 ||
     session.pendingElicitations.size > 0 ||
+    session.pendingToolCalls.size > 0 ||
     session.openAgentCompactionIds.size > 0 ||
     session.model.hasUnfinishedToolCalls()
   );
@@ -3312,6 +3438,86 @@ async function releaseSession(session: AcpThreadSession): Promise<void> {
   removeSession(session);
 }
 
+function deliverSteer(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+): void {
+  const steering = session.steering;
+  const prompt = buildInputContentBlocks(session, pending.input);
+  if (
+    steering === undefined ||
+    !canSteerRunningPrompt(session, pending) ||
+    !steering.takes(prompt)
+  ) {
+    session.queuedInputs.push(pending);
+    if (pending.interrupt) {
+      requestSteerCancel(session);
+    }
+    return;
+  }
+  const delivery = pushSteer(session, steering, pending, prompt).finally(() => {
+    session.steersInFlight.delete(delivery);
+  });
+  session.steersInFlight.add(delivery);
+}
+
+function canSteerRunningPrompt(
+  session: AcpThreadSession,
+  pending: AcpPendingTurnInput,
+): boolean {
+  return (
+    session.promptRequestPending &&
+    !session.stopping &&
+    !session.cancelRequested &&
+    !session.connection.exited &&
+    session.queuedInputs.length === 0 &&
+    isDeepStrictEqual(pending.options, session.promptOptions)
+  );
+}
+
+function steerAgent(session: AcpThreadSession): AcpSteerAgent {
+  return {
+    sessionId: session.providerThreadId,
+    request: (method, params, resultSchema) =>
+      session.connection.request({ method, params, resultSchema }),
+  };
+}
+
+async function pushSteer(
+  session: AcpThreadSession,
+  steering: AcpSessionSteering,
+  pending: AcpPendingTurnInput,
+  prompt: AcpContentBlock[],
+): Promise<void> {
+  let outcome: AcpSteerOutcome;
+  try {
+    outcome = await steering.send(steerAgent(session), {
+      prompt,
+      accept: () => acceptTurnInput(session, pending),
+    });
+  } catch {
+    outcome = "refused";
+  }
+  if (outcome === "injected") {
+    acceptTurnInput(session, pending);
+    return;
+  }
+  if (session.stopping || session.activePromptKind !== "turn") {
+    dropTurnInput(pending, "ACP turn ended before the steer was sent");
+    return;
+  }
+  session.queuedInputs.push(pending);
+  if (outcome === "refused" && pending.interrupt) {
+    requestSteerCancel(session);
+  }
+}
+
+async function settleSteersInFlight(session: AcpThreadSession): Promise<void> {
+  while (session.steersInFlight.size > 0) {
+    await Promise.all(session.steersInFlight);
+  }
+}
+
 function requestSteerCancel(session: AcpThreadSession): void {
   if (
     session.stopping ||
@@ -3319,8 +3525,14 @@ function requestSteerCancel(session: AcpThreadSession): void {
     !session.promptRequestPending ||
     session.connection.exited
   ) {
+    session.steerCancelHeld = false;
     return;
   }
+  if (toolCallRunning(session)) {
+    session.steerCancelHeld = true;
+    return;
+  }
+  session.steerCancelHeld = false;
   session.cancelRequested = true;
   cancelPendingPermissions(session);
   session.connection.notify("session/cancel", {
@@ -3328,10 +3540,22 @@ function requestSteerCancel(session: AcpThreadSession): void {
   });
 }
 
+function toolCallRunning(session: AcpThreadSession): boolean {
+  return (
+    session.pendingPermissions.size === 0 &&
+    session.pendingElicitations.size === 0 &&
+    session.translator.hasOpenToolCalls({ threadId: session.bbThreadId })
+  );
+}
+
 function acceptTurnInput(
   session: AcpThreadSession,
   pending: AcpPendingTurnInput,
 ): void {
+  if (pending.accepted) {
+    return;
+  }
+  pending.accepted = true;
   sendThreadDeltas(session.bbThreadId, [
     { kind: "input.accepted", clientRequestId: pending.clientRequestId },
   ]);
@@ -3375,6 +3599,7 @@ function finishTurn(
   dropQueuedTurnInputs(session, "ACP turn ended before the steer was sent");
   session.promptRequestPending = false;
   session.cancelRequested = false;
+  session.promptOptions = undefined;
   emitForSession(session, ACP_TURN_COMPLETED_METHOD, {
     threadId: session.bbThreadId,
     stopReason,
@@ -3492,6 +3717,8 @@ function runTurn(
         session.turnStartedAtMs ??= Date.now();
         for (;;) {
           session.promptRequestPending = true;
+          session.steerCancelHeld = false;
+          session.promptOptions = pending.options;
           const promptResult = session.connection.request({
             method: "session/prompt",
             params: { sessionId: session.providerThreadId, prompt },
@@ -3501,12 +3728,13 @@ function runTurn(
             inputAccepted = true;
             acceptTurnInput(session, pending);
           }
-          if (session.queuedInputs.length > 0) {
+          if (session.queuedInputs.some((queued) => queued.interrupt)) {
             requestSteerCancel(session);
           }
           try {
             const result = await promptResult;
             stopReason = result.stopReason;
+            emitPromptTokenUsage(session, result);
             const grokUsage = grokContextUsageFromPromptResult(result);
             if (grokUsage !== undefined) {
               emitGrokContextWindow(session, grokUsage.used);
@@ -3556,6 +3784,7 @@ function runTurn(
         return;
       }
       session.promptRequestPending = false;
+      await settleSteersInFlight(session);
 
       if (!session.stopping) {
         const next = session.queuedInputs.shift();
@@ -3731,7 +3960,9 @@ async function rebuildAgentSession(
 ): Promise<AcpThreadSession> {
   const previousProviderThreadId = session.providerThreadId;
   const reason = session.connection.exited
-    ? "The ACP agent exited unexpectedly; its session was rebuilt before continuing."
+    ? session.connection.exitedCleanlyWhileIdle
+      ? "The ACP agent exited while idle; its session was rebuilt before continuing."
+      : "The ACP agent exited unexpectedly; its session was rebuilt before continuing."
     : session.rebuildBeforeNextPrompt === "cancel-error"
       ? "The ACP agent failed during cancellation; its session was rebuilt before continuing."
       : session.rebuildBeforeNextPrompt === "lost-session"
@@ -3763,6 +3994,7 @@ async function rebuildAgentSession(
       construction,
       providerThreadId: previousProviderThreadId,
       instructionsPending,
+      promptUsageTotal: session.promptUsageTotal,
     });
     if (continuingTurn) {
       const message = error instanceof Error ? error.message : String(error);
@@ -3778,6 +4010,7 @@ async function rebuildAgentSession(
   for (const grant of session.sessionGrants) {
     replacement.sessionGrants.add(grant);
   }
+  replacement.promptUsageTotal = session.promptUsageTotal;
   sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
     threadId: session.bbThreadId,
     providerThreadId: replacement.providerThreadId,
@@ -3801,6 +4034,7 @@ async function restoreUnrestoredThread(
     continuesTurn: false,
     instructionsPending: unrestored.instructionsPending,
   });
+  replacement.promptUsageTotal = unrestored.promptUsageTotal;
   sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
     threadId: bbThreadId,
     providerThreadId: replacement.providerThreadId,
@@ -3840,6 +4074,7 @@ function startCompaction(
 
   session.turnSettled = promptResult
     .then((result) => {
+      emitPromptTokenUsage(session, result);
       const grokUsage = grokContextUsageFromPromptResult(result);
       if (grokUsage !== undefined) {
         emitGrokContextWindow(session, grokUsage.used);
@@ -4330,6 +4565,7 @@ async function handleRequest(
           steerMode: "queue",
           skills: { configure: true },
           commands: { list: false },
+          mcpServers: { http: true },
         },
       };
       sendResult(request.id, result);
@@ -4434,6 +4670,7 @@ async function handleRequest(
         dialectId: decodeDialectId(params.options.providerOptions),
         cwd: params.cwd,
         dynamicTools: params.dynamicTools,
+        mcpServers: params.mcpServers,
         options: {
           ...params.options,
           skillRoots: configuredSkillRoots ?? undefined,
@@ -4505,10 +4742,12 @@ async function handleRequest(
       }
       const pending: AcpPendingTurnInput = {
         clientRequestId: params.clientRequestId,
+        accepted: false,
         input: params.input,
         requestId: request.id,
         options: params.options,
         source: "turn",
+        interrupt: true,
       };
       if (isStandaloneBuiltinCompactCommand(params.input)) {
         startCompaction(session, pending);
@@ -4531,10 +4770,12 @@ async function handleRequest(
           session,
           {
             clientRequestId: params.clientRequestId,
+            accepted: false,
             input: params.input,
             requestId: null,
             options: params.options,
             source: "steer",
+            interrupt: params.interrupt ?? true,
           },
           true,
         );
@@ -4547,14 +4788,15 @@ async function handleRequest(
         });
         return;
       }
-      session.queuedInputs.push({
+      deliverSteer(session, {
         clientRequestId: params.clientRequestId,
+        accepted: false,
         input: params.input,
         requestId: null,
         options: params.options,
         source: "steer",
+        interrupt: params.interrupt ?? true,
       });
-      requestSteerCancel(session);
       sendResult(request.id, { threadId: params.threadId });
       return;
     }
@@ -4682,6 +4924,13 @@ function shutdownBridge(): void {
 
 if (process.argv.includes("--mcp-stdio")) {
   runAcpDynamicToolMcpServer();
+} else if (process.argv.includes("--mcp-http-proxy")) {
+  void import("./http-mcp-proxy.js")
+    .then(({ runHttpMcpProxy }) => runHttpMcpProxy())
+    .catch(() => {
+      process.stderr.write("ACP MCP HTTP proxy could not start\n");
+      process.exitCode = 1;
+    });
 }
 
 export const experimental_providerBridge = experimental_defineProviderBridge({

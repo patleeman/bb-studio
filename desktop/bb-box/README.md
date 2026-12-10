@@ -1,12 +1,10 @@
 # bb box
 
-A workspace for a team and its agents, run by one command on your own computer. A workspace is a
-set of apps: each app is a backend with a declared API and, if it has one, a frontend shown in
-the workspace's page. Apps use each other's public APIs, and every call carries who made it. The
-package holds two apps: Do Code (a coding agent that lives on the server, its threads shared by
-everyone in the workspace) and Machines (the computers its threads run commands on, the server's
-own among them). It is not published; the tarball has a README of its own
-(`package/src/README.md`).
+A workspace for a team, run by one command on your own computer. Apps run on the server,
+declare their APIs, and can show a page in the workspace. Calls carry who made them.
+The package comes with **Machines**, where members connect computers and choose who can use
+them. The tarball is published to the [bb-box-main prerelease](https://github.com/get-bb/bb/releases/tag/bb-box-main),
+not to npm.
 
 ## Run it
 
@@ -39,12 +37,17 @@ Open http://127.0.0.1:4500/setup/<token> to make the owner's account.
   without `BB_BOX_TRUST_PROXY`).
   Use https: on plain http on a name that is not loopback, browsers hold some things back, and
   the platform says so as it starts.
-- **Do Code**: open Do Code, start a thread, send a message. Everyone sees a shared thread and
-  the reply as it is written. With no model, an echo model answers `You said: ...`.
-- **A real model**: sign in to one in Do Code's settings (Models), or start it with
-  `OPENROUTER_API_KEY` set.
-- **The data** is in `~/.bb-box` (`BB_BOX_DATA` moves it): accounts, the signing key, and each
-  app's own data in `apps/<app>/`.
+- **Sign in with GitHub**: start it with `BB_BOX_GITHUB_CLIENT_ID` and
+  `BB_BOX_GITHUB_CLIENT_SECRET` of a GitHub OAuth app whose callback is
+  `<BB_BOX_URL>/shell/auth/callback/github` (one app per server: it has one callback). The
+  setup link and invitations still decide who gets in; the package's README has the steps.
+- **Machines**: open Machines from the rail to see the server's computer, connect another,
+  or share one with others in the workspace.
+- **The data** is in `~/.bb-box` (`BB_BOX_DATA` moves it): accounts, the signing key, each
+  app's own data in `apps/<app>/`, and the versions of apps the owner installed in
+  `versions/<app>/<n>/`.
+- **Apps**: the owner can replace, roll back or remove Machines, and install other apps from
+  Settings, Apps. `BB_BOX_APPS` names a folder of apps to use instead of the package's.
 - **The port** is 4500; `--port <n>`, `--port=<n>` or `PORT` changes it. A port in use is
   refused with a sentence.
 - **A data folder it cannot use** (a file where the folder should be, a folder it cannot write
@@ -60,18 +63,14 @@ Open http://127.0.0.1:4500/setup/<token> to make the owner's account.
 ## Work on it
 
 This folder is a pnpm workspace of its own, apart from the repository's root workspace, with its
-own lockfile. It needs Node 24 and pnpm 11. Run pnpm only from inside this folder.
+own lockfile. It needs Node 24 and pnpm 12. Run pnpm only from inside this folder.
 
 ```
 pnpm install
 pnpm check            # oxfmt check, oxlint, typecheck, build, tests (about 3 minutes)
-pnpm check:package    # packs the package, installs it with npm outside the repository, and
-                      # runs its tests against it: the command, and the two-person scenario
-                      # on Do Code in three browsers
-                      # BB_BOX_ENGINES=chromium before either: browser tests in Chromium
-                      # only, but for those that exist because engines differ (AGENTS.md)
-pnpm check:all        # the formatting, lint and types once, one build, then the tests of
-                      # check, check:package, check:do-code and check:do-code-web
+pnpm check:package    # installs the tarball outside the repo and tests the installed command
+                      # and Machines, including two people using it from their browsers
+pnpm check:all        # builds once and runs both suites
 pnpm pack:package     # writes package/bb-box-0.1.0.tgz
 pnpm format           # oxfmt, in place
 ```
@@ -81,13 +80,12 @@ Ports: `pnpm check` takes sixty from `BB_BOX_TEST_PORT` (default 20900), and
 different bases.
 
 From source, without packing: `pnpm build`, then `pnpm start` in `platform/` (it runs the
-TypeScript directly, with `hello` beside Do Code).
+TypeScript directly, with Machines and the Hello test app).
 
 | Folder                                 | What                                                                                                 |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | [platform/](platform/)                 | Sign-in, members, running apps, the router, events, the shell                                        |
-| [apps/do-code/](apps/do-code/)         | Do Code as an app: its backend (`../do-code/`) and its page                                          |
-| [do-code/](do-code/)                   | Do Code's own packages, carried from its repository                                                  |
+| [apps/machines/](apps/machines/)       | Connect and share computers                                                                          |
 | [apps/hello/](apps/hello/)             | The proof app the platform's tests use; not in the package                                           |
 | [packages/app-kit/](packages/app-kit/) | For apps in TypeScript: declare an API, check identity, typed calls and events                       |
 | [packages/ui/](packages/ui/)           | bb box's look for a page, the shell's and every app's: Astryx set up once, and the pieces they share |
@@ -103,6 +101,8 @@ The package's name is in one place, `package/package.json`; its command is the s
 - [docs/protocol/](docs/protocol/): the contract between the platform and apps, in four pages
 - [docs/app-page.md](docs/app-page.md): an app's page, with `@bb-box/ui` and app-kit's React hooks
 - [docs/what-is-left.md](docs/what-is-left.md): what bb box does not do yet, against the plan
+- [docs/installing-apps.md](docs/installing-apps.md): how the set of apps changes while it runs, and the steps to build it
+- [docs/restyle.md](docs/restyle.md): the restyle, bb box in the look of BB (the brief now)
 
 This folder follows the repository's formatting: the same `oxfmt` version and options as the
 root (80 columns, Markdown included), so the root's format check and `pnpm format:check` here

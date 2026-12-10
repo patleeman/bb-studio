@@ -5,12 +5,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createPluginArtifact,
-  getInstalledPluginRegistration,
+  getInstalledPlugin,
   getPluginArtifact,
   getPluginKvValue,
   getPluginSettingsValues,
   listPluginSchedules,
-  markInstalledPluginRemoved,
   setPluginKvValue,
   setPluginSettingsValues,
   upsertInstalledPlugin,
@@ -218,7 +217,7 @@ describe("BB Studio's bundled plugins", () => {
     await service.start();
 
     for (const [id, name] of [["studio", "bb-studio"]] as const) {
-      expect(getInstalledPluginRegistration(db, id)).toMatchObject({
+      expect(getInstalledPlugin(db, id)).toMatchObject({
         source: `builtin:${name}`,
         provenance: "builtin",
         sourceKind: "builtin",
@@ -265,7 +264,7 @@ describe("BB Studio's bundled plugins", () => {
     await expect(
       service.install(`git:${repo}@main`, { kind: "root" }),
     ).rejects.toThrowError(/reserved by the bundled plugin "bb-studio"/);
-    expect(getInstalledPluginRegistration(db, "studio")).toBeUndefined();
+    expect(getInstalledPlugin(db, "studio")).toBeUndefined();
     expect(loads()).toEqual([]);
   });
 
@@ -291,7 +290,7 @@ describe("BB Studio's bundled plugins", () => {
     );
     await service.start();
 
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       source: `path:${pathRoot}`,
       sourceKind: "path",
       rootDir: pathRoot,
@@ -330,12 +329,11 @@ describe("BB Studio's bundled plugins", () => {
     );
     await service.start();
 
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       source: "builtin:bb-studio",
       sourceKind: "builtin",
       rootDir: join(bundledRoot, "bb-studio"),
       enabled: true,
-      removedAt: null,
     });
     expect(loads()).toEqual(["studio:bundled"]);
     const studio = service.list().find((plugin) => plugin.id === "studio");
@@ -344,46 +342,6 @@ describe("BB Studio's bundled plugins", () => {
       statusDetail: `bundled copy; path:${pathRoot} was not found`,
     });
     forgetReplacedInstallNotes();
-  });
-
-  it("brings the bundled Studio back after a removed path install", async () => {
-    const { dataDir } = await startWithPathInstall();
-    markInstalledPluginRemoved(db, "studio");
-
-    service = createService(
-      db,
-      dataDir,
-      withForkBundledPlugins([], (name) => join(bundledRoot, name)),
-    );
-    await service.start();
-
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
-      sourceKind: "builtin",
-      enabled: true,
-      removedAt: null,
-    });
-    expect(loads()).toEqual(["studio:bundled"]);
-    forgetReplacedInstallNotes();
-  });
-
-  it("keeps a removed bundled Studio removed", async () => {
-    const dataDir = join(workDir, "data");
-    const bundled = withForkBundledPlugins([], (name) =>
-      join(bundledRoot, name),
-    );
-    service = createService(db, dataDir, bundled);
-    await service.start();
-    await service.stop();
-    markInstalledPluginRemoved(db, "studio");
-    delete globals.__forkBundledLoads;
-
-    service = createService(db, dataDir, bundled);
-    await service.start();
-
-    expect(getInstalledPluginRegistration(db, "studio")?.removedAt).not.toBe(
-      null,
-    );
-    expect(loads()).toEqual([]);
   });
 
   it("leaves a git install of Studio untouched unless adoption is opted in, and never downgrades a newer version", async () => {
@@ -420,7 +378,6 @@ describe("BB Studio's bundled plugins", () => {
         rootDir: gitRoot,
         version,
         enabled: true,
-        enabledFollowsDefault: false,
       });
 
     // Without BB_STUDIO_ADOPT_GIT_PLUGIN=1 or BB_STUDIO_HEADLESS_APPROVER=1 -> untouched
@@ -431,7 +388,7 @@ describe("BB Studio's bundled plugins", () => {
       withForkBundledPlugins([], (name) => join(prebuiltRoot, name)),
     );
     await service.start();
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       sourceKind: "git",
       version: "0.1.0",
     });
@@ -448,7 +405,7 @@ describe("BB Studio's bundled plugins", () => {
       withForkBundledPlugins([], (name) => join(prebuiltRoot, name)),
     );
     await service.start();
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       sourceKind: "git",
       version: "0.2.0",
     });
@@ -491,7 +448,6 @@ describe("BB Studio's bundled plugins", () => {
       rootDir: join(workDir, "stale-git-cache", "bb-studio"),
       version: "0.0.9",
       enabled: true,
-      enabledFollowsDefault: false,
     });
     setPluginSettingsValues(db, "studio", { voiceProvider: "whisper" });
     setPluginKvValue(db, "studio", "onboarding", '"done"');
@@ -503,7 +459,7 @@ describe("BB Studio's bundled plugins", () => {
     );
     await service.start();
 
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       source: "builtin:bb-studio",
       provenance: "builtin",
       sourceKind: "builtin",
@@ -511,8 +467,6 @@ describe("BB Studio's bundled plugins", () => {
       rootDir: join(prebuiltRoot, "bb-studio"),
       version: "0.1.0",
       enabled: true,
-      enabledFollowsDefault: false,
-      removedAt: null,
     });
     expect(loads()).toEqual(["studio:bundled"]);
     expect(await readFile(join(studioDataDir, "data.db"), "utf8")).toBe(
@@ -556,7 +510,6 @@ describe("BB Studio's bundled plugins", () => {
       rootDir: join(workDir, "stale-git-cache", "bb-studio"),
       version: "0.1.0",
       enabled: false,
-      enabledFollowsDefault: false,
     });
     upsertPluginSchedule(db, {
       pluginId: "studio",
@@ -570,10 +523,9 @@ describe("BB Studio's bundled plugins", () => {
       withForkBundledPlugins([], (name) => join(prebuiltRoot, name)),
     );
     await service.start();
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       sourceKind: "builtin",
       enabled: false,
-      enabledFollowsDefault: false,
     });
     expect(listPluginSchedules(db, "studio")).toHaveLength(1);
     expect(loads()).toEqual([]);
@@ -632,7 +584,6 @@ describe("BB Studio's bundled plugins", () => {
       rootDir: artifactDir,
       version: "0.1.0",
       enabled: true,
-      enabledFollowsDefault: false,
     });
 
     const missingChunkRoot = join(workDir, "missing-chunk-builtins");
@@ -645,7 +596,7 @@ describe("BB Studio's bundled plugins", () => {
       withForkBundledPlugins([], (name) => join(missingChunkRoot, name)),
     );
     await service.start();
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       sourceKind: "git",
       provenance: "catalog",
       activeArtifactId: "art_1",
@@ -665,7 +616,7 @@ describe("BB Studio's bundled plugins", () => {
       withForkBundledPlugins([], (name) => join(brokenRoot, name)),
     );
     await service.start();
-    expect(getInstalledPluginRegistration(db, "studio")).toMatchObject({
+    expect(getInstalledPlugin(db, "studio")).toMatchObject({
       sourceKind: "git",
       provenance: "catalog",
       activeArtifactId: "art_1",

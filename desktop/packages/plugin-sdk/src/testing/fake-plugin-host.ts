@@ -34,6 +34,8 @@ import {
   normalizeInteractionRequest,
   normalizeMentionProviderRegistration,
   normalizePluginAgentConfiguration,
+  normalizePluginMcpServers,
+  type NormalizedPluginMcpServer,
   normalizeRealtimePayload,
   normalizeRpcJsonResult,
   readPluginRpcRefusal,
@@ -64,7 +66,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { CronExpressionParser } from "cron-parser";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type {
   BbPluginApi,
   PluginAgentConfiguration,
@@ -85,6 +87,7 @@ import type {
   PluginHookName,
   PluginHooks,
   PluginEvents,
+  ExperimentalPluginHttpCaller,
   PluginHttp,
   PluginHttpAuthMode,
   PluginHttpHandler,
@@ -102,6 +105,7 @@ import type {
   PluginAiServices,
   PluginProviderDeclaration,
   ExperimentalPluginProviderEnvContext,
+  ExperimentalPluginMcpServer,
   ExperimentalPluginProviderEnvEntry,
   ExperimentalPluginProviderEnvHealth,
   ExperimentalPluginProviderEnvHealthContext,
@@ -125,6 +129,7 @@ import type {
   PluginUi,
   PluginRpcError,
   ExperimentalPluginRpcCaller,
+  ExperimentalPluginRpcUser,
   ExperimentalPluginRpcHandlerContext,
   StandardSchemaV1,
   JsonValue,
@@ -305,6 +310,13 @@ export interface FakePluginRegistrations {
   instructionProvider:
     | ((ctx: { threadId: string; projectId: string }) => string | null)
     | null;
+  /** Provider from experimental_contributeMcpServers, or null when none
+   * registered. */
+  experimental_mcpServersProvider:
+    | ((
+        context: PluginAgentConfigurationContext,
+      ) => readonly ExperimentalPluginMcpServer[] | null)
+    | null;
   threadEventHandlers: Record<PluginThreadEventName, number>;
   /** The handler registered per hook by `bb.experimental_hooks.on`. */
   hooks: {
@@ -413,7 +425,9 @@ export interface FakePluginBehaviorDrivers {
    * with the same message/code/issues the frontend client surfaces. The
    * handler sees `options.experimental_caller` as its caller, `{ kind:
    * "client" }` by default; pass `{ kind: "plugin", pluginId }` to act as
-   * another plugin calling through `bb.sdk.plugins.callRpc`. The handler's
+   * another plugin calling through `bb.sdk.plugins.callRpc`. The handler
+   * sees `options.experimental_user`, `{ id: "usr_fake_owner" }` by default,
+   * as the user the call acts for. The handler's
    * `experimental_signal` aborts when `options.signal` aborts or the fake
    * host is disposed.
    */
@@ -422,6 +436,7 @@ export interface FakePluginBehaviorDrivers {
     input?: unknown,
     options?: {
       experimental_caller?: ExperimentalPluginRpcCaller;
+      experimental_user?: ExperimentalPluginRpcUser;
       signal?: AbortSignal;
     },
   ): Promise<unknown>;
@@ -453,7 +468,7 @@ export interface FakePluginBehaviorDrivers {
   fetchHttp(
     method: string,
     path: string,
-    init?: RequestInit,
+    init?: RequestInit & { experimental_caller?: ExperimentalPluginHttpCaller },
   ): Promise<Response>;
   /** Open and drive an exact-match `bb.http.experimental_websocket` route. */
   experimental_openWebSocket(
@@ -511,6 +526,14 @@ export interface FakePluginBehaviorDrivers {
     skills: string[];
     instructions: string | null;
   }>;
+  /** Evaluate `bb.agents.experimental_contributeMcpServers` with production
+   * validation: a route becomes `{ serverPath }` under this plugin's HTTP
+   * prefix, as the server hands it to a machine. With no callback, a throw or
+   * a malformed result the answer is `[]`, and failures are logged. The
+   * callback receives `pluginMetadata` as `resolveAgentConfiguration` does. */
+  experimental_resolveMcpServers(
+    context: PluginAgentConfigurationContext,
+  ): Promise<NormalizedPluginMcpServer[]>;
   resolveProviderEnv(
     providerId: string,
     context: ExperimentalPluginProviderEnvContext,
@@ -902,7 +925,14 @@ function createFakePluginHostInternal(
   const websocketSessions = new Set<{
     closeForReload(): Promise<void>;
   }>();
+  const callers = new WeakMap<Context, ExperimentalPluginHttpCaller>();
   const http: PluginHttp = {
+    experimental_caller(context) {
+      assertLive();
+      const caller = callers.get(context);
+      if (!caller) throw new Error("Expected a plugin HTTP route context");
+      return caller;
+    },
     route(method, path, handler, opts) {
       assertLive();
       const route = normalizeHttpRouteRegistration(
@@ -1046,6 +1076,11 @@ function createFakePluginHostInternal(
   let instructionProvider:
     | ((ctx: { threadId: string; projectId: string }) => string | null)
     | null = null;
+  let mcpServersProvider:
+    | ((
+        context: PluginAgentConfigurationContext,
+      ) => readonly ExperimentalPluginMcpServer[] | null)
+    | null = null;
   function registerProviderDeclaration(
     declaration: PluginProviderDeclaration,
   ): { dispose(): void } {
@@ -1142,6 +1177,18 @@ function createFakePluginHostInternal(
         );
       }
       instructionProvider = provider;
+    },
+    experimental_contributeMcpServers(provider) {
+      assertLive();
+      if (mcpServersProvider !== null) {
+        throw new Error("agent MCP servers are already registered");
+      }
+      if (typeof provider !== "function") {
+        throw new Error(
+          "experimental_contributeMcpServers requires a provider function (context) => servers | null",
+        );
+      }
+      mcpServersProvider = provider;
     },
     registerTool(tool: {
       name: string;
@@ -1818,6 +1865,9 @@ function createFakePluginHostInternal(
       get instructionProvider() {
         return instructionProvider;
       },
+      get experimental_mcpServersProvider() {
+        return mcpServersProvider;
+      },
       get threadEventHandlers() {
         return {
           ...forkEventCounts(threadEventHandlers),
@@ -1885,6 +1935,23 @@ function createFakePluginHostInternal(
       }
       for (const handler of [...hostWorkerExitSubscriptions]) {
         await handler({ hostId });
+      }
+    },
+    async experimental_resolveMcpServers(context) {
+      assertLive();
+      if (mcpServersProvider === null) return [];
+      const pluginMetadata = deepFreezePluginMetadata(
+        validatePluginMetadata(context.pluginMetadata ?? {}),
+      );
+      try {
+        return normalizePluginMcpServers({
+          pluginId,
+          routePaths: new Set(httpRoutes.map((route) => route.path)),
+          value: mcpServersProvider({ ...context, pluginMetadata }),
+        });
+      } catch (error) {
+        emitLog("warn", `agent MCP servers failed: ${errorMessage(error)}`);
+        return [];
       }
     },
     async resolveProviderEnv(providerId, context) {
@@ -2008,6 +2075,9 @@ function createFakePluginHostInternal(
           experimental_caller: options.experimental_caller ?? {
             kind: "client",
           },
+          experimental_user: options.experimental_user ?? {
+            id: "usr_fake_owner",
+          },
           experimental_signal:
             options.signal === undefined
               ? hostLifetime.signal
@@ -2087,6 +2157,10 @@ function createFakePluginHostInternal(
       const app = new Hono();
       app.on(route.method, route.path, async (context) => {
         try {
+          callers.set(
+            context,
+            init?.experimental_caller ?? { kind: "owner", serverHostId: null },
+          );
           return adoptHttpRouteResponse(await route.handler(context));
         } catch (error) {
           const message = errorMessage(error);

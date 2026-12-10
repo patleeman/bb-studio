@@ -1,5 +1,6 @@
 {
   "name": "app.bb.machines",
+  "description": "Connect and share computers, including the server's own.",
   "permissions": {
     "use": {
       "title": "Use computers",
@@ -8,6 +9,70 @@
     }
   },
   "operations": {
+    "items.list": {
+      "kind": "query",
+      "visibility": "public",
+      "permission": "use",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "none",
+                    "unread-error",
+                    "waiting-for-input",
+                    "working-draft",
+                    "plan-mode",
+                    "runtime",
+                    "workflow",
+                    "queued-failed",
+                    "unread-success",
+                    "background-agent",
+                    "background-command",
+                    "queued-waiting",
+                    "draft"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "label",
+                "path",
+                "updatedAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "errors": []
+    },
     "list": {
       "kind": "query",
       "visibility": "public",
@@ -126,6 +191,16 @@
                 "online": {
                   "type": "boolean"
                 },
+                "off": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "capabilities": {
                   "type": "object",
                   "properties": {
@@ -160,6 +235,7 @@
                 "home",
                 "jobsDir",
                 "online",
+                "off",
                 "capabilities",
                 "createdAt"
               ]
@@ -289,6 +365,16 @@
           "online": {
             "type": "boolean"
           },
+          "off": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "capabilities": {
             "type": "object",
             "properties": {
@@ -323,6 +409,7 @@
           "home",
           "jobsDir",
           "online",
+          "off",
           "capabilities",
           "createdAt"
         ]
@@ -456,6 +543,16 @@
               "online": {
                 "type": "boolean"
               },
+              "off": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "capabilities": {
                 "type": "object",
                 "properties": {
@@ -490,6 +587,7 @@
               "home",
               "jobsDir",
               "online",
+              "off",
               "capabilities",
               "createdAt"
             ]
@@ -716,6 +814,16 @@
           "online": {
             "type": "boolean"
           },
+          "off": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "capabilities": {
             "type": "object",
             "properties": {
@@ -750,6 +858,7 @@
           "home",
           "jobsDir",
           "online",
+          "off",
           "capabilities",
           "createdAt"
         ]
@@ -917,6 +1026,16 @@
           "online": {
             "type": "boolean"
           },
+          "off": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "capabilities": {
             "type": "object",
             "properties": {
@@ -951,6 +1070,7 @@
           "home",
           "jobsDir",
           "online",
+          "off",
           "capabilities",
           "createdAt"
         ]
@@ -1088,6 +1208,16 @@
           "online": {
             "type": "boolean"
           },
+          "off": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "capabilities": {
             "type": "object",
             "properties": {
@@ -1122,6 +1252,7 @@
           "home",
           "jobsDir",
           "online",
+          "off",
           "capabilities",
           "createdAt"
         ]

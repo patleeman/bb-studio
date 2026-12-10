@@ -30,6 +30,8 @@ beforeAll(async () => {
       BB_ENVIRON_SETTING: "mine",
       BB_OTHER_SETTING: "another app's",
       BB_BOX_FRAME_TOKEN_SECONDS: "300",
+      BB_BOX_GITHUB_CLIENT_ID: "Iv1.not-for-backends",
+      BB_BOX_GITHUB_CLIENT_SECRET: "github-secret-not-for-backends",
       SOME_SECRET: "secret",
       LC_TIME: "C",
       HTTPS_PROXY: "",
@@ -67,9 +69,13 @@ test("a backend gets the platform's variables, the usual few and what its manife
     "BB_BOX_DATA",
     "BB_BOX_APPS",
     "BB_BOX_FRAME_TOKEN_SECONDS",
+    "BB_BOX_GITHUB_CLIENT_ID",
+    "BB_BOX_GITHUB_CLIENT_SECRET",
   ]) {
     expect(own[name], name).toBeUndefined();
   }
+  // Nor under another name.
+  expect(JSON.stringify(own)).not.toContain("github-secret-not-for-backends");
   const allowed =
     /^(PORT|BB_(APP|WORKSPACE|PLATFORM_URL|PUBLIC_URL|OPEN_URL|JWKS_URL|DATA_DIR)|PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TZ|LANG|LANGUAGE|LC_.*|XDG_.*|(HTTPS?|ALL|NO)_PROXY|(https?|all|no)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|BB_TEST_WANTED|BB_TEST_GROUP_.*|BB_ENVIRON_.*)$/;
   // Node and the shell add a few of their own as a command starts.
@@ -153,16 +159,16 @@ test("a backend has a secret of its app's own, kept apart from its data, which n
 
 test("an app's own variables are BB_<APP>_..., never the platform's BB_BOX_...", () => {
   const source = {
-    BB_DO_CODE_MODEL: "m",
-    BB_DO_CODEX: "no",
+    BB_REPORTS_MODEL: "m",
+    BB_REPORTSX: "no",
     BB_BOX_DATA: "/data",
     BB_APP_TOKEN: "outer",
   };
-  expect(backendEnvironment(source, "do-code", [], {})).toMatchObject({
-    BB_DO_CODE_MODEL: "m",
+  expect(backendEnvironment(source, "reports", [], {})).toMatchObject({
+    BB_REPORTS_MODEL: "m",
   });
   expect(
-    backendEnvironment(source, "do-code", [], {})["BB_DO_CODEX"],
+    backendEnvironment(source, "reports", [], {})["BB_REPORTSX"],
   ).toBeUndefined();
   expect(
     backendEnvironment(source, "box", [], {})["BB_BOX_DATA"],
@@ -188,7 +194,7 @@ test("the platform's own variables are never given, however a manifest names the
     );
   }
   expect(
-    envProblem(["BB_BE*", "DOCODE_*", "BB_OTHER_SETTING"]),
+    envProblem(["BB_BE*", "REPORTS_*", "BB_OTHER_SETTING"]),
   ).toBeUndefined();
   // And were one named anyway, it is not given.
   const env = backendEnvironment(
@@ -206,9 +212,9 @@ test("one app's own variables are never another installed app's", () => {
     BB_NOTES_IDLE_MS: "1",
     BB_NOTES_UI_THEME: "dark",
     BB_DO_MODEL: "a",
-    BB_DO_CODE_MODEL: "b",
+    BB_REPORTS_MODEL: "b",
   };
-  const installed = ["notes", "notes-ui", "do", "do-code"];
+  const installed = ["notes", "notes-ui", "do", "reports"];
   const given = (id: string) =>
     Object.keys(backendEnvironment(source, id, [], {}, installed)).filter(
       (name) => name.startsWith("BB_"),
@@ -216,7 +222,7 @@ test("one app's own variables are never another installed app's", () => {
   expect(given("notes")).toEqual(["BB_NOTES_IDLE_MS"]);
   expect(given("notes-ui")).toEqual(["BB_NOTES_UI_THEME"]);
   expect(given("do")).toEqual(["BB_DO_MODEL"]);
-  expect(given("do-code")).toEqual(["BB_DO_CODE_MODEL"]);
+  expect(given("reports")).toEqual(["BB_REPORTS_MODEL"]);
 });
 
 test("an app may not have an id whose variables would be the platform's", async () => {

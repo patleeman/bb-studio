@@ -22,7 +22,7 @@ process-heavy suites.
 Reproduce from the repository root in PowerShell:
 
 ```powershell
-npm install --global pnpm@9.15.0 --ignore-scripts
+npm install --global pnpm@12.26.0
 pnpm install --frozen-lockfile --ignore-scripts --filter bb --filter "@bb/process-utils..." --filter "@bb/host-workspace..." --filter "@bb/host-watcher..." --filter "@bb/agent-runtime..." --filter "@bb/provider-bridge-protocol..." --filter "@bb/provider-bridge-acp..." --filter "@bb/host-daemon-contract..." --filter "@bb/config..." --filter "@bb/db..." --filter "bb-plugin-provider-acp..." --filter "bb-plugin-provider-codex..." --filter "bb-plugin-echo-provider..." --filter "@bb/app..."
 pnpm exec turbo run lint typecheck test --filter=@bb/process-utils --filter=@bb/host-workspace --filter=@bb/host-watcher --filter=@bb/agent-runtime --filter=@bb/provider-bridge-protocol --filter=@bb/provider-bridge-acp --filter=@bb/host-daemon-contract --filter=@bb/config --filter=@bb/db --continue --concurrency=2 --output-logs=new-only --summarize
 ```
@@ -109,8 +109,8 @@ the internal `BB_CI_TEST_SHARD` variable (for example `1/3`). Vitest validates
 and applies it, and Turbo hashes it only for those test tasks. Do not pass
 shard selection after Turbo's `--`: those arguments also reach prerequisite
 builds and give identical SDK type builds different cache keys. Linux caps
-workers at two with `VITEST_MAX_WORKERS`, also hashed only for test tasks;
-Windows keeps Vitest's defaults. Run one shard locally from PowerShell after a
+workers at two with `VITEST_MAX_WORKERS`; Turbo passes it through without hashing
+its value. Windows keeps Vitest's defaults. Run one shard locally from PowerShell after a
 full install:
 
 ```powershell

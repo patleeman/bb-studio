@@ -353,32 +353,63 @@ for (const file of telemetryGrep.stdout.split("\n").filter(Boolean)) {
 }
 
 const assets = join(root, "apps/desktop/assets");
-const iconset = join(root, "scripts/fork/brand/icon.iconset");
-rmSync(iconset, { recursive: true, force: true });
-mkdirSync(iconset, { recursive: true });
-for (const size of [16, 32, 128, 256, 512]) {
-  for (const scale of [1, 2]) {
-    const pixels = String(size * scale);
-    const name =
-      scale === 1 ? `icon_${size}x${size}.png` : `icon_${size}x${size}@2x.png`;
+const hasMacIconTools =
+  process.platform === "darwin" &&
+  spawnSync("which", ["sips"]).status === 0 &&
+  spawnSync("which", ["iconutil"]).status === 0;
+if (hasMacIconTools) {
+  const iconset = join(root, "scripts/fork/brand/icon.iconset");
+  rmSync(iconset, { recursive: true, force: true });
+  mkdirSync(iconset, { recursive: true });
+  for (const size of [16, 32, 128, 256, 512]) {
+    for (const scale of [1, 2]) {
+      const pixels = String(size * scale);
+      const name =
+        scale === 1 ? `icon_${size}x${size}.png` : `icon_${size}x${size}@2x.png`;
+      execFileSync(
+        "sips",
+        ["-z", pixels, pixels, source, "--out", join(iconset, name)],
+        { stdio: "ignore" },
+      );
+    }
+  }
+  for (const name of ["icon.icns", "icon-nightly.icns"]) {
+    execFileSync("iconutil", ["-c", "icns", iconset, "-o", join(assets, name)]);
+  }
+  for (const name of ["icon.png", "icon-nightly.png", "icon-dev.png"]) {
     execFileSync(
       "sips",
-      ["-z", pixels, pixels, source, "--out", join(iconset, name)],
+      ["-z", "1024", "1024", source, "--out", join(assets, name)],
       { stdio: "ignore" },
     );
   }
-}
-for (const name of ["icon.icns", "icon-nightly.icns"]) {
-  execFileSync("iconutil", ["-c", "icns", iconset, "-o", join(assets, name)]);
-}
-for (const name of ["icon.png", "icon-nightly.png", "icon-dev.png"]) {
-  execFileSync(
-    "sips",
-    ["-z", "1024", "1024", source, "--out", join(assets, name)],
-    { stdio: "ignore" },
+  rmSync(iconset, { recursive: true, force: true });
+} else {
+  const iconDiff = spawnSync(
+    "git",
+    ["diff", "--quiet", "desktop", "--", "scripts/fork/brand/icon.png"],
+    { cwd: root },
   );
+  if (iconDiff.status !== 0) {
+    throw new Error(
+      "sips/iconutil unavailable and scripts/fork/brand/icon.png differs from desktop; regenerate icons on macOS",
+    );
+  }
+  for (const name of [
+    "icon.icns",
+    "icon-nightly.icns",
+    "icon.png",
+    "icon-nightly.png",
+    "icon-dev.png",
+  ]) {
+    const data = execFileSync(
+      "git",
+      ["show", `desktop:apps/desktop/assets/${name}`],
+      { cwd: root, maxBuffer: 50 * 1024 * 1024 },
+    );
+    writeFileSync(join(assets, name), data);
+  }
 }
-rmSync(iconset, { recursive: true, force: true });
 
 const upstreamBase = execFileSync(
   "git",

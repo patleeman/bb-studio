@@ -65,10 +65,6 @@ export const SETTINGS_SEARCH_INDEX: Record<
         title: "Show messages from before a context clear",
         keywords: ["history", "clear context"],
       },
-      ...(SHOW_HOST_SETUP_GUIDE_ROW ? [{
-        title: "Setup guide",
-        keywords: ["onboarding", "getting started", "welcome"],
-      }] : []),
       {
         title: "App links",
         keywords: [
@@ -231,8 +227,14 @@ export const SETTINGS_SEARCH_INDEX: Record<
     keywords: ["editor", "open with"],
     settings: [
       {
-        title: "File preferences",
-        keywords: ["editor", "directory default", "file default", "open with"],
+        title: "Default apps",
+        keywords: [
+          "editor",
+          "directory default",
+          "file default",
+          "open with",
+          "file preferences",
+        ],
         when: "filePreferences",
       },
       {
@@ -307,6 +309,10 @@ export const SETTINGS_SEARCH_INDEX: Record<
     settings: [
       { title: "Early adopter", keywords: ["beta", "opt in", "preview"] },
       {
+        title: "Sidebar pagination",
+        keywords: ["custom", "thread list", "desktop", "mobile", "load more"],
+      },
+      {
         title: "Server performance diagnostics",
         keywords: ["cpu profile", "logs"],
         when: "performanceDiagnostics",
@@ -320,6 +326,14 @@ export const SETTINGS_SEARCH_INDEX: Record<
   community: {
     keywords: ["help", "support", "feedback"],
     settings: [
+      ...(SHOW_HOST_SETUP_GUIDE_ROW ? [{
+        title: "Setup guide",
+        keywords: ["onboarding", "getting started", "welcome"],
+      }] : []),
+      {
+        title: "Report a bug",
+        keywords: ["issue", "feedback", "github", "problem"],
+      },
       {
         title: "GitHub",
         keywords: ["issues", "source code", "bug report", "releases"],

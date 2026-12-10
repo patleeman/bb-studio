@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +14,7 @@ import {
   nap,
   scriptLine,
   scriptRow,
+  BB_HARNESS_PLUGIN_ID,
   BB_HARNESS_PLUGIN_ROOT,
   BB_HARNESS_PROVIDER_ID,
   setToolMode,
@@ -22,7 +22,6 @@ import {
   startedItems,
   toolItems,
   toolLine,
-  turnOnBbHarness,
   type ItemRow,
   type Machine,
 } from "../helpers/bb-harness.js";
@@ -312,7 +311,7 @@ describe("bb harness's code mode", () => {
       const missing = await outcome(`return await tools.shell({});`);
       expect(missing.nested).toEqual([]);
       expect(String(missing.script?.error)).toContain(
-        "TypeError: tools.shell does not exist. Available: wait, machines, bash, read, write, edit, save_attachment, bb, skill.",
+        "TypeError: tools.shell does not exist. Available: wait, web_search, machines, thread_environments, bash, read, write, edit, save_attachment, jobs_list, jobs_output, jobs_stop, script_output, bb, skill.",
       );
 
       const exited = await outcome(
@@ -328,7 +327,29 @@ describe("bb harness's code mode", () => {
       ]);
       expect(exited.script).toMatchObject({ status: "completed" });
       expect(String(exited.script?.result)).toContain(
-        '{"exitCode":3,"output":"out\\n","timedOut":false}',
+        '{"exitCode":3,"output":"out\\n[Exit code: 3.]\\n","timedOut":false}',
+      );
+
+      const long = await outcome(
+        `return await tools.bash({ machine: "bee", command: "echo long", timeout_seconds: 900 });`,
+      );
+      expect(long.nested).toEqual([
+        expect.objectContaining({
+          type: "commandExecution",
+          status: "completed",
+          aggregatedOutput: "long\n",
+        }),
+      ]);
+      expect(long.script).toMatchObject({ status: "completed" });
+
+      const tooLong = await outcome(
+        `return await tools.bash({ machine: "bee", command: "echo never", timeout_seconds: 99999 });`,
+      );
+      expect(tooLong.nested).toEqual([
+        expect.objectContaining({ type: "commandExecution", status: "failed" }),
+      ]);
+      expect(String(tooLong.script?.error)).toMatch(
+        /Error: timeout_seconds is at most 3[56]\d\d here, so the command was not run: that is the time this script has left\./u,
       );
     },
     120_000,
@@ -347,7 +368,7 @@ describe("bb harness's code mode", () => {
       const [command, script] = tools(threadId);
       expect(script).toMatchObject({ tool: "codemode", status: "failed" });
       expect(String(script?.error)).toMatch(
-        /Script error:\nScript timed out: Execution timed out after \d+ ms\n\nTool calls made before the failure \(they are not undone\): bash \(cancelled\)\n\nA script is stopped after 15 minutes unless its first line asks for another limit, at most 60 minutes: \/\/ @options: \{"timeout_ms": 1800000\}\./u,
+        /Script error:\nScript timed out: Execution timed out after \d+ ms\n\nTool calls made before the failure \(they are not undone\): bash \(cancelled\)\n\nA script is stopped after 1 hour unless its first line asks for another limit, at most 4 hours: \/\/ @options: \{"timeout_ms": 7200000\}\./u,
       );
       expect(command).toMatchObject({
         type: "commandExecution",
@@ -372,13 +393,14 @@ describe("bb harness's code mode", () => {
       const threadId = await run(
         scriptLine(
           [
-            `const started = Date.now();`,
-            `const [a, b, slow] = await Promise.all([`,
+            `const here = (machine) => ${JSON.stringify(directory)} + "/" + machine + ".here";`,
+            `const meet = (machine, other) => tools.bash({ machine, command: "touch " + here(machine) + "; end=$((SECONDS + 15)); until [ -e " + here(other) + " ] || [ $SECONDS -ge $end ]; do sleep 0.05; done; [ -e " + here(other) + " ] && echo " + machine + " met " + other });`,
+            `const [a, b, met] = await Promise.all([`,
             `  tools.read({ machine: "bee", path: ${JSON.stringify(join(directory, "bee.txt"))} }),`,
             `  tools.read({ machine: "ant", path: ${JSON.stringify(join(directory, "ant.txt"))} }),`,
-            `  Promise.all(["bee", "ant"].map((machine) => tools.bash({ machine, command: "sleep 1; echo " + machine }))),`,
+            `  Promise.all([meet("bee", "ant"), meet("ant", "bee")]),`,
             `]);`,
-            `return { a: a.content, b: b.content, slow: slow.map((ran) => ran.output), tookMs: Date.now() - started };`,
+            `return { a: a.content, b: b.content, met: met.map((ran) => ran.output) };`,
           ].join("\n"),
         ),
       );
@@ -387,13 +409,12 @@ describe("bb harness's code mode", () => {
       expect(script).toMatchObject({ status: "completed" });
       const value = JSON.parse(
         String(script?.result).split("Output:\n")[1] ?? "{}",
-      ) as { a: string; b: string; slow: string[]; tookMs: number };
+      ) as { a: string; b: string; met: string[] };
       expect(value).toMatchObject({
         a: "from bee\n",
         b: "from ant\n",
-        slow: ["bee\n", "ant\n"],
+        met: ["bee met ant\n", "ant met bee\n"],
       });
-      expect(value.tookMs).toBeLessThan(1_900);
       const nested = closed.filter(
         (item) => item.parentToolCallId === script?.id,
       );
@@ -484,11 +505,6 @@ describe("bb harness's code mode", () => {
   it.skipIf(process.platform === "win32")(
     "E1: the plugin's bundle carries the script engine and its worker: built, copied away from the repository and installed, it runs a script",
     async () => {
-      const built = spawnSync("pnpm", ["run", "prepare:bundled"], {
-        cwd: BB_HARNESS_PLUGIN_ROOT,
-        encoding: "utf8",
-      });
-      expect(built.status, built.stderr).toBe(0);
       const bundle = join(directory, "bundle");
       await cp(join(BB_HARNESS_PLUGIN_ROOT, ".bundled-runtime"), bundle, {
         recursive: true,
@@ -496,8 +512,14 @@ describe("bb harness's code mode", () => {
       expect(existsSync(join(bundle, "dist", "codemode-worker.js"))).toBe(true);
       expect(existsSync(join(bundle, "dist", "quickjs.wasm"))).toBe(true);
       expect(existsSync(join(bundle, "node_modules"))).toBe(false);
+      const manifestPath = join(bundle, "package.json");
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+        name: string;
+      };
+      manifest.name = "bb-plugin-harness-bundle-copy";
+      await writeFile(manifestPath, JSON.stringify(manifest));
 
-      turnOnBbHarness(harness);
+      await harness.pluginService.setEnabled(BB_HARNESS_PLUGIN_ID, false);
       const entry = await harness.pluginService.installPath(bundle);
       expect(entry.statusDetail ?? entry.status).toBe("running");
       expect(entry.rootDir).toBe(bundle);

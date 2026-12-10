@@ -69,7 +69,7 @@ export const envProblem = (value: unknown): string | undefined => {
     !Array.isArray(value) ||
     !value.every((name) => typeof name === "string" && namePattern.test(name))
   ) {
-    return `"backend.env" must be a list of variable names, or prefixes ending in "*" ("DOCODE_*").`;
+    return `"backend.env" must be a list of variable names, or prefixes ending in "*" ("NOTES_*").`;
   }
   for (const pattern of value as string[]) {
     if (reachesPlatform(pattern)) {
@@ -83,7 +83,7 @@ export const envProblem = (value: unknown): string | undefined => {
   return undefined;
 };
 
-/** The prefix of the variables meant for one app: `BB_DO_CODE_` for `do-code`. */
+/** The prefix of the variables meant for one app: `BB_NOTES_` for `notes`. */
 export const appPrefix = (appId: string) =>
   `BB_${appId.toUpperCase().replaceAll("-", "_")}_`;
 
@@ -126,4 +126,61 @@ export const backendEnvironment = (
     .filter(Boolean)
     .join(delimiter);
   return { ...env, ...given };
+};
+
+/**
+ * Passed to a build when set (docs/installing-apps.md, "Builds"): what any program needs and the
+ * way to the network, and nothing of the person's own (their home, their configuration).
+ */
+const forBuilds = [
+  "PATH",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "TZ",
+  "LANG",
+  "LANGUAGE",
+  "LC_*",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+];
+
+/**
+ * A build's environment, made for it rather than inherited: from `source` (the platform's own)
+ * only the few of `forBuilds`, never a secret of the platform's or a token of the app's; `node`
+ * and `npm` the ones beside the Node the platform runs on, first on `PATH`; a home and npm's
+ * cache of its own (`home`, `cache`, under the data folder); and nothing that makes npm leave out
+ * devDependencies (no `NODE_ENV`, no `npm_config_*` but those set here).
+ */
+export const buildEnvironment = (
+  source: Record<string, string | undefined>,
+  home: string,
+  cache: string,
+  node = process.execPath,
+) => {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (forBuilds.some((pattern) => matches(pattern, name))) env[name] = value;
+  }
+  env["PATH"] = [dirname(node), source["PATH"]].filter(Boolean).join(delimiter);
+  return {
+    ...env,
+    HOME: home,
+    npm_config_cache: cache,
+    // A build on a server asks nothing of the network it does not need.
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+    npm_config_update_notifier: "false",
+  };
 };

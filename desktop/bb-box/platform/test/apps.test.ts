@@ -1,7 +1,7 @@
 /** Loading apps and the schema language (docs/protocol/1-manifest.md). */
 import { catalogOf } from "@bb-box/app-kit";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { helloApi } from "../../apps/hello/src/api.ts";
 import { loadApps } from "../src/apps.ts";
@@ -24,6 +24,7 @@ const oneApp = (files: Record<string, unknown>) => {
   const dir = join(tempDir("app"), "apps");
   mkdirSync(join(dir, "x"), { recursive: true });
   for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, "x", name)), { recursive: true });
     writeFileSync(
       join(dir, "x", name),
       typeof content === "string" ? content : JSON.stringify(content),
@@ -70,6 +71,23 @@ describe("loading", () => {
     ]);
   });
 
+  test("Home names only a public query of this app", () => {
+    for (const op of [{}, { visibility: "private" }, { kind: "mutation" }]) {
+      const files = catalog(op);
+      const { apps, refused } = oneApp({
+        ...files,
+        "app.json": {
+          ...files["app.json"],
+          frontend: { dir: "public" },
+          itemQuery: "go",
+        },
+        "public/index.html": "App",
+      });
+      if (Object.keys(op).length === 0) expect(apps[0]?.itemQuery).toBe("go");
+      else expect(refused[0]).toContain("must name a public query");
+    }
+  });
+
   test("more ways a catalog is refused", () => {
     const refusedFor = (files: Record<string, unknown>) =>
       oneApp(files).refused[0];
@@ -96,8 +114,29 @@ describe("loading", () => {
         "app.json": { id: "x", name: "X", frontend: { dir: "dist" } },
       }),
     ).toBe(
-      'apps/x/app.json: "frontend.dir" (dist) has no index.html. Build the frontend first.',
+      'apps/x/app.json: "frontend.dir" (dist) has no index.html. Build the frontend first, or have the box build it ("build").',
     );
+    // Build commands: a list of non-empty lines, at most 20. A folder loaded in place is never
+    // built, so its frontend must be there already (builds.test.ts builds one on install).
+    const buildRefusal =
+      'apps/x/app.json: "build" must be a list of command lines, at most 20, each run in turn in the app\'s folder: ["npm ci", "npm run build"].';
+    for (const build of [
+      "npm ci",
+      [""],
+      ["npm ci\nnpm run build"],
+      [3],
+      Array.from({ length: 21 }, () => "true"),
+    ])
+      expect(
+        refusedFor({
+          "app.json": {
+            id: "x",
+            name: "X",
+            backend: { start: "node s.js" },
+            build,
+          },
+        }),
+      ).toBe(buildRefusal);
     expect(
       refusedFor({
         "app.json": { id: "x", name: "X", frontend: { dir: "../.." } },
@@ -121,8 +160,8 @@ describe("loading", () => {
         "app.json": { id: "x", name: "X", backend: { start: "true", env } },
       });
     expect(
-      withEnv(["ANTHROPIC_API_KEY", "DOCODE_*"]).apps[0]?.backend?.env,
-    ).toEqual(["ANTHROPIC_API_KEY", "DOCODE_*"]);
+      withEnv(["ANTHROPIC_API_KEY", "NOTES_*"]).apps[0]?.backend?.env,
+    ).toEqual(["ANTHROPIC_API_KEY", "NOTES_*"]);
     for (const [env, problem] of [
       ["ANTHROPIC_API_KEY", "must be a list of variable names"],
       [["*"], "must be a list of variable names"],
@@ -347,7 +386,7 @@ describe("loading", () => {
     expect(refused).toEqual([
       "apps/broken: the folder cannot be read (a broken link?).",
       "apps/catalog/api.json: it leads outside the app's folder.",
-      'apps/outside/app.json: "frontend.dir" (public) has no index.html. Build the frontend first.',
+      'apps/outside/app.json: "frontend.dir" (public) has no index.html. Build the frontend first, or have the box build it ("build").',
     ]);
   });
 
@@ -375,7 +414,7 @@ describe("loading", () => {
     const ada = new Person(platform.url);
     await ada.signUp("Ada", "ada@example.com", { setup: platform.setupToken! });
     expect((await ada.call("GET", "/shell/apps")).body.apps).toEqual([
-      { id: "fine", name: "Fine" },
+      { id: "fine", name: "Fine", version: 1 },
     ]);
   });
 
@@ -445,7 +484,7 @@ describe("loading", () => {
     const ada = new Person(platform.url);
     await ada.signUp("Ada", "ada@example.com", { setup: platform.setupToken! });
     expect((await ada.call("GET", "/shell/apps")).body.apps).toEqual([
-      { id: "drawn", name: "Drawn", icon: "/icons/drawn" },
+      { id: "drawn", name: "Drawn", icon: "/icons/drawn", version: 1 },
     ]);
   });
 

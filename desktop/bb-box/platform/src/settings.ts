@@ -11,7 +11,16 @@
  *   open routes then count requests by that address, not the proxy's
  * - open routes' limit per remote address: `BB_BOX_OPEN_PER_ADDRESS`, how many requests and
  *   WebSockets one address may hold open at once, from 1 to 256 (default 50)
- * - for tests only: `BB_BOX_FRAME_TOKEN_SECONDS`, how long a frame token lives (default 300)
+ * - how long an app's build may take, in all: `BB_BOX_BUILD_SECONDS`, default 600 (ten minutes)
+ * - sign-in with GitHub: `BB_BOX_GITHUB_CLIENT_ID` and `BB_BOX_GITHUB_CLIENT_SECRET`, both or
+ *   neither, of a GitHub OAuth app whose callback is `<public address>/shell/auth/callback/github`
+ * - for tests only: `BB_BOX_FRAME_TOKEN_SECONDS`, how long a frame token lives (default 300), and
+ *   `BB_BOX_AGENT_TOKEN_SECONDS`, how long a token that acts as a person lives (default 3600), and
+ *   `BB_BOX_PERSONAL_TOKEN_SECONDS`, how long a person's own token lives, whatever life was picked,
+ *   `BB_BOX_MCP_ACCESS_SECONDS`, how long an access token an MCP client is given lives (default
+ *   3600), `BB_BOX_MCP_CODE_SECONDS`, how long the code it is sent back with does (default 60),
+ *   and `BB_BOX_MCP_REFRESH_GRACE_SECONDS`, for how long a refresh token just turned in is taken
+ *   again (default 30; 0 for never)
  */
 import { Context, Layer } from "effect";
 import { homedir } from "node:os";
@@ -33,8 +42,38 @@ export interface SettingsShape {
   readonly trustProxy: boolean;
   /** The shell's built files (`shell/dist`). */
   readonly shellDir: string;
+  /**
+   * The built starter (`packages/starter/dist`): `starter.tgz` and `guide.md`, which the
+   * platform's own API serves (box/box.ts).
+   */
+  readonly starterDir: string;
   /** How long a frame token lives: five minutes, shorter only in tests. */
   readonly frameTokenSeconds: number;
+  /** How long a token that acts as a person lives (tokens.ts): an hour, shorter only in tests. */
+  readonly agentTokenSeconds: number;
+  /**
+   * How long a person's own token lives (personal-tokens.ts), in place of the days picked: only
+   * in tests; otherwise undefined.
+   */
+  readonly personalTokenSeconds: number | undefined;
+  /**
+   * How long an access token an MCP client is given lives (oauth.ts): an hour, shorter only in
+   * tests.
+   */
+  readonly mcpAccessSeconds: number;
+  /** How long the code an MCP client is sent back with lives: a minute, shorter only in tests. */
+  readonly mcpCodeSeconds: number;
+  /**
+   * For how long after a refresh token was turned in it is taken again, and given a pair again
+   * (oauth.ts): half a minute, for a client whose answer was lost or that asks from two processes
+   * at once. After it, a second use ends the grant. 0: a second use always ends it.
+   */
+  readonly mcpRefreshGraceSeconds: number;
+  /**
+   * Where a client's metadata document is fetched from instead of its own address (oauth.ts,
+   * client-metadata.ts): set only by the tests' entry point, never from the environment.
+   */
+  readonly clientMetadataStandIn?: string | undefined;
   /** How many open-route requests and WebSockets one remote address may hold open at once. */
   readonly openPerAddress: number;
   /**
@@ -47,6 +86,24 @@ export interface SettingsShape {
   /** No production switch: a smaller deadline is supplied only by the test launcher. */
   readonly bodyMs: number;
   readonly publishIdleMs: number;
+  /**
+   * How long a new version's backend has to answer `GET /bb/health` before it is refused and the
+   * version before it runs again (docs/installing-apps.md, "Going live"): 30 seconds, as at
+   * any start, shorter only in tests.
+   */
+  readonly goLiveMs: number;
+  /**
+   * How long the whole build of a version may take (docs/installing-apps.md, "Builds"), every
+   * command of it together: ten minutes unless `BB_BOX_BUILD_SECONDS` says otherwise.
+   */
+  readonly buildMs: number;
+  /** The GitHub OAuth app people sign in with, when both of its settings are given. */
+  readonly github: GitHubApp | undefined;
+}
+
+export interface GitHubApp {
+  readonly clientId: string;
+  readonly clientSecret: string;
 }
 
 /** `openPerAddress` unless `BB_BOX_OPEN_PER_ADDRESS` says otherwise. */
@@ -93,6 +150,51 @@ export const readSettings = (
       `BB_BOX_FRAME_TOKEN_SECONDS must be a whole number of seconds.`,
     );
   }
+  const agentText = env["BB_BOX_AGENT_TOKEN_SECONDS"];
+  if (
+    agentText &&
+    !(Number.isInteger(Number(agentText)) && Number(agentText) > 0)
+  ) {
+    throw new Error(
+      `BB_BOX_AGENT_TOKEN_SECONDS must be a whole number of seconds.`,
+    );
+  }
+  const personalText = env["BB_BOX_PERSONAL_TOKEN_SECONDS"];
+  if (
+    personalText &&
+    !(Number.isInteger(Number(personalText)) && Number(personalText) > 0)
+  ) {
+    throw new Error(
+      `BB_BOX_PERSONAL_TOKEN_SECONDS must be a whole number of seconds.`,
+    );
+  }
+  const mcpAccessText = env["BB_BOX_MCP_ACCESS_SECONDS"];
+  if (
+    mcpAccessText &&
+    !(Number.isInteger(Number(mcpAccessText)) && Number(mcpAccessText) > 0)
+  ) {
+    throw new Error(
+      `BB_BOX_MCP_ACCESS_SECONDS must be a whole number of seconds.`,
+    );
+  }
+  const mcpCodeText = env["BB_BOX_MCP_CODE_SECONDS"];
+  if (
+    mcpCodeText &&
+    !(Number.isInteger(Number(mcpCodeText)) && Number(mcpCodeText) > 0)
+  ) {
+    throw new Error(
+      `BB_BOX_MCP_CODE_SECONDS must be a whole number of seconds.`,
+    );
+  }
+  const mcpGraceText = env["BB_BOX_MCP_REFRESH_GRACE_SECONDS"];
+  if (
+    mcpGraceText &&
+    !(Number.isInteger(Number(mcpGraceText)) && Number(mcpGraceText) >= 0)
+  ) {
+    throw new Error(
+      `BB_BOX_MCP_REFRESH_GRACE_SECONDS must be a whole number of seconds, 0 or more.`,
+    );
+  }
   const largeText = env["BB_BOX_LARGE_BODY_SECONDS"];
   if (
     largeText &&
@@ -100,6 +202,15 @@ export const readSettings = (
   ) {
     throw new Error(
       `BB_BOX_LARGE_BODY_SECONDS must be a whole number of seconds.`,
+    );
+  }
+  const buildText = env["BB_BOX_BUILD_SECONDS"];
+  if (
+    buildText &&
+    !(Number.isInteger(Number(buildText)) && Number(buildText) > 0)
+  ) {
+    throw new Error(
+      `BB_BOX_BUILD_SECONDS must be a whole number of seconds: how long an app's build may take.`,
     );
   }
   const trust = env["BB_BOX_TRUST_PROXY"] ?? "";
@@ -120,6 +231,13 @@ export const readSettings = (
       `BB_BOX_OPEN_PER_ADDRESS must be a whole number from 1 to ${maxOpenTotal}, not "${perAddressText}".`,
     );
   }
+  const clientId = env["BB_BOX_GITHUB_CLIENT_ID"] ?? "";
+  const clientSecret = env["BB_BOX_GITHUB_CLIENT_SECRET"] ?? "";
+  if ((clientId === "") !== (clientSecret === "")) {
+    throw new Error(
+      `Sign-in with GitHub needs both BB_BOX_GITHUB_CLIENT_ID and BB_BOX_GITHUB_CLIENT_SECRET, from the same GitHub OAuth app; only ${clientId === "" ? "the secret" : "the client id"} is set.`,
+    );
+  }
   const loopbackUrl = `http://127.0.0.1:${port}`;
   const publicUrl = parseUrl(env["BB_BOX_URL"] || loopbackUrl);
   return {
@@ -137,12 +255,23 @@ export const readSettings = (
       fileURLToPath(new URL("../../apps", import.meta.url)),
     trustProxy: trust === "1",
     shellDir: fileURLToPath(new URL("../shell/dist", import.meta.url)),
+    starterDir: fileURLToPath(
+      new URL("../../packages/starter/dist", import.meta.url),
+    ),
     frameTokenSeconds: Number(env["BB_BOX_FRAME_TOKEN_SECONDS"] || 300),
+    agentTokenSeconds: Number(agentText || 3600),
+    personalTokenSeconds: personalText ? Number(personalText) : undefined,
+    mcpAccessSeconds: Number(mcpAccessText || 3600),
+    mcpCodeSeconds: Number(mcpCodeText || 60),
+    mcpRefreshGraceSeconds: Number(mcpGraceText || 30),
     openPerAddress,
     largeBodyMs: Number(largeText || 600) * 1000,
     openAnswerMs: 60_000,
     bodyMs: 30_000,
     publishIdleMs: 30_000,
+    goLiveMs: 30_000,
+    buildMs: Number(buildText || 600) * 1000,
+    github: clientId === "" ? undefined : { clientId, clientSecret },
   };
 };
 

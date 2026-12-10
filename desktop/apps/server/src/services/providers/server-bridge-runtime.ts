@@ -13,6 +13,7 @@ import {
   getThreadEventScopeTurnId,
   normalizeProviderThreadNameEvent,
   threadEventSchema,
+  threadSessionOptionSchema,
   type AvailableModel,
   type ClientTurnRequestId,
   type DynamicTool,
@@ -24,6 +25,7 @@ import {
   type ToolCallResponse,
 } from "@bb/domain";
 import {
+  THREAD_EVENT_GRAMMAR_RULES,
   ThreadEventGrammar,
   threadDeltaSchema,
   type BridgeExecutionOptions,
@@ -41,6 +43,7 @@ import { z } from "zod";
 import { ingestThreadEvents } from "../../internal/events.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { readAttachmentRange } from "../projects/attachments.js";
+import { listOpenThreadBackgroundTasks } from "../threads/background-task-reconciliation.js";
 import {
   runThreadPluginToolCall,
   unsupportedToolCallResponse,
@@ -79,13 +82,21 @@ export interface ServerBridgeRuntime {
   readonly steerable: boolean;
   dispose(): Promise<void>;
   hasSession(threadId: string): boolean;
-  listModels(): Promise<AvailableModel[] | null>;
+  listModels(): Promise<{
+    models: AvailableModel[];
+    selectedOnlyModels: AvailableModel[];
+  } | null>;
   recoverThreads(threadIds: readonly string[]): Promise<Set<string>>;
   resolveInteraction(args: {
     providerRequestId: string;
     resolution: PendingInteractionResolution;
   }): boolean;
   steerTurn(args: ServerBridgeSteerArgs): Promise<void>;
+  /** Null when the provider cannot stop a single background script. */
+  stopBackgroundScript(args: {
+    jobId: string;
+    threadId: string;
+  }): Promise<{ stopped: boolean } | null>;
   stopThread(args: {
     threadId: string;
   }): Promise<{ providerCheckpointId: string | null }>;
@@ -111,6 +122,7 @@ interface PendingInteractionWaiter {
 }
 
 const threadDeltasSchema = z.array(threadDeltaSchema);
+const sessionOptionsSchema = z.array(threadSessionOptionSchema).max(64);
 
 function toBridgeOptions(
   options: RuntimeThreadExecutionOptions,
@@ -165,6 +177,15 @@ export function createServerBridgeRuntime(
     const restored = { attached: false, providerThreadId };
     sessions.set(threadId, restored);
     return restored;
+  }
+
+  function isStoredOpenBackgroundTask(
+    threadId: string,
+    itemId: string,
+  ): boolean {
+    return listOpenThreadBackgroundTasks(deps.db, { threadId }).some(
+      (item) => item.id === itemId,
+    );
   }
 
   function stamp(
@@ -225,7 +246,18 @@ export function createServerBridgeRuntime(
       if (stamped === null) {
         continue;
       }
-      const verdict = grammar.observe(stamped);
+      let verdict = grammar.observe(stamped);
+      if (
+        verdict.kind === "violation" &&
+        verdict.rule === THREAD_EVENT_GRAMMAR_RULES.itemOpensBeforeDelta &&
+        stamped.type === "item/backgroundTask/progress" &&
+        isStoredOpenBackgroundTask(threadId, stamped.item.id)
+      ) {
+        // A background task outlives its turn, a stop of its thread and a
+        // restart of the server, all of which empty the grammar's memory.
+        grammar.adoptOpenItem(threadId, stamped.item.id);
+        verdict = grammar.observe(stamped);
+      }
       if (verdict.kind === "violation") {
         args.reportProblem(
           `dropped ${stamped.type} in thread ${threadId} (${verdict.rule}): ${verdict.reason}`,
@@ -282,6 +314,22 @@ export function createServerBridgeRuntime(
       for (const abort of aborts) {
         abort.abort(error);
       }
+    }
+  }
+
+  function adoptStoredLastTurn(threadId: string): void {
+    if (
+      assembler.getOpenTurnId(threadId) !== undefined ||
+      assembler.getLastTurnId(threadId) !== undefined
+    ) {
+      return;
+    }
+    const started = findLastRootStoredTurnStarted(deps.db, { threadId });
+    if (
+      started !== null &&
+      hasStoredTurnCompleted(deps.db, { threadId, turnId: started.turnId })
+    ) {
+      assembler.adoptLastTurn(threadId, started.turnId);
     }
   }
 
@@ -419,6 +467,7 @@ export function createServerBridgeRuntime(
         );
         return;
       }
+      adoptStoredLastTurn(threadId);
       acceptEvents(
         threadId,
         assembler.assemble({ threadId, deltas: parsed.data }),
@@ -501,11 +550,27 @@ export function createServerBridgeRuntime(
         return null;
       }
       const listed = await bridge.listModels();
-      const models = projectDeclaredModels(listed.models);
+      const projectList = (entries: typeof listed.models): AvailableModel[] =>
+        projectDeclaredModels(entries).map((model, index) => {
+          const offered = entries[index]?.sessionOptions;
+          if (offered === undefined) {
+            return model;
+          }
+          const parsed = sessionOptionsSchema.safeParse(offered);
+          if (!parsed.success) {
+            args.reportProblem(
+              `dropped the malformed session options of model "${model.id}": ${parsed.error.message}`,
+            );
+            return model;
+          }
+          return { ...model, sessionOptions: parsed.data };
+        });
+      const models = projectList(listed.models);
+      const selectedOnlyModels = projectList(listed.selectedOnlyModels ?? []);
       if (models.length > 0 && !models.some((model) => model.isDefault)) {
         models[0] = { ...models[0]!, isDefault: true };
       }
-      return models;
+      return { models, selectedOnlyModels };
     },
 
     async recoverThreads(threadIds) {
@@ -648,6 +713,18 @@ export function createServerBridgeRuntime(
       activeTurnIds.delete(threadId);
       await intake;
       return { providerCheckpointId: result.providerCheckpointId ?? null };
+    },
+
+    async stopBackgroundScript({ jobId, threadId }) {
+      if (bridge.experimental_backgroundScriptStop === undefined) {
+        return null;
+      }
+      const result = await bridge.experimental_backgroundScriptStop({
+        threadId,
+        jobId,
+      });
+      await intake;
+      return { stopped: result.stopped };
     },
 
     resolveInteraction({ providerRequestId, resolution }) {

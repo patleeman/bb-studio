@@ -5,7 +5,8 @@
     "BB_TEST_DURATIONS_DIR",
     "npm_config_store_dir",
     "pnpm_config_store_dir",
-    "PSModuleAnalysisCachePath"
+    "PSModuleAnalysisCachePath",
+    "VITEST_MAX_WORKERS"
   ],
   "tasks": {
     "@bb/server#validate:marketplace": {
@@ -66,7 +67,7 @@
     // The docs' UI-anatomy manifest is the contract this test checks the real
     // app components against, so a manifest edit must re-run it.
     "@bb/app#test": {
-      "env": ["BB_CI_TEST_SHARD", "VITEST_MAX_WORKERS"],
+      "env": ["BB_CI_TEST_SHARD"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -78,7 +79,6 @@
       ]
     },
     "@bb/demo-server#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["@bb/demo-server#build", "topo"]
     },
     "@bb/demo-server#build": {
@@ -161,7 +161,6 @@
       "outputs": ["dist/**"]
     },
     "@bb/sdk#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -373,7 +372,6 @@
       "cache": false
     },
     "@bb/mobile#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -653,7 +651,6 @@
       "outputs": ["dist/**"]
     },
     "@bb/cli#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -681,7 +678,6 @@
     // and executes @bb/cli. Model that cross-package dependency so CLI changes
     // cannot leave this test hidden behind a stale Turbo cache entry.
     "@bb/web#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -695,13 +691,14 @@
       ]
     },
     "@bb/scripts#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "@bb/cli#build", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.github/actions/setup-workspace/**",
         "$TURBO_ROOT$/.github/actions/setup-workspace-tools/**",
         "$TURBO_ROOT$/.github/actions/cache-workspace/**",
+        "$TURBO_ROOT$/.github/actions/windows-dependency-cache/action.yml",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/workflows/ci-cache-maintenance.yml",
         "$TURBO_ROOT$/scripts/lib/**",
@@ -720,7 +717,6 @@
       ]
     },
     "@bb/provider-bridge-protocol#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -737,7 +733,6 @@
       ]
     },
     "@bb/provider-parity#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -762,11 +757,7 @@
       "passThroughEnv": ["UPDATE_PARITY_ROW_COUNTS"]
     },
     "test": {
-      "env": [
-        "BB_QUERY_PLAN_EXECUTED",
-        "BB_QUERY_PLAN_REPORT",
-        "VITEST_MAX_WORKERS"
-      ],
+      "env": ["BB_QUERY_PLAN_EXECUTED", "BB_QUERY_PLAN_REPORT"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
       "outputs": [".query-plan/**"],
@@ -780,7 +771,6 @@
       ]
     },
     "@bb/desktop#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/vitest*.ts"],
       "passThroughEnv": ["DISPLAY"]
@@ -788,7 +778,6 @@
     // plugin-scaffold-external packs @get-bb/plugin-sdk (prepack rebuilds its
     // dist), so the SDK build is a dependency.
     "@bb/templates#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -808,14 +797,13 @@
       "env": [
         "BB_CI_TEST_SHARD",
         "BB_QUERY_PLAN_EXECUTED",
-        "BB_QUERY_PLAN_REPORT",
-        "VITEST_MAX_WORKERS"
+        "BB_QUERY_PLAN_REPORT"
       ],
       "outputs": [".query-plan/**"],
       "dependsOn": [
         "@bb/agent-runtime#generate:test-bridges",
         "bb-plugin-bb-guide#generate:api-index",
-        "bb-plugin-bb-harness#prepare:bundled",
+        "bb-plugin-bb--harness#prepare:bundled",
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
         "topo"
@@ -839,7 +827,6 @@
     // serves it through the daemon's artifact cache, so it needs the SDK dist
     // for the same reason as @bb/server#test.
     "@bb/host-daemon#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -894,7 +881,6 @@
     // fixture that pins the published bridge surface as bundled-not-stubbed),
     // so it needs the SDK dist for the same reason as @bb/server#test.
     "@bb/plugin-build#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -943,7 +929,6 @@
       "outputs": ["dist/test-bridges/**"]
     },
     "@bb/agent-runtime#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@bb/agent-runtime#generate:test-bridges",
@@ -999,7 +984,7 @@
     // `@get-bb/plugin-sdk/provider-bridge` to the SDK dist. The installed
     // plugins load from plugins/ source, so it is an input.
     "@bb/integration-tests#test": {
-      "env": ["BB_TEST_TIMEOUT_SCALE", "VITEST_MAX_WORKERS"],
+      "env": ["BB_TEST_TIMEOUT_SCALE"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1141,7 +1126,6 @@
     },
     // Several suites read bundled-types/*.d.ts from disk.
     "@get-bb/plugin-sdk#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build:types",
@@ -1174,7 +1158,6 @@
       ]
     },
     "bb-plugin-bb--composer#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["@get-bb/plugin-sdk#build", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -1201,7 +1184,6 @@
       ]
     },
     "bb-plugin-plugin-api-docs#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1239,7 +1221,6 @@
       ]
     },
     "bb-plugin-ask-user-question#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1258,7 +1239,6 @@
       ]
     },
     "bb-plugin-account-pool#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1277,7 +1257,6 @@
       ]
     },
     "bb-plugin-automations#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1296,7 +1275,6 @@
       ]
     },
     "bb-plugin-concurrency-limit#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1315,7 +1293,6 @@
       ]
     },
     "bb-plugin-conductor#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["@get-bb/plugin-sdk#build", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -1332,7 +1309,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-bb--git#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1343,7 +1319,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-bb--github-pr-status#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1354,7 +1329,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-environment-personal-workspace#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1365,7 +1339,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-bb--tailscale#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1376,7 +1349,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-bb-guide#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1388,7 +1360,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-push-notifications#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1403,7 +1374,6 @@
       ]
     },
     "bb-plugin-bb--server-switcher#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["@get-bb/plugin-sdk#build", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -1418,7 +1388,6 @@
       ]
     },
     "bb-plugin-keep-awake#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1433,7 +1402,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-pdf-preview#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1448,7 +1416,6 @@
       ]
     },
     "bb-plugin-provider-acp#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1463,7 +1430,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-provider-claude-code#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1474,7 +1440,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-provider-codex#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1489,7 +1454,6 @@
       ]
     },
     "bb-plugin-provider-pi#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1500,11 +1464,20 @@
         "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
-    "bb-plugin-bb-harness#typecheck": {
+    "bb-plugin-bb--harness#typecheck": {
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
-    "bb-plugin-bb-harness#test": {
-      "env": ["VITEST_MAX_WORKERS"],
+    "bb-plugin-bb--harness#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@get-bb/plugin-sdk#build",
+        "topo"
+      ]
+    },
+    "bb-plugin-bb--mcp-gateway#typecheck": {
+      "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
+    },
+    "bb-plugin-bb--mcp-gateway#test": {
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1519,7 +1492,6 @@
       ]
     },
     "bb-plugin-bb--provider-usage#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1534,7 +1506,6 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-provider-retry#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1549,7 +1520,6 @@
       ]
     },
     "bb-plugin-secrets#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1568,7 +1538,6 @@
       ]
     },
     "bb-plugin-scheduled-send#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1587,7 +1556,6 @@
       ]
     },
     "bb-plugin-bulk-reply#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1602,11 +1570,24 @@
       "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"]
     },
     "bb-plugin-drafts#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
         "topo"
+      ]
+    },
+    "bb-plugin-bb--skills#typecheck": {
+      "dependsOn": ["@get-bb/plugin-sdk#build:types", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
+      ]
+    },
+    "bb-plugin-bb--skills#test": {
+      "dependsOn": ["@bb/sdk#build", "@get-bb/plugin-sdk#build", "topo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-registry/flavors/**"
       ]
     },
     "bb-plugin-navigation#typecheck": {
@@ -1617,7 +1598,6 @@
       ]
     },
     "bb-plugin-navigation#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["@get-bb/plugin-sdk#build", "topo"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -1632,7 +1612,6 @@
       ]
     },
     "bb-plugin-thread-list#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
@@ -1648,7 +1627,6 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/shared-ui/src/**"]
     },
     "@bb/plugin-registry#test": {
-      "env": ["VITEST_MAX_WORKERS"],
       "dependsOn": ["//#ensure-native-modules", "topo"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/shared-ui/src/**"]
     }

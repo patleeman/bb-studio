@@ -375,6 +375,7 @@ export async function buildThreadStartCommand(
     instructions: runtimeContext.instructions,
     additionalWorkspaceFolders: runtimeContext.additionalWorkspaceFolders,
     dynamicTools: runtimeContext.dynamicTools,
+    mcpServers: runtimeContext.mcpServers,
     contributedEnv: runtimeContext.contributedEnv,
     injectedSkillSources: runtimeContext.injectedSkillSources,
     instructionMode: runtimeContext.instructionMode,
@@ -430,6 +431,7 @@ function buildPreparedTurnSubmitCommandPayload(
       additionalWorkspaceFolders:
         args.runtimeContext.additionalWorkspaceFolders,
       dynamicTools: args.runtimeContext.dynamicTools,
+      mcpServers: args.runtimeContext.mcpServers,
       contributedEnv: args.runtimeContext.contributedEnv,
       injectedSkillSources: args.runtimeContext.injectedSkillSources,
       instructionMode: args.runtimeContext.instructionMode,

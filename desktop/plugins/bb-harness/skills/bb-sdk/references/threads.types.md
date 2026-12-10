@@ -9,6 +9,17 @@
 }
 ```
 
+### SidebarThreadPageArgs
+
+```ts
+{
+  cursor?: string;
+  limit?: number;
+  sectionId?: string;
+  unsectioned?: boolean;
+}
+```
+
 ### ThreadActionArgs
 
 ```ts
@@ -58,6 +69,8 @@
 {
   groupBy?: "host" | "project" | "provider";
   hostId?: string;
+  includeArchived?: boolean | "false" | "true";
+  includeHidden?: boolean | "false" | "true";
   parentThreadId?: string;
   projectId?: string;
   providerId?: string;
@@ -131,14 +144,23 @@
 }
 ```
 
+### ThreadEnvironmentTargetArgs
+
+```ts
+{
+  environmentId: string;
+  threadId: string;
+}
+```
+
 ### ThreadEventWaitArgs
 
 ```ts
 {
-  afterSeq?: string;
+  afterSeq?: string | number;
   threadId: string;
   type: string;
-  waitMs: string;
+  waitMs: string | number;
 }
 ```
 
@@ -146,9 +168,9 @@
 
 ```ts
 {
-  afterSeq?: string;
-  beforeSeq?: string;
-  limit?: string;
+  afterSeq?: string | number;
+  beforeSeq?: string | number;
+  limit?: string | number;
   order?: "asc" | "desc";
   threadId: string;
   types?: ("client/thread/start" | "client/turn/rejected" | "client/turn/requested" | "client/turn/start" | "item/agentMessage/delta" | "item/backgroundTask/completed" | "item/backgroundTask/progress" | "item/commandExecution/outputDelta" | "item/completed" | "item/delegation/completed" | "item/delegation/progress" | "item/fileChange/outputDelta" | "item/mcpToolCall/progress" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" | "item/started" | "item/toolCall/progress" | "provider.env-resolved" | "provider/error" | "provider/modelFallback" | "provider/rateLimits/updated" | "provider/unhandled" | "provider/warning" | "system/error" | "system/interaction/lifecycle" | "system/manager/user_message" | "system/operation" | "system/permissionGrant/lifecycle" | "system/provider-turn-watchdog" | "system/thread-provisioning" | "system/thread/interrupted" | "system/userQuestion/lifecycle" | "thread/compacted" | "thread/context/cleared" | "thread/contextWindowUsage/updated" | "thread/extensionState/updated" | "thread/goal/cleared" | "thread/goal/updated" | "thread/identity" | "thread/name/updated" | "thread/started" | "thread/tokenUsage/updated" | "turn/completed" | "turn/diff/updated" | "turn/input/accepted" | "turn/mainRun/updated" | "turn/plan/updated" | "turn/started")[];
@@ -356,7 +378,7 @@
   file: {
     lineNumber: number | null;
     path: string;
-    source: "thread-storage" | "workspace";
+    source: "host" | "thread-storage" | "workspace";
   } | null;
   split?: "down" | "left" | "replace" | "right" | "top";
   threadId: string;
@@ -414,7 +436,7 @@
 
 ```ts
 {
-  limit?: string;
+  limit?: string | number;
   threadId: string;
 }
 ```
@@ -584,7 +606,7 @@
 
 ```ts
 {
-  limitPerGroup?: string;
+  limitPerGroup?: string | number;
   query: string;
 }
 ```
@@ -625,7 +647,7 @@
     type: "localFile";
     visibility?: "agent-only";
   })[];
-  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active";
+  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
   model?: string;
   originPluginId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
@@ -653,7 +675,7 @@
 
 ```ts
 {
-  limit?: string;
+  limit?: string | number;
   query?: string;
   threadId: string;
 }
@@ -663,9 +685,9 @@
 
 ```ts
 {
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   query?: string;
   threadId: string;
 }
@@ -746,7 +768,7 @@
   } | {
     id: string;
     kind: "terminal";
-    target?: { kind, threadId } | { environmentId, kind } | { cwd, hostId, kind };
+    target?: { environmentId?, kind, threadId } | { environmentId, kind } | { cwd, hostId, kind };
     terminalId: string;
   })[];
   threadId: string;
@@ -759,10 +781,10 @@
 {
   afterTag?: string;
   beforeAnchorId?: string;
-  beforeAnchorSeq?: string;
-  deferContent?: "false" | "true";
-  includeNestedRows?: "false" | "true";
-  segmentLimit?: string;
+  beforeAnchorSeq?: string | number;
+  deferContent?: boolean | "false" | "true";
+  includeNestedRows?: boolean | "false" | "true";
+  segmentLimit?: string | number;
   threadId: string;
 }
 ```
@@ -772,10 +794,10 @@
 ```ts
 {
   beforeCursor?: string;
-  deferContent?: "false" | "true";
+  deferContent?: boolean | "false" | "true";
   itemId?: string;
-  sourceSeqEnd: string;
-  sourceSeqStart: string;
+  sourceSeqEnd: string | number;
+  sourceSeqStart: string | number;
   threadId: string;
   turnId: string;
 }

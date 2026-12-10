@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { daemonFolderName } from "@do-code/computers/folder";
+import { daemonFolderName } from "@bb-box/machine-link/folder";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { cleanUp, waitUntil } from "../../../platform/test/platform.ts";
@@ -91,6 +91,43 @@ describe("what a daemon, a page or a member cannot do", () => {
     await waitUntil(() => daemon.closed() !== undefined, 10_000);
     expect(daemon.closed()).toBe(1008);
     expect(machinesPid(platform)).toBe(pid);
+  });
+
+  test("a computer is online once its daemon has said hello, not from the moment it connects: what the list says of it is then the daemon's", async () => {
+    const { platform, bea, workspace } = await start();
+    const viaBea = new Via(platform, bea, workspace);
+    await ready(viaBea);
+    // Enrolling has told Machines its home already, so that alone says nothing of a hello.
+    const fake = await fakeComputer(viaBea, "quiet-box");
+    const daemon = await connectAs(fake.server, fake.token);
+    await waitUntil(() => daemon.got.length > 0, 10_000);
+    await sleep(300);
+    expect(await viaBea.ok("get", { machine: fake.id })).toMatchObject({
+      home: fake.home,
+      online: false,
+      jobsDir: null,
+      capabilities: { jobs: false, terminals: false },
+    });
+    daemon.socket.send(
+      JSON.stringify(fakeHello(fake.home, { jobsDir: "/fake/home/jobs" })),
+    );
+    const now = await online(viaBea, (one) => one.id === fake.id);
+    expect(now).toMatchObject({
+      jobsDir: "/fake/home/jobs",
+      capabilities: { jobs: true, terminals: true },
+    });
+    // And again over its next connection: connected is not yet online.
+    daemon.socket.close();
+    await waitUntil(
+      async () => !(await viaBea.ok("get", { machine: fake.id })).online,
+      10_000,
+    );
+    const again = await connectAs(fake.server, fake.token);
+    await waitUntil(() => again.got.length > 0, 10_000);
+    await sleep(300);
+    expect((await viaBea.ok("get", { machine: fake.id })).online).toBe(false);
+    again.socket.send(JSON.stringify(fakeHello(fake.home)));
+    await online(viaBea, (one) => one.id === fake.id);
   });
 
   test("a connection replaced by a newer one no longer speaks for its computer, and is cut", async () => {
@@ -483,14 +520,14 @@ describe("what a daemon, a page or a member cannot do", () => {
   });
 });
 
-describe("on a computer that already runs Do Code's own daemon", () => {
-  // Do Code's daemon on that computer, paired with another server: bb box reads and writes none
+describe("on a computer that already runs Agents' own daemon", () => {
+  // Agents' daemon on that computer, paired with another server: bb box reads and writes none
   // of it.
-  const withDoCode = () => {
+  const withAgents = () => {
     const home = realpathSync(
       mkdtempSync(join(tmpdir(), "bb-box-test-computer-")),
     );
-    const theirs = join(home, ".do-code");
+    const theirs = join(home, ".agents");
     mkdirSync(join(theirs, "bin"), { recursive: true });
     const config = `${JSON.stringify({
       server: "http://127.0.0.1:9",
@@ -500,30 +537,27 @@ describe("on a computer that already runs Do Code's own daemon", () => {
       readOnly: false,
     })}\n`;
     writeFileSync(join(theirs, "daemon.json"), config);
-    writeFileSync(
-      join(theirs, "bin", "daemon.cjs"),
-      "// Do Code's own daemon\n",
-    );
+    writeFileSync(join(theirs, "bin", "daemon.cjs"), "// Agents' own daemon\n");
     const unchanged = () => {
       expect(readFileSync(join(theirs, "daemon.json"), "utf8")).toBe(config);
       expect(readFileSync(join(theirs, "bin", "daemon.cjs"), "utf8")).toBe(
-        "// Do Code's own daemon\n",
+        "// Agents' own daemon\n",
       );
       expect(readdirSync(theirs).sort()).toEqual(["bin", "daemon.json"]);
     };
     return { home, config, unchanged };
   };
 
-  test("the install line puts bb box's program in this server's own folder, pairs with this server, and leaves Do Code's daemon as it was", async () => {
+  test("the install line puts bb box's program in this server's own folder, pairs with this server, and leaves Agents' daemon as it was", async () => {
     const { platform, bea, workspace } = await start();
     const viaBea = new Via(platform, bea, workspace);
     await ready(viaBea);
     const { server } = await viaBea.pageOk("install", {});
-    const { home, unchanged } = withDoCode();
-    const installed = await runInstall(home, server, "--name", "has-do-code");
+    const { home, unchanged } = withAgents();
+    const installed = await runInstall(home, server, "--name", "has-agents");
     await viaBea.pageOk("pairing.confirm", { code: installed.code });
-    // Connected to the server asked for, not the one Do Code's daemon is paired with.
-    const laptop = await online(viaBea, (one) => one.name === "has-do-code");
+    // Connected to the server asked for, not the one Agents' daemon is paired with.
+    const laptop = await online(viaBea, (one) => one.name === "has-agents");
     const folder = join(home, ".bb-box", "daemon", daemonFolderName(server));
     expect(installed.output()).toContain(
       `Installed the program to ${folder}/daemon.cjs`,
@@ -563,7 +597,7 @@ describe("on a computer that already runs Do Code's own daemon", () => {
     const viaAda = new Via(platform, ada, workspace);
     await ready(viaAda);
     const { server } = await viaAda.pageOk("install", {});
-    const { home, config, unchanged } = withDoCode();
+    const { home, config, unchanged } = withAgents();
     // A folder of bb box's that holds a pairing with another server (127.0.0.1:9).
     const elsewhere = join(home, "elsewhere");
     mkdirSync(elsewhere);
@@ -581,7 +615,7 @@ describe("on a computer that already runs Do Code's own daemon", () => {
     const { platform, ada, workspace } = await start();
     const viaAda = new Via(platform, ada, workspace);
     await ready(viaAda);
-    const { home, unchanged } = withDoCode();
+    const { home, unchanged } = withAgents();
     // The same Machines by two addresses: two servers, as the computer sees them.
     const first = `${platform.url}/open/machines`;
     const second = first.replace("127.0.0.1", "localhost");

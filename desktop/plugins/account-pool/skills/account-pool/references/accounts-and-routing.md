@@ -60,7 +60,9 @@ Code or Codex sessions receive the pool route and a distinct secret token for
 their machine. Claude Code also receives `ENABLE_TOOL_SEARCH=true`, so tool
 search stays on through the pool, and
 `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, so Opus keeps its 1M context
-window instead of the 200k fallback for custom base URLs.
+window instead of the 200k fallback for custom base URLs. Its token is also sent
+as `x-bb-account-pool-token` through `ANTHROPIC_CUSTOM_HEADERS`, because a
+remote machine's bb proxy replaces `Authorization` with the machine's host key.
 Routed Claude Code also receives `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so it
 neither reads nor refreshes this machine's Claude login. Features that need
 that login (Claude in Chrome, claude.ai connectors, Remote Control) stay off in
@@ -216,6 +218,21 @@ one provider. Include disabled accounts too. Reordering changes the next failove
 sequence without moving the current account. `bb pool account priority <id> <n>`
 sets an individual priority; the same operations are available through the
 `account.reorder` and `account.setPriority` plugin RPCs.
+
+## Plugins in the bb server
+
+A plugin that calls a model API from inside the bb server, such as bb harness,
+asks for a route with the discoverable `account-pool.v1.route` RPC, naming the
+model API it speaks: `{ api: "anthropic-messages" }` for the pool's Claude
+accounts, served at `<baseUrl>/v1/messages`, or
+`{ api: "openai-codex-responses" }` for its Codex accounts, served at
+`<baseUrl>/responses` over HTTP (no WebSocket), with the ChatGPT account id
+added by the hub. It answers `routed` with the base URL and a bearer token that
+belongs to the calling plugin, or `unavailable` while that routing is off or no
+account can serve. Only plugins may call it; the app and
+the CLI are refused. `bb pool status` lists the token as `plugin-<plugin id>`
+beside the machines. The token survives the machine pruning and is removed when
+its plugin is no longer installed.
 
 ## Nested bb servers
 

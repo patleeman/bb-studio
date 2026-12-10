@@ -6,13 +6,13 @@ the shell by messages.
 
 ## Addresses
 
-| Address                 | What it is                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `/`                     | The shell. Sign-in if nobody is signed in.                                                             |
-| `/a/<app-id>/<path>`    | The shell, showing that app at that path. This is the address people see and share.                    |
-| `/apps/<app-id>/<path>` | The app's own files, loaded only inside the shell's frame.                                             |
-| `/icons/<app-id>`       | The app's icon (page 1), a file of the app's served as the others are, drawn by the shell as an image. |
-| `/api/...`              | Calls (pages 2 and 3).                                                                                 |
+| Address                 | What it is                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| `/`                     | The shell. Sign-in if nobody is signed in.                                                              |
+| `/a/<app-id>/<path>`    | The shell, showing that app at that path. This is the address people see and share.                     |
+| `/apps/<app-id>/<path>` | The app's own files, loaded only inside the shell's frame, with `?bb-theme=` (below, "Light and dark"). |
+| `/icons/<app-id>`       | The app's icon (page 1), a file of the app's served as the others are, drawn by the shell as an image.  |
+| `/api/...`              | Calls (pages 2 and 3).                                                                                  |
 
 ## How an app's files are served
 
@@ -26,7 +26,7 @@ the shell by messages.
   `allow="<the permissions below>"`. Both come from one place in the code
   (`platform/src/frame.ts`), and so does the sandbox of an open route's answers (page 3).
 - The shell's own page carries `Content-Security-Policy: frame-src 'self'; frame-ancestors
-'none'`: a frame cannot be taken to another site, and the shell is not framed. And
+  'none'`: a frame cannot be taken to another site, and the shell is not framed. And
   `Cross-Origin-Opener-Policy: same-origin`: a tab a frame opens is opened with no `opener`
   (below).
 - A file is served only if it is inside the app's folder once links are resolved.
@@ -127,6 +127,11 @@ frame is in place, nothing the old one says or loads counts.
 | frame | `open`              | `app`, `path`, `ask` (a number)                          | When the app wants the shell to show an app, another or itself, at an address of that app's (below)                                                              |
 | shell | `open`              | `ask`, and `refusal` (`{ name, message }`) if it did not | In answer to each `open`                                                                                                                                         |
 | shell | `theme`             | `theme` (`"light"` or `"dark"`)                          | When the shell changes between light and dark (below)                                                                                                            |
+| shell | `apis`              | `workspaces`, as in `init`                               | When the workspace's apps change (one installed, replaced or removed) and the frame's own app is still the same version (below)                                  |
+
+A frame forwards Ctrl K or Cmd K as `{ "bb": 1, "type": "search" }` over its port,
+after preventing the browser shortcut. The shell opens workspace search; the frame
+receives neither search terms nor results. app-kit's `connect()` handles the key.
 
 `init` carries:
 
@@ -142,21 +147,21 @@ frame is in place, nothing the old one says or loads counts.
     "email": "ada@example.com",
     "role": "owner"
   },
-  "app": { "id": "do-code", "name": "Do Code" },
+  "app": { "id": "notes", "name": "Notes" },
   "home": "ws_...",
   "workspaces": [
     {
       "id": "ws_...",
       "name": "Ada's workspace",
       "apis": {
-        "app.bb.docode": {
-          "operations": ["threads.state", "threads.send"],
-          "topics": ["thread", "member"]
+        "app.bb.notes": {
+          "operations": ["notes.list", "notes.add"],
+          "topics": ["note", "member"]
         }
       }
     }
   ],
-  "path": "/thread/th_123?tab=files#m_9",
+  "path": "/note/n_123?tab=details#m_9",
   "theme": "dark"
 }
 ```
@@ -165,8 +170,19 @@ frame is in place, nothing the old one says or loads counts.
   use there, the operations and topics that workspace has. That is how a frontend learns what is available
   without version numbers. In this slice the list has one entry.
 - `path` is where the app should start, taken from the shell's address: everything after
-  `/a/<app-id>`, its query and fragment included (`/thread/th_123?tab=files#m_9`).
+  `/a/<app-id>`, its query and fragment included (`/note/n_123?tab=details#m_9`).
 - `theme` is how the shell draws itself now, `light` or `dark`.
+
+The workspace's apps can change while a frame is open ([installing-apps.md](../installing-apps.md)).
+The shell follows the list and then, for each open frame:
+
+- **its own app has another live version:** the frame is loaded again, at the address it was at.
+  Its frontend and its backend are deployed together, so an old page does not go on calling a
+  new backend;
+- **its own app was removed:** the frame is closed and the shell shows the workspace's first page;
+- **anything else:** the frame is sent `apis`, with `workspaces` as `init` would have it now, so
+  that a frontend learns of an API that came or went without a reload. app-kit: `bb.workspaces`
+  is kept current, and `bb.onApis(listener)` follows it.
 
 An app's address, in `init`, in `navigate` either way, is `/<path>`, with a `?query` and a
 `#fragment` if it has them, which the shell keeps as they are: in the address bar, in the
@@ -180,11 +196,29 @@ again as it is. A bare `?` or `#` is kept.
 
 ### Light and dark
 
-The shell draws itself light or dark (today as the system is), and a page in its frame draws
-itself the same: the frame is told in `init` (`theme`), and with a `theme` message each time the
-shell changes. A frame does not go by its own `prefers-color-scheme`, which can differ from the
-shell's once the shell has a choice of its own. app-kit: `bb.theme` and `bb.onTheme(listener)`;
-@bb-box/ui's provider takes it (docs/app-page.md).
+Light or dark is the person's Appearance, one choice for all of bb box: `light`, `dark` or
+`system` (as their device is), chosen in Settings, Appearance, and kept by the platform for
+them, the same on every device they sign in from (`GET /shell/me`'s `appearance`, `POST
+/shell/appearance`; platform/src/appearance.ts). The shell is served drawn as they chose:
+`data-theme` on its `<html>` and the page's `color-scheme`, so its first paint, before its
+script runs, is already light or dark as it will stay.
+
+A page in a frame draws itself as the shell does, which the shell tells it three ways, each time
+as `light` or `dark` (`system` made one or the other by the shell):
+
+- **on the frame's address**, for the page's first paint: the shell loads the frame at
+  `/apps/<app-id>/<path>?bb-theme=dark` (or `light`), as it draws itself when it loads it. A
+  page reads it in a script in its `<head>`, before anything is drawn: it sets `data-theme` on
+  `<html>`, which bb box's styles follow (Machines' `index.html` or the starter's). The query is the shell's alone:
+  the files are found by path, and the app's own address, query and fragment included, is `init`'s `path`. app-kit: `addressTheme()`, and
+  `bb.theme` starts as it says;
+- **in `init`** (`theme`);
+- **with a `theme` message** each time it changes (the person chose another, or, as the system
+  is, the device changed): the page is not loaded again.
+
+A frame does not go by its own `prefers-color-scheme`, which differs from the shell's whenever the
+person chose light or dark. app-kit: `bb.theme` and `bb.onTheme(listener)`; @bb-box/ui's
+provider takes it (docs/app-page.md). An app keeps no light or dark of its own.
 
 ### Opening another app
 
@@ -197,6 +231,13 @@ with no `refusal` once done; with `NotFound` for an app the workspace does not r
 no frontend), and with `InvalidInput` for an address the shell would not keep (the rule for
 `navigate`'s, below). A link from one app to another (a thread's card to Machines' page, say) is
 this. app-kit: `bb.open(appId, path)`, which rejects with the refusal as a `BbError`.
+
+Going from one app to another (by `open`, the rail, Back), the shell keeps the frame of the app
+shown before beneath the new one until the new one's page has loaded, at most 3 seconds, so
+that the sheet does not go blank between them: that frame cannot be seen once the new page
+paints, cannot be used (`inert`), and is answered nothing (no token, no `navigate`, no
+`open`) from the moment it starts to leave. A frame loaded again for another version of its
+own app is not kept so (below, "its own app has another live version").
 
 The shell asks for a frame's first token as it loads the frame, and gives it in `init` (a new one
 if that one has less than a minute left). If the platform cannot give one (it is down or
@@ -249,3 +290,13 @@ The shell is signed in by the platform's session cookie and gets frame tokens fr
 `POST /shell/token` with `{ "app": "<app-id>" }`. That route answers only to the shell's own
 origin and only for an app that is installed. The cookie never reaches a frame: a sandboxed
 document's requests do not carry it.
+
+The shell follows two lists with a held wait: the apps (`GET /shell/apps?after=&wait=25`, for the
+rail, the open frames and Settings' Apps) and, while Settings is open, the members
+(`GET /shell/members?after=&wait=25`). Each is answered once its list is another than the
+version `after` names, or after 25 seconds, and asked again at once. A browser keeps about six
+connections to one host over plain HTTP/1.1, shared by all its tabs, and bb box's own address is
+plain `http://`; each tab already holds a frame's event stream. So **a tab holds its waits only
+while it is shown** (the Page Visibility API): the wait on its way is called off when the tab is
+hidden, and asked again at once when it is shown, with the version last seen, so a change made
+meanwhile is answered at once. A tab in the background holds no wait of the shell's.

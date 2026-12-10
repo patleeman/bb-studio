@@ -234,6 +234,7 @@ async function resumeThreadRuntimeIfMissing(
     options: command.options,
     instructions: resumeContext.instructions,
     dynamicTools: resumeContext.dynamicTools,
+    mcpServers: resumeContext.mcpServers,
     instructionMode: resumeContext.instructionMode,
   });
 }
@@ -282,6 +283,7 @@ export async function startThread(
       options: command.options,
       instructions: command.instructions,
       dynamicTools: command.dynamicTools,
+      mcpServers: command.mcpServers,
       instructionMode: command.instructionMode,
       ...(command.fork ? { fork: command.fork } : {}),
     });
@@ -322,6 +324,7 @@ export async function prepareThreadRewind(
     options: command.options,
     instructions: command.instructions,
     dynamicTools: command.dynamicTools,
+    mcpServers: command.mcpServers,
     instructionMode: command.instructionMode,
   });
 }
@@ -399,6 +402,7 @@ async function steerSubmittedTurn(
   command: TurnSubmitCommand,
   entry: RuntimeEntry,
   expectedTurnId: string,
+  interrupt: boolean,
   workspaceRoots: {
     additionalWorkspaceWriteRoots: readonly string[];
     additionalDirectories: readonly string[];
@@ -414,6 +418,7 @@ async function steerSubmittedTurn(
       input: command.input,
       clientRequestId: command.requestId,
       options: command.options,
+      interrupt,
       contributedEnv: command.resumeContext.contributedEnv,
       instructions: command.resumeContext.instructions,
     });
@@ -515,7 +520,13 @@ async function deliverSubmittedTurn(
   if (command.target.mode === "start" || resolvedTurnId === null) {
     return runSubmittedTurn(command, entry, workspaceRoots);
   }
-  return steerSubmittedTurn(command, entry, resolvedTurnId, workspaceRoots);
+  return steerSubmittedTurn(
+    command,
+    entry,
+    resolvedTurnId,
+    command.target.interrupt,
+    workspaceRoots,
+  );
 }
 
 export async function submitTurn(

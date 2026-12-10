@@ -1,6 +1,6 @@
 # bb SDK: projects
 
-28 methods of `projects`: projects, their sources, settings and automations.
+29 methods of `projects`: projects, their sources, settings and automations.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -62,7 +62,7 @@ Returns: `{ type: "localImage" | "localFile"; path: string; name: string; sizeBy
 ```ts
 {
   hostId: string;
-  limit?: string;
+  limit?: string | number;
   projectId: string;
   query?: string;
   selectedBranch?: string;
@@ -174,16 +174,16 @@ Returns: `ProjectFileContentResult`
 ```ts
 {
   environmentId: string;
-  limit?: string;
+  limit?: string | number;
   projectId: string;
   query?: string;
 } | {
   hostId: string;
-  limit?: string;
+  limit?: string | number;
   projectId: string;
   query?: string;
 } | {
-  limit?: string;
+  limit?: string | number;
   projectId: string;
   query?: string;
 }
@@ -228,6 +228,35 @@ Returns: `{ id: string; kind: "personal" | "standard"; name: string; gitRemoteUr
 
 Returns: `{ builtInGit: { status: "logged in" | "not logged in" | "overridden" | "disabled"; statusMessage: string; }; variables: { name: string; value: null; secret: true; note: string | null; }[]; inheritedVariables: { name: string; value: null; secret: true; note: string | null; }[]; }`
 
+## projects.newThreadExecution
+
+The provider and model a new thread in the project would start with. Omitted `providerId` and `model` resolve the way thread creation does: the parent thread's, then the project's remembered defaults, then the user's default provider and its catalog default model on the host the thread would run on (`environmentId`, `hostId`, or the project's default).
+
+`args`:
+
+```ts
+{
+  environmentId: string;
+  model?: string;
+  parentThreadId?: string;
+  projectId: string;
+  providerId?: string;
+} | {
+  hostId: string;
+  model?: string;
+  parentThreadId?: string;
+  projectId: string;
+  providerId?: string;
+} | {
+  model?: string;
+  parentThreadId?: string;
+  projectId: string;
+  providerId?: string;
+}
+```
+
+Returns: `{ providerId: string; model: string; }`
+
 ## projects.paths
 
 `args`:
@@ -236,24 +265,24 @@ Returns: `{ builtInGit: { status: "logged in" | "not logged in" | "overridden" |
 {
   environmentId: string;
   folders?: "extra" | "main";
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   projectId: string;
   query?: string;
 } | {
   folders?: "extra" | "main";
   hostId: string;
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   projectId: string;
   query?: string;
 } | {
   folders?: "extra" | "main";
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   projectId: string;
   query?: string;
 }
@@ -267,7 +296,7 @@ Returns: `{ paths: { kind: "file" | "directory"; path: string; name: string; sco
 
 ```ts
 {
-  limit?: string;
+  limit?: string | number;
   projectId: string;
 }
 ```
@@ -327,6 +356,9 @@ Returns: `{ builtInGit: { status: "logged in" | "not logged in" | "overridden" |
 
 ```ts
 {
+  attention?: "ids";
+  limit?: number;
+  view?: "compact";
 }
 ```
 
@@ -487,7 +519,7 @@ Returns: `{ id: string; kind: "personal" | "standard"; name: string; gitRemoteUr
 ```ts
 {
   hostId: string;
-  limit?: string;
+  limit?: string | number;
   projectId: string;
   query?: string;
   selectedBranch?: string;
@@ -544,7 +576,7 @@ Returns: `{ id: string; kind: "personal" | "standard"; name: string; gitRemoteUr
 
 ```ts
 {
-  limit?: string;
+  limit?: string | number;
   projectId: string;
 }
 ```
@@ -563,6 +595,9 @@ Returns: `{ id: string; kind: "personal" | "standard"; name: string; gitRemoteUr
 
 ```ts
 {
+  attention?: "ids";
+  limit?: number;
+  view?: "compact";
 }
 ```
 

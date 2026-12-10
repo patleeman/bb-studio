@@ -5,6 +5,7 @@ import type {
   PendingInteractionPayload,
   PendingInteractionResolution,
   PromptInput,
+  ThreadSessionOption,
   ToolCallResponse,
 } from "@bb/domain";
 import type {
@@ -67,6 +68,12 @@ export interface PluginServerBridgeThreadStopParams {
   providerThreadId: string;
   intent: "interrupt";
   activeTurnId: string | null;
+}
+
+export interface PluginServerBridgeBackgroundScriptStopParams {
+  threadId: string;
+  /** The `script.jobId` of the background task's item. */
+  jobId: string;
 }
 
 /** One thread core held as working when the bridge registered. */
@@ -185,10 +192,19 @@ export interface PluginServerBridgeModel {
   defaultReasoningEffort: string;
   /** At most one entry is the default; with none, the first is. */
   isDefault: boolean;
+  /** The `bb/session-options` this model takes, with `value` as its default,
+   * as a host bridge's `model/list` entry carries them: the new-thread
+   * picker shows them and sends the choices as `options.sessionOptions` on
+   * the thread's first commands. A thread that is running shows the options
+   * its bridge last published as `bb/session-options` state. */
+  sessionOptions?: readonly ThreadSessionOption[];
 }
 
 export interface PluginServerBridgeModelList {
   models: readonly PluginServerBridgeModel[];
+  /** Models hidden from the primary dropdown unless already selected or matched
+   * by search (for example, dated snapshots shadowed by an alias). */
+  selectedOnlyModels?: readonly PluginServerBridgeModel[];
 }
 
 export interface PluginServerBridge {
@@ -217,6 +233,19 @@ export interface PluginServerBridge {
   threadStop(
     params: PluginServerBridgeThreadStopParams,
   ): Promise<{ providerCheckpointId?: string }>;
+  /**
+   * Stop one background script the bridge reported as a `stoppable`
+   * background task (`taskType: "local_script"`), and nothing else of the
+   * thread. It is asked for by the `script.jobId` the bridge gave the task,
+   * whether or not a turn is running, and also for a thread that has had no
+   * turn since the server started. Resolves with whether the script was
+   * running; the bridge then closes the task's item itself, as it does when
+   * the script ends. A bridge without this call has no background script
+   * that can be stopped by itself.
+   */
+  experimental_backgroundScriptStop?(
+    params: PluginServerBridgeBackgroundScriptStopParams,
+  ): Promise<{ stopped: boolean }>;
   /**
    * Called once when the bridge registers, with the threads core still holds
    * as working from before the server restarted; the list is empty when there

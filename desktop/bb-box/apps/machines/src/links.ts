@@ -23,9 +23,9 @@ import {
   PONG_FRAME,
   REVOKED_CLOSE_CODE,
   SUPERSEDED_CLOSE_CODE,
-} from "@do-code/protocol";
-import { DAEMONS_FOLDER, daemonFolderName } from "@do-code/computers/folder";
-import { LinkCore } from "@do-code/computers/link";
+} from "@bb-box/machine-link/wire";
+import { DAEMONS_FOLDER, daemonFolderName } from "@bb-box/machine-link/folder";
+import { LinkCore } from "@bb-box/machine-link/link";
 import type { OpenHandlers } from "@bb-box/app-kit";
 import { addressKey, remoteAddress } from "@bb-box/app-kit/address";
 import { Context, Effect, Layer } from "effect";
@@ -98,7 +98,11 @@ export type Stopper = (
 export interface LinksShape {
   /** The link to a computer, made when first needed. */
   readonly core: (machineId: string) => LinkCore;
-  /** Connected, and every stop written down for it done (or given up on for now). */
+  /**
+   * Connected, its daemon has said hello over this connection (so what the list says of it, its
+   * jobs' folder and what it can do, is this daemon's), and every stop written down for it done
+   * (or given up on for now).
+   */
   readonly online: (machineId: string) => boolean;
   /** Resolves once the stops written down for it, as of now, are done or given up on for now. */
   readonly stopped: (machineId: string) => Promise<void>;
@@ -131,6 +135,8 @@ type Link = {
   socket: WebSocket | undefined;
   /** False from a connection's start until the stops written down for it are done. */
   ready: boolean;
+  /** Whether the daemon has said hello over this connection. */
+  said: boolean;
   /** The stops being done, one after another. */
   stops: Promise<void>;
 };
@@ -210,6 +216,7 @@ export class Links extends Context.Service<Links, LinksShape>()(
             core: undefined as never,
             socket: undefined,
             ready: false,
+            said: false,
             stops: Promise.resolve(),
           };
           (made as { core: LinkCore }).core = new LinkCore((frame) =>
@@ -227,14 +234,26 @@ export class Links extends Context.Service<Links, LinksShape>()(
         }),
       );
 
-      /** The machine a daemon's bearer token is, if it is one. */
-      const byToken = (token: string) =>
-        token.startsWith(TOKEN_PREFIX) && !token.startsWith(ENROLL_PREFIX)
-          ? store.get<{ id: string }>(
-              "select id from machine where token_hash = ?",
-              sha256(token),
-            )
-          : undefined;
+      /**
+       * The machine a daemon's bearer token is, if it is one. The server's own computer, where it
+       * is turned off (`BB_MACHINES_SERVER_COMPUTER=0`), is none: nothing connects as it.
+       */
+      const byToken = (token: string) => {
+        const found =
+          token.startsWith(TOKEN_PREFIX) && !token.startsWith(ENROLL_PREFIX)
+            ? store.get<{ id: string }>(
+                "select id from machine where token_hash = ?",
+                sha256(token),
+              )
+            : undefined;
+        if (
+          found !== undefined &&
+          !settings.serverComputer &&
+          found.id === store.meta("server")
+        )
+          return undefined;
+        return found;
+      };
 
       const enroll = (input: unknown) => {
         const said = (
@@ -251,6 +270,9 @@ export class Links extends Context.Service<Links, LinksShape>()(
             Date.now(),
           );
           if (found === undefined) return undefined;
+          // Nor does anything enroll as it then, with a token made while it was on.
+          if (!settings.serverComputer && found.id === store.meta("server"))
+            return undefined;
           store.run(
             "update machine set enroll_hash = null, enroll_expires = null, token_hash = ?, home = coalesce(?, home), read_only = max(read_only, ?) where id = ?",
             sha256(linkToken),
@@ -433,10 +455,10 @@ export class Links extends Context.Service<Links, LinksShape>()(
         }
         link.socket = socket;
         link.ready = false;
+        link.said = false;
         // Which start of Machines this is: one that is not the start the daemon last heard
         // from has nobody for the commands and terminals it runs, and the daemon ends them.
         socket.send(JSON.stringify({ t: "host", boot }));
-        let said = false;
         // What was written down to stop comes before anything else is asked of it.
         const ready = runStops(machineId, link).then(() => {
           if (link.socket !== socket) return;
@@ -444,7 +466,7 @@ export class Links extends Context.Service<Links, LinksShape>()(
           tell(store, machineId);
           // Requests about jobs asked over the connection before are asked again over this one.
           link.core.onOnline((frame) => send(link, frame));
-          if (said)
+          if (link.said)
             for (const wake of helloWaiters.get(machineId) ?? []) wake();
         });
         let refused = 0;
@@ -466,7 +488,7 @@ export class Links extends Context.Service<Links, LinksShape>()(
                 text(info.home, 1000) ?? null,
                 machineId,
               );
-              said = true;
+              link.said = true;
               tell(store, machineId);
               void ready.then(() => {
                 if (link.socket !== socket) return;
@@ -498,6 +520,7 @@ export class Links extends Context.Service<Links, LinksShape>()(
           if (link.socket !== socket) return;
           link.socket = undefined;
           link.ready = false;
+          link.said = false;
           link.core.onOffline();
           tell(store, machineId);
         });
@@ -748,7 +771,7 @@ export class Links extends Context.Service<Links, LinksShape>()(
             }
             const server = settings.openUrl;
             // This server's own folder, as the daemon finds it from the same address: nothing
-            // of Do Code's own daemon (~/.do-code) is read or written.
+            // of Agents' own daemon (~/.agents) is read or written.
             const folder = `$HOME/${DAEMONS_FOLDER.join("/")}/${daemonFolderName(server)}`;
             response.writeHead(200, {
               "content-type": "text/x-shellscript; charset=utf-8",
@@ -792,7 +815,7 @@ BB_BOX_DAEMON_DIR="$DIR" exec node "$DIR/daemon.cjs" "${server}" "$@"
         core: (machineId) => linkOf(machineId).core,
         online: (machineId) => {
           const link = links.get(machineId);
-          return link?.socket !== undefined && link.ready;
+          return link?.socket !== undefined && link.ready && link.said;
         },
         stopped: async (machineId) => {
           const link = links.get(machineId);
@@ -814,7 +837,7 @@ BB_BOX_DAEMON_DIR="$DIR" exec node "$DIR/daemon.cjs" "${server}" "$@"
         },
         whenOnline: (machineId, ms) => {
           const link = links.get(machineId);
-          if (link?.socket !== undefined && link.ready)
+          if (link?.socket !== undefined && link.ready && link.said)
             return Promise.resolve(true);
           return new Promise<boolean>((resolve) => {
             const all = helloWaiters.get(machineId) ?? new Set();
