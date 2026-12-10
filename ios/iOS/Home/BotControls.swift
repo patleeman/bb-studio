@@ -30,6 +30,7 @@ struct BotControlsMenu: View {
     let bot: BotSpace
     let view: BotThreadsView?
     var store: BotSpacesStore = .shared
+    var role: String? = nil
     var refresh: () async -> Void
     var onReorder: (() -> Void)? = nil
     var identifier: String = "botControls"
@@ -45,13 +46,24 @@ struct BotControlsMenu: View {
 
     private var mainId: String? { view?.main?.threadId ?? bot.mainThreadId }
     private var actionInFlight: Bool { archivingInFlight || deletingInFlight }
+    private var displayRole: String? { BotInfo.trimmedRole(role ?? store.role(for: bot.id)) }
 
     var body: some View {
         Menu {
-            MemoryMenuItem(botId: bot.id, id: "botMemory")
-            if let onReorder {
-                Button(action: onReorder) { Label("Reorder Bots", systemImage: "arrow.up.arrow.down") }
-                    .accessibilityIdentifier("botReorder")
+            if let displayRole {
+                Section(displayRole) {
+                    MemoryMenuItem(botId: bot.id, id: "botMemory")
+                    if let onReorder {
+                        Button(action: onReorder) { Label("Reorder Bots", systemImage: "arrow.up.arrow.down") }
+                            .accessibilityIdentifier("botReorder")
+                    }
+                }
+            } else {
+                MemoryMenuItem(botId: bot.id, id: "botMemory")
+                if let onReorder {
+                    Button(action: onReorder) { Label("Reorder Bots", systemImage: "arrow.up.arrow.down") }
+                        .accessibilityIdentifier("botReorder")
+                }
             }
             Divider()
             if bot.paused {

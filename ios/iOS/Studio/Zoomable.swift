@@ -11,7 +11,7 @@ struct Zoomable<Content: View>: UIViewRepresentable {
     @ViewBuilder var content: () -> Content
 
     func makeUIView(context: Context) -> UIScrollView {
-        let scroll = UIScrollView()
+        let scroll = ZoomableScrollView()
         scroll.delegate = context.coordinator
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = maximum
@@ -31,6 +31,9 @@ struct Zoomable<Content: View>: UIViewRepresentable {
         doubleTap.cancelsTouchesInView = false
         scroll.addGestureRecognizer(doubleTap)
         context.coordinator.scroll = scroll
+        scroll.onLayout = { [weak coordinator = context.coordinator] in
+            coordinator?.layout()
+        }
         return scroll
     }
 
@@ -43,32 +46,72 @@ struct Zoomable<Content: View>: UIViewRepresentable {
     func makeCoordinator() -> ZoomableCoordinator { ZoomableCoordinator() }
 }
 
+final class ZoomableScrollView: UIScrollView {
+    var onLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
 final class ZoomableCoordinator: NSObject, UIScrollViewDelegate {
     let host = UIHostingController(rootView: AnyView(EmptyView()))
     weak var scroll: UIScrollView?
     private var lastSize: CGSize = .zero
 
-    /// At 1× the content is exactly the container; a size change resets the zoom.
+    /// At 1× the content matches the container. Genuine size changes (rotation, split view)
+    /// resize via `bounds` + `center` so UIKit's zoom transform is preserved; sub-point
+    /// jitter and active gestures are ignored so zooming never snaps back.
     func layout() {
         guard let scroll else { return }
         let size = scroll.bounds.size
-        guard size != .zero, size != lastSize else { return }
+        guard size.width > 0, size.height > 0 else { return }
+        guard !scroll.isZooming, !scroll.isZoomBouncing, !scroll.isDragging else { return }
+
+        let isFirstLayout = lastSize == .zero
+        if !isFirstLayout, abs(size.width - lastSize.width) < 1, abs(size.height - lastSize.height) < 1 {
+            return
+        }
+
         lastSize = size
-        scroll.zoomScale = 1
-        host.view.frame = CGRect(origin: .zero, size: size)
-        scroll.contentSize = size
+        if isFirstLayout {
+            scroll.zoomScale = 1
+            host.view.bounds = CGRect(origin: .zero, size: size)
+            scroll.contentSize = size
+            centerContent(in: scroll)
+        } else {
+            let scale = scroll.zoomScale
+            host.view.bounds = CGRect(origin: .zero, size: size)
+            scroll.contentSize = CGSize(width: size.width * scale, height: size.height * scale)
+            centerContent(in: scroll)
+            let maxOffsetX = max(0, scroll.contentSize.width - size.width)
+            let maxOffsetY = max(0, scroll.contentSize.height - size.height)
+            let clamped = CGPoint(
+                x: min(max(0, scroll.contentOffset.x), maxOffsetX),
+                y: min(max(0, scroll.contentOffset.y), maxOffsetY)
+            )
+            if clamped != scroll.contentOffset {
+                scroll.contentOffset = clamped
+            }
+        }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host.view }
 
-    /// Runs on every bounds change, including the first layout and rotation.
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { layout() }
-
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        // Keep content smaller than the screen centred while zooming out.
-        let inset = { (outer: CGFloat, inner: CGFloat) in max(0, (outer - inner) / 2) }
-        scrollView.contentInset = UIEdgeInsets(top: inset(scrollView.bounds.height, scrollView.contentSize.height),
-                                               left: inset(scrollView.bounds.width, scrollView.contentSize.width), bottom: 0, right: 0)
+        centerContent(in: scrollView)
+    }
+
+    /// Standard PhotoScroller centering: keep content centered via `center` without mutating
+    /// `contentInset` mid-pinch.
+    func centerContent(in scrollView: UIScrollView) {
+        let boundsSize = scrollView.bounds.size
+        let contentSize = scrollView.contentSize
+        host.view.center = CGPoint(
+            x: max(boundsSize.width, contentSize.width) / 2,
+            y: max(boundsSize.height, contentSize.height) / 2
+        )
     }
 
     @objc func doubleTapped(_ gesture: UITapGestureRecognizer) {
