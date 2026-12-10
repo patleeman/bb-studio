@@ -1163,4 +1163,42 @@ describe("Unified All-Bots Sidebar", () => {
       expect($$('[data-testid="worker-machine"]')).toHaveLength(0);
     });
   });
+
+  it("prefetches on pointerDown and uses experimental_openThread when projectId is known", async () => {
+    const prefetch = vi.fn();
+    const fastOpen = vi.fn();
+    Object.assign(state.navigate, {
+      experimental_prefetchThread: prefetch,
+      experimental_openThread: fastOpen,
+    });
+    try {
+      await mount();
+      const rows = $$('[data-testid="conversation-row"]');
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      const firstId = rows[0]!.getAttribute("data-thread-id")!;
+      const secondId = rows[1]!.getAttribute("data-thread-id")!;
+
+      // Remount with firstId selected so we can verify selected skips prefetch and unselected prefetches.
+      await mount(firstId);
+      const mountedRows = $$('[data-testid="conversation-row"]');
+      const selectedRow = mountedRows.find((el) => el.getAttribute("data-thread-id") === firstId)!;
+      const otherRow = mountedRows.find((el) => el.getAttribute("data-thread-id") === secondId)!;
+
+      await act(async () => { selectedRow.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+      expect(prefetch).not.toHaveBeenCalled();
+
+      await act(async () => { otherRow.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2 })); });
+      expect(prefetch).not.toHaveBeenCalled();
+
+      await act(async () => { otherRow.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+      expect(prefetch).toHaveBeenCalledWith(secondId);
+
+      await act(async () => { otherRow.click(); });
+      expect(fastOpen).toHaveBeenCalledWith(secondId, { projectId: expect.any(String) });
+      expect(state.navigate.toThread).not.toHaveBeenCalledWith(secondId);
+    } finally {
+      delete (state.navigate as Record<string, unknown>).experimental_prefetchThread;
+      delete (state.navigate as Record<string, unknown>).experimental_openThread;
+    }
+  });
 });

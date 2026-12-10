@@ -143,8 +143,30 @@ export const WorkersToggle = memo(function WorkersToggle({ nest, open, onToggle,
   );
 });
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean }) {
+const HOVER_PREFETCH_DELAY_MS = 65;
+
+function useHoverPrefetch(threadId: string, selected: boolean, onPrefetch?: (threadId: string) => void) {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = useCallback(() => {
+    if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null; }
+  }, []);
+  useEffect(() => cancel, [cancel, threadId, selected]);
+  const onPointerDown = useCallback((event: { button: number }) => {
+    if (event.button !== 0) return;
+    cancel();
+    if (!selected && onPrefetch) onPrefetch(threadId);
+  }, [cancel, onPrefetch, selected, threadId]);
+  const onMouseEnter = useCallback(() => {
+    if (selected || !onPrefetch) return;
+    cancel();
+    timerRef.current = setTimeout(() => { timerRef.current = null; onPrefetch(threadId); }, HOVER_PREFETCH_DELAY_MS);
+  }, [cancel, onPrefetch, selected, threadId]);
+  return { onPointerDown, onMouseEnter, onMouseLeave: cancel };
+}
+
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean }) {
   const line = secondLine(row);
+  const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
   const dismiss = line.tone === "needs-you" && onHandled ? (
     <Tooltip label="Mark handled" side="right">
@@ -159,6 +181,9 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   const button = (
     <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-needs-you={row.needsYou ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
+      onPointerDown={prefetch.onPointerDown}
+      onMouseEnter={prefetch.onMouseEnter}
+      onMouseLeave={prefetch.onMouseLeave}
       draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "all"; writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title })); }}
       className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""}`}>
       <span className="flex min-w-0 items-baseline gap-1.5">
@@ -187,10 +212,14 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{item}</div></ThreadActionsContextMenu> : item;
 });
 
-export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, menuTarget, slot, providers = NO_PROVIDERS, showMachine = false }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[]; showMachine?: boolean }) {
+export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onPrefetch, menuTarget, slot, providers = NO_PROVIDERS, showMachine = false }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[]; showMachine?: boolean }) {
+  const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   const button = (
     <button type="button" data-testid="worker-row" data-thread-id={row.threadId} data-status={row.status} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
+      onPointerDown={prefetch.onPointerDown}
+      onMouseEnter={prefetch.onMouseEnter}
+      onMouseLeave={prefetch.onMouseLeave}
       draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "all"; writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title })); }}
       className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active">
       <span className="flex w-3 shrink-0 justify-center"><StatusGlyph status={row.status} slot={slot} /></span>
@@ -231,7 +260,7 @@ export function WorkerNestLevel({ nodes, foldKey, now, row: rowProps, folds, onF
   const open = folds.get(foldKey) ?? holdsSelected;
   const draw = (node: WorkerNode<WorkerLine>, folding: boolean) => (
     <div key={node.row.threadId} data-testid="worker-node" data-thread-id={node.row.threadId}>
-      <WorkerRowView row={node.row} now={now} onOpen={rowProps.onOpen} providers={rowProps.providers} showMachine={rowProps.showMachine} menuTarget={rowProps.targetOf(node.row.threadId)} slot={rowProps.slotOf(node.row.threadId)} />
+      <WorkerRowView row={node.row} now={now} onOpen={rowProps.onOpen} onPrefetch={rowProps.onPrefetch} providers={rowProps.providers} showMachine={rowProps.showMachine} menuTarget={rowProps.targetOf(node.row.threadId)} slot={rowProps.slotOf(node.row.threadId)} />
       {node.children.length ? (
         <div role="group" aria-label={`Started by ${node.row.title}`} data-testid="worker-children" className={NEST_INDENT}>
           <WorkerNestLevel nodes={node.children} foldKey={node.row.threadId} now={now} row={rowProps} folds={folds} onFold={onFold} fold={folding} />
@@ -324,6 +353,7 @@ interface BotGroupSectionProps {
   onNewConversation(botId: string, projectId: string | null): void;
   onOpenConversation(botId: string, row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void;
   onOpenWorker(botId: string, row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void;
+  onPrefetchThread?(threadId: string): void;
   onHandled(row: ConversationLine): void;
   onEdit(botId: string): void;
   onSettings(botId: string): void;
@@ -362,7 +392,7 @@ interface BotGroupSectionProps {
 }
 
 const BotGroupSection = memo(function BotGroupSection({
-  space, isActive, collapsed, onToggleCollapse, onOpenBot, onNewConversation, onOpenConversation, onOpenWorker,
+  space, isActive, collapsed, onToggleCollapse, onOpenBot, onNewConversation, onOpenConversation, onOpenWorker, onPrefetchThread,
   onHandled, onEdit, onSettings, onDefaultModel, onResume, onTheme, themes, themeId, botRow, welcomeProblem,
   live, targets, activeThreadId, pathname, now, providers, cleared, openNests, nestChoices, onToggleNest,
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
@@ -432,7 +462,7 @@ const BotGroupSection = memo(function BotGroupSection({
   const slots = useMemo(() => (isActive && sceneEffectsWorkers ? workerSlots(workers) : null), [isActive, sceneEffectsWorkers, workers]);
   const handleConversation = useCallback((row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenConversation(space.id, row, event), [onOpenConversation, space.id]);
   const handleWorker = useCallback((row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenWorker(space.id, row, event), [onOpenWorker, space.id]);
-  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, providers, showMachine, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, providers, showMachine, rowTargets, slots]);
+  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, onPrefetch: onPrefetchThread, providers, showMachine, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, onPrefetchThread, providers, showMachine, rowTargets, slots]);
   const nestOpen = (threadId: string, nest: WorkerNest<WorkerLine>) => nestChoices.get(threadId) ?? (openNests.has(threadId) || nest.nodes.some((node) => subtree(node).some((each) => each.selected)));
 
   const running = collapsed
@@ -532,7 +562,7 @@ const BotGroupSection = memo(function BotGroupSection({
             const open = !!nest && nestOpen(row.threadId, nest);
             return (
               <div key={row.threadId} data-testid="conversation-item">
-                <ConversationRowView row={row} now={now} onOpen={handleConversation} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
+                <ConversationRowView row={row} now={now} onOpen={handleConversation} onPrefetch={onPrefetchThread} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
                   toggle={nest ? <WorkersToggle nest={nest} open={open} title={row.title} onToggle={() => onToggleNest(row.threadId, !open)} /> : null} />
                 {nest && open ? (
                   <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
@@ -653,7 +683,15 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     }
   }, [bot?.id, activeThreadId, knownListed, owner.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const openThread = useCallback((threadId: string) => { navigate.toThread(threadId); onNavigate(); }, [navigate, onNavigate]);
+  const openThread = useCallback((threadId: string, projectId?: string | null) => {
+    const fastOpen = (navigate as { experimental_openThread?: (id: string, options: { projectId: string }) => void }).experimental_openThread;
+    if (projectId && typeof fastOpen === "function") fastOpen(threadId, { projectId });
+    else navigate.toThread(threadId);
+    onNavigate();
+  }, [navigate, onNavigate]);
+  const prefetchThread = useCallback((threadId: string) => {
+    (navigate as { experimental_prefetchThread?: (id: string) => void }).experimental_prefetchThread?.(threadId);
+  }, [navigate]);
   // "Studio: Show the Bot" opens threads with BB's navigation while this is mounted.
   useEffect(() => { setThreadOpener((threadId) => navigate.toThread(threadId)); return () => setThreadOpener(null); }, [navigate]);
   useEffect(() => setLinkActionHandler("edit-space", () => { if (!bot) return false; setEditing(bot.id); return true; }), [bot]);
@@ -716,7 +754,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     }
     setCurrentBot(botId);
     rememberConversation(botId, row.threadId);
-    openThread(row.threadId);
+    openThread(row.threadId, row.projectId);
   }, [openThread, onNavigate]);
 
   const openWorker = useCallback((botId: string, row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>) => {
@@ -727,7 +765,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     }
     setCurrentBot(botId);
     rememberConversation(botId, row.threadId);
-    openThread(row.threadId);
+    openThread(row.threadId, row.projectId);
   }, [openThread, onNavigate]);
 
   const markHandled = useCallback((row: ConversationLine) => { void needsYouActions.handled(row.threadId); }, [needsYouActions]);
@@ -884,6 +922,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onNewConversation={(id, projectId) => startNewForBot(id, projectId, true)}
                 onOpenConversation={openConversation}
                 onOpenWorker={openWorker}
+                onPrefetchThread={prefetchThread}
                 onHandled={markHandled}
                 onEdit={(id) => { setCurrentBot(id); setEditing(id); }}
                 onSettings={(id) => { setCurrentBot(id); toPanel(`bot/${encodeURIComponent(id)}/controls`); }}
