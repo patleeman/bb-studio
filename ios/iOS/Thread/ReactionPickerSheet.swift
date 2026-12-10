@@ -59,6 +59,7 @@ struct BufoReactionImage: View {
                 image = hit
                 return
             }
+            image = nil
             if let loaded = await AttachmentImages.shared.image(url, pixels: pixels) {
                 image = loaded
             } else if !Task.isCancelled {
@@ -489,6 +490,8 @@ struct ReactionPickerSheet: View {
 
     @ViewBuilder
     private var bufoGrid: some View {
+        let results = filteredBufos
+        let activeSet = userReactedSet
         if packs.isLoading && packs.bufoEntries.isEmpty {
             VStack(spacing: 8) {
                 ProgressView()
@@ -497,7 +500,7 @@ struct ReactionPickerSheet: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if filteredBufos.isEmpty {
+        } else if results.isEmpty {
             ContentUnavailableView(
                 packs.bufoEntries.isEmpty ? "No Bufos Available" : "No Matching Bufos",
                 systemImage: "face.smiling",
@@ -507,8 +510,8 @@ struct ReactionPickerSheet: View {
             let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 6)
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(filteredBufos) { entry in
-                        let active = userReactedSet.contains(entry.shortcode)
+                    ForEach(results) { entry in
+                        let active = activeSet.contains(entry.shortcode)
                         Button { pick(entry.shortcode) } label: {
                             BufoReactionImage(shortcode: entry.shortcode, imageUrlPath: entry.imageUrl, size: 36)
                                 .frame(maxWidth: .infinity, minHeight: 46)
@@ -538,6 +541,7 @@ struct ReactionPickerSheet: View {
     @ViewBuilder
     private var emojiGrid: some View {
         let results = filteredEmojis
+        let activeSet = userReactedSet
         if results.isEmpty {
             ContentUnavailableView(
                 "No Matching Emojis",
@@ -549,7 +553,7 @@ struct ReactionPickerSheet: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(results) { entry in
-                        let active = userReactedSet.contains(entry.emoji)
+                        let active = activeSet.contains(entry.emoji)
                         Button { pick(entry.emoji) } label: {
                             Text(entry.emoji)
                                 .font(.title2)

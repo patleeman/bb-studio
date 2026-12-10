@@ -414,6 +414,15 @@ final class MessageReactionsTests: XCTestCase {
         XCTAssertEqual(resolved?.absoluteString, "https://reactions.invalid/api/v1/plugins/studio/http/emoji-packs/bufo?id=bufo%2B1")
         let absolute = client.reactionImageURL(for: "https://cdn.example/bufo.png")
         XCTAssertEqual(absolute?.absoluteString, "https://cdn.example/bufo.png")
+        let httpAbsolute = client.reactionImageURL(for: "http://cdn.example/bufo.png")
+        XCTAssertEqual(httpAbsolute?.absoluteString, "http://cdn.example/bufo.png")
+
+        // Reject scheme-relative and non-HTTP(S) schemes.
+        XCTAssertNil(client.reactionImageURL(for: "//evil.example/bufo.png"))
+        XCTAssertNil(client.reactionImageURL(for: "file:///etc/passwd"))
+        XCTAssertNil(client.reactionImageURL(for: "data:image/png;base64,AA=="))
+        XCTAssertNil(client.reactionImageURL(for: "javascript:alert(1)"))
+        XCTAssertNil(client.reactionImageURL(for: "   "))
     }
 
     func testListAndToggleBufoReactionsViaNewClientMethods() async throws {

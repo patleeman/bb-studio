@@ -219,14 +219,21 @@ extension BBClient {
     }
 
     /// Resolves a server-relative reaction image path (like `/api/v1/plugins/studio/http/emoji-packs/bufo?id=...`)
-    /// or absolute HTTP(S) URL against `baseURL`.
+    /// or absolute HTTP(S) URL against `baseURL`. Rejects scheme-relative `//…` and non-HTTP(S) schemes.
     public func reactionImageURL(for pathOrURL: String) -> URL? {
         let trimmed = pathOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            return url
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("//") else { return nil }
+        let resolved: URL?
+        if let direct = URL(string: trimmed), direct.scheme != nil {
+            resolved = direct
+        } else {
+            resolved = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL
         }
-        return URL(string: trimmed, relativeTo: baseURL)?.absoluteURL
+        guard let url = resolved,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else { return nil }
+        return url
     }
 
     /// Legacy alias for `listReactions(threadId:)`.

@@ -206,6 +206,15 @@ final class MessageReactionsStore {
         let task = Task<Bool, Never> { @MainActor [weak self] in
             await previous?.value
             guard let self else { return false }
+            if self.unsupported {
+                let remaining = self.decrementPending(for: messageId)
+                if remaining == 0 {
+                    if let snapshot = self.rollbackSnapshots.removeValue(forKey: messageId) {
+                        self.setBadges(snapshot, for: messageId)
+                    }
+                }
+                return false
+            }
             do {
                 let serverBadges = try await api.toggle(self.threadId, messageId, emoji)
                 self.messageGenerations[messageId, default: 0] &+= 1
@@ -326,6 +335,7 @@ final class ReactionPacksStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var api: API?
     @ObservationIgnored private var loadedServerKey: String?
+    @ObservationIgnored private var loadRun: UInt64 = 0
     @ObservationIgnored private var inflight: Task<Void, Never>?
 
     init(api: API? = nil, defaults: UserDefaults = .standard) {
@@ -352,19 +362,23 @@ final class ReactionPacksStore {
         }
         if loaded && !force { return }
 
+        loadRun &+= 1
+        let run = loadRun
         isLoading = true
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isLoading = false
-                self.inflight = nil
+                if self.loadRun == run {
+                    self.isLoading = false
+                    self.inflight = nil
+                }
             }
             do {
                 let response = try await api.fetch()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.loadRun == run else { return }
                 self.apply(response)
             } catch where BBClient.isUnknownRPC(error) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.loadRun == run else { return }
                 self.unsupported = true
                 self.defaultPack = .emoji
                 self.bufoEntries = []
@@ -475,8 +489,10 @@ final class ReactionPacksStore {
     }
 
     private func resetForServerChange(serverKey: String) {
+        loadRun &+= 1
         inflight?.cancel()
         inflight = nil
+        isLoading = false
         loadedServerKey = serverKey
         loaded = false
         unsupported = false
