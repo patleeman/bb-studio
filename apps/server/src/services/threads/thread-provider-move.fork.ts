@@ -6,8 +6,6 @@ import {
   type DbTransaction,
 } from "@bb/db";
 import {
-  THREAD_CONTEXT_CLEAR_OPERATION,
-  THREAD_CONTEXT_CLEARED_DETAIL,
   THREAD_SESSION_OPTIONS_STATE_KIND,
   THREAD_SESSION_OPTION_SELECTIONS_STATE_KIND,
   permissionModeRank,
@@ -33,8 +31,9 @@ import {
   noteProviderMove,
   type ProviderMoveRecord,
 } from "./provider-move-state.fork.js";
-import { clearThreadContext } from "./thread-context-clear.js";
+import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import { withThreadContextClearGuard } from "./thread-context-mutation-guard.js";
+import { stopThreadForCurrentState } from "./thread-lifecycle.js";
 import { hasProviderMoveHandler } from "./turn-context.fork.js";
 import { requireThreadCommandEnvironment } from "./thread-command-environment.js";
 import { normalizeRecordedPermissionMode } from "./thread-default-policy.js";
@@ -403,6 +402,7 @@ export async function moveThreadProvider(
     at: (args.now?.() ?? new Date()).toISOString(),
     by: args.by,
     handoff,
+    clearsContext: false,
   };
   const swapInTransaction = ({ tx }: { tx: DbTransaction }) => {
     // Everything above ran outside this transaction, some of it after
@@ -469,67 +469,76 @@ export async function moveThreadProvider(
       });
     }
     noteProviderMove(thread.id);
-    appendThreadEventInTransaction(tx, {
-      threadId: thread.id,
-      environmentId: thread.environmentId,
-      type: "system/operation",
-      scope: threadScope(),
-      data: {
-        operation: PROVIDER_MOVE_OPERATION,
-        operationId: createEventId(),
-        status: "completed",
-        message: `Moved to ${to.providerId} · ${to.model}`,
-        metadata: record as unknown as Record<string, never>,
-      },
-    });
+  };
+
+  const moveEvent = {
+    threadId: thread.id,
+    environmentId: thread.environmentId,
+    type: "system/operation" as const,
+    scope: threadScope(),
+    data: {
+      operation: PROVIDER_MOVE_OPERATION,
+      operationId: createEventId(),
+      status: "completed" as const,
+      message: `Moved to ${to.providerId} · ${to.model}`,
+      metadata: record as unknown as Record<string, never>,
+    },
   };
 
   if (thread.archivedAt !== null) {
-    // No runtime to stop on an archived thread: write the swap, the move
-    // and the context-clear marker directly, under the same guard a clear
-    // takes so no send or clear runs meanwhile.
+    // No runtime to stop on an archived thread: write the swap and the move
+    // marker directly under the same guard a clear takes so no send or clear
+    // runs meanwhile.
     await withThreadContextClearGuard(thread.id, async () => {
-      appendThreadEvent(
-        deps,
-        {
-          threadId: thread.id,
-          environmentId: thread.environmentId,
-          type: "system/operation",
-          scope: threadScope(),
-          data: {
-            operation: THREAD_CONTEXT_CLEAR_OPERATION,
-            operationId: createEventId(),
-            status: "completed",
-            message: THREAD_CONTEXT_CLEARED_DETAIL,
-          },
-        },
-        swapInTransaction,
-      );
+      appendThreadEvent(deps, moveEvent, swapInTransaction);
     });
   } else if (environment !== null) {
-    try {
-      await clearThreadContext(deps, {
-        environment,
-        thread,
-        beforeCommitInTransaction: swapInTransaction,
-      });
-    } catch (error) {
-      if (
-        error instanceof ApiError &&
-        error.status === 409 &&
-        error.body.code !== "thread_busy"
-      ) {
-        refuse(409, "thread_busy", error.body.message, {
-          reason:
-            error.body.code === "awaiting_user_interaction"
-              ? "pending-interaction"
-              : /became active/.test(error.body.message)
-                ? "running"
-                : "busy",
+    await withThreadContextClearGuard(thread.id, async () => {
+      const current = getThread(deps.db, thread.id);
+      if (!current) {
+        throw new ApiError(404, "invalid_request", "Thread not found");
+      }
+      if (current.archivedAt !== null || current.deletedAt !== null) {
+        refuse(409, "thread_busy", "Thread is not writable", {
+          reason: "changed",
         });
       }
-      throw error;
-    }
+      if (current.status !== "idle" && current.status !== "error") {
+        refuse(
+          409,
+          "thread_busy",
+          "Context can only be cleared when the thread is idle or failed",
+          { reason: "running" },
+        );
+      }
+      if (
+        deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(
+          current.id,
+        )
+      ) {
+        refuse(
+          409,
+          "thread_busy",
+          "Resolve the pending interaction before moving provider",
+          { reason: "pending-interaction" },
+        );
+      }
+      await stopThreadForCurrentState(deps, current, environment);
+      const released = getThread(deps.db, current.id);
+      if (
+        !released ||
+        (released.status !== "idle" && released.status !== "error")
+      ) {
+        refuse(409, "thread_busy", "Thread became active while moving", {
+          reason: "running",
+        });
+      }
+      appendThreadEvent(deps, moveEvent, swapInTransaction);
+    });
+    requestQueuedMessageDispatch(deps, {
+      kind: "thread-ready",
+      threadId: thread.id,
+    });
   }
   const moved = getThread(deps.db, thread.id);
   if (moved) {

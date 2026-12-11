@@ -324,7 +324,8 @@ describe("POST /threads/:id/move-provider", () => {
         by: "api",
       });
       expect(stored?.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-      // The move is in the same transaction as the swap, before the clear.
+      // The move does NOT emit a context_clear event, so earlier timeline
+      // history stays visible while the provider session boundary resets.
       const clear = listStoredEventRows(harness.db, {
         threadId: thread.id,
       }).find(
@@ -332,7 +333,7 @@ describe("POST /threads/:id/move-provider", () => {
           row.type === "system/operation" &&
           JSON.parse(row.data).operation !== PROVIDER_MOVE_OPERATION,
       );
-      expect(clear?.sequence).toBe((events[0]?.sequence ?? 0) + 1);
+      expect(clear).toBeUndefined();
       // The next turn inherits the move's permission, not the old provider's.
       expect(
         inheritedExecutionAfterProviderMove(harness.db, thread.id, null),
@@ -1694,6 +1695,63 @@ describe("review 3 fixes", () => {
       expect(messages[0]).toContain("Try again");
       expect(messages[2]).toContain("not been delivered 3 times");
       expect(messages[2]).toContain("--force");
+    });
+  });
+
+  it("keeps earlier messages visible in the timeline and shows a Switched to <model> divider", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, environment } = seedFixture(harness);
+      startTurnAfterMove(
+        harness,
+        environment.id,
+        thread.id,
+        "earlier message before switch",
+      );
+
+      const moved = await move(harness, thread.id, {
+        providerId: TARGET,
+        model: TARGET_MODEL,
+      });
+      expect(moved.status).toBe(200);
+
+      const timelineRes = await harness.app.request(
+        `/api/v1/threads/${thread.id}/timeline`,
+      );
+      expect(timelineRes.status).toBe(200);
+      const timeline = (await timelineRes.json()) as {
+        rows: Array<{
+          kind: string;
+          role?: string;
+          text?: string;
+          systemKind?: string;
+          operationKind?: string;
+          title?: string;
+          detail?: string | null;
+        }>;
+      };
+
+      expect(
+        timeline.rows.some(
+          (row) =>
+            row.kind === "conversation" &&
+            row.role === "user" &&
+            row.text?.includes("earlier message before switch"),
+        ),
+      ).toBe(true);
+      expect(
+        timeline.rows.some(
+          (row) =>
+            row.kind === "system" &&
+            row.systemKind === "operation" &&
+            row.title === `Switched to ${TARGET_MODEL}` &&
+            row.detail === null,
+        ),
+      ).toBe(true);
+      expect(
+        timeline.rows.some(
+          (row) => row.kind === "system" && row.title === "Context cleared",
+        ),
+      ).toBe(false);
     });
   });
 });

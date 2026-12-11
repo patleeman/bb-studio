@@ -1,3 +1,4 @@
+import { forkSystemOperationOverride } from "./parse-provider-move.fork.js";
 import type {
   ApprovalInteractionLifecycle,
   PendingInteractionPermissionGrantApprovalSubject,
@@ -682,7 +683,9 @@ export function parseOperationMessage(
     }
 
     const threadOperation = createThreadOperationMetadata(decoded);
-    const title = threadOperationTitle(threadOperation, threadName);
+    const forkOverride = forkSystemOperationOverride(decoded);
+    const title =
+      forkOverride?.title ?? threadOperationTitle(threadOperation, threadName);
 
     const branch =
       typeof decoded.metadata?.branch === "string"
@@ -703,7 +706,12 @@ export function parseOperationMessage(
     return op(decoded, meta, "operation", {
       opType: "operation",
       title,
-      detail: detailParts.length > 0 ? detailParts.join(" • ") : undefined,
+      detail:
+        forkOverride !== undefined
+          ? forkOverride.detail
+          : detailParts.length > 0
+            ? detailParts.join(" • ")
+            : undefined,
       status: threadOperationStatus(threadOperation),
       threadOperation,
     });
