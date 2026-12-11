@@ -41,6 +41,7 @@ import { Icon, Tooltip } from "../../kit/app/index";
 import { useNow } from "../../kit/app/visible-poll";
 import { noteBotThread } from "./bot-thread-owners";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
 import { dragSourceProps, refDragItem, threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { NoDragStyle } from "../../kit/ui/no-drag";
 import { usePathname } from "../../kit/app/route";
@@ -165,10 +166,13 @@ function useHoverPrefetch(threadId: string, selected: boolean, onPrefetch?: (thr
   return { onPointerDown, onMouseEnter, onMouseLeave: cancel };
 }
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void }) {
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent, currentBotId = null, assignableBots = NO_BOTS, onAssignBot, onArchiveThread, onDeleteThread }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void; currentBotId?: string | null; assignableBots?: readonly BotSpace[]; onAssignBot?(threadId: string, botId: string | null): void; onArchiveThread?(threadId: string): void; onDeleteThread?(threadId: string): void }) {
   const line = secondLine(row);
   const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   const [dropActive, setDropActive] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const canAct = !row.isMain && (!!onArchiveThread || !!onAssignBot || !!onDeleteThread);
+  const otherBots = useMemo(() => assignableBots.filter((each) => each.id !== currentBotId), [assignableBots, currentBotId]);
   // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
   const dismiss = line.tone === "needs-you" && onHandled ? (
     <Tooltip label="Mark handled" side="right">
@@ -180,6 +184,8 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
     </Tooltip>
   ) : null;
   const reserve = dismiss ? (toggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : toggle ? "pr-12" : "";
+  const titleReserve = canAct ? (menuOpen ? "pr-11" : "group-hover/row:pr-11 group-focus-within/row:pr-11") : "";
+  const hoverMetaClass = menuOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
   const button = (
     <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-needs-you={row.needsYou ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
@@ -211,18 +217,18 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
         const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
         if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
       }}
-      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
-      <span className="flex min-w-0 items-baseline gap-1.5">
+      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover" : ""} ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
+      <span className={`flex min-w-0 items-baseline gap-1.5 ${titleReserve}`}>
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <ProviderMark provider={row} providers={providers} />
           <span data-testid="conversation-title" className="min-w-0 truncate text-[13px] font-medium leading-[18px] text-foreground">{row.title}</span>
         </span>
         {showMachine && row.hostName ? (
-          <span data-testid="conversation-machine" title={row.hostName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground">
+          <span data-testid="conversation-machine" title={row.hostName} className={`max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground ${hoverMetaClass}`}>
             {shortMachineName(row.hostName)}
           </span>
         ) : null}
-        <span data-testid="conversation-time" className={`shrink-0 text-xs tabular-nums ${INK_55}`}>{shortAge(row.updatedAt, now)}</span>
+        <span data-testid="conversation-time" className={`shrink-0 text-xs tabular-nums ${INK_55} ${hoverMetaClass}`}>{shortAge(row.updatedAt, now)}</span>
       </span>
       {line.text || line.tone !== "quiet" || toggle ? (
         <span data-testid="conversation-line" data-tone={line.tone} className={`flex min-h-[17px] min-w-0 items-center gap-1.5 text-xs leading-[17px] ${reserve} ${line.tone === "needs-you" ? "text-warning" : line.tone === "failed" ? "text-destructive" : INK_55}`}>
@@ -234,7 +240,68 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
       ) : null}
     </button>
   );
-  const item = toggle || dismiss ? <div className="group/row relative">{button}<span className="absolute bottom-[5px] right-1.5 flex items-center gap-1">{dismiss}{toggle}</span></div> : button;
+  const hoverActions = canAct ? (
+    <span className={`absolute top-[4px] right-1 flex items-center gap-0.5 ${hoverMetaClass}`} data-studio-no-drag="all">
+      {onArchiveThread ? (
+        <Tooltip label="Archive" side="top">
+          <button
+            type="button"
+            data-testid="conversation-archive"
+            aria-label={`Archive ${row.title}`}
+            onClick={(event) => { event.stopPropagation(); onArchiveThread(row.threadId); }}
+            className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Icon name="Archive" className="size-3.5" />
+          </button>
+        </Tooltip>
+      ) : null}
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <Tooltip label="More actions" side="top">
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              data-testid="conversation-more"
+              aria-label={`More actions for ${row.title}`}
+              onClick={(event) => event.stopPropagation()}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Icon name="MoreHorizontal" className="size-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+        </Tooltip>
+        <DropdownMenuContent align="end">
+          {onAssignBot ? (
+            <>
+              <DropdownMenuItem onSelect={() => onAssignBot(row.threadId, null)}>Move to Threads</DropdownMenuItem>
+              {otherBots.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Move to Bot</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {otherBots.map((bot) => (
+                      <DropdownMenuItem key={bot.id} onSelect={() => onAssignBot(row.threadId, bot.id)}>
+                        <span className="mr-1.5">{bot.avatar}</span>
+                        <span>{bot.name}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ) : null}
+              <DropdownMenuSeparator />
+            </>
+          ) : null}
+          {onArchiveThread ? <DropdownMenuItem onSelect={() => onArchiveThread(row.threadId)}>Archive</DropdownMenuItem> : null}
+          {onDeleteThread ? <DropdownMenuItem variant="destructive" onSelect={() => onDeleteThread(row.threadId)}>Delete</DropdownMenuItem> : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  ) : null;
+  const item = (
+    <div className="group/row relative">
+      {button}
+      {hoverActions}
+      {toggle || dismiss ? <span className="absolute bottom-[5px] right-1.5 flex items-center gap-1">{dismiss}{toggle}</span> : null}
+    </div>
+  );
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{item}</div></ThreadActionsContextMenu> : item;
 });
 
@@ -254,7 +321,7 @@ export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onP
         onThreadDragStart?.(row.threadId);
       }}
       onDragEnd={onThreadDragEnd}
-      className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active">
+      className="group/worker flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active">
       <span className="flex w-3 shrink-0 justify-center"><StatusGlyph status={row.status} slot={slot} /></span>
       <ProviderMark provider={row} providers={providers} />
       <span data-testid="worker-title" className="min-w-0 flex-1 truncate">{row.title}</span>
@@ -262,11 +329,11 @@ export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onP
       {row.schedule ? <span data-testid="worker-schedule" title={nextRunText(row.schedule.nextRunAt, now)} aria-label={`${row.schedule.label} · ${nextRunText(row.schedule.nextRunAt, now)}`} className={`shrink-0 whitespace-nowrap rounded px-1 text-[11px] leading-4 ${INK_55}`}>{row.schedule.label}</span> : null}
       {row.tag ? <span data-testid="worker-tag" aria-label={row.branch ? `${row.tag} · ${row.branch}` : row.tag} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 text-[11px] leading-4 text-muted-foreground">{row.tag}</span> : null}
       {showMachine && row.hostName ? (
-        <span data-testid="worker-machine" title={row.hostName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground">
+        <span data-testid="worker-machine" title={row.hostName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground opacity-0 group-hover/worker:opacity-100 group-focus-within/worker:opacity-100">
           {shortMachineName(row.hostName)}
         </span>
       ) : null}
-      <span data-testid="worker-time" className={`shrink-0 text-[11px] tabular-nums ${INK_55}`}>{shortAge(row.updatedAt, now)}</span>
+      <span data-testid="worker-time" className={`shrink-0 text-[11px] tabular-nums ${INK_55} opacity-0 group-hover/worker:opacity-100 group-focus-within/worker:opacity-100`}>{shortAge(row.updatedAt, now)}</span>
     </button>
   );
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{button}</div></ThreadActionsContextMenu> : button;
@@ -427,6 +494,9 @@ interface BotGroupSectionProps {
   onThreadDragEnd(): void;
   onAssignBot(threadId: string, botId: string | null): void;
   onReparent(threadId: string, parentThreadId: string | null): void;
+  assignableBots: readonly BotSpace[];
+  onArchiveThread(threadId: string): void;
+  onDeleteThread(threadId: string): void;
 }
 
 const BotGroupSection = memo(function BotGroupSection({
@@ -435,7 +505,7 @@ const BotGroupSection = memo(function BotGroupSection({
   live, targets, activeThreadId, pathname, now, providers, cleared, openNests, nestChoices, onToggleNest,
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
   canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
-  draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent,
+  draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent, assignableBots, onArchiveThread, onDeleteThread,
 }: BotGroupSectionProps) {
   // Skip full 15s conversation/worker polling while this bot group is collapsed.
   const view = useLive("bot_threads_view", { botId: space.id }, { enabled: !collapsed, pollMs: 15_000 });
@@ -626,6 +696,7 @@ const BotGroupSection = memo(function BotGroupSection({
               <div key={row.threadId} data-testid="conversation-item">
                 <ConversationRowView row={row} now={now} onOpen={handleConversation} onPrefetch={onPrefetchThread} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
                   draggingThreadId={draggingThreadId} onThreadDragStart={onThreadDragStart} onThreadDragEnd={onThreadDragEnd} onReparent={onReparent}
+                  currentBotId={space.id} assignableBots={assignableBots} onAssignBot={onAssignBot} onArchiveThread={onArchiveThread} onDeleteThread={onDeleteThread}
                   toggle={nest ? <WorkersToggle nest={nest} open={open} title={row.title} onToggle={() => onToggleNest(row.threadId, !open)} /> : null} />
                 {nest && open ? (
                   <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
@@ -891,6 +962,19 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
 
   const handleThreadDragStart = useCallback((threadId: string) => setDraggingThreadId(threadId), []);
   const handleThreadDragEnd = useCallback(() => setDraggingThreadId(null), []);
+  const assignableBots = useMemo(() => bots.filter((each) => !isSingleThreadBot(each)), [bots]);
+  const handleArchiveThread = useCallback((threadId: string) => {
+    void sdk.threads.archive({ threadId }).then(
+      () => { spaces.refresh(); },
+      (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't archive thread."); },
+    );
+  }, [sdk, spaces]);
+  const handleDeleteThread = useCallback((threadId: string) => {
+    void call("bot_delete", { threadId }).catch(() => sdk.threads.delete({ threadId, childThreadsConfirmed: true })).then(
+      () => { spaces.refresh(); },
+      (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't delete thread."); },
+    );
+  }, [call, sdk, spaces]);
 
   const handleRestoreArchived = useCallback((botId: string, botName: string) => {
     setRestoringId(botId);
@@ -1054,6 +1138,9 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onThreadDragEnd={handleThreadDragEnd}
                 onAssignBot={handleAssignBot}
                 onReparent={handleReparent}
+                assignableBots={assignableBots}
+                onArchiveThread={handleArchiveThread}
+                onDeleteThread={handleDeleteThread}
               />
             ))}
             <UnassignedThreadsSection

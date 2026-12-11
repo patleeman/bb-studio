@@ -5,6 +5,7 @@ import { isSingleThreadBot } from "../../bot/single-thread";
 import { Icon, Tooltip } from "../../kit/app/index";
 import { threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
 import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
 import { useLive } from "../live";
@@ -86,6 +87,7 @@ export function UnassignedThreadsSection({
   const assignableBots = useMemo(() => bots.filter((each) => !isSingleThreadBot(each)), [bots]);
   const [headerDropActive, setHeaderDropActive] = useState(false);
   const [rowDropTarget, setRowDropTarget] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const handleHeaderDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
@@ -114,65 +116,124 @@ export function UnassignedThreadsSection({
     );
   };
 
+  const deleteThread = (threadId: string) => {
+    void sdk.threads.delete({ threadId, childThreadsConfirmed: true }).then(
+      () => live.refresh(),
+      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't delete thread."),
+    );
+  };
+
   const renderNode = (node: ThreadNode, depth: number) => {
     const { row } = node;
     const selected = row.threadId === activeThreadId;
     const dropHere = rowDropTarget === row.threadId;
+    const menuOpen = openMenuId === row.threadId;
     return (
       <div key={row.threadId} className={depth > 0 ? "pl-3" : undefined}>
         <ContextMenu>
           <ContextMenuTrigger asChild>
-            <button
-              type="button"
-              data-testid="unassigned-thread-row"
-              data-thread-id={row.threadId}
-              aria-current={selected ? "page" : undefined}
-              onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
-              onMouseEnter={() => { if (!selected) onPrefetchThread?.(row.threadId); }}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = "all";
-                writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title }));
-                try { event.dataTransfer.setData(THREAD_MOVE_DRAG_TYPE, row.threadId); } catch { /* ignore */ }
-                onThreadDragStart(row.threadId);
-              }}
-              onDragEnd={onThreadDragEnd}
-              onDragOver={(event) => {
-                if (!isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
-                if (draggingThreadId === row.threadId) return;
-                event.preventDefault();
-                if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-                setRowDropTarget(row.threadId);
-              }}
-              onDragLeave={(event) => {
-                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                setRowDropTarget((current) => (current === row.threadId ? null : current));
-              }}
-              onDrop={(event) => {
-                setRowDropTarget(null);
-                if (!isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
-                event.preventDefault();
-                const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
-                if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
-              }}
-              className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${dropHere ? "bg-primary/10 ring-1 ring-primary" : ""}`}
-            >
-              {row.running ? (
-                <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-              ) : null}
-              <span data-testid="unassigned-thread-title" className="min-w-0 flex-1 truncate">{row.title}</span>
-              {row.repoName ? (
-                <span data-testid="unassigned-thread-repo" title={row.branch ? `${row.repoName} · ${row.branch}` : row.repoName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 text-[11px] leading-4 text-muted-foreground">
-                  {row.repoName}
-                </span>
-              ) : null}
-              {multiHost && row.hostName ? (
-                <span data-testid="unassigned-thread-machine" title={row.hostName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground">
-                  {shortMachineName(row.hostName)}
-                </span>
-              ) : null}
-              <span className={`shrink-0 text-[11px] tabular-nums ${INK_55}`}>{shortAge(row.updatedAt, now)}</span>
-            </button>
+            <div className="group/thread relative flex items-center">
+              <button
+                type="button"
+                data-testid="unassigned-thread-row"
+                data-thread-id={row.threadId}
+                aria-current={selected ? "page" : undefined}
+                onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
+                onMouseEnter={() => { if (!selected) onPrefetchThread?.(row.threadId); }}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "all";
+                  writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title }));
+                  try { event.dataTransfer.setData(THREAD_MOVE_DRAG_TYPE, row.threadId); } catch { /* ignore */ }
+                  onThreadDragStart(row.threadId);
+                }}
+                onDragEnd={onThreadDragEnd}
+                onDragOver={(event) => {
+                  if (!isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
+                  if (draggingThreadId === row.threadId) return;
+                  event.preventDefault();
+                  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+                  setRowDropTarget(row.threadId);
+                }}
+                onDragLeave={(event) => {
+                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                  setRowDropTarget((current) => (current === row.threadId ? null : current));
+                }}
+                onDrop={(event) => {
+                  setRowDropTarget(null);
+                  if (!isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
+                  event.preventDefault();
+                  const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
+                  if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
+                }}
+                className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${dropHere ? "bg-primary/10 ring-1 ring-primary" : ""}`}
+              >
+                {row.running ? (
+                  <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                ) : null}
+                <span data-testid="unassigned-thread-title" className="min-w-0 flex-1 truncate">{row.title}</span>
+                {row.repoName ? (
+                  <span data-testid="unassigned-thread-repo" title={row.branch ? `${row.repoName} · ${row.branch}` : row.repoName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 text-[11px] leading-4 text-muted-foreground">
+                    {row.repoName}
+                  </span>
+                ) : null}
+                {multiHost && row.hostName ? (
+                  <span data-testid="unassigned-thread-machine" title={row.hostName} className={`max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>
+                    {shortMachineName(row.hostName)}
+                  </span>
+                ) : null}
+                <span className={`shrink-0 text-[11px] tabular-nums ${INK_55} ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>{shortAge(row.updatedAt, now)}</span>
+              </button>
+              <span className={`absolute right-1 flex items-center gap-0.5 ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`} data-studio-no-drag="all">
+                <Tooltip label="Archive" side="top">
+                  <button
+                    type="button"
+                    data-testid="unassigned-thread-archive"
+                    aria-label={`Archive ${row.title}`}
+                    onClick={(event) => { event.stopPropagation(); archiveThread(row.threadId); }}
+                    className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Icon name="Archive" className="size-3.5" />
+                  </button>
+                </Tooltip>
+                <DropdownMenu open={menuOpen} onOpenChange={(open) => setOpenMenuId(open ? row.threadId : null)}>
+                  <Tooltip label="More actions" side="top">
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid="unassigned-thread-more"
+                        aria-label={`More actions for ${row.title}`}
+                        onClick={(event) => event.stopPropagation()}
+                        className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Icon name="MoreHorizontal" className="size-3.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                  </Tooltip>
+                  <DropdownMenuContent align="end">
+                    {assignableBots.length > 0 ? (
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>Move to Bot</DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          {assignableBots.map((bot) => (
+                            <DropdownMenuItem key={bot.id} onSelect={() => onAssignBot(row.threadId, bot.id)}>
+                              <span className="mr-1.5">{bot.avatar}</span>
+                              <span>{bot.name}</span>
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    ) : null}
+                    {row.parentThreadId ? (
+                      <DropdownMenuItem onSelect={() => onReparent(row.threadId, null)}>Move to top level</DropdownMenuItem>
+                    ) : null}
+                    {assignableBots.length > 0 || row.parentThreadId ? <DropdownMenuSeparator /> : null}
+                    <DropdownMenuItem onSelect={() => archiveThread(row.threadId)}>Archive</DropdownMenuItem>
+                    <DropdownMenuItem variant="destructive" onSelect={() => deleteThread(row.threadId)}>Delete</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </span>
+            </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
             {assignableBots.length > 0 ? (
@@ -193,6 +254,7 @@ export function UnassignedThreadsSection({
             ) : null}
             {assignableBots.length > 0 || row.parentThreadId ? <ContextMenuSeparator /> : null}
             <ContextMenuItem onSelect={() => archiveThread(row.threadId)}>Archive</ContextMenuItem>
+            <ContextMenuItem onSelect={() => deleteThread(row.threadId)} className="text-destructive focus:bg-destructive/15 focus:text-destructive">Delete</ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
         {node.children.length > 0 ? node.children.map((child) => renderNode(child, depth + 1)) : null}
