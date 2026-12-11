@@ -110,7 +110,7 @@ struct ConversationsView: View {
                 refresh: { await store.refresh() }
             )
             .dropDestination(for: String.self) { items, _ in
-                guard !BotSpaces.isSingleThread(sectionBot), let threadId = items.first else { return false }
+                guard !sectionBot.isSingleThread, let threadId = items.first else { return false }
                 assignBot(threadId, to: sectionBot.id)
                 return true
             }
