@@ -14,7 +14,7 @@ import {
   type ReasoningLevel,
   type RecordedThreadExecutionOptions,
 } from "@bb/domain";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, lte, sql } from "drizzle-orm";
 import { ApiError } from "../../errors.js";
 
 // A thread moved to another provider (thread-provider-move.fork.ts) records
@@ -42,6 +42,12 @@ export interface ProviderMoveRecord {
    * forced with no handler; the first turn starts with no history.
    */
   handoff: "required" | "none";
+  /**
+   * false on moves that reset the provider session without emitting a
+   * context_clear marker (preserving earlier timeline history). Legacy moves
+   * omitted this field and wrote a paired context_clear right after the move.
+   */
+  clearsContext?: boolean;
 }
 
 export interface StoredProviderMove extends ProviderMoveRecord {
@@ -122,6 +128,7 @@ function parseRecord(
       at: typeof meta.at === "string" ? meta.at : "",
       by: typeof meta.by === "string" ? meta.by : "",
       handoff: meta.handoff === "none" ? "none" : "required",
+      ...(meta.clearsContext === false ? { clearsContext: false } : {}),
     };
   } catch {
     return null;
@@ -150,6 +157,33 @@ export function getLatestProviderMove(
   if (moveMemo.size >= MOVE_MEMO_LIMIT) moveMemo.clear();
   moveMemo.set(threadId, { moved: row !== undefined, at: Date.now() });
   return row ? parseRecord(row.data, row.sequence) : null;
+}
+
+/** The sequence of the newest completed provider move, or null. */
+export function getLatestProviderMoveSequence(
+  db: DbQueryConnection,
+  args: { atOrBeforeSequence?: number; threadId: string },
+): number | null {
+  if (args.atOrBeforeSequence === undefined && knownUnmoved(args.threadId)) {
+    return null;
+  }
+  const conditions = [
+    eq(events.threadId, args.threadId),
+    eq(events.type, "system/operation"),
+    sql`json_extract(${events.data}, '$.operation') = ${PROVIDER_MOVE_OPERATION}`,
+    sql`json_extract(${events.data}, '$.status') = 'completed'`,
+  ];
+  if (args.atOrBeforeSequence !== undefined) {
+    conditions.push(lte(events.sequence, args.atOrBeforeSequence));
+  }
+  const row = db
+    .select({ sequence: events.sequence })
+    .from(events)
+    .where(and(...conditions))
+    .orderBy(desc(events.sequence))
+    .limit(1)
+    .get();
+  return row?.sequence ?? null;
 }
 
 function hasEventAfter(
@@ -256,8 +290,9 @@ function computeProviderMoveState(
   threadId: string,
   move: StoredProviderMove,
 ): ProviderMoveState {
-  // The move and its own clear marker are written in one transaction, so the
-  // first clear after the move is the move's; a second one is the user's.
+  // Legacy moves wrote a paired context_clear in the same transaction; newer
+  // moves set clearsContext: false and write no context_clear of their own.
+  const ownClears = move.clearsContext === false ? 0 : 1;
   const clears = db
     .select({ sequence: events.sequence })
     .from(events)
@@ -269,9 +304,9 @@ function computeProviderMoveState(
         sql`json_extract(${events.data}, '$.operation') = ${THREAD_CONTEXT_CLEAR_OPERATION}`,
       ),
     )
-    .limit(2)
+    .limit(ownClears + 1)
     .all();
-  if (clears.length > 1) return "cleared";
+  if (clears.length > ownClears) return "cleared";
   const realRequestIds = [
     ...listRowsAfter(db, threadId, move.sequence, "client/turn/requested"),
     ...listRowsAfter(db, threadId, move.sequence, "client/thread/start"),
