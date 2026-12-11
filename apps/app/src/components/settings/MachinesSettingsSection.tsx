@@ -402,12 +402,12 @@ export function MachinesSettingsSection({
           </AttentionBanner>
         ) : null}
         <SettingsInfoNote
-          ariaLabel="About the bb server"
+          ariaLabel="About the BB Studio server"
           title="How machines connect"
         >
           <p>
-            All your machines connect to one central bb server, where your
-            threads and settings are stored. Choose a machine that can stay
+            All your machines connect to one central BB Studio server, where your
+            conversations and settings are stored. Choose a machine that can stay
             awake and online to run the server.
           </p>
           {serverMoveEnabled ? (
