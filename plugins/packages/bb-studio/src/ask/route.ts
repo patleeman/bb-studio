@@ -2,16 +2,9 @@
 // two tiers: "fast" for quick facts and lookups, "strong" for anything that
 // needs reasoning, writing or code. An Instant profile's Auto model
 // (Settings › Profiles) maps each tier to a provider and model; an empty one
-// means the first model on the preference list below that an installed,
-// enabled provider offers. The chat's composer (BB's own model picker)
-// changes the model for its follow-ups.
-//
-// Only Codex runs Instant chats: it is the one provider that honours the ask
-// sandbox (BB Studio's codex-ask-sandbox seam: the chat's shell runs
-// read-only, with no network). A model of another provider is passed over,
-// and with no Codex model there is no chat. The defaults are Codex's GPT-6-Luna, in auto
-// mode: at its lowest reasoning level (low; it has no minimal) for fast, at
-// max for strong.
+// delegates to the Studio Router (cheap-fast / primary), falling back to the
+// first installed model on the preference list below. Any enabled provider can
+// run an Instant chat, just like a regular BB thread.
 
 export type AskTier = "fast" | "strong";
 
@@ -22,14 +15,23 @@ export interface AskModel {
   reasoningLevel: string | null;
 }
 
-/** The providers that may run an ask: those that keep its shell read-only with no network. */
-export const ASK_PROVIDERS: ReadonlySet<string> = new Set(["codex"]);
-export const canRunAsks = (providerId: string): boolean => ASK_PROVIDERS.has(providerId);
+/** Any enabled provider may run an Instant chat (regular BB thread). */
+export const ASK_PROVIDERS: ReadonlySet<string> = new Set(["acp-antigravity", "codex", "claude-code", "pi"]);
+export const canRunAsks = (_providerId: string): boolean => true;
 
-/** Preference lists per tier: the first one an installed provider offers wins. */
+/** Preference lists per tier when Router is not configured: first installed wins. */
 export const ASK_MODEL_PREFERENCES: Record<AskTier, readonly AskModel[]> = {
-  fast: [{ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" }],
-  strong: [{ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "max" }],
+  fast: [
+    { providerId: "acp-antigravity", model: "gemini-4-flash", reasoningLevel: "low" },
+    { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "low" },
+    { providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "low" },
+    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" },
+  ],
+  strong: [
+    { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "medium" },
+    { providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "medium" },
+    { providerId: "codex", model: "gpt-6-luna", reasoningLevel: "max" },
+  ],
 };
 
 /** Words that mark a question as needing reasoning, writing or code. */

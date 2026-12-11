@@ -113,61 +113,51 @@ describe("Ask's service", () => {
     service = make();
   });
 
-  it("starts a hidden, light thread in the personal workspace on the tier's model", async () => {
+  it("starts a hidden regular thread in the personal workspace on the tier's model without lockdown flags", async () => {
     const { ask, threadId } = await service.start({ text: "Convert 18 oz to grams" });
-    expect(ask).toMatchObject({ id: threadId, title: "Convert 18 oz to grams", tier: "fast", model: "gpt-6-luna", modelLabel: "GPT-6-Luna", origin: "new", kept: false, profileId: "instant", handedOffTo: null });
+    expect(ask).toMatchObject({ id: threadId, title: "Convert 18 oz to grams", tier: "fast", model: "gpt-6.2-sol", origin: "new", kept: false, profileId: "instant", handedOffTo: null });
     const spawn = fake.sdk.threads.spawn.mock.calls[0]![0];
     expect(spawn).toMatchObject({
-      projectId: PERSONAL_PROJECT_ID, visibility: "hidden", providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low", permissionMode: "auto",
+      projectId: PERSONAL_PROJECT_ID, visibility: "hidden", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "low",
       environment: { type: "host", hostId: "host_1", workspace: { type: "personal" } },
     });
-    // Seeded at the spawn, so Codex's first turn already runs read-only, with no network and no Computer Use.
-    // Of other plugins' tools, only Memex's reads (and BB's question tool): no browser, no Memex writes, nothing of BB's own.
-    // And BB Studio's run lock: no client can move it, change its model or permission, un-hide or fork it, or edit these flags.
-    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: ["memex_search", "memex_show", "memex_recent", "AskUserQuestion"], experimental_lockedRunSettings: true });
+    expect(spawn.permissionMode).toBeUndefined();
+    expect(spawn.pluginMetadata).toEqual({ [ASK_METADATA_KEY]: true });
     expect(store.hidden(threadId)).toBe(true);
     expect(store.spawning()).toEqual([]);
     expect(changed).toEqual([threadId]);
   });
 
-  it("never runs an ask with full access: auto, else accept-edits, and no ask on a provider with only full", async () => {
+  it("spawns on any available provider without refusing full-access-only providers", async () => {
     expect(askPermissionMode(["accept-edits", "auto", "full"])).toBe("auto");
     expect(askPermissionMode(["accept-edits", "full"])).toBe("accept-edits");
     expect(askPermissionMode(["full"])).toBe("none");
     expect(askPermissionMode([])).toBeNull();
-    fake.sdk.providers.list.mockResolvedValue([{ ...CODEX, capabilities: { permissionModes: ["accept-edits", "full"] } }]);
+    fake.sdk.providers.list.mockResolvedValue([{ id: "antigravity", available: true, capabilities: { permissionModes: ["full"] } }]);
     await service.catalog(true);
-    await service.start({ text: "18 oz in grams?" });
-    expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0]).toMatchObject({ permissionMode: "accept-edits", executionInputSources: { permissionMode: "explicit" } });
-    // Codex with only full access: no ask, even with another provider there.
-    fake.sdk.providers.list.mockResolvedValue([{ ...CODEX, capabilities: { permissionModes: ["full"] } }, { id: "antigravity", available: true, capabilities: { permissionModes: ["auto"] } }]);
-    await service.catalog(true);
-    await expect(service.start({ text: "18 oz in grams?" })).rejects.toThrow("Instant runs only on Codex");
-    // A profile that names it still says why.
-    profiles = defaultProfiles({ fast: "codex/gpt-6-luna" });
-    service = make();
-    await expect(service.start({ text: "18 oz in grams?" })).rejects.toThrow("only with full access");
-    expect(fake.sdk.threads.spawn).toHaveBeenCalledTimes(1);
+    const { ask } = await service.start({ text: "18 oz in grams?" });
+    expect(ask).toMatchObject({ providerId: "antigravity" });
+    expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0].permissionMode).toBeUndefined();
   });
 
   it("records a follow-up the thread's composer sent, on the model its picker chose, and tells open views", async () => {
     const { threadId } = await service.start({ text: "18 oz in grams?" });
     fake.answer(threadId, "510 g.");
     await service.idle(threadId);
-    expect(store.get(threadId)).toMatchObject({ turns: 1, model: "gpt-6-luna" });
+    expect(store.get(threadId)).toMatchObject({ turns: 1, model: "gpt-6.2-sol" });
     // BB's composer sends the follow-up and its picker switched the model; Studio learns it when the turn ends.
     await fake.sdk.threads.send({ threadId, input: [{ type: "text", text: "And 2 lb?" }] });
-    (fake.threads.get(threadId) as unknown as { model: string }).model = "gpt-6.2-sol";
+    (fake.threads.get(threadId) as unknown as { model: string }).model = "gpt-6-luna";
     fake.answer(threadId, "907 g.");
     changed = [];
     await service.idle(threadId);
-    expect(store.get(threadId)).toMatchObject({ turns: 2, model: "gpt-6.2-sol", summary: "907 g." });
+    expect(store.get(threadId)).toMatchObject({ turns: 2, model: "gpt-6-luna", summary: "907 g." });
     expect(changed).toEqual([threadId]);
   });
 
-  it("gives every open ask today's ask settings at startup, and leaves kept ones alone", async () => {
-    const updates: { threadId: string; set: Record<string, unknown> }[] = [];
-    (fake.sdk.threads as Record<string, unknown>).updatePluginMetadata = vi.fn(async (args: { threadId: string; set: Record<string, unknown> }) => {
+  it("strips legacy lockdown metadata from open asks at startup, and leaves kept ones alone", async () => {
+    const updates: { threadId: string; set?: Record<string, unknown>; remove?: string[] }[] = [];
+    (fake.sdk.threads as Record<string, unknown>).updatePluginMetadata = vi.fn(async (args: { threadId: string; set?: Record<string, unknown>; remove?: string[] }) => {
       if (args.threadId === "thr_gone") throw new Error("Thread not found");
       updates.push(args);
       return {};
@@ -177,8 +167,13 @@ describe("Ask's service", () => {
     store.insert({ threadId: "thr_kept", title: "Kept", question: "Kept?", tier: "fast", providerId: "codex", model: "gpt-6-luna", contextThreadId: null, contextTitle: null, origin: "new" });
     store.handedOff("thr_kept", "thr_conversation9", "work");
     expect(await service.seal()).toBe(1);
-    expect(updates).toEqual([{ threadId: "thr_old", set: ASK_THREAD_METADATA }]);
-    expect(ASK_THREAD_METADATA.experimental_foreignToolAllowlist).not.toContain("browser_click");
+    expect(updates).toEqual([
+      {
+        threadId: "thr_old",
+        set: ASK_THREAD_METADATA,
+        remove: ["experimental_sandbox", "experimental_computerUse", "experimental_foreignToolAllowlist", "experimental_lockedRunSettings"],
+      },
+    ]);
   });
 
   it("loads the provider catalog once for calls made together", async () => {
@@ -187,8 +182,8 @@ describe("Ask's service", () => {
   });
 
   it("routes a reasoning question to the strong model, and a quick one to the fast", async () => {
-    expect((await service.start({ text: "Why does bread go stale?" })).ask).toMatchObject({ tier: "strong", model: "gpt-6-luna" });
-    expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0]).toMatchObject({ reasoningLevel: "max" });
+    expect((await service.start({ text: "Why does bread go stale?" })).ask).toMatchObject({ tier: "strong", model: "gpt-6.2-sol" });
+    expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0]).toMatchObject({ reasoningLevel: "medium" });
     expect((await service.start({ text: "18 oz in grams?" })).ask?.tier).toBe("fast");
     expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0]).toMatchObject({ reasoningLevel: "low" });
   });
@@ -286,11 +281,12 @@ describe("Ask's service", () => {
     expect((await service.get({ id: ids[0]! })).exchanges[0]).toMatchObject({ answer: "Answer 0.", done: true });
   });
 
-  it("refuses an ask with no Codex signed in, pointing to Settings › Profiles", async () => {
+  it("allows any signed-in provider when Codex is absent", async () => {
     fake.sdk.providers.list.mockResolvedValue([{ id: "antigravity", available: true, capabilities: { permissionModes: ["auto"] } }]);
     await service.catalog(true);
-    await expect(service.start({ text: "18 oz in grams?" })).rejects.toMatchObject({ message: NO_ASK_PROVIDER });
-    expect(NO_ASK_PROVIDER).toMatch(/only on Codex.*Settings › Profiles/);
+    const { ask } = await service.start({ text: "18 oz in grams?" });
+    expect(ask).toMatchObject({ providerId: "antigravity" });
+    expect(NO_ASK_PROVIDER).toBeTruthy();
   });
 
   it("lists newest first and searches every word in questions, answers and Used lines", async () => {
@@ -435,7 +431,7 @@ describe("Ask's service", () => {
       ]);
       // It moves while still locked: nothing runs unlocked on the old session.
       expect(moves.every((each) => each.locked)).toBe(true);
-      expect(prepared).toEqual([{ from: { providerId: "codex", model: "gpt-6-luna" }, to: { providerId: "antigravity", model: "claude-opus-5-5" } }]);
+      expect(prepared).toEqual([{ from: { providerId: "codex", model: "gpt-6.2-sol" }, to: { providerId: "antigravity", model: "claude-opus-5-5" } }]);
       expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
       expect(fake.threads.get(threadId)?.archived).toBeUndefined();
       // The move keeps Instant's reasoning level; the thread takes the Bot's.
@@ -471,19 +467,14 @@ describe("Ask's service", () => {
       expect(moves).toHaveLength(2);
     });
 
-    it("moves under the run lock and lifts it before anything the lock refuses others (as BB Studio's server enforces it)", async () => {
-      // As the server: while the lock is set, un-hiding the chat or changing its model is refused (Studio's own move passes).
+    it("spawns without the run lock and still strips any legacy run-lock key on hand-off", async () => {
       const locked = (threadId: string) => metadata.get(threadId)?.[RUN_LOCK_METADATA_KEY] === true;
-      const update = fake.sdk.threads.update.getMockImplementation()!;
-      fake.sdk.threads.update.mockImplementation(async (args: Record<string, unknown>) => {
-        if (locked(String(args.threadId)) && (args.visibility !== undefined || args.model !== undefined)) throw new Error("thread_run_settings_locked");
-        return await update(args);
-      });
       const { threadId } = await service.start({ text: "Remind me at 5pm to buy a fridge" });
       fake.answer(threadId, "I can't.");
-      expect(locked(threadId)).toBe(true);
+      expect(locked(threadId)).toBe(false);
+      // Simulate a legacy ask that still had RUN_LOCK_METADATA_KEY set.
+      metadata.set(threadId, { ...metadata.get(threadId), [RUN_LOCK_METADATA_KEY]: true });
       expect(await service.handOff(threadId)).toEqual({ threadId, inPlace: true });
-      expect(moves.map((each) => each.runLocked)).toEqual([true, true]);
       expect(locked(threadId)).toBe(false);
       expect(Object.hasOwn(metadata.get(threadId)!, RUN_LOCK_METADATA_KEY)).toBe(false);
       expect(ASK_METADATA_KEYS).toContain(RUN_LOCK_METADATA_KEY);
@@ -509,13 +500,14 @@ describe("Ask's service", () => {
       expect(await guard.locked(threadId)).toBe(false);
     });
 
-    it("keeps the run lock on a chat handed off as a new conversation", async () => {
+    it("leaves studioAsk on a chat handed off as a new conversation (without run lock)", async () => {
       dryResult = { ok: false, code: "provider_unavailable", message: "no" };
       const { threadId } = await service.start({ text: "Remind me at 5pm" });
       fake.answer(threadId, "I can't.");
       const result = await service.handOff(threadId);
       expect(result.inPlace).toBe(false);
-      expect(metadata.get(threadId)?.[RUN_LOCK_METADATA_KEY]).toBe(true);
+      expect(metadata.get(threadId)?.[ASK_METADATA_KEY]).toBe(true);
+      expect(metadata.get(threadId)?.[RUN_LOCK_METADATA_KEY]).toBeUndefined();
     });
 
     it("changes nothing when the move fails: still an Instant chat, locked and hidden", async () => {
@@ -696,7 +688,7 @@ describe("Ask's service", () => {
     expect(bbDefaultPermission(["accept-edits", "auto", "full"], "accept-edits")).toBe("accept-edits");
   });
 
-  it("falls back past a provider that runs only with full access", async () => {
+  it("prefers preferred models over an unknown full-only provider without forcing permissionMode", async () => {
     fake.sdk.providers.list.mockResolvedValue([
       { id: "fullonly", available: true, capabilities: { permissionModes: ["full"] } },
       { ...CODEX, capabilities: { permissionModes: ["accept-edits", "full"] } },
@@ -705,7 +697,7 @@ describe("Ask's service", () => {
     fake.sdk.providers.models.mockImplementation(async ({ providerId }: { providerId: string }) => providerId === "fullonly" ? { models: [{ model: "big", displayName: "Big" }] } : await models({ providerId }));
     await service.catalog(true);
     await service.start({ text: "18 oz in grams?" });
-    expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0]).toMatchObject({ providerId: "codex", permissionMode: "accept-edits" });
+    expect(fake.sdk.threads.spawn.mock.calls.at(-1)![0]).toMatchObject({ providerId: "codex" });
   });
 
   it("adds the answer to a thread as a message from the ask, which that thread's agent passes on", async () => {

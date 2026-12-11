@@ -55,7 +55,7 @@ it("draws Instant and Work, marks the default for New, and shows a tier's defaul
   expect(host.querySelector('[data-profile-id="instant"] [data-testid="profile-default"]')?.textContent).toBe("Default for New");
   // An empty value is a real item (Radix can't hold ""): the tier's default and Work's "no hand-off".
   expect(select("Instant: quick facts model").value).toBe("__none");
-  expect(select("Instant: quick facts model").selectedOptions[0]?.textContent).toBe("Default (GPT-6 Luna)");
+  expect(select("Instant: quick facts model").selectedOptions[0]?.textContent).toBe("Default (Router)");
   expect(select("Work: hand off to").value).toBe("__none");
   // Instant reads: no persona or workspace to pick; Work hands off nowhere.
   expect(select("Instant: Bot persona").disabled).toBe(true);
@@ -103,9 +103,9 @@ it("adds a profile that can change things, and deletes one, moving the default",
   expect(saved()).toMatchObject({ newDefault: "work", profiles: [{ id: "work" }] });
 });
 
-it("names models for the select: Auto and Codex only while read-only, the Bot's model otherwise", () => {
+it("names models for the select: Auto and all providers when Instant, the Bot's model otherwise", () => {
   const catalog = { models: [{ providerId: "codex", model: "gpt-6.2-sol", label: "Sol" }, { providerId: "antigravity", model: "opus", label: "Opus" }], bots: [] };
-  expect(modelChoices({ changes: "off" }, catalog).map((each) => each.value)).toEqual(["auto", "fixed:codex/gpt-6.2-sol"]);
+  expect(modelChoices({ changes: "off" }, catalog).map((each) => each.value)).toEqual(["auto", "fixed:codex/gpt-6.2-sol", "fixed:antigravity/opus"]);
   expect(modelChoices({ changes: "auto" }, catalog).map((each) => each.value)).toEqual(["bot", "fixed:codex/gpt-6.2-sol", "fixed:antigravity/opus"]);
   expect(modelKey({ kind: "fixed", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: null })).toBe("fixed:codex/gpt-6.2-sol");
   expect(modelFromKey("fixed:antigravity/vendor/opus", { kind: "bot" })).toEqual({ kind: "fixed", providerId: "antigravity", model: "vendor/opus", reasoningLevel: null });

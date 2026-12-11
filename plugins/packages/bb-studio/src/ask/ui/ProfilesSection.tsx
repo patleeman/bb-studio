@@ -32,8 +32,8 @@ type Catalog = { models: { providerId: string; model: string; label: string }[];
 /** One choice per line of the model select, for this profile: Codex only while it can't change things. */
 export function modelChoices(profile: Pick<Profile, "changes">, catalog: Catalog): { value: string; label: string }[] {
   const readOnly = isReadOnly(profile);
-  const fixed = catalog.models.filter((each) => !readOnly || each.providerId === "codex").map((each) => ({ value: `fixed:${each.providerId}/${each.model}`, label: each.label }));
-  return [readOnly ? { value: "auto", label: "Auto (quick facts / reasoning)" } : { value: "bot", label: "The Bot's default model" }, ...fixed];
+  const fixed = catalog.models.map((each) => ({ value: `fixed:${each.providerId}/${each.model}`, label: each.label }));
+  return [readOnly ? { value: "auto", label: "Auto (Router)" } : { value: "bot", label: "The Bot's default model" }, ...fixed];
 }
 
 /** The select's stand-in for "" (a tier's default, no hand-off): a Radix select item can't have an empty value. */
@@ -57,8 +57,8 @@ function ProfileCard({ profile, all, catalog, isDefault, onChange, onDelete }: {
 }) {
   const readOnly = isReadOnly(profile);
   const set = (patch: Partial<Profile>) => onChange({ ...profile, ...patch }).catch(() => {});
-  const codex = catalog.models.filter((each) => each.providerId === "codex").map((each) => ({ value: `codex/${each.model}`, label: each.label }));
-  const tierChoices = [{ value: "", label: "Default (GPT-6 Luna)" }, ...codex];
+  const allModels = catalog.models.map((each) => ({ value: `${each.providerId}/${each.model}`, label: each.label }));
+  const tierChoices = [{ value: "", label: "Default (Router)" }, ...allModels];
   const bots = [{ value: "none", label: "None" }, { value: "primary", label: catalog.bots[0] ? `${catalog.bots[0].name} (your Bot)` : "Your Bot" }, ...catalog.bots.slice(1).map((each) => ({ value: each.id, label: each.name }))];
   const targets = [{ value: "", label: "—" }, ...all.filter((each) => each.id !== profile.id && !isReadOnly(each)).map((each) => ({ value: each.id, label: `${each.icon} ${each.name}` }))];
   return (
@@ -81,13 +81,12 @@ function ProfileCard({ profile, all, catalog, isDefault, onChange, onDelete }: {
           <Row label="Reasoning" indent><Choice label={`${profile.name}: reasoning model`} value={profile.model.strong} options={tierChoices} onChange={(strong) => void set({ model: { ...profile.model as Extract<ProfileModel, { kind: "auto" }>, strong } })} /></Row>
         </> : null}
         <Row label="Web search"><Switch label={`${profile.name}: web search`} checked={profile.webSearch} onChange={(webSearch) => void set({ webSearch })} /></Row>
-        <Row label="Can change things" description={readOnly ? "Off: it only reads, on Codex's read-only sandbox." : undefined}>
+        <Row label="Can change things">
           <Choice label={`${profile.name}: can change things`} testId="profile-changes" value={profile.changes} options={PROFILE_CHANGES.map((mode) => ({ value: mode, label: CHANGES_LABELS[mode] }))}
             onChange={(changes) => {
               const next = changes as ProfileChanges;
               const nowReadOnly = next === "off";
-              // Read-only runs on Codex with no Bot or workspace; leaving it starts on the Bot's model.
-              const model: ProfileModel = nowReadOnly ? (profile.model.kind === "fixed" && profile.model.providerId === "codex" ? profile.model : { kind: "auto", fast: "", strong: "" }) : profile.model.kind === "auto" ? { kind: "bot" } : profile.model;
+              const model: ProfileModel = nowReadOnly ? (profile.model.kind === "fixed" ? profile.model : { kind: "auto", fast: "", strong: "" }) : profile.model.kind === "auto" ? { kind: "bot" } : profile.model;
               void set({ changes: next, model, ...(nowReadOnly ? { bot: "none", workspace: "none", inSidebar: false } : { bot: profile.bot === "none" ? "primary" : profile.bot, inSidebar: true }) });
             }} />
         </Row>

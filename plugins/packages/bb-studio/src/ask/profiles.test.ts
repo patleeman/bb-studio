@@ -22,12 +22,13 @@ describe("profiles", () => {
     expect(checkProfiles(defaultProfiles())).toEqual({ ok: true, value: defaultProfiles() });
   });
 
-  it("keep a read-only profile on Codex with no Bot, workspace or sidebar row", () => {
+  it("keep an Instant profile with no Bot, workspace or sidebar row, while allowing any provider model", () => {
     const base = defaultProfiles();
     const instant = base.profiles[0]!;
     const set = (patch: Record<string, unknown>) => checkProfiles({ ...base, profiles: [{ ...instant, ...patch }, base.profiles[1]] });
-    expect(set({ model: { kind: "bot" } })).toMatchObject({ ok: false, error: expect.stringContaining("Codex") });
-    expect(set({ model: { kind: "fixed", providerId: "antigravity", model: "claude-opus-5-5" } })).toMatchObject({ ok: false, error: expect.stringContaining("Codex") });
+    expect(set({ model: { kind: "bot" } })).toMatchObject({ ok: false, error: expect.stringContaining("no Bot") });
+    const anyProvider = set({ model: { kind: "fixed", providerId: "antigravity", model: "claude-opus-5-5" } });
+    expect(anyProvider.ok && anyProvider.value.profiles[0]).toMatchObject({ model: { kind: "fixed", providerId: "antigravity", model: "claude-opus-5-5" } });
     const cleaned = set({ bot: "primary", workspace: "bot", inSidebar: true, model: { kind: "fixed", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "max" } });
     expect(cleaned.ok && cleaned.value.profiles[0]).toMatchObject({ bot: "none", workspace: "none", inSidebar: false, model: { kind: "fixed", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "max" } });
   });

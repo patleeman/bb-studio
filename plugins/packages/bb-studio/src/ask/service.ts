@@ -26,7 +26,7 @@ import type { AskDetail, AskView, HandoffMark } from "./contract";
 import { emptyState, exchangesOf, foldEvents, requestText, type AskEvent, type ExchangeState } from "./exchanges";
 import { aboutNote, ADDED_TO_THREAD_NOTE, HANDOFF_NOTE_START, handoffNote, keptNote, NO_WEB_NOTE, threadContextNote } from "./instructions";
 import { handOffTarget, INSTANT_ID, isReadOnly, profileById, type Profile, type ProfileSettings } from "./profiles";
-import { ASK_MODEL_PREFERENCES, ASK_PROVIDERS, chooseAskModel, modelForTier, parseModelSetting, routeQuestion, type AskModel, type AskTier, type InstalledModels } from "./route";
+import { ASK_MODEL_PREFERENCES, chooseAskModel, modelForTier, parseModelSetting, routeQuestion, type AskModel, type AskTier, type InstalledModels } from "./route";
 import type { RouterResolveInput, RouterResolveOutput } from "../router/contract";
 import type { AskOrigin, AskRow, AskStore } from "./store";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
@@ -59,9 +59,16 @@ export const ASK_FOREIGN_TOOLS = ["memex_search", "memex_show", "memex_recent", 
  * reasoning. Studio's other paths ask src/ask/lock.ts first.
  */
 export const RUN_LOCK_METADATA_KEY = "experimental_lockedRunSettings";
-export const ASK_THREAD_METADATA = { [ASK_METADATA_KEY]: true, experimental_sandbox: "read-only", experimental_computerUse: false, experimental_foreignToolAllowlist: [...ASK_FOREIGN_TOOLS], [RUN_LOCK_METADATA_KEY]: true };
-/** The keys Hand off removes: the seams key on their presence, so they go, not just change. */
-export const ASK_METADATA_KEYS = Object.keys(ASK_THREAD_METADATA);
+/** Legacy lockdown keys stripped from existing open Instant chats so they behave like regular threads. */
+export const LEGACY_ASK_LOCKDOWN_KEYS = [
+  "experimental_sandbox",
+  "experimental_computerUse",
+  "experimental_foreignToolAllowlist",
+  RUN_LOCK_METADATA_KEY,
+] as const;
+export const ASK_THREAD_METADATA = { [ASK_METADATA_KEY]: true };
+/** The keys Hand off removes. */
+export const ASK_METADATA_KEYS = [ASK_METADATA_KEY, ...LEGACY_ASK_LOCKDOWN_KEYS];
 
 export class AskError extends Error {
   constructor(message: string, readonly code: "not_found" | "invalid" | "unavailable" = "invalid") { super(message); }
@@ -181,11 +188,10 @@ type Catalog = { models: InstalledModels; names: Map<string, string>; modes: Map
 
 type Waiting = "approval" | "question";
 
-/** No provider that keeps an Instant chat read-only is signed in (route.ts ASK_PROVIDERS). */
-export const NO_ASK_PROVIDER = "Instant runs only on Codex, which keeps a chat read-only. Sign in to Codex, then check the profile's model in Settings › Profiles.";
+/** No signed-in provider is available for Instant. */
+export const NO_ASK_PROVIDER = "No signed-in provider is available for Instant. Sign in to a provider or pick a model in Settings › Profiles.";
 
 /** A provider an ask may fall back to: not one that runs only with full access. */
-const usableIn = (catalog: Pick<Catalog, "modes">) => (providerId: string): boolean => askPermissionMode(catalog.modes.get(providerId) ?? []) !== "none";
 
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? value as Record<string, unknown> : {});
 
@@ -264,10 +270,8 @@ export class AskService {
   }
 
   /**
-   * Gives every open ask the ask metadata of today (ASK_THREAD_METADATA), so
-   * one started before a flag existed gets it on its next turn too, even one
-   * typed in BB's own composer: its sandbox and its other plugins' tools.
-   * Run once at startup; an ask that fails is logged and tried next time.
+   * Unlocks any existing open Instant chats by removing legacy sandbox/run-lock
+   * metadata keys while keeping `studioAsk: true`.
    */
   async seal(): Promise<number> {
     const update = this.deps.sdk.threads.updatePluginMetadata;
@@ -275,7 +279,11 @@ export class AskService {
     let sealed = 0;
     for (const threadId of this.deps.store.openIds()) {
       try {
-        await update.call(this.deps.sdk.threads, { threadId, set: ASK_THREAD_METADATA });
+        await update.call(this.deps.sdk.threads, {
+          threadId,
+          set: ASK_THREAD_METADATA,
+          remove: [...LEGACY_ASK_LOCKDOWN_KEYS],
+        });
         sealed += 1;
       } catch (error) {
         this.deps.log?.(`Ask: couldn't update ${threadId}'s ask settings: ${String((error as Error)?.message ?? error)}`);
@@ -325,7 +333,6 @@ export class AskService {
 
   /** The model an Instant chat of `profile` answers `text` on, with the tier it routed to. */
   private async instantModel(profile: Profile, text: string, catalog: Catalog): Promise<{ tier: AskTier; model: AskModel } | null> {
-    const usable = usableIn(catalog);
     const tier = routeQuestion(text);
     const explicitSetting =
       profile.model.kind === "auto"
@@ -334,7 +341,7 @@ export class AskService {
           ? `${profile.model.providerId}/${profile.model.model}`
           : "";
     const parsedExplicit = parseModelSetting(explicitSetting);
-    if (parsedExplicit && ASK_PROVIDERS.has(parsedExplicit.providerId) && catalog.models.get(parsedExplicit.providerId)?.has(parsedExplicit.model)) {
+    if (parsedExplicit && catalog.models.get(parsedExplicit.providerId)?.has(parsedExplicit.model)) {
       const known = ASK_MODEL_PREFERENCES[tier].find((each) => each.providerId === parsedExplicit.providerId && each.model === parsedExplicit.model);
       const reasoningLevel =
         profile.model.kind === "fixed"
@@ -343,17 +350,15 @@ export class AskService {
       return { tier, model: { providerId: parsedExplicit.providerId, model: parsedExplicit.model, reasoningLevel } };
     }
     if (this.deps.router) {
-      const requires = { permissionMode: "auto" as const, allowedProviders: [...ASK_PROVIDERS] };
       let resolved = null;
       if (tier === "fast") {
-        // Probe cheap-fast without logging a spurious miss when cheap-fast has no Codex entry.
-        const probe = await this.deps.router.resolve({ role: "cheap-fast", caller: "ask", requires, dryRun: true });
+        const probe = await this.deps.router.resolve({ role: "cheap-fast", caller: "ask", dryRun: true });
         if (probe.ok && probe.candidate) {
-          resolved = await this.deps.router.resolve({ role: "cheap-fast", caller: "ask", requires });
+          resolved = await this.deps.router.resolve({ role: "cheap-fast", caller: "ask" });
         }
       }
       if (!resolved) {
-        resolved = await this.deps.router.resolve({ role: "primary", caller: "ask", requires });
+        resolved = await this.deps.router.resolve({ role: "primary", caller: "ask" });
       }
       if (resolved.ok && resolved.candidate) {
         return {
@@ -361,25 +366,20 @@ export class AskService {
           model: {
             providerId: resolved.candidate.providerId,
             model: resolved.candidate.model,
-            reasoningLevel: tier === "fast" ? "low" : "max",
+            reasoningLevel: tier === "fast" ? "low" : null,
           },
         };
       }
-      // Fall back to Ask's installed Codex models (e.g. gpt-6-luna) while keeping the hard "auto" permission guard.
-      const autoUsable = (providerId: string) => {
-        const modes = catalog.modes.get(providerId) ?? [];
-        return modes.includes("auto");
-      };
-      const fallback = modelForTier(tier, "", catalog.models, autoUsable);
+      const fallback = modelForTier(tier, "", catalog.models);
       return fallback ? { tier, model: fallback } : null;
     }
-    if (profile.model.kind === "auto") return chooseAskModel({ text, settings: { fast: profile.model.fast, strong: profile.model.strong }, installed: catalog.models, usable });
+    if (profile.model.kind === "auto") return chooseAskModel({ text, settings: { fast: profile.model.fast, strong: profile.model.strong }, installed: catalog.models });
     if (profile.model.kind === "fixed") {
       const setting = `${profile.model.providerId}/${profile.model.model}`;
-      const model = modelForTier(tier, setting, catalog.models, usable);
+      const model = modelForTier(tier, setting, catalog.models);
       return model ? { tier, model: model.providerId === profile.model.providerId && model.model === profile.model.model ? { ...model, reasoningLevel: profile.model.reasoningLevel ?? model.reasoningLevel } : model } : null;
     }
-    return chooseAskModel({ text, settings: {}, installed: catalog.models, usable });
+    return chooseAskModel({ text, settings: {}, installed: catalog.models });
   }
 
   /**
@@ -405,11 +405,8 @@ export class AskService {
     ]);
     const hostId = asRecord(config).primaryHostId;
     const { model } = chosen;
-    const modes = catalog.modes.get(model.providerId) ?? [];
     const levels = catalog.levels.get(model.providerId) ?? [];
-    const mode = askPermissionMode(modes);
-    if (mode === "none") throw new AskError(`${this.label(model.providerId, model.model)} runs only with full access, which Instant doesn't use. Pick another model in Settings › Profiles.`, "unavailable");
-    const permissionMode = mode ?? undefined;
+    const permissionMode = profile.changes === "default" || profile.changes === "off" ? undefined : profile.changes;
     const reasoningLevel = model.reasoningLevel && levels.includes(model.reasoningLevel) ? model.reasoningLevel : undefined;
     const title = titleOf(text);
     const agentOnly = (note: string) => ({ type: "text", text: note, mentions: [], visibility: "agent-only" });

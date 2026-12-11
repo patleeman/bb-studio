@@ -1,7 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import { studioInstructions } from "../agent-instructions";
-import { ASK_INSTRUCTIONS } from "../ask/instructions";
 import { AREA_TOOLS } from "../areas/register";
 import { ARTIFACT_TOOLS } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
@@ -187,7 +186,7 @@ export async function setupAgentConfig({
   getBots,
   getRunners,
   getMemoryService,
-  isAskSession,
+  isAskSession: _isAskSession,
 }: AgentConfigDeps) {
   for (const tool of appTools({ ...familyDeps, index: itemIndex })) bb.agents.registerTool(tool as never);
   // Tool scope (src/tool-scope.ts): each thread kind loads its own tools; the
@@ -259,20 +258,7 @@ export async function setupAgentConfig({
     if (isClassifier(context.thread.title)) { scopes.remember(context.thread.id, { kind: "classifier", loaded: [], onDemand: [], delivery: "none" }, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) }); return { tools: [], skills: [], instructions: "" }; }
     const off = new Set(kindSettings.current.off);
     const tools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
-    // An ask (src/ask/): no persona, no skills, its own short instructions; of a Bot conversation's tools, only the
-    // reads the "ask" scope allows (tool-scope.ts ASK_READS).
-    if (isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined, { sourceThreadId: context.thread.sourceThreadId, originKind: context.origin.kind })) {
-      const askTools = conversationTools(off);
-      const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
-      const build = (extra: readonly string[]) => {
-        const scope = scopeTools({ kind: "ask", full: [...askTools, ...extra], providerId: context.provider.id, lean, deferSupported, extras: ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
-        scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) });
-        const presented = presentedEntries(scope);
-        const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand) : "";
-        return { tools: presented.entries as never, instructions: [ASK_INSTRUCTIONS, trio].filter(Boolean).join("\n\n") };
-      };
-      return { ...build([]), skills: [], rescope: build };
-    }
+    // Instant chats run as normal BB threads (full tools, skills, and memory).
     // The apps family's tools, while any app type is on.
     if (ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind))) tools.push(...APP_TOOLS);
     tools.push(...CODE_TOOLS, ...WORKBENCH_TOOLS);
@@ -345,8 +331,7 @@ export async function setupAgentConfig({
       context.provider.id === CHATGPT_DOT_PROVIDER_ID ||
       isClassifier(context.thread.title) ||
       !!getLearning().review(context.thread.id) ||
-      typeof context.pluginMetadata?.botReview === "string" ||
-      isAskSession(context.thread.id, context.pluginMetadata as Record<string, unknown> | undefined),
+      typeof context.pluginMetadata?.botReview === "string",
     configureStudio,
   );
   bb.agents.configure(configureSession);

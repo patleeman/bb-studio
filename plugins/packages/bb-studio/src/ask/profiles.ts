@@ -67,7 +67,7 @@ export function defaultProfiles(auto: { fast?: string; strong?: string } = {}): 
   return {
     profiles: [
       {
-        id: INSTANT_ID, name: "Instant", icon: "ϟ", description: "Quick answers with web search. Reads, never changes.",
+        id: INSTANT_ID, name: "Instant", icon: "ϟ", description: "Quick chats, hidden from the sidebar until handed off.",
         model: { kind: "auto", fast: auto.fast ?? "", strong: auto.strong ?? "" }, webSearch: true, changes: "off",
         bot: "none", workspace: "none", inSidebar: false, handOffTo: WORK_ID,
       },
@@ -93,12 +93,11 @@ const modelSetting = (value: unknown): string => (typeof value === "string" ? va
 function checkModel(value: unknown, readOnly: boolean): ProfileModel | string {
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
   if (raw.kind === "auto") return { kind: "auto", fast: modelSetting(raw.fast), strong: modelSetting(raw.strong) };
-  if (raw.kind === "bot") return readOnly ? "A read-only profile runs on Codex: pick Auto or a Codex model." : { kind: "bot" };
+  if (raw.kind === "bot") return readOnly ? "An Instant profile has no Bot: pick Auto or a fixed model." : { kind: "bot" };
   if (raw.kind === "fixed") {
     const providerId = typeof raw.providerId === "string" ? raw.providerId.trim() : "";
     const model = typeof raw.model === "string" ? raw.model.trim() : "";
     if (!providerId || !model) return "Pick a model.";
-    if (readOnly && providerId !== "codex") return "A read-only profile runs on Codex, the provider that keeps it read-only: pick a Codex model, or let it change things.";
     const reasoningLevel = typeof raw.reasoningLevel === "string" && raw.reasoningLevel.trim() ? raw.reasoningLevel.trim() : null;
     return { kind: "fixed", providerId: providerId.slice(0, 100), model: model.slice(0, 200), reasoningLevel };
   }
