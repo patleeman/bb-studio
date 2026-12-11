@@ -207,6 +207,23 @@ const finished = z.object({
   archived: z.boolean(),
 });
 
+const unassignedThread = z.object({
+  threadId: z.string(),
+  title: z.string(),
+  status: z.string(),
+  running: z.boolean(),
+  updatedAt: z.number(),
+  createdAt: z.number(),
+  parentThreadId: z.string().nullable(),
+  projectId: z.string().nullable(),
+  hostId: z.string().nullable(),
+  hostName: z.string().nullable(),
+  repoName: z.string().nullable(),
+  branch: z.string().nullable(),
+  providerId: z.string().nullable(),
+  model: z.string().nullable(),
+});
+
 export const botThreadsSchemas = {
   /** Every Bot as a space, the primary first, with whether one needs the user; and the current Bot. */
   bot_spaces: { input: z.object({}), output: z.object({ bots: z.array(space), currentBotId: z.string().nullable() }) },
@@ -352,7 +369,24 @@ export const botThreadsSchemas = {
   bot_finished: { input: z.object({ threadId }), output: z.object({ finished: finished.nullable() }) },
   /** The Bot's files: what its conversations and workers made, newest first (with the primary Bot, also what the user made themselves). */
   bot_library: { input: z.object({ botId: botId.optional() }), output: z.object({ botId: z.string().nullable(), items: z.array(libraryItem) }) },
+  /** Unencumbered threads (no Bot assigned), newest first, with parentThreadId for nesting. */
+  threads_unassigned: {
+    input: z.object({ limit: z.number().int().min(1).max(200).optional() }),
+    output: z.object({ threads: z.array(unassignedThread), multiHost: z.boolean().optional() }),
+  },
+  /** Assign or move a thread to a Bot, or pass botId: null to detach it back to Threads. */
+  thread_assign_bot: {
+    input: z.object({ threadId, botId: botId.nullable() }),
+    output: z.object({ threadId: z.string(), botId: z.string().nullable() }),
+  },
+  /** Nest a thread under another thread, or pass parentThreadId: null to make it top-level. */
+  thread_reparent: {
+    input: z.object({ threadId, parentThreadId: threadId.nullable() }),
+    output: z.object({ threadId: z.string(), parentThreadId: z.string().nullable() }),
+  },
 };
+
+export type UnassignedThreadRow = z.infer<typeof unassignedThread>;
 
 export type BotSpace = z.infer<typeof space>;
 export type ConversationRow = z.infer<typeof conversation>;

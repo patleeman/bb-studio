@@ -346,12 +346,9 @@ enum ComposerRow {
         compact && !hasAttachments && !focused && text.isEmpty && !hasStop
     }
 
-    /// Hides the Mic while typing (or when attachments + Stop already occupy both right-side slots), keeping HoldToTalk active if in progress.
+    /// Keeps the Mic always visible beside Send/Stop (like ChatGPT), even while typing or pasting links.
     static func showsMic(text: String, hasAttachments: Bool = false, hasStop: Bool = false, talkActive: Bool = false) -> Bool {
-        if talkActive { return true }
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasText { return false }
-        return !(hasAttachments && hasStop)
+        true
     }
 }
 

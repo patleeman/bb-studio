@@ -1,25 +1,5 @@
-// Ask's backend: chats that start on the New page, each with a profile
-// (src/ask/profiles.ts).
-//
-// - Instant (a profile that can't change things): a hidden BB thread in the
-//   ask lockdown. The personal workspace (no project checkout, no worktree), no
-//   Bot persona, no skills and no Memory block (agent-config.ts gives its
-//   session ASK_INSTRUCTIONS and the "ask" tool scope), Codex's read-only
-//   sandbox, and of other plugins' tools only Memex's reads. `visibility:
-//   "hidden"` keeps it out of BB's sidebar, search and notifications;
-//   AskStore.hidden() keeps it out of Studio's own lists. It opens in the main
-//   area like any thread; the New page lists and searches it.
-// - A profile that can change things starts a normal thread: a conversation of
-//   its Bot (on the Bot's or the profile's model), or a plain thread.
-// - Hand off to thread makes an Instant chat a thread of its profile's
-//   hand-off profile (Work): in place when it can (the same thread, moved to
-//   Work's model and permission while still locked, which starts a new
-//   provider session; then the ask flags cleared, un-hidden, adopted by the
-//   Bot and continued with the user's question; a step that fails is told
-//   and the next press finishes it), else as a new conversation seeded with
-//   what was asked and answered.
-// - Add to thread relays an answer (a /btw chat's) into another thread as a
-//   message from the chat, which that thread's agent doesn't answer.
+// Ask's backend: legacy ask rows, /btw side-chats, and handoff/relay notes.
+// New threads now start directly as normal BB threads in Threads (no Instant lockdown).
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { readableAnswer, splitUsed, summaryOf, titleOf } from "./answer";
 import type { AskDetail, AskView, HandoffMark } from "./contract";
@@ -31,33 +11,9 @@ import type { RouterResolveInput, RouterResolveOutput } from "../router/contract
 import type { AskOrigin, AskRow, AskStore } from "./store";
 import { isWorkerApproval, waitingOn, type Interaction } from "../worker-approvals";
 
-/** The pluginMetadata flag an Instant chat's thread starts with, so its session is set up as one before any row exists. */
+/** The pluginMetadata flag an ask thread carries. */
 export const ASK_METADATA_KEY = "studioAsk";
-/**
- * Other plugins' tools an Instant chat may use: Memex's reads, and BB's
- * question tool (on providers without their own). BB Studio's
- * foreign-tool-allowlist seam drops every other plugin's tool and BB's own,
- * so a chat can't drive the user's browser or write to Linkwarden or Zotero.
- */
-export const ASK_FOREIGN_TOOLS = ["memex_search", "memex_show", "memex_recent", "AskUserQuestion"] as const;
-/**
- * What an Instant chat's thread is spawned with: the ask flag, and three the
- * provider and BB read from the plugin that started the thread (BB Studio's
- * codex-ask-sandbox, codex-computer-use and foreign-tool-allowlist seams;
- * other providers ignore the first two). Codex runs the chat's shell in its
- * read-only sandbox with no network and no escalation, and without Computer
- * Use: a page the chat reads can't act through the shell (Studio's own tools
- * are reads only: tool-scope.ts ASK_READS). Codex's web search still works.
- *
- * And the run lock (BB Studio's thread-run-lock seam): while it is set, the server
- * refuses everyone, Studio too, another model, reasoning level or service
- * tier, a permission above the chat's, session options, un-hiding, a parent,
- * and a fork; it refuses everyone but Studio a provider move and changes to
- * these flags, and Studio's own move only when it says asRunLockOwner. Hand
- * off moves the chat while it is still locked (that move says it), then
- * removes the lock with the rest, and only then shows the chat and sets its
- * reasoning. Studio's other paths ask src/ask/lock.ts first.
- */
+/** Legacy run-lock metadata key kept so handoff of older ask threads cleanly removes it. */
 export const RUN_LOCK_METADATA_KEY = "experimental_lockedRunSettings";
 /** Legacy lockdown keys stripped from existing open Instant chats so they behave like regular threads. */
 export const LEGACY_ASK_LOCKDOWN_KEYS = [

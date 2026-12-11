@@ -1484,6 +1484,41 @@ export class BotThreads {
   }
 
   /**
+   * Moves `threadId` to `botId` (including across Bots, bringing its workers),
+   * or detaches it back to unencumbered Threads when `botId` is null.
+   * Refuses Main threads, runners, and Studio helper threads.
+   */
+  reassignBot(threadId: string, botId: string | null): { previousBotId: string | null; botId: string | null } {
+    const before = this.get(threadId);
+    if (before?.isMain) throw new Error("Main can't be moved away from its Bot.");
+    const stays = this.staysWorker(threadId);
+    if (stays) throw new Error(stays);
+    const previousBotId = before?.botId ?? null;
+    if (previousBotId === botId && (botId === null || before?.kind === "conversation")) {
+      return { previousBotId, botId };
+    }
+    const now = this.now();
+    this.deps.db.transaction(() => {
+      if (botId === null) {
+        this.deps.db.prepare("DELETE FROM bot_threads WHERE thread_id = ?").run(threadId);
+      } else {
+        this.deps.db.prepare(`INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, owner_conversation_id, title, source, created_at, updated_at, activity_at)
+            VALUES (?, ?, 'conversation', 0, NULL, ?, 'user', ?, ?, ?)
+          ON CONFLICT(thread_id) DO UPDATE SET bot_id = excluded.bot_id, kind = 'conversation', is_main = 0, owner_conversation_id = NULL, archived_at = NULL, source = 'user', updated_at = excluded.updated_at`)
+          .run(threadId, botId, before?.title ?? null, now, now, now);
+        if (previousBotId && previousBotId !== botId) {
+          this.deps.db.prepare("UPDATE bot_threads SET bot_id = ?, updated_at = ? WHERE owner_conversation_id = ?").run(botId, now, threadId);
+        }
+      }
+    })();
+    const notify: BotChange[] = [];
+    if (previousBotId) notify.push({ botId: previousBotId, kinds: ["conversations", "workers"] });
+    if (botId && botId !== previousBotId) notify.push({ botId, kinds: ["conversations", "workers"] });
+    if (notify.length) this.deps.changed(notify);
+    return { previousBotId, botId };
+  }
+
+  /**
    * The Bot's Main moved to `threadId` (a new Main, or Make this the Main):
    * that conversation is its Main, in the sidebar, and every other one of
    * the Bot's is not. The old Main stays an ordinary conversation.

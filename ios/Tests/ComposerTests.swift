@@ -27,9 +27,9 @@ final class ComposerTests: XCTestCase {
         // Mic shows when empty (or whitespace-only), hides when typing non-whitespace text, and stays visible during active talk.
         XCTAssertTrue(ComposerRow.showsMic(text: ""))
         XCTAssertTrue(ComposerRow.showsMic(text: "   \n "))
-        XCTAssertFalse(ComposerRow.showsMic(text: "Draft reply"))
+        XCTAssertTrue(ComposerRow.showsMic(text: "Draft reply"))
         XCTAssertTrue(ComposerRow.showsMic(text: "Draft reply", talkActive: true))
-        XCTAssertFalse(ComposerRow.showsMic(text: "", hasAttachments: true, hasStop: true))
+        XCTAssertTrue(ComposerRow.showsMic(text: "", hasAttachments: true, hasStop: true))
         XCTAssertTrue(ComposerRow.showsMic(text: "", hasAttachments: false, hasStop: true))
     }
 

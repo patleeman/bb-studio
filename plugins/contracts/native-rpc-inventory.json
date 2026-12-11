@@ -548,6 +548,24 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/Shared/BotSpaces.swift",
+      "plugin": "studio",
+      "method": "threads_unassigned",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/BotSpaces.swift",
+      "plugin": "studio",
+      "method": "thread_assign_bot",
+      "coverage": "generated method"
+    },
+    {
+      "file": "ios/Shared/BotSpaces.swift",
+      "plugin": "studio",
+      "method": "thread_reparent",
+      "coverage": "generated method"
+    },
+    {
       "file": "ios/Shared/BotThreads.swift",
       "plugin": "studio",
       "method": "bot_chain",

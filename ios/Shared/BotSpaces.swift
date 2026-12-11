@@ -513,6 +513,61 @@ extension BBClient {
         }
         return result
     }
+
+    /// Lists unencumbered threads (no Bot assigned), newest first, with parentThreadId for nesting.
+    public func unassignedThreads(limit: Int? = nil) async throws -> UnassignedThreadsPage {
+        var params: [String: JSONValue] = [:]
+        if let limit { params["limit"] = .number(Double(limit)) }
+        return try await rpc("studio", Studio.Method.threads_unassigned, .object(params))
+    }
+
+    /// Moves a thread to a Bot, or detaches it back to Threads when `botId` is nil.
+    public func assignThreadBot(threadId: String, botId: String?) async throws {
+        let _: JSONValue = try await rpc(
+            "studio",
+            Studio.Method.thread_assign_bot,
+            .object([
+                "threadId": .string(threadId),
+                "botId": botId.map(JSONValue.string) ?? .null
+            ])
+        )
+    }
+
+    /// Nests a thread under another thread, or promotes it to top-level when `parentThreadId` is nil.
+    public func reparentThread(threadId: String, parentThreadId: String?) async throws {
+        let _: JSONValue = try await rpc(
+            "studio",
+            Studio.Method.thread_reparent,
+            .object([
+                "threadId": .string(threadId),
+                "parentThreadId": parentThreadId.map(JSONValue.string) ?? .null
+            ])
+        )
+    }
+}
+
+public struct UnassignedThread: Codable, Identifiable, Hashable, Sendable {
+    public let threadId: String
+    public let title: String
+    public let status: String
+    public let running: Bool
+    public let updatedAt: Double
+    public let createdAt: Double
+    public let parentThreadId: String?
+    public let projectId: String?
+    public let hostId: String?
+    public let hostName: String?
+    public let repoName: String?
+    public let branch: String?
+    public let providerId: String?
+    public let model: String?
+
+    public var id: String { threadId }
+}
+
+public struct UnassignedThreadsPage: Codable, Sendable {
+    public let threads: [UnassignedThread]
+    public let multiHost: Bool?
 }
 
 extension Studio.BotThreadsChangedEvent {

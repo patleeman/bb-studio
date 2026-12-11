@@ -49,7 +49,14 @@ async function setup(options: {
   /** Studio's metadata on each thread (threads.getPluginMetadata reads it). */
   const metadata = new Map<string, Record<string, unknown>>();
   const getPluginMetadata = vi.fn(async ({ threadId, pluginId }: { threadId: string; pluginId?: string }) => ((!pluginId || pluginId === "studio") ? metadata.get(threadId) : undefined) ?? {});
-  const update = vi.fn(async ({ threadId, model }: { threadId: string; model?: string }) => { if (model) models.set(threadId, model); return {}; });
+  const update = vi.fn(async ({ threadId, model, parentThreadId }: { threadId: string; model?: string; parentThreadId?: string | null }) => {
+    if (model) models.set(threadId, model);
+    if (parentThreadId !== undefined) {
+      const existing = threads.get(threadId);
+      if (existing) threads.set(threadId, { ...existing, parentThreadId });
+    }
+    return {};
+  });
   /** Each Bot's default model (src/bot.ts). */
   const defaults = new Map<string, { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null }>();
   const lastEvent = new Map<string, number>();
@@ -877,4 +884,87 @@ it("sets multiHost false when only a single host exists while still populating h
   const view = await server.rpc.bot_threads_view({});
   expect(view.multiHost).toBe(false);
   expect(view.conversations.find((each) => each.threadId === "thr_main")?.hostName).toBe("buildbox");
+});
+
+it("lists unassigned threads, moves threads between Bots and Threads, and reparents with cycle detection", async () => {
+  const { server, threads, harness } = await setup({
+    hosts: [
+      { id: "host_linux", name: "buildbox" },
+      { id: "host_mac", name: "workmac" },
+    ],
+  });
+  threads.set("thr_free_1", {
+    id: "thr_free_1",
+    title: "Quick lookup",
+    projectId: "proj_personal",
+    status: "idle",
+    createdAt: 100,
+    updatedAt: 200,
+    parentThreadId: null,
+    environmentHostId: "host_linux",
+  });
+  threads.set("thr_free_2", {
+    id: "thr_free_2",
+    title: "Nested note",
+    projectId: "proj_personal",
+    status: "active",
+    createdAt: 150,
+    updatedAt: 300,
+    parentThreadId: "thr_free_1",
+    environmentHostId: "host_mac",
+  });
+
+  // 1. threads_unassigned lists only unassigned active threads, newest first, with host info.
+  const listed = await server.rpc.threads_unassigned({});
+  expect(listed.multiHost).toBe(true);
+  expect(listed.threads.map((each) => each.threadId)).toEqual(["thr_free_2", "thr_free_1"]);
+  expect(listed.threads[0]).toMatchObject({
+    threadId: "thr_free_2",
+    running: true,
+    parentThreadId: "thr_free_1",
+    hostName: "workmac",
+  });
+
+  // 2. Assign an unassigned thread to a Bot: disappears from threads_unassigned, appears in Bot's conversations.
+  await expect(server.rpc.thread_assign_bot({ threadId: "thr_free_1", botId: "dot" })).resolves.toEqual({
+    threadId: "thr_free_1",
+    botId: "dot",
+  });
+  expect(server.store.get("thr_free_1")?.botId).toBe("dot");
+  expect((await server.rpc.threads_unassigned({})).threads.map((each) => each.threadId)).toEqual(["thr_free_2"]);
+
+  // 3. Move it to another Bot ("home").
+  await expect(server.rpc.thread_assign_bot({ threadId: "thr_free_1", botId: "home" })).resolves.toEqual({
+    threadId: "thr_free_1",
+    botId: "home",
+  });
+  expect(server.store.get("thr_free_1")?.botId).toBe("home");
+
+  // 4. Detach back to Threads (botId: null).
+  await expect(server.rpc.thread_assign_bot({ threadId: "thr_free_1", botId: null })).resolves.toEqual({
+    threadId: "thr_free_1",
+    botId: null,
+  });
+  expect(server.store.get("thr_free_1")).toBeNull();
+  expect((await server.rpc.threads_unassigned({})).threads.map((each) => each.threadId)).toEqual(["thr_free_2", "thr_free_1"]);
+
+  // 5. Refuses moving Main or unknown Bot.
+  await expect(server.rpc.thread_assign_bot({ threadId: "thr_main", botId: "home" })).rejects.toThrow(/Main/);
+  await expect(server.rpc.thread_assign_bot({ threadId: "thr_free_1", botId: "missing" })).rejects.toThrow(/No Bot/);
+
+  // 6. Reparent: rejects self-nesting and cycles; allows un-nesting and re-nesting.
+  await expect(server.rpc.thread_reparent({ threadId: "thr_free_1", parentThreadId: "thr_free_1" })).rejects.toThrow(/itself/);
+  await expect(server.rpc.thread_reparent({ threadId: "thr_free_1", parentThreadId: "thr_free_2" })).rejects.toThrow(/sub-threads/);
+
+  await expect(server.rpc.thread_reparent({ threadId: "thr_free_2", parentThreadId: null })).resolves.toEqual({
+    threadId: "thr_free_2",
+    parentThreadId: null,
+  });
+  expect(threads.get("thr_free_2")?.parentThreadId).toBeNull();
+
+  // 7. Agent tools thread_assign_bot (by Bot name) and thread_reparent work on ctx.threadId.
+  expect(await harness.callAgentTool("thread_assign_bot", { botId: "Home" }, { threadId: "thr_free_2" })).toMatch(/Moved @thread:thr_free_2 to Home/);
+  expect(server.store.get("thr_free_2")?.botId).toBe("home");
+  expect(await harness.callAgentTool("thread_reparent", { parentThreadId: "thr_free_1" }, { threadId: "thr_free_2" })).toMatch(/Nested @thread:thr_free_2 under @thread:thr_free_1/);
+  expect(threads.get("thr_free_2")?.parentThreadId).toBe("thr_free_1");
 });

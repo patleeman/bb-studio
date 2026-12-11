@@ -75,6 +75,7 @@ import { shownAppearance, useAppearanceDraft, useThemeRegistry } from "../../the
 import { NONE_ID, saveTheme, themeChoices, type ThemeChoice } from "../../theme/ui/quick";
 import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
+import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection } from "./UnassignedThreadsSection";
 export { MEMORY_SUBPATH };
 /** "+ New" in a section head: BB's ghost button (kit/ui/button.tsx, as bb's shared Button), at the head's size, pressed while held. */
 export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
@@ -164,9 +165,10 @@ function useHoverPrefetch(threadId: string, selected: boolean, onPrefetch?: (thr
   return { onPointerDown, onMouseEnter, onMouseLeave: cancel };
 }
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean }) {
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void }) {
   const line = secondLine(row);
   const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
+  const [dropActive, setDropActive] = useState(false);
   // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
   const dismiss = line.tone === "needs-you" && onHandled ? (
     <Tooltip label="Mark handled" side="right">
@@ -184,8 +186,32 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
       onPointerDown={prefetch.onPointerDown}
       onMouseEnter={prefetch.onMouseEnter}
       onMouseLeave={prefetch.onMouseLeave}
-      draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "all"; writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title })); }}
-      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""}`}>
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "all";
+        writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title }));
+        try { event.dataTransfer.setData(THREAD_MOVE_DRAG_TYPE, row.threadId); } catch { /* ignore */ }
+        onThreadDragStart?.(row.threadId);
+      }}
+      onDragEnd={onThreadDragEnd}
+      onDragOver={(event) => {
+        if (!onReparent || !isThreadMoveDrag(event.dataTransfer, draggingThreadId) || draggingThreadId === row.threadId) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+        setDropActive(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDropActive(false);
+      }}
+      onDrop={(event) => {
+        setDropActive(false);
+        if (!onReparent || !isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
+        event.preventDefault();
+        const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
+        if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
+      }}
+      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
       <span className="flex min-w-0 items-baseline gap-1.5">
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <ProviderMark provider={row} providers={providers} />
@@ -212,7 +238,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{item}</div></ThreadActionsContextMenu> : item;
 });
 
-export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onPrefetch, menuTarget, slot, providers = NO_PROVIDERS, showMachine = false }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[]; showMachine?: boolean }) {
+export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onPrefetch, menuTarget, slot, providers = NO_PROVIDERS, showMachine = false, onThreadDragStart, onThreadDragEnd }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[]; showMachine?: boolean; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void }) {
   const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   const button = (
     <button type="button" data-testid="worker-row" data-thread-id={row.threadId} data-status={row.status} aria-current={row.selected ? "page" : undefined}
@@ -220,7 +246,14 @@ export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onP
       onPointerDown={prefetch.onPointerDown}
       onMouseEnter={prefetch.onMouseEnter}
       onMouseLeave={prefetch.onMouseLeave}
-      draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "all"; writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title })); }}
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "all";
+        writeDragItem(event.dataTransfer, threadDragItem({ id: row.threadId, title: row.title }));
+        try { event.dataTransfer.setData(THREAD_MOVE_DRAG_TYPE, row.threadId); } catch { /* ignore */ }
+        onThreadDragStart?.(row.threadId);
+      }}
+      onDragEnd={onThreadDragEnd}
       className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active">
       <span className="flex w-3 shrink-0 justify-center"><StatusGlyph status={row.status} slot={slot} /></span>
       <ProviderMark provider={row} providers={providers} />
@@ -389,6 +422,11 @@ interface BotGroupSectionProps {
   onBotDragLeave(botId: string, event: ReactDragEvent<HTMLDivElement>): void;
   onBotDrop(botId: string, event: ReactDragEvent<HTMLDivElement>): void;
   onBotDragEnd(): void;
+  draggingThreadId: string | null;
+  onThreadDragStart(threadId: string): void;
+  onThreadDragEnd(): void;
+  onAssignBot(threadId: string, botId: string | null): void;
+  onReparent(threadId: string, parentThreadId: string | null): void;
 }
 
 const BotGroupSection = memo(function BotGroupSection({
@@ -397,6 +435,7 @@ const BotGroupSection = memo(function BotGroupSection({
   live, targets, activeThreadId, pathname, now, providers, cleared, openNests, nestChoices, onToggleNest,
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
   canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
+  draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent,
 }: BotGroupSectionProps) {
   // Skip full 15s conversation/worker polling while this bot group is collapsed.
   const view = useLive("bot_threads_view", { botId: space.id }, { enabled: !collapsed, pollMs: 15_000 });
@@ -462,7 +501,7 @@ const BotGroupSection = memo(function BotGroupSection({
   const slots = useMemo(() => (isActive && sceneEffectsWorkers ? workerSlots(workers) : null), [isActive, sceneEffectsWorkers, workers]);
   const handleConversation = useCallback((row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenConversation(space.id, row, event), [onOpenConversation, space.id]);
   const handleWorker = useCallback((row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenWorker(space.id, row, event), [onOpenWorker, space.id]);
-  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, onPrefetch: onPrefetchThread, providers, showMachine, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, onPrefetchThread, providers, showMachine, rowTargets, slots]);
+  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, onPrefetch: onPrefetchThread, providers, showMachine, onThreadDragStart, onThreadDragEnd, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, onPrefetchThread, providers, showMachine, onThreadDragStart, onThreadDragEnd, rowTargets, slots]);
   const nestOpen = (threadId: string, nest: WorkerNest<WorkerLine>) => nestChoices.get(threadId) ?? (openNests.has(threadId) || nest.nodes.some((node) => subtree(node).some((each) => each.selected)));
 
   const running = collapsed
@@ -473,6 +512,7 @@ const BotGroupSection = memo(function BotGroupSection({
   const chooseModel = !!botRow?.mainNeedsModel;
   const singleThread = isSingleThreadBot(space) || isSingleThreadBot(botRow);
   const isRunningStatus = !welcomeProblem && !botRow?.mainProblem && botRow?.state !== "paused" && botRow?.state !== "stopped" && !botRow?.inBb && running > 0;
+  const [threadDropActive, setThreadDropActive] = useState(false);
 
   return (
     <section aria-label={space.name} data-testid="bot-group" data-bot-id={space.id} data-active={isActive ? "" : undefined} data-amber={space.needsYou ? "" : undefined} className="mt-2 flex flex-col">
@@ -484,11 +524,33 @@ const BotGroupSection = memo(function BotGroupSection({
             data-drop-position={dropPosition ?? undefined}
             draggable={canReorder || undefined}
             onDragStart={canReorder ? (event) => onBotDragStart(space.id, event) : undefined}
-            onDragOver={canReorder ? (event) => onBotDragOver(space.id, event) : undefined}
-            onDragLeave={canReorder ? (event) => onBotDragLeave(space.id, event) : undefined}
-            onDrop={canReorder ? (event) => onBotDrop(space.id, event) : undefined}
+            onDragOver={(event) => {
+              if (canReorder && !isThreadMoveDrag(event.dataTransfer, draggingThreadId)) {
+                onBotDragOver(space.id, event);
+                return;
+              }
+              if (!singleThread && isThreadMoveDrag(event.dataTransfer, draggingThreadId)) {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+                setThreadDropActive(true);
+              }
+            }}
+            onDragLeave={(event) => {
+              if (canReorder) onBotDragLeave(space.id, event);
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadDropActive(false);
+            }}
+            onDrop={(event) => {
+              setThreadDropActive(false);
+              if (!singleThread && isThreadMoveDrag(event.dataTransfer, draggingThreadId)) {
+                event.preventDefault();
+                const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
+                if (draggedId) onAssignBot(draggedId, space.id);
+                return;
+              }
+              if (canReorder) onBotDrop(space.id, event);
+            }}
             onDragEnd={canReorder ? onBotDragEnd : undefined}
-            className={`group/bot relative flex items-center gap-1 rounded-md px-1 py-1 hover:bg-state-hover/60 ${isDragging ? "opacity-40" : ""}`}
+            className={`group/bot relative flex items-center gap-1 rounded-md px-1 py-1 hover:bg-state-hover/60 ${isDragging ? "opacity-40" : ""} ${threadDropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}
             data-studio-no-drag="all"
           >
             {dropPosition ? (
@@ -563,6 +625,7 @@ const BotGroupSection = memo(function BotGroupSection({
             return (
               <div key={row.threadId} data-testid="conversation-item">
                 <ConversationRowView row={row} now={now} onOpen={handleConversation} onPrefetch={onPrefetchThread} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
+                  draggingThreadId={draggingThreadId} onThreadDragStart={onThreadDragStart} onThreadDragEnd={onThreadDragEnd} onReparent={onReparent}
                   toggle={nest ? <WorkersToggle nest={nest} open={open} title={row.title} onToggle={() => onToggleNest(row.threadId, !open)} /> : null} />
                 {nest && open ? (
                   <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
@@ -595,6 +658,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const serverBots = spaces.data?.bots ?? NO_BOTS;
   const [optimisticOrder, setOptimisticOrder] = useState<readonly string[] | null>(null);
   const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
+  const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ botId: string; position: BotDropPosition } | null>(null);
   const reorderSeqRef = useRef(0);
   useEffect(() => {
@@ -801,6 +865,33 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     void call("bot_resume", { botId }).then(() => list.refresh(), (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't resume ${botName}.`); });
   }, [call, list]);
 
+  const startNewUnassigned = useCallback(() => {
+    markLanded();
+    const targetBotId = bot?.id ?? bots[0]?.id ?? "primary";
+    requestNew(null, null);
+    navigate.toPluginPanel("studio", { subPath: newConversationPath(targetBotId, null) });
+    onNavigate();
+  }, [bot?.id, bots, navigate, onNavigate]);
+
+  const handleAssignBot = useCallback((threadId: string, targetBotId: string | null) => {
+    setDraggingThreadId(null);
+    void call("thread_assign_bot", { threadId, botId: targetBotId }).then(
+      () => { spaces.refresh(); },
+      (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't move thread."); },
+    );
+  }, [call, spaces]);
+
+  const handleReparent = useCallback((threadId: string, parentThreadId: string | null) => {
+    setDraggingThreadId(null);
+    void call("thread_reparent", { threadId, parentThreadId }).then(
+      () => { spaces.refresh(); },
+      (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't nest thread."); },
+    );
+  }, [call, spaces]);
+
+  const handleThreadDragStart = useCallback((threadId: string) => setDraggingThreadId(threadId), []);
+  const handleThreadDragEnd = useCallback(() => setDraggingThreadId(null), []);
+
   const handleRestoreArchived = useCallback((botId: string, botName: string) => {
     setRestoringId(botId);
     void call("bot_unarchive", { botId }).then(
@@ -958,8 +1049,33 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onBotDragLeave={handleBotDragLeave}
                 onBotDrop={handleBotDrop}
                 onBotDragEnd={handleBotDragEnd}
+                draggingThreadId={draggingThreadId}
+                onThreadDragStart={handleThreadDragStart}
+                onThreadDragEnd={handleThreadDragEnd}
+                onAssignBot={handleAssignBot}
+                onReparent={handleReparent}
               />
             ))}
+            <UnassignedThreadsSection
+              bots={bots}
+              activeThreadId={activeThreadId}
+              now={now}
+              draggingThreadId={draggingThreadId}
+              onThreadDragStart={handleThreadDragStart}
+              onThreadDragEnd={handleThreadDragEnd}
+              onNewThread={startNewUnassigned}
+              onOpenThread={(threadId, projectId, event) => {
+                if (event?.altKey) {
+                  void openLinkFromAnywhere(`bb://conversation/${encodeURIComponent(threadId)}`, { source: "botPage", how: "secondPane" });
+                  onNavigate();
+                  return;
+                }
+                openThread(threadId, projectId);
+              }}
+              onPrefetchThread={prefetchThread}
+              onAssignBot={handleAssignBot}
+              onReparent={handleReparent}
+            />
             {archivedBots.length > 0 ? (
               <div className="mt-1 flex flex-col gap-0.5 px-1" data-testid="archived-bots-section">
                 <button

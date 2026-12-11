@@ -84,7 +84,7 @@ struct NewThreadView: View {
 
     init(text: String = "", botId: String? = nil, explicitBot: Bool = false, keepsDraft: Bool = false, started: ((String, String?) -> Void)? = nil) {
         _text = State(initialValue: text)
-        _botId = State(initialValue: botId ?? "")
+        _botId = State(initialValue: explicitBot ? (botId ?? "") : "")
         shownBotId = botId ?? ""
         self.explicitBot = explicitBot
         self.keepsDraft = keepsDraft
@@ -108,14 +108,12 @@ struct NewThreadView: View {
         NewConversationProfile.preset(profile, bot: botId.isEmpty ? nil : botPreset)
     }
 
-    /// Profiles are Home's New conversation's; the sheets start a plain thread as before.
-    private var usesProfiles: Bool { keepsDraft }
-    private var profileSettings: AskProfileSettings? { usesProfiles ? profileStore.settings : nil }
-    /// The profile New starts with: the one picked, else the default.
-    private var profile: AskProfile? { profileSettings?.shown(profileId) }
-    /// A read-only profile: an Instant chat, which Studio starts.
-    private var instant: Bool { profile?.readOnly == true }
-    private var instantQuery: String { instant ? text.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+    /// Instant mode is retired from the UI: every new thread starts as a clean regular thread in Threads (or the chosen Bot).
+    private var usesProfiles: Bool { false }
+    private var profileSettings: AskProfileSettings? { nil }
+    private var profile: AskProfile? { nil }
+    private var instant: Bool { false }
+    private var instantQuery: String { "" }
 
     /// A chat, not a form: an empty conversation with the composer at the
     /// bottom, on the keyboard while it shows, saying who it's with. The
@@ -381,43 +379,19 @@ struct NewThreadView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            NewThreadChips {
-                if let settings = profileSettings, let profile {
-                    NewProfileChip(settings: settings, current: profile, pick: pick)
+            if !pickableBots.isEmpty {
+                NewThreadChips {
+                    withChip
                 }
-                if !pickableBots.isEmpty { withChip }
-                // A read-only chat has no project or workspace to pick: Studio runs it.
-                if !instant {
-                    projectChip
-                    workspaceChip
-                }
-            }
-            if instant, !attachments.isEmpty {
-                Text("Instant reads text only. Remove the files, or switch to Work to send them.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if instant, let tooLong = AskLimits.startProblem(instantQuery) {
-                Text(tooLong)
-                    .font(.footnote).foregroundStyle(.red)
-                    .accessibilityIdentifier("instantTooLong")
-            }
-            if workspace == "worktree", !instant {
-                TextField("Base branch (project default)", text: $baseBranch)
-                    .font(.subheadline)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(.fill.tertiary, in: .capsule)
             }
             TalkIndicator(talk: talk)
             ComposerBar(
                 text: $text, focused: $focused, attachments: $attachments,
-                placeholder: TalkIndicator.placeholder(talk) ?? (instant ? "Ask anything…" : bot.map { "Message \($0.name)" } ?? "What should the agent do?"),
+                placeholder: TalkIndicator.placeholder(talk) ?? (bot.map { "Message \($0.name)" } ?? "Ask anything…"),
                 dictate: { talk.startDictation() }, talk: talk, clear: true, dictation: dictation,
-                compact: true, micTint: look.micTint, attaches: !instant, shiftTab: nextProfile, focusRequest: focusRequest
+                compact: true, micTint: look.micTint, attaches: true, shiftTab: nil, focusRequest: focusRequest
             ) {
-                if instant, let profile { InstantModelMenu(profile: profile) } else { agentMenu }
+                agentMenu
             } send: {
                 Button(action: start) {
                     Group {
@@ -457,28 +431,28 @@ struct NewThreadView: View {
     /// (including the previously selected one) or `Plain thread` exits Instant into the first
     /// writable profile; if no writable profile exists, stays strictly read-only.
     private var withChip: some View {
-        let labelText = Self.botChipTitle(instant: instant, botName: bot?.name)
+        let labelText = bot?.name ?? "Threads"
         return Menu {
+            Button { pickBot("") } label: {
+                if botId.isEmpty {
+                    Label("Threads", systemImage: "checkmark")
+                } else {
+                    Text("Threads")
+                }
+            }
+            Divider()
             ForEach(pickableBots) { each in
                 Button { pickBot(each.id) } label: {
-                    if !instant && botId == each.id {
+                    if botId == each.id {
                         Label(each.name, systemImage: "checkmark")
                     } else {
                         Text(each.name)
                     }
                 }
             }
-            Divider()
-            Button { pickBot("") } label: {
-                if !instant && botId.isEmpty {
-                    Label("Plain thread", systemImage: "checkmark")
-                } else {
-                    Text("Plain thread")
-                }
-            }
         } label: {
             HStack(spacing: 5) {
-                if !instant, let bot {
+                if let bot {
                     BotAvatar(BotLook(shape: bot.shape, color: bot.color, emoji: bot.avatar), size: 18)
                 } else {
                     Image(systemName: "bubble.left").font(.caption)
@@ -492,7 +466,7 @@ struct NewThreadView: View {
             .frame(height: 32)
             .background(.fill.tertiary, in: .capsule)
         }
-        .accessibilityLabel("With \(labelText)")
+        .accessibilityLabel("Destination \(labelText)")
         .accessibilityIdentifier("newConversationBot")
     }
 

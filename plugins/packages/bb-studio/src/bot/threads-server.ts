@@ -29,7 +29,7 @@ import type { MirroredBatch, MirrorLive } from "../mirror-live";
 import { SideThreads } from "./side-threads";
 import { MessageThreads, type MessageRef } from "../message-threads";
 import { MirrorCatchUp } from "../mirror-catch-up";
-import type { BotSpace, BotThreadInfo, ConversationRow, LibraryItem, LibraryKind, NewConversationRequest, WorkerRow } from "./threads-contract";
+import type { BotSpace, BotThreadInfo, ConversationRow, LibraryItem, LibraryKind, NewConversationRequest, UnassignedThreadRow, WorkerRow } from "./threads-contract";
 import type { ReasoningLevel } from "../kit/reasoning";
 import type { IndexedItem } from "../item-index";
 import { familyHref, itemType } from "../item-model";
@@ -847,6 +847,116 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { rec: adopted, renamed: false };
   };
 
+  /**
+   * Unencumbered threads (no Bot assigned): visible, active threads in BB that
+   * aren't owned by any Bot, aren't runners/leads/reviewers/asks/helpers, sorted
+   * newest first with parentThreadId for nesting.
+   */
+  const unassignedThreads = async (limit?: number): Promise<{ threads: UnassignedThreadRow[]; multiHost: boolean }> => {
+    const cap = Math.min(Math.max(limit ?? 100, 1), 200);
+    const listed = await bb.sdk.threads.list({ includeHidden: false, limit: cap } as never).catch(() => []) as (ThreadFacts & { deletedAt?: number | null; providerId?: string | null; model?: string | null; visibility?: string | null })[];
+    const trashed = hiddenByTrash(db);
+    const signals = deps.signals();
+    const mainIds = new Set(deps.bots().map((bot) => bot.threadId).filter((id): id is string => !!id));
+    const kept: (ThreadFacts & { providerId?: string | null; model?: string | null })[] = [];
+    for (const thread of listed) {
+      if (!thread?.id || thread.archivedAt || thread.deletedAt || trashed.has(thread.id)) continue;
+      if (store.get(thread.id) || mainIds.has(thread.id)) continue;
+      if (signals.runnerBot(thread.id) || signals.leadThreads.has(thread.id) || signals.internal.has(thread.id)) continue;
+      if (signals.ask?.(thread as never) || deps.isAsk?.(thread.id) || studioHelperFork(thread)) continue;
+      kept.push(thread);
+    }
+    const byId = new Map<string, ThreadFacts>(kept.map((thread) => [thread.id, thread]));
+    const { hostNameOf, multiHost } = await resolveHosts(byId, kept.map((thread) => thread.id));
+    const rows: UnassignedThreadRow[] = kept.map((thread) => {
+      const tag = repoTag(thread);
+      const hostId = thread.environmentHostId ?? (thread.environmentId ? cachedEnvHost(thread.environmentId) ?? null : null);
+      const status = thread.status ?? "idle";
+      return {
+        threadId: thread.id,
+        title: thread.title?.trim() || thread.titleFallback?.trim() || "Untitled thread",
+        status,
+        running: status === "active" || status === "running" || status === "waiting",
+        updatedAt: thread.updatedAt ?? thread.createdAt ?? 0,
+        createdAt: thread.createdAt ?? 0,
+        parentThreadId: thread.parentThreadId ?? null,
+        projectId: thread.projectId ?? null,
+        hostId,
+        hostName: hostNameOf(thread.id),
+        repoName: tag?.tag ?? null,
+        branch: tag?.branch ?? null,
+        providerId: thread.providerId ?? null,
+        model: thread.model ?? null,
+      };
+    }).sort((a, b) => b.updatedAt - a.updatedAt);
+    return { threads: rows, multiHost };
+  };
+
+  /**
+   * Fluid thread ownership: move any non-Main, non-runner thread to another Bot,
+   * or pass `botId: null` to detach it back to unassigned Threads.
+   */
+  const assignBot = async ({ threadId, botId }: { threadId: string; botId: string | null }): Promise<{ threadId: string; botId: string | null }> => {
+    if (botId !== null && !deps.bots().some((bot) => bot.id === botId)) {
+      throw new Error(`No Bot "${botId}".`);
+    }
+    const rec = store.get(threadId);
+    const main = deps.bots().find((bot) => bot.threadId === threadId);
+    if (rec?.isMain || main) throw new Error(`That is ${main?.name ?? "the Bot"}'s Main and can't be moved.`);
+    const thread = (await store.facts([threadId])).get(threadId) as (ThreadFacts & { visibility?: string | null }) | undefined;
+    if (!thread) throw new Error(`No thread ${threadId}.`);
+    if (thread.archivedAt) throw new Error("That thread is archived; unarchive it first.");
+    if (studioHelperFork(thread)) throw new Error("That's one of Studio's own helper threads and can't be moved.");
+    const metadata = await Promise.resolve().then(() => bb.sdk.threads.getPluginMetadata({ threadId })).catch(() => null) as { runner?: unknown } | null;
+    if (metadata?.runner) throw new Error("That's a runner; it stays with its bot.");
+
+    store.reassignBot(threadId, botId);
+    if (typeof bb.sdk.threads.updatePluginMetadata === "function") {
+      await Promise.resolve().then(() =>
+        botId !== null
+          ? bb.sdk.threads.updatePluginMetadata!({ threadId, set: { botConversation: botId }, remove: ["studioPlainThread"] })
+          : bb.sdk.threads.updatePluginMetadata!({ threadId, set: { ...PLAIN_THREAD_METADATA }, remove: ["botConversation", "botSideThread"] }),
+      ).catch(() => undefined);
+    }
+    if (thread.visibility === "hidden") {
+      await bb.sdk.threads.update({ threadId, visibility: "visible" } as never).catch(() => undefined);
+    }
+    // Always publish a realtime tick so unassigned Threads lists refresh too.
+    const notifyBot = botId ?? rec?.botId ?? deps.bots()[0]?.id;
+    changed(notifyBot ? [{ botId: notifyBot, kinds: ["conversations"] }] : []);
+    return { threadId, botId };
+  };
+
+  /**
+   * Fluid thread nesting: set a thread's parentThreadId (or null to make top-level),
+   * rejecting self-nesting and ancestor cycles.
+   */
+  const reparentThread = async ({ threadId, parentThreadId }: { threadId: string; parentThreadId: string | null }): Promise<{ threadId: string; parentThreadId: string | null }> => {
+    if (parentThreadId === threadId) throw new Error("A thread can't be nested under itself.");
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null) as ThreadFacts | null;
+    if (!thread) throw new Error(`No thread ${threadId}.`);
+    if (parentThreadId !== null) {
+      let cursor: string | null = parentThreadId;
+      const seen = new Set<string>([threadId]);
+      for (let depth = 0; depth < 32 && cursor; depth++) {
+        if (seen.has(cursor)) throw new Error("Can't nest a thread under one of its own sub-threads.");
+        seen.add(cursor);
+        const ancestor = await bb.sdk.threads.get({ threadId: cursor }).catch(() => null) as ThreadFacts | null;
+        if (!ancestor) {
+          if (depth === 0) throw new Error(`No parent thread ${parentThreadId}.`);
+          break;
+        }
+        if (depth === 0 && ancestor.archivedAt) throw new Error("Can't nest under an archived thread.");
+        cursor = ancestor.parentThreadId ?? null;
+      }
+    }
+    await bb.sdk.threads.update({ threadId, parentThreadId } as never);
+    const rec = store.get(threadId) ?? (parentThreadId ? store.get(parentThreadId) : null);
+    const notifyBot = rec?.botId ?? deps.bots()[0]?.id;
+    changed(notifyBot ? [{ botId: notifyBot, kinds: ["conversations", "workers"] }] : []);
+    return { threadId, parentThreadId };
+  };
+
   const library = async (botId: string | undefined) => {
     const configuredBots = deps.bots();
     if (botId === "*") {
@@ -924,6 +1034,9 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       return { threadId: rec.threadId, botId: rec.botId, renamed };
     },
     bot_ask: (input: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null } }) => ask(input),
+    threads_unassigned: (input: { limit?: number }) => unassignedThreads(input?.limit),
+    thread_assign_bot: (input: { threadId: string; botId: string | null }) => assignBot(input),
+    thread_reparent: (input: { threadId: string; parentThreadId: string | null }) => reparentThread(input),
   };
 
   // The tools: a Bot's own view of its conversations and workers, and its way to raise something with the user.
@@ -997,6 +1110,57 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     },
   });
 
+  bb.agents.registerTool({
+    name: "thread_assign_bot",
+    description: "Move a thread (defaults to the current thread) to a Bot by botId or Bot name, or pass botId: null to detach it into the unencumbered Threads section. Use when a quick thread belongs under a Bot or should become standalone.",
+    parameters: z.object({
+      threadId: z.string().min(1).max(200).optional().describe("Thread to move (thr_…); defaults to the current thread"),
+      botId: z.string().trim().min(1).max(200).nullable().describe("Target Bot id or Bot name, or null to move to Threads"),
+    }),
+    execute: async ({ threadId, botId }, ctx) => {
+      const target = (threadId ?? ctx.threadId ?? "").replace(/^@?thread:/, "").replace(/^\/threads\//, "");
+      if (!target) return "No threadId provided and no current thread context.";
+      let resolvedBotId: string | null = null;
+      let resolvedBotName: string | null = null;
+      if (botId !== null) {
+        const match = deps.bots().find((bot) => bot.id === botId || bot.name.toLowerCase() === botId.trim().toLowerCase());
+        if (!match) return `No Bot matching "${botId}". Available Bots: ${deps.bots().map((bot) => `${bot.name} (${bot.id})`).join(", ") || "none"}.`;
+        resolvedBotId = match.id;
+        resolvedBotName = match.name;
+      }
+      try {
+        await assignBot({ threadId: target, botId: resolvedBotId });
+        return resolvedBotId
+          ? `Moved @thread:${target} to ${resolvedBotName} (${resolvedBotId}).`
+          : `Moved @thread:${target} to Threads (unassigned).`;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "thread_reparent",
+    description: "Nest a thread (defaults to the current thread) under another thread, or pass parentThreadId: null to make it top-level.",
+    parameters: z.object({
+      threadId: z.string().min(1).max(200).optional().describe("Thread to nest or un-nest (thr_…); defaults to the current thread"),
+      parentThreadId: z.string().min(1).max(200).nullable().describe("Parent thread id (thr_…), or null to make top-level"),
+    }),
+    execute: async ({ threadId, parentThreadId }, ctx) => {
+      const target = (threadId ?? ctx.threadId ?? "").replace(/^@?thread:/, "").replace(/^\/threads\//, "");
+      if (!target) return "No threadId provided and no current thread context.";
+      const parent = parentThreadId ? parentThreadId.replace(/^@?thread:/, "").replace(/^\/threads\//, "") : null;
+      try {
+        await reparentThread({ threadId: target, parentThreadId: parent });
+        return parent
+          ? `Nested @thread:${target} under @thread:${parent}.`
+          : `Moved @thread:${target} to top-level.`;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    },
+  });
+
   const reconcile = () => { try { store.reconcile(); } catch (error) { deps.log(`Reconciling conversations and workers failed: ${error instanceof Error ? error.message : String(error)}`); } };
   /** The first fill, then the authoritative facts; safe to call again. */
   const start = async () => {
@@ -1049,5 +1213,5 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  return { store, text, rpc, startConversation, adoptConversation, botProject, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt"] as const };
+  return { store, text, rpc, startConversation, adoptConversation, unassignedThreads, assignBot, reparentThread, botProject, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt", "thread_assign_bot", "thread_reparent"] as const };
 }

@@ -15,12 +15,12 @@ struct ConversationsView: View {
     @ObservedObject private var collapse = BotCollapseStore.shared
     @EnvironmentObject private var app: AppModel
     @State private var removed: Set<String> = []
-    @StateObject private var projects = HomeProjects()
-    @State private var projectsOpen = false
+    @StateObject private var unassigned = UnassignedThreadsStore()
     @State private var archivedBotsOpen = false
     @State private var reorderingBots = false
 
     private var bots: [BotSpace] { store.spaces?.bots ?? [bot] }
+    private var assignableBots: [BotSpace] { BotSpaces.multiThreadBots(in: bots) }
     private var multiBot: Bool { bots.count > 1 }
     private var view: BotThreadsView? { store.view(for: bot.id) }
 
@@ -35,10 +35,19 @@ struct ConversationsView: View {
                     .listRowBackground(Color.clear)
                 conversations(for: bot)
             }
+            HomeThreadsSection(
+                store: unassigned,
+                bots: assignableBots,
+                currentThreadId: router.conversation,
+                onNew: { router.newConversation(botId: nil) },
+                onOpen: { router.path = [.thread(id: $0)] },
+                onAssignBot: { threadId, targetBotId in assignBot(threadId, to: targetBotId) },
+                onReparent: { threadId, parentId in reparent(threadId, under: parentId) },
+                onArchive: { archiveUnassigned($0) }
+            )
             if !store.archivedBots.isEmpty {
                 ArchivedBotsSection(store: store, open: $archivedBotsOpen)
             }
-            HomeProjectsSection(projects: projects, open: $projectsOpen, openThread: { router.path = [.thread(id: $0)] })
             Section {
                 HomePlaceRow(title: "Archive", symbol: "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
             }
@@ -50,17 +59,17 @@ struct ConversationsView: View {
             MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)
             await store.refresh()
             await store.loadArchivedBots()
-            if projects.loaded { await loadProjects() }
+            await unassigned.load(client: app.client)
         }
         .onAppear { syncWatched() }
-        .task { await store.loadArchivedBots() }
+        .task {
+            await store.loadArchivedBots()
+            await unassigned.load(client: app.client)
+        }
         .onChange(of: bots.map(\.id)) { _, _ in syncWatched() }
         .onChange(of: collapse.collapsed) { _, _ in syncWatched() }
         .task(id: archivedBotsOpen) {
             if archivedBotsOpen { await store.loadArchivedBots() }
-        }
-        .task(id: projectsOpen) {
-            if projectsOpen && !projects.loaded { await loadProjects() }
         }
         .onChange(of: allConversationIds) { _, ids in removed.formIntersection(ids) }
         .sheet(isPresented: $reorderingBots) {
@@ -100,13 +109,25 @@ struct ConversationsView: View {
                 onReorder: multiBot ? { reorderingBots = true } : nil,
                 refresh: { await store.refresh() }
             )
+            .dropDestination(for: String.self) { items, _ in
+                guard !BotSpaces.isSingleThread(sectionBot), let threadId = items.first else { return false }
+                assignBot(threadId, to: sectionBot.id)
+                return true
+            }
             if !isCollapsed {
                 ForEach(lines) { line in
                     HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
+                        .draggable(line.threadId)
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let draggedId = items.first, draggedId != line.threadId else { return false }
+                            reparent(draggedId, under: line.threadId)
+                            return true
+                        }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
                         .swipeActions(edge: .leading, allowsFullSwipe: true) { clearNeedsYouAction(line) }
                         .contextMenu {
                             clearNeedsYouAction(line)
+                            moveMenu(for: line, currentBotId: sectionBot.id, in: sectionView)
                             archiveAction(line.threadId, in: sectionView)
                         }
                     if let nest = nests.nests[line.threadId] {
@@ -127,10 +148,17 @@ struct ConversationsView: View {
         Section {
             ForEach(lines) { line in
                 HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
+                    .draggable(line.threadId)
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let draggedId = items.first, draggedId != line.threadId else { return false }
+                        reparent(draggedId, under: line.threadId)
+                        return true
+                    }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { clearNeedsYouAction(line) }
                     .contextMenu {
                         clearNeedsYouAction(line)
+                        moveMenu(for: line, currentBotId: sectionBot.id, in: sectionView)
                         archiveAction(line.threadId, in: sectionView)
                     }
                 // Its workers are rows of their own: the conversation's Archive isn't theirs.
@@ -194,8 +222,67 @@ struct ConversationsView: View {
         }
     }
 
-    private func loadProjects() async {
-        await projects.load(client: app.client, bots: bots)
+    @ViewBuilder private func moveMenu(for line: BotConversationLine, currentBotId: String, in sectionView: BotThreadsView?) -> some View {
+        if let conversation = sectionView?.conversations.first(where: { $0.threadId == line.threadId }), !conversation.isMain {
+            let otherBots = assignableBots.filter { $0.id != currentBotId }
+            Menu {
+                Button {
+                    assignBot(line.threadId, to: nil)
+                } label: {
+                    Label("Threads", systemImage: "bubble.left.and.bubble.right")
+                }
+                if !otherBots.isEmpty {
+                    Divider()
+                    ForEach(otherBots) { target in
+                        Button {
+                            assignBot(line.threadId, to: target.id)
+                        } label: {
+                            Text("\(target.avatar) \(target.name)")
+                        }
+                    }
+                }
+            } label: {
+                Label("Move to…", systemImage: "arrow.right.arrow.left")
+            }
+        }
+    }
+
+    private func assignBot(_ threadId: String, to targetBotId: String?) {
+        let client = app.client
+        Task {
+            do {
+                try await client.assignThreadBot(threadId: threadId, botId: targetBotId)
+                await store.refresh()
+                await unassigned.load(client: client)
+            } catch {
+                app.flash("It didn't move: " + BBClient.describe(error, server: client.baseURL))
+            }
+        }
+    }
+
+    private func reparent(_ threadId: String, under parentThreadId: String?) {
+        let client = app.client
+        Task {
+            do {
+                try await client.reparentThread(threadId: threadId, parentThreadId: parentThreadId)
+                await store.refresh()
+                await unassigned.load(client: client)
+            } catch {
+                app.flash("It didn't nest: " + BBClient.describe(error, server: client.baseURL))
+            }
+        }
+    }
+
+    private func archiveUnassigned(_ threadId: String) {
+        let client = app.client
+        Task {
+            do {
+                try await client.archive(threadId)
+                await unassigned.load(client: client)
+            } catch {
+                app.flash("It didn't archive: " + BBClient.describe(error, server: client.baseURL))
+            }
+        }
     }
 }
 
@@ -1004,6 +1091,168 @@ struct BotReorderSheet: View {
                 let message = "It didn't reorder Bots: " + BBClient.describe(error, server: clientURL)
                 self.error = message
                 app.flash(message)
+            }
+        }
+    }
+}
+
+@MainActor
+final class UnassignedThreadsStore: ObservableObject {
+    @Published private(set) var threads: [UnassignedThread] = []
+    @Published private(set) var multiHost = false
+    @Published private(set) var loaded = false
+
+    func load(client: BBClient) async {
+        do {
+            let page = try await client.unassignedThreads(limit: 100)
+            threads = page.threads
+            multiHost = page.multiHost ?? false
+            loaded = true
+        } catch {
+            loaded = true
+        }
+    }
+}
+
+private struct HomeThreadsSection: View {
+    @ObservedObject var store: UnassignedThreadsStore
+    let bots: [BotSpace]
+    let currentThreadId: String?
+    let onNew: () -> Void
+    let onOpen: (String) -> Void
+    let onAssignBot: (String, String?) -> Void
+    let onReparent: (String, String?) -> Void
+    let onArchive: (String) -> Void
+
+    private var orderedRows: [(thread: UnassignedThread, depth: Int)] {
+        let byId = Dictionary(uniqueKeysWithValues: store.threads.map { ($0.threadId, $0) })
+        var childrenByParent: [String: [UnassignedThread]] = [:]
+        var roots: [UnassignedThread] = []
+        for thread in store.threads {
+            if let parentId = thread.parentThreadId, parentId != thread.threadId, byId[parentId] != nil {
+                childrenByParent[parentId, default: []].append(thread)
+            } else {
+                roots.append(thread)
+            }
+        }
+        var result: [(UnassignedThread, Int)] = []
+        var visited: Set<String> = []
+        func walk(_ node: UnassignedThread, depth: Int) {
+            guard visited.insert(node.threadId).inserted else { return }
+            result.append((node, depth))
+            for child in childrenByParent[node.threadId] ?? [] {
+                walk(child, depth: min(depth + 1, 3))
+            }
+        }
+        for root in roots { walk(root, depth: 0) }
+        return result
+    }
+
+    var body: some View {
+        Section {
+            ForEach(orderedRows, id: \.thread.threadId) { item in
+                let thread = item.thread
+                Button {
+                    onOpen(thread.threadId)
+                } label: {
+                    HStack(spacing: 8) {
+                        if item.depth > 0 {
+                            Color.clear.frame(width: CGFloat(item.depth) * 14, height: 1)
+                        }
+                        if thread.running {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                        Text(thread.title)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let repo = thread.repoName, !repo.isEmpty {
+                            Text(repo)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                .lineLimit(1)
+                        }
+                        if store.multiHost, let host = thread.hostName, !host.isEmpty {
+                            Text(host)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                .lineLimit(1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(thread.threadId == currentThreadId ? Color.accentColor.opacity(0.14) : nil)
+                .draggable(thread.threadId)
+                .dropDestination(for: String.self) { items, _ in
+                    guard let draggedId = items.first, draggedId != thread.threadId else { return false }
+                    onReparent(draggedId, thread.threadId)
+                    return true
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button {
+                        onArchive(thread.threadId)
+                    } label: {
+                        Label("Archive", systemImage: "archivebox")
+                    }
+                    .tint(.indigo)
+                }
+                .contextMenu {
+                    if !bots.isEmpty {
+                        Menu {
+                            ForEach(bots) { target in
+                                Button {
+                                    onAssignBot(thread.threadId, target.id)
+                                } label: {
+                                    Text("\(target.avatar) \(target.name)")
+                                }
+                            }
+                        } label: {
+                            Label("Move to Bot…", systemImage: "arrow.right.arrow.left")
+                        }
+                    }
+                    if thread.parentThreadId != nil {
+                        Button {
+                            onReparent(thread.threadId, nil)
+                        } label: {
+                            Label("Move to top level", systemImage: "arrow.up.left")
+                        }
+                    }
+                    Button {
+                        onArchive(thread.threadId)
+                    } label: {
+                        Label("Archive", systemImage: "archivebox")
+                    }
+                }
+                .accessibilityIdentifier("homeThreadRow-\(thread.threadId)")
+            }
+        } header: {
+            HStack {
+                Text("Threads")
+                    .accessibilityIdentifier("homeThreadsHeader")
+                Spacer()
+                Button {
+                    onNew()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New thread")
+                .accessibilityIdentifier("homeThreadsNew")
+            }
+            .dropDestination(for: String.self) { items, _ in
+                guard let draggedId = items.first else { return false }
+                onAssignBot(draggedId, nil)
+                return true
             }
         }
     }

@@ -2,14 +2,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultProfiles } from "../profiles";
-import { resetNewPage, setNewPageBotPicker, setNewPagePicker } from "./new-page";
+import { resetNewPage, setNewPageBotPicker } from "./new-page";
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   useComposer: () => ({ scope: { kind: "new-thread" }, text: "" }),
 }));
 vi.mock("../../kit/ui/icon", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
-vi.mock("../../kit/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("../../kit/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -31,45 +29,32 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); resetNewPage(); vi.unstubAllGlobals(); });
 
-it("renders the inline bot picker right next to the Instant profile picker and switches bots or plain thread", () => {
-  const settings = defaultProfiles();
-  const pickProfile = vi.fn();
+it("renders the inline Threads/Bot destination picker with no Instant profile dropdown", () => {
   const pickBot = vi.fn();
-  setNewPagePicker({ profiles: settings.profiles, current: settings.profiles[0]!, pick: pickProfile });
   setNewPageBotPicker({
     bots: [
       { id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null },
       { id: "bot_b", name: "Beta", avatar: "★", shape: null, color: null },
     ],
-    botId: "bot_a",
+    botId: null,
     pick: pickBot,
   });
 
   act(() => root.render(<ProfilePicker />));
-  const profileBtn = host.querySelector<HTMLButtonElement>('[data-testid="profile-picker"]')!;
+  expect(host.querySelector('[data-testid="profile-picker"]')).toBeNull();
   const botBtn = host.querySelector<HTMLButtonElement>('[data-testid="new-bot-picker"]')!;
-  expect(profileBtn.textContent).toContain("Instant");
-  expect(botBtn.textContent).toContain("Alpha");
+  expect(botBtn.textContent).toContain("Threads");
+  expect(botBtn.getAttribute("aria-label")).toBe("Destination: Threads");
 
   const options = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="new-bot-option"]')];
-  expect(options.map((o) => o.dataset.botId)).toEqual(["bot_a", "bot_b", "none"]);
+  expect(options.map((o) => o.dataset.botId)).toEqual(["none", "bot_a", "bot_b"]);
 
   act(() => options[1]!.click());
-  expect(pickBot).toHaveBeenLastCalledWith("bot_b");
+  expect(pickBot).toHaveBeenLastCalledWith("bot_a");
 
   act(() => options[2]!.click());
-  expect(pickBot).toHaveBeenLastCalledWith(null);
+  expect(pickBot).toHaveBeenLastCalledWith("bot_b");
 
-  // When read-only (Instant), the bot picker visibly shows "No bot" matching its aria-label.
-  setNewPageBotPicker({
-    bots: [{ id: "bot_a", name: "Alpha", avatar: "⚡", shape: null, color: null }],
-    botId: "bot_a",
-    readOnly: true,
-    pick: pickBot,
-  });
-  act(() => root.render(<ProfilePicker />));
-  const neutralBtn = host.querySelector<HTMLButtonElement>('[data-testid="new-bot-picker"]')!;
-  expect(neutralBtn.hasAttribute("data-bot-neutral")).toBe(true);
-  expect(neutralBtn.textContent?.trim()).toBe("No bot");
-  expect(neutralBtn.getAttribute("aria-label")).toBe("Bot: none (Instant)");
+  act(() => options[0]!.click());
+  expect(pickBot).toHaveBeenLastCalledWith(null);
 });
