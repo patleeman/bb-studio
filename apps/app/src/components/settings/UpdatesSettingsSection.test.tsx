@@ -426,7 +426,7 @@ describe("UpdatesSettingsSection", () => {
 
     expect(
       await screen.findByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       }),
     ).toBeDefined();
     expect(screen.queryByText(/updating shortly/i)).toBeNull();
@@ -830,7 +830,7 @@ The published lede.
     );
     expect(row).not.toBeNull();
     expect(within(row as HTMLElement).getByText("homelab")).toBeDefined();
-    expect(within(row as HTMLElement).getByText("Updating bb")).toBeDefined();
+    expect(within(row as HTMLElement).getByText("Updating BB Studio")).toBeDefined();
     expect(
       row?.querySelector('[data-update-state="in-progress"]'),
     ).not.toBeNull();
@@ -1726,7 +1726,7 @@ The published lede.
     renderSection();
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       }),
     );
 
@@ -1751,7 +1751,7 @@ The published lede.
     renderSection();
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       }),
     );
 
@@ -1788,7 +1788,7 @@ The published lede.
     renderSection();
     fireEvent.click(
       await screen.findByRole("switch", {
-        name: "Restart and update bb automatically",
+        name: "Restart and update BB Studio automatically",
       }),
     );
 
@@ -1840,7 +1840,7 @@ The published lede.
     expect(sdk.system.experimental_cancelScheduledAppUpdate).toHaveBeenCalled();
     expect(
       screen.getByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       }),
     ).toBeDefined();
   });
@@ -1897,7 +1897,7 @@ The published lede.
     renderSection();
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       }),
     );
 
@@ -2111,7 +2111,7 @@ The published lede.
       expect(screen.getByText("Source checkout")).toBeDefined();
       expect(
         screen.queryByRole("button", {
-          name: "Update available · Download the update and restart bb",
+          name: "Update available · Download the update and restart BB Studio",
         }),
       ).toBeNull();
     },
@@ -2173,7 +2173,7 @@ The published lede.
     if (bbCard === null) throw new Error("expected the bb card");
     fireEvent.click(
       await within(bbCard).findByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       }),
     );
     expect(within(bbCard).getByText("Server")).toBeDefined();
@@ -2247,7 +2247,7 @@ The published lede.
       vi.mocked(sdk.system.applyAppUpdate).mockResolvedValue(status);
       renderSection();
       const update = await screen.findByRole("button", {
-        name: "Update available · Download the update and restart bb",
+        name: "Update available · Download the update and restart BB Studio",
       });
       expect(screen.getByText("Server")).toBeDefined();
       expect(screen.queryByText("Desktop")).toBeNull();
