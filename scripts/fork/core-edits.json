@@ -925,6 +925,21 @@
       "seam": "cli-name",
       "intent": "One fork import (writeStudioCliAliases, studio-cli-aliases.fork.ts) and one call in materializePackagedHostPackage right after chmodding `bb`, so the host-package tarball served to enrolled remote host daemons includes executable `bbs` and `bb-studio` aliases next to `bb`.",
       "budget": 2
+    },
+    "packages/db/src/data/events.ts": {
+      "seam": "provider-move",
+      "intent": "One fork import (FORK_PROVIDER_MOVE_OPERATION, provider-move-boundary.fork.ts) and one IN-clause in buildNewestStoredProviderThreadIdentityQuery so a completed thread/provider-move event ends the previous provider session without emitting a context_clear event that would hide earlier timeline history.",
+      "budget": 3
+    },
+    "apps/server/src/services/threads/thread-head-state.ts": {
+      "seam": "provider-move",
+      "intent": "One fork import (getLatestProviderMoveSequence, provider-move-state.fork.ts) and Math.max with getLatestCompletedThreadContextClearSequence in readThreadContextWindowUsage so a provider move resets the displayed context window usage without hiding timeline history.",
+      "budget": 10
+    },
+    "packages/thread-view/src/parse-operation-message.ts": {
+      "seam": "provider-move",
+      "intent": "One fork import (forkSystemOperationOverride, parse-provider-move.fork.ts) and title/detail override in system/operation parsing so thread/provider-move renders as a quiet \"Switched to <model>\" divider with no expandable detail.",
+      "budget": 12
     }
   }
 }
