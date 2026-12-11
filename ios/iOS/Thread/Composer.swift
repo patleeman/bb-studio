@@ -210,6 +210,7 @@ struct ComposerBar<Settings: View, Send: View>: View {
     var top: AnyView? = nil
     @ViewBuilder let settings: () -> Settings
     @ViewBuilder let send: () -> Send
+    @State private var attachmentPicker = AttachmentPickerPresentation()
 
     private var oneRow: Bool {
         ComposerRow.isOneRow(compact: compact, focused: focused, text: text, hasAttachments: !attachments.isEmpty, hasStop: stop != nil)
@@ -228,7 +229,7 @@ struct ComposerBar<Settings: View, Send: View>: View {
                 // One field in the same place either way: rebuilt in another
                 // branch, its text view lost the keyboard it had just taken.
                 HStack(alignment: .bottom, spacing: 2) {
-                    if oneRow && attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, handsFree: handsFree) }
+                    if oneRow && attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, handsFree: handsFree, presentation: $attachmentPicker) }
                     field(top: oneRow ? 0 : 4)
                         .padding(.bottom, oneRow ? ComposerRow.lift : 0)
                         .padding(.top, oneRow ? ComposerRow.headroom : 0)
@@ -244,7 +245,7 @@ struct ComposerBar<Settings: View, Send: View>: View {
             }
             if !oneRow {
                 HStack(spacing: 2) {
-                    if attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, handsFree: handsFree) }
+                    if attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, handsFree: handsFree, presentation: $attachmentPicker) }
                     settings()
                     Spacer(minLength: 4)
                     if let toPage {
@@ -269,6 +270,7 @@ struct ComposerBar<Settings: View, Send: View>: View {
             }
         }
         .background(clear ? AnyShapeStyle(.clear) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 22))
+        .attachmentPickers(items: $attachments, presentation: $attachmentPicker)
     }
 
     private func field(top: CGFloat) -> some View {

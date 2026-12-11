@@ -46,6 +46,71 @@ struct PendingAttachment: Identifiable, Equatable {
     }
 }
 
+/// Presentation flags for the attachment pickers so a stable parent (like
+/// `Composer`) can host the modals even when the `+` button moves between
+/// layout branches (e.g. `oneRow` ↔ expanded on keyboard focus changes).
+struct AttachmentPickerPresentation: Equatable {
+    var choosingPhotos = false
+    var usingCamera = false
+    var choosingFiles = false
+}
+
+/// Hosts the system photo library, camera, and file importer modals on a
+/// stable view that does not unmount when keyboard focus changes.
+private struct AttachmentPickerHost: ViewModifier {
+    @Binding var items: [PendingAttachment]
+    @Binding var presentation: AttachmentPickerPresentation
+    @State private var photoItems: [PhotosPickerItem] = []
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(
+                isPresented: $presentation.choosingPhotos,
+                selection: $photoItems,
+                maxSelectionCount: 6,
+                matching: .images
+            )
+            .onChange(of: photoItems) {
+                let picked = photoItems
+                photoItems = []
+                Task {
+                    for item in picked {
+                        if let data = try? await item.loadTransferable(type: Data.self),
+                            let image = UIImage(data: data),
+                            let attachment = PendingAttachment.image(image)
+                        {
+                            items.append(attachment)
+                        }
+                    }
+                }
+            }
+            .fileImporter(
+                isPresented: $presentation.choosingFiles,
+                allowedContentTypes: [.item],
+                allowsMultipleSelection: true
+            ) { result in
+                for url in (try? result.get()) ?? [] {
+                    if let attachment = PendingAttachment.file(url) { items.append(attachment) }
+                }
+            }
+            .fullScreenCover(isPresented: $presentation.usingCamera) {
+                CameraPicker { image in
+                    if let attachment = PendingAttachment.image(image) { items.append(attachment) }
+                }
+                .ignoresSafeArea()
+            }
+    }
+}
+
+extension View {
+    func attachmentPickers(
+        items: Binding<[PendingAttachment]>,
+        presentation: Binding<AttachmentPickerPresentation>
+    ) -> some View {
+        modifier(AttachmentPickerHost(items: items, presentation: presentation))
+    }
+}
+
 /// The paperclip menu: photo library, camera, and files.
 struct AttachmentMenu: View {
     @Binding var items: [PendingAttachment]
@@ -53,24 +118,33 @@ struct AttachmentMenu: View {
     var tint: Color?
     /// Live mode (hands-free voice) at the top: the only way in from a conversation (round 7).
     var handsFree: (() -> Void)? = nil
-    @State private var photoItems: [PhotosPickerItem] = []
-    @State private var choosingPhotos = false
-    @State private var usingCamera = false
-    @State private var choosingFiles = false
+    /// Optional external presentation state hosted by a stable ancestor.
+    var presentation: Binding<AttachmentPickerPresentation>? = nil
+    @State private var localPresentation = AttachmentPickerPresentation()
+
+    private var activePresentation: Binding<AttachmentPickerPresentation> {
+        presentation ?? $localPresentation
+    }
 
     var body: some View {
-        Menu {
+        let menu = Menu {
             if let handsFree {
                 Section {
                     Button(action: handsFree) { Label("Live mode", systemImage: "waveform") }
                         .accessibilityIdentifier("composerHandsFree")
                 }
             }
-            Button { choosingPhotos = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button { usingCamera = true } label: { Label("Take Photo", systemImage: "camera") }
+            Button { activePresentation.wrappedValue.choosingPhotos = true } label: {
+                Label("Photo Library", systemImage: "photo.on.rectangle")
             }
-            Button { choosingFiles = true } label: { Label("Choose File", systemImage: "folder") }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button { activePresentation.wrappedValue.usingCamera = true } label: {
+                    Label("Take Photo", systemImage: "camera")
+                }
+            }
+            Button { activePresentation.wrappedValue.choosingFiles = true } label: {
+                Label("Choose File", systemImage: "folder")
+            }
         } label: {
             Image(systemName: symbol)
                 .font(tint == nil ? .title3 : .title3.weight(.medium))
@@ -79,31 +153,11 @@ struct AttachmentMenu: View {
                 .contentShape(.rect)
         }
         .accessibilityLabel("Attach")
-        .photosPicker(isPresented: $choosingPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
-        .onChange(of: photoItems) {
-            let picked = photoItems
-            photoItems = []
-            Task {
-                for item in picked {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
-                        let attachment = PendingAttachment.image(image)
-                    {
-                        items.append(attachment)
-                    }
-                }
-            }
-        }
-        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-            result in
-            for url in (try? result.get()) ?? [] {
-                if let attachment = PendingAttachment.file(url) { items.append(attachment) }
-            }
-        }
-        .fullScreenCover(isPresented: $usingCamera) {
-            CameraPicker { image in
-                if let attachment = PendingAttachment.image(image) { items.append(attachment) }
-            }
-            .ignoresSafeArea()
+
+        if presentation == nil {
+            menu.attachmentPickers(items: $items, presentation: $localPresentation)
+        } else {
+            menu
         }
     }
 }
