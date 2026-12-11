@@ -1,2 +1,2 @@
 export const BUG_REPORT_NEW_ISSUE_URL =
-  "https://github.com/get-bb/bb/issues/new";
+  "https://github.com/patleeman/bb-studio/issues/new";
