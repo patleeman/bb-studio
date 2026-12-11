@@ -377,7 +377,7 @@ export class AskService {
     try {
       made = asRecord(await this.deps.sdk.threads.spawn({
         projectId: PERSONAL_PROJECT_ID,
-        visibility: "hidden",
+        visibility: "visible",
         title,
         environment: typeof hostId === "string" ? { type: "host", hostId, workspace: { type: "personal" } } : { type: "project-default" },
         input: input2,

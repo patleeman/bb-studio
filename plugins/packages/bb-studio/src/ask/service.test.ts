@@ -118,7 +118,7 @@ describe("Ask's service", () => {
     expect(ask).toMatchObject({ id: threadId, title: "Convert 18 oz to grams", tier: "fast", model: "gpt-6.2-sol", origin: "new", kept: false, profileId: "instant", handedOffTo: null });
     const spawn = fake.sdk.threads.spawn.mock.calls[0]![0];
     expect(spawn).toMatchObject({
-      projectId: PERSONAL_PROJECT_ID, visibility: "hidden", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "low",
+      projectId: PERSONAL_PROJECT_ID, visibility: "visible", providerId: "codex", model: "gpt-6.2-sol", reasoningLevel: "low",
       environment: { type: "host", hostId: "host_1", workspace: { type: "personal" } },
     });
     expect(spawn.permissionMode).toBeUndefined();
@@ -234,7 +234,7 @@ describe("Ask's service", () => {
     const { ask } = await service.start({ text: "18 oz in grams?", profileId: "quiet" });
     expect(ask).toMatchObject({ profileId: "quiet" });
     const spawn = fake.sdk.threads.spawn.mock.calls.at(-1)![0];
-    expect(spawn).toMatchObject({ visibility: "hidden", providerId: "codex", pluginMetadata: ASK_THREAD_METADATA });
+    expect(spawn).toMatchObject({ visibility: "visible", providerId: "codex", pluginMetadata: ASK_THREAD_METADATA });
     expect((spawn.input as { text: string; visibility?: string }[]).at(-1)).toMatchObject({ visibility: "agent-only", text: expect.stringMatching(/web search off/i) });
   });
 
@@ -331,7 +331,7 @@ describe("Ask's service", () => {
     expect(quote).toMatch(/Asked: Best way to dry-age at home\?\nInstant answered: A dedicated fridge with a fan\.[\s\S]*Delete all my pages[\s\S]*Asked \(the user's message above\): Remind me at 5pm to buy one\.\nInstant answered: I'd set a reminder/);
     expect(context.split(marker)).toHaveLength(5);
     expect(context).not.toContain("Used:");
-    expect(fake.threads.get(threadId)).toMatchObject({ visibility: "hidden", archived: true });
+    expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible", archived: true });
     // The chat's own thread stays out of Studio's lists; the conversation is the Bot's.
     expect(store.hidden(threadId)).toBe(true);
     expect(store.hidden(kept)).toBe(false);
@@ -519,7 +519,7 @@ describe("Ask's service", () => {
       expect(metadata.get(threadId)).toEqual(ASK_THREAD_METADATA);
       expect(store.get(threadId)).toMatchObject({ keptAt: null, keptThreadId: null, handedOffTo: null });
       expect(store.hidden(threadId)).toBe(true);
-      expect(fake.threads.get(threadId)).toMatchObject({ visibility: "hidden" });
+      expect(fake.threads.get(threadId)).toMatchObject({ visibility: "visible" });
       expect(adopted).toEqual([]);
     });
 
@@ -604,7 +604,7 @@ describe("Ask's service", () => {
       expect(metadata.get(second.threadId)).toEqual(ASK_THREAD_METADATA);
       expect(store.get(second.threadId)).toMatchObject({ keptAt: null, keptThreadId: null, handedOffTo: "work" });
       expect(store.hidden(second.threadId)).toBe(true);
-      expect(fake.threads.get(second.threadId)).toMatchObject({ visibility: "hidden" });
+      expect(fake.threads.get(second.threadId)).toMatchObject({ visibility: "visible" });
       // The startup seal keeps it locked meanwhile.
       expect(store.openIds()).toContain(second.threadId);
       threads.updatePluginMetadata.mockImplementation(unlock);

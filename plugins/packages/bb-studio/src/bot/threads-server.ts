@@ -306,6 +306,10 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       if (disposed) return;
       const rec = store.get(thread.id);
       if (rec?.kind === "conversation" && rec.forkedFrom && !rec.forkedFrom.messageId) return lookUpForkPoint(thread.id);
+      if (!rec) {
+        const notifyBot = deps.bots()[0]?.id;
+        changed(notifyBot ? [{ botId: notifyBot, kinds: ["conversations"] }] : []);
+      }
     }).catch(quiet);
     // A side chat learns its reply a moment later, a runner its thread: apply them.
     // Debounce so bulk thread creation triggers a single reconcile instead of N.
@@ -745,6 +749,9 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (botId !== null) {
       store.recordConversation(thread.id, botId);
       threadChanged(thread.id);
+    } else {
+      const notifyBot = deps.bots()[0]?.id;
+      changed(notifyBot ? [{ botId: notifyBot, kinds: ["conversations"] }] : []);
     }
     return { threadId: thread.id, projectId: thread.projectId ?? null };
   };
@@ -854,16 +861,24 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    */
   const unassignedThreads = async (limit?: number): Promise<{ threads: UnassignedThreadRow[]; multiHost: boolean }> => {
     const cap = Math.min(Math.max(limit ?? 100, 1), 200);
-    const listed = await bb.sdk.threads.list({ includeHidden: false, limit: cap } as never).catch(() => []) as (ThreadFacts & { deletedAt?: number | null; providerId?: string | null; model?: string | null; visibility?: string | null })[];
+    const listed = await bb.sdk.threads.list({ archived: false, includeHidden: true, limit: cap, offset: 0 } as never).catch((error: unknown) => {
+      deps.log(`threads_unassigned list failed: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }) as (ThreadFacts & { deletedAt?: number | null; providerId?: string | null; model?: string | null; visibility?: string | null })[];
     const trashed = hiddenByTrash(db);
     const signals = deps.signals();
     const mainIds = new Set(deps.bots().map((bot) => bot.threadId).filter((id): id is string => !!id));
     const kept: (ThreadFacts & { providerId?: string | null; model?: string | null })[] = [];
     for (const thread of listed) {
       if (!thread?.id || thread.archivedAt || thread.deletedAt || trashed.has(thread.id)) continue;
-      if (store.get(thread.id) || mainIds.has(thread.id)) continue;
+      const isLegacyAsk = !!deps.isAsk?.(thread.id);
+      // Keep non-ask hidden threads out of Threads; legacy Instant/ask threads are no longer hidden.
+      if (thread.visibility === "hidden" && !isLegacyAsk) continue;
+      if (mainIds.has(thread.id)) continue;
       if (signals.runnerBot(thread.id) || signals.leadThreads.has(thread.id) || signals.internal.has(thread.id)) continue;
-      if (signals.ask?.(thread as never) || deps.isAsk?.(thread.id) || studioHelperFork(thread)) continue;
+      if (studioHelperFork(thread)) continue;
+      const rec = store.get(thread.id);
+      if (rec && !isLegacyAsk) continue;
       kept.push(thread);
     }
     const byId = new Map<string, ThreadFacts>(kept.map((thread) => [thread.id, thread]));
