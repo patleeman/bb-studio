@@ -1,3 +1,8 @@
 [data-timeline-row-id*=":op:thread-provisioning:"] {
   display: none !important;
 }
+
+/* Hide BB 0.52's floating thread-context card when it has nothing to show ("Nothing to show yet"). */
+[data-thread-context-card]:not(:has([data-thread-context-card-body] :not([data-bb-plugin-root]))) {
+  display: none !important;
+}
