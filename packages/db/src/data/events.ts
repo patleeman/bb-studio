@@ -1,3 +1,4 @@
+import { FORK_PROVIDER_MOVE_OPERATION } from "./provider-move-boundary.fork.js";
 import { markThreadPruningWork } from "./thread-pruning-work.js";
 import { isBeforeLatestThreadEvent } from "./event-pruning-guards.js";
 import { rewindResolvedItemPruning } from "./resolved-item-pruning.js";
@@ -5120,7 +5121,7 @@ function buildNewestStoredProviderThreadIdentityQuery(
           FROM events AS context_clear
           WHERE context_clear.thread_id = ${args.threadId}
             AND context_clear.type = 'system/operation'
-            AND json_extract(context_clear.data, '$.operation') = ${THREAD_CONTEXT_CLEAR_OPERATION}
+            AND json_extract(context_clear.data, '$.operation') IN (${THREAD_CONTEXT_CLEAR_OPERATION}, ${FORK_PROVIDER_MOVE_OPERATION})
             AND json_extract(context_clear.data, '$.status') = 'completed'
         ), 0)`,
         args.excludedProviderThreadIds.length === 0
