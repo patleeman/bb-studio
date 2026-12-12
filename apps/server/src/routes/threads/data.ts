@@ -1,4 +1,3 @@
-import { assertRunLockAllowsMetadataPatch } from "../../services/threads/thread-run-lock.fork.js";
 import {
   getAppSettings,
   getDatabaseDataVersion,
@@ -195,7 +194,6 @@ export function registerThreadDataRoutes(app: Hono, deps: AppDeps): void {
 
   patch(routes.pluginMetadata.update, (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    assertRunLockAllowsMetadataPatch(deps, context, thread, payload);
     const result = patchThreadPluginMetadata(deps.db, {
       threadId: thread.id,
       pluginId: payload.pluginId,

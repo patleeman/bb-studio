@@ -1,4 +1,3 @@
-import { assertRunLockAllowsTurn } from "../../services/threads/thread-run-lock.fork.js";
 import { withCallerSender } from "../../services/threads/agent-sender.fork.js";
 import {
   operationComplete,
@@ -238,7 +237,6 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
   const keyedSends = new Map<string, Promise<SendMessageResponse>>();
   post(routes.send, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    assertRunLockAllowsTurn(deps, thread, payload);
     const attributedPayload = withCallerSender({
       ...payload,
       ...attributeToVerifiedCaller(deps.logger, getRequestSource(context), {
@@ -281,7 +279,6 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.editMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    assertRunLockAllowsTurn(deps, thread, payload);
     const environment = await requireThreadCommandEnvironment(deps, {
       thread,
     });
@@ -303,7 +300,6 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
 
   post(routes.createQueuedMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    assertRunLockAllowsTurn(deps, thread, payload);
     const { senderThreadId } = attributeToVerifiedCaller(
       deps.logger,
       getRequestSource(context),
@@ -367,7 +363,6 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
   patch(routes.updateQueuedMessage, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     ensureThreadQueueIsWritable(thread);
-    assertRunLockAllowsTurn(deps, thread, payload);
     if (
       payload.sendAt !== undefined &&
       payload.sendAt !== null &&
