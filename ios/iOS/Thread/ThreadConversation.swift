@@ -134,7 +134,9 @@ extension ThreadView {
                 shell?.refresh()
                 shell?.showList()
             } catch {
-                model.error = BBClient.describe(error, plugin: isBotConversation ? "Studio" : nil, server: client.baseURL)
+                model.error = isBotConversation
+                    ? BBClient.describe(error, plugin: "Studio", server: client.baseURL)
+                    : BBClient.describe(error, server: client.baseURL)
             }
             session.finishing = false
         }
