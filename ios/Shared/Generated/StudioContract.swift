@@ -72,10 +72,6 @@ public enum Studio {
     public static let bot_thread_reply = "bot_thread_reply"
     public static let bot_conversation_start = "bot_conversation_start"
     public static let bot_reopen = "bot_reopen"
-    public static let bot_delete_preview = "bot_delete_preview"
-    public static let bot_delete = "bot_delete"
-    public static let bot_restore = "bot_restore"
-    public static let bot_deleted = "bot_deleted"
     public static let bot_finished = "bot_finished"
     public static let bot_library = "bot_library"
     public static let threads_unassigned = "threads_unassigned"
@@ -89,8 +85,6 @@ public enum Studio {
     public static let datasetReview_saveVerdict = "datasetReview.saveVerdict"
     public static let datasetReview_setBlind = "datasetReview.setBlind"
     public static let datasetReview_sendFeedback = "datasetReview.sendFeedback"
-    public static let chat_start = "chat.start"
-    public static let chat_home = "chat.home"
     public static let artifacts_get = "artifacts.get"
     public static let artifacts_text = "artifacts.text"
     public static let artifacts_update = "artifacts.update"
@@ -155,27 +149,6 @@ public enum Studio {
     public static let notes_send = "notes.send"
     public static let notes_keep = "notes.keep"
     public static let notes_discard = "notes.discard"
-    public static let minis_get = "minis.get"
-    public static let minis_rename = "minis.rename"
-    public static let minis_live_save = "minis.live.save"
-    public static let minis_live_emit = "minis.live.emit"
-    public static let minis_live_open = "minis.live.open"
-    public static let minis_live_touch = "minis.live.touch"
-    public static let minis_live_close = "minis.live.close"
-    public static let minis_live_result = "minis.live.result"
-    public static let minis_db_find = "minis.db.find"
-    public static let minis_db_count = "minis.db.count"
-    public static let minis_db_get = "minis.db.get"
-    public static let minis_db_insert = "minis.db.insert"
-    public static let minis_db_update = "minis.db.update"
-    public static let minis_db_patch = "minis.db.patch"
-    public static let minis_db_remove = "minis.db.remove"
-    public static let voiceLive_state = "voiceLive.state"
-    public static let voiceLive_start = "voiceLive.start"
-    public static let voiceLive_tool = "voiceLive.tool"
-    public static let voiceLive_event = "voiceLive.event"
-    public static let voiceLive_poll = "voiceLive.poll"
-    public static let voiceLive_end = "voiceLive.end"
     public static let settings_get = "settings.get"
     public static let links_resolve = "links.resolve"
     public static let threadWorkbenchGet = "threadWorkbenchGet"
@@ -206,11 +179,6 @@ public enum Studio {
     public static let needsYou_count = "needsYou.count"
     public static let needsYou_handled = "needsYou.handled"
     public static let needsYou_snooze = "needsYou.snooze"
-    public static let ask_start = "ask.start"
-    public static let ask_list = "ask.list"
-    public static let ask_handOff = "ask.handOff"
-    public static let ask_isAsk = "ask.isAsk"
-    public static let profiles_get = "profiles.get"
     public static let reactions_list = "reactions.list"
     public static let reactions_toggle = "reactions.toggle"
     public static let reaction_packs = "reaction_packs"
@@ -268,14 +236,6 @@ public enum Studio {
 
   public typealias BotReopen = BotReopenOutput
 
-  public typealias BotDeletePreview = BotDeletePreviewOutput
-
-  public typealias BotDelete = BotDeleteOutput
-
-  public typealias BotRestore = BotRestoreOutput
-
-  public typealias BotDeleted = BotDeletedOutput
-
   public typealias BotFinished = BotFinishedOutput
 
   public typealias BotLibrary = BotLibraryOutput
@@ -285,8 +245,6 @@ public enum Studio {
   public typealias BotConversationApprovals = BotConversationApprovalsOutput
 
   public typealias BotWorkerApprovalResolve = BotWorkerApprovalResolveOutput
-
-  public typealias ChatHome = ChatHomeOutput
 
   public typealias ArtifactsImportFile = ArtifactsImportFileOutput
 
@@ -303,16 +261,6 @@ public enum Studio {
   public typealias RecordingsMeetingRegenerate = RecordingsMeetingRegenerateOutput
 
   public typealias NotesForThread = NotesForThreadOutput
-
-  public typealias VoiceLiveState = VoiceLiveStateOutput
-
-  public typealias VoiceLiveStart = VoiceLiveStartOutput
-
-  public typealias VoiceLiveTool = VoiceLiveToolOutput
-
-  public typealias VoiceLiveEvent = VoiceLiveEventOutput
-
-  public typealias VoiceLivePoll = VoiceLivePollOutput
 
   public typealias LinksResolve = LinksResolveOutput
 
@@ -3554,80 +3502,6 @@ public enum Studio {
     }
   }
 
-  public struct BotDeletePreviewOutput: Sendable, Hashable, Codable {
-    public var workers: Int?
-    public var keepDays: Int?
-
-    public init(workers: Int? = nil, keepDays: Int? = nil) {
-      self.workers = workers
-      self.keepDays = keepDays
-    }
-  }
-
-  public struct BotDeleteOutputDeleted: Sendable, Hashable, Codable {
-    public var threadId: String?
-    public var botId: String?
-    public var title: String?
-    public var deletedAt: Double?
-    public var purgeAt: Double?
-    public var workers: Int?
-
-    public init(threadId: String? = nil, botId: String? = nil, title: String? = nil, deletedAt: Double? = nil, purgeAt: Double? = nil, workers: Int? = nil) {
-      self.threadId = threadId
-      self.botId = botId
-      self.title = title
-      self.deletedAt = deletedAt
-      self.purgeAt = purgeAt
-      self.workers = workers
-    }
-  }
-
-  public struct BotDeleteOutput: Sendable, Hashable, Codable {
-    public var deleted: BotDeleteOutputDeleted?
-
-    public init(deleted: BotDeleteOutputDeleted? = nil) {
-      self.deleted = deleted
-    }
-  }
-
-  public struct BotRestoreOutput: Sendable, Hashable, Codable {
-    public var ok: Bool?
-
-    public init(ok: Bool? = nil) {
-      self.ok = ok
-    }
-  }
-
-  public struct BotDeletedOutputConversationsItem: Sendable, Hashable, Codable {
-    public var threadId: String?
-    public var botId: String?
-    public var title: String?
-    public var deletedAt: Double?
-    public var purgeAt: Double?
-    public var workers: Int?
-
-    public init(threadId: String? = nil, botId: String? = nil, title: String? = nil, deletedAt: Double? = nil, purgeAt: Double? = nil, workers: Int? = nil) {
-      self.threadId = threadId
-      self.botId = botId
-      self.title = title
-      self.deletedAt = deletedAt
-      self.purgeAt = purgeAt
-      self.workers = workers
-    }
-  }
-
-  public struct BotDeletedOutput: Sendable, Hashable, Codable {
-    public var botId: String?
-    public var keepDays: Int?
-    public var conversations: [BotDeletedOutputConversationsItem]?
-
-    public init(botId: String? = nil, keepDays: Int? = nil, conversations: [BotDeletedOutputConversationsItem]? = nil) {
-      self.botId = botId
-      self.keepDays = keepDays
-      self.conversations = conversations
-    }
-  }
-
   public struct BotFinishedOutputFinished: Sendable, Hashable, Codable {
     public var threadId: String?
     public var botId: String?
@@ -4052,50 +3926,6 @@ public enum Studio {
 
     public init(approval: BotWorkerApprovalResolveOutputApproval? = nil) {
       self.approval = approval
-    }
-  }
-
-  public enum ChatHomeOutputThreadOrigin: Sendable, Hashable, Codable {
-    case chosen
-    case created
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "chosen": self = .chosen
-      case "created": self = .created
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .chosen: try container.encode("chosen")
-      case .created: try container.encode("created")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public struct ChatHomeOutputThread: Sendable, Hashable, Codable {
-    public var threadId: String?
-    public var title: String?
-    public var origin: ChatHomeOutputThreadOrigin?
-
-    public init(threadId: String? = nil, title: String? = nil, origin: ChatHomeOutputThreadOrigin? = nil) {
-      self.threadId = threadId
-      self.title = title
-      self.origin = origin
-    }
-  }
-
-  public struct ChatHomeOutput: Sendable, Hashable, Codable {
-    public var thread: ChatHomeOutputThread?
-
-    public init(thread: ChatHomeOutputThread? = nil) {
-      self.thread = thread
     }
   }
 
@@ -5189,263 +5019,6 @@ public enum Studio {
 
     public init(pageId: String? = nil) {
       self.pageId = pageId
-    }
-  }
-
-  public enum VoiceLiveStateOutputModel: Sendable, Hashable, Codable {
-    case gpt_live_1
-    case gpt_realtime_2_1
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "gpt-live-1": self = .gpt_live_1
-      case "gpt-realtime-2.1": self = .gpt_realtime_2_1
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .gpt_live_1: try container.encode("gpt-live-1")
-      case .gpt_realtime_2_1: try container.encode("gpt-realtime-2.1")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public enum VoiceLiveStateOutputBackendModel: Sendable, Hashable, Codable {
-    case gpt_5_6_luna
-    case gpt_5_6_terra
-    case gpt_5_6_sol
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "gpt-5.6-luna": self = .gpt_5_6_luna
-      case "gpt-5.6-terra": self = .gpt_5_6_terra
-      case "gpt-5.6-sol": self = .gpt_5_6_sol
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .gpt_5_6_luna: try container.encode("gpt-5.6-luna")
-      case .gpt_5_6_terra: try container.encode("gpt-5.6-terra")
-      case .gpt_5_6_sol: try container.encode("gpt-5.6-sol")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public struct VoiceLiveStateOutput: Sendable, Hashable, Codable {
-    public var ready: Bool?
-    public var problem: String?
-    public var cosName: String?
-    public var monthUsd: Double?
-    public var capUsd: Double?
-    public var model: VoiceLiveStateOutputModel?
-    public var voice: String?
-    public var backendModel: VoiceLiveStateOutputBackendModel?
-
-    public init(ready: Bool? = nil, problem: String? = nil, cosName: String? = nil, monthUsd: Double? = nil, capUsd: Double? = nil, model: VoiceLiveStateOutputModel? = nil, voice: String? = nil, backendModel: VoiceLiveStateOutputBackendModel? = nil) {
-      self.ready = ready
-      self.problem = problem
-      self.cosName = cosName
-      self.monthUsd = monthUsd
-      self.capUsd = capUsd
-      self.model = model
-      self.voice = voice
-      self.backendModel = backendModel
-    }
-  }
-
-  public enum VoiceLiveStartOutputModel: Sendable, Hashable, Codable {
-    case gpt_live_1
-    case gpt_realtime_2_1
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "gpt-live-1": self = .gpt_live_1
-      case "gpt-realtime-2.1": self = .gpt_realtime_2_1
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .gpt_live_1: try container.encode("gpt-live-1")
-      case .gpt_realtime_2_1: try container.encode("gpt-realtime-2.1")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public enum VoiceLiveStartOutputTransport: Sendable, Hashable, Codable {
-    case live_webrtc
-    case realtime_webrtc
-    case mock
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "live-webrtc": self = .live_webrtc
-      case "realtime-webrtc": self = .realtime_webrtc
-      case "mock": self = .mock
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .live_webrtc: try container.encode("live-webrtc")
-      case .realtime_webrtc: try container.encode("realtime-webrtc")
-      case .mock: try container.encode("mock")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public enum VoiceLiveStartOutputIdentityKind: Sendable, Hashable, Codable {
-    case cos
-    case bot
-    case lead
-    case runner
-    case thread
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-      let value = try decoder.singleValueContainer().decode(String.self)
-      switch value {
-      case "cos": self = .cos
-      case "bot": self = .bot
-      case "lead": self = .lead
-      case "runner": self = .runner
-      case "thread": self = .thread
-      default: self = .unknown(value)
-      }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.singleValueContainer()
-      switch self {
-      case .cos: try container.encode("cos")
-      case .bot: try container.encode("bot")
-      case .lead: try container.encode("lead")
-      case .runner: try container.encode("runner")
-      case .thread: try container.encode("thread")
-      case .unknown(let value): try container.encode(value)
-      }
-    }
-  }
-
-  public struct VoiceLiveStartOutputIdentity: Sendable, Hashable, Codable {
-    public var kind: VoiceLiveStartOutputIdentityKind?
-    public var label: String?
-    public var name: String?
-    public var threadId: String?
-
-    public init(kind: VoiceLiveStartOutputIdentityKind? = nil, label: String? = nil, name: String? = nil, threadId: String? = nil) {
-      self.kind = kind
-      self.label = label
-      self.name = name
-      self.threadId = threadId
-    }
-  }
-
-  public struct VoiceLiveStartOutput: Sendable, Hashable, Codable {
-    public var sessionId: String?
-    public var model: VoiceLiveStartOutputModel?
-    public var transport: VoiceLiveStartOutputTransport?
-    public var answerSdp: String?
-    public var clientSecret: String?
-    public var expiresAt: Double?
-    public var callsUrl: String?
-    public var mockUrl: String?
-    public var voiceThreadId: String?
-    public var cosName: String?
-    public var identity: VoiceLiveStartOutputIdentity?
-
-    public init(sessionId: String? = nil, model: VoiceLiveStartOutputModel? = nil, transport: VoiceLiveStartOutputTransport? = nil, answerSdp: String? = nil, clientSecret: String? = nil, expiresAt: Double? = nil, callsUrl: String? = nil, mockUrl: String? = nil, voiceThreadId: String? = nil, cosName: String? = nil, identity: VoiceLiveStartOutputIdentity? = nil) {
-      self.sessionId = sessionId
-      self.model = model
-      self.transport = transport
-      self.answerSdp = answerSdp
-      self.clientSecret = clientSecret
-      self.expiresAt = expiresAt
-      self.callsUrl = callsUrl
-      self.mockUrl = mockUrl
-      self.voiceThreadId = voiceThreadId
-      self.cosName = cosName
-      self.identity = identity
-    }
-  }
-
-  public struct VoiceLiveToolOutputWaitFor: Sendable, Hashable, Codable {
-    public var title: String?
-    public var ms: Int?
-    public var note: String?
-
-    public init(title: String? = nil, ms: Int? = nil, note: String? = nil) {
-      self.title = title
-      self.ms = ms
-      self.note = note
-    }
-  }
-
-  public struct VoiceLiveToolOutput: Sendable, Hashable, Codable {
-    public var output: String?
-    public var waitFor: VoiceLiveToolOutputWaitFor?
-
-    public init(output: String? = nil, waitFor: VoiceLiveToolOutputWaitFor? = nil) {
-      self.output = output
-      self.waitFor = waitFor
-    }
-  }
-
-  public struct VoiceLiveEventOutput: Sendable, Hashable, Codable {
-    public var costUsd: Double?
-    public var replies: Int?
-    public var stop: String?
-    public var voiceThreadId: String?
-
-    public init(costUsd: Double? = nil, replies: Int? = nil, stop: String? = nil, voiceThreadId: String? = nil) {
-      self.costUsd = costUsd
-      self.replies = replies
-      self.stop = stop
-      self.voiceThreadId = voiceThreadId
-    }
-  }
-
-  public struct VoiceLivePollOutputRepliesItem: Sendable, Hashable, Codable {
-    public var id: Int?
-    public var title: String?
-    public var summary: String?
-    public var note: String?
-
-    public init(id: Int? = nil, title: String? = nil, summary: String? = nil, note: String? = nil) {
-      self.id = id
-      self.title = title
-      self.summary = summary
-      self.note = note
-    }
-  }
-
-  public struct VoiceLivePollOutput: Sendable, Hashable, Codable {
-    public var replies: [VoiceLivePollOutputRepliesItem]?
-
-    public init(replies: [VoiceLivePollOutputRepliesItem]? = nil) {
-      self.replies = replies
     }
   }
 

@@ -90,7 +90,7 @@ struct DeleteConversationSheet: View {
 
     @ViewBuilder private var message: some View {
         if let plan {
-            Text(ConversationFinish.deleteMessage(deletion.title, workers: plan.workers, keepDays: plan.keepDays)).foregroundStyle(.secondary)
+            Text(ConversationFinish.deleteMessage(deletion.title, workers: plan.workers)).foregroundStyle(.secondary)
         } else if let failure {
             Text(failure).foregroundStyle(.red)
         } else {

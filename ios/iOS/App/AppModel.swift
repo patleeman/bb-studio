@@ -17,7 +17,6 @@ enum Route: Hashable {
     case recording(id: String)
     case artifact(id: String)
     case design(id: String)
-    case mini(id: String)
     case datasetReview(id: String)
     /// A Bot conversation, over Home (in Chat or its Workbench).
     case conversation(id: String)
@@ -55,7 +54,6 @@ extension Route {
             case "artifacts": self = .artifact(id: parts[4])
             case "drawings": self = .drawing(id: parts[4])
             case "designs": self = .design(id: parts[4])
-            case "minis": self = .mini(id: parts[4])
             case "recordings": self = .recording(id: parts[4])
             case "reviews": self = .datasetReview(id: parts[4])
             default: return nil
@@ -80,9 +78,6 @@ enum Sheet: Identifiable, Hashable {
     case dictation(threadId: String?, autoStart: Bool)
     case recording
     case write
-    /// Hands-free voice (iOS/VoiceLive); `autoStart` starts the session as it opens (Talk to Bot).
-    /// `threadId`: the thread it was launched from, which the session speaks as; none means the Chief of Staff.
-    case handsFree(autoStart: Bool = false, threadId: String? = nil)
 
     var id: String {
         switch self {
@@ -90,7 +85,6 @@ enum Sheet: Identifiable, Hashable {
         case .dictation(let threadId, _): "dictation:\(threadId ?? "")"
         case .recording: "recording"
         case .write: "write"
-        case .handsFree(_, let threadId): "hands-free:\(threadId ?? "")"
         }
     }
 }
@@ -235,12 +229,8 @@ final class AppModel: ObservableObject {
             openLink(target)
             return
         }
-        switch url.host() {
-        case "bot-talk", "chief-talk": toggleBotTalk(botId: id)
-        default:
-            if let destination = Self.destination(url, id: id) { open(destination) }
-            if url.host() == "reply", let id { router.replyThreadId = id }
-        }
+        if let destination = Self.destination(url, id: id) { open(destination) }
+        if url.host() == "reply", let id { router.replyThreadId = id }
     }
 
     /// Where a `bbstudio://` link that isn't an entity goes.
@@ -260,17 +250,14 @@ final class AppModel: ObservableObject {
         case "design", "designs": .studio(kind: "design", id.map { .design(id: $0) })
         case "bot": .bot(id)
         case "feed": .feed(id)
-        case "mini", "minis": .studio(kind: "mini", id.map { .mini(id: $0) })
         case "review", "reviews": .studio(kind: "review", id.map { .datasetReview(id: $0) })
         case "dictate": .sheet(.dictation(threadId: id, autoStart: true))
         case "record": .sheet(.recording)
         case "write": .sheet(.write)
-        case "handsfree", "hands-free": .sheet(.handsFree(threadId: id))
         case "new": .compose("")
         case "studio", "talk": .studio(kind: nil, nil)
         case "bots": .list
         case "chief", "web": .bot(nil)
-        case "bot-talk", "chief-talk": nil
         case "settings": .settings
         default: .list
         }
@@ -339,23 +326,5 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(for: .seconds(4))
             if notice == message { notice = nil }
         }
-    }
-
-    /// Talk to Bot (the Action button, Siri, `bbstudio://bot-talk`): hands-free
-    /// voice with a Bot's Main (the current Bot's, or `botId`'s), started at
-    /// once. Run again, it ends the session.
-    func toggleBotTalk(botId: String? = nil) {
-        if case .handsFree = router.sheet {
-            router.sheet = nil
-            return
-        }
-        router.sheet = .handsFree(autoStart: true, threadId: Self.talkThreadId(store: BotSpacesStore.shared, botId: botId))
-    }
-
-    static func talkThreadId(store: BotSpacesStore, botId: String?) -> String? {
-        guard store.useSpaces, let spaces = store.spaces else { return nil }
-        let bot = spaces.bots.first { $0.id == botId } ?? BotShell.shownBot(spaces, chosen: store.shownBotId)
-        guard let bot else { return nil }
-        return bot.mainThreadId(in: store.view(for: bot.id))
     }
 }

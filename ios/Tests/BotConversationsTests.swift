@@ -151,15 +151,6 @@ final class BotConversationsTests: XCTestCase {
         XCTAssertEqual(ConversationFinish.deleteMessage("", workers: 0), "Deletes “Untitled”. This can't be undone.")
         XCTAssertEqual(ConversationFinish.deleteMessage("Launch prep", workers: nil), "Deletes “Launch prep” and any workers it started. This can't be undone.")
         XCTAssertGreaterThanOrEqual(ConversationFinish.deleteArmSeconds, 2, "a pause before Delete works")
-        XCTAssertEqual(ConversationFinish.deleteMessage("Launch prep", workers: 12, keepDays: 30),
-                       "Deletes “Launch prep” and its 12 workers. You can restore it from Archive for 30 days.")
-        XCTAssertTrue(ConversationDeletePlan(workers: 1, keepDays: 30).soft)
-        XCTAssertFalse(ConversationDeletePlan(workers: 1, keepDays: nil).soft)
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let deleted = { (days: Double) in DeletedConversation(threadId: "t", title: "T", deletedAt: 0, purgeAt: (1_000_000 + days * 86_400) * 1000) }
-        XCTAssertEqual(deleted(27.5).left(now: now), "27 days left")
-        XCTAssertEqual(deleted(1.2).left(now: now), "1 day left")
-        XCTAssertEqual(deleted(0.4).left(now: now), "Less than a day left")
     }
 
     func testDeleteConfirmsChildThreadsOnlyWhenAsked() async throws {
@@ -265,22 +256,19 @@ final class BotConversationsTests: XCTestCase {
         XCTAssertEqual(fallback["executionInputSources"] as? [String: String], [:], "and nothing explicit")
     }
 
-    /// Item chats and page work have no pickers: BB resolves the project's defaults itself.
-    func testItemChatsAndPageWorkMarkNothing() async throws {
+    /// Page work has no pickers: BB resolves the project's defaults itself.
+    func testPageWorkMarksNothing() async throws {
         let (client, calls) = makeClient { method, _ in
             switch method {
             case "default-execution-options": ["providerId": "codex", "model": "gpt-6", "reasoningLevel": "medium", "permissionMode": "auto"] as [String: Any]
             default: ["threadId": "thr_new", "projectId": "proj"]
             }
         }
-        _ = try await client.startStudioChat(pluginId: "studio", itemId: "pg_1", projectId: "proj", text: "About this")
         _ = try await client.workWithPage("pg_1", projectId: "proj", text: "Tidy it",
                                           choice: ExecutionChoice(providerId: "codex", model: "gpt-6"))
-        for method in ["chat.start", "pages.work"] {
-            let request = try XCTUnwrap(calls().first { $0.0 == method }?.1["request"] as? [String: Any], method)
-            XCTAssertEqual(request["model"] as? String, "gpt-6", method)
-            XCTAssertEqual(request["executionInputSources"] as? [String: String], [:], method)
-        }
+        let request = try XCTUnwrap(calls().first { $0.0 == "pages.work" }?.1["request"] as? [String: Any], "pages.work")
+        XCTAssertEqual(request["model"] as? String, "gpt-6", "pages.work")
+        XCTAssertEqual(request["executionInputSources"] as? [String: String], [:], "pages.work")
     }
 
     /// New conversation: each pick, what a picked provider or model brings

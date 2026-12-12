@@ -57,23 +57,6 @@ struct FeedCustomContent: View {
     }
 }
 
-/// A mini app card: the title and summary with Open (mini apps don't run inside the feed).
-struct FeedMiniBody: View {
-    let context: FeedContext
-    let miniId: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FeedFallbackBody(item: context.item)
-            if context.full {
-                Button { Router.shared.push(.mini(id: miniId)) } label: { Label("Open", systemImage: "square.on.square") }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("feedMiniOpen")
-            }
-        }
-    }
-}
-
 /// The text style a container gives the runs inside it.
 enum FeedHTMLStyle {
     case body, h1, h2, h3, h4, header, pre

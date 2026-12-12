@@ -9,7 +9,6 @@ struct ArtifactView: View {
     private var client: BBClient { operation.client }
     @Environment(\.dismiss) private var dismiss
     let id: String
-    @State private var chatting = false
     @State private var showingRelated = false
     @State private var artifact: Artifact?
     @State private var versions: [ArtifactVersion] = []
@@ -106,9 +105,6 @@ struct ArtifactView: View {
         .animation(.snappy, value: notice)
         .screenToolbar(artifact?.displayTitle ?? "App", actions: artifact.map(actions) ?? [])
         .sheet(isPresented: $showingRelated) { RelatedView(pluginId: "artifacts", itemId: id) }
-        .studioChat(
-            isPresented: $chatting, pluginId: "artifacts", itemId: id, title: artifact?.displayTitle ?? "Artifact",
-            projectId: artifact?.projectId)
     }
 
     // MARK: Content
@@ -266,9 +262,6 @@ struct ArtifactView: View {
         list.append(ScreenAction(id: "newThread", title: "New Thread with This", systemImage: "square.and.pencil", run: {
             operation.complete(on: app) { app.open(.compose("[\(label)](\(artifact.href)) ")) }
         }))
-        if StudioStore.shared.plugins.contains("studio") {
-            list.append(ScreenAction(id: "chat", title: "Chat About This", systemImage: "bubble.left.and.text.bubble.right", run: { chatting = true }))
-        }
         list.append(ScreenAction(id: "related", title: "Related", systemImage: "link", run: { showingRelated = true }))
         if let text, version?.isText == true, textVersion == version?.id {
             list.append(ScreenAction(id: "copy", title: "Copy Text", systemImage: "doc.on.doc", run: {

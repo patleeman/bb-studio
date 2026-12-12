@@ -9,7 +9,6 @@ enum ReplyItem: Hashable {
     case drawing(String)
     case design(String)
     case recording(String)
-    case mini(String)
     case review(String)
 
     nonisolated(unsafe) private static let idRegex = /[A-Za-z0-9_-]{1,80}/
@@ -23,7 +22,6 @@ enum ReplyItem: Hashable {
         case "drawing": self = .drawing(id)
         case "design" where BBClient.isDesignId(id): self = .design(id)
         case "recording" where id.wholeMatch(of: Self.recordingIdRegex) != nil: self = .recording(id)
-        case "mini" where MiniApp.isId(id): self = .mini(id)
         case "review" where DatasetReview.isId(id): self = .review(id)
         default: return nil
         }
@@ -31,7 +29,7 @@ enum ReplyItem: Hashable {
 
     var id: String {
         switch self {
-        case .page(let id), .drawing(let id), .design(let id), .recording(let id), .mini(let id), .review(let id): id
+        case .page(let id), .drawing(let id), .design(let id), .recording(let id), .review(let id): id
         }
     }
 
@@ -41,7 +39,6 @@ enum ReplyItem: Hashable {
         case .drawing(let id): .drawing(id: id)
         case .design(let id): .design(id: id)
         case .recording(let id): .recording(id: id)
-        case .mini(let id): .mini(id: id)
         case .review(let id): .datasetReview(id: id)
         }
     }
@@ -52,7 +49,6 @@ enum ReplyItem: Hashable {
         case .drawing: StudioKind.of("drawing")
         case .design: StudioKind.of("design")
         case .recording: StudioKind.of("recording")
-        case .mini: StudioKind.of("mini")
         case .review: StudioKind.of("review")
         }
     }
@@ -188,8 +184,6 @@ struct ReplyItemCard: View {
 
     var body: some View {
         switch item {
-        case .mini(let id):
-            MiniReplyCard(id: id)
         case .review(let id):
             ReviewDirectiveCard(reviewId: id)
         default:
@@ -376,8 +370,8 @@ private struct ReplyItemSummaryCard: View {
             return Summary(title: title.isEmpty ? "Untitled recording" : title,
                 detail: "\(length) · \(words) word\(words == 1 ? "" : "s")",
                 preview: .recording(RecordingPreview(output)))
-        case .mini, .review:
-            // `MiniReplyCard` and `ReviewDirectiveCard` render their own cards.
+        case .review:
+            // `ReviewDirectiveCard` renders its own card.
             return nil
         }
     }

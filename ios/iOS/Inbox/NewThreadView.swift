@@ -9,15 +9,6 @@ import SwiftUI
 /// thread on the project's defaults. A screen of its own: Home pushes it
 /// (`Route.newConversation`), and `NewThreadSheet` holds it for the sheets.
 /// With `keepsDraft`, its message and setup are kept under the Bot it's with (`NewConversationDraft`).
-///
-/// Home's New conversation (`keepsDraft`) starts every chat with a profile,
-/// as the desktop's New page: Instant, Work and any others from Settings ›
-/// Profiles (`profiles.get`), on the default one each time it opens (⌘N on
-/// an open New goes back to it; Shift+Tab moves to the next). A read-only
-/// profile (Instant) starts its chat through Studio (`ask.start`), which
-/// decides how it runs; the chips give way to its recent chats. Another
-/// profile starts the Bot's conversation (or a plain thread) as before, on
-/// the profile's model and permission.
 struct NewThreadView: View {
     @EnvironmentObject private var app: AppModel
     private let operation = ServerOperation()
@@ -27,21 +18,10 @@ struct NewThreadView: View {
     /// The project a plain thread last started in; a Bot's conversation starts in its Main's project.
     @AppStorage(ServerScope.key("newThreadProjectId"), store: AppGroup.defaults) private var savedProjectId = ""
     @ObservedObject private var spaces = BotSpacesStore.shared
-    @ObservedObject private var profileStore = AskProfilesStore.shared
-    /// The profile picked here; nil is the default for New.
-    @State private var profileId: String?
-    /// A read-only profile's recent chats (those matching what's typed); nil until they load.
-    @State private var chats: [AskChat]?
-    /// The Bot New was opened for: a profile's "primary" Bot.
+    /// The Bot New was opened for.
     private let shownBotId: String
-    /// True when opened from a specific bot's `+` button in the sidebar (switches out of read-only Instant).
+    /// True when opened from a specific bot's `+` button in the sidebar.
     private let explicitBot: Bool
-    /// Bumped to put the keyboard back in the composer after a profile switch.
-    @State private var focusRequest = 0
-    /// The profile New opened on (the draft's, else the default) was applied: once.
-    @State private var appliedProfile = false
-    /// That profile's Bot is coming in: the With switch it makes keeps the draft's picks.
-    @State private var keepPicksOnSwitch = false
     @State private var projectId = ""
     @State private var projects: [Project] = []
     /// The Bot the conversation is with; empty for a plain thread.
@@ -95,33 +75,15 @@ struct NewThreadView: View {
     private var pickableBots: [BotSpace] { BotSpaces.multiThreadBots(in: bots) }
     private var bot: BotSpace? { botId.isEmpty ? nil : pickableBots.first { $0.id == botId } }
     private var defaults: ExecutionChoice? {
-        var result = NewConversationChoice.defaults(bot: profilePreset, project: projectDefaults)
-        if let mode = profile?.permissionMode {
-            result = result ?? ExecutionChoice()
-            result?.permissionMode = mode
-        }
-        return result
+        NewConversationChoice.defaults(bot: botId.isEmpty ? nil : botPreset, project: projectDefaults)
     }
-
-    /// The profile's model (a fixed one) over the Bot's default.
-    private var profilePreset: ExecutionChoice? {
-        NewConversationProfile.preset(profile, bot: botId.isEmpty ? nil : botPreset)
-    }
-
-    /// Instant mode is retired from the UI: every new thread starts as a clean regular thread in Threads (or the chosen Bot).
-    private var usesProfiles: Bool { false }
-    private var profileSettings: AskProfileSettings? { nil }
-    private var profile: AskProfile? { nil }
-    private var instant: Bool { false }
-    private var instantQuery: String { "" }
 
     /// A chat, not a form: an empty conversation with the composer at the
     /// bottom, on the keyboard while it shows, saying who it's with. The
     /// chips are set to the defaults, so most conversations need only a message.
     var body: some View {
-        NewConversationStage(bot: bot, profile: profile, chats: chats, searching: !instantQuery.isEmpty, open: openChat)
+        NewConversationGreeting(bot: bot)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, instant ? 12 : 0)
             .contentShape(.rect)
             .onTapGesture { focused = false }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
@@ -130,8 +92,7 @@ struct NewThreadView: View {
             .onAppear {
                 sanitizeSingleThreadBot()
                 restoreDraft()
-                // On landing, as on the desktop's New page; with profiles, again once the page has drawn.
-                if usesProfiles { settleFocus() } else { focused = true }
+                focused = true
                 // There's no thread to send to yet: what you say goes in the message.
                 let insert: (String) -> Void = { spoken in text = TalkDraft.finished(spoken, typed: &talkTyped, draft: text) }
                 talk.insert = insert
@@ -163,111 +124,11 @@ struct NewThreadView: View {
                     projectDefaults = (try? await client.projectDefaults(projectId)) ?? nil
                 },
                 options: loadOptions))
-            .modifier(NewThreadProfileLoads(on: usesProfiles, query: InstantQuery(on: instant, text: instantQuery),
-                profiles: loadProfiles, chats: loadChats, newRequest: { backToDefault() }))
-    }
-
-    // MARK: Profiles
-
-    private func loadProfiles() async {
-        // The draft first: its profile is the one New opens on.
-        restoreDraft()
-        await profileStore.load(client)
-        // That profile's Bot, once (a draft's picks stay): New opens with it.
-        // When opened from a bot's `+` button (`explicitBot`), keep that botId and switch out of read-only Instant if a writable profile exists.
-        guard !appliedProfile, let profile else { return }
-        appliedProfile = true
-        if explicitBot {
-            if profile.readOnly {
-                if let writable = profileSettings?.profiles.first(where: { !$0.readOnly }) {
-                    profileId = writable.id
-                    apply(writable, resetPicks: false, preserveBot: true)
-                }
-            } else {
-                apply(profile, resetPicks: false, preserveBot: true)
-            }
-        } else {
-            apply(profile, resetPicks: false)
-        }
-        settleFocus()
-    }
-
-    /// The recent Instant chats, or those matching what's typed, a moment after typing stops.
-    private func loadChats() async {
-        guard instant else { return }
-        let query = instantQuery
-        if !query.isEmpty {
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-        }
-        guard let list = try? await client.askList(query: query), !Task.isCancelled else { return }
-        chats = list
-    }
-
-    /// Another profile: its own model shows (the picks start over) and, for one that can change things, its Bot.
-    private func pick(_ id: String) {
-        guard let next = profileSettings?.profile(id) else { return }
-        let changed = next.id != profile?.id
-        profileId = id
-        if changed { apply(next, resetPicks: true) }
-        settleFocus()
-    }
-
-    /// The composer keeps the keyboard through a profile switch, as on the
-    /// desktop: asked now, and again once the switch has drawn and a menu
-    /// that closed has let go, since either can take it.
-    private func settleFocus() {
-        focused = true
-        focusRequest += 1
-        Task {
-            for delay in [150, 450] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                focused = true
-                focusRequest += 1
-            }
-        }
     }
 
     private func sanitizeSingleThreadBot() {
         guard !botId.isEmpty, let current = bots.first(where: { $0.id == botId }), current.isSingleThread else { return }
         botId = BotSpaces.initialNewConversationBotId(requested: botId, shown: shownBotId, bots: bots)
-    }
-
-    private func apply(_ profile: AskProfile, resetPicks: Bool, preserveBot: Bool = false) {
-        if resetPicks { picks = ExecutionChoice() }
-        guard !profile.readOnly, !preserveBot else { return }
-        let rawWanted = NewConversationProfile.botId(profile, shown: shownBotId)
-        let wanted = BotSpaces.initialNewConversationBotId(requested: rawWanted, shown: shownBotId, bots: bots)
-        // A Bot this server doesn't list: stay with the one shown.
-        guard wanted.isEmpty || bots.isEmpty || pickableBots.contains(where: { $0.id == wanted }) else { return }
-        if botId != wanted {
-            if !resetPicks { keepPicksOnSwitch = true }
-            botId = wanted
-        }
-    }
-
-    /// Shift+Tab: the next profile, as on the desktop.
-    private var nextProfile: (() -> Void)? {
-        guard let settings = profileSettings, settings.profiles.count > 1 else { return nil }
-        return {
-            guard let next = settings.next(after: profile?.id) else { return }
-            pick(next)
-        }
-    }
-
-    /// ⌘N while New shows: the default profile again, the composer focused.
-    private func backToDefault() {
-        if let fallback = profileSettings?.defaultProfile, fallback.id != profile?.id {
-            profileId = nil
-            apply(fallback, resetPicks: true)
-        } else {
-            profileId = nil
-        }
-        settleFocus()
-    }
-
-    /// A recent chat's row: the chat, or the thread it became.
-    private func openChat(_ chat: AskChat) {
-        if let started { started(chat.opens, nil) } else { app.open(.conversation(chat.opens)) }
     }
 
     /// Once: the kept draft, with any text this screen was opened with after
@@ -286,7 +147,6 @@ struct NewThreadView: View {
             return
         }
         picks = kept.picks
-        if usesProfiles { profileId = kept.profileId }
         if let project = kept.projectId {
             projectId = project
             seededFor = botId
@@ -298,19 +158,12 @@ struct NewThreadView: View {
 
     private var keepingDraft: Bool { keepsDraft && restored && !sent }
 
-    /// Where the draft waits. The With chip's Bot owns the message; a
-    /// profile with a Bot of its own (Chores: Home) or none (Instant) keeps
-    /// it under the Bot New was opened for, so New opens on it again, with
-    /// its profile.
-    private var draftBotId: String {
-        if let profile, profile.bot != "primary" { return shownBotId }
-        return botId
-    }
+    /// Where the draft waits: the With chip's Bot owns the message.
+    private var draftBotId: String { botId }
 
-    /// Another Bot: the picks start over on its default, unless the profile
-    /// New opened on brought it (the draft's picks stay).
+    /// Another Bot: the picks start over on its default.
     private func botChanged() {
-        if keepPicksOnSwitch { keepPicksOnSwitch = false } else { picks = ExecutionChoice() }
+        picks = ExecutionChoice()
     }
 
     private func saveDraftText() {
@@ -330,8 +183,7 @@ struct NewThreadView: View {
 
     private var setup: NewConversationDraft.Setup {
         .init(picks: picks, projectId: projectId.isEmpty ? nil : projectId,
-              workspace: workspace == "default" ? nil : workspace, baseBranch: baseBranch.isEmpty ? nil : baseBranch,
-              profileId: usesProfiles ? profileId : nil)
+              workspace: workspace == "default" ? nil : workspace, baseBranch: baseBranch.isEmpty ? nil : baseBranch)
     }
 
     /// The draft's Bot changed (the With chip picked another): the message
@@ -389,7 +241,7 @@ struct NewThreadView: View {
                 text: $text, focused: $focused, attachments: $attachments,
                 placeholder: TalkIndicator.placeholder(talk) ?? (bot.map { "Message \($0.name)" } ?? "Ask anything…"),
                 dictate: { talk.startDictation() }, talk: talk, clear: true, dictation: dictation,
-                compact: true, micTint: look.micTint, attaches: true, shiftTab: nil, focusRequest: focusRequest
+                compact: true, micTint: look.micTint, attaches: true, shiftTab: nil
             ) {
                 agentMenu
             } send: {
@@ -416,12 +268,6 @@ struct NewThreadView: View {
     /// A message, a project and a model: a provider's models still loading
     /// (or failed) leave none to name, and BB takes no empty model.
     private var canStart: Bool {
-        // Until the profiles answer (or fail), which profile this starts with isn't known: a cold open can't start a Bot's conversation by mistake.
-        if usesProfiles && !profileStore.settled { return false }
-        if instant {
-            return !instantQuery.isEmpty && attachments.isEmpty && !starter.busy && !dictation.blocksSend
-                && AskLimits.startProblem(instantQuery) == nil
-        }
         return (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !projectId.isEmpty && !starter.busy
             && !dictation.blocksSend && choice.model != nil
     }
@@ -471,29 +317,7 @@ struct NewThreadView: View {
     }
 
     private func pickBot(_ next: String) {
-        let resolution = Self.resolveBotPick(next: next, currentBotId: botId, instant: instant, profiles: profileSettings?.profiles ?? [])
-        guard resolution.allowed else { return }
-        if let nextProfileId = resolution.switchToProfileId {
-            profileId = nextProfileId
-            picks = ExecutionChoice()
-        }
-        botId = resolution.botId
-    }
-
-    /// Display label for the inline bot picker chip.
-    static func botChipTitle(instant: Bool, botName: String?) -> String {
-        if instant { return "No bot" }
-        return botName ?? "Plain thread"
-    }
-
-    /// Pure transition for picking a bot (or `""` for Plain thread) in the inline bot picker.
-    static func resolveBotPick(next: String, currentBotId: String, instant: Bool, profiles: [AskProfile]) -> (allowed: Bool, botId: String, switchToProfileId: String?) {
-        guard instant else { return (true, next, nil) }
-        guard let writable = profiles.first(where: { !$0.readOnly }) else {
-            // No writable profile exists: remain strictly read-only.
-            return (false, currentBotId, nil)
-        }
-        return (true, next, writable.id)
+        botId = next
     }
 
     private var projectChip: some View {
@@ -650,13 +474,10 @@ struct NewThreadView: View {
 
     /// The fields of `choice` BB takes as asked; it resolves the project's defaults itself.
     private var explicit: Set<ExecutionField> {
-        let preset = profilePreset?.providerId.flatMap { $0.isEmpty ? nil : $0 }
+        let preset = (botId.isEmpty ? nil : botPreset)?.providerId.flatMap { $0.isEmpty ? nil : $0 }
         let fromBot = preset != nil && (providerId.isEmpty || providerId == preset)
-        var fields = NewConversationChoice.explicit(provider: providerId, model: modelId, reasoning: reasoning, permission: permissionMode,
-                                                    fromBot: fromBot, resolved: choice)
-        // The profile's permission goes as asked, as the desktop seeds its composer with it.
-        if permissionMode.isEmpty, profile?.permissionMode != nil, choice.permissionMode != nil { fields.insert(.permissionMode) }
-        return fields
+        return NewConversationChoice.explicit(provider: providerId, model: modelId, reasoning: reasoning, permission: permissionMode,
+                                              fromBot: fromBot, resolved: choice)
     }
 
     private func resolved(model: String? = nil, reasoning: String? = nil) -> ExecutionChoice {
@@ -698,7 +519,6 @@ struct NewThreadView: View {
 
     /// Whether the conversation started; a failure leaves Send to try again.
     private func create() async -> Bool {
-        if instant, let profile { return await createInstant(profile) }
         let botId = bot?.id
         let draftBot = draftBotId
         if botId == nil { savedProjectId = projectId }
@@ -726,27 +546,6 @@ struct NewThreadView: View {
                 }
                 dismiss()
                 if let started { started(threadId, botId) } else { app.open(.conversation(threadId)) }
-            })
-            return true
-        } catch {
-            self.error = BBClient.describe(error, server: client.baseURL)
-            return false
-        }
-    }
-
-    /// An Instant chat: Studio starts it (`ask.start`) and sets up how it runs; it opens as a conversation.
-    private func createInstant(_ profile: AskProfile) async -> Bool {
-        let draftBot = draftBotId
-        do {
-            try await operation.run(currentServer: { app.serverURL }, work: { client in
-                try await client.askStart(text: instantQuery, profileId: profile.id).threadId
-            }, completion: { threadId in
-                if keepsDraft {
-                    sent = true
-                    NewConversationDraft.clear(botId: draftBot, serverURL: client.baseURL)
-                }
-                dismiss()
-                if let started { started(threadId, nil) } else { app.open(.conversation(threadId)) }
             })
             return true
         } catch {
@@ -802,7 +601,6 @@ final class StartOnce: ObservableObject {
 /// of it shows, rather than running under the bar.
 struct NewConversationGreeting: View {
     let bot: BotSpace?
-    var profile: AskProfile? = nil
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -818,13 +616,6 @@ struct NewConversationGreeting: View {
                 Text(bot.name)
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
-                profileLine
-            } else if profile != nil {
-                Text("What should we work on?")
-                    .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                profileLine
             } else {
                 Text("What should we work on?")
                     .font(.title3.weight(.semibold))
@@ -837,39 +628,6 @@ struct NewConversationGreeting: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bot.map { "New conversation with \($0.name)" } ?? "What should we work on?")
         .accessibilityIdentifier("newConversationWith")
-    }
-}
-
-extension NewConversationGreeting {
-    /// "✳ Work: A conversation with your Bot. Can change things.", as under the desktop's composer.
-    @ViewBuilder fileprivate var profileLine: some View {
-        if let profile {
-            Text(profile.label).font(.footnote.weight(.semibold))
-                + Text(profile.description.isEmpty ? "" : ": \(profile.description)").font(.footnote)
-        }
-    }
-}
-
-/// What New's recent Instant chats are loaded for: a read-only profile, and what's typed.
-private struct InstantQuery: Hashable {
-    var on: Bool
-    var text: String
-}
-
-/// New's profile loads: the profiles once it shows, the recent Instant
-/// chats for what's typed, and ⌘N again going back to the default profile.
-private struct NewThreadProfileLoads: ViewModifier {
-    let on: Bool
-    let query: InstantQuery
-    let profiles: @MainActor () async -> Void
-    let chats: @MainActor () async -> Void
-    let newRequest: @MainActor () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .task { if on { await profiles() } }
-            .task(id: query) { if on, query.on { await chats() } }
-            .onReceive(Router.shared.$newRequests.dropFirst()) { _ in if on { newRequest() } }
     }
 }
 

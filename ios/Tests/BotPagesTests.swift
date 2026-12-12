@@ -60,7 +60,6 @@ final class BotPagesTests: XCTestCase {
         XCTAssertEqual(items.first?.route, .design(id: "dsn_1"))
         XCTAssertNil(RelatedSection.route("unknown", "x_1"))
         XCTAssertEqual(RelatedSection.route("design", "dsn_1"), .design(id: "dsn_1"))
-        XCTAssertEqual(RelatedSection.route("minis", "mini_1"), .mini(id: "mini_1"))
         XCTAssertEqual(BotLibraryItem(pluginId: "talk", itemId: "rec_1", title: "R", kind: .other, updatedAt: 0).route, .recording(id: "rec_1"))
         XCTAssertEqual(BotLibraryItem(pluginId: "excalidraw", itemId: "drw_1", title: "W", kind: .whiteboard, updatedAt: 0).studioKind, "drawing")
     }

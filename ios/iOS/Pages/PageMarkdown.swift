@@ -526,7 +526,6 @@ struct EmbedCard: View {
         case "talk": .recording(id: ref.id)
         case "pages": .page(id: ref.id)
         case "design": .design(id: ref.id)
-        case "minis": .mini(id: ref.id)
         default: nil
         }
     }
@@ -534,7 +533,7 @@ struct EmbedCard: View {
     /// The add-on item an embed points at: an id for a known kind, `pluginId:id` for "item".
     static func studioRef(_ kind: String, _ target: String) -> (pluginId: String, id: String)? {
         guard !target.isEmpty else { return nil }
-        if kind == "app" { return (MiniApp.isId(target) ? "minis" : "artifacts", target) }
+        if kind == "app" { return ("artifacts", target) }
         if let pluginId = studioPlugins[kind] { return (pluginId, target) }
         guard kind == "item", let split = target.firstIndex(of: ":"), split != target.startIndex,
             target.index(after: split) != target.endIndex

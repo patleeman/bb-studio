@@ -38,16 +38,8 @@ struct ArchivePageView: View {
     @State private var error: String?
     @State private var query = ""
     @State private var filter: ArchivePage.Filter = .all
-    /// Studio's Recently deleted; empty on a Studio without it.
-    @State private var deleted: [DeletedConversation] = []
-    /// Restores on their way: one tap each.
-    @State private var restoring: Set<String> = []
 
     private var data: ArchiveData? { load.value }
-    private var shownDeleted: [DeletedConversation] {
-        guard filter == .all else { return [] }
-        return query.isEmpty ? deleted : deleted.filter { $0.title.localizedCaseInsensitiveContains(query) }
-    }
     private var scope: String { "\(app.client.baseURL.absoluteString)|\(botId ?? "")" }
 
     var body: some View {
@@ -70,10 +62,7 @@ struct ArchivePageView: View {
                     ForEach(shown.workers) { workerRow($0) }
                 } header: { Text(filter == .failed ? "Failed workers" : "Workers") }
             }
-            if !shownDeleted.isEmpty {
-                RecentlyDeletedSection(rows: shownDeleted, restoring: restoring) { threadId in Task { await restore(threadId) } }
-            }
-            if data != nil, shown.conversations.isEmpty, shown.workers.isEmpty, shownDeleted.isEmpty {
+            if data != nil, shown.conversations.isEmpty, shown.workers.isEmpty {
                 Section {
                     ContentUnavailableView(ArchivePage.emptyText(query: query, filter: filter), systemImage: "archivebox")
                 }
@@ -94,11 +83,9 @@ struct ArchivePageView: View {
         .screenToolbar("Archive", actions: [], displayMode: .large)
         .refreshable {
             await load.reload()
-            await loadDeleted()
         }
         .task(id: scope) {
             start()
-            await loadDeleted()
         }
         .accessibilityIdentifier("archive-page")
     }
@@ -193,20 +180,6 @@ struct ArchivePageView: View {
         refresh()
         error = nil
         await load.reload()
-        await loadDeleted()
-    }
-
-    private func loadDeleted() async {
-        deleted = (try? await app.client.recentlyDeleted(botId: botId)) ?? []
-    }
-
-    private func restore(_ threadId: String) async {
-        guard restoring.insert(threadId).inserted else { return }
-        defer { restoring.remove(threadId) }
-        do {
-            try await app.client.restoreDeleted(threadId: threadId)
-            await reopened()
-        } catch { self.error = "It didn't restore: " + BBClient.describe(error) }
     }
 
     private func start() {
@@ -214,39 +187,6 @@ struct ArchivePageView: View {
         let botId = botId
         load.describe = { BBClient.describe($0, server: client.baseURL) }
         load.run(key: scope) { try await client.botArchive(botId: botId) }
-    }
-}
-
-/// The Archive's Recently deleted (Studio's soft delete): each conversation
-/// with when it goes for good, and Restore.
-private struct RecentlyDeletedSection: View {
-    let rows: [DeletedConversation]
-    let restoring: Set<String>
-    let restore: (String) -> Void
-
-    var body: some View {
-        Section {
-            ForEach(rows) { row in
-                HStack(spacing: 12) {
-                    Image(systemName: "trash").foregroundStyle(.secondary).frame(width: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.title).lineLimit(1)
-                            .accessibilityIdentifier("archive-deleted-\(row.threadId)")
-                        Text("Deleted \(MemoryFormat.shortDate(row.deletedAt)) · \(row.left())")
-                            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    Button(restoring.contains(row.threadId) ? "Restoring…" : "Restore") { restore(row.threadId) }
-                        .buttonStyle(.borderless)
-                        .disabled(restoring.contains(row.threadId))
-                        .accessibilityIdentifier("deletedRestore-\(row.threadId)")
-                }
-            }
-        } header: {
-            Text("Recently deleted")
-        } footer: {
-            Text("Each one goes for good, with its workers, when its days run out.")
-        }
     }
 }
 

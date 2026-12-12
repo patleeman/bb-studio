@@ -38,18 +38,6 @@ final class RPCFallbackTests: XCTestCase {
         XCTAssertEqual(paths, ["/api/v1/plugins/thread-list/rpc/listPreferences"])
     }
 
-    func testItemChatFailureSurfacesStudiosError() async throws {
-        let (failing, calls) = client { _ in (500, Data(#"{"ok":false,"error":{"message":"boom"}}"#.utf8)) }
-        do {
-            _ = try await failing.lastStudioChat(pluginId: "artifacts", itemId: "a1")
-            XCTFail("A failing Studio must throw")
-        } catch {
-            XCTAssertEqual((error as? BBError)?.message, "boom")
-        }
-        let paths = await calls.paths
-        XCTAssertEqual(paths.count, 1)
-    }
-
     @MainActor
     func testMissingPagesPluginSaysToInstallItInsteadOfRawServerText() async {
         let original = BBClient.storedServerURL

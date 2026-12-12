@@ -165,9 +165,8 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
     }
 
     /// The confirm: it names the conversation and its workers, Cancel keeps
-    /// it, and Delete works only after the pause. Studio keeps it in Recently
-    /// deleted, and Archive restores it.
-    func testTheThreadMenuDeletesAfterASecondStepAndArchiveRestoresIt() {
+    /// it, and Delete works only after the pause.
+    func testTheThreadMenuDeletesAfterASecondStep() {
         launch()
         openConversations()
         row("thr_demo_interview").tap()
@@ -181,8 +180,8 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "it asks first")
         XCTAssertTrue(app.staticTexts["Delete “Launch prep”?"].exists, "naming the conversation")
         let message = app.staticTexts["deleteMessage"]
-        XCTAssertTrue(message.waitForLabel(prefix: "Deletes “Launch prep” and its 1 worker. You can restore it from Archive for 30 days."),
-                      "its worker, and that it can come back: \(message.label)")
+        XCTAssertTrue(message.waitForLabel(prefix: "Deletes “Launch prep” and its 1 worker. This can't be undone."),
+                      "its worker, and permanent: \(message.label)")
         let confirm = app.buttons["confirmDelete"]
         XCTAssertFalse(confirm.isEnabled, "Delete waits before it works")
         shot("6-thread-confirm")
@@ -199,36 +198,6 @@ final class ConversationRemoveUITests: ServerIsolatedUITestCase {
         backOnHome("the deleted conversation closes")
         openConversations()
         XCTAssertFalse(row("thr_demo_interview").waitForExistence(timeout: 3), "and is gone from the list")
-
-        openArchive()
-        XCTAssertTrue(app.staticTexts["archive-deleted-thr_demo_interview"].waitForExistence(timeout: 15), "it's in Recently deleted")
-        shot("7-recently-deleted")
-        app.buttons["deletedRestore-thr_demo_interview"].tap()
-        XCTAssertTrue(app.staticTexts["archive-deleted-thr_demo_interview"].waitForNonExistence(timeout: 10), "Restore takes it out")
-        app.goToConversations()
-        openConversations()
-        XCTAssertTrue(row("thr_demo_interview").waitForExistence(timeout: 15), "and back in Conversations")
-    }
-
-    /// A Studio without Recently deleted: the same confirm says it's for good, and BB deletes it.
-    func testAnOlderStudioDeletesForGood() {
-        launch(["-qaNoSoftDelete"])
-        openConversations()
-        row("thr_demo_interview").tap()
-        openMore()
-        app.menuItem("Delete conversation…").tap()
-        let message = app.staticTexts["deleteMessage"]
-        XCTAssertTrue(message.waitForLabel(prefix: "Deletes “Launch prep” and its 1 worker. This can't be undone."), "for good: \(message.label)")
-        let confirm = app.buttons["confirmDelete"]
-        XCTAssertFalse(confirm.isEnabled, "Delete waits before it works")
-        let armed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: confirm)
-        XCTAssertEqual(XCTWaiter.wait(for: [armed], timeout: 12), .completed)
-        confirm.tap()
-        backOnHome("the deleted conversation closes")
-        openConversations()
-        XCTAssertFalse(row("thr_demo_interview").waitForExistence(timeout: 3), "and is gone")
-        openArchive()
-        XCTAssertFalse(app.staticTexts["archive-deleted-thr_demo_interview"].waitForExistence(timeout: 3), "with no Recently deleted")
     }
 
     func testTheThreadMenuArchives() {

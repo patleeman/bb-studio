@@ -48,7 +48,6 @@ struct BotLibraryItem: Equatable, Identifiable {
         case "excalidraw": .drawing(id: itemId)
         case "artifacts": .artifact(id: itemId)
         case "design": .design(id: itemId)
-        case "minis": .mini(id: itemId)
         default: href.flatMap(Route.init(href:))
         }
     }
@@ -61,7 +60,6 @@ struct BotLibraryItem: Equatable, Identifiable {
         case "excalidraw": "drawing"
         case "artifacts": "artifact"
         case "design": "design"
-        case "minis": "mini"
         default: type ?? "other"
         }
     }

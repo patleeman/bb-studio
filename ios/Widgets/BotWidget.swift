@@ -373,7 +373,6 @@ struct BotWidgetView: View {
     private var family: WidgetFamily { shownFamily ?? widgetFamily }
     private var entry: BotEntry { snapshot.serverURL == ServerScope.selectedURL ? snapshot : .placeholder }
 
-    private var talkURL: URL { WidgetText.link("bot-talk" + (entry.botId.map { "/\($0)" } ?? ""), serverURL: entry.serverURL) }
     private var openURL: URL { WidgetText.link("bot" + (entry.botId.map { "/\($0)" } ?? ""), serverURL: entry.serverURL) }
     /// The header's status: needs you, else the Bot's presence ("Working · 2 workers").
     private var status: String {
@@ -394,9 +393,9 @@ struct BotWidgetView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                Image(systemName: entry.approval != nil ? "hand.raised.fill" : "mic.fill").font(.title3)
+                Image(systemName: entry.approval != nil ? "hand.raised.fill" : "bubble.left.fill").font(.title3)
             }
-            .widgetURL(entry.approval != nil ? openURL : talkURL)
+            .widgetURL(openURL)
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
@@ -464,14 +463,6 @@ struct BotWidgetView: View {
             }
             if entry.stale { Image(systemName: "wifi.slash").font(.caption2).foregroundStyle(.secondary) }
             Spacer(minLength: 0)
-            Link(destination: talkURL) {
-                Image(systemName: "mic.fill")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(Color.red, in: .circle)
-            }
-            .accessibilityLabel("Talk to \(entry.title)")
         }
     }
 

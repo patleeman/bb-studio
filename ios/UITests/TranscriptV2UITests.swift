@@ -233,35 +233,6 @@ final class TranscriptV2UITests: ServerIsolatedUITestCase {
         finish()
     }
 
-    /// Mini cards (`-qaDuoMinis`): offline they show their placeholder, which
-    /// resizes as it loads; the chat stays at its end.
-    func testMiniCards() {
-        app.launchArguments = ["-skipPushPrompt", "YES", "-qaScrollLog", "-qaBotDemo", "duo",
-            "-qaDuoMinis", "mini_0000000000000a01,mini_0000000000000b02,mini_0000000000000c03", "-qaDark", "-qaDuoPhone", "-openURL", "bbstudio://thread/thr_botdemo01"]
-        if layout == "split" { app.launchArguments += ["-qaDuoColdWide"] }
-        app.launchOffline()
-        if !composerField.waitForExistence(timeout: 30),
-           app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'unit-tests.invalid'")).firstMatch.exists {
-            app.terminate()
-            app.launchOffline()
-        }
-        XCTAssertTrue(composerField.waitForExistence(timeout: 30))
-        if layout == "outer" { command("outer") }
-        let footer = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Mini card scrolling check 8'")).firstMatch
-        XCTAssertTrue(footer.waitForExistence(timeout: 15))
-        watch("minis: open", atEnd: true, seconds: 5)
-        steps.append("mini card frames: \(app.otherElements.matching(identifier: "miniCardFrame").count)")
-        let cards = app.descendants(matching: .any).matching(identifier: "replyItemCard").count
-        steps.append("mini cards: \(cards)")
-        if cards < 3 { failures.append("minis: only \(cards) mini cards in the reply") }
-        shot("minis")
-        command("mid")
-        record("minis: up")
-        command("bottom")
-        watch("minis: back at the end", atEnd: true)
-        finish()
-    }
-
     /// A thread opened from the Threads list (the demo lists one only
     /// beside two pages), served by the demo server: it opens at the first
     /// unread row with its divider; older pages load at the top without

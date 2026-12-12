@@ -282,34 +282,6 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertNil(HomeFeedSection.reconcileFilter(current: "email", available: []))
     }
 
-    func testNewThreadBotPickerInstantReadOnlySafety() throws {
-        let instantJSON = #"{"id":"instant","name":"Instant","icon":"ϟ","description":"","model":{"kind":"auto","fast":"","strong":""},"webSearch":true,"changes":"off","bot":"none","workspace":"none","inSidebar":false,"handOffTo":"work"}"#
-        let workJSON = #"{"id":"work","name":"Work","icon":"✳","description":"","model":{"kind":"bot"},"webSearch":true,"changes":"default","bot":"primary","workspace":"bot","inSidebar":true,"handOffTo":null}"#
-        let instant = try JSONDecoder().decode(AskProfile.self, from: Data(instantJSON.utf8))
-        let work = try JSONDecoder().decode(AskProfile.self, from: Data(workJSON.utf8))
-
-        XCTAssertEqual(NewThreadView.botChipTitle(instant: true, botName: "Ada"), "No bot")
-        XCTAssertEqual(NewThreadView.botChipTitle(instant: false, botName: "Ada"), "Ada")
-        XCTAssertEqual(NewThreadView.botChipTitle(instant: false, botName: nil), "Plain thread")
-
-        // Picking Plain thread ("") from Instant switches to Work
-        let plainFromInstant = NewThreadView.resolveBotPick(next: "", currentBotId: "bot_a", instant: true, profiles: [instant, work])
-        XCTAssertTrue(plainFromInstant.allowed)
-        XCTAssertEqual(plainFromInstant.botId, "")
-        XCTAssertEqual(plainFromInstant.switchToProfileId, "work")
-
-        // Re-picking the already-held bot ("bot_a") from Instant still exits Instant into Work
-        let sameBotFromInstant = NewThreadView.resolveBotPick(next: "bot_a", currentBotId: "bot_a", instant: true, profiles: [instant, work])
-        XCTAssertTrue(sameBotFromInstant.allowed)
-        XCTAssertEqual(sameBotFromInstant.botId, "bot_a")
-        XCTAssertEqual(sameBotFromInstant.switchToProfileId, "work")
-
-        // If only read-only profiles exist, stay strictly read-only
-        let readOnlyOnly = NewThreadView.resolveBotPick(next: "bot_a", currentBotId: "", instant: true, profiles: [instant])
-        XCTAssertFalse(readOnlyOnly.allowed)
-        XCTAssertNil(readOnlyOnly.switchToProfileId)
-    }
-
     // MARK: Bot reordering (`bot_reorder`)
 
     func testReorderBotsRPCEncodingAndDecoding() async throws {

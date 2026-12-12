@@ -226,34 +226,6 @@ final class NativeSurfacesTests: XCTestCase {
         XCTAssertEqual(input["deviceId"]?.stringValue, "DEVICE-1234")
         XCTAssertEqual(input["token"]?.stringValue, "ab12")
     }
-
-    // MARK: Voice
-
-    @MainActor
-    func testTalkToBotUsesTheShownBotsMain() throws {
-        let store = BotSpacesStore(serverURL: server)
-        store.seedForDemo(try spaces(), views: ["bot_a": try view()])
-        XCTAssertEqual(AppModel.talkThreadId(store: store, botId: nil), "thr_main")
-        store.shownBotId = "bot_b"
-        XCTAssertEqual(AppModel.talkThreadId(store: store, botId: nil), "thr_b_main")
-        XCTAssertEqual(AppModel.talkThreadId(store: store, botId: "bot_a"), "thr_main")
-        XCTAssertNil(AppModel.talkThreadId(store: BotSpacesStore(serverURL: URL(string: "https://none.invalid")!), botId: nil))
-    }
-}
-
-final class BargeInGateKeptTests: XCTestCase {
-    /// B20: a gate tuned on the controller survives the next session's start.
-    func testANewSessionKeepsTheTunedGate() {
-        var machine = LiveSessionMachine(endsLinesOnPause: true)
-        machine.gate = BargeInGate.before
-        machine.confirmWindow = 0.8
-        _ = machine.start(now: 1)
-        XCTAssertEqual(machine.gate, BargeInGate.before)
-        XCTAssertEqual(machine.confirmWindow, 0.8)
-        _ = machine.stop(now: 2)
-        _ = machine.start(now: 3)
-        XCTAssertEqual(machine.gate, BargeInGate.before)
-    }
 }
 
 private final class Recorder: @unchecked Sendable {

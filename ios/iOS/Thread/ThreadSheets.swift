@@ -107,8 +107,7 @@ extension ThreadView {
         } message: {
             Text("The agent will start its next turn without this conversation's context.")
         }
-        // Never for an Instant chat: Studio runs it; only Hand off changes it.
-        .sheet(isPresented: Binding(get: { choosingModel && !session.askLocked }, set: { choosingModel = $0 })) {
+        .sheet(isPresented: $choosingModel) {
             ExecutionSheet(threadId: model.threadId, providerId: model.thread?.providerId, handoff: handOff)
         }
         // Again after the sheet closes, in case it changed them.

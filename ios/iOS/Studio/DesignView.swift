@@ -18,7 +18,6 @@ struct DesignView: View {
     @StateObject private var model: DesignModel
     @State private var playing: DesignPlayerStart?
     @State private var sheet: DesignSheet?
-    @State private var chatting = false
     @State private var renaming = false
     @State private var deleting = false
     @State private var newName = ""
@@ -50,8 +49,6 @@ struct DesignView: View {
                 case .web: DesignWebSheet(url: app.client.baseURL.appending(path: "plugins/studio/studio/designs/\(model.id)"))
                 }
             }
-            .studioChat(isPresented: $chatting, pluginId: "design", itemId: model.id, title: model.design?.displayName ?? "Design",
-                        projectId: model.design?.projectId)
             .fullScreenCover(item: $playing) { DesignPlayer(model: model, start: $0) }
             .overlay(alignment: .top) { DesignNotice(notice: $notice) }
             .task(id: model.id) {
@@ -120,9 +117,6 @@ struct DesignView: View {
         }))
         if let threadId = design.threadId, !inWorkbench {
             list.append(ScreenAction(id: "thread", title: "Open Conversation", systemImage: Symbols.thread, run: { app.push(.thread(id: threadId)) }))
-        }
-        if studio.plugins.contains("studio") {
-            list.append(ScreenAction(id: "chat", title: "Chat About This", systemImage: "bubble.left.and.text.bubble.right", run: { chatting = true }))
         }
         list.append(ScreenAction(id: "related", title: "Related", systemImage: "link", run: { sheet = .related }))
         list.append(ScreenAction(id: "web", title: "Open in BB Web", systemImage: "safari", run: { sheet = .web }))

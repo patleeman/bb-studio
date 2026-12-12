@@ -29,8 +29,6 @@ extension ThreadView {
     var canSend: Bool {
         !(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty) && !model.sending
             && !dictation.blocksSend
-            // An Instant chat takes text only.
-            && !(session.askLocked && !attachments.isEmpty)
     }
 
     /// Sends a quick reply or starter as it is.
@@ -246,7 +244,7 @@ extension ThreadView {
         return ComposerChip.chips(
             pause: conversation.botPause, planning: model.shelf.isPlanning, goal: model.shelf.goal?.objective,
             todos: model.shelf.todos,
-            note: notes.note != nil && !editing, editing: editing, permission: editing || session.askLocked ? nil : pendingPermission,
+            note: notes.note != nil && !editing, editing: editing, permission: editing ? nil : pendingPermission,
             handingOff: handoffStatus?.working == true)
     }
 
@@ -266,7 +264,7 @@ extension ThreadView {
         case .goal: Task { await model.perform { try await $0.clearGoal($1) } }
         case .todos: showingTodos = true
         case .notes: if let note = notes.note { notes.editing = note }
-        case .permission: if !session.askLocked { choosingModel = true }
+        case .permission: choosingModel = true
         case .editing, .handingOff: break
         }
     }
@@ -337,7 +335,7 @@ extension ThreadView {
                             .padding(.trailing, 6)
                     }
                 }
-                if let pendingPermission, !editing, !session.askLocked {
+                if let pendingPermission, !editing {
                     ShelfCard(icon: "lock.shield", tint: pendingPermission == "full" ? .red : .accentColor) {
                         Button { choosingModel = true } label: {
                             Text("Next message: \(PermissionMode.label(pendingPermission))").lineLimit(1)
@@ -397,13 +395,11 @@ extension ThreadView {
                     label: ThreadNotes.expandLabel(hasNote: notes.note != nil, draftEmpty: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
                     busy: notes.expanding, disabled: dictation.blocksSend, run: expandToPage) : nil,
                 compact: true, prominentMic: compactInput, micTint: compactInput ? look.micTint : nil,
-                // An Instant chat: text only, and no model button (Studio runs it; only Hand off changes it).
-                attaches: !session.askLocked,
+                attaches: true,
                 stop: conversation != nil && model.thread?.isRunning == true && !isWorker ? { Task { await model.stop() } } : nil,
-                handsFree: conversation != nil ? { startHandsFree() } : nil,
                 top: composerTop
             ) {
-                if !compactInput && !session.askLocked {
+                if !compactInput {
                     Button { choosingModel = true } label: { ComposerSettingsLabel(title: executionLabel) }
                         .disabled(handoffStatus?.working == true)
                         .accessibilityLabel("Model & permissions")

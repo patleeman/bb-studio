@@ -27,8 +27,8 @@ final class ShellEmptyBotStateTests: XCTestCase {
         let router = Router.shared
         router.reset()
 
-        router.follow(.studio(kind: "mini", .mini(id: "mini_123")), store: store)
-        XCTAssertEqual(router.path, [.studio, .mini(id: "mini_123")])
+        router.follow(.studio(kind: "artifact", .artifact(id: "art_123")), store: store)
+        XCTAssertEqual(router.path, [.studio, .artifact(id: "art_123")])
 
         router.follow(.route(.automations), store: store)
         XCTAssertEqual(router.path.last, .automations)

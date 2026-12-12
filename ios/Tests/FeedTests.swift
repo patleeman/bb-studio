@@ -224,11 +224,6 @@ final class FeedPayloadTests: XCTestCase {
         XCTAssertEqual(content.nodes, [.element(.init(tag: "p", children: [.element(.init(tag: "strong", children: [.text("Hi")]))]))])
     }
 
-    func testCustomMiniShowsTitleAndOpen() throws {
-        guard case .mini(let id) = FeedBody(try item("custom", #"{"card":{"type":"mini","miniId":"mini_0123456789abcdef"}}"#)) else { return XCTFail() }
-        XCTAssertEqual(id, "mini_0123456789abcdef")
-    }
-
     func testMissingFieldsFallBackToTitleAndSummary() throws {
         for (kind, payload) in [("email", #"{"subject":"No sender"}"#), ("event", #"{"title":"No times"}"#),
                                 ("decision", #"{"question":"One option","options":[{"id":"a","label":"A"}]}"#),

@@ -279,10 +279,9 @@ enum MarkdownBlock {
     }
 
     static func appCard(_ directive: Directive) -> MarkdownBlock? {
-        guard ["app", "artifact", "mini"].contains(directive.name),
+        guard ["app", "artifact"].contains(directive.name),
               let id = directive.attributes["id"]?.trimmingCharacters(in: .whitespaces) else { return nil }
         if Artifact.isId(id) { return .artifact(id) }
-        if MiniApp.isId(id) { return .item(.mini(id)) }
         return nil
     }
 

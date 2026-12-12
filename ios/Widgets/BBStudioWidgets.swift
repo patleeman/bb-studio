@@ -13,7 +13,6 @@ struct BBStudioWidgets: WidgetBundle {
         WorkWidget()
         NowNextWidget()
         CaptureControl()
-        BotTalkControl()
         DictateControl()
         NewThreadControl()
     }

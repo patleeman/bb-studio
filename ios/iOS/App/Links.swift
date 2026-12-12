@@ -212,7 +212,7 @@ enum Links {
         case .page: return id.map { .route(.page(id: $0)) } ?? .elsewhere("That link names no page.")
         case .whiteboard: return id.map { .route(.drawing(id: $0)) } ?? .elsewhere("That link names no whiteboard.")
         case .design: return id.map { .route(.design(id: $0)) } ?? .elsewhere("That link names no design.")
-        case .app: return id.map { .route(.mini(id: $0)) } ?? .elsewhere("That link names no app.")
+        case .app: return id.map { .route(.artifact(id: $0)) } ?? .elsewhere("That link names no app.")
         case .artifact: return id.map { .route(.artifact(id: $0)) } ?? .elsewhere("That link names no artifact.")
         case .recording: return id.map { .route(.recording(id: $0)) } ?? .elsewhere("That link names no recording.")
         case .review: return id.map { .route(.datasetReview(id: $0)) } ?? .elsewhere("That link names no review.")

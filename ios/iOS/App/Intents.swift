@@ -143,19 +143,6 @@ struct CaptureIntent: AppIntent {
     }
 }
 
-/// Kept under its old type name so shortcuts people made still run.
-struct TalkToChiefIntent: AppIntent {
-    static let title: LocalizedStringResource = "Talk to Bot"
-    static let description = IntentDescription("Start a hands-free voice session with your Bot; run it again to end it.")
-    static let openAppWhenRun = true
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        AppModel.shared.toggleBotTalk()
-        return .result()
-    }
-}
-
 struct TellChiefIntent: AppIntent {
     static let title: LocalizedStringResource = "Tell Bot"
     static let description = IntentDescription("Send a message to your Bot and hear the reply.")
@@ -203,9 +190,6 @@ struct WriteIntent: AppIntent {
 struct BBShortcuts: AppShortcutsProvider {
     // Symbol names must be literals here; they match StudioKind and Symbols.
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: TalkToChiefIntent(), phrases: ["Talk to my bot in \(.applicationName)", "Talk to my chief of staff in \(.applicationName)"], shortTitle: "Bot",
-            systemImageName: "person.crop.circle.badge.checkmark")
         AppShortcut(intent: CaptureIntent(), phrases: ["Capture in \(.applicationName)"], shortTitle: "Capture", systemImageName: "square.and.arrow.down")
         // At the limit of ten: Open page stays in the Shortcuts app's action list.
         AppShortcut(

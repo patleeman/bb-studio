@@ -54,12 +54,6 @@ final class NativePayloadContractTests: XCTestCase {
         XCTAssertEqual(detail.segments.first?.mimeType, "audio/mp4")
     }
 
-    func testChatStartEnvelope() async throws {
-        let chatClient = try client("chat-start")
-        let threadId = try await chatClient.startStudioChat(pluginId: "pages", itemId: "pg_contract", projectId: "proj_contract", text: "Discuss")
-        XCTAssertEqual(threadId, "thr_chat")
-    }
-
     func testBotSpacesPayload() async throws {
         let spaces = try await client("bot-spaces").botSpaces()
         XCTAssertEqual(spaces.currentBotId, "bot_main")

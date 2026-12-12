@@ -56,36 +56,6 @@
       "coverage": "generated method"
     },
     {
-      "file": "ios/Shared/AskProfiles.swift",
-      "plugin": "studio",
-      "method": "profiles.get",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/AskProfiles.swift",
-      "plugin": "studio",
-      "method": "ask.start",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/AskProfiles.swift",
-      "plugin": "studio",
-      "method": "ask.list",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/AskProfiles.swift",
-      "plugin": "studio",
-      "method": "ask.isAsk",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/AskProfiles.swift",
-      "plugin": "studio",
-      "method": "ask.handOff",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/Automations.swift",
       "plugin": "automations",
       "method": "automations_overview",
@@ -472,30 +442,6 @@
     {
       "file": "ios/Shared/BotConversations.swift",
       "plugin": "studio",
-      "method": "bot_delete_preview",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotConversations.swift",
-      "plugin": "studio",
-      "method": "bot_delete",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotConversations.swift",
-      "plugin": "studio",
-      "method": "bot_deleted",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotConversations.swift",
-      "plugin": "studio",
-      "method": "bot_restore",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotConversations.swift",
-      "plugin": "studio",
       "method": "bot_finish",
       "coverage": "generated method"
     },
@@ -806,12 +752,6 @@
       "coverage": "generated method"
     },
     {
-      "file": "ios/Shared/Minis.swift",
-      "plugin": "studio",
-      "method": "minis.get",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/ModelHandoff.swift",
       "plugin": "studio",
       "method": "thread_handoff_to_model",
@@ -1118,18 +1058,6 @@
       "coverage": "generated method"
     },
     {
-      "file": "ios/Shared/StudioChat.swift",
-      "plugin": "studio",
-      "method": "chat.start",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/StudioChat.swift",
-      "plugin": "studio",
-      "method": "chat.home",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/Workbench.swift",
       "plugin": "studio",
       "method": "threadWorkbenchGet",
@@ -1304,48 +1232,6 @@
       "coverage": "dynamic dispatch; runtime validation required"
     },
     {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "minis.rename",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "minis.live.close",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "minis.live.save",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "minis.live.emit",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "minis.live.result",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "call",
-      "coverage": "dynamic dispatch; runtime validation required"
-    },
-    {
-      "file": "ios/iOS/Studio/MiniAppView.swift",
-      "plugin": "studio",
-      "method": "method",
-      "coverage": "dynamic dispatch; runtime validation required"
-    },
-    {
       "file": "ios/iOS/Thread/InlineVis.swift",
       "plugin": "inline-vis",
       "method": "preparePreview",
@@ -1362,42 +1248,6 @@
       "plugin": "mobile",
       "method": "mute_set",
       "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/iOS/VoiceLive/VoiceLiveClient.swift",
-      "plugin": "studio",
-      "method": "voiceLive.state",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/VoiceLive/VoiceLiveClient.swift",
-      "plugin": "studio",
-      "method": "voiceLive.start",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/VoiceLive/VoiceLiveClient.swift",
-      "plugin": "studio",
-      "method": "voiceLive.tool",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/VoiceLive/VoiceLiveClient.swift",
-      "plugin": "studio",
-      "method": "voiceLive.event",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/VoiceLive/VoiceLiveClient.swift",
-      "plugin": "studio",
-      "method": "voiceLive.poll",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/VoiceLive/VoiceLiveClient.swift",
-      "plugin": "studio",
-      "method": "voiceLive.end",
-      "coverage": "generated method"
     }
   ]
 }

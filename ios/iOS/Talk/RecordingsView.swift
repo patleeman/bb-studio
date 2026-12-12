@@ -20,7 +20,6 @@ struct RecordingDetailView: View {
     @State private var loaded = false
     @State private var error: String?
     @State private var creatingThread = false
-    @State private var chatting = false
     @State private var confirmingDelete = false
     @State private var renaming = false
     @State private var newTitle = ""
@@ -85,9 +84,6 @@ struct RecordingDetailView: View {
             list.append(ScreenAction(id: "share", title: "Share Transcript", systemImage: "square.and.arrow.up", share: file))
         }
         list.append(ScreenAction(id: "newThread", title: "New Thread", systemImage: "square.and.pencil", run: { creatingThread = true }))
-        if StudioStore.shared.plugins.contains("studio") {
-            list.append(ScreenAction(id: "chat", title: "Chat About This", systemImage: "bubble.left.and.text.bubble.right", run: { chatting = true }))
-        }
         list.append(ScreenAction(id: "related", title: "Related", systemImage: "link", run: { showingRelated = true }))
         list.append(ScreenAction(id: "copy", title: "Copy Transcript", systemImage: "doc.on.doc", disabled: transcript.isEmpty,
                                  run: { UIPasteboard.general.string = transcript }))
@@ -122,7 +118,6 @@ struct RecordingDetailView: View {
         .onChange(of: transcript) { _, _ in writeTranscriptFile() }
         .sheet(isPresented: $creatingThread) { NewThreadSheet(text: transcript) }
         .sheet(isPresented: $showingRelated) { RelatedView(pluginId: "talk", itemId: id) }
-        .studioChat(isPresented: $chatting, pluginId: "talk", itemId: id, title: recording?.title ?? "Recording", projectId: recording?.projectId)
         .confirmationDialog("Delete this recording?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await delete() } }
         } message: {

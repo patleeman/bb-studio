@@ -204,8 +204,6 @@ struct ComposerBar<Settings: View, Send: View>: View {
     var shiftTab: (() -> Void)? = nil
     /// Bumped to put the keyboard back in the field while it's meant to be focused.
     var focusRequest = 0
-    /// "Talk hands-free", first in the "+" menu (a Bot conversation).
-    var handsFree: (() -> Void)? = nil
     /// A row pinned at the composer's top: a Bot conversation's lasting states (`ComposerChipsRow`).
     var top: AnyView? = nil
     @ViewBuilder let settings: () -> Settings
@@ -229,7 +227,7 @@ struct ComposerBar<Settings: View, Send: View>: View {
                 // One field in the same place either way: rebuilt in another
                 // branch, its text view lost the keyboard it had just taken.
                 HStack(alignment: .bottom, spacing: 2) {
-                    if oneRow && attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, handsFree: handsFree, presentation: $attachmentPicker) }
+                    if oneRow && attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, presentation: $attachmentPicker) }
                     field(top: oneRow ? 0 : 4)
                         .padding(.bottom, oneRow ? ComposerRow.lift : 0)
                         .padding(.top, oneRow ? ComposerRow.headroom : 0)
@@ -245,7 +243,7 @@ struct ComposerBar<Settings: View, Send: View>: View {
             }
             if !oneRow {
                 HStack(spacing: 2) {
-                    if attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, handsFree: handsFree, presentation: $attachmentPicker) }
+                    if attaches { AttachmentMenu(items: $attachments, symbol: "plus", tint: micTint, presentation: $attachmentPicker) }
                     settings()
                     Spacer(minLength: 4)
                     if let toPage {

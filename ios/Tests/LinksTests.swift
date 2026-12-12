@@ -124,7 +124,7 @@ final class LinksTests: XCTestCase {
     func testDestinations() {
         XCTAssertEqual(Links.destination(LinkRef(kind: .worker, id: "t")), .thread("t", worker: true))
         XCTAssertEqual(Links.destination(LinkRef(kind: .archive, id: "bot_1")), .botPage(.archive, botId: "bot_1"))
-        XCTAssertEqual(Links.destination(LinkRef(kind: .app, id: "mini_1")), .route(.mini(id: "mini_1")))
+        XCTAssertEqual(Links.destination(LinkRef(kind: .app, id: "art_1")), .route(.artifact(id: "art_1")))
         XCTAssertEqual(entity("bb://record/mem_1").map(Links.destination), .botPage(.memory, botId: nil))
         XCTAssertEqual(Links.destination(LinkRef(kind: .browser, id: "https://a.b")), .safari(URL(string: "https://a.b")!))
         XCTAssertEqual(Links.destination(LinkRef(kind: .diff, id: "a.swift")), .threadFiles)

@@ -146,7 +146,7 @@ struct RelatedSection: View {
 
     static func route(_ plugin: String, _ id: String) -> Route? {
         let segment = ["artifacts": "artifacts", "excalidraw": "drawings", "talk": "recordings", "pages": "pages",
-                       "minis": "minis", "design": "designs"][plugin]
+                       "design": "designs"][plugin]
         return segment.flatMap { Route(href: "/plugins/studio/studio/\($0)/\(id)") }
     }
 

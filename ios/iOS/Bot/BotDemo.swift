@@ -343,18 +343,6 @@ enum BotDemo {
                     text: "Duo message \(index). Review the launch checklist and keep the release notes ready.", at: Double(index) * 60_000)
             }
             let args = ProcessInfo.processInfo.arguments
-            if let at = args.firstIndex(of: "-qaDuoMinis"), args.indices.contains(at + 1) {
-                let ids = args[at + 1].split(separator: ",")
-                if ids.count == 3 {
-                    let cards = [ids[0], ids[1], ids[2], ids[0]].map { "::mini{id=\"\($0)\"}" }.joined(separator: "\n\n")
-                    let footer = (1...8).map { "Mini card scrolling check \($0)." }.joined(separator: "\n")
-                    return Fixture(bot: nil, activity: nil, thread: thread(running: false, needs: false), rows: [
-                        row(id: "duo-mini-prompt", role: "user", text: "Show the task counter, long list and note.", at: 1),
-                        row(id: "duo-mini-reply", role: "assistant", text: cards, at: 2),
-                        row(id: "duo-mini-footer", role: "assistant", text: footer, at: 3),
-                    ], interactions: [])
-                }
-            }
             let phoneBot = DuoDemo.phone ? BotInfo(name: "Juniper", avatar: "🌿", state: .active,
                 lead: ThreadLead(threadId: threadId), shape: "blob", color: "#2ba59a", role: "Keeps the launch on track.") : nil
             let duoActivity = args.contains("-qaDuoLong") ? activity(needs: true) : wideTitles ? activity(needs: false) : nil

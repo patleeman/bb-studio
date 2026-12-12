@@ -27,8 +27,6 @@ enum StateDemo {
             case Studio.Method.links: return ok(links)
             case Studio.Method.itemThreads: return ok(#"{"threads":[{"threadId":"thr_launchrev1","role":"source","state":"Launch review"}]}"#)
             case Studio.Method.comments: return ok(comments)
-            // The project's defaults fail (not RPC, so unreachable); the chat starts anyway.
-            case Studio.Method.chat_start: return ok(#"{"threadId":"\#(BotDemo.threadId)"}"#)
             default: throw URLError(.cannotConnectToHost)
             }
         }
@@ -57,7 +55,6 @@ enum StateDemo {
 /// Opens the Related sheet for `-qaStateDemo related`.
 struct StateDemoSheets: ViewModifier {
     @State private var related = false
-    @State private var chat = false
     @State private var widgets = false
 
     func body(content: Content) -> some View {
@@ -66,15 +63,12 @@ struct StateDemoSheets: ViewModifier {
                 RelatedView(pluginId: "pages", itemId: "pg_launch01").environmentObject(AppModel.shared)
             }
             .fullScreenCover(isPresented: $widgets) { WidgetsDemo() }
-            .studioChat(isPresented: $chat, pluginId: "pages", itemId: "pg_launch01", title: "Launch plan", projectId: "proj_statedemo")
             .task {
                 // Before anything it opens loads.
                 StateDemo.install(AppModel.shared)
                 StudioDemo.install()
                 related = StateDemo.variant == "related"
-                chat = StateDemo.variant == "studio-chat"
                 widgets = StateDemo.variant?.hasPrefix("widgets") == true
-                if VoiceLiveDemo.variant != nil { Router.shared.sheet = .handsFree() }
             }
             // Outermost, so the sheets above it get the app too.
             .environmentObject(AppModel.shared)

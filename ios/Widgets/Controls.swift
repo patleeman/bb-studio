@@ -14,18 +14,6 @@ struct CaptureControl: ControlWidget {
     }
 }
 
-struct BotTalkControl: ControlWidget {
-    var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "nyc.plee.bbgo.chief-talk") {
-            ControlWidgetButton(action: OpenURLIntent(URL(string: "bbstudio://bot-talk")!)) {
-                Label("Talk to Bot", systemImage: "person.crop.circle.badge.checkmark")
-            }
-        }
-        .displayName("Talk to Bot")
-        .description("Press to start talking, press again to send.")
-    }
-}
-
 struct DictateControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "nyc.plee.bbgo.dictate") {

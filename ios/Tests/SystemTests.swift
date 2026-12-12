@@ -20,16 +20,13 @@ final class SystemTests: XCTestCase {
         func card(_ line: String) -> String? {
             switch MarkdownBlock.parse(line).first {
             case .artifact(let id): "saved:" + id
-            case .item(.mini(let id)): "interactive:" + id
             default: nil
             }
         }
-        for name in ["app", "artifact", "mini"] {
+        for name in ["app", "artifact"] {
             XCTAssertEqual(card("::\(name){id=\"art_abcdefghijklmnop\"}"), "saved:art_abcdefghijklmnop", name)
-            XCTAssertEqual(card("::\(name){id=\"mini_0123456789abcdef\"}"), "interactive:mini_0123456789abcdef", name)
         }
         XCTAssertNil(card(#"::app{id="nonsense"}"#))
-        XCTAssertTrue(EmbedCard.studioRef("app", "mini_0123456789abcdef")! == ("minis", "mini_0123456789abcdef"))
         XCTAssertTrue(EmbedCard.studioRef("app", "art_abcdefghijklmnop")! == ("artifacts", "art_abcdefghijklmnop"))
     }
 

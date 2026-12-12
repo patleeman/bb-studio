@@ -400,7 +400,6 @@ extension StudioItem {
         case "excalidraw": .drawing(id: itemId)
         case "artifacts": .artifact(id: itemId)
         case "design": .design(id: itemId)
-        case "minis": .mini(id: itemId)
         case "reviews", "dataset-review", "dataset_review": .datasetReview(id: itemId)
         default: href.flatMap(Route.init(href:))
         }

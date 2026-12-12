@@ -45,49 +45,6 @@ final class UnavailableReadTests: XCTestCase {
         XCTAssertNil(result)
     }
 
-    /// Without the project's defaults there's no model to name, and BB takes no empty one: nothing is sent.
-    func testFailedDefaultsStartNothing() async throws {
-        let client = BBClient(baseURL: URL(string: "https://unavailable-defaults.invalid")!)
-        let sent = Box()
-        client.transport = { _, path, body in
-            if path.hasSuffix("default-execution-options") { return (503, Data(#"{"error":"offline"}"#.utf8)) }
-            sent.body = body
-            return (200, Data(#"{"ok":true,"result":{"threadId":"thr_standard"}}"#.utf8))
-        }
-        do {
-            _ = try await client.startStudioChat(pluginId: "studio", itemId: "a", projectId: "p", text: "Discuss")
-            XCTFail("it starts nothing")
-        } catch {
-            XCTAssertEqual((error as? BBError)?.message, "Couldn't read this project's default settings, so the chat didn't start.")
-        }
-        XCTAssertNil(sent.body)
-    }
-
-    func testReadDefaultsStartTheChat() async throws {
-        let client = BBClient(baseURL: URL(string: "https://defaults.invalid")!)
-        client.transport = { _, path, _ in
-            if path.hasSuffix("default-execution-options") { return (200, Data(#"{"providerId":"codex","model":"gpt-5"}"#.utf8)) }
-            return (200, Data(#"{"ok":true,"result":{"threadId":"thr_defaults"}}"#.utf8))
-        }
-        let threadId = try await client.startStudioChat(pluginId: "studio", itemId: "a", projectId: "p", text: "Discuss")
-        XCTAssertEqual(threadId, "thr_defaults")
-    }
-
-    func testCancelledDefaultsReadStartsNothing() async throws {
-        let client = BBClient(baseURL: URL(string: "https://cancelled-defaults.invalid")!)
-        client.transport = { _, path, _ in
-            guard path.hasSuffix("default-execution-options") else {
-                XCTFail("A cancelled start must not start work: \(path)")
-                return (200, Data(#"{"ok":true,"result":{"threadId":"thr_wrong"}}"#.utf8))
-            }
-            throw CancellationError()
-        }
-        do {
-            _ = try await client.startStudioChat(pluginId: "studio", itemId: "a", projectId: "p", text: "Discuss")
-            XCTFail("Cancellation must stop the start")
-        } catch { XCTAssertTrue(error is CancellationError) }
-    }
-
     func testBot503WithContradictoryNullDoesNotClearIdentity() async throws {
         let client = BBClient(baseURL: URL(string: "https://unavailable-bot.invalid")!)
         client.transport = { _, _, _ in

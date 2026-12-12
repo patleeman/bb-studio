@@ -90,8 +90,7 @@ enum WorkbenchTabKind: Equatable {
         case "page": self = id.map(Self.page) ?? .incomplete
         case "design": self = id.map(Self.design) ?? .incomplete
         case "whiteboard": self = id.map { .item(.drawing(id: $0)) } ?? .incomplete
-        case "app": self = id.map { .item(MiniApp.isId($0) ? .mini(id: $0) : .artifact(id: $0)) } ?? .incomplete
-        case "artifact": self = id.map { .item(.artifact(id: $0)) } ?? .incomplete
+        case "app", "artifact": self = id.map { .item(.artifact(id: $0)) } ?? .incomplete
         // Studio marks recordings `web`; the phone has its own recording screen.
         case "recording": self = id.map { .item(.recording(id: $0)) } ?? .incomplete
         case "file":
@@ -128,7 +127,6 @@ private struct WorkbenchItemTab: View {
     @ViewBuilder private var screen: some View {
         switch route {
         case .drawing(let id): DrawingView(id: id)
-        case .mini(let id): MiniAppView(id: id)
         case .artifact(let id): ArtifactView(id: id)
         case .recording(let id): RecordingDetailView(id: id)
         default: EmptyView()

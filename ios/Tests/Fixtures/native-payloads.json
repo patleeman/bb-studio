@@ -95,38 +95,6 @@
     }
   },
   {
-    "id": "chat-start",
-    "plugin": "studio",
-    "method": "chat.start",
-    "input": {
-      "item": {
-        "pluginId": "pages",
-        "id": "pg_contract"
-      },
-      "request": {
-        "projectId": "proj_contract",
-        "providerId": "claude-code",
-        "model": "claude-opus-5-5",
-        "reasoningLevel": "medium",
-        "permissionMode": "auto",
-        "executionInputSources": {},
-        "environment": {
-          "type": "project-default"
-        },
-        "input": [
-          {
-            "type": "text",
-            "text": "Discuss",
-            "mentions": []
-          }
-        ]
-      }
-    },
-    "output": {
-      "threadId": "thr_chat"
-    }
-  },
-  {
     "id": "bot-spaces",
     "plugin": "studio",
     "method": "bot_spaces",

@@ -211,7 +211,6 @@ struct WorkbenchNewTab: View {
         case .design(let id): return .init(kind: "design", id: id)
         case .drawing(let id): return .init(kind: "whiteboard", id: id)
         case .artifact(let id): return .init(kind: "artifact", id: id)
-        case .mini(let id): return .init(kind: "app", id: id)
         case .recording(let id): return .init(kind: "recording", id: id)
         default: return nil
         }

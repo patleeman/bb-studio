@@ -15,7 +15,6 @@ struct DrawingView: View {
     @State private var snapshotFile: URL?
     @State private var renaming = false
     @State private var newName = ""
-    @State private var chatting = false
     @State private var editing = false
     @State private var showingRelated = false
     @State private var openedEmptyEditor = false
@@ -33,10 +32,6 @@ struct DrawingView: View {
             newName = name
             renaming = true
         }))
-        if StudioStore.shared.plugins.contains("studio") {
-            list.append(ScreenAction(id: "chat", title: "Chat About This", systemImage: "bubble.left.and.text.bubble.right",
-                                     disabled: scene == nil, run: { chatting = true }))
-        }
         return list
     }
 
@@ -57,7 +52,6 @@ struct DrawingView: View {
         .background(Color(white: 0.98).ignoresSafeArea())
         .environment(\.colorScheme, .light)
         .screenToolbar(name, actions: actions)
-        .studioChat(isPresented: $chatting, pluginId: "excalidraw", itemId: id, title: name, projectId: nil)
         .modifier(DrawingPresentations(id: id, client: client, showingRelated: $showingRelated, editing: $editing, renaming: $renaming,
                                        newName: $newName, refresh: { await refresh() }, renamed: { name = $0 },
                                        failed: { error = $0 }))

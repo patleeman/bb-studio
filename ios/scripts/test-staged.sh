@@ -26,8 +26,6 @@ default_suites=(
   PageEditingUITests
   ThreadUITests
   BotLiveUITests
-  MiniCardUITests
-  MiniAppUITests
   NewSurfacesUITests
   StudioPagingUITests
   WorkflowUITests
@@ -117,15 +115,6 @@ fi
 
 validate_server_url "$server"
 curl -fsS "$server/health" >/dev/null || { echo "Staged BB server is not healthy at $server" >&2; exit 1; }
-
-if [[ -z "$mini_ids" ]]; then
-  if mini_ids="$(python3 -I scripts/seed-staged-minis.py "$server" 2>/dev/null)"; then
-    echo "Seeded staged mini apps: $mini_ids"
-  else
-    echo "Note: could not seed staged mini apps (continuing without TEST_RUNNER_BBGO_QA_MINI_IDS)." >&2
-    mini_ids=""
-  fi
-fi
 
 # The feed's two staged items, published by the staged thread (needs the data dir: a server this script started).
 qa_feed="${TEST_RUNNER_BBGO_QA_FEED:-}"

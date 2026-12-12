@@ -19,8 +19,6 @@ enum FeedBody {
     case brief(Studio.FeedBriefPayload)
     /// A custom HTML card, rebuilt from the allowlist off the main thread; `key` is the item's version.
     case custom(key: String, html: String)
-    /// A mini app card: the title and summary with Open.
-    case mini(String)
     case fallback
 
     init(_ item: Studio.FeedItem) {
@@ -67,7 +65,6 @@ enum FeedBody {
             return .brief(p)
         case .custom:
             guard let p = item.payload(as: Studio.FeedCustomPayload.self), case .object(let card)? = p.card else { return nil }
-            if card["type"]?.stringValue == "mini", let id = card["miniId"]?.stringValue { return .mini(id) }
             guard card["type"]?.stringValue == "html", let html = card["html"]?.stringValue, !html.isEmpty else { return nil }
             return .custom(key: "\(item.id ?? "")|\(item.updatedAt ?? 0)", html: html)
         case .unknown, nil:

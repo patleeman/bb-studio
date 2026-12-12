@@ -116,8 +116,6 @@ struct AttachmentMenu: View {
     @Binding var items: [PendingAttachment]
     var symbol = "paperclip"
     var tint: Color?
-    /// Live mode (hands-free voice) at the top: the only way in from a conversation (round 7).
-    var handsFree: (() -> Void)? = nil
     /// Optional external presentation state hosted by a stable ancestor.
     var presentation: Binding<AttachmentPickerPresentation>? = nil
     @State private var localPresentation = AttachmentPickerPresentation()
@@ -128,12 +126,6 @@ struct AttachmentMenu: View {
 
     var body: some View {
         let menu = Menu {
-            if let handsFree {
-                Section {
-                    Button(action: handsFree) { Label("Live mode", systemImage: "waveform") }
-                        .accessibilityIdentifier("composerHandsFree")
-                }
-            }
             Button { activePresentation.wrappedValue.choosingPhotos = true } label: {
                 Label("Photo Library", systemImage: "photo.on.rectangle")
             }
