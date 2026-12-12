@@ -569,7 +569,6 @@ enum BotSpacesDemo {
                     guard let worker = workers.first(where: { $0.id == threadId }) else {
                         return (400, Data(#"{"ok":false,"error":{"message":"That thread isn't a worker."}}"#.utf8))
                     }
-                    asked.append((threadId, text))
                     let owner = worker.owner.threadId
                     if var thread = threads[owner] {
                         let seq = thread.rows.count
@@ -776,7 +775,6 @@ enum BotSpacesDemo {
         /// A Bot's conversation has no parent thread, as in Studio (a thread with one is an agent's); the rest hang off Main.
         private func parent(of id: String) -> Any {
             let conversation = id == "thr_demo_kitchen" || conversations.values.contains { list in list.contains { $0.id == id } }
-                || asks.contains { $0["id"] as? String == id }
             return conversation ? NSNull() : BotDemo.threadId
         }
 
