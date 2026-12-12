@@ -35,6 +35,9 @@ const RECENT_SHOWN = 8;
 /** The Bot's Controls view (bot/<botId>/controls), with `section` scrolled to. */
 export const controlsPath = (botId: string, section?: string) => `${botPath(botId)}/controls${section ? `#${section}` : ""}`;
 export const isControlsPath = (pathname: string) => /^\/plugins\/studio\/studio\/bot\/[^/]+\/controls\/?$/.test(pathname);
+/** The Bot's Edit page (bot/<botId>/edit). */
+export const editBotPath = (botId: string) => `${botPath(botId)}/edit`;
+export const isEditBotPath = (pathname: string) => /^\/plugins\/studio\/studio\/bot\/[^/]+\/edit\/?$/.test(pathname);
 
 const firstSentence = (text: string | null | undefined) => ((text ?? "").split(/(?<=[.!?])\s/)[0] ?? "").replace(/[.!]$/, "");
 const capitalize = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) : text;

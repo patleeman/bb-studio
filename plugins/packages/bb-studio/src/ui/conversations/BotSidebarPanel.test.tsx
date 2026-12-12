@@ -25,6 +25,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_ThreadActionsContextMenu: ({ children }: { children: ReactNode }) => children,
   experimental_useProviders: () => ({ status: "ready", providers: [{ id: "claude-code", displayName: "Claude Code", logoUrl: "/logo/claude-code" }] }),
   experimental_ProviderIcon: ({ provider }: { provider: { id: string } }) => <i data-logo={provider.id} />,
+  experimental_Icon: () => null,
 }));
 vi.mock("../live", () => ({
   useLive: (method: string, input: { botId?: string }, options: { enabled?: boolean } = {}) => {
@@ -42,11 +43,6 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuItem: ({ children, onSelect }: { children: ReactNode; onSelect?: () => void }) => <div role="menuitem" onClick={() => onSelect?.()}>{children}</div>,
   DropdownMenuSeparator: () => null,
 }));
-vi.mock("./EditSpace", () => ({ EditSpace: ({ bot, onClose, stage }: { bot: { id: string; name: string }; onClose(): void; stage?: { left: number } | null }) => (
-  <section data-testid="edit-space" data-bot-id={bot.id} data-stage={stage ? String(stage.left) : ""}>
-    <button type="button" data-testid="edit-space-cancel" onClick={onClose}>Cancel</button>
-  </section>
-) }));
 vi.mock("../bot/DefaultModel", () => ({ DefaultModelDialog: ({ botId, onClose }: { botId: string; onClose(): void }) => (
   <section data-testid="default-model-dialog" data-bot-id={botId}><button type="button" data-testid="default-model-close" onClick={onClose}>Cancel</button></section>
 ) }));
@@ -528,45 +524,38 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="space-page-automations"]')).toBeNull();
   });
 
-  it("opens Edit space in the sidebar from a Bot's context menu, in place of the lists", async () => {
+  it("navigates to the Edit Bot page from a Bot's context menu while keeping sidebar lists and footer intact", async () => {
     await mount();
     const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
     await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
-    expect($('[data-testid="edit-space"]')?.dataset.botId).toBe("cos");
-    expect($('[data-testid="bot-groups"]')).toBeNull();
-    await act(async () => { $('[data-testid="edit-space-cancel"]')!.click(); });
-    expect($('[data-testid="edit-space"]')).toBeNull();
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/cos/edit" });
+    expect($('[data-testid="bot-groups"]')).not.toBeNull();
+    expect($('[data-testid="space-new"]')).not.toBeNull();
     const homeMenu = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="context-menu"]')!;
     await act(async () => { [...homeMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Home…")!.click(); });
-    expect($('[data-testid="edit-space"]')?.dataset.botId).toBe("home");
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home/edit" });
   });
 
-  it("leaves out the sidebar footer while Edit space is in the sidebar, so nothing covers its Cancel and Save", async () => {
+  it("offers Archive and Delete in non-primary Bot context menus (and hides them for the primary Bot)", async () => {
     await mount();
-    expect($('[data-testid="space-new"]')).not.toBeNull();
-    const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
-    await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
-    expect($('[data-testid="edit-space"]')!.dataset.stage).toBe("");
-    expect($('[data-testid="bot-sidebar"]')!.querySelector("footer")).toBeNull();
-    await act(async () => { $('[data-testid="edit-space-cancel"]')!.click(); });
-    expect($('[data-testid="space-new"]')).not.toBeNull();
-  });
+    const cosItems = [...$('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
+    expect(cosItems.some((text) => text?.startsWith("Archive "))).toBe(false);
+    expect(cosItems.some((text) => text?.startsWith("Delete "))).toBe(false);
 
-  it("opens Edit space over BB's main view where there is one, keeping the lists and footer in the sidebar", async () => {
-    const main = document.createElement("main");
-    main.dataset.sidebar = "inset";
-    main.getBoundingClientRect = () => ({ top: 40, left: 300, width: 900, height: 700 }) as DOMRect;
-    document.body.append(main);
-    try {
-      await mount();
-      const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
-      await act(async () => { [...cosMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Edit Chief of Staff…")!.click(); });
-      expect($('[data-testid="edit-space"]')!.dataset.stage).toBe("300");
-      expect($('[data-testid="bot-groups"]')).not.toBeNull();
-      expect($('[data-testid="space-new"]')).not.toBeNull();
-    } finally {
-      main.remove();
-    }
+    const homeMenu = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="context-menu"]')!;
+    const archiveItem = [...homeMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Archive Home")!;
+    expect(archiveItem).toBeDefined();
+    await act(async () => { archiveItem.click(); });
+    expect(state.call).toHaveBeenCalledWith("bot_archive", { botId: "home" });
+
+    state.call.mockClear();
+    const deleteItem = [...homeMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Delete Home…")!;
+    expect(deleteItem).toBeDefined();
+    await act(async () => { deleteItem.click(); });
+    const confirmButton = document.querySelector<HTMLElement>('[data-testid="bot-delete-confirm"]');
+    expect(confirmButton).not.toBeNull();
+    await act(async () => { confirmButton!.click(); });
+    expect(state.call).toHaveBeenCalledWith("bot_remove", { botId: "home" });
   });
 
   it("gives a Bot with no theme bb's plain sidebar, even when its row still carries the old tint: no background, grain or accent of its own", async () => {

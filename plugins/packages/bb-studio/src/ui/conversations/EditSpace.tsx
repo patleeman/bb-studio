@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import type { BotSpace } from "../../bot/threads-contract";
 import { errorMessage } from "../../kit/format";
 import { Button } from "../../kit/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../kit/ui/dialog";
 import { Icon } from "../../kit/ui/icon";
 import { Input } from "../../kit/ui/input";
 import { SettingsWithControl } from "../../kit/ui/settings-section";
@@ -56,7 +57,7 @@ export async function saveAppearance(call: ReturnType<typeof useCall>, botId: st
   }
 }
 
-export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace; bots?: readonly BotSpace[]; onClose(): void; stage?: StageRect | null }) {
+export function EditSpace({ bot, bots, onClose, stage = null, page = false, onRemoved }: { bot: BotSpace; bots?: readonly BotSpace[]; onClose(): void; stage?: StageRect | null; page?: boolean; onRemoved?(): void }) {
   const call = useCall();
   const stored = useLive("bot_get", { botId: bot.id }, { pollMs: 0 });
   const [model, setModel] = useState<DefaultModelChoice | null>(null);
@@ -72,6 +73,7 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
   const appMode = useAppMode();
   const glass = useGlass();
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { setAppearanceDraft(bot.id, appearance); }, [bot.id, appearance]);
   useEffect(() => () => setAppearanceDraft(bot.id, null, false), [bot.id]);
@@ -111,6 +113,64 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
     }
   };
 
+  const archiveBot = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await call("bot_archive", { botId: bot.id });
+      (onRemoved ?? onClose)();
+    } catch (cause) {
+      setError(errorMessage(cause) || `Couldn't archive ${bot.name}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteBot = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await call("bot_remove", { botId: bot.id });
+      setConfirmDelete(false);
+      (onRemoved ?? onClose)();
+    } catch (cause) {
+      setError(errorMessage(cause) || `Couldn't delete ${bot.name}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dangerZone = !bot.primary ? (
+    <div data-testid="edit-space-danger" className="mt-4 flex flex-col gap-3 border-t border-border pt-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-foreground">Archive {bot.name}</div>
+          <p className="text-xs text-muted-foreground">Stops this Bot and hides it from the sidebar. You can restore it anytime.</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" data-testid="edit-space-archive" disabled={busy} onClick={() => void archiveBot()}>Archive</Button>
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-destructive">Delete {bot.name}</div>
+          <p className="text-xs text-muted-foreground">Permanently removes this Bot and archives its conversations. Library items stay.</p>
+        </div>
+        <Button type="button" variant="destructive" size="sm" data-testid="edit-space-delete" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete…</Button>
+      </div>
+      <Dialog open={confirmDelete} onOpenChange={(open) => { if (!open && !busy) setConfirmDelete(false); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {bot.name}?</DialogTitle>
+            <DialogDescription>This permanently removes {bot.name} and archives its conversations. Pages, files, and Library items stay.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancel</Button>
+            <Button type="button" variant="destructive" size="sm" data-testid="edit-space-delete-confirm" disabled={busy} onClick={() => void deleteBot()}>Delete {bot.name}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  ) : null;
+
   const actions = (
     <>
       <Button type="button" variant="outline" size="sm" onClick={onClose}>Cancel</Button>
@@ -139,7 +199,7 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
   );
   const presenceField = (
     <SettingsWithControl label="Presence" controlPlacement="below">
-      <PresenceSection bot={{ ...bot, name: name.trim() || bot.name }} value={presence} onChange={setPresence} stageSize={stage ? 160 : 120}
+      <PresenceSection bot={{ ...bot, name: name.trim() || bot.name }} value={presence} onChange={setPresence} stageSize={stage || page ? 160 : 120}
         onAsk={async (prompt) => { const answer = await call("presence_ask", { botId: bot.id, prompt }); if (!answer.sent) throw new Error(`${bot.name} has no chat yet.`); }} />
     </SettingsWithControl>
   );
@@ -153,7 +213,7 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
   const errorLine = error ? <p role="alert" className="px-1 text-xs text-destructive">{error}</p> : null;
   const picker = (
     <ThemePicker registry={registry} mode={appMode} value={appearance} onChange={setAppearance} everyBot={everyBot} onEveryBot={setEveryBot}
-      after={<>{modelField}{errorLine}</>} actions={actions} actionsClassName={stage ? STAGE_ACTIONS : SIDEBAR_ACTIONS} />
+      after={<>{modelField}{dangerZone}{errorLine}</>} actions={actions} actionsClassName={stage ? STAGE_ACTIONS : page ? "sticky bottom-0 z-20 -mx-1 flex justify-end gap-2 border-t border-border bg-[var(--canvas,var(--background))] py-3" : SIDEBAR_ACTIONS} />
   );
   const shownTheme = resolveTheme(registry, appearance).theme;
   const title = `Edit ${bot.name}`;
@@ -163,6 +223,21 @@ export function EditSpace({ bot, bots, onClose, stage = null }: { bot: BotSpace;
       <Button type="button" variant="ghost" size="icon" aria-label="Close" data-testid="edit-space-close" className="-mr-1.5 size-7" onClick={onClose}><Icon name="X" className="size-4" /></Button>
     </header>
   );
+  if (page) {
+    return (
+      <section aria-label={title} data-testid="edit-space" className="mx-auto flex w-full max-w-[900px] flex-col gap-4 py-6">
+        <header data-testid="edit-space-title-row" className="flex items-center gap-2 border-b border-border pb-3">
+          <Button type="button" variant="ghost" size="icon" aria-label="Back" data-testid="edit-space-close" className="-ml-1.5 size-7" onClick={onClose}><Icon name="ArrowLeft" className="size-4" /></Button>
+          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
+        </header>
+        <div data-testid="edit-space-profile" className="flex flex-col gap-4 border-b border-border pb-4">
+          <div className="flex w-full max-w-sm flex-col gap-3">{nameField}{descriptionField}</div>
+          {presenceField}
+        </div>
+        {picker}
+      </section>
+    );
+  }
   if (stage) {
     return (
       <EditSpaceStage rect={stage} scene={shownTheme?.kind === "scene"}>

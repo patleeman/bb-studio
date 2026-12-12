@@ -41,6 +41,8 @@ import { Icon, Tooltip } from "../../kit/app/index";
 import { useNow } from "../../kit/app/visible-poll";
 import { noteBotThread } from "./bot-thread-owners";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
+import { Button } from "../../kit/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../kit/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
 import { dragSourceProps, refDragItem, threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { NoDragStyle } from "../../kit/ui/no-drag";
@@ -499,6 +501,8 @@ interface BotGroupSectionProps {
   assignableBots: readonly BotSpace[];
   onArchiveThread(threadId: string): void;
   onDeleteThread(threadId: string): void;
+  onArchiveBot(botId: string, botName: string): void;
+  onDeleteBot(botId: string, botName: string): void;
   botShortcutIndex?: number | null;
   modifierHeld?: boolean;
 }
@@ -510,6 +514,7 @@ const BotGroupSection = memo(function BotGroupSection({
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
   canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
   draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent, assignableBots, onArchiveThread, onDeleteThread,
+  onArchiveBot, onDeleteBot,
   botShortcutIndex = null, modifierHeld = false,
 }: BotGroupSectionProps) {
   // Skip full 15s conversation/worker polling while this bot group is collapsed.
@@ -689,6 +694,13 @@ const BotGroupSection = memo(function BotGroupSection({
               </ContextMenuSubContent>
             </ContextMenuSub>
           ) : null}
+          {!space.primary ? (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem data-testid="bot-menu-archive" onSelect={() => onArchiveBot(space.id, space.name)}>Archive {space.name}</ContextMenuItem>
+              <ContextMenuItem data-testid="bot-menu-delete" onSelect={() => onDeleteBot(space.id, space.name)} className="text-destructive focus:bg-destructive/15 focus:text-destructive">Delete {space.name}…</ContextMenuItem>
+            </>
+          ) : null}
         </ContextMenuContent>
       </ContextMenu>
       {(chooseModel || resume) && !collapsed ? (
@@ -840,7 +852,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   }, [navigate]);
   // "Studio: Show the Bot" opens threads with BB's navigation while this is mounted.
   useEffect(() => { setThreadOpener((threadId) => navigate.toThread(threadId)); return () => setThreadOpener(null); }, [navigate]);
-  useEffect(() => setLinkActionHandler("edit-space", () => { if (!bot) return false; setEditing(bot.id); return true; }), [bot]);
+  useEffect(() => setLinkActionHandler("edit-space", () => { if (!bot) return false; navigate.toPluginPanel("studio", { subPath: `bot/${encodeURIComponent(bot.id)}/edit` }); onNavigate(); return true; }), [bot, navigate, onNavigate]);
   useEffect(() => watchNewThreadArrivals(), []);
 
   const handleLand = useCallback((target: string, main: string | null) => {
@@ -986,6 +998,31 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't delete thread."); },
     );
   }, [call, sdk, spaces]);
+
+  const [deletingBot, setDeletingBot] = useState<{ id: string; name: string } | null>(null);
+  const [deletingBotBusy, setDeletingBotBusy] = useState(false);
+
+  const handleArchiveBot = useCallback((botId: string, botName: string) => {
+    void call("bot_archive", { botId }).then(
+      () => { list.refresh(); spaces.refresh(); toast.success(`Archived ${botName}`); },
+      (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't archive ${botName}.`); },
+    );
+  }, [call, list, spaces]);
+
+  const handleConfirmDeleteBot = useCallback(() => {
+    if (!deletingBot || deletingBotBusy) return;
+    setDeletingBotBusy(true);
+    const target = deletingBot;
+    void call("bot_remove", { botId: target.id }).then(
+      () => {
+        setDeletingBot(null);
+        list.refresh();
+        spaces.refresh();
+        toast.success(`Deleted ${target.name}`);
+      },
+      (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't delete ${target.name}.`); },
+    ).finally(() => setDeletingBotBusy(false));
+  }, [deletingBot, deletingBotBusy, call, list, spaces]);
 
   const handleRestoreArchived = useCallback((botId: string, botName: string) => {
     setRestoringId(botId);
@@ -1247,8 +1284,10 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onOpenWorker={openWorker}
                 onPrefetchThread={prefetchThread}
                 onHandled={markHandled}
-                onEdit={(id) => { setCurrentBot(id); setEditing(id); }}
+                onEdit={(id) => { setCurrentBot(id); toPanel(`bot/${encodeURIComponent(id)}/edit`); }}
                 onSettings={(id) => { setCurrentBot(id); toPanel(`bot/${encodeURIComponent(id)}/controls`); }}
+                onArchiveBot={handleArchiveBot}
+                onDeleteBot={(id, name) => setDeletingBot({ id, name })}
                 onDefaultModel={(id) => setPickingModel(id)}
                 onResume={handleResume}
                 onTheme={applyTheme}
@@ -1355,6 +1394,18 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         <div className="flex-1" />
       </div>
       {pickingModel ? <DefaultModelDialog key={pickingModel} botId={pickingModel} onClose={() => setPickingModel(null)} /> : null}
+      <Dialog open={!!deletingBot} onOpenChange={(open) => { if (!open && !deletingBotBusy) setDeletingBot(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {deletingBot?.name}?</DialogTitle>
+            <DialogDescription>This permanently removes {deletingBot?.name} and archives its conversations. Pages, files, and Library items stay.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" disabled={deletingBotBusy} onClick={() => setDeletingBot(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" size="sm" data-testid="bot-delete-confirm" disabled={deletingBotBusy} onClick={handleConfirmDeleteBot}>Delete {deletingBot?.name}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {editingInSidebar ? null : (
         <footer className={glass ? "-mx-1.5 flex shrink-0 items-center gap-1 px-2 py-1.5" : "sticky bottom-0 z-10 -mx-1.5 flex items-center gap-1 border-t border-border px-2 py-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }} data-studio-no-drag="all">
           <button type="button" data-testid="space-new" aria-label="New bot" onClick={() => toPanel("bot/new")}
