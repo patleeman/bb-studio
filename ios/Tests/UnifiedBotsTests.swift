@@ -804,16 +804,16 @@ final class UnifiedBotsTests: XCTestCase {
         // thr_old is archived -> not counted.
         // thr_plain is top-level unread -> +1.
         // Total unique = 3.
-        let view = try JSONDecoder().decode(BotThreadsView.self, from: Data(#"""
+        let view = BotThreadsView(try JSONDecoder().decode(Studio.BotThreadsViewOutput.self, from: Data(#"""
         {
           "botId": "bot_a",
           "conversations": [
-            {"threadId":"thr_main","title":"Main","updatedAt":200,"running":false,"isMain":true,"needsYou":{"reason":"Approve"}},
-            {"threadId":"thr_other","title":"Other","updatedAt":100,"running":false,"isMain":false}
+            {"threadId":"thr_main","title":"Main","isMain":true,"forkedFrom":null,"projectId":"p1","updatedAt":200,"latest":null,"running":false,"needsYou":{"reason":"Approve","at":100},"mirrored":false},
+            {"threadId":"thr_other","title":"Other","isMain":false,"forkedFrom":null,"projectId":"p1","updatedAt":100,"latest":null,"running":false,"needsYou":null,"mirrored":false}
           ],
           "workers": []
         }
-        """#.utf8))
+        """#.utf8)))
 
         let threads = [unreadMain, pendingChild, unreadChild, archivedUnread, unreadStandalone]
         let count = AppBadge.computeBadgeCount(threads: threads, views: ["bot_a": view], serverNeedsYou: 1)
@@ -832,14 +832,21 @@ final class UnifiedBotsTests: XCTestCase {
     }
 
     func testWorkerNestSummaryCountsRunnersAndLiveStatuses() throws {
-        let workers = try JSONDecoder().decode([BotWorker].self, from: Data(#"""
-        [
-          {"threadId":"w1","title":"Comms · Runner","status":"done","updatedAt":100,"ownerThreadId":"thr_main","schedule":{"label":"daily 7 AM","nextRunAt":200}},
-          {"threadId":"w2","title":"Home · Runner","status":"running","updatedAt":120,"ownerThreadId":"thr_main","schedule":{"label":"2x daily","nextRunAt":250}},
-          {"threadId":"w3","title":"Needs input","status":"needsYou","updatedAt":130,"ownerThreadId":"thr_main"},
-          {"threadId":"w4","title":"Broken","status":"failed","updatedAt":140,"ownerThreadId":"thr_main"}
-        ]
-        """#.utf8))
+        let view = BotThreadsView(try JSONDecoder().decode(Studio.BotThreadsViewOutput.self, from: Data(#"""
+        {
+          "botId": "bot_a",
+          "conversations": [
+            {"threadId":"thr_main","title":"Main","isMain":true,"forkedFrom":null,"projectId":"p1","updatedAt":200,"latest":null,"running":false,"needsYou":null,"mirrored":false}
+          ],
+          "workers": [
+            {"threadId":"w1","title":"Comms · Runner","status":"done","updatedAt":100,"ownerConversationId":"thr_main","schedule":{"label":"daily 7 AM","nextRunAt":200}},
+            {"threadId":"w2","title":"Home · Runner","status":"running","updatedAt":120,"ownerConversationId":"thr_main","schedule":{"label":"2x daily","nextRunAt":250}},
+            {"threadId":"w3","title":"Needs input","status":"needs-you","updatedAt":130,"ownerConversationId":"thr_main"},
+            {"threadId":"w4","title":"Broken","status":"failed","updatedAt":140,"ownerConversationId":"thr_main"}
+          ]
+        }
+        """#.utf8)))
+        let workers = view.workers
         let nests = BotWorkerNests.make(conversations: ["thr_main"], workers: workers)
         let nest = try XCTUnwrap(nests.nests["thr_main"])
         let summary = WorkerNestSummary.from(nest.nodes)
@@ -858,19 +865,19 @@ final class UnifiedBotsTests: XCTestCase {
     }
 
     func testHomeBotHeaderIndicatorsReflectsRunningNeedsYouAndUnread() throws {
-        let view = try JSONDecoder().decode(BotThreadsView.self, from: Data(#"""
+        let view = BotThreadsView(try JSONDecoder().decode(Studio.BotThreadsViewOutput.self, from: Data(#"""
         {
           "botId": "bot_a",
           "conversations": [
-            {"threadId":"thr_1","title":"Main","updatedAt":200,"running":true,"isMain":true},
-            {"threadId":"thr_2","title":"Review","updatedAt":190,"running":false,"isMain":false,"needsYou":{"reason":"Check"}},
-            {"threadId":"thr_3","title":"Updates","updatedAt":180,"running":false,"isMain":false}
+            {"threadId":"thr_1","title":"Main","isMain":true,"forkedFrom":null,"projectId":"p1","updatedAt":200,"latest":null,"running":true,"needsYou":null,"mirrored":false},
+            {"threadId":"thr_2","title":"Review","isMain":false,"forkedFrom":null,"projectId":"p1","updatedAt":190,"latest":null,"running":false,"needsYou":{"reason":"Check","at":100},"mirrored":false},
+            {"threadId":"thr_3","title":"Updates","isMain":false,"forkedFrom":null,"projectId":"p1","updatedAt":180,"latest":null,"running":false,"needsYou":null,"mirrored":false}
           ],
           "workers": [
-            {"threadId":"w_1","title":"Runner","status":"running","updatedAt":200,"ownerThreadId":"thr_1"}
+            {"threadId":"w_1","title":"Runner","status":"running","updatedAt":200,"ownerConversationId":"thr_1"}
           ]
         }
-        """#.utf8))
+        """#.utf8)))
         let states: [String: ThreadLiveState] = [
             "thr_3": ThreadLiveState(unread: true, running: false, needsInput: false, failed: false),
         ]
