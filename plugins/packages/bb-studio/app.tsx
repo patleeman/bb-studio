@@ -1,5 +1,6 @@
 import { useStudioPageTitle } from "./src/ui/page-bar";
 import { ApprovalCard } from "./src/ui/conversations/ApprovalCard";
+import { TerminalCard } from "./src/ui/TerminalCard";
 import { registerCodeApp } from "./src/code/register";
 import { registerSettingsApp } from "./src/settings/ui/sections";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ComponentType } from "react";
@@ -352,6 +353,7 @@ export default definePluginApp((app) => {
   // A worker's approval, as a card in the conversation that owns it (src/worker-approvals.ts):
   // `::approval{thread="thr_…" id="…"}`, Approve / Deny through BB's own resolution.
   app.slots.messageDirective({ id: "approval", component: ApprovalCard });
+  app.slots.messageDirective({ id: "terminal", component: TerminalCard });
   // Drag and drop (src/kit/app/item-drag.ts): BB's own helpers, and its
   // workbench, composer and main view as drop targets (src/ui/item-drop.ts).
   registerItemDrops(app.slots);
