@@ -45,8 +45,8 @@ final class ReviewFixesTests: XCTestCase {
         let shell = Router()
         shell.open(.place(.memory, botId: nil))
         XCTAssertTrue(shell.consume(store), "taken")
-        XCTAssertEqual(shell.path, [], "Home stays as it is")
-        XCTAssertEqual(shell.tab, .home)
+        XCTAssertEqual(shell.path, [], "launch tab stays as it is")
+        XCTAssertEqual(shell.tab, .new)
     }
 
     func testOnlyBotThreadsOpenInTheShell() throws {
