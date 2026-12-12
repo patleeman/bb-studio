@@ -1,6 +1,6 @@
 import { migrateLegacyStudioBbLink } from "./services/system/cli-command.fork.js";
 import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
-import { forkBeforeDatabase } from "./services/fork-import/first-run.js";
+import { adoptUiTokenHash } from "./services/plugins/ui-token.fork.js";
 import { isSignInRequired } from "./services/access/require-sign-in.js";
 import {
   AUTO_UPDATE_CHECK_MS,
@@ -156,7 +156,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     dataDir: serverConfig.BB_DATA_DIR,
     logger,
   });
-  await forkBeforeDatabase(serverConfig, logger);
+  adoptUiTokenHash(process.env);
   let diagnosticsEnabled = () => false;
   const db = initDb(serverConfig.databasePath, {
     slowQueryThresholdMs: () => (diagnosticsEnabled() ? 25 : 100),
