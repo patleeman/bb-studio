@@ -1,7 +1,5 @@
-import { recordAutoRouterThread, resolveAutoRouterForCreate } from "./router-auto.fork.js";
 import { spawnedOnBehalfOf } from "./agent-sender.fork.js";
 import { createsIdleThread, startsIdleThread } from "./idle-thread.fork.js";
-import { forkHostStandsIn } from "./thread-fork-hosts.fork.js";
 import { requestThreadStorageDeletion } from "./thread-lifecycle.js";
 import { seedThreadSessionOptionSelections } from "./thread-session-options.js";
 import {
@@ -212,7 +210,6 @@ function assertForkSourceHost(
       `Fork environment must name the source thread's host (${sourceEnvironment.hostId})`,
     );
   }
-  if (forkHostStandsIn(args.sourceThread, sourceEnvironment?.hostId ?? null, args.childHostId)) return;
   if (
     sourceEnvironment !== null &&
     sourceEnvironment.hostId !== args.childHostId
@@ -784,7 +781,6 @@ export async function createThreadFromRequest(
     }
   }
   await deps.providerRegistry.whenRegistrationsSettled();
-  const autoRoute = await resolveAutoRouterForCreate(deps, requestInput);
   const {
     defaultModel: inheritedDefaultModel,
     providerId,
@@ -805,7 +801,7 @@ export async function createThreadFromRequest(
     ...requestRest
   } = requestInput;
   if (isServerPlacedProvider(deps, providerId)) {
-    const serverThread = await createServerPlacedThread(deps, {
+    return createServerPlacedThread(deps, {
       defaultModel: await resolveServerPlacedDefaultModel(deps, {
         defaultModel: inheritedDefaultModel,
         providerId,
@@ -819,8 +815,6 @@ export async function createThreadFromRequest(
       requestInput,
       requestRest,
     });
-    await recordAutoRouterThread(deps, serverThread.id, autoRoute);
-    return serverThread;
   }
   const inspectGitCheckout = createGitCheckoutInspector(deps);
   const requestedEnvironment = await resolveCreateThreadEnvironment(deps, {
@@ -1008,6 +1002,5 @@ export async function createThreadFromRequest(
       initiator: telemetryInitiator,
     });
   }
-  await recordAutoRouterThread(deps, thread.id, autoRoute);
   return thread;
 }

@@ -1,4 +1,3 @@
-import type { AutoModelPickerConfig } from "@/components/pickers/autoModelOption.fork";
 import type { ProviderModelPickHandler } from "@/components/pickers/previewPick.fork";
 import { memo } from "react";
 import type {
@@ -73,7 +72,6 @@ export interface ExecutionAgentOptionsConfig {
 }
 
 export interface ExecutionControlsProps {
-  autoModel?: AutoModelPickerConfig;
   providerRouting?: SystemProvidersQuery;
   provider: ExecutionProviderConfig;
   model: ExecutionModelConfig;
@@ -85,7 +83,6 @@ export interface ExecutionControlsProps {
 }
 
 export const ExecutionControls = memo(function ExecutionControls({
-  autoModel,
   provider,
   providerRouting,
   model,
@@ -110,14 +107,12 @@ export const ExecutionControls = memo(function ExecutionControls({
     model.options.length > 0 ||
     canSwitchProviders ||
     selectedProviderId.length > 0 ||
-    Boolean(autoModel?.available) ||
     handoff !== undefined;
 
   return (
     <>
       {showModelPicker ? (
         <ModelReasoningPicker
-          autoModel={autoModel}
           providerOptions={provider.options ?? []}
           providerRouting={providerRouting}
           selectedProviderId={selectedProviderId}
