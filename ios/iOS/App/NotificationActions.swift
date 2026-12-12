@@ -8,10 +8,8 @@ enum NotificationActions {
     static let reply = "BB_REPLY_TEXT"
     /// `BB_CHOICE_<index>`: an option button added by the notification extension.
     static let choicePrefix = "BB_CHOICE_"
-    /// A needs-you push's Handled (the conversation's mark clears) and Snooze 1 hour.
+    /// A needs-you push's Handled (the conversation's mark clears).
     static let handled = "BB_FEED_HANDLED"
-    static let snooze = "BB_FEED_SNOOZE"
-    static let snoozeFor: TimeInterval = 60 * 60
 
     static func register() {
         let fixed = categories()
@@ -49,9 +47,6 @@ enum NotificationActions {
         let handled = UNNotificationAction(
             identifier: handled, title: "Handled", options: [.authenticationRequired],
             icon: UNNotificationActionIcon(systemImageName: "checkmark.circle"))
-        let snooze = UNNotificationAction(
-            identifier: snooze, title: "Snooze 1 hour", options: [.authenticationRequired],
-            icon: UNNotificationActionIcon(systemImageName: "moon"))
         let fixed: Set = [
             UNNotificationCategory(identifier: "BB_APPROVAL", actions: [approve, deny], intentIdentifiers: []),
             UNNotificationCategory(identifier: "BB_PLAN", actions: [approvePlan, keepPlanning], intentIdentifiers: []),
@@ -60,8 +55,8 @@ enum NotificationActions {
             UNNotificationCategory(identifier: "BB_REPLY", actions: [replyAction], intentIdentifiers: []),
             // The extension swaps in a per-options category; this is the fallback if it doesn't run.
             UNNotificationCategory(identifier: "BB_CHOICE", actions: [answer], intentIdentifiers: []),
-            // A conversation that needs you: clear its mark, or have the push come again in an hour.
-            UNNotificationCategory(identifier: "BB_NEEDS_YOU", actions: [handled, snooze], intentIdentifiers: []),
+            // A conversation that needs you: clear its mark.
+            UNNotificationCategory(identifier: "BB_NEEDS_YOU", actions: [handled], intentIdentifiers: []),
         ]
         return fixed
     }
@@ -88,7 +83,7 @@ enum NotificationActions {
     /// Runs a lock-screen action. Returns false when the app should open the thread instead.
     static func handle(_ response: UNNotificationResponse) async -> Bool {
         let info = response.notification.request.content.userInfo
-        if [handled, snooze].contains(response.actionIdentifier) { return await handleNeedsYou(response.actionIdentifier, info) }
+        if response.actionIdentifier == handled { return await handleNeedsYou(info) }
         guard let threadId = info["threadId"] as? String else { return false }
         let interactionId = info["interactionId"] as? String
         guard [approve, deny, reply].contains(response.actionIdentifier) || response.actionIdentifier.hasPrefix(choicePrefix) else { return false }
@@ -139,20 +134,15 @@ enum NotificationActions {
         return true
     }
 
-    /// Handled or Snooze 1 hour on a needs-you push, about its conversation
-    /// (`threadId`); false (open it) without one. Handled clears the
-    /// conversation's mark; Snooze has the push come again in an hour if it
-    /// still needs the user. Either way the badge is counted again.
-    static func handleNeedsYou(_ action: String, _ info: [AnyHashable: Any], now: Date = Date(), client: BBClient = BBClient()) async -> Bool {
+    /// Handled on a needs-you push, about its conversation (`threadId`); false
+    /// (open it) without one. Clears the conversation's mark and recounts the
+    /// badge.
+    static func handleNeedsYou(_ info: [AnyHashable: Any], client: BBClient = BBClient()) async -> Bool {
         guard let threadId = info["threadId"] as? String, !threadId.isEmpty else { return false }
         let serverId = info["serverId"] as? String
         do {
             try await client.validateNotificationOrigin(serverId)
-            if action == snooze {
-                try await client.needsYouSnooze(threadId: threadId, until: now.addingTimeInterval(snoozeFor))
-            } else {
-                try await client.needsYouHandled(threadId: threadId, askRef: info["askRef"] as? String)
-            }
+            try await client.needsYouHandled(threadId: threadId, askRef: info["askRef"] as? String)
         } catch {
             await confirm(threadId, "Didn't go through: \(BBClient.describe(error)) Tap to open the conversation.", serverId: serverId)
         }

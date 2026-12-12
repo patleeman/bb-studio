@@ -10,7 +10,7 @@
 // - Conversations: two-line rows, the title and
 //   its time, then the latest reply (a spinner while it works), or, amber
 //   and outlined, why it needs the user, with a check on hover to mark it
-//   handled (Snooze and Mark handled are in its menu too;
+//   handled (Mark handled is in its menu too;
 //   src/needs-you/ui/dismiss.tsx). A fork made at a message has no row:
 //   it shows at that message, and its work and needs-you show on its parent's row.
 // - Workers nest under the conversation that started them: a conversation

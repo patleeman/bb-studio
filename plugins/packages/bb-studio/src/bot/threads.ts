@@ -138,7 +138,7 @@ export interface BotThreadRecord {
   archivedAt: number | null;
   finishedSummary: string | null;
   needsYou: { reason: string; at: number; source: string | null } | null;
-  /** The user set its waiting question aside (Handled) or snoozed it (src/needs-you/marks.ts); absent when neither. */
+  /** The user set its waiting question aside (Handled, src/needs-you/marks.ts); absent otherwise. */
   needsYouHold?: NeedsYouHold;
   latest: { text: string; at: number } | null;
   /** Its latest real activity (last turn or item event); null until Studio has read it. */
@@ -437,8 +437,8 @@ export interface ConversationView {
   running: boolean;
   /** Why it needs the user: a reason the Bot raised, or its own pending question. */
   needsYou: { reason: string; at: number } | null;
-  /** The user set its waiting question aside or snoozed it: BB's live question doesn't mark the row. */
-  needsYouHeld?: "aside" | "snoozed" | null;
+  /** The user set its waiting question aside: BB's live question doesn't mark the row. */
+  needsYouHeld?: "aside" | null;
   /** Mirrored from bb: its state is bb's (src/mirror-live.ts). */
   mirrored: boolean;
   /** The agent provider it runs on, and its model's display name when included in the loaded facts. */
@@ -509,11 +509,10 @@ export function conversationTitle(rec: Pick<BotThreadRecord, "isMain" | "title">
 
 /**
  * Why a conversation needs the user: its newest mark, else its own waiting
- * question (BB knows before Needs you's check marks it). Nothing while the
- * user has it snoozed, and no waiting question once they set it aside.
+ * question (BB knows before Needs you's check marks it). No waiting question
+ * once the user set it aside.
  */
 export function needsYouOf(rec: Pick<BotThreadRecord, "needsYou" | "needsYouHold">, thread: Pick<ThreadFacts, "hasPendingInteraction" | "updatedAt"> | null | undefined): { reason: string; at: number } | null {
-  if (rec.needsYouHold?.kind === "snoozed") return null;
   if (rec.needsYou) return { reason: rec.needsYou.reason, at: rec.needsYou.at };
   if (thread?.hasPendingInteraction && !rec.needsYouHold) return { reason: PENDING_REASON, at: thread.updatedAt ?? 0 };
   return null;
@@ -816,7 +815,7 @@ const MID_TURN_PAGES = 5;
 /** Studio's record of every thread's Bot and kind, and the sidebar's reads of it. */
 export class BotThreads {
   private backfilling: Promise<{ conversations: number; workers: number; archived: number }> | null = null;
-  /** The conversations the user set aside or snoozed, as Needs you's last check left them (src/needs-you/marks.ts). */
+  /** The conversations the user set aside, as Needs you's last check left them (src/needs-you/marks.ts). */
   private holds: ReadonlyMap<string, NeedsYouHold> = new Map();
 
   constructor(private readonly deps: BotThreadsDeps) {
@@ -829,7 +828,7 @@ export class BotThreads {
   private readonly record = (row: Row): BotThreadRecord => {
     const rec = record(row);
     const hold = this.holds.get(rec.threadId);
-    return hold && rec.kind === "conversation" && !(hold.kind === "snoozed" && hold.until <= this.now()) ? { ...rec, needsYouHold: hold } : rec;
+    return hold && rec.kind === "conversation" ? { ...rec, needsYouHold: hold } : rec;
   };
 
   /** Needs you's holds changed: the rows they touch show again. */

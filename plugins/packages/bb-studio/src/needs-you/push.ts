@@ -1,7 +1,7 @@
 // The phone push for a new ask (src/needs-you/marks.ts): the one push a
 // conversation that needs the user sends. It goes through Studio Mobile's
 // `notify` as a "needs-you" push about the conversation; a tap opens the
-// thread, and the lock screen offers Handled (clears the mark) and Snooze.
+// thread, and the lock screen offers Handled (clears the mark).
 // Its own collapse key (one per ask) keeps it out of the conversation's reply
 // window: it always goes out, held only while the user is at the desk.
 // `badge` sets the app icon to how many conversations need the user across

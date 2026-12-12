@@ -156,7 +156,6 @@ public enum Studio {
     public static let threadWorkbenchShown = "threadWorkbenchShown"
     public static let needsYou_count = "needsYou.count"
     public static let needsYou_handled = "needsYou.handled"
-    public static let needsYou_snooze = "needsYou.snooze"
     public static let reactions_list = "reactions.list"
     public static let reactions_toggle = "reactions.toggle"
     public static let reaction_packs = "reaction_packs"
@@ -248,8 +247,6 @@ public enum Studio {
   public typealias NeedsYouCount = NeedsYouCountOutput
 
   public typealias NeedsYouHandled = NeedsYouHandledOutput
-
-  public typealias NeedsYouSnooze = NeedsYouSnoozeOutput
 
   public struct SearchAllOutputItemRef: Sendable, Hashable, Codable {
     public var pluginId: String?
@@ -1454,14 +1451,12 @@ public enum Studio {
 
   public enum BotThreadsViewOutputConversationsItemNeedsYouHeld: Sendable, Hashable, Codable {
     case aside
-    case snoozed
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
       let value = try decoder.singleValueContainer().decode(String.self)
       switch value {
       case "aside": self = .aside
-      case "snoozed": self = .snoozed
       default: self = .unknown(value)
       }
     }
@@ -1470,7 +1465,6 @@ public enum Studio {
       var container = encoder.singleValueContainer()
       switch self {
       case .aside: try container.encode("aside")
-      case .snoozed: try container.encode("snoozed")
       case .unknown(let value): try container.encode(value)
       }
     }
@@ -1638,14 +1632,12 @@ public enum Studio {
 
   public enum BotThreadsOlderOutputConversationsItemNeedsYouHeld: Sendable, Hashable, Codable {
     case aside
-    case snoozed
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
       let value = try decoder.singleValueContainer().decode(String.self)
       switch value {
       case "aside": self = .aside
-      case "snoozed": self = .snoozed
       default: self = .unknown(value)
       }
     }
@@ -1654,7 +1646,6 @@ public enum Studio {
       var container = encoder.singleValueContainer()
       switch self {
       case .aside: try container.encode("aside")
-      case .snoozed: try container.encode("snoozed")
       case .unknown(let value): try container.encode(value)
       }
     }
@@ -4283,14 +4274,6 @@ public enum Studio {
   }
 
   public struct NeedsYouHandledOutput: Sendable, Hashable, Codable {
-    public var ok: Bool?
-
-    public init(ok: Bool? = nil) {
-      self.ok = ok
-    }
-  }
-
-  public struct NeedsYouSnoozeOutput: Sendable, Hashable, Codable {
     public var ok: Bool?
 
     public init(ok: Bool? = nil) {

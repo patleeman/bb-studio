@@ -128,7 +128,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
   };
   // Refuses other plugins only: the SDK can't tell the app and the phone from the bb CLI (an agent with a shell).
   const userClient = (context: Caller) => {
-    if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may clear or snooze what needs the user." });
+    if (context?.experimental_caller?.kind === "plugin") throw new experimental_PluginRpcRefusal({ code: "forbidden", message: "Only the user's clients may clear what needs the user." });
   };
   bb.rpc.register(needsYouClientContract, {
     "needsYou.count": () => ({ count: needsYou.count() }),
@@ -140,7 +140,6 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
     },
     "needsYou.handled": async ({ threadId, askRef }, context) => { userClient(context); return { ok: await needsYou.handled(threadId, askRef) }; },
     "needsYou.itemHandled": async ({ taskId }, context) => { userClient(context); return await needsYou.itemHandled(taskId); },
-    "needsYou.snooze": async ({ threadId, until }, context) => { userClient(context); return { ok: await needsYou.snooze(threadId, until) }; },
   });
   bb.rpc.register(needsYouPluginContract, {
     "needsYou.ask": (spec, context) => {

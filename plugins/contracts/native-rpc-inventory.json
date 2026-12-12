@@ -692,12 +692,6 @@
       "coverage": "generated method"
     },
     {
-      "file": "ios/Shared/NeedsYou.swift",
-      "plugin": "studio",
-      "method": "needsYou.snooze",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/Pages.swift",
       "plugin": "studio",
       "method": "pages.tree",

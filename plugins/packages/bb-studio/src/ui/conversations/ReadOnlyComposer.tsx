@@ -24,9 +24,7 @@
 // - A finished conversation is read-only too: "Finished on <date>" and
 //   Reopen (finish.tsx).
 // - A conversation's header is its title ("Main" for the Bot's chat), then
-//   "with <Bot>" in muted text (6a; BB's `experimental_threadHeader`), then,
-//   while it needs the user, an amber "Needs you: <reason>" chip whose menu
-//   has Mark handled and Snooze (src/needs-you/ui/dismiss.tsx).
+//   "with <Bot>" in muted text (6a; BB's `experimental_threadHeader`).
 // - A conversation shows its own workers in a compact line above its
 //   composer (6b), each one clickable.
 // The replacement uses BB's `experimental_replace` on a composer
@@ -45,7 +43,6 @@ import { isReadOnlyMirror, MirrorBox, useMirrorStatus } from "../mirror-banner";
 import { FinishedBox, isFinished } from "./finish";
 import { ConversationApprovals, ConversationApprovalsBanner } from "./ConversationApprovals";
 import { useThreadFooter, WorkerFooter, WorkerModel } from "./WorkerFooter";
-import { NeedsYouChip } from "../../needs-you/ui/dismiss";
 
 export type ReadOnlyKind = "worker" | "mirror" | "finished" | null;
 
@@ -206,11 +203,11 @@ export function conversationHeader(info: Pick<BotThreadInfo, "isMain" | "botName
 /**
  * BB Studio wraps the header's `after` node in a span that doesn't shrink
  * (ForkThreadHeader.tsx, `shrink-0`), so the Bot's name bounds itself by the
- * window, as the Needs you chip does: it truncates past a fifth of the
- * window's width (12rem at most, more than a Bot's name needs in a wide
- * window), and below 440 px (a browser sidebar) it is left out, so the row
- * keeps clear of the header's icons. Measured against BB's header classes
- * with eight icons: no overlap from 300 px up, unchanged from 480 px up.
+ * window: it truncates past a fifth of the window's width (12rem at most,
+ * more than a Bot's name needs in a wide window), and below 440 px (a browser
+ * sidebar) it is left out, so the row keeps clear of the header's icons.
+ * Measured against BB's header classes with eight icons: no overlap from
+ * 300 px up, unchanged from 480 px up.
  */
 export const CONVERSATION_BOT = "min-w-0 max-w-[min(12rem,20vw)] shrink truncate text-xs text-muted-foreground max-[440px]:hidden";
 
@@ -218,26 +215,21 @@ export const CONVERSATION_BOT = "min-w-0 max-w-[min(12rem,20vw)] shrink truncate
  * BB's thread header (`experimental_threadHeader`), one row: a worker's state
  * after its title, a conversation's Bot after its title, in muted text.
  */
-export interface ThreadHeaderParts { title: string | null; detail: ReactNode; worker: boolean; needsYou?: string | null }
+export interface ThreadHeaderParts { title: string | null; detail: ReactNode; worker: boolean }
 
 export function useThreadHeaderParts({ threadId }: { threadId: string }): ThreadHeaderParts {
   const live = useLive("bot_thread_info", { threadId }, { pollMs: 30_000 });
   const info = live.data?.info ?? null;
   if (info?.kind === "worker") return { title: null, detail: <WorkerState info={info} label={workerShortLabel(info)} />, worker: true };
   const header = info ? conversationHeader(info) : null;
-  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className={CONVERSATION_BOT}>with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
+  return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className={CONVERSATION_BOT}>with {header.bot}</span> : null, worker: false };
 }
 
 export function useStudioThreadHeader({ threadId }: { threadId: string }): ThreadHeaderDecoration {
-  const { title, detail, worker, needsYou } = useThreadHeaderParts({ threadId });
+  const { title, detail, worker } = useThreadHeaderParts({ threadId });
   if (worker) return { after: <span className="studio-root">{detail}</span> };
-  if (!detail && !needsYou) return {};
-  const after = (
-    <span className="studio-root inline-flex min-w-0 items-center gap-2">
-      {detail}
-      {needsYou ? <NeedsYouChip threadId={threadId} reason={needsYou} /> : null}
-    </span>
-  );
+  if (!detail) return {};
+  const after = <span className="studio-root inline-flex min-w-0 items-center gap-2">{detail}</span>;
   return title ? { title, after } : { after };
 }
 

@@ -5,9 +5,9 @@
 //
 // - `needsYouClientContract`: the user's clients (the app, the phone): the
 //   badge count, which conversations need the user (the desktop's thread
-//   menus), and Handled and Snooze (the lock screen's on a needs-you push,
-//   the desktop's sidebar row and thread header). Handled, Snooze and
-//   itemHandled refuse other plugins' calls, and only those: the SDK can't
+//   menus), and Handled (the lock screen's on a needs-you push, the desktop's
+//   sidebar row and thread menu). Handled and itemHandled refuse other
+//   plugins' calls, and only those: the SDK can't
 //   tell the app and the phone from the bb CLI, so an agent with a shell can
 //   call them too. What Handled can close is bounded instead: a task the
 //   user owns, tied to the area whose open item that needs the user lists it.
@@ -39,7 +39,7 @@ export const needsYouClientContract = defineRpcContract({
   /**
    * Which of these threads are conversations that need the user now, and
    * why, as the sidebar shows them (the desktop's thread menus offer Mark
-   * handled and Snooze on those).
+   * handled on those).
    */
   "needsYou.of": {
     input: z.object({ threadIds: z.array(threadId).max(100) }),
@@ -73,11 +73,6 @@ export const needsYouClientContract = defineRpcContract({
   "needsYou.itemHandled": {
     input: z.object({ taskId: z.string().min(1).max(200) }),
     output: z.object({ ok: z.boolean(), task: z.enum(AREA_TASK_CLOSE).nullable() }),
-  },
-  /** Snooze: the conversation leaves the badge and the sidebar until `until`, then its push comes again if it still needs the user. */
-  "needsYou.snooze": {
-    input: z.object({ threadId, until: z.number().int().min(0) }),
-    output: z.object({ ok: z.boolean() }),
   },
 });
 

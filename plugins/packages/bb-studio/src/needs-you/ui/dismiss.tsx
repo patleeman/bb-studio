@@ -1,34 +1,16 @@
 // The desktop's way to clear a conversation's "Needs you" without replying:
-// Mark handled and Snooze (1 hour, until tomorrow), on
-// - the sidebar row: a check on its "Needs you" line on hover, and its
-//   right-click menu (BB's thread menu: `markHandledAction`, `snoozeAction`);
-// - the thread header: a "Needs you: <reason>" chip after the title whose
-//   small menu has the same three (`NeedsYouChip`, in Studio's header
-//   decoration, src/ui/conversations/ReadOnlyComposer.tsx).
-// Both call the user's RPCs (needsYou.handled, needsYou.snooze;
-// src/needs-you/marks.ts). The row and the chip go at once: the conversation
-// is hidden here for a few seconds while the server clears its marks and the
-// views (the sidebar, the Bot's dot, the badge) read it again.
+// Mark handled, on the sidebar row (a check on its "Needs you" line on hover,
+// and its right-click menu / header ··· menu via BB's thread menu:
+// `markHandledAction`).
+// Calls the user's RPC (`needsYou.handled`, src/needs-you/marks.ts). The row
+// clears at once: the conversation is hidden here for a few seconds while the
+// server clears its marks and the views (the sidebar, the Bot's dot, the badge)
+// read it again.
 import type { PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Icon } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
 import { useCall, useLive } from "../../ui/live";
-
-export type SnoozeChoice = "hour" | "tomorrow";
-export const SNOOZE_CHOICES: readonly { id: SnoozeChoice; label: string }[] = [
-  { id: "hour", label: "1 hour" },
-  { id: "tomorrow", label: "Until tomorrow" },
-];
-/** When a snooze ends: in an hour, or tomorrow at 9 AM local time. */
-export function snoozeUntil(choice: SnoozeChoice, now: number): number {
-  if (choice === "hour") return now + 60 * 60_000;
-  const at = new Date(now);
-  at.setDate(at.getDate() + 1);
-  at.setHours(9, 0, 0, 0);
-  return at.getTime();
-}
 
 // ---- Hidden at once ------------------------------------------------------------
 
@@ -64,10 +46,9 @@ export function useNeedsYouHidden(): (threadId: string) => boolean {
 
 export interface NeedsYouActions {
   handled(threadId: string): Promise<void>;
-  snooze(threadId: string, choice: SnoozeChoice): Promise<void>;
 }
 
-/** Mark handled and Snooze: hidden here at once, shown again if the server refuses. */
+/** Mark handled: hidden here at once, shown again if the server refuses. */
 export function useNeedsYouActions(): NeedsYouActions {
   const call = useCall();
   return useMemo(() => {
@@ -83,41 +64,8 @@ export function useNeedsYouActions(): NeedsYouActions {
     };
     return {
       handled: (threadId) => run(threadId, () => call("needsYou.handled", { threadId }), "Couldn't mark it handled."),
-      snooze: (threadId, choice) => run(threadId, () => call("needsYou.snooze", { threadId, until: snoozeUntil(choice, Date.now()) }), "Couldn't snooze it."),
     };
   }, [call]);
-}
-
-// ---- The thread header's chip ---------------------------------------------------
-
-/** "Needs you: <reason>" after a conversation's title, with Mark handled and Snooze in its menu. */
-export function NeedsYouChip({ threadId, reason }: { threadId: string; reason: string }) {
-  const actions = useNeedsYouActions();
-  const isHidden = useNeedsYouHidden();
-  if (isHidden(threadId)) return null;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-testid="needs-you-chip" title={`Needs you: ${reason}`}
-          className="inline-flex h-5 min-w-0 max-w-[min(24rem,40vw)] shrink items-center gap-1.5 rounded-full bg-warning/15 px-2 text-xs font-medium text-warning outline-none hover:bg-warning/25 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-warning/25">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
-          <span className="min-w-0 truncate">Needs you: {reason}</span>
-          <Icon name="ChevronDown" className="size-3 shrink-0" aria-hidden />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-44">
-        <DropdownMenuItem data-testid="needs-you-handled" onSelect={() => void actions.handled(threadId)}>
-          <Icon name="Check" className="size-3.5" aria-hidden />Mark handled
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        {SNOOZE_CHOICES.map((choice) => (
-          <DropdownMenuItem key={choice.id} data-testid={`needs-you-snooze-${choice.id}`} onSelect={() => void actions.snooze(threadId, choice.id)}>
-            <Icon name="Clock" className="size-3.5" aria-hidden />Snooze {choice.id === "hour" ? "1 hour" : "until tomorrow"}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 // ---- BB's thread menus (the sidebar row's right-click, the header's ···) -------
@@ -150,23 +98,5 @@ export const markHandledAction: PluginThreadActionRegistration<NeedsYouMenuData>
     const reason = data.needs.get(thread.id);
     if (!reason || data.isHidden(thread.id)) return null;
     return { label: "Mark handled", detail: `Needs you: ${reason}`, icon: "Check", run: () => data.actions.handled(thread.id) };
-  },
-};
-
-export const snoozeAction: PluginThreadActionRegistration<NeedsYouMenuData> = {
-  id: "needs-you-snooze",
-  title: "Snooze",
-  icon: "Clock",
-  group: MENU_GROUP,
-  order: 1,
-  useData: useNeedsYouMenuData,
-  item: ({ thread, data }) => {
-    if (!data.needs.get(thread.id) || data.isHidden(thread.id)) return null;
-    return {
-      label: "Snooze",
-      icon: "Clock",
-      choices: { items: SNOOZE_CHOICES.map((choice) => ({ id: choice.id, label: choice.label })) },
-      run: ({ value }) => (value === "hour" || value === "tomorrow" ? data.actions.snooze(thread.id, value) : undefined),
-    };
   },
 };

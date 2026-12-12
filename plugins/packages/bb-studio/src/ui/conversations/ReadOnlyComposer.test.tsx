@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotThreadInfo } from "../../bot/threads-contract";
 
 const state = vi.hoisted(() => ({
@@ -48,7 +48,6 @@ vi.mock("../../kit/app/index", () => ({
 }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
 
-import { resetNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { modelSpoken } from "./WorkerFooter";
 import { CONVERSATION_BOT, ReadOnlyComposer, ReadOnlyFallbackBanner, readOnlyKind, registerReadOnlyComposer, setWorkerStatusInHeader, setWorkerStatusOnTop, useReadOnly, useStudioThreadHeader, WorkerFromRow, WorkerStatusBanner } from "./ReadOnlyComposer";
 
@@ -81,7 +80,7 @@ beforeEach(() => {
   setWorkerStatusOnTop(false);
   setWorkerStatusInHeader(false);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); resetNeedsYouHidden(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 async function type(text: string) {
   const area = $('[data-testid="worker-ask"]') as HTMLTextAreaElement;
@@ -247,34 +246,11 @@ it("decorates BB's thread header in one row: a worker's state as a dot and muted
   expect($("header")?.textContent).toBe("BB title");
 });
 
-it("puts a Needs you chip after a conversation's Bot while it needs the user, with Mark handled and Snooze in its menu", async () => {
-  state.infos = { ...state.infos, conv: { ...conversation, needsYou: { reason: "Pick a hotel", at: 1 } }, w9: { ...worker, threadId: "w9", needsYou: { reason: "Never shown", at: 1 } }, old: { ...conversation, threadId: "old", archivedAt: 5, needsYou: { reason: "Archived", at: 1 } } };
-  const original = state.call.getMockImplementation()!;
-  onTestFinished(() => { state.call.mockImplementation(original); });
-  state.call.mockResolvedValue({ ok: true });
+it("does not put a Needs you chip in a conversation's header when it needs the user", async () => {
+  state.infos = { ...state.infos, conv: { ...conversation, needsYou: { reason: "Pick a hotel", at: 1 } } };
   await act(async () => { root.render(<Header threadId="conv" />); });
-  const chip = $('[data-testid="needs-you-chip"]')!;
-  expect(chip.textContent).toBe("Needs you: Pick a hotel");
-  expect(chip.className).toContain("text-warning");
-  expect([...host.querySelectorAll('[role="menuitem"]')].map((row) => row.textContent)).toEqual(["Mark handled", "Snooze 1 hour", "Snooze until tomorrow"]);
-  await act(async () => { $('[data-testid="needs-you-handled"]')!.click(); });
-  expect(state.call).toHaveBeenCalledWith("needsYou.handled", { threadId: "conv" });
-  // Gone at once, before the header reads the thread again.
+  expect($('[data-testid="conversation-bot"]')?.textContent).toBe("with Chief of Staff");
   expect($('[data-testid="needs-you-chip"]')).toBeNull();
-  resetNeedsYouHidden();
-  await act(async () => { root.render(<Header threadId="conv" />); });
-  const before = Date.now();
-  await act(async () => { $('[data-testid="needs-you-snooze-hour"]')!.click(); });
-  const [, input] = state.call.mock.calls.find(([method]) => method === "needsYou.snooze")! as [string, { threadId: string; until: number }];
-  expect(input.threadId).toBe("conv");
-  expect(input.until - before).toBeGreaterThanOrEqual(60 * 60_000);
-  expect(input.until - before).toBeLessThan(60 * 60_000 + 5_000);
-  expect($('[data-testid="needs-you-chip"]')).toBeNull();
-  // Not on a worker (its state says it) or an archived conversation.
-  for (const threadId of ["w9", "old"]) {
-    await act(async () => { root.render(<Header threadId={threadId} />); });
-    expect($('[data-testid="needs-you-chip"]')).toBeNull();
-  }
 });
 
 it("with the state in the header, draws no row under it; a waiting worker's box says where to answer", async () => {

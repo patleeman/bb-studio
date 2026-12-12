@@ -864,7 +864,7 @@ describe("Needs you: Mark handled on the row", () => {
     expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(true);
   });
 
-  it("keeps BB's waiting question off a row the user set aside or snoozed", async () => {
+  it("keeps BB's waiting question off a row the user set aside", async () => {
     const view = state.live["bot_threads_view:cos"] as { conversations: Record<string, unknown>[] };
     view.conversations = view.conversations.map((row) => (row.threadId === "main" ? { ...row, needsYouHeld: "aside" } : row.threadId === "trunc" ? { ...row, needsYou: null } : row));
     state.sidebarThreads = [...state.sidebarThreads, ...["main", "trunc"].map((id) => ({ id, status: "idle", hasPendingInteraction: true, updatedAt: NOW, projectId: "p", parentThreadId: null, parentNotifications: "auto", archivedAt: null, pinnedAt: null, sectionId: null, isUnread: false, environment: null }))];
