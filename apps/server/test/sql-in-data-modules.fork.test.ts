@@ -19,8 +19,6 @@ const QUERY_METHODS = new Set([
 ]);
 const CONNECTION_NAMES = new Set(["db", "tx", "$client"]);
 const FORK_FILES_WITH_OWN_SQL = new Set([
-  "src/services/fork-import/bb-environments.ts",
-  "src/services/fork-import/bring-over/studio-data.ts",
   "src/services/plugins/fork-plugin-events.ts",
   "src/services/skills/registry-policy.fork.ts",
   "src/services/threads/fork-start-fallback.fork.ts",

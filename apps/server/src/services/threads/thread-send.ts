@@ -1,5 +1,4 @@
 import { escalationInitiator, systemAuthored } from "./automation-notice.fork.js";
-import { ensureForkThreadWritable } from "./thread-write-guards.fork.js";
 import { throwArchivedThread } from "./thread-successor.fork.js";
 import { getEnvironment, getThread } from "@bb/db";
 import type { DbConnection, DbTransaction, EnvironmentRow } from "@bb/db";
@@ -212,7 +211,6 @@ export function ensureThreadIsWritable(
   if (thread.deletedAt !== null) {
     throwThreadNotWritable(thread, "deleted", "Thread is deleted");
   }
-  ensureForkThreadWritable(thread);
 }
 
 /**

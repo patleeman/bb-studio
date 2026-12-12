@@ -723,7 +723,6 @@ export const pluginThreadMetadataListResponseSchema = z
         .object({ threadId: z.string(), metadata: pluginMetadataSchema })
         .strict(),
     ),
-    experimental_corruptThreadIds: z.array(z.string()).optional(),
   })
   .strict();
 export type PluginThreadMetadataListResponse = z.infer<
@@ -888,7 +887,6 @@ export type ThreadChildSummaryResponse = z.infer<
 
 export const deleteThreadRequestSchema = z.object({
   childThreadsConfirmed: z.boolean(),
-  permanent: z.boolean().optional(),
 });
 export type DeleteThreadRequest = z.infer<typeof deleteThreadRequestSchema>;
 

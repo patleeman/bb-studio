@@ -1,4 +1,3 @@
-import { forkDeleteCopy, type ForkDeleteTarget } from "@/components/thread/thread-recently-deleted.fork";
 import type { Thread } from "@bb/domain";
 import {
   ConfirmDeleteDialog,
@@ -6,7 +5,7 @@ import {
 } from "@bb/shared-ui/confirm-delete-dialog";
 import { formatChildThreadCount } from "@/lib/child-thread-copy";
 
-export interface ThreadDeleteDialogTarget extends ForkDeleteTarget {
+export interface ThreadDeleteDialogTarget {
   threads: readonly Thread[];
   childThreadCount?: number;
 }
@@ -59,16 +58,6 @@ export function ThreadDeleteDialogContent<
 }: ThreadDeleteDialogContentProps<Target>) {
   const single = target.threads.length === 1;
   const label = single ? "thread" : `${target.threads.length} threads`;
-  const fork = forkDeleteCopy(target, single, label);
-  if (fork)
-    return (
-      <ConfirmDeleteDialogContent
-        {...fork}
-        pending={pending}
-        onConfirm={() => onDelete(target)}
-        onCancel={() => onOpenChange(false)}
-      />
-    );
 
   return (
     <ConfirmDeleteDialogContent
