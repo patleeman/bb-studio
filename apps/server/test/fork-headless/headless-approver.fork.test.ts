@@ -32,7 +32,7 @@ import {
   resetUiTokenForTests,
   isAppWindowRequest,
   UI_TOKEN_HEADER,
-} from "../../src/services/fork-import/bring-over/ui-token.js";
+} from "../../src/services/plugins/ui-token.fork.js";
 import {
   checkPublicKey,
   EDDSA,

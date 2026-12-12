@@ -10,7 +10,7 @@ import {
   type InstalledPluginRow,
 } from "@bb/db";
 import type { PluginRuntimeStatus } from "@bb/server-contract";
-import { uiTokenConfigured } from "../fork-import/bring-over/ui-token.js";
+import { uiTokenConfigured } from "./ui-token.fork.js";
 import {
   loadPluginAppBundle,
   validatePluginArtifactMeta,

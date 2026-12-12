@@ -1,4 +1,3 @@
-import { AutoModelMenuRow, AutoRunningPrefix, AutoTriggerIcon, autoTriggerState, formatAutoTriggerTitle, shouldClearAutoOnProviderCommit, type AutoModelPickerConfig } from "./autoModelOption.fork";
 import { useRememberedProviderModel } from "./rememberedProviderModel.fork";
 import { SignedOutTabMark, signedInFirst, useBrowseSignedInOnOpen, useSignedOutProviderIds } from "./signedOutProviders.fork";
 import { previewPick, type ProviderModelPickHandler } from "./previewPick.fork";
@@ -189,7 +188,6 @@ export function buildModelNavRows({
 
 interface ModelReasoningPickerProps {
   providerRouting?: ExecutionOptionsRouting;
-  autoModel?: AutoModelPickerConfig;
   providerOptions: readonly ProviderPickerOption[];
   selectedProviderId: string;
   onSelectedProviderChange?: (value: string) => void;
@@ -226,7 +224,6 @@ interface ModelReasoningPickerProps {
 }
 
 export function ModelReasoningPicker({
-  autoModel,
   providerOptions,
   providerRouting,
   selectedProviderId,
@@ -319,9 +316,8 @@ export function ModelReasoningPicker({
     (modelIsLoading
       ? (formatModelLabel ?? formatFallbackModelLabel)(modelValue)
       : formatUnknownModelLabel(modelValue));
-  const autoState = autoTriggerState(autoModel);
   const hasSelectedModel = selectedModelLabel.trim().length > 0;
-  const showLoadingTrigger = !autoState.isBareAuto && modelIsLoading && !hasSelectedModel;
+  const showLoadingTrigger = modelIsLoading && !hasSelectedModel;
   const selectedProviderLabel = selectedProvider?.label ?? selectedProviderId;
   const selectedModelLoadErrorMatches =
     modelLoadError?.providerId === selectedProviderId;
@@ -351,9 +347,7 @@ export function ModelReasoningPicker({
           providerLabel: selectedProviderLabel,
         })
       : "Could not load models.";
-  const triggerModelLabel = autoState.isBareAuto
-    ? "Auto"
-    : showLoadingTrigger
+  const triggerModelLabel = showLoadingTrigger
     ? "Loading models..."
     : mixed
       ? "Mixed"
@@ -379,7 +373,7 @@ export function ModelReasoningPicker({
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel = autoState.isBareAuto ? "" : forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
+  const triggerReasoningLabel = forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
 
   const isPreviewing =
     previewProviderId !== null && previewProviderId !== selectedProviderId;
@@ -650,7 +644,6 @@ export function ModelReasoningPicker({
       if (isPreviewing && onProviderModelChange) onProviderModelChange(previewPick({ providerId: activeProviderId, model, preferredReasoningLevel: reasoningValue, catalog: previewQuery.data }));
       else if (isPreviewing) onSelectedProviderChange?.(activeProviderId);
       if (!isPreviewing || !onProviderModelChange) onModelChange(model);
-      autoModel?.onClear();
       setMoreModelsOpenedBy(null);
       setPreviewProviderId(null);
       setOpen(false);
@@ -660,7 +653,6 @@ export function ModelReasoningPicker({
       previewQuery.data,
       onSelectedProviderChange,
       activeProviderId,
-      autoModel,
       handoff,
       handoffMode,
       handoffReasoningLevel,
@@ -696,7 +688,7 @@ export function ModelReasoningPicker({
         handleHandoffProviderSelect(providerId);
         return;
       }
-      if (commit) { if (shouldClearAutoOnProviderCommit(handoff, handoffMode, providerId)) autoModel?.onClear(); onSelectedProviderChange?.(providerId); }
+      if (commit) onSelectedProviderChange?.(providerId);
       const nextPreviewProviderId =
         open && providerId !== selectedProviderId ? providerId : null;
       setPreviewProviderId(nextPreviewProviderId);
@@ -704,7 +696,6 @@ export function ModelReasoningPicker({
       setActiveIndex(-1);
     },
     [
-      autoModel,
       handoff,
       handoffMode,
       handleHandoffProviderSelect,
@@ -743,13 +734,11 @@ export function ModelReasoningPicker({
         onModelChange(previewSelection.selectedModel);
       }
       if (!isPreviewing || !onProviderModelChange) onReasoningChange(level);
-      autoModel?.onClear();
       setPreviewProviderId(null);
       setMoreModelsOpenedBy(null);
     },
     [
       activeProviderId,
-      autoModel,
       onProviderModelChange,
       onSelectedProviderChange,
       previewQuery.data,
@@ -827,7 +816,6 @@ export function ModelReasoningPicker({
         if (handoffMode) {
           handleModelSelect(next);
         } else {
-          autoModel?.onClear();
           onModelChange(next);
           setPreviewProviderId(null);
         }
@@ -880,7 +868,6 @@ export function ModelReasoningPicker({
         if (handoffMode) {
           handleReasoningSelect(next);
         } else {
-          autoModel?.onClear();
           onReasoningChange(next);
           setPreviewProviderId(null);
         }
@@ -998,13 +985,13 @@ export function ModelReasoningPicker({
     : selectedModelLoadFailed
       ? selectedModelLoadErrorText
       : triggerModelLabel;
-  const triggerTitle = formatAutoTriggerTitle(autoState, [
+  const triggerTitle = [
     `${selectedProviderLabel}: ${triggerTitleModelLabel}`,
     triggerReasoningLabel ? ` · ${triggerReasoningLabel} reasoning` : "",
     selectedServiceTierOption
       ? ` (${selectedServiceTierOption.label} mode)`
       : "",
-  ].join(""));
+  ].join("");
   const trigger = (
     <Button
       ref={triggerRef}
@@ -1056,8 +1043,6 @@ export function ModelReasoningPicker({
               className="h-3 w-8 shrink-0 rounded-sm"
             />
           </>
-        ) : autoState.isAuto ? (
-          <AutoTriggerIcon />
         ) : selectedServiceTierOption ? (
           <Icon
             name={selectedServiceTierOption.icon ?? "Zap"}
@@ -1068,7 +1053,6 @@ export function ModelReasoningPicker({
         ) : null}
         {showLoadingTrigger ? null : (
           <>
-            <AutoRunningPrefix active={autoState.isRunningAuto} />
             <span
               className={cn(
                 "min-w-0 truncate",
@@ -1151,7 +1135,6 @@ export function ModelReasoningPicker({
       >
         <ResetBrowseStateOnContentUnmount onReset={resetBrowseState} />
         {handoffMode ? <HandoffModeHeader onBack={exitHandoffMode} /> : null}
-        <AutoModelMenuRow auto={handoffMode ? undefined : autoModel} onPicked={() => setOpen(false)} />
         {showProviderTabs ? (
           <div
             role="group"
@@ -1248,7 +1231,7 @@ export function ModelReasoningPicker({
           moreModelsOpenedBy={moreModelsOpenedBy}
           onMoreModelsOpenedByChange={setMoreModelsOpenedBy}
           isPreviewing={isPreviewing}
-          modelValue={mixed || autoState.isBareAuto ? "" : modelValue}
+          modelValue={mixed ? "" : modelValue}
           selectionBlocked={previewSelectionBlocked}
           onModelSelect={handleModelSelect}
           showReasoningSection={showReasoningSection}
@@ -1272,7 +1255,7 @@ export function ModelReasoningPicker({
           }
         />
       </PopoverContent>
-    </Popover>, { hasSelectedModel: hasSelectedModel || autoState.isAuto },
+    </Popover>, { hasSelectedModel },
   );
 }
 

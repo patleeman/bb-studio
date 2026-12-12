@@ -1,5 +1,4 @@
 import type { Host } from "@bb/domain";
-import type { ReadonlyJsonValue } from "./json-value.js";
 import type { ThreadResponse } from "@bb/server-contract";
 
 /**
@@ -43,41 +42,6 @@ export type ExperimentalTurnClassifier = (
 export type ExperimentalBeforeThreadDeleteHandler = (context: {
   threadId: string;
 }) => void | Promise<void>;
-
-/** Who asked bb to delete a thread. */
-export type ExperimentalDeleteSource =
-  | { kind: "app" | "cli" | "api" }
-  | { kind: "plugin"; pluginId: string };
-
-/** A delete a provider kept instead: bb deletes it for good at `purgeAt` (ms). */
-export interface ExperimentalKeptDelete {
-  keepDays: number;
-  purgeAt: number;
-}
-
-/**
- * Keeps deleted threads for a while instead of bb deleting them for good
- * (Recently deleted). bb asks `delete` before every thread delete that is not
- * `permanent`; it answers what it kept, or null to let bb delete the thread
- * for good. If it throws, bb deletes nothing and answers 409
- * `recoverable_delete_failed`. `plan` answers what a delete would do, for the
- * confirm. `restore` brings a kept thread back (false: it isn't kept). One
- * provider per plugin; a second call replaces the first. Experimental: see
- * docs/api_to_audit.fork.md.
- */
-export interface ExperimentalRecoverableThreadDelete {
-  plan(context: {
-    threadIds: readonly string[];
-    source: ExperimentalDeleteSource;
-  }):
-    | readonly { threadId: string; keepDays: number | null }[]
-    | Promise<readonly { threadId: string; keepDays: number | null }[]>;
-  delete(context: {
-    threadId: string;
-    source: ExperimentalDeleteSource;
-  }): ExperimentalKeptDelete | null | Promise<ExperimentalKeptDelete | null>;
-  restore(context: { threadId: string }): boolean | Promise<boolean>;
-}
 
 /**
  * What a plugin asks a person to approve. bb shows it in a dialog the plugin
@@ -191,13 +155,6 @@ export interface ExperimentalMoveThreadProviderRequest {
   includeArchived?: boolean;
   /** Move even when no plugin handles provider moves (no history rebuild). */
   force?: boolean;
-  /**
-   * The thread is locked (`experimental_lockedRunSettings` in this plugin's
-   * metadata) and this plugin moves it on purpose. Without it the move is
-   * refused like anyone else's (409 thread_run_settings_locked); another
-   * plugin's flag does nothing.
-   */
-  asRunLockOwner?: boolean;
 }
 
 export interface ExperimentalMoveThreadProviderSide {
@@ -273,14 +230,6 @@ export interface ForkPluginHooks {
    */
   experimental_beforeThreadDelete(
     handler: ExperimentalBeforeThreadDeleteHandler,
-  ): void;
-  /**
-   * Keep deleted threads for a while instead of deleting them for good (see
-   * {@link ExperimentalRecoverableThreadDelete}). One provider per plugin.
-   * Experimental: see docs/api_to_audit.fork.md.
-   */
-  experimental_recoverableThreadDelete(
-    provider: ExperimentalRecoverableThreadDelete,
   ): void;
   /**
    * Ask a person to approve something, and wait for the answer. Only a
@@ -431,27 +380,3 @@ export const FORK_PLUGIN_EVENT_NAMES = [
   "experimental_host.disconnected",
   "experimental_thread.fileChanged",
 ] as const satisfies readonly (keyof ForkPluginEventPayloads)[];
-
-/**
- * Fork fields of the context a provider's `deriveProviderOptions` receives.
- */
-export interface ForkProviderOptionsContext {
-  /**
-   * The thread's metadata stored under the provider plugin's own id, or `{}`
-   * when it has none. Any plugin can write it for a thread with
-   * `bb.sdk.threads.updatePluginMetadata({ threadId, pluginId, set })`, and so
-   * can any API client or the thread's own agent, so treat values as
-   * untrusted. Experimental: see docs/api_to_audit.fork.md.
-   */
-  experimental_pluginMetadata?: { readonly [key: string]: ReadonlyJsonValue };
-  /**
-   * The thread's metadata stored under the id of the plugin that started it
-   * (its `originPluginId`), or `{}`. That plugin seeds it with `pluginMetadata`
-   * when it spawns the thread, so it is there before the first turn. A provider
-   * should only let it tighten a session (turn a feature off, narrow a
-   * sandbox), never widen one. Experimental: see docs/api_to_audit.fork.md.
-   */
-  experimental_originPluginMetadata?: {
-    readonly [key: string]: ReadonlyJsonValue;
-  };
-}

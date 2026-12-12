@@ -34,7 +34,6 @@ export function forkFakeHooks(): ForkPluginHooks {
     },
     experimental_classifyTurns() {},
     experimental_beforeThreadDelete() {},
-    experimental_recoverableThreadDelete() {},
     experimental_turnContext() {},
     experimental_skillsRegistryPolicy() {},
     experimental_threadForkPoint: () => Promise.resolve(null),
