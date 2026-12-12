@@ -167,15 +167,25 @@ private struct PaneTitles: View {
     let add: (WorkbenchAdd) -> Void
 
     var body: some View {
-        // As wide as the stack: centred in its bar, each title sits over its own page.
+        // As wide as the stack: centred in its bar, each title sits over its own page
+        // and truncates cleanly inside its pane width so long tab titles never collide.
         HStack(spacing: 0) {
-            Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityIdentifier("conversationTitle")
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("conversationTitle")
                 .padding(.horizontal, 16)
                 .frame(width: split.conversation)
-            WorkbenchTitleMenu(threadId: threadId, subtitle: nil, add: add)
+                .clipped()
+            WorkbenchTitleMenu(threadId: threadId, subtitle: nil, maxWidth: max(0, split.side - 32), add: add)
                 .padding(.horizontal, 16)
                 .frame(width: split.side)
+                .clipped()
         }
+        .frame(width: split.conversation + split.side)
+        .clipped()
     }
 }
 
@@ -184,6 +194,7 @@ private struct PaneTitles: View {
 struct WorkbenchTitleMenu: View {
     let threadId: String
     let subtitle: String?
+    var maxWidth: CGFloat? = nil
     let add: (WorkbenchAdd) -> Void
     @State private var workbench = WorkbenchStore.shared
 
@@ -192,14 +203,28 @@ struct WorkbenchTitleMenu: View {
         Menu { WorkbenchTabMenuItems(threadId: threadId, add: add) } label: {
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
-                    Text(tab?.title ?? "Workbench").font(.headline).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(tab?.title ?? "Workbench")
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             .foregroundStyle(.primary)
+            .frame(maxWidth: maxWidth ?? 260)
             .frame(minHeight: 44)
         }
+        .tint(.primary)
         .menuOrder(.fixed)
         .accessibilityLabel("Tab: \(tab?.title ?? "none"). Show tabs")
         .accessibilityIdentifier("workbenchTitle")
