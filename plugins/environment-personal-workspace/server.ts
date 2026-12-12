@@ -9,8 +9,7 @@ export default async function personalWorkspacePlugin(
     contract: personalWorkspaceHostContract,
   });
 
-  type Provider = Parameters<typeof bb.experimental_environments.register>[0];
-  const provider: Provider = {
+  bb.experimental_environments.register({
     apiVersion: 2,
     id: PERSONAL_WORKSPACE_ENVIRONMENT_PROVIDER_ID,
     displayName: "Personal folder",
@@ -38,9 +37,6 @@ export default async function personalWorkspacePlugin(
         };
       }
     },
-    async restore(context) {
-      return provider.create!(context);
-    },
     async remove({ hostId, path, pathKey, signal }) {
       if (hostId === null) {
         return {
@@ -63,6 +59,5 @@ export default async function personalWorkspacePlugin(
         };
       }
     },
-  };
-  bb.experimental_environments.register(provider);
+  });
 }

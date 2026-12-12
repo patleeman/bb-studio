@@ -1,4 +1,3 @@
-import { forkToolCallOutOfScope } from "../services/threads/foreign-tool-allowlist.fork.js";
 import {
   hostDaemonToolCallRequestSchema,
   typedRoutes,
@@ -77,7 +76,7 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
         );
       }
 
-      if (payload.tool === UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME && !forkToolCallOutOfScope(deps.db, thread.id, { name: payload.tool, pluginId: null })) {
+      if (payload.tool === UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME) {
         return context.json(
           await handleUpdateEnvironmentDirectoryToolCall(deps, {
             currentEnvironment: environment,
