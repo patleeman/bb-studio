@@ -2,7 +2,7 @@ import type { ExperimentalPluginRpcCaller } from "@get-bb/plugin-sdk";
 import {
   UI_TOKEN_HEADER,
   isAppWindowRequest,
-} from "../fork-import/bring-over/ui-token.js";
+} from "./ui-token.fork.js";
 
 /**
  * A plugin rpc caller as BB Studio sees it. `studioAppWindow` is set only for
