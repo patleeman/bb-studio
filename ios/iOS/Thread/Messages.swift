@@ -213,6 +213,8 @@ struct RelayedRow: View {
     var title: String?
     var foldedActivity: [[TimelineRow]] = []
     var foldedReply: String?
+    var loadedTurnChildren: [String: [TimelineRow]] = [:]
+    var loadTurnDetails: ((TimelineRow) async -> [TimelineRow]?)? = nil
     @State private var expanded = false
 
     private var symbol: String {
@@ -256,7 +258,11 @@ struct RelayedRow: View {
                     if !foldedActivity.isEmpty {
                         Divider().opacity(0.4)
                         ForEach(Array(foldedActivity.enumerated()), id: \.offset) { _, rows in
-                            ActivityGroup(rows: rows)
+                            ActivityGroup(
+                                rows: rows,
+                                loadedTurnChildren: loadedTurnChildren,
+                                loadTurnDetails: loadTurnDetails
+                            )
                         }
                     }
                     if let foldedReply {
@@ -702,17 +708,57 @@ struct FlowLayout: Layout {
     }
 }
 
-/// A run of tool calls and reasoning, collapsed to one line. Expanded, each step
-/// shows what it did, and a tap on a step shows its output.
+/// A run of tool calls and reasoning (including BB's `kind == "turn"` rows),
+/// collapsed to one desktop-style summary line. Expanded, it hydrates any lazy
+/// `turn` children and shows each thinking block and tool call with its output.
 struct ActivityGroup: View {
     @Environment(\.look) private var look
     let rows: [TimelineRow]
+    var loadedTurnChildren: [String: [TimelineRow]] = [:]
+    var loadTurnDetails: ((TimelineRow) async -> [TimelineRow]?)? = nil
     @State private var expanded = false
+    @State private var localChildren: [String: [TimelineRow]] = [:]
+    @State private var loadingTurns = false
+
+    private var unhydratedTurns: [TimelineRow] {
+        rows.filter { row in
+            row.kind == "turn"
+                && row.children == nil
+                && loadedTurnChildren[row.id] == nil
+                && localChildren[row.id] == nil
+        }
+    }
+
+    private var resolvedRows: [TimelineRow] {
+        var out: [TimelineRow] = []
+        func appendSteps(_ list: [TimelineRow]) {
+            for row in list {
+                if row.kind == "turn" {
+                    if let kids = row.children ?? loadedTurnChildren[row.id] ?? localChildren[row.id] {
+                        appendSteps(kids)
+                    }
+                } else if row.kind == "work" || row.kind == "system" {
+                    if !row.isQuietThought { out.append(row) }
+                }
+            }
+        }
+        appendSteps(rows)
+        return out
+    }
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(rows) { row in ActivityStep(row: row) }
+                ForEach(resolvedRows) { row in ActivityStep(row: row) }
+                if loadingTurns {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Loading steps…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
             }
             .padding(.top, 6)
         } label: {
@@ -729,13 +775,25 @@ struct ActivityGroup: View {
             .foregroundStyle(.secondary)
         }
         .tint(.secondary)
+        .task(id: expanded) {
+            guard expanded, let loadTurnDetails else { return }
+            let pending = unhydratedTurns
+            guard !pending.isEmpty else { return }
+            loadingTurns = true
+            defer { loadingTurns = false }
+            for turnRow in pending {
+                if let fetched = await loadTurnDetails(turnRow) {
+                    localChildren[turnRow.id] = fetched
+                }
+            }
+        }
     }
 
     private var diffStats: TimelineRow.FileChange.Stats? {
         var added = 0
         var removed = 0
         var found = false
-        for row in rows {
+        for row in resolvedRows {
             if let stats = row.change?.diffStats {
                 added += stats.added
                 removed += stats.removed
@@ -744,17 +802,61 @@ struct ActivityGroup: View {
         }
         return found ? .init(added: added, removed: removed) : nil
     }
-    private var running: Bool { rows.contains { $0.status == "inProgress" || $0.status == "running" || $0.status == "pending" } }
-    private var failed: Bool { rows.contains { $0.status == "failed" || $0.status == "error" } }
+
+    private var running: Bool {
+        let all = resolvedRows.isEmpty ? rows : resolvedRows
+        return all.contains { $0.status == "inProgress" || $0.status == "running" || $0.status == "pending" }
+    }
+
+    private var failed: Bool {
+        let all = resolvedRows.isEmpty ? rows : resolvedRows
+        return all.contains { $0.status == "failed" || $0.status == "error" }
+    }
+
+    private var durationSuffix: String {
+        guard !running else { return "" }
+        let starts = rows.compactMap(\.startedAt)
+        let ends = rows.compactMap(\.completedAt)
+        if let start = starts.min(), let end = ends.max(), end > start {
+            let seconds = Int(((end - start) / 1000).rounded())
+            if seconds >= 60 {
+                return " · \(seconds / 60)m \(seconds % 60)s"
+            }
+            if seconds > 0 {
+                return " · \(seconds)s"
+            }
+        }
+        return ""
+    }
 
     private var summary: String {
+        let steps = resolvedRows
+        if steps.isEmpty {
+            let unhydrated = unhydratedTurns
+            if !unhydrated.isEmpty {
+                let total = unhydrated.reduce(0) { $0 + max(1, $1.summaryCount ?? 0) }
+                let label = unhydrated.count == 1 && !(unhydrated[0].title ?? "").isEmpty
+                    ? (unhydrated[0].title ?? "")
+                    : "\(total) \(total == 1 ? "step" : "steps")"
+                return label + durationSuffix
+            }
+            return (rows.last?.title ?? "Thinking") + durationSuffix
+        }
+
         var workCount = 0
         var commands = 0
         var reads = 0
+        var searches = 0
         var tools = 0
+        var thoughts = 0
         var editedPaths = Set<String>()
         var lastWork: TimelineRow?
-        for row in rows where row.kind == "work" {
+        for row in steps {
+            if row.operationKind == "reasoning" {
+                thoughts += 1
+                continue
+            }
+            guard row.kind == "work" else { continue }
             workCount += 1
             lastWork = row
             switch row.workKind {
@@ -762,19 +864,28 @@ struct ActivityGroup: View {
             case "file-read": reads += 1
             case "file-change":
                 if let path = row.change?.path ?? row.path { editedPaths.insert(path) }
+            case "web-search", "search", "web-fetch": searches += 1
             case "tool": tools += 1
             default: break
             }
         }
-        if workCount == 0 { return rows.last?.title ?? "Thinking" }
+        if workCount == 0 {
+            if thoughts > 0 {
+                return (running ? "Thinking" : "Thought") + durationSuffix
+            }
+            return (steps.last?.title ?? "Thinking") + durationSuffix
+        }
         if running, let lastWork { return ActivityStep.label(for: lastWork) }
         var counts: [String] = []
+        if thoughts > 0 { counts.append("thought") }
         let edits = editedPaths.count
         if commands > 0 { counts.append("\(commands) command\(commands == 1 ? "" : "s")") }
         if reads > 0 { counts.append("read \(reads) file\(reads == 1 ? "" : "s")") }
         if edits > 0 { counts.append("edited \(edits) file\(edits == 1 ? "" : "s")") }
+        if searches > 0 { counts.append("\(searches) search\(searches == 1 ? "" : "es")") }
         if tools > 0 { counts.append("\(tools) tool call\(tools == 1 ? "" : "s")") }
-        return counts.isEmpty ? "\(workCount) step\(workCount == 1 ? "" : "s")" : counts.joined(separator: ", ").capitalizedFirst
+        let body = counts.isEmpty ? "\(workCount) step\(workCount == 1 ? "" : "s")" : counts.joined(separator: ", ").capitalizedFirst
+        return body + durationSuffix
     }
 }
 
@@ -782,6 +893,8 @@ struct ActivityStep: View {
     let row: TimelineRow
     @Environment(\.openURL) private var openURL
     @State private var showingOutput = false
+
+    private var isReasoning: Bool { row.operationKind == "reasoning" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -821,6 +934,15 @@ struct ActivityStep: View {
                 DiffView(diff: diff)
                     .frame(maxHeight: 360)
                     .padding(.leading, 24)
+            } else if showingOutput, isReasoning, let detail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+                    .padding(.leading, 24)
             } else if showingOutput, let detail {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(detail)
@@ -836,7 +958,7 @@ struct ActivityStep: View {
     }
 
     private var detail: String? {
-        let text = row.output ?? row.detail
+        let text = isReasoning ? (row.detail ?? row.text ?? row.output) : (row.output ?? row.detail)
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let lines = text.components(separatedBy: "\n")
         return lines.count > 60 ? lines.prefix(60).joined(separator: "\n") + "\n… \(lines.count - 60) more lines" : text
@@ -849,16 +971,21 @@ struct ActivityStep: View {
 
     private var hasDetail: Bool {
         if row.change?.diff?.isEmpty == false { return true }
-        guard let text = row.output ?? row.detail else { return false }
+        let text = isReasoning ? (row.detail ?? row.text ?? row.output) : (row.output ?? row.detail)
+        guard let text else { return false }
         return text.contains { !$0.isWhitespace && !$0.isNewline }
     }
 
     private var icon: String {
         if row.status == "failed" || row.status == "error" { return "xmark.circle" }
+        if isReasoning { return "brain" }
         switch row.workKind {
         case "command": return "terminal"
         case "file-read": return "doc.text"
         case "file-change": return "pencil"
+        case "web-search", "search": return "magnifyingglass"
+        case "web-fetch": return "globe"
+        case "delegation": return "arrow.triangle.branch"
         case "tool": return "wrench.and.screwdriver"
         case "workflow": return "flowchart"
         default: return row.systemKind == "operation" ? "sparkle" : "circle.dotted"
@@ -870,6 +997,11 @@ struct ActivityStep: View {
     }
 
     static func label(for row: TimelineRow) -> String {
+        if row.operationKind == "reasoning" {
+            let done = !(row.status == "inProgress" || row.status == "running" || row.status == "pending")
+            if let title = row.title, !title.isEmpty { return title }
+            return done ? "Thought" : "Thinking"
+        }
         if let command = row.command { return "$ \(command)" }
         let done = !(row.status == "inProgress" || row.status == "running" || row.status == "pending")
         if let path = row.change?.path {
@@ -879,6 +1011,12 @@ struct ActivityStep: View {
             default: done ? "Edited" : "Editing"
             }
             return "\(verb) \(URL(fileURLWithPath: path).lastPathComponent)"
+        }
+        if (row.workKind == "web-search" || row.workKind == "search"), let query = row.query, !query.isEmpty {
+            return (done ? "Searched " : "Searching ") + query
+        }
+        if row.workKind == "web-fetch", let url = row.url, !url.isEmpty {
+            return (done ? "Fetched " : "Fetching ") + url
         }
         let verb = done ? row.presentation?.label?.completed : row.presentation?.label?.pending
         let subject = row.presentation?.title ?? row.path.map { URL(fileURLWithPath: $0).lastPathComponent }

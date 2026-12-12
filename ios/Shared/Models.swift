@@ -120,19 +120,27 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
     public var title: String?
     public var detail: String?
     public var systemKind: String?
-    /// A `system` row's operation: `deprecation`, `warning`, `thread-interrupted`, …
+    /// A `system` row's operation: `deprecation`, `warning`, `thread-interrupted`, `reasoning`, …
     public var operationKind: String?
     public var workKind: String?
     public var command: String?
+    public var query: String?
+    public var url: String?
     public var status: String?
     public var createdAt: Double?
     public var startedAt: Double?
+    public var completedAt: Double?
     public var toolName: String?
     public var path: String?
     public var output: String?
     public var attachments: Attachments?
     public var presentation: Presentation?
     public var change: FileChange?
+    /// A `turn` row's identity, step count, range, and optional hydrated child rows.
+    public var turnId: String?
+    public var summaryCount: Int?
+    public var sourceSeqStart: Double?
+    public var children: [TimelineRow]?
     /// The last event of the turn this row came from.
     public var sourceSeqEnd: Double?
     /// The message's own event sequence (a hand-off's divider sits above the one it names).
@@ -155,15 +163,22 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
         operationKind: String? = nil,
         workKind: String? = nil,
         command: String? = nil,
+        query: String? = nil,
+        url: String? = nil,
         status: String? = nil,
         createdAt: Double? = nil,
         startedAt: Double? = nil,
+        completedAt: Double? = nil,
         toolName: String? = nil,
         path: String? = nil,
         output: String? = nil,
         attachments: Attachments? = nil,
         presentation: Presentation? = nil,
         change: FileChange? = nil,
+        turnId: String? = nil,
+        summaryCount: Int? = nil,
+        sourceSeqStart: Double? = nil,
+        children: [TimelineRow]? = nil,
         sourceSeqEnd: Double? = nil,
         messageSeq: Double? = nil,
         initiator: String? = nil,
@@ -181,15 +196,22 @@ public struct TimelineRow: Codable, Identifiable, Hashable, Sendable {
         self.operationKind = operationKind
         self.workKind = workKind
         self.command = command
+        self.query = query
+        self.url = url
         self.status = status
         self.createdAt = createdAt
         self.startedAt = startedAt
+        self.completedAt = completedAt
         self.toolName = toolName
         self.path = path
         self.output = output
         self.attachments = attachments
         self.presentation = presentation
         self.change = change
+        self.turnId = turnId
+        self.summaryCount = summaryCount
+        self.sourceSeqStart = sourceSeqStart
+        self.children = children
         self.sourceSeqEnd = sourceSeqEnd
         self.messageSeq = messageSeq
         self.initiator = initiator

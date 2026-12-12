@@ -209,6 +209,34 @@ final class ThreadModel: ObservableObject {
     }
     private var rowIdsMemo: Set<String>?
 
+    /// Cached hydrated child rows for collapsed `kind == "turn"` rows, keyed by row id.
+    @Published private(set) var loadedTurnChildren: [String: [TimelineRow]] = [:]
+
+    func loadTurnDetails(for row: TimelineRow) async -> [TimelineRow]? {
+        if let existing = loadedTurnChildren[row.id] { return existing }
+        if let inline = row.children {
+            loadedTurnChildren[row.id] = inline
+            return inline
+        }
+        guard let client,
+              let turnId = row.turnId,
+              let start = row.sourceSeqStart,
+              let end = row.sourceSeqEnd
+        else { return nil }
+        do {
+            let fetched = try await client.turnSummaryDetails(
+                threadId: threadId,
+                turnId: turnId,
+                sourceSeqStart: Int(start),
+                sourceSeqEnd: Int(end)
+            )
+            loadedTurnChildren[row.id] = fetched
+            return fetched
+        } catch {
+            return nil
+        }
+    }
+
     /// `shownRows` grouped into the timeline's items, once per change.
     var shownItems: [TimelineItem] {
         if let itemsMemo { return itemsMemo }
@@ -1190,6 +1218,12 @@ enum TimelineItem: Identifiable {
                 continue
             } else if row.kind == "work" || row.kind == "system" {
                 pending.append(row)
+            } else if row.kind == "turn" {
+                let count = row.summaryCount ?? 0
+                let hasChildren = !(row.children ?? []).isEmpty
+                if count > 0 || hasChildren {
+                    pending.append(row)
+                }
             }
         }
         flush()

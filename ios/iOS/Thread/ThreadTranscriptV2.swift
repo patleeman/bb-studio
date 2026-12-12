@@ -33,6 +33,10 @@ struct ThreadTranscriptActions {
     var toggleReaction: ((_ messageId: String, _ emoji: String) -> Void)? = nil
     /// Opens the Bufo & Emoji reaction picker sheet for a message.
     var openReactionPicker: ((_ messageId: String) -> Void)? = nil
+    /// Cached hydrated children for collapsed `kind == "turn"` rows, keyed by row id.
+    var loadedTurnChildren: [String: [TimelineRow]] = [:]
+    /// Hydrates a collapsed `kind == "turn"` row's child tool calls and thinking steps on expand.
+    var loadTurnDetails: ((_ row: TimelineRow) async -> [TimelineRow]?)? = nil
 }
 
 /// One row of a thread's transcript, with everything that changes how it
@@ -178,7 +182,9 @@ struct ThreadTranscriptRowView: View {
                             quiet: state.quiet,
                             title: state.relayed!.senderThreadId.flatMap(actions.threadTitle),
                             foldedActivity: state.foldedActivity,
-                            foldedReply: state.foldedReply)
+                            foldedReply: state.foldedReply,
+                            loadedTurnChildren: actions.loadedTurnChildren,
+                            loadTurnDetails: actions.loadTurnDetails)
                     case .message(let row):
                         MessageBubble(
                             row: row, projectId: actions.projectId, react: actions.draftReply,
@@ -192,7 +198,10 @@ struct ThreadTranscriptRowView: View {
                             toggleReaction: actions.toggleReaction.map { toggle in { emoji in toggle(row.id, emoji) } },
                             openReactionPicker: actions.openReactionPicker.map { open in { open(row.id) } })
                     case .activity(let rows):
-                        ActivityGroup(rows: rows)
+                        ActivityGroup(
+                            rows: rows,
+                            loadedTurnChildren: actions.loadedTurnChildren,
+                            loadTurnDetails: actions.loadTurnDetails)
                     }
                 }
                 .background {

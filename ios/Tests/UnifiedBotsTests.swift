@@ -884,6 +884,34 @@ final class UnifiedBotsTests: XCTestCase {
         let indicators = HomeBotHeader.indicators(view, bot: nil, threadStates: states)
         XCTAssertEqual(indicators, BotHeaderIndicators(running: 2, needsYou: 1, unread: 1))
     }
+
+    func testTimelineGroupsTurnRowsAndLabelsReasoningSteps() throws {
+        let json = #"""
+        [
+          {"id":"u1","kind":"conversation","role":"user","text":"Check status"},
+          {"id":"turn_1","kind":"turn","turnId":"t_1","status":"done","summaryCount":3,"sourceSeqStart":2,"sourceSeqEnd":8,"startedAt":1000,"completedAt":6000,"children":null},
+          {"id":"turn_empty","kind":"turn","turnId":"t_empty","status":"done","summaryCount":0,"sourceSeqStart":9,"sourceSeqEnd":9,"children":null},
+          {"id":"a1","kind":"conversation","role":"assistant","text":"All good."}
+        ]
+        """#
+        let rows = try JSONDecoder().decode([TimelineRow].self, from: Data(json.utf8))
+        let items = TimelineItem.group(rows, skipQuietThoughts: true)
+        XCTAssertEqual(items.map(\.id), ["u1", "activity:turn_1", "a1"])
+        if case .activity(let activityRows) = items[1] {
+            XCTAssertEqual(activityRows.count, 1)
+            XCTAssertEqual(activityRows[0].turnId, "t_1")
+            XCTAssertEqual(activityRows[0].summaryCount, 3)
+            XCTAssertEqual(activityRows[0].sourceSeqStart, 2)
+            XCTAssertEqual(activityRows[0].sourceSeqEnd, 8)
+        } else {
+            XCTFail("Expected activity item for kind == turn")
+        }
+
+        let thought = TimelineRow(id: "r1", kind: "system", detail: "Checking files", systemKind: "operation", operationKind: "reasoning", status: "done")
+        XCTAssertEqual(ActivityStep.label(for: thought), "Thought")
+        let search = TimelineRow(id: "s1", kind: "work", workKind: "web-search", query: "swiftui disclosure", status: "done")
+        XCTAssertEqual(ActivityStep.label(for: search), "Searched swiftui disclosure")
+    }
 }
 
 private final class LockBox<T>: @unchecked Sendable {

@@ -319,6 +319,32 @@ extension BBClient {
         return try await get(path)
     }
 
+    public struct TurnSummaryDetailsResponse: Codable, Sendable {
+        public var rows: [TimelineRow]
+    }
+
+    /// Hydrates a collapsed `kind == "turn"` timeline row's child tool calls and thinking steps.
+    public func turnSummaryDetails(
+        threadId: String,
+        turnId: String,
+        sourceSeqStart: Int,
+        sourceSeqEnd: Int
+    ) async throws -> [TimelineRow] {
+        var parts = URLComponents()
+        parts.path = "/api/v1/threads/\(threadId)/timeline/turn-summary-details"
+        parts.queryItems = [
+            URLQueryItem(name: "turnId", value: turnId),
+            URLQueryItem(name: "sourceSeqStart", value: String(sourceSeqStart)),
+            URLQueryItem(name: "sourceSeqEnd", value: String(sourceSeqEnd)),
+        ]
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let path = parts.string else {
+            throw BBError(status: 0, message: "Bad turn-summary-details path for \(threadId)")
+        }
+        let response: TurnSummaryDetailsResponse = try await get(path)
+        return response.rows
+    }
+
     @discardableResult
     public func send(_ threadId: String, text: String, mentions: [Mention] = []) async throws -> SendResult {
         try await send(threadId, text: text, attachments: [], mentions: mentions)

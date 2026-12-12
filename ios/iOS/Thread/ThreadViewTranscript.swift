@@ -168,6 +168,10 @@ extension ThreadView {
             },
             openReactionPicker: { messageId in
                 pickingReaction = ReactionPickerRequest(messageId: messageId)
+            },
+            loadedTurnChildren: model.loadedTurnChildren,
+            loadTurnDetails: { [model] row in
+                await model.loadTurnDetails(for: row)
             })
     }
 
